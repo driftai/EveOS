@@ -4,13 +4,19 @@ The production facade must select a canonical root before constructing this
 service. All participating routes must share its operation boundary. No forced
 save or implicit refresh of a stale precondition is provided here.
 """
+import hashlib
+import json
+import os
 import re
+import stat
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from server_modules.eve_state_store_transaction import (
     Transaction, root_lock, StaleGeneration, UncertainTransaction, require,
+    ordinary, regular, stamp, exists, MAX_ENTRIES, MAX_BYTES,
 )
 
 GENERATION_HEADER = "X-Eve-Expected-Generation"
@@ -34,6 +40,31 @@ def parse_generation(token):
     return {"count": int(match[1]), "sha256": match[2]}
 
 
+def metadata_hint(root):
+    """Advisory inventory only; never use this as a save precondition."""
+    if not exists(root):
+        return None
+    records = [("", stamp(ordinary(root)), "directory")]
+    pending = [root]; total = 0
+    while pending:
+        directory = pending.pop(); ordinary(directory)
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                # Windows DirEntry.stat lacks link count and file identity.
+                path = Path(entry.path)
+                st = path.lstat()
+                require(not stat.S_ISLNK(st.st_mode) and not getattr(st, "st_file_attributes", 0) & 0x400,
+                        "Redirected observation entry")
+                if stat.S_ISDIR(st.st_mode):
+                    kind = "directory"; pending.append(path)
+                else:
+                    require(regular(st), "Nonordinary observation file")
+                    kind = "file"; total += st.st_size
+                records.append((path.relative_to(root).as_posix(), stamp(st), kind))
+                require(len(records) <= MAX_ENTRIES + 1 and total <= MAX_BYTES, "Observation budget exceeded")
+    return hashlib.sha256(json.dumps(sorted(records), separators=(",", ":")).encode()).hexdigest()
+
+
 class TransactionalStore:
     def __init__(self, root, read, status, write, validate, timeout=120):
         self.root = Path(root)
@@ -44,6 +75,7 @@ class TransactionalStore:
         self.validate = validate
         self.timeout = timeout
         self._local = threading.local()
+        self._observation = None
 
     @contextmanager
     def operation(self):
@@ -53,7 +85,12 @@ class TransactionalStore:
             yield
             return
         with root_lock(self.root, self.timeout):
-            self.txn.recover()
+            try:
+                if self.txn.recover() != "NO_TRANSACTION":
+                    self._observation = None
+            except Exception:
+                self._observation = None
+                raise
             self._local.active = True
             try:
                 yield
@@ -62,7 +99,34 @@ class TransactionalStore:
 
     def startup(self):
         with root_lock(self.root, self.timeout):
+            self._observation = None
             return self.txn.recover()
+
+    def poll_observation(self, *, force_audit=False):
+        """Metadata hint + at most 60s-old content audit, never an authority token.
+
+        Initial, changed and expired observations perform a full audit. No
+        cached fingerprint is used by status(), read(), save() or recovery.
+        A failed or unstable audit returns no result and discards the cache.
+        """
+        with self.operation():
+            previous = self._observation
+            self._observation = None
+            hint = metadata_hint(self.root)
+            now = time.monotonic()
+            fresh = previous is not None and 0 <= now - previous[2] < 60
+            audit = force_audit or not fresh or hint != previous[0]
+            if audit:
+                digest = self.txn.snapshot(self.root)
+                require(metadata_hint(self.root) == hint, "Store changed during observation audit")
+                observed_at = time.monotonic()
+            else:
+                _, digest, observed_at = previous
+            self._observation = (hint, digest, observed_at)
+            # Opaque, root-bound change hint, deliberately not parse_generation-compatible.
+            identity = hashlib.sha256(json.dumps([str(self.root), hint, digest], sort_keys=True).encode()).hexdigest()
+            return {"changeHint": identity, "integrity": "AUDITED" if audit else "ADVISORY_CACHED",
+                    "auditAgeSeconds": max(0, time.monotonic() - observed_at), "savePrecondition": False}
 
     def status(self):
         with self.operation():
@@ -71,6 +135,7 @@ class TransactionalStore:
 
     def read(self):
         with self.operation():
+            self._observation = None
             # The actual reader normalizes some files. Verify paths before read;
             # the subsequent status dependency must compute its token afterwards.
             self.txn.snapshot(self.root)
@@ -79,6 +144,7 @@ class TransactionalStore:
     def save(self, payload, *, expected, progress_callback=None, checkpoint=lambda phase: None):
         expected_value = parse_generation(expected)
         with self.operation():
+            self._observation = None
             try:
                 result = self.txn.save(
                     lambda p: self.write_raw(p, payload, progress_callback),

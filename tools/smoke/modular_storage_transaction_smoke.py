@@ -73,14 +73,12 @@ class KernelContracts(unittest.TestCase):
         def validate(p, s): self.assertEqual(read(p), s)
         self.store = TransactionalStore(self.root, read, lambda p: {'path': str(p)}, write, validate, timeout=3)
         self.old = self.store.status()['generation']
-
     def test_token_roundtrip_and_absent(self):
         self.assertIsNone(parse_generation('absent'))
         self.assertEqual(format_generation(None), 'absent')
         self.assertEqual(parse_generation(self.old), scan(self.root))
         for bad in (None, '', 'ABSENT', '  absent', '01:'+'a'*64, '1:'+'A'*64, '1:'+'a'*64+', absent', '1:'+'a'*65):
             with self.subTest(bad=bad), self.assertRaises(ValueError): parse_generation(bad)
-
     def test_nested_operation_and_canonical_status(self):
         with self.store.operation():
             result = self.store.save('new', expected=self.old)
@@ -88,17 +86,14 @@ class KernelContracts(unittest.TestCase):
             self.assertEqual(self.store.read(), 'new')
         self.assertEqual(result['status']['path'], str(self.root))
         self.assertNotEqual(result['status']['generation'], self.old)
-
     def test_stale_conflict_no_write(self):
         new = self.store.save('new', expected=self.old)['status']['generation']
         with self.assertRaises(StaleGeneration): self.store.save('stale', expected=self.old)
         self.assertEqual(self.store.status()['generation'], new)
         self.assertEqual(self.store.read(), 'new')
-
     def test_missing_token_no_write(self):
         with self.assertRaises(TypeError): self.store.save('unsafe')
         self.assertEqual(self.store.status()['generation'], self.old)
-
     def test_two_threads_same_expected(self):
         barrier = threading.Barrier(2)
         def attempt(s):
@@ -110,7 +105,6 @@ class KernelContracts(unittest.TestCase):
             results = [a.result(timeout=10), b.result(timeout=10)]
         self.assertEqual(sorted(x[0] for x in results), ['accepted', 'conflict'])
         self.assertEqual(self.store.read(), next(x[1] for x in results if x[0]=='accepted'))
-
     def test_disk_full_preserves_old(self):
         def write(p, s, progress):
             p.mkdir(); (p/'a').write_text('partial'); raise OSError(errno.ENOSPC, 'injected')
@@ -118,26 +112,22 @@ class KernelContracts(unittest.TestCase):
         with self.assertRaises(OSError): self.store.save('new', expected=self.old)
         self.assertEqual(self.store.status()['generation'], self.old)
         self.assertFalse(self.store.txn.control.exists())
-
     def test_initial_journal_failure_holds(self):
         with patch('server_modules.eve_state_store_transaction.os.replace', side_effect=OSError(errno.ENOSPC, 'injected')):
             with self.assertRaises(UncertainTransaction): self.store.save('new', expected=self.old)
         self.assertEqual(format_generation(scan(self.root)), self.old)
         self.assertTrue(self.store.txn.tmp.exists())
         with self.assertRaises(ValueError): self.store.read()
-
     def test_unrecognized_journal_held(self):
         self.store.txn.control.mkdir(); (self.store.txn.control/'unexpected').write_text('keep')
         with self.assertRaises(ValueError): self.store.status()
         self.assertEqual((self.store.txn.control/'unexpected').read_text(), 'keep')
-
     def test_recovery_of_old_moved(self):
         tx = self.store.txn
         tx.control.mkdir(); tx.stage.mkdir(); (tx.stage/'a').write_text('new')
         tx.write_plan(scan(self.root), scan(tx.stage)); self.root.rename(tx.backup)
         self.assertEqual(self.store.startup(), 'OLD_RESTORED')
         self.assertEqual(self.store.status()['generation'], self.old)
-
     def test_replacement_scan_budget_preserves_safety(self):
         from server_modules import eve_state_store_transaction as core
         with patch.object(core, 'scan', wraps=core.scan) as traced:
@@ -146,7 +136,6 @@ class KernelContracts(unittest.TestCase):
         self.assertEqual(traced.call_count, 6)
         self.assertEqual(saved['status']['generation'], format_generation(scan(self.root)))
         self.assertEqual(self.store.read(), 'new')
-
     def test_precondition_bound_to_journal_baseline(self):
         tx = self.store.txn
         (self.root/'a').write_text('external', encoding='utf-8')
@@ -155,7 +144,6 @@ class KernelContracts(unittest.TestCase):
             tx.save(forbidden, forbidden, expected=parse_generation(self.old))
         self.assertFalse(tx.control.exists())
         self.assertEqual(self.store.read(), 'external')
-
     def test_active_change_during_staging_held(self):
         tx = self.store.txn
         def write(p, s, progress):
@@ -167,9 +155,62 @@ class KernelContracts(unittest.TestCase):
         self.assertEqual((self.root/'a').read_text(encoding='utf-8'), 'external')
         self.assertTrue(tx.plan.exists())
         self.assertEqual((tx.stage/'a').read_text(encoding='utf-8'), 'new')
-
+    def test_poll_cache_is_not_authority(self):
+        from server_modules import eve_state_store_transaction as core
+        with patch.object(core, 'scan', wraps=core.scan) as traced:
+            first = self.store.poll_observation(); second = self.store.poll_observation()
+            self.assertEqual(traced.call_count, 1)
+            self.assertEqual(second['integrity'], 'ADVISORY_CACHED')
+            self.assertEqual(first['changeHint'], second['changeHint'])
+            self.assertNotIn('generation', second); self.assertFalse(second['savePrecondition'])
+            with self.assertRaises(ValueError): self.store.save('unsafe', expected=second['changeHint'])
+            self.assertEqual(self.store.status()['generation'], self.old)
+            self.assertEqual(traced.call_count, 2)
+    def test_poll_external_change_and_stale_save(self):
+        first = self.store.poll_observation()
+        (self.root/'a').write_text('external change')
+        next_poll = self.store.poll_observation()
+        self.assertEqual(next_poll['integrity'], 'AUDITED')
+        self.assertNotEqual(first['changeHint'], next_poll['changeHint'])
+        with self.assertRaises(StaleGeneration): self.store.save('stale', expected=self.old)
+        self.assertEqual(self.store.read(), 'external change')
+    def test_poll_expiry_and_normalizing_read(self):
+        with patch('server_modules.eve_state_store_transaction_service.time.monotonic', return_value=100):
+            self.assertEqual(self.store.poll_observation()['integrity'], 'AUDITED')
+        with patch('server_modules.eve_state_store_transaction_service.time.monotonic', return_value=161):
+            self.assertEqual(self.store.poll_observation()['integrity'], 'AUDITED')
+        self.store.read(); self.assertEqual(self.store.poll_observation()['integrity'], 'AUDITED')
+        self.store.save('new', expected=self.old)
+        self.assertEqual(self.store.poll_observation()['integrity'], 'AUDITED')
+    def test_poll_failed_audit_drops_cache(self):
+        self.store.poll_observation()
+        with patch.object(self.store.txn, 'snapshot', side_effect=OSError('injected audit failure')):
+            with self.assertRaises(OSError): self.store.poll_observation(force_audit=True)
+        self.assertEqual(self.store.poll_observation()['integrity'], 'AUDITED')
+    def test_poll_refuses_unknown_transaction(self):
+        self.store.poll_observation(); self.store.txn.control.mkdir()
+        (self.store.txn.control/'unexpected').write_text('keep')
+        with self.assertRaises(ValueError): self.store.poll_observation()
+        self.assertIsNone(self.store._observation)
+    def test_poll_windows_direntry_zero_identity(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from server_modules import eve_state_store_transaction_service as service
+        native = os.scandir
+        @contextmanager
+        def windows_metadata(path):
+            with native(path) as entries:
+                yield [SimpleNamespace(path=e.path, stat=lambda st=e.stat(follow_symlinks=False), **kw:
+                    SimpleNamespace(st_mode=st.st_mode, st_nlink=0, st_ino=0, st_dev=0,
+                                    st_file_attributes=getattr(st, 'st_file_attributes', 0))) for e in entries]
+        with patch.object(service.os, 'scandir', windows_metadata):
+            observed = service.metadata_hint(self.root)
+        self.assertEqual(observed, service.metadata_hint(self.root))
     def test_hardlink_rejected(self):
+        self.store.poll_observation()
         os.link(self.root/'a', self.root/'other')
+        with self.assertRaises(ValueError): self.store.poll_observation()
+        self.assertIsNone(self.store._observation)
         with self.assertRaises(ValueError): self.store.status()
 
 
