@@ -1,0 +1,124 @@
+"""Opt-in exact full-store backup/restore, never a scoped merge or implicit overwrite."""
+import json
+import os
+import shutil
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+from server_modules.eve_state_store_transaction import (
+    Transaction, StaleGeneration, UncertainTransaction, exists, ordinary, require, root_lock,
+)
+from server_modules.eve_state_store_transaction_service import (
+    REVISION_MARKER, format_generation, parse_generation, parse_wire_generation, write_revision_marker,
+)
+
+
+def overlap(a, b):
+    return a == b or a in b.parents or b in a.parents
+
+
+def external_root(facade, service, value):
+    require(isinstance(value, str) and value.strip() == value and value, 'Explicit snapshot path required')
+    target = Path(value)
+    require(target.is_absolute() and target.resolve() == target and target.name and not target.name.startswith('.'), 'Canonical snapshot root required')
+    require(not any(p.name.lower().endswith(('.dex-prototype', '.dex-lock')) for p in (target, *target.parents)), 'Control paths held')
+    protected = [service.root, facade.default, facade.settings, service.txn.control,
+                 service.root.with_name('.'+service.root.name+'.dex-lock'),
+                 facade.settings.with_name('.'+facade.settings.name+'.dex-lock')]
+    require(not any(overlap(target, p) for p in protected), 'Overlapping snapshot root held')
+    for parent in target.parents:
+        ordinary(parent)
+        require(not exists(parent/'_meta'/'store.json'), 'Nested snapshot destination or source held')
+    if exists(target): ordinary(target)
+    return target
+
+
+@contextmanager
+def pair(facade, value):
+    # A shared settings lock precedes two root locks in canonical order.
+    # The active service lock includes recovery; the external root is never
+    # recovered implicitly (an interrupted or preexisting journal is held).
+    with facade.selection_operation():
+        service = facade.ready()
+        require(facade._identity() == ('store','','','',''), 'Full-store selection required')
+        target = external_root(facade, service, value)
+        txn = Transaction(target)
+        with ExitStack() as stack:
+            for root in sorted((service.root, target), key=lambda p: os.path.normcase(str(p))):
+                stack.enter_context(service.operation() if root == service.root else root_lock(root, timeout=120))
+            require(external_root(facade, service, value) == target, 'Snapshot path changed')
+            require(not exists(txn.control), 'External snapshot transaction held; explicit recovery required')
+            yield service, txn
+
+
+def check_expected(service, expected):
+    binding, baseline = parse_wire_generation(expected)
+    if binding != service._binding or baseline != service.txn.snapshot(service.root):
+        raise StaleGeneration('Active generation changed')
+    return baseline
+
+
+def canonical_snapshot(facade, root):
+    # Validate a disposable read, not the source itself. Do not rewrite a
+    # source or discard unknown files just to build a logical export.
+    from server_modules.eve_state_store_transaction_facade import validate_payload
+    for parent in (root/'_meta', root/'tabs'): ordinary(parent)
+    meta = root/'_meta'/'store.json'; ordinary(meta, False)
+    require(meta.stat().st_size <= 4*1024*1024, 'Store metadata too large')
+    header = json.loads(meta.read_text(encoding='utf8'))
+    require(header.get('format') == 'eveos.modular-state.v1' and header.get('version') == 1, 'Unsupported snapshot format')
+    ordinary(root/'_meta'/'config.json', False)
+    state = facade._read_copy(root)
+    validate_payload(state)
+
+
+def copy_verified(source, stage, fingerprint, txn):
+    require(txn.snapshot(source) == fingerprint, 'Snapshot source changed before copy')
+    shutil.copytree(source, stage, symlinks=True)
+    require(txn.snapshot(stage) == fingerprint and txn.snapshot(source) == fingerprint, 'Snapshot copy mismatch')
+
+
+def guarded_save(txn, write, validate, expected, checkpoint):
+    try:
+        return txn.save(write, validate, checkpoint, expected=expected)
+    except Exception:
+        try: txn.recover()
+        except Exception as exc: raise UncertainTransaction('Snapshot recovery held') from exc
+        raise
+
+
+def backup_snapshot(facade, destination, *, expected, checkpoint=lambda phase: None):
+    with pair(facade, destination) as (service, txn):
+        baseline = check_expected(service, expected)
+        require(baseline is not None and not exists(txn.root), 'Backup requires existing source and absent destination')
+        canonical_snapshot(facade, service.root)
+        def write(stage):
+            copy_verified(service.root, stage, baseline, txn)
+            return {'ok':True}
+        def validate(stage):
+            require(txn.snapshot(stage) == baseline and service.txn.snapshot(service.root) == baseline, 'Backup source or stage changed')
+        guarded_save(txn, write, validate, None, checkpoint)
+        require(txn.snapshot(txn.root) == baseline, 'Backup verification failed')
+        return {'destinationPath':str(txn.root),'sourceFingerprint':format_generation(baseline), 'fileCount':baseline['count']}
+
+
+def restore_snapshot(facade, source, *, expected, source_fingerprint, checkpoint=lambda phase: None):
+    wanted = parse_generation(source_fingerprint)
+    require(wanted is not None, 'Existing snapshot fingerprint required')
+    with pair(facade, source) as (service, incoming):
+        baseline = check_expected(service, expected)
+        require(incoming.snapshot(incoming.root) == wanted, 'Source fingerprint mismatch')
+        canonical_snapshot(facade, incoming.root)
+        service._observation = None
+        def write(stage):
+            copy_verified(incoming.root, stage, wanted, incoming)
+            marker = stage/REVISION_MARKER
+            if exists(marker): ordinary(marker, False); marker.unlink()
+            write_revision_marker(stage)
+            return {'ok':True}
+        def validate(stage):
+            canonical_snapshot(facade, stage)
+            require(incoming.snapshot(incoming.root) == wanted, 'Restore source changed')
+        guarded_save(service.txn, write, validate, baseline, checkpoint)
+        return {'sourcePath':str(incoming.root),'sourceFingerprint':source_fingerprint,
+                'status':dict(service.status(), protocol='transaction-v3')}
