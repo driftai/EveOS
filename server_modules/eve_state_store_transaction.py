@@ -1,0 +1,194 @@
+"""Recoverable whole-store transactions for cooperating local processes.
+
+Callers must hold root_lock across recovery, state selection, validation and commit.
+A caller must provide a semantic validator; content fingerprints alone are not
+proof of complete application state. This is not hardware power-loss assurance.
+"""
+import hashlib
+import json
+import os
+import shutil
+import stat
+import time
+from pathlib import Path
+from contextlib import contextmanager
+
+MAX_ENTRIES = 250000
+MAX_BYTES = 16 * 1024**3
+CHUNK = 1024**2
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+class BusyError(TimeoutError):
+    pass
+
+
+class StaleGeneration(ValueError):
+    pass
+
+
+class UncertainTransaction(ValueError):
+    pass
+
+def regular(st):
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not getattr(st,'st_file_attributes',0)&0x400
+
+@contextmanager
+def root_lock(root, timeout=10):
+    root=Path(root)
+    require(root.is_absolute() and root.resolve()==root and root.parent.is_dir(),'Invalid lock root')
+    path=root.with_name('.'+root.name+'.dex-lock')
+    if path.exists() or path.is_symlink():require(regular(path.lstat()),'Invalid lock file')
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_BINARY',0),0o600)
+    acquired=False
+    try:
+        require(regular(os.fstat(fd)) and regular(path.lstat()) and os.path.samestat(os.fstat(fd),path.lstat()),'Lock file identity mismatch')
+        until=time.monotonic()+timeout
+        while True:
+            try:
+                if os.name=='nt':
+                    import msvcrt
+                    os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                acquired=True;break
+            except OSError as exc:
+                if exc.errno not in (11,13,35,36) and getattr(exc,'winerror',None) not in (32,33):raise
+                if time.monotonic()>=until:raise BusyError('Store lock busy') from exc
+                time.sleep(.025)
+        require(os.path.samestat(os.fstat(fd),path.lstat()),'Lock identity changed')
+        yield
+    finally:
+        try:
+            if acquired:
+                if os.name=='nt':
+                    import msvcrt
+                    os.lseek(fd,0,os.SEEK_SET);msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd,fcntl.LOCK_UN)
+        finally:os.close(fd)
+
+def ordinary(path, directory=True):
+    st=path.lstat()
+    require(not stat.S_ISLNK(st.st_mode) and not getattr(st,'st_file_attributes',0)&0x400,'Redirected entry')
+    require(stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode) and st.st_nlink==1,'Nonordinary entry')
+    return st
+
+def exists(path): return path.exists() or path.is_symlink()
+
+def stamp(st):return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+
+def scan(root,max_entries=MAX_ENTRIES,max_bytes=MAX_BYTES):
+    """Same file-only fingerprint encoding as 4X/Y, streaming bytes; no per-file cap.
+    Empty dirs are not part of the generation identity. Reparse points/hardlinks denied.
+    """
+    root=Path(root);ordinary(root);pending=[root];files=[];count=total=0
+    while pending:
+        d=pending.pop();ordinary(d)
+        with os.scandir(d) as entries:
+            for e in entries:
+                p=Path(e.path);count+=1;require(count<=max_entries,'Qualification entry budget')
+                if e.is_dir(follow_symlinks=False):ordinary(p);pending.append(p);continue
+                st=ordinary(p,False);total+=st.st_size;require(total<=max_bytes,'Qualification byte budget')
+                files.append((p.relative_to(root).as_posix(),p,stamp(st)))
+    h=hashlib.sha256();h.update(b'[')
+    for i,(rel,p,initial) in enumerate(sorted(files)):
+        require(stamp(ordinary(p,False))==initial,'File changed before hash')
+        data=hashlib.sha256();read=0
+        with p.open('rb') as fp:
+            require(stamp(os.fstat(fp.fileno()))==initial,'File identity changed')
+            while True:
+                chunk=fp.read(CHUNK)
+                if not chunk:break
+                read+=len(chunk);require(read<=initial[2],'File grew during hash');data.update(chunk)
+            require(stamp(os.fstat(fp.fileno()))==initial and read==initial[2],'File changed during hash')
+        require(stamp(ordinary(p,False))==initial,'File changed after hash')
+        if i:h.update(b',')
+        h.update(json.dumps([rel,data.hexdigest()],separators=(',',':')).encode())
+    h.update(b']');return {'count':len(files),'sha256':h.hexdigest()}
+
+
+class Transaction:
+    def __init__(self,root):
+        self.root=Path(root)
+        require(self.root.is_absolute() and self.root.resolve()==self.root and self.root.parent.is_dir(),'Invalid root')
+        self.control=self.root.with_name('.'+self.root.name+'.dex-prototype')
+        self.stage=self.control/'stage'; self.backup=self.control/'backup'; self.plan=self.control/'plan.json'
+        self.tmp=self.control/'plan.tmp'
+
+    def snapshot(self,path):return scan(path) if exists(path) else None
+
+    def check_layout(self):
+        if exists(self.root):ordinary(self.root)
+        if not exists(self.control):return
+        ordinary(self.control)
+        require({p.name for p in self.control.iterdir()}<={'stage','backup','plan.json','plan.tmp'},'Unknown transaction contents')
+        for p in (self.stage,self.backup):
+            if exists(p):ordinary(p)
+        for p in (self.plan,self.tmp):
+            if exists(p):require(ordinary(p,False).st_size<4096,'Invalid journal size')
+
+    def cleanup(self):
+        # Never remove redirected content. Validate both trees before first deletion.
+        self.check_layout()
+        for p in (self.stage,self.backup):
+            if exists(p):scan(p)
+        for p in (self.stage,self.backup):
+            if exists(p):shutil.rmtree(p)
+        if exists(self.tmp):self.tmp.unlink()
+        self.plan.unlink();self.control.rmdir()
+
+    def write_plan(self,old,new):
+        with self.tmp.open('x',encoding='utf-8') as fp:
+            json.dump({'schema':1,'old':old,'new':new},fp,sort_keys=True);fp.flush();os.fsync(fp.fileno())
+        os.replace(self.tmp,self.plan)
+
+    def recover(self):
+        self.check_layout()
+        if not self.control.exists():return 'NO_TRANSACTION'
+        if not any(self.control.iterdir()):
+            self.control.rmdir();return 'EMPTY_CONTROL_RETIRED'
+        if not self.plan.exists():
+            # A crash during initial intent creation or final cleanup must not
+            # delete an unrecognized directory or guess which generation wins.
+            raise ValueError('Unmarked transaction; manual inspection required')
+        j=json.loads(self.plan.read_text(encoding='utf-8'))
+        require(set(j)=={'schema','old','new'} and j['schema']==1,'Invalid plan')
+        old,new=j['old'],j['new'];active=self.snapshot(self.root);backup=self.snapshot(self.backup)
+        for item in (old,new):
+            if item is not None:
+                require(isinstance(item,dict) and set(item)=={'count','sha256'} and type(item['count']) is int and item['count']>=0 and isinstance(item['sha256'],str) and len(item['sha256'])==64 and all(c in '0123456789abcdef' for c in item['sha256']),'Invalid generation fingerprint')
+        if new is not None and active==new:
+            verdict='NEW_COMMITTED'
+        elif active==old and backup is None:
+            verdict='OLD_PRESERVED'
+        elif active is None and old is not None and backup==old and new is not None:
+            self.backup.rename(self.root)
+            require(self.snapshot(self.root)==old,'Rollback fingerprint mismatch');verdict='OLD_RESTORED'
+        else:
+            raise ValueError('Ambiguous generation; preserve all evidence')
+        self.cleanup();return verdict
+
+    def save(self,write,validate,checkpoint=lambda phase:None):
+        self.recover();old=self.snapshot(self.root)
+        self.control.mkdir();self.write_plan(old,None);checkpoint('intent')
+        result=write(self.stage)
+        require(result.get('ok') is True,'Stage writer failed')
+        checkpoint('staged')
+        validate(self.stage)
+        new=self.snapshot(self.stage);require(new is not None and new['count']>0,'Empty staged generation')
+        require(self.snapshot(self.root)==old,'Active generation changed during staging')
+        self.write_plan(old,new);checkpoint('prepared')
+        if old is not None:self.root.rename(self.backup)
+        checkpoint('old-moved')
+        self.stage.rename(self.root);checkpoint('new-promoted')
+        require(self.snapshot(self.root)==new,'Promoted generation differs')
+        checkpoint('verified')
+        self.cleanup();checkpoint('complete')
+        return result
