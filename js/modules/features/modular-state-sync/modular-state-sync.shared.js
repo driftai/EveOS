@@ -123,16 +123,38 @@ window.EveDataStore = window.EveDataStore || {};
 
     // Transaction-v3 persists the owned sections, not a derived recovery view.
     // Validate the exact derivative before removing it; never drop unknown fields.
-    function transactionWireJson(json) {
+    function transactionParts(json) {
         const parts = window.EveModularCaptureCodec.splitObject(json);
-        if (!parts.has('audioflixStructure')) return json;
+        if (!parts.has('audioflixStructure')) return { parts, omitted: false };
         const audio = JSON.parse(parts.get('audioflix'));
-        const structure = audio ? window.EveAudioflixStateRecovery?.captureStructure?.(audio) || null : null;
-        if (parts.get('audioflixStructure') !== JSON.stringify(structure)) {
-            throw new Error('Unverified AudioFlix recovery structure');
+        let expected = audio ? window.EveAudioflixStateRecovery?.captureStructure?.(audio) || null : null;
+        const received = JSON.parse(parts.get('audioflixStructure'));
+        // Only the recovery view's own creation timestamp is observational.
+        // Validate it separately; nested timestamps and all topology must match.
+        if (expected && Object.hasOwn(expected, 'savedAt')) {
+            if (!received || !Number.isSafeInteger(received.savedAt) || received.savedAt < 0
+                || !Number.isSafeInteger(expected.savedAt) || expected.savedAt < 0) throw new Error('Unverified AudioFlix recovery structure');
+            expected = { ...expected, savedAt: received.savedAt };
         }
+        if (JSON.stringify(received) !== JSON.stringify(expected)) throw new Error('Unverified AudioFlix recovery structure');
         parts.delete('audioflixStructure');
+        return { parts, omitted: true };
+    }
+
+    function assembleTransactionParts(parts) {
         return '{' + Array.from(parts, ([key, raw]) => JSON.stringify(key) + ':' + raw).join(',') + '}';
+    }
+
+    function transactionWireJson(json) {
+        const { parts, omitted } = transactionParts(json);
+        return omitted ? assembleTransactionParts(parts) : json;
+    }
+
+    function transactionPayload(snapshot) {
+        if (!snapshot?.json) return null;
+        const { parts, omitted } = transactionParts(snapshot.json);
+        if (!omitted) return snapshot;
+        return { ...snapshot, json: assembleTransactionParts(parts), hash: window.EveModularCaptureCodec.hashParts(parts) };
     }
 
     function clearLocalPayloadCache() {
@@ -340,7 +362,7 @@ window.EveDataStore = window.EveDataStore || {};
         hashString,
         normalizeStateForHash,
         hashState,
-        transactionWireJson,
+        transactionWireJson, transactionPayload,
         clearLocalPayloadCache,
         invalidateLocalStateHash,
         shouldRunIdleRemoteCheck,

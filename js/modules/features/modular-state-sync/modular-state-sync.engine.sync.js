@@ -78,10 +78,9 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     async function captureLocalPayload(options = {}) {
-        if (typeof ns.captureStatePayloadAsync === 'function') {
-            return ns.captureStatePayloadAsync(options);
-        }
-        return ns.captureStatePayload?.(options) || null;
+        const snapshot = typeof ns.captureStatePayloadAsync === 'function'
+            ? await ns.captureStatePayloadAsync(options) : ns.captureStatePayload?.(options) || null;
+        return state.transactionProtocol ? ns.transactionPayload(snapshot) : snapshot;
     }
 
     async function captureLocalHash(options = {}) {
@@ -161,7 +160,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!snapshot?.hash || typeof snapshot.json !== 'string' || (knownHash && knownHash !== snapshot.hash)) return false;
         if (!force && snapshot.hash === state.lastSyncedLocalHash) return false;
         try {
-            const wire = ns.transactionWireJson(snapshot.json);
+            const wire = snapshot.json;
             const body = typeof window.EveCooperativeWork?.jsonBody === 'function'
                 ? await window.EveCooperativeWork.jsonBody(wire)
                 : typeof window.Blob === 'function' ? new window.Blob([wire], { type: 'application/json' }) : wire;
