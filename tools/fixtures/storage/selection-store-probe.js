@@ -1,5 +1,12 @@
 // Real Store facade selection: disposable HTTP/DOM, actual capture/apply modules.
-// The existing seed initializes globals on each page; it is NOT production boot persistence.
+// Initial globals are seeded only by runProbe. Fresh pages invoke the real owner loaders.
+// This is a bounded fixture, not full dashboard boot, mirror or settlement qualification.
+const ownerTarget=state=>({eveV22Data:state.bookmarks.links,eveV22BookmarkFolders:state.bookmarks.folders,
+ eveV22QuickPins:state.bookmarks.pins,eveV22ConstellationDetached:{},
+ eveV22Config:{...state.bookmarks.config,audioflix:state.audioflix},eveLibraryData:state.library.categories,
+ eveLibraryConnections:state.library.connections});
+const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 window.runProbe = async function () {
  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, rows=[], findings=[], requests=[];
  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
@@ -10,17 +17,24 @@ window.runProbe = async function () {
  const commits=()=>requests.filter(x=>x.url.endsWith('/selection-commit')).length;
  try {
   check('real-selection-store-owner',store.captureState===window.EveDataStore.captureState&&store.captureStateSections===window.EveDataStore.captureStateSections&&store.applyState===window.EveDataStore.applyState&&typeof store.applyState==='function'&&typeof store.captureStateSections==='function');
+  const storage=window.EveCoreStorage,lib=window.EveLibrary;
+  check('integrated-owner-ready',await storage.canUseIndexedDb()&&typeof storage.flushOwnerPersistence==='function'&&typeof loadData==='function'&&typeof lib.Storage.loadLibrary==='function');
+  check('integrated-fresh-no-seed',window.links.length===0&&Object.keys(window.config).length===0&&(await window.IDBStore.get('core_eveV22Data'))===undefined);
+  window.seedStoreFixture();
+  check('integrated-seed-owner-flush',(await storage.flushOwnerPersistence(storage.captureOwnerPersistence())).ok===true);
   check('real-selection-initial-save',(await ns.contextSyncApi.syncNow()).ok===true);
   check('real-selection-initial-canonical',await ns.contextSyncApi.pullNow());
   const original=(await load()).payload;
   check('real-selection-initial-equality',ns.transactionEquivalent(await capture(),original.state)&&original.state.audioflix.music[0].id==='m1');
   const snapshot=await ns.backupLayer({mode:'exact-snapshot-v1',layer:'store',destinationPath:window.snapshotPaths.good});
   check('real-selection-target-snapshot',snapshot.ok===true&&snapshot.sourceFingerprint===original.status.generation.slice(68));
-  window.config.marker='source-newer';window.links=[window.links[0],{id:'selection-source-only',title:'Source only',url:'https://example.invalid/source-only',workspace:'main',category:'Fixture'},...window.links.slice(1)];ns.invalidateLocalStateHash();
+  window.config.marker='source-newer';lib.State.getAllLibraries()['main::Fixture'].entries[0].title='Source changed entry';window.links=[window.links[0],{id:'selection-source-only',title:'Source only',url:'https://example.invalid/source-only',workspace:'main',category:'Fixture'},...window.links.slice(1)];ns.invalidateLocalStateHash();
   check('real-selection-source-save',(await ns.contextSyncApi.syncNow()).ok===true);
   check('real-selection-source-canonical',await ns.contextSyncApi.pullNow());
   const source=(await load()).payload,local=await capture();
   check('real-selection-source-equality',ns.transactionEquivalent(local,source.state)&&local.bookmarks.config.marker==='source-newer'&&local.bookmarks.links.some(x=>x.id==='selection-source-only'));
+  check('integrated-source-owner-flush',(await storage.flushOwnerPersistence(storage.captureOwnerPersistence())).ok===true);
+  check('integrated-source-durable', (await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true);
   const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
   check('real-selection-reviewed-target',review.ok&&review.expected===source.status.generation&&review.targetFingerprint===snapshot.sourceFingerprint);
   const selected=await ns.commitReviewedStoreSelection(review,true);
@@ -39,9 +53,20 @@ window.runProbe = async function () {
   const before=requests.filter(x=>x.method==='POST').length;
   check('real-selection-no-ordinary-pull-save',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.filter(x=>x.method==='POST').length===before);
   check('real-selection-already-applied-no-replay',(await ns.applyReviewedSelection(choice)).applied===false&&commits()===1);
+  const expected=ownerTarget(target.state),originalSave=storage.saveJson;
+  storage.saveJson=function(k,...args){return k==='eveLibraryData'?Promise.resolve(false):originalSave.call(this,k,...args);};
+  try {check('integrated-owner-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);} finally {storage.saveJson=originalSave;}
+  check('integrated-owner-refusal-wire-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
+  const flushed=await ns.persistReviewedSelectionOwners(choice);
+  check('integrated-owner-acknowledged',flushed.ok===true&&flushed.ownersPersisted===true&&flushed.requiresReconciliation===true);
+  check('integrated-owner-target-raw',(await storage.verifyOwnerPersistence(expected)).ok===true);
+  check('integrated-library-target-restored',lib.State.getAllLibraries()['main::Fixture'].entries[0].title===original.state.library.categories['main::Fixture'].entries[0].title);
+  check('integrated-knowledge-target-raw',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
+  check('integrated-final-store-equality',ns.transactionEquivalent(await capture(),target.state));
+  check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
+  check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
-  // Leave the journal pending. New fixture contexts intentionally seed globals;
-  // never call that production persistence or allow a seeded page to clear it.
+  // Leave the journal pending even after owner persistence.
   return {status:'QUALIFIED',rows,findings,requests,timings:[]};
  }catch(e){return {status:'FAIL',rows,findings,requests,error:String(e),conflict:ns.state.transactionConflict||''};}
 };
@@ -50,9 +75,19 @@ window.runReloadProbe=async function(){
  const req=ns.requestJson;ns.requestJson=async(url,opts)=>{requests.push({url,method:opts?.method||'GET'});return req(url,opts);};
  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
  try {
+  const storage=window.EveCoreStorage,lib=window.EveLibrary;
+  check('integrated-fresh-empty-globals',window.links.length===0&&Object.keys(window.config).length===0&&Object.keys(lib.State.getAllLibraries()).length===0);
   const p=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
   check('real-selection-fresh-context-original-wire',p?.kind==='selection'&&JSON.parse(p.wire).bookmarks.links.some(x=>x.id==='selection-source-only'));
   const result=await ns.inspectReviewedSelection();check('real-selection-fresh-context-authority',result.ok&&result.id===p.id&&result.outcome==='target-reviewed');
+  const target=(await ns.requestJson('/api/eve-state/modular/load')).payload,expected=ownerTarget(target.state);
+  check('integrated-fresh-raw-before',(await storage.canUseIndexedDb())&&(await storage.verifyOwnerPersistence(expected)).ok===true);
+  check('integrated-fresh-core-hydration',(await loadData())===true&&same(window.links,expected.eveV22Data)&&same(window.bookmarkFolders,expected.eveV22BookmarkFolders)&&same(window.quickPins,expected.eveV22QuickPins));
+  check('integrated-fresh-config-hydration',Object.entries(expected.eveV22Config).every(([k,v])=>same(window.config[k],v)));
+  check('integrated-fresh-library-hydration',same(await lib.Storage.loadLibrary({initialOnly:true}),expected.eveLibraryData));
+  check('integrated-fresh-connections-hydration',same(await lib.ConnectionsCore.loadConnections({initialOnly:true}),expected.eveLibraryConnections));
+  check('integrated-fresh-knowledge-hydration',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
+  check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);
   return {status:'QUALIFIED',rows,requests};

@@ -189,6 +189,9 @@
   ],
   "selection-store": [
     "real-selection-store-owner",
+    "integrated-owner-ready",
+    "integrated-fresh-no-seed",
+    "integrated-seed-owner-flush",
     "real-selection-initial-save",
     "real-selection-initial-canonical",
     "real-selection-initial-equality",
@@ -196,6 +199,8 @@
     "real-selection-source-save",
     "real-selection-source-canonical",
     "real-selection-source-equality",
+    "integrated-source-owner-flush",
+    "integrated-source-durable",
     "real-selection-reviewed-target",
     "real-selection-commit-preserves-local",
     "real-selection-pending-source-wire",
@@ -205,7 +210,16 @@
     "real-selection-source-only-bookmark-removed",
     "real-selection-original-wire-still-pending",
     "real-selection-no-ordinary-pull-save",
-    "real-selection-already-applied-no-replay"
+    "real-selection-already-applied-no-replay",
+    "integrated-owner-refusal-held",
+    "integrated-owner-refusal-wire-preserved",
+    "integrated-owner-acknowledged",
+    "integrated-owner-target-raw",
+    "integrated-library-target-restored",
+    "integrated-knowledge-target-raw",
+    "integrated-final-store-equality",
+    "integrated-no-extra-server-mutation",
+    "integrated-original-wire-retained"
   ],
   "core-persist": [
     "core-owner-ready",

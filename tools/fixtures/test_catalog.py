@@ -7,7 +7,7 @@ r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
     def test_unique(self):self.assertEqual(len(self.ids),18)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),323)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),353)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),17)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
@@ -23,7 +23,9 @@ class CatalogTests(unittest.TestCase):
     def test_selection_journal(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-journal'])],[('storage.browser.selection',44)])
     def test_actual_store_selection(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['actual-store-selection'])],[('storage.browser.selection-store',26)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['actual-store-selection'])],[('storage.browser.selection-store',56)])
+    def test_integrated_store_owner(self):
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['integrated-store-owner-durability'])],[('storage.browser.selection-store',56)])
     def test_core_persistence(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-persistence'])],[('storage.browser.core-persist',105)])
     def test_core_library_hydration(self):
