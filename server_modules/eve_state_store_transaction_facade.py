@@ -286,19 +286,23 @@ class FullStoreFacade:
         with self.selection_operation():
             self.ready(); return dict(self.selection)
 
-    def _read_copy(self, root):
-        # The real reader can normalize files; do not let it mutate the active
-        # generation. Copy and verify the content snapshot under the root lock.
+    def _read_verified_copy(self, root, baseline):
+        # The caller owns the root lock and supplies a freshly scanned baseline.
+        # Verify the disposable copy before allowing legacy normalization.
         txn = Transaction(root)
-        before = txn.snapshot(root)
-        if before is None: raise FileNotFoundError(str(root))
+        if baseline is None: raise FileNotFoundError(str(root))
         with tempfile.TemporaryDirectory(prefix='eve-read-') as tmp:
             copy = Path(tmp).resolve()/'store'
             shutil.copytree(root, copy, symlinks=True)
-            require(txn.snapshot(copy) == before, 'Read snapshot changed during copy')
-            state = self.read_raw(copy)
-            require(txn.snapshot(root) == before, 'Active store changed during read')
-            return state
+            require(txn.snapshot(copy) == baseline, 'Read snapshot changed during copy')
+            return self.read_raw(copy)
+
+    def _read_copy(self, root, *, baseline=None):
+        txn = Transaction(root)
+        if baseline is None: baseline = txn.snapshot(root)
+        state = self._read_verified_copy(root, baseline)
+        require(txn.snapshot(root) == baseline, 'Active store changed during read')
+        return state
 
     def _validate_stage(self, root, payload):
         observed = self.read_raw(root)
@@ -323,7 +327,7 @@ class FullStoreFacade:
                 self._check_selection(service.root, self.selection, identity)
                 baseline = service.txn.snapshot(service.root)
                 service._observation = None
-                state = self._read_copy(service.root) if baseline is not None else None
+                state = self._read_verified_copy(service.root, baseline) if baseline is not None else None
                 status = dict(service.status(), protocol='transaction-v3')
                 require(parse_wire_generation(status['generation'])[1] == baseline,
                         'Generation changed during load')
@@ -342,7 +346,7 @@ class FullStoreFacade:
                     binding, baseline = parse_wire_generation(expected)
                     if binding != service._binding or baseline != service.txn.snapshot(service.root):
                         raise StaleGeneration('Scoped generation changed')
-                    base = self._read_copy(service.root)
+                    base = self._read_copy(service.root, baseline=baseline)
                     from server_modules.eve_state_store_scoped_merge import merge_scoped_state
                     payload = merge_scoped_state(base, payload, layer=identity[0], workspace_id=identity[1], category_name=identity[2])
                 validate_payload(payload)

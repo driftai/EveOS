@@ -112,6 +112,36 @@ class HelperContracts(unittest.TestCase):
         (self.default/'_meta'/'normalized.txt').unlink(); before=scan(self.default)
         state,status=self.facade.load(); self.assertEqual(label(state),'old'); self.assertEqual(scan(self.default),before)
         self.assertFalse((self.default/'_meta'/'normalized.txt').exists()); self.assertNotEqual(status['generation'],token)
+    def test_load_scan_budget(self):
+        from server_modules import eve_state_store_transaction as core
+        token = self.save('old')
+        with patch.object(core, 'scan', wraps=core.scan) as scans:
+            state, status = self.facade.load()
+        self.assertEqual(scans.call_count, 3)
+        self.assertEqual(status['generation'], token)
+        self.assertEqual(label(state), 'old')
+
+    def test_copy_mismatch_rejected_before_reader(self):
+        self.save('old'); original = shutil.copytree
+        def corrupt(source, target, *args, **kwargs):
+            value = original(source, target, *args, **kwargs)
+            if Path(source) == self.default:
+                (Path(target)/'_meta'/'state.json').write_text('{}', encoding='utf8')
+            return value
+        with patch('server_modules.eve_state_store_transaction_facade.shutil.copytree', side_effect=corrupt), patch.object(self.facade, 'read_raw') as reader:
+            self.assertRaisesRegex(ValueError, 'Read snapshot changed', self.facade.load)
+            reader.assert_not_called()
+
+    def test_live_mutation_during_disposable_read_rejected(self):
+        self.save('old'); original = self.facade.read_raw
+        def mutate(copy):
+            value = original(copy)
+            (self.default/'external.txt').write_text('external mutation', encoding='utf8')
+            return value
+        with patch.object(self.facade, 'read_raw', side_effect=mutate):
+            self.assertRaisesRegex(ValueError, 'Generation changed during load', self.facade.load)
+        self.assertEqual((self.default/'external.txt').read_text(), 'external mutation')
+
     def test_stale_and_advisory_rejected(self):
         from server_modules.eve_state_store_transaction import StaleGeneration
         old=self.save('old'); new=self.save('new')

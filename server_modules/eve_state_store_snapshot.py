@@ -58,7 +58,7 @@ def check_expected(service, expected):
     return baseline
 
 
-def canonical_snapshot(facade, root):
+def canonical_snapshot(facade, root, *, baseline=None):
     # Validate a disposable read, not the source itself. Do not rewrite a
     # source or discard unknown files just to build a logical export.
     from server_modules.eve_state_store_transaction_facade import validate_payload
@@ -68,7 +68,7 @@ def canonical_snapshot(facade, root):
     header = json.loads(meta.read_text(encoding='utf8'))
     require(header.get('format') == 'eveos.modular-state.v1' and header.get('version') == 1, 'Unsupported snapshot format')
     ordinary(root/'_meta'/'config.json', False)
-    state = facade._read_copy(root)
+    state = facade._read_copy(root, baseline=baseline)
     validate_payload(state)
 
 
@@ -91,7 +91,7 @@ def backup_snapshot(facade, destination, *, expected, checkpoint=lambda phase: N
     with pair(facade, destination) as (service, txn):
         baseline = check_expected(service, expected)
         require(baseline is not None and not exists(txn.root), 'Backup requires existing source and absent destination')
-        canonical_snapshot(facade, service.root)
+        canonical_snapshot(facade, service.root, baseline=baseline)
         def write(stage):
             copy_verified(service.root, stage, baseline, txn)
             return {'ok':True}
@@ -108,7 +108,7 @@ def restore_snapshot(facade, source, *, expected, source_fingerprint, checkpoint
     with pair(facade, source) as (service, incoming):
         baseline = check_expected(service, expected)
         require(incoming.snapshot(incoming.root) == wanted, 'Source fingerprint mismatch')
-        canonical_snapshot(facade, incoming.root)
+        canonical_snapshot(facade, incoming.root, baseline=wanted)
         service._observation = None
         def write(stage):
             copy_verified(incoming.root, stage, wanted, incoming)

@@ -75,6 +75,22 @@ class HelperContracts(unittest.TestCase):
         full,_=self.select(self.root);self.assertEqual(len(full['bookmarks']['links']),4)
         self.assertEqual(full['audioflix'],base['audioflix']);self.assertEqual(full['knowledge'],base['knowledge']);self.assertEqual(full['bookmarks']['config'],base['bookmarks']['config'])
         self.assertEqual([r for r in full['bookmarks']['links'] if r['workspace']=='other'],[r for r in base['bookmarks']['links'] if r['workspace']=='other'])
+    def test_scoped_save_scan_budget_and_external_mutation(self):
+        from server_modules import eve_state_store_transaction as core
+        state,status=self.select(self.card);state['bookmarks']['links'][0]['title']='changed'
+        with patch.object(core,'scan',wraps=core.scan) as scans:
+            self.facade.save(state,expected=status['generation'])
+        self.assertEqual(scans.call_count,9)
+        state,status=self.facade.load();original=self.facade.read_raw
+        def mutate(copy):
+            value=original(copy)
+            (self.root/'external.txt').write_text('external',encoding='utf8')
+            return value
+        with patch.object(self.facade,'read_raw',side_effect=mutate):
+            self.assertRaisesRegex(ValueError,'Active store changed during read',self.facade.save,state,expected=status['generation'])
+        self.assertEqual((self.root/'external.txt').read_text(),'external')
+        self.assertFalse(self.facade.service.txn.control.exists())
+
     def test_scope_payload_collision_and_global_edit(self):
         state,status=self.select(self.card);before=scan(self.root)
         state['bookmarks']['links'][0]['id']='shared-a';self.assertRaises(ValueError,self.facade.save,state,expected=status['generation'])
