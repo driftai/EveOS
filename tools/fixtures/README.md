@@ -21,7 +21,7 @@ Use a fresh output path for every run. Select one or more `--fixture` IDs or `--
 ## Profiles and outcomes
 
 - `quick`: strict conditional selection, small comparable disk profile, literal consumer inventory. The historical `storage.selection.characterize` lane is retained as an explicit historical oracle for the pre-repair backend; it must fail on repaired behavior rather than misrepresent old findings. Exit 3 indicates characterization, not a safety PASS.
-- `browser`: five loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services.
+- `browser`: seven loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services.
 - `crash`: 14 abrupt-process snapshot cases against disposable synthetic datapacks using real storage code. This is not physical power-loss proof.
 - `performance`: same 120/13200 bookmark fixture and operation order; 3 MiB synthetic knowledge. Heavy work requires `--allow-heavy`; timing lanes are sequential. Phase timings overlap. Compare matching fixture version, environment, file/operation counts and scan calls; do not infer causation from a single wall-time comparison.
 - `all`: all strict current registered fixture capabilities, including conditional selection; excludes the deliberately historical characterization alternative. Any strict selection failure blocks full qualification. Other lanes still run. Additional families should be admitted through catalog, adapter and tests, not archive-local scripts.
@@ -83,3 +83,7 @@ Use `npm run test:reporter-contract` and explicit `node --test --test-reporter=t
 `storage.browser.selection` qualifies source-wire preservation before a reviewed commit, held local state, authoritative readback, equality-only explicit reconciliation and lost-ACK reload/second-tab recovery. The journal is never auto-cleared or replayed. The internal commit/reconcile methods are not wired into Settings. Actual local target application and cross-tab application ownership remain held.
 
 A source-unchanged readback does not authorize clearing a selection journal after an uncertain dispatch; a late server request could still commit. This state stays held.
+
+### Storage v8 — explicit reviewed local application
+
+The existing selection fixture now exercises separate confirmed local application, origin-wide exclusive Web Locks contention, preservation of post-review edits, partial-apply hold, no automatic retry and independent equality reconciliation. The original wire remains pending after application. Actual Store persistence, uncooperative tabs, insecure origins and uncertain-source settlement are not qualified by the synthetic Store fixture. Existing disk workloads are unchanged.

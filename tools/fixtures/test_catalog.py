@@ -7,7 +7,7 @@ r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
     def test_unique(self):self.assertEqual(len(self.ids),16)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),178)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),187)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),15)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
@@ -21,7 +21,7 @@ class CatalogTests(unittest.TestCase):
     def test_reviewed_commit(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-commit'])],[('storage.selection.commit',26)])
     def test_selection_journal(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-journal'])],[('storage.browser.selection',30)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-journal'])],[('storage.browser.selection',39)])
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError,'UNKNOWN_FIXTURE'):r.plan(self.data,self.ids,names=['unknown'])
     def test_heavy(self):

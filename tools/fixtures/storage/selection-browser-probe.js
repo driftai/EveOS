@@ -1,9 +1,9 @@
-// Isolated full-root review and journaled commit; no browser apply is authorized.
+// Isolated full-root review, journaled commit and explicitly held local application.
 window.runProbe = async function () {
  const ns=window.EveDataStore._modularSync, copy=x=>JSON.parse(JSON.stringify(x)), rows=[], findings=[], requests=[];
- let local=copy(window.fixture), lose=false, applies=0, onCommit=null;
+ let local=copy(window.fixture), lose=false, applies=0, onCommit=null, applyMode="normal";
  window.eveState={config:{},get links(){return local.bookmarks.links;}};
- window.EveDataStore.Store={captureState:()=>copy(local),applyState:x=>{local=copy(x);applies++;return true;}};
+ window.EveDataStore.Store={captureState:()=>copy(local),applyState:x=>{applies++;if(applyMode==="partial"){local.bookmarks.config.marker="partial-apply";return true;}local=copy(x);return true;}};
  ns.withOperationMonitor=async fn=>fn(); const req=ns.requestJson;
  ns.requestJson=async(url,opts)=>{if(url.endsWith('/selection-commit'))await onCommit?.(); const r=await req(url,opts);requests.push({url,method:opts?.method||'GET',status:r.status});if(lose&&url.endsWith('/selection-commit'))throw Error('simulated lost ACK');return r;};
  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
@@ -36,14 +36,28 @@ window.runProbe = async function () {
   check('selection-pending-blocks-backup',!(await ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:window.snapshotPaths.dirty})).ok&&!requests.some(r=>r.url.endsWith('/backup-layer')&&r.status===400));
   check('selection-unequal-local-resolution-held',!(await ns.resolveReviewedSelection({confirmed:true,id:saved.id,generation:observed.generation})).ok&&marker(local)==='source-newer'&&applies===0);
   check('selection-generic-resolution-held',!(await ns.resolveTransactionRecovery({decision:'keep-reviewed-remote',id:saved.id,expectedGeneration:observed.generation})).ok);
-  // Synthetic fixture simulates an independently reviewed local replacement;
-  // the production selection API itself does not apply it.
-  await canonical();check('selection-equality-resolution',(await ns.resolveReviewedSelection({confirmed:true,id:saved.id,generation:observed.generation})).ok&&!(await ns.inspectTransactionRecovery()).pending&&applies===0);
+  const choice={confirmed:true,id:saved.id,generation:observed.generation};
+  check('selection-application-confirmation-required',!(await ns.applyReviewedSelection({...choice,confirmed:false})).ok&&applies===0);
+  check('selection-application-stale-generation-held',!(await ns.applyReviewedSelection({...choice,generation:sourceGen})).ok&&applies===0);
+  edit('unsaved-after-commit');check('selection-application-dirty-held',!(await ns.applyReviewedSelection(choice)).ok&&marker(local)==='unsaved-after-commit'&&applies===0);
+  local=JSON.parse(saved.wire);ns.invalidateLocalStateHash();
+  check('selection-application-lock-contention',await navigator.locks.request('eve.modular.selection-resolution.v1',async()=>!(await ns.applyReviewedSelection(choice)).ok&&!(await ns.resolveReviewedSelection(choice)).ok&&applies===0));
+  applyMode='partial';const partial=await ns.applyReviewedSelection(choice);applyMode='normal';
+  check('selection-partial-apply-held',!partial.ok&&applies===1&&marker(local)==='partial-apply'&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire);
+  check('selection-partial-no-reapply',!(await ns.applyReviewedSelection(choice)).ok&&applies===1);
+  // The fixture explicitly restores the preserved source bytes; no automatic retry.
+  local=JSON.parse(saved.wire);ns.invalidateLocalStateHash();
+  const applied=await ns.applyReviewedSelection(choice);
+  check('selection-explicit-application',applied.ok&&applied.applied===true&&applied.requiresReconciliation&&marker(local)==='initial'&&applies===2);
+  check('selection-application-keeps-journal',(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&ns.state.transactionGeneration===sourceGen);
+  const again=await ns.applyReviewedSelection(choice);
+  check('selection-already-applied-no-replay',again.ok&&again.applied===false&&applies===2&&commits()===1);
+  check('selection-equality-resolution',(await ns.resolveReviewedSelection(choice)).ok&&!(await ns.inspectTransactionRecovery()).pending&&applies===2);
   check('selection-original-wire-archived',(await ns.inspectTransactionRecovery({archiveId:saved.id,includeWire:true})).pending?.wire===saved.wire);
   const back=await ns.reviewStoreSelection(sourcePath);check('selection-review-return-root',back.ok&&back.targetPath===sourcePath&&back.targetFingerprint===sourceGen.slice(68));
   lose=true;const lost=await ns.commitReviewedStoreSelection(back,true);lose=false;
   const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
-  check('selection-lost-ack-held',!lost.ok&&pending?.kind==='selection'&&pending.targetPath===sourcePath&&marker(JSON.parse(pending.wire))==='initial'&&marker(local)==='initial'&&commits()===2&&applies===0);
+  check('selection-lost-ack-held',!lost.ok&&pending?.kind==='selection'&&pending.targetPath===sourcePath&&marker(JSON.parse(pending.wire))==='initial'&&marker(local)==='initial'&&commits()===2&&applies===2);
   const recovered=await ns.inspectReviewedSelection();check('selection-lost-ack-target-observed',recovered.outcome==='target-reviewed'&&recovered.id===pending.id);
   check('selection-lost-ack-no-replay',!(await ns.contextSyncApi.pullNow())&&commits()===2&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:sourceGen.slice(68),targetFingerprint:snapshot.sourceFingerprint});

@@ -222,26 +222,76 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: true, id: entry.pending.id, outcome, generation: observed?.token || '' };
         } catch { return selectionFail(); } finally { ns.state.transactionBusy = false; }
     }
-    // Explicit reconciliation is intentionally equality-only. A future UI may
-    // review and apply a target; this slice never discards local contents.
-    async function resolveReviewedSelection(options = {}) {
-        const state = ns.state;
-        if (!ns.isHttpContext() || state.transactionBusy || options.confirmed !== true || !validId(options.id) || !existingToken(options.generation)) return selectionFail();
+    // Serialize explicit local application and equality reconciliation across
+    // cooperating tabs. Unsupported/insecure origins fail closed. This lock
+    // is not a substitute for the durable journal or server generation.
+    async function withSelectionResolution(options, action) {
+        const state = ns.state, locks = window.navigator?.locks;
+        if (!ns.isHttpContext() || state.transactionBusy || typeof locks?.request !== 'function'
+            || options.confirmed !== true || !validId(options.id) || !existingToken(options.generation)) return selectionFail();
         state.transactionBusy = true;
         try {
-            const entry = await readJournal(), record = entry.pending, epoch = state.localStateEpoch;
-            if (!entry.ok || record?.kind !== 'selection' || record.id !== options.id) return selectionFail();
-            const before = await selectionCapture(), observed = await readSelectionAuthority(), after = await selectionCapture();
-            // Source-unchanged cannot prove a lost request will never reach the server.
-            if (classifySelection(record, observed) !== 'target-reviewed' || observed.token !== options.generation
-                || epoch !== state.localStateEpoch || !selectionSame(before, after)
-                || !ns.transactionEquivalent(JSON.parse(after.json), observed.state)
-                || !await finishTransactionJournal(record, true)) return selectionFail();
-            ns.acceptTransaction(after.hash, observed.status);
-            return { ok: true, archivedId: record.id, generation: observed.token };
+            return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true },
+                lock => lock ? action() : selectionFail());
         } catch { return selectionFail(); } finally { state.transactionBusy = false; }
     }
-    Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, resolveReviewedSelection });
+    async function reviewedSelectionLocal(options) {
+        const entry = await readJournal(), record = entry.pending, epoch = ns.state.localStateEpoch;
+        if (!entry.ok || record?.kind !== 'selection' || record.id !== options.id) return null;
+        const before = await selectionCapture(), observed = await readSelectionAuthority(), after = await selectionCapture();
+        const witness = await readJournal();
+        if (classifySelection(record, observed) !== 'target-reviewed' || observed.token !== options.generation
+            || epoch !== ns.state.localStateEpoch || !selectionSame(before, after)
+            || !witness.ok || !samePending(witness.pending, record)) return null;
+        return { record, observed, after, epoch };
+    }
+    // Explicit target application is a separate stage. Keep the old wire in
+    // the pending journal even after equality: a later explicit reconciliation
+    // must independently review local/remote state before archiving it.
+    async function applyReviewedSelection(options = {}) {
+        return withSelectionResolution(options, async () => {
+            const state = ns.state, review = await reviewedSelectionLocal(options);
+            if (!review) return selectionFail();
+            const { record, observed, after, epoch } = review;
+            const local = JSON.parse(after.json);
+            state.transactionConflict = 'selection-application-pending';
+            if (ns.transactionEquivalent(local, observed.state))
+                return { ok: true, applied: false, requiresReconciliation: true, id: record.id, generation: observed.token };
+            // Never overwrite edits made after capturing the original source.
+            if (!ns.transactionEquivalent(local, JSON.parse(record.wire)) || epoch !== state.localStateEpoch) return selectionFail();
+            state.applyingRemoteState = true;
+            try {
+                if (ns.getStore()?.applyState(observed.state) !== true) return selectionFail();
+                ns.invalidateLocalStateHash?.();
+                ns.refreshUiAfterRemoteApply();
+                const appliedEpoch = state.localStateEpoch, applied = await selectionCapture();
+                const fresh = await readSelectionAuthority(), final = await selectionCapture(), witness = await readJournal();
+                if (appliedEpoch !== state.localStateEpoch || !selectionSame(applied, final)
+                    || classifySelection(record, fresh) !== 'target-reviewed' || fresh.token !== observed.token
+                    || !ns.transactionEquivalent(JSON.parse(final.json), fresh.state)
+                    || !witness.ok || !samePending(witness.pending, record)) return selectionFail();
+                return { ok: true, applied: true, requiresReconciliation: true, id: record.id, generation: fresh.token };
+            } finally { state.applyingRemoteState = false; }
+        });
+    }
+    async function resolveReviewedSelection(options = {}) {
+        return withSelectionResolution(options, async () => {
+            const state = ns.state, review = await reviewedSelectionLocal(options);
+            if (!review) return selectionFail();
+            const { record, observed, after, epoch } = review;
+            // Source-unchanged cannot prove a lost request will never reach the server.
+            if (epoch !== state.localStateEpoch || !ns.transactionEquivalent(JSON.parse(after.json), observed.state)
+                || !await finishTransactionJournal(record, true)) return selectionFail();
+            const final = await selectionCapture();
+            if (epoch !== state.localStateEpoch || !selectionSame(after, final)) {
+                state.transactionConflict = 'selection-post-archive-divergence';
+                return selectionFail();
+            }
+            ns.acceptTransaction(final.hash, observed.status);
+            return { ok: true, archivedId: record.id, generation: observed.token };
+        });
+    }
+    Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, applyReviewedSelection, resolveReviewedSelection });
     Object.assign(ns, { hasTransactionJournalFence, beginTransactionJournal, finishTransactionJournal,
         transactionJournalReady, inspectTransactionRecovery, resolveTransactionRecovery });
     async function syncNow(force = true) {
