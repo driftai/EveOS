@@ -67,8 +67,15 @@ window.runProbe = async function () {
   mode='drift';check('selection-owner-flush-target-drift-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&marker(local)==='during-owner-flush');
   await canonical();mode='pass';const persisted=await ns.persistReviewedSelectionOwners(choice);
   check('selection-owner-flush-qualified-journal-retained',persisted.ok&&persisted.ownersPersisted&&persisted.requiresReconciliation&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&commits()===1&&applies===2);
+  check('selection-equality-resolution-held',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&applies===2);
   delete window.EveCoreStorage;
-  check('selection-equality-resolution',(await ns.resolveReviewedSelection(choice)).ok&&!(await ns.inspectTransactionRecovery()).pending&&applies===2);
+  check('selection-no-owners-resolution-held',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
+  // Fixture-only direct CAS proof, not a production settlement route. This
+  // permits the independent lost-ACK return scenario in this disposable case.
+  const raw=await IDBStore.get('eve.modular.transaction.pending.v1');
+  check('selection-archive-primitive',await ns.finishTransactionJournal(raw,true)&&!(await ns.inspectTransactionRecovery()).pending);
+  const final=ns.transactionPayload(await ns.captureStatePayloadAsync({forceFresh:true}));
+  ns.acceptTransaction(final.hash,(await load()).payload.status);
   check('selection-original-wire-archived',(await ns.inspectTransactionRecovery({archiveId:saved.id,includeWire:true})).pending?.wire===saved.wire);
   const back=await ns.reviewStoreSelection(sourcePath);check('selection-review-return-root',back.ok&&back.targetPath===sourcePath&&back.targetFingerprint===sourceGen.slice(68));
   lose=true;const lost=await ns.commitReviewedStoreSelection(back,true);lose=false;

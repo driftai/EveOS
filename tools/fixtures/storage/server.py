@@ -36,6 +36,9 @@ if lane in ('store','store-apply','selection-store'):
     files['/store-seed.js']=Path(__file__).with_name('store-seed.js')
     files['/audio-recovery.js']=source/'js/modules/features/audioflix/audioflix.state.recovery.js'
     intro+='<script src="/store-seed.js"></script><script src="/audio-recovery.js"></script>'
+    if lane=='selection-store':
+        files['/audio-mirror.js']=source/'js/modules/features/audioflix/audioflix.state.mirror.js'
+        intro+='<script src="/audio-mirror.js"></script>'
     store_paths=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())['storePaths']
     for i,name in enumerate(store_paths):
         key=f'/store/{i}.js';files[key]=source/name;intro+=f'<script src="{key}"></script>'

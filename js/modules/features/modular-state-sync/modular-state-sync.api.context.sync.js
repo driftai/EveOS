@@ -308,17 +308,11 @@ window.EveDataStore = window.EveDataStore || {};
         return withSelectionResolution(options, async () => {
             const state = ns.state, review = await reviewedSelectionLocal(options);
             if (!review) return selectionFail();
-            const { record, observed, after, epoch } = review;
-            // Source-unchanged cannot prove a lost request will never reach the server.
-            if (epoch !== state.localStateEpoch || !ns.transactionEquivalent(JSON.parse(after.json), observed.state)
-                || !await finishTransactionJournal(record, true)) return selectionFail();
-            const final = await selectionCapture();
-            if (epoch !== state.localStateEpoch || !selectionSame(after, final)) {
-                state.transactionConflict = 'selection-post-archive-divergence';
-                return selectionFail();
-            }
-            ns.acceptTransaction(final.hash, observed.status);
-            return { ok: true, archivedId: record.id, generation: observed.token };
+            // Equality and the seven core keys are not enough to attest every
+            // recovery owner, dashboard boot, or nonparticipating tabs. No
+            // selection journal archival is authorized by this resolver yet.
+            state.transactionConflict = 'selection-settlement-ownership-held';
+            return selectionFail();
         });
     }
     Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });

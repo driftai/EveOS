@@ -3,6 +3,7 @@
     'use strict';
     if (window.EveAudioflixRecoveryMirror) return;
     const caches = new Map(), flights = new Map(), writes = new Map();
+    let writeEpoch = 0;
     const keyFor = key => `audioflix-recovery-v1:${key}`;
     const structureKey = key => `${keyFor(key)}:structure`;
     const revision = state => Math.max(0, Number(state?.durabilityRevision) || 0);
@@ -115,18 +116,25 @@
             const full = envelope(captured.body), structural = envelope(journal.body);
             const savedStructure = await store.setIf(structureKey(key), structural,
                 previous => current(options) && accepts(previous, structural, options));
-            if (!current(options)) return failure('superseded', 'Recovery generation changed');
+            if (!savedStructure || !current(options)) {
+                caches.delete(key);
+                return failure(current(options) ? 'guard' : 'superseded', 'Structural recovery write was not acknowledged');
+            }
             let accepted = true;
             const saved = await store.setIf(keyFor(key), full,
                 previous => { accepted = current(options) && accepts(previous, full, options); return accepted; },
                 options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {});
-            if (!saved) return failure(accepted ? 'storage' : (current(options) ? 'guard' : 'superseded'),
-                accepted ? 'Recovery transaction aborted' : 'Newer recovery state rejected this write');
+            if (!saved || !current(options)) {
+                caches.delete(key);
+                return failure(!current(options) ? 'superseded' : accepted ? 'storage' : 'guard',
+                    'Full recovery write was not acknowledged for the current generation');
+            }
             // Owned decoded values, never the mutable state supplied by the caller.
             caches.set(key, { state: captured.value, structure: savedStructure ? journal.value : old.structure,
                 damaged: false, present: true });
             return { written: true, kind: 'indexeddb', reason: '', structureWritten: savedStructure };
         } catch (error) {
+            caches.delete(key);
             return failure(current(options) ? 'storage' : 'superseded', String(error?.message || error));
         }
     }
@@ -134,12 +142,44 @@
     function write(key, state, options = {}) {
         // Public callers without an owner fence must detach before the first await.
         const input = typeof options.isCurrent === 'function' ? state : JSON.parse(JSON.stringify(state));
+        writeEpoch += 1;
         const previous = writes.get(key) || Promise.resolve();
         const next = previous.catch(() => {}).then(() => performWrite(key, input, options));
         writes.set(key, next);
         const cleanup = () => { if (writes.get(key) === next) writes.delete(key); };
         void next.then(cleanup, cleanup);
         return next;
+    }
+
+    // Raw, cache-independent witness. This verifies IndexedDB copies only; it
+    // does not authorize settlement or attest legacy localStorage recovery.
+    async function verifyIndexedPersistence(key, expected) {
+        const held = () => ({ ok: false, indexedOnly: true });
+        const store = window.IDBStore, guard = window.EveAudioflixStateRecovery;
+        if (!valid(expected) || !store?.get || !store?.isAvailable || !guard?.captureStructure || writes.has(key)) return held();
+        const epoch = writeEpoch;
+        const canonical = value => JSON.stringify(value, (_, v) => valid(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        const unchanged = () => epoch === writeEpoch && !writes.has(key) && store.isAvailable() === true;
+        try {
+            const sealed = JSON.parse(JSON.stringify(expected));
+            const topology = guard.captureStructure(sealed);
+            delete topology.savedAt;
+            let previous;
+            for (let pass = 0; pass < 2; pass++) {
+                const pair = await Promise.all([store.get(keyFor(key)), store.get(structureKey(key))]);
+                if (!unchanged() || pair.some(v => !v || v.format !== 1 || v.revision !== revision(sealed)
+                    || v.updated !== updated(sealed) || v.count !== guard.countEntries(sealed))) return held();
+                const [full, structure] = await Promise.all(pair.map(decode));
+                if (!full || !structure || !Number.isFinite(structure.savedAt)) return held();
+                const { savedAt, ...owned } = structure;
+                if (canonical(full) !== canonical(sealed) || canonical(owned) !== canonical(topology)) return held();
+                const raw = await Promise.all(pair.map(v => v.body.text()));
+                if (!unchanged() || (previous && JSON.stringify(raw) !== JSON.stringify(previous))) return held();
+                previous = raw;
+            }
+            return unchanged() ? { ok: true, indexedOnly: true, keysVerified: 2, passes: 2 } : held();
+        } catch { return held(); }
     }
 
     async function restoreConfig(config, key = 'eveAudioflixFallbackState') {
@@ -185,5 +225,5 @@
         };
     }
 
-    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, restoreConfig, protectPendingClose, createWriter });
+    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, restoreConfig, protectPendingClose, createWriter });
 })();

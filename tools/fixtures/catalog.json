@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 15,
+      "version": 16,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     },
     "engineering": {
@@ -227,12 +227,13 @@
       "adapter": "browser",
       "lane": "selection",
       "cost": "normal",
-      "expected": 45,
+      "expected": 47,
       "capabilities": [
         "http",
         "browser",
         "selection-journal",
-        "reviewed-owner-flush"
+        "reviewed-owner-flush",
+        "selection-settlement-fence"
       ],
       "qualification": "strict"
     },
@@ -242,13 +243,14 @@
       "adapter": "browser",
       "lane": "selection-store",
       "cost": "normal",
-      "expected": 75,
+      "expected": 98,
       "capabilities": [
         "http",
         "browser",
         "actual-store-selection",
         "integrated-store-owner-durability",
-        "reviewed-full-replacement"
+        "reviewed-full-replacement",
+        "audioflix-indexed-mirror-witness"
       ],
       "qualification": "strict"
     },

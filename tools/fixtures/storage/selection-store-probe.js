@@ -1,6 +1,8 @@
 // Real Store facade selection: disposable HTTP/DOM, actual capture/apply modules.
 // Initial globals are seeded only by runProbe. Fresh pages invoke the real owner loaders.
 // This qualifies explicit owned replacement, not full dashboard boot, mirror or settlement.
+const mirrorKey='dex-ap26-isolated-audio-mirror', mirrorFull='audioflix-recovery-v1:'+mirrorKey, mirrorStructure=mirrorFull+':structure';
+const mirrorState=rev=>({durabilityRevision:rev,durabilityUpdatedAt:1700000000000+rev,music:[{id:'fixture-song',title:'Revision '+rev,folder:'Folder',localPath:'fixture/song.mp3'}],soundboard:[],musicFolders:['Folder'],musicGroups:['Group '+rev],musicGroupMap:{'fixture-song':['Group '+rev]}});
 const ownerTarget=state=>({eveV22Data:state.bookmarks.links,eveV22BookmarkFolders:state.bookmarks.folders,
  eveV22QuickPins:state.bookmarks.pins,eveV22ConstellationDetached:{},
  eveV22Config:{...state.bookmarks.config,audioflix:state.audioflix},eveLibraryData:state.library.categories,
@@ -83,6 +85,40 @@ window.runProbe = async function () {
   check('integrated-final-store-equality',ns.transactionEquivalent(await capture(),target.state));
   check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
   check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
+  check('integrated-settlement-fails-closed',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  const mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery, db=window.IDBStore;
+  const v1=mirrorState(1),v2=mirrorState(2),v3=mirrorState(3);
+  check('mirror-native-owner-ready',typeof mirror?.verifyIndexedPersistence==='function'&&typeof guard?.captureStructure==='function');
+  check('mirror-absent-refused',!(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
+  check('mirror-initial-write',(await mirror.write(mirrorKey,v1)).written===true);
+  const initial=await mirror.verifyIndexedPersistence(mirrorKey,v1);
+  check('mirror-raw-two-pass',initial.ok&&initial.indexedOnly&&initial.keysVerified===2&&initial.passes===2);
+  const setIf=db.setIf;let fullAttempts=0;
+  db.setIf=function(k,...args){if(k===mirrorFull)fullAttempts++;return k===mirrorStructure?Promise.resolve(false):setIf.call(this,k,...args);};
+  let rejected;try{rejected=await mirror.write(mirrorKey,v2);}finally{db.setIf=setIf;}
+  check('mirror-structure-refusal-held',rejected.written===false&&fullAttempts===0&&(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
+  db.setIf=function(k,...args){return k===mirrorFull?Promise.resolve(false):setIf.call(this,k,...args);};
+  try{rejected=await mirror.write(mirrorKey,v2);}finally{db.setIf=setIf;}
+  check('mirror-full-refusal-held',rejected.written===false&&!(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok&&!(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
+  const full=await db.get(mirrorFull),structure=await db.get(mirrorStructure);
+  check('mirror-partial-structure-preserved',full.revision===1&&structure.revision===2&&JSON.parse(await structure.body.text()).musicGroups.includes('Group 2'));
+  check('mirror-retry-qualified',(await mirror.write(mirrorKey,v2)).written===true&&(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
+  check('mirror-stale-expected-refused',!(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
+  // A raw mutation invalidates verification even when the owner's cache still looks good.
+  const good=await db.get(mirrorStructure);
+  const altered=JSON.parse(await good.body.text());altered.musicGroups=['Wrong topology'];
+  check('mirror-fixture-drift-written',await db.set(mirrorStructure,{...good,body:new Blob([JSON.stringify(altered)],{type:'application/json'})}));
+  check('mirror-cache-not-authority',mirror.peek(mirrorKey)?.structure?.musicGroups.includes('Group 2')&&!(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
+  check('mirror-fixture-drift-restored',await db.set(mirrorStructure,good));
+  let writes=0;const set=db.set;
+  db.set=function(...args){writes++;return set.apply(this,args);};db.setIf=function(...args){writes++;return setIf.apply(this,args);};
+  try{check('mirror-verifier-read-only',(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok&&writes===0);}finally{db.set=set;db.setIf=setIf;}
+  const queued=mirror.write(mirrorKey,v3);
+  check('mirror-pending-write-refused',!(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
+  check('mirror-final-write',(await queued).written===true&&(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok);
+  check('mirror-legacy-preference-gap',guard.prefer(v1,v3)===v3);
+  check('mirror-legacy-additive-topology-gap',guard.applyStructureSnapshot(JSON.parse(JSON.stringify(v1)),guard.captureStructure(v3)).musicGroups.includes('Group 3'));
+  check('mirror-no-settlement-authority',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
   // Leave the journal pending even after owner persistence.
   return {status:'QUALIFIED',rows,findings,requests,timings:[]};
@@ -109,6 +145,8 @@ window.runReloadProbe=async function(){
   check('replacement-fresh-library-absent',!Object.prototype.hasOwnProperty.call(lib.State.getAllLibraries(),'main::SourceOnly'));
   check('replacement-fresh-knowledge-absent',localStorage.getItem('sourceonly_wikiEntries')===null&&localStorage.getItem('unrelated-fixture-key')==='keep');
   check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
+  check('mirror-fresh-raw-witness',(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(3))).ok);
+  check('mirror-fresh-stale-refused',!(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(2))).ok);
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);
   return {status:'QUALIFIED',rows,requests};
