@@ -1,0 +1,75 @@
+"""Characterize real selection HTTP boundaries on an empty disposable fixture."""
+import argparse, json, os, sys, threading, copy
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
+
+def run(source,case,out,policy):
+    assert policy in ("observed-gap","conditional")
+    assert Path.cwd().resolve()==case and not any(case.iterdir()) and source not in case.parents and case not in source.parents
+    sys.path.insert(0,str(source/'tools/smoke'))
+    from modular_storage_facade_smoke import install_scope, payload, request_json
+    install_scope(source)
+    os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='1';os.environ['EVEOS_STORAGE_SCOPED_GATE']='1'
+    from server_modules import eve_state_store as api
+    from server_modules.eve_state_store_transaction import Transaction
+    root=case/'data'/'modular-state'; assert api.get_active_store_root()==root
+    tx=Transaction(root); rows=[];findings=[];status='FAIL'
+    def check(name,v):
+        rows.append({'name':name,'pass':bool(v)}); assert v,name
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def do_GET(self):
+            url=urlsplit(self.path)
+            if not api.handle_get_request(self,url.path,parse_qs(url.query)): self.send_error(404)
+        def do_POST(self):
+            if not api.handle_post_request(self,self.path):self.send_error(404)
+    try:
+        with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            def req(path,body=None,token=None):return request_json(server.server_port,path,body,token)
+            def expect(code,path,body=None,token=None):
+                actual,value=req(path,body,token);assert actual==code,(path,actual,code);return value
+            def select(path,token=None,create=False):return req('path',{'path':str(path),'createIfMissing':create},token)
+            def load():return expect(200,'load')
+            try:
+                initial=load();token=initial['status']['generation'];check('absent-authoritative-generation',token.endswith(':absent'))
+                seed=payload('selection-fixture');seed['bookmarks']['links'].append({'id':'sibling','title':'Sibling','url':'https://example.invalid/sibling','workspace':'main','category':'Sibling'})
+                saved=expect(200,'save',seed,token);full=load();fulltoken=full['status']['generation'];before=tx.snapshot(root)
+                check('seed-three-bookmarks',len(full['state']['bookmarks']['links'])==3 and saved['status']['generation']==fulltoken)
+                tab=next(p.parent for p in root.rglob('tab.json') if json.loads(p.read_text(encoding='utf-8')).get('id')=='main')
+                card=next(p.parent for p in tab.rglob('card.json') if json.loads(p.read_text(encoding='utf-8')).get('categoryName')=='Fixture')
+                check('full-path-is-advisory',expect(200,'path')['selection']['layer']=='store' and expect(200,'status').get('savePrecondition') is False and 'generation' not in expect(200,'status'))
+                code,switched=select(card,fulltoken);check('card-selection-observed',code==200 and switched['selection']['layer']=='card' and switched['status'].get('savePrecondition') is False)
+                scoped=load();ct=scoped['status']['generation'];check('card-load-is-projection',len(scoped['state']['bookmarks']['links'])==1 and scoped['state']['metadata']['type']=='card' and ct[:67]!=fulltoken[:67])
+                check('selection-does-not-change-datapack',tx.snapshot(root)==before)
+                check('stale-full-save-rejected',req('save',full['state'],fulltoken)[0]==409 and tx.snapshot(root)==before)
+                # Characterize the known selection admission gap, not a safety PASS.
+                code,stale=select(tab,fulltoken)
+                if policy=='observed-gap':
+                    check('stale-path-request-observation',code==200 and stale['selection']['layer']=='tab')
+                    findings.append({'name':'stale-generation-path-switch-accepted','httpStatus':code,'defect':True})
+                else:
+                    check('stale-path-request-rejected',code==409 and load()['status']['generation']==ct and tx.snapshot(root)==before)
+                    code,stale=select(tab,ct);check('fresh-tab-selection-accepted',code==200 and stale['selection']['layer']=='tab')
+                workspace=load();check('tab-projection-observed',workspace['state']['metadata']['type']=='workspace' and len(workspace['state']['bookmarks']['links'])==2)
+                check('old-card-save-rejected-after-switch',req('save',scoped['state'],ct)[0]==409 and tx.snapshot(root)==before)
+                code,again=select(root)
+                if policy=='observed-gap':
+                    check('missing-path-token-observation',code==200 and again['selection']['layer']=='store')
+                    findings.append({'name':'missing-generation-path-switch-accepted','httpStatus':code,'defect':True})
+                else:
+                    wt=workspace['status']['generation'];check('missing-path-token-rejected',code==428 and load()['status']['generation']==wt and tx.snapshot(root)==before)
+                    code,again=select(root,wt);check('fresh-full-selection-accepted',code==200 and again['selection']['layer']=='store')
+                end=load();check('full-selection-epoch-rotated',end['status']['generation'][:67]!=fulltoken[:67] and end['state']['bookmarks']['links']==full['state']['bookmarks']['links'])
+                missing=case/'never-created';check('implicit-root-creation-held',select(missing,end['status']['generation'],True)[0]==400 and not missing.exists())
+                check('query-scoped-load-and-preview-held',req('load?layer=card&workspaceId=main&categoryName=Fixture')[0]==409 and req('path?layer=card&workspaceId=main&categoryName=Fixture')[0]==409)
+                check('direct-unsupported-operations-held',all(req(route,{})[0]==409 for route in ('pick-folder','normalize-filenames','backup-layer','import-layer')))
+                file=next(card.rglob('*.json'));check('file-selection-held',select(file,end['status']['generation'])[0]==400)
+                check('all-selection-observations-preserved-root',tx.snapshot(root)==before and load()['status']['generation']==end['status']['generation'])
+                status='CHARACTERIZED' if policy=='observed-gap' else 'PASS'
+            finally:server.shutdown();thread.join(10);assert not thread.is_alive()
+    finally:out.write_text(json.dumps({'status':status,'policy':policy,'rows':rows,'findings':findings},indent=2)+'\n',encoding='utf-8')
+    print('SELECTION_FIXTURE_'+status,len(rows),flush=True)
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)

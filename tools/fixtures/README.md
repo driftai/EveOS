@@ -1,0 +1,33 @@
+# EveOS fixture catalog
+
+Fixtures provision controlled synthetic environments. Tests assert contracts; smokes exercise subsystem behavior. The fixture catalog composes these, without replacing the smoke registry or creating a second runtime service. A fixture is versioned source, not a past PASS receipt.
+
+## Terminal entrypoint
+
+From a clean, explicit EveOS checkout (including a disposable held candidate):
+
+```powershell
+python -B tools/fixtures/run.py list
+python -B tools/fixtures/run.py plan --capability snapshot
+python -B tools/fixtures/run.py run --profile quick --out "$HOME\Downloads\EveOS-Diagnostics\Fixture-Quick-001"
+python -B tools/fixtures/run.py run --profile browser --browser-repo "$PWD" --out "$HOME\Downloads\EveOS-Diagnostics\Fixture-Browser-001"
+python -B tools/fixtures/run.py run --profile all --allow-heavy --browser-repo "$PWD" --out "$HOME\Downloads\EveOS-Diagnostics\Fixture-All-001"
+```
+
+The same entrypoints are registered as `npm run fixture:list`, `npm run fixture:plan -- ...`, `npm run fixture:run -- ...`, and `npm run test:fixture-catalog`. The lightweight catalog regression is part of the existing shared guardrail chain; expensive fixture runs remain explicit.
+
+Use a fresh output path for every run. Select one or more `--fixture` IDs or `--capability` tags, or combine them with a profile. `plan` is nonexecuting. The runner uses the checkout containing the runner; a separate clean candidate checkout can use `--browser-repo` solely for its existing Playwright installation. No package download, production server, real datapack, or chat history is needed. Transaction-v3 implementation and the declared existing smoke helpers must be present in that checkout; browser lanes require the existing pinned Playwright version (1.58.2) and Chromium. A missing dependency is a failure, never a skip or PASS.
+
+## Profiles and outcomes
+
+- `quick`: selection characterization (known historical gap), small comparable disk profile, literal consumer inventory. Exit 3 indicates characterization, not a safety PASS. `storage.selection.conditional` is the strict future target and deliberately fails until stale/missing selection tokens are rejected. It must remain failing until the backend supports that contract.
+- `browser`: five loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services.
+- `crash`: 14 abrupt-process snapshot cases against disposable synthetic datapacks using real storage code. This is not physical power-loss proof.
+- `performance`: same 120/13200 bookmark fixture and operation order; 3 MiB synthetic knowledge. Heavy work requires `--allow-heavy`; timing lanes are sequential. Phase timings overlap. Compare matching fixture version, environment, file/operation counts and scan calls; do not infer causation from a single wall-time comparison.
+- `all`: all strict current registered fixture capabilities, including conditional selection; excludes the deliberately historical characterization alternative. Until conditional selection is implemented, the full profile must report a failure for that lane. Other lanes still run. Additional families should be admitted through catalog, adapter and tests, not archive-local scripts.
+
+Exit 0 = PASS, 1 = failed/blocked, 3 = characterized with unresolved findings. Independent per-lane evidence and a source commit/tree witness are retained in the requested external directory. Never treat a partial `RUNNING` summary as a completed qualification. Keep the existing release, size/growth, registry and publication safeguards. Do not publish the output folder, actual receipts, real context, local paths, or logs.
+
+## Extending fixtures
+
+Maintain a stable capability ID, explicit version, adapter, cost, expected observations and prerequisite description. Prefer extending existing fixture helpers and smoke contracts over cloning an old runner. Preserve synthetic seeds and scenario meaning when making comparisons; if meaning changes, increment the family version and document the difference. Add negative/positive tests and independent evidence validators. No hidden execution on app startup, no live or personal data, no arbitrary command/URL catalog entries. All fixtures use external temporary data and loopback; use a clean candidate and preserve unrelated work. A held-source consumer must first use native continuity admission with the exact reconstructed source; the catalog cannot reconstruct a held tree or authorize publication. Publish only generic reviewed source and synthetic fixtures after existing qualification gates. Prior fixture evidence is reusable only when source, fixture and environment match; a new agent should discover the catalog directly from the repository.

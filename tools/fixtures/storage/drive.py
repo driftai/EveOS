@@ -1,0 +1,67 @@
+"""Run owned loopback fixture with a fresh browser; no live server or data."""
+import hashlib, json, os, subprocess, sys, time
+from pathlib import Path
+H=Path(__file__).resolve().parent
+
+def run_lane(repo,clone,t,out,lane):
+    case=t/('http-case-'+lane);case.mkdir();ready=t/('server-ready-'+lane+'.json')
+    env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}}
+    env.update(PYTHONDONTWRITEBYTECODE='1')
+    with (out/(lane+'-server.log')).open('wb') as log:
+        child=subprocess.Popen([sys.executable,'-I','-B',str(H/'server.py'),str(clone),str(case),str(ready),lane],cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT)
+        try:
+            deadline=time.monotonic()+30
+            while not ready.exists():
+                if child.poll() is not None or time.monotonic()>deadline:raise RuntimeError('Isolated HTTP startup failed')
+                time.sleep(.1)
+            port=json.loads(ready.read_bytes())['port'];assert isinstance(port,int) and 0<port<65536
+            with (out/(lane+'-browser.log')).open('wb') as b:
+                result=subprocess.run(['node',str(H/'browser.cjs'),str(repo),f'http://127.0.0.1:{port}/',str(out/(lane+'-browser.json')),lane],cwd=case,env=env,stdout=b,stderr=subprocess.STDOUT,timeout=200)
+            if result.returncode:raise RuntimeError('Browser qualification exited '+str(result.returncode))
+            data=json.loads((out/(lane+'-browser.json')).read_bytes())
+            expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
+            if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
+            if lane=='store':
+                for key in ('reload','secondTab'):
+                    ev=data.get(key,{})
+                    if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=['reload-no-fixture-pending-reseed', 'reload-exact-pending-wire-recovered', 'reload-conflict-reacquired', 'reload-no-write', 'reload-winner-preserved', 'reload-journal-still-exact'] or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Journal reload/tab evidence incomplete: '+key)
+            if lane=='backup':
+                root=case/'snapshot-good';files=[]
+                if not root.is_dir() or (case/'snapshot-dirty').exists() or (case/'snapshot-stale').exists():raise RuntimeError('Snapshot destination witness mismatch')
+                for path in sorted(root.rglob('*')):
+                    if path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&0x400:raise RuntimeError('Unexpected snapshot link')
+                    if path.is_file():files.append([path.relative_to(root).as_posix(),hashlib.sha256(path.read_bytes()).hexdigest()])
+                files.sort();digest=hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
+                fingerprint=str(len(files))+':'+digest
+                if data['findings']!=[{'name':'exact-backup-fingerprint','fingerprint':fingerprint}]:raise RuntimeError('Snapshot bytes mismatch')
+                (out/'backup-byte-witness.json').write_text(json.dumps({'fingerprint':fingerprint,'files':len(files),'unintendedDestinations':0},indent=2)+'\n',encoding='utf-8')
+            if lane=='restore':
+                def fingerprint(root):
+                    if not root.is_dir():raise RuntimeError('Missing restore witness directory')
+                    files=[]
+                    for path in sorted(root.rglob('*')):
+                        if path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&0x400:raise RuntimeError('Unexpected snapshot link')
+                        if path.is_file():files.append([path.relative_to(root).as_posix(),hashlib.sha256(path.read_bytes()).hexdigest()])
+                    files.sort()
+                    return str(len(files))+':'+hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
+                findings=data['findings']
+                witnesses={'source':fingerprint(case/'snapshot-good'),'rollback':fingerprint(case/'snapshot-rollback'),'rejected':fingerprint(case/'snapshot-bad-fingerprint'),'lost':fingerprint(case/'snapshot-lost')}
+                if findings!=[{'name':'restore-byte-witness','sourceFingerprint':witnesses['source'],'rollbackFingerprint':witnesses['rollback']},{'name':'rejected-restore-rollback-fingerprint','fingerprint':witnesses['rejected']},{'name':'lost-restore-rollback-fingerprint','fingerprint':witnesses['lost']}] or (case/'snapshot-dirty').exists():raise RuntimeError('Restore independent snapshot witness mismatch')
+                def owned_bytes(root):
+                    result={}
+                    for path in root.rglob('*'):
+                        if path.is_symlink() or getattr(path.lstat(),'st_file_attributes',0)&0x400:raise RuntimeError('Unexpected restored link')
+                        if path.is_file() and path.relative_to(root).as_posix()!='.eve-generation.json':
+                            result[path.relative_to(root).as_posix()]=hashlib.sha256(path.read_bytes()).hexdigest()
+                    return result
+                source_files=owned_bytes(case/'snapshot-good');active_files=owned_bytes(case/'data/modular-state')
+                if not source_files or source_files!=active_files:raise RuntimeError('Restored active file bytes differ from snapshot')
+                witnesses['activeMatchesSourceExceptGeneration']=True
+                witnesses['matchedOwnedFiles']=len(source_files)
+                (out/'restore-byte-witness.json').write_text(json.dumps(witnesses,indent=2)+'\n',encoding='utf-8')
+            return data
+        finally:
+            child.terminate()
+            try:child.wait(timeout=10)
+            except subprocess.TimeoutExpired:child.kill();child.wait(timeout=10)
+

@@ -1,0 +1,19 @@
+{
+  "storePaths": [
+    "js/modules/features/data-state/data-state.capture.clone.js",
+    "js/modules/features/data-state/data-state.capture.scoped.filters.js",
+    "js/modules/features/data-state/data-state.capture.scoped.structure.js",
+    "js/modules/features/data-state/data-state.capture.scoped.base.js",
+    "js/modules/features/data-state/data-state.capture.scoped.pins.js",
+    "js/modules/features/data-state/data-state.capture.scoped.captures.js",
+    "js/modules/features/data-state/data-state.capture.scoped.js",
+    "js/modules/features/data-state/data-state.capture.js",
+    "js/modules/features/data-state/data-state.apply.shared.js",
+    "js/modules/features/data-state/data-state.apply.scoped.helpers.js",
+    "js/modules/features/data-state/data-state.apply.scoped.folder.js",
+    "js/modules/features/data-state/data-state.apply.scoped.variants.js",
+    "js/modules/features/data-state/data-state.apply.scoped.js",
+    "js/modules/features/data-state/data-state.apply.js",
+    "js/modules/features/data-state/data-state.core.js"
+  ]
+}

@@ -1,0 +1,46 @@
+"""Disposable real storage HTTP fixture, with explicit browser script allowlist."""
+import json, os, sys, threading
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
+assert lane in ('synthetic','store','store-apply','backup','restore')
+assert Path.cwd().resolve()==case and source!=case and case not in source.parents and source not in case.parents
+sys.path.insert(0,str(source/'tools/smoke'))
+from modular_storage_facade_smoke import install_scope,payload
+install_scope(source)
+os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='1';os.environ['EVEOS_STORAGE_SCOPED_GATE']='1'
+from server_modules import eve_state_store as facade
+assert Path(facade.__file__).resolve()==source/'server_modules/eve_state_store.py'
+assert facade.get_active_store_root()==case/'data/modular-state'
+base=source/'js/modules/features/modular-state-sync'
+names=['capture.codec','capture.full','capture.cache','shared','engine.sync','api.context.sync']
+files={f'/module/{x}.js':base/f'modular-state-sync.{x}.js' for x in names}
+files['/module/api.store.js']=base/'modular-state-sync.api.store.js'
+files['/idb.js']=source/'js/modules/core/indexeddb-store.js'
+files['/probe.js']=Path(__file__).with_name('restore-probe.js' if lane=='restore' else ('backup-probe.js' if lane=='backup' else ('probe.js' if lane=='synthetic' else 'store-probe.js')))
+intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(payload('initial'))+';window.fixtureLane='+json.dumps(lane)+';</script>'
+if lane in ('backup','restore'):
+    intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
+if lane in ('store','store-apply'):
+    files['/store-seed.js']=Path(__file__).with_name('store-seed.js')
+    files['/audio-recovery.js']=source/'js/modules/features/audioflix/audioflix.state.recovery.js'
+    intro+='<script src="/store-seed.js"></script><script src="/audio-recovery.js"></script>'
+    store_paths=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())['storePaths']
+    for i,name in enumerate(store_paths):
+        key=f'/store/{i}.js';files[key]=source/name;intro+=f'<script src="{key}"></script>'
+html=(intro+'<script src="/idb.js"></script>'+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script><script src="/probe.js"></script>').encode()
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def reply(self,content,kind):
+        self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(content)));self.end_headers();self.wfile.write(content)
+    def do_GET(self):
+        if self.path=='/':return self.reply(html,'text/html; charset=utf-8')
+        if self.path in files:return self.reply(files[self.path].read_bytes(),'text/javascript; charset=utf-8')
+        if self.path.startswith('/api/eve-state/modular/') and facade.handle_get_request(self,self.path,{}):return
+        self.send_error(404)
+    def do_POST(self):
+        if self.path.startswith('/api/eve-state/modular/') and facade.handle_post_request(self,self.path):return
+        self.send_error(404)
+with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+    ready.with_suffix('.tmp').write_text(json.dumps({'port':server.server_port}),encoding='utf8');ready.with_suffix('.tmp').replace(ready)
+    server.serve_forever()
