@@ -143,7 +143,7 @@ window.EveDataStore = window.EveDataStore || {};
                     body: JSON.stringify({ mode: 'exact-snapshot-v1', layer: 'store', destinationPath: options.destinationPath.trim(), overwrite: false })
                 });
                 if (!result.ok || !result.payload?.ok || result.payload.layer !== 'store' || typeof result.payload.destinationPath !== 'string'
-                    || !/^[1-9][0-9]{0,17}:[0-9a-f]{64}$/.test(result.payload.sourceFingerprint || '')) return fail('Exact snapshot unconfirmed; inspect destination before retry.');
+                    || result.payload.destinationPath !== options.destinationPath.trim() || result.payload.sourceFingerprint !== expected.slice(68)) return fail('Exact snapshot unconfirmed; inspect destination before retry.');
                 return result.payload;
             } catch { return fail('Exact snapshot unconfirmed; inspect destination before retry.'); }
             finally { state.transactionBusy = false; }
@@ -184,6 +184,90 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Layer import requires server mode (localhost or LAN URL).' };
         }
 
+
+        if (options.mode === 'exact-snapshot-v1') {
+            const fail = error => ({ ok: false, error });
+            const fingerprint = value => typeof value === 'string' && /^[1-9][0-9]{0,17}:[0-9a-f]{64}$/.test(value);
+            const validGeneration = value => typeof value === 'string' && /^v3:[0-9a-f]{64}:[1-9][0-9]{0,17}:[0-9a-f]{64}$/.test(value);
+            const source = typeof options.sourcePath === 'string' ? options.sourcePath.trim() : '';
+            const backup = typeof options.rollbackDestinationPath === 'string' ? options.rollbackDestinationPath.trim() : '';
+            if (options.layer !== 'store' || options.replaceExisting !== true || !fingerprint(options.sourceFingerprint)
+                || !source || !backup || source === backup || options.workspaceId || options.categoryName || options.folderId || options.bookmarkId)
+                return fail('Explicit source fingerprint, full replacement and new rollback destination required.');
+            const status = await ns.getRemoteStatus().catch(() => null);
+            if (!ns.isTransactionStatus(status) || status?.protocol !== 'transaction-v3' || state.transactionBusy
+                || state.transactionConflict || !validGeneration(state.transactionGeneration))
+                return fail('Exact restore held; establish a clean transaction baseline.');
+            state.transactionBusy = true;
+            let journal = null, rollback = null, dispatched = false;
+            const snapshot = () => ns.captureStatePayloadAsync({ forceFresh: true }).then(ns.transactionPayload);
+            const same = (a, b) => !!a?.hash && !!b?.hash && ns.transactionEquivalent(JSON.parse(a.json), JSON.parse(b.json));
+            const post = (url, body, token) => ns.requestJson(url, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Eve-Expected-Generation': token }, body: JSON.stringify(body)
+            });
+            const load = () => ns.requestJson('/api/eve-state/modular/load');
+            try {
+                if (!await ns.transactionJournalReady()) return fail('Exact restore held; pending recovery record.');
+                const expected = state.transactionGeneration, epoch = state.localStateEpoch;
+                const before = await snapshot(), observed = await load(), after = await snapshot();
+                if (!before?.hash || before.hash !== state.lastSyncedLocalHash || epoch !== state.localStateEpoch
+                    || !same(before, after) || !observed.ok || !observed.payload?.ok
+                    || observed.payload.status?.protocol !== 'transaction-v3' || observed.payload.status.generation !== expected
+                    || !observed.payload.state || !ns.transactionEquivalent(JSON.parse(after.json), observed.payload.state))
+                    return fail('Exact restore held; local or remote baseline changed.');
+                const saved = await post('/api/eve-state/modular/backup-layer', {
+                    mode: 'exact-snapshot-v1', layer: 'store', destinationPath: backup, overwrite: false
+                }, expected);
+                if (!saved.ok || !saved.payload?.ok || saved.payload.layer !== 'store'
+                    || saved.payload.destinationPath !== backup || saved.payload.sourceFingerprint !== expected.slice(68))
+                    return fail('Rollback snapshot unconfirmed; restore not dispatched.');
+                rollback = { destinationPath: backup, sourceFingerprint: saved.payload.sourceFingerprint };
+                const current = await snapshot();
+                if (epoch !== state.localStateEpoch || !same(before, current))
+                    return { ...fail('Local state changed; restore not dispatched.'), rollback };
+                journal = await ns.beginTransactionJournal(expected, current, 'restore');
+                if (!journal) return { ...fail('Recovery record unavailable; restore not dispatched.'), rollback };
+                if (epoch !== state.localStateEpoch || !same(current, await snapshot())) {
+                    // No restore was sent. Retain the recovery record until reviewed.
+                    state.transactionConflict = 'restore-local-changed';
+                    return { ...fail('Local state changed; restore not dispatched.'), rollback };
+                }
+                state.transactionConflict = 'restore-unconfirmed';
+                dispatched = true;
+                const result = await post('/api/eve-state/modular/import-layer', {
+                    mode: 'exact-snapshot-v1', layer: 'store', sourcePath: source,
+                    sourceFingerprint: options.sourceFingerprint, replaceExisting: true
+                }, expected);
+                const token = result.payload?.status?.generation;
+                if (!result.ok || !result.payload?.ok || result.payload.layer !== 'store'
+                    || result.payload.sourcePath !== source || result.payload.sourceFingerprint !== options.sourceFingerprint
+                    || result.payload.status?.protocol !== 'transaction-v3' || !validGeneration(token)
+                    || token === expected || token.slice(0, 67) !== expected.slice(0, 67))
+                    return { ...fail('Restore unconfirmed; preserve recovery record and inspect server.'), rollback };
+                const authoritative = await load(), local = await snapshot();
+                if (!authoritative.ok || !authoritative.payload?.ok || authoritative.payload.status?.protocol !== 'transaction-v3'
+                    || authoritative.payload.status.generation !== token || !authoritative.payload.state
+                    || epoch !== state.localStateEpoch || !same(before, local))
+                    return { ...fail('Remote restore acknowledged; local apply held.'), rollback, remoteRestored: true };
+                state.applyingRemoteState = true;
+                try {
+                    if (!ns.getStore()?.applyState(authoritative.payload.state))
+                        return { ...fail('Remote restore acknowledged; local apply unverified.'), rollback, remoteRestored: true };
+                    ns.invalidateLocalStateHash?.();
+                    ns.refreshUiAfterRemoteApply();
+                    const appliedEpoch = state.localStateEpoch, applied = await snapshot();
+                    if (!applied?.hash || appliedEpoch !== state.localStateEpoch
+                        || !ns.transactionEquivalent(JSON.parse(applied.json), authoritative.payload.state)
+                        || !await ns.finishTransactionJournal(journal))
+                        return { ...fail('Remote restore acknowledged; local reconciliation held.'), rollback, remoteRestored: true };
+                    ns.acceptTransaction(applied.hash, authoritative.payload.status);
+                    return { ok: true, remoteRestored: true, rollback, status: authoritative.payload.status };
+                } finally { state.applyingRemoteState = false; }
+            } catch {
+                if (journal) state.transactionConflict = 'restore-unconfirmed';
+                return { ...fail(dispatched ? 'Restore unconfirmed; inspect recovery record and server.' : 'Restore not dispatched.'), rollback };
+            } finally { state.transactionBusy = false; }
+        }
         if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Snapshot operation held for transactional compatibility.' };
         const body = {
             layer: String(options.layer || '').toLowerCase(),
