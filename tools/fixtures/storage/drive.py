@@ -25,7 +25,7 @@ def run_lane(repo,clone,t,out,lane):
                 for key in ('reload','secondTab'):
                     ev=data.get(key,{})
                     if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=['reload-no-fixture-pending-reseed', 'reload-exact-pending-wire-recovered', 'reload-conflict-reacquired', 'reload-no-write', 'reload-winner-preserved', 'reload-journal-still-exact'] or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Journal reload/tab evidence incomplete: '+key)
-            if lane=='backup':
+            if lane in ('backup','settings'):
                 root=case/'snapshot-good';files=[]
                 if not root.is_dir() or (case/'snapshot-dirty').exists() or (case/'snapshot-stale').exists():raise RuntimeError('Snapshot destination witness mismatch')
                 for path in sorted(root.rglob('*')):
@@ -34,7 +34,7 @@ def run_lane(repo,clone,t,out,lane):
                 files.sort();digest=hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
                 fingerprint=str(len(files))+':'+digest
                 if data['findings']!=[{'name':'exact-backup-fingerprint','fingerprint':fingerprint}]:raise RuntimeError('Snapshot bytes mismatch')
-                (out/'backup-byte-witness.json').write_text(json.dumps({'fingerprint':fingerprint,'files':len(files),'unintendedDestinations':0},indent=2)+'\n',encoding='utf-8')
+                (out/(lane+'-byte-witness.json')).write_text(json.dumps({'fingerprint':fingerprint,'files':len(files),'unintendedDestinations':0},indent=2)+'\n',encoding='utf-8')
             if lane=='restore':
                 def fingerprint(root):
                     if not root.is_dir():raise RuntimeError('Missing restore witness directory')

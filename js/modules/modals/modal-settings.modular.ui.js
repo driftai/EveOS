@@ -35,29 +35,23 @@ function getModularLayerSelectionState() {
 async function refreshModularLayerPathPreview() {
     const input = document.getElementById('modularLayerPathInput');
     if (!input) return '';
-
-    const fallbackPath = String(
-        document.getElementById('modularStorePathInput')?.value
-        || config.modularStateRootPath
-        || config.modularLayerPath
-        || ''
-    ).trim();
-
-    if (!window.EveDataStore?.ModularSync?.getStorePath) {
-        input.value = fallbackPath;
+    if (!_isHttpSettingsContext()) {
+        input.value = String(document.getElementById('modularStorePathInput')?.value
+            || config.modularStateRootPath || config.modularLayerPath || '').trim();
         return input.value;
     }
-
-    const requestId = ++modularLayerPathPreviewRequestId;
-    const result = await window.EveDataStore.ModularSync.getStorePath(getModularLayerSelectionState());
-    if (requestId !== modularLayerPathPreviewRequestId) {
-        return '';
-    }
-
-    const nextPath = String(result?.layerPath || result?.rootPath || result?.activePath || fallbackPath || '').trim();
-    input.value = nextPath;
-    config.modularLayerPath = nextPath;
-    return nextPath;
+    const requestId = ++modularLayerPathPreviewRequestId, draft = input.value;
+    const selection = getModularLayerSelectionState();
+    let result;
+    try { result = await window.EveDataStore?.ModularSync?.getStorePath?.(selection.scope === 'store' ? {} : selection); }
+    catch { result = null; }
+    if (requestId !== modularLayerPathPreviewRequestId || input.value !== draft
+        || JSON.stringify(selection) !== JSON.stringify(getModularLayerSelectionState())) return '';
+    // A held response is not a path; transactional destination must be typed explicitly.
+    const transactional = result?.status?.protocol === 'transaction-v3';
+    input.value = result?.ok === true && !transactional ? String(result.layerPath || '').trim() : '';
+    input.placeholder = transactional ? 'Enter new snapshot destination' : result?.ok === true ? 'Folder path' : 'Path preview unavailable';
+    return input.value;
 }
 
 function applyBackupSettingsLayout(mode) {
@@ -183,23 +177,19 @@ function refreshModularLayerSelectors() {
     }
 
     wsSelect.onchange = function () {
-        config.modularLayerWorkspaceId = wsSelect.value;
-        saveConfig();
+        if (!_isHttpSettingsContext()) { config.modularLayerWorkspaceId = wsSelect.value; saveConfig(); }
         refreshModularLayerSelectors();
     };
     catSelect.onchange = function () {
-        config.modularLayerCategoryName = catSelect.value;
-        saveConfig();
+        if (!_isHttpSettingsContext()) { config.modularLayerCategoryName = catSelect.value; saveConfig(); }
         refreshModularLayerSelectors();
     };
     folderSelect.onchange = function () {
-        config.modularLayerFolderId = folderSelect.value;
-        saveConfig();
+        if (!_isHttpSettingsContext()) { config.modularLayerFolderId = folderSelect.value; saveConfig(); }
         refreshModularLayerPathPreview();
     };
     bookmarkSelect.onchange = function () {
-        config.modularLayerBookmarkId = bookmarkSelect.value;
-        saveConfig();
+        if (!_isHttpSettingsContext()) { config.modularLayerBookmarkId = bookmarkSelect.value; saveConfig(); }
         refreshModularLayerPathPreview();
     };
 
@@ -386,12 +376,14 @@ function saveSettingsModularSyncConflictStrategy() {
 }
 
 function saveSettingsModularStorePathDraft() {
+    if (_isHttpSettingsContext()) { invalidateModularStorePathRefresh(); return; }
     const value = String(document.getElementById('modularStorePathInput')?.value || '').trim();
     config.modularStateRootPath = value;
     saveConfig();
 }
 
 function saveSettingsModularLayerPathDraft() {
+    if (_isHttpSettingsContext()) { modularLayerPathPreviewRequestId += 1; return; }
     const value = String(document.getElementById('modularLayerPathInput')?.value || '').trim();
     config.modularLayerPath = value;
     saveConfig();
@@ -399,8 +391,7 @@ function saveSettingsModularLayerPathDraft() {
 
 function saveSettingsModularLayerScope() {
     const scope = String(document.getElementById('modularLayerScope')?.value || 'store').toLowerCase();
-    config.modularLayerScope = scope;
-    saveConfig();
+    if (!_isHttpSettingsContext()) { config.modularLayerScope = scope; saveConfig(); }
     updateModularLayerSelectionVisibility();
     refreshModularLayerPathPreview();
 }

@@ -2,8 +2,9 @@
 import json, os, sys, threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
 source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
-assert lane in ('synthetic','store','store-apply','backup','restore')
+assert lane in ('synthetic','store','store-apply','backup','restore','settings')
 assert Path.cwd().resolve()==case and source!=case and case not in source.parents and source not in case.parents
 sys.path.insert(0,str(source/'tools/smoke'))
 from modular_storage_facade_smoke import install_scope,payload
@@ -18,8 +19,9 @@ files={f'/module/{x}.js':base/f'modular-state-sync.{x}.js' for x in names}
 files['/module/api.store.js']=base/'modular-state-sync.api.store.js'
 files['/idb.js']=source/'js/modules/core/indexeddb-store.js'
 files['/probe.js']=Path(__file__).with_name('restore-probe.js' if lane=='restore' else ('backup-probe.js' if lane=='backup' else ('probe.js' if lane=='synthetic' else 'store-probe.js')))
+if lane=='settings': files['/probe.js']=Path(__file__).with_name('settings-probe.js')
 intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(payload('initial'))+';window.fixtureLane='+json.dumps(lane)+';</script>'
-if lane in ('backup','restore'):
+if lane in ('backup','restore','settings'):
     intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
 if lane in ('store','store-apply'):
     files['/store-seed.js']=Path(__file__).with_name('store-seed.js')
@@ -28,7 +30,16 @@ if lane in ('store','store-apply'):
     store_paths=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())['storePaths']
     for i,name in enumerate(store_paths):
         key=f'/store/{i}.js';files[key]=source/name;intro+=f'<script src="{key}"></script>'
-html=(intro+'<script src="/idb.js"></script>'+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script><script src="/probe.js"></script>').encode()
+settings=''
+if lane=='settings':
+    intro+='<input id="modularStorePathInput"><input id="modularStoreCreateIfMissing" type="checkbox"><input id="modularLayerPathInput"><select id="modularLayerScope"><option value="store">Store</option><option value="card">Card</option></select>'
+    for name,value in [('Workspace','main'),('Category','Fixture'),('Folder',''),('Bookmark','')]:
+        intro+=f'<select id="modularLayer{name}Select"><option value="{value}">{value}</option></select>'
+    for name in ('store.path','ui','store.actions'):
+        key=f'/settings/{name}.js';files[key]=source/'js/modules/modals'/f'modal-settings.modular.{name}.js';settings+=f'<script src="{key}"></script>'
+    files['/module/core.js']=base/'modular-state-sync.core.js'
+    settings='<script>Object.assign(window.EveDataStore._modularSync,window.EveDataStore._modularSync.contextSyncApi,{apiReady:true,init:()=>{}});</script><script src="/module/core.js"></script>'+settings
+html=(intro+'<script src="/idb.js"></script>'+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script>'+settings+'<script src="/probe.js"></script>').encode()
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def reply(self,content,kind):
@@ -36,7 +47,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/':return self.reply(html,'text/html; charset=utf-8')
         if self.path in files:return self.reply(files[self.path].read_bytes(),'text/javascript; charset=utf-8')
-        if self.path.startswith('/api/eve-state/modular/') and facade.handle_get_request(self,self.path,{}):return
+        url=urlsplit(self.path)
+        if url.path.startswith('/api/eve-state/modular/') and facade.handle_get_request(self,url.path,parse_qs(url.query)):return
         self.send_error(404)
     def do_POST(self):
         if self.path.startswith('/api/eve-state/modular/') and facade.handle_post_request(self,self.path):return

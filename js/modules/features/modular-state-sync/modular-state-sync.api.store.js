@@ -11,6 +11,19 @@ window.EveDataStore = window.EveDataStore || {};
 
     const { state } = ns;
 
+    // Advisory mode for consumers, never a generation or mutation authority.
+    async function getStoreOperationMode() {
+        if (!ns.isHttpContext()) return 'held';
+        try {
+            const status = await ns.getRemoteStatus();
+            if (ns.isTransactionStatus(status)) return status?.protocol === 'transaction-v3' ? 'transaction-v3' : 'held';
+            if (status?.protocol) return 'held';
+            const usable = typeof status?.signature === 'string' && !!status.signature.trim()
+                || status?.fileCount === 0 && (status.signature === '' || status.signature == null);
+            return usable ? 'legacy' : 'held';
+        } catch { return 'held'; }
+    }
+
     async function getStorePath(options = {}) {
         if (!ns.isHttpContext()) {
             return { ok: false, error: 'Store path endpoint requires server mode (localhost or LAN URL).' };
@@ -29,12 +42,14 @@ window.EveDataStore = window.EveDataStore || {};
         if (!ok || !payload?.ok) {
             return { ok: false, error: payload?.error || 'Failed to load modular store path.' };
         }
+        if (ns.isTransactionStatus(payload.status) && payload.status?.protocol !== 'transaction-v3')
+            return { ok: false, error: 'Store path observation held after protocol downgrade.' };
         return {
             ok: true,
             activePath: String(payload.activePath || ''),
             rootPath: String(payload.rootPath || payload.activePath || ''),
             layer: String(payload.layer || scope || 'store'),
-            layerPath: String(payload.layerPath || payload.rootPath || payload.activePath || ''),
+            layerPath: String(payload.layerPath || (scope && scope !== 'store' ? '' : payload.rootPath || payload.activePath || '')),
             selection: payload.selection || null,
             defaultPath: String(payload.defaultPath || ''),
             settingsFile: String(payload.settingsFile || ''),
@@ -46,6 +61,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!ns.isHttpContext()) {
             return { ok: false, error: 'Folder picker requires server mode (localhost or LAN URL).' };
         }
+        if (await getStoreOperationMode() !== 'legacy') return { ok: false, error: 'Folder picker held; enter an explicit path.' };
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/pick-folder', {
             method: 'POST',
             body: JSON.stringify({
@@ -67,7 +83,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Store path changes require server mode (localhost or LAN URL).' };
         }
 
-        if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Selection change held for transactional compatibility.' };
+        if (await getStoreOperationMode() !== 'legacy') return { ok: false, error: 'Selection change held for transactional compatibility.' };
         const createIfMissing = options?.createIfMissing === undefined ? true : !!options.createIfMissing;
         const bootstrap = options?.bootstrap === undefined ? true : !!options.bootstrap;
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/path', {
@@ -81,6 +97,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: payload?.error || 'Failed to set modular store path.' };
         }
 
+        if (ns.isTransactionStatus(payload.status)) return { ok: false, error: 'Selection acknowledgement held; do not bootstrap.' };
         state.remoteSignature = '';
         state.lastUploadedHash = '';
         state.lastSyncedLocalHash = '';
@@ -300,6 +317,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     Object.assign(ns, {
+        getStoreOperationMode,
         getStorePath,
         pickFolderPath,
         setStorePath,

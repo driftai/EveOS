@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 3,
+      "version": 4,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     },
     "engineering": {
@@ -83,6 +83,22 @@
         "browser",
         "snapshot",
         "rollback"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.settings",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "settings",
+      "cost": "normal",
+      "expected": 31,
+      "capabilities": [
+        "http",
+        "browser",
+        "transaction-v3",
+        "settings-consumers",
+        "snapshot"
       ],
       "qualification": "strict"
     },
@@ -184,7 +200,8 @@
       "storage.browser.store",
       "storage.browser.apply",
       "storage.browser.backup",
-      "storage.browser.restore"
+      "storage.browser.restore",
+      "storage.browser.settings"
     ],
     "quick": [
       "storage.selection.conditional",
@@ -204,6 +221,7 @@
       "storage.browser.apply",
       "storage.browser.backup",
       "storage.browser.restore",
+      "storage.browser.settings",
       "storage.snapshot.crash",
       "storage.selection.conditional",
       "storage.profile.small",

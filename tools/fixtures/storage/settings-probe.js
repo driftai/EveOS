@@ -1,0 +1,83 @@
+// Reuse the real loopback HTTP fixture and production Settings consumers.
+window.runProbe = async function () {
+    const ns = window.EveDataStore._modularSync, api = window.EveDataStore.ModularSync;
+    const copy = x => JSON.parse(JSON.stringify(x)), rows = [], findings = [], requests = [], toasts = [];
+    const el = id => document.getElementById(id), root = el('modularStorePathInput');
+    const dest = el('modularLayerPathInput'), scope = el('modularLayerScope');
+    let local = copy(window.fixture), saves = 0, pickerCalls = 0, confirmed = true, confirmAction = null, fingerprint = '';
+    function install() { window.config = local.bookmarks.config; window.eveState = { config: window.config, get links() { return local.bookmarks.links; } }; }
+    install(); window.saveConfig = () => { saves++; }; window.showToast = (message, kind) => { toasts.push({ message, kind }); };
+    window.showConfirm = async () => { confirmAction?.(); return confirmed; };
+    window.activateDataPackFolderFromPicker = async () => { pickerCalls++; return { ok: false }; };
+    window.EveDataStore.Store = { captureState: () => copy(local), applyState: x => { local = copy(x); install(); return true; } };
+    ns.withOperationMonitor = async fn => fn(); const req = ns.requestJson;
+    ns.requestJson = async (url, options) => {
+        const result = await req(url, options); requests.push({ url, method: options?.method || 'GET', status: result.status });
+        if (url.endsWith('/backup-layer') && result.payload?.ok) fingerprint = result.payload.sourceFingerprint;
+        return result;
+    };
+    const check = (name, value) => { rows.push({ name, pass: !!value }); if (!value) throw Error(name); };
+    const posts = () => requests.filter(r => r.method === 'POST').length;
+    const last = () => toasts.at(-1)?.kind;
+    const load = () => ns.requestJson('/api/eve-state/modular/load');
+    const noPosts = async (name, fn) => { const before = posts(); await fn(); check(name, posts() === before && last() !== 'success'); };
+    try {
+        check('settings-real-facade', api.getStoreOperationMode === ns.getStoreOperationMode && await api.getStoreOperationMode() === 'transaction-v3');
+        const original = JSON.stringify(local.bookmarks.config);
+        root.value = 'uncommitted-root'; dest.value = 'uncommitted-destination';
+        saveSettingsModularStorePathDraft(); saveSettingsModularLayerPathDraft();
+        check('settings-http-drafts-do-not-save', saves === 0 && JSON.stringify(local.bookmarks.config) === original);
+        await refreshModularStorePathFromServer();
+        check('settings-root-observation-not-persisted', !!root.value && root.value !== 'uncommitted-root' && saves === 0 && JSON.stringify(local.bookmarks.config) === original);
+        // Force one response to wait while a user types into the actual input.
+        const getPath = api.getStorePath; let release, started;
+        const entered = new Promise(r => { started = r; }); const gate = new Promise(r => { release = r; });
+        api.getStorePath = async options => { started(); await gate; return getPath(options); };
+        const refresh = refreshModularStorePathFromServer(); await entered;
+        root.value = 'new-user-draft'; saveSettingsModularStorePathDraft(); release(); await refresh; api.getStorePath = getPath;
+        check('settings-late-root-response-preserves-draft', root.value === 'new-user-draft' && saves === 0);
+        scope.value = 'store'; await refreshModularLayerPathPreview();
+        check('settings-full-preview-not-destination', dest.value === '' && dest.placeholder === 'Enter new snapshot destination' && requests.at(-1)?.url === '/api/eve-state/modular/path');
+        scope.value = 'card'; dest.value = 'old-preview'; await refreshModularLayerPathPreview();
+        check('settings-held-scope-no-fallback', dest.value === '' && requests.some(r => r.url.includes('/path?') && r.status === 409) && saves === 0);
+        saveSettingsModularLayerScope(); await refreshModularLayerPathPreview();
+        check('settings-scope-draft-not-persisted', JSON.stringify(local.bookmarks.config) === original && saves === 0);
+        scope.value = 'store'; root.value = 'different-root';
+        await noPosts('settings-typed-selection-held', applyModularStorePath);
+        root.value = ''; await noPosts('settings-blank-selection-no-local-fallback', applyModularStorePath);
+        check('settings-no-local-picker', pickerCalls === 0);
+        const beforeDirect = posts();
+        check('settings-direct-selection-picker-held', !(await api.setStorePath('different-root')).ok && !(await api.pickFolderPath('')).ok && posts() === beforeDirect);
+        const pull = api.pullNow; api.pullNow = undefined; await noPosts('settings-missing-http-load-no-fallback', pullModularStateNow); api.pullNow = pull;
+        check('settings-missing-load-picker-not-called', pickerCalls === 0);
+        await syncModularStateNow(); const seeded = await load(); const generation = seeded.payload.status.generation;
+        check('settings-actual-manual-save-success', last() === 'success' && !generation.endsWith(':absent') && ns.state.transactionGeneration === generation);
+        const baseline = ns.state.lastSyncedLocalHash;
+        dest.value = window.snapshotPaths.good; saveSettingsModularLayerPathDraft(); const beforeBackup = posts(); await backupModularLayerToFolder();
+        check('settings-exact-snapshot-success', last() === 'success' && posts() === beforeBackup + 1 && requests.filter(r => r.method === 'POST').at(-1).url.endsWith('/backup-layer'));
+        check('settings-snapshot-verified-fingerprint', fingerprint === generation.slice(68)); findings.push({ name: 'exact-backup-fingerprint', fingerprint });
+        const after = await load(); check('settings-snapshot-preserves-baseline', after.payload.status.generation === generation && ns.state.lastSyncedLocalHash === baseline && saves === 0);
+        await backupModularLayerToFolder(); check('settings-existing-snapshot-not-success', last() === 'error' && requests.filter(r => r.method === 'POST').at(-1).status === 400);
+        dest.value = window.snapshotPaths.dirty; confirmed = false; await noPosts('settings-snapshot-cancel-no-write', backupModularLayerToFolder); confirmed = true;
+        confirmAction = () => { dest.value = 'changed-after-review'; }; dest.value = window.snapshotPaths.dirty;
+        await noPosts('settings-snapshot-changed-path-held', backupModularLayerToFolder); confirmAction = null;
+        scope.value = 'card'; dest.value = window.snapshotPaths.dirty; await noPosts('settings-scoped-backup-held', backupModularLayerToFolder);
+        scope.value = 'store'; await noPosts('settings-legacy-import-held', importModularLayerFromFolder);
+        local.bookmarks.config.marker = 'pending-edit'; ns.invalidateLocalStateHash(); dest.value = window.snapshotPaths.dirty;
+        await noPosts('settings-dirty-snapshot-held', backupModularLayerToFolder);
+        local.bookmarks.config.marker = 'initial'; ns.invalidateLocalStateHash();
+        const external = copy(after.payload.state); external.bookmarks.config.marker = 'winning-external';
+        const competing = await ns.requestJson('/api/eve-state/modular/save', { method:'POST', headers:{'Content-Type':'application/json','X-Eve-Expected-Generation':generation}, body:JSON.stringify(external) });
+        check('settings-competing-write', competing.ok);
+        dest.value = window.snapshotPaths.stale; await noPosts('settings-stale-snapshot-held', backupModularLayerToFolder);
+        local.bookmarks.config.marker = 'pending-local'; ns.invalidateLocalStateHash(); await syncModularStateNow();
+        check('settings-structured-save-failure-not-success', last() === 'error' && local.bookmarks.config.marker === 'pending-local');
+        await noPosts('settings-held-pull-not-success', pullModularStateNow);
+        const end = await load(); check('settings-competing-winner-preserved', end.payload.status.generation === competing.payload.status.generation && end.payload.state.bookmarks.config.marker === 'winning-external');
+        const remoteStatus = ns.getRemoteStatus; ns.getRemoteStatus = async () => ({ signature:'legacy-advisory', fileCount:1 });
+        check('settings-downgrade-mode-held', await api.getStoreOperationMode() === 'held');
+        root.value = 'downgrade-root'; await noPosts('settings-downgrade-no-bootstrap', applyModularStorePath); ns.getRemoteStatus = remoteStatus;
+        check('settings-final-no-config-draft-writes', saves === 0 && pickerCalls === 0);
+        return { status:'QUALIFIED', rows, findings, requests, timings:[] };
+    } catch (error) { return { status:'FAIL', rows, findings, requests, error:String(error) }; }
+};

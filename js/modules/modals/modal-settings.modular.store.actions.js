@@ -5,6 +5,30 @@ async function backupModularLayerToFolder() {
         return showToast('Modular sync module not loaded', 'error');
     }
     let { scope, workspaceId, categoryName, folderId, bookmarkId, layerPath } = getModularLayerScopeInputs();
+    const api = window.EveDataStore.ModularSync;
+    const mode = await modularSettingsOperationMode();
+    if (mode === 'transaction-v3') {
+        if (scope !== 'store' || !layerPath) return showToast('Exact snapshot requires Store scope and a new destination path.', 'warning');
+        let active;
+        try { active = await api.getStorePath(); } catch { return showToast('Storage path unverified; snapshot held.', 'warning'); }
+        if (active?.ok !== true || active.status?.protocol !== 'transaction-v3' || active.selection?.layer !== 'store'
+            || layerPath === active.activePath || layerPath === active.rootPath) return showToast('Full-store snapshot target not verified.', 'warning');
+        if (!(await showConfirm(`Create an exact full-store snapshot at ${layerPath}? Existing destinations are never overwritten.`))) {
+            return showToast('Snapshot canceled.', 'info');
+        }
+        const current = getModularLayerScopeInputs();
+        if (current.scope !== 'store' || current.layerPath !== layerPath) return showToast('Snapshot destination or scope changed; held.', 'warning');
+        // Existing AP8 API rechecks generation, clean local baseline and destination acknowledgement.
+        let result;
+        try { result = await api.backupLayer({ mode: 'exact-snapshot-v1', layer: 'store', destinationPath: layerPath, overwrite: false }); }
+        catch { return showToast('Snapshot unconfirmed; inspect destination before retry.', 'error'); }
+        if (result?.ok !== true || result.layer !== 'store' || result.destinationPath !== layerPath
+            || !/^[1-9][0-9]{0,17}:[0-9a-f]{64}$/.test(result.sourceFingerprint || '')) {
+            return showToast(result?.error || 'Snapshot unconfirmed; inspect destination before retry.', 'error');
+        }
+        return showToast('Exact full-store snapshot created', 'success');
+    }
+    if (mode !== 'legacy') return showToast('Storage authority unavailable; backup held.', 'warning');
     const hasServerPicker = !!window.EveDataStore?.ModularSync?.pickFolderPath;
     if (hasServerPicker) {
         layerPath = await pickModularLayerFolderPath({ silentOnCancel: true });
@@ -50,6 +74,7 @@ async function importModularLayerFromFolder() {
     if (!window.EveDataStore?.ModularSync?.importLayer) {
         return showToast('Modular sync module not loaded', 'error');
     }
+    if (await modularSettingsOperationMode() !== 'legacy') return showToast('Import held; reviewed transactional restore required.', 'warning');
     const { scope, workspaceId, categoryName, folderId, bookmarkId, layerPath } = getModularLayerScopeInputs();
     if (!layerPath) {
         return showToast('Enter a source folder path to import from', 'warning');
@@ -94,24 +119,25 @@ async function syncModularStateNow() {
     if (!confirmed) {
         return showToast('Save to modular store canceled.', 'info');
     }
-    const ok = await window.EveDataStore.ModularSync.syncNow(true);
-    showToast(
-        ok ? 'Modular store saved' : 'Could not save modular store (check server mode/path)',
-        ok ? 'success' : 'error'
-    );
+    let result;
+    try { result = await window.EveDataStore.ModularSync.syncNow(true); }
+    catch { return showToast('Save unconfirmed; inspect storage before retry.', 'error'); }
+    const ok = result === true || result?.ok === true;
+    showToast(ok ? 'Modular store saved' : result?.error || 'Could not verify modular store save', ok ? 'success' : 'error');
 }
 
 async function pullModularStateNow() {
-    if (_isHttpSettingsContext() && window.EveDataStore?.ModularSync?.pullNow) {
+    if (_isHttpSettingsContext()) {
+        if (!window.EveDataStore?.ModularSync?.pullNow) return showToast('Server load unavailable; no local fallback.', 'warning');
         const confirmed = await confirmDataPackOverwrite('Load from active modular store');
         if (!confirmed) {
             return showToast('Load from modular store canceled.', 'info');
         }
-        const ok = await window.EveDataStore.ModularSync.pullNow(true);
-        showToast(
-            ok ? 'Loaded modular state' : 'No modular changes to load',
-            ok ? 'success' : 'info'
-        );
+        let result;
+        try { result = await window.EveDataStore.ModularSync.pullNow(true); }
+        catch { return showToast('Load unconfirmed; inspect storage before retry.', 'error'); }
+        const ok = result === true || result?.ok === true;
+        showToast(ok ? 'Loaded modular state' : result?.error || 'No verified modular load; state may be unchanged or held.', ok ? 'success' : 'warning');
         return;
     }
 

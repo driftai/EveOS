@@ -54,3 +54,16 @@ npm run smoke:context-awareness -- --awareness "$HOME\Downloads\EveOS-Diagnostic
 ```
 
 Input schema 1: `reviewed` is a list of `{path, gitBlob}` from an explicitly reviewed engineering inventory; `authority` and `routing` are either null or `{commit, tree, receiptSha256}`; `claims` is a list of `{id, status, owner:{path,gitBlob}, evidenceSha256}`. Status is active/completed/superseded/deferred/unverified. Owner witnesses are limited to eligible tracked engineering assets. Normalize and verify receipt/checkpoint facts externally before supplying them; this smoke compares the supplied identities, not Library contents or receipt signatures. With no explicit input, cursor status is NOT_SUPPLIED. Findings are review candidates, never automatic reactivation or qualification. Cursor mismatch returns nonzero but writes the report first. No new/changed/removed asset alone fails the smoke. Never auto-mark findings reviewed or replace the prior reviewed inventory with an unreviewed scan. Preserve the input and full report alongside the current task receipt; do not commit private context or reports. The tests verify detection and reject a dropped finding or promoted historical status.
+
+### Storage fixture v4: Settings consumers
+
+`storage.browser.settings` exercises actual Settings scripts and the modular-sync
+facade in a disposable browser DOM with synthetic state and real loopback HTTP.
+It covers draft isolation, operation feedback, held selection and scoped calls,
+explicit full-store snapshot, dirty/stale rejection and byte-level verification.
+Run `npm run fixture:run -- --fixture storage.browser.settings --browser-repo <repo> --out <new-external-directory>`.
+The browser profile now includes 148 observations across six lanes. The shared
+guardrail also runs `npm run smoke:modular-storage-settings-consumer` for offline
+consumer contracts, including legacy and file-mode behavior. The existing disk
+workloads are unchanged. Cross-root transaction selection, restore UI and
+scoped mutations remain held until their separate integration is qualified.

@@ -27,6 +27,7 @@ window.EveDataStore = window.EveDataStore || {};
         sendSelectiveContext: ns.sendSelectiveContext,
         mutationMatchesScope: ns.mutationMatchesScope,
         buildDataStreamContext: ns.buildDataStreamContext,
+        getStoreOperationMode: ns.getStoreOperationMode,
         getStorePath: ns.getStorePath,
         pickFolderPath: ns.pickFolderPath,
         setStorePath: ns.setStorePath,
