@@ -182,6 +182,36 @@
         } catch { return held(); }
     }
 
+    // Legacy writes use the existing packed structural schema. Do not call the
+    // recovery readers here: they can quarantine damaged bytes or choose a
+    // cached IndexedDB topology instead of the localStorage bytes being tested.
+    function verifyLegacyPersistence(key, expected) {
+        const held = () => ({ ok: false, legacyOnly: true });
+        const guard = window.EveAudioflixStateRecovery;
+        if (!valid(expected) || !guard?.captureStructure || typeof guard.STRUCTURE_SUFFIX !== 'string'
+            || writes.has(key)) return held();
+        const canonical = value => JSON.stringify(value, (_, v) => valid(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        const fields = ['id', 'title', 'localPath', 'playlistId', 'sourceId', 'portConnectionId',
+            'sourceKind', 'folder', 'classifiers', 'groups', 'musicPortGroup', 'playbackPolicy'];
+        const read = () => [localStorage.getItem(key), localStorage.getItem(key + guard.STRUCTURE_SUFFIX)];
+        try {
+            const sealed = JSON.parse(JSON.stringify(expected)), first = read();
+            if (first.some(raw => typeof raw !== 'string' || !raw)) return held();
+            const full = JSON.parse(first[0]), packed = JSON.parse(first[1]);
+            const topology = guard.captureStructure(sealed);
+            if (!valid(full) || !valid(packed) || packed.packedMusicRefs !== 1
+                || !Number.isFinite(packed.savedAt) || !Array.isArray(topology.musicRefs)) return held();
+            const projected = { ...topology, packedMusicRefs: 1,
+                musicRefs: topology.musicRefs.map(ref => fields.map(field => ref[field] ?? null)) };
+            delete projected.savedAt;
+            const { savedAt, ...owned } = packed;
+            if (canonical(full) !== canonical(sealed) || canonical(owned) !== canonical(projected)
+                || JSON.stringify(first) !== JSON.stringify(read()) || writes.has(key)) return held();
+            return { ok: true, legacyOnly: true, keysVerified: 2, passes: 2 };
+        } catch { return held(); }
+    }
+
     async function restoreConfig(config, key = 'eveAudioflixFallbackState') {
         const initial = config?.audioflix;
         const initialRevision = revision(initial), initialTime = updated(initial);
@@ -225,5 +255,5 @@
         };
     }
 
-    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, restoreConfig, protectPendingClose, createWriter });
+    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, restoreConfig, protectPendingClose, createWriter });
 })();

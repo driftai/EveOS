@@ -185,16 +185,16 @@ window.EveDataStore = window.EveDataStore || {};
     }
     async function commitReviewedStoreSelection(review, confirmed = false) {
         const state = ns.state;
-        if (!ns.isHttpContext() || state.transactionBusy || confirmed !== true || review?.ok !== true || !selectionIntent(review)) return selectionFail();
+        if (window.EveAudioflixState || !ns.isHttpContext() || state.transactionBusy || confirmed !== true || review?.ok !== true || !selectionIntent(review)) return selectionFail();
         state.transactionBusy = true;
         let journal = null;
         try {
             const base = await cleanSelectionBaseline();
-            if (!base || base.expected !== review.expected || base.sourcePath !== review.sourcePath) return selectionFail();
+            if (window.EveAudioflixState || !base || base.expected !== review.expected || base.sourcePath !== review.sourcePath) return selectionFail();
             journal = await beginTransactionJournal(base.expected, base.local, 'selection', review);
             if (!journal) return selectionFail();
             state.transactionConflict = 'selection-unconfirmed';
-            if (base.epoch !== state.localStateEpoch || !selectionSame(base.local, await selectionCapture())) return selectionFail();
+            if (base.epoch !== state.localStateEpoch || !selectionSame(base.local, await selectionCapture()) || window.EveAudioflixState) return selectionFail();
             const { ok, payload: r } = await selectionPost('selection-commit', { mode: 'commit-selection-v1', layer: 'store',
                 targetPath: journal.targetPath, targetFingerprint: journal.targetFingerprint, confirmed: true }, journal.expected);
             if (!ok || !r?.ok || r.layer !== 'store' || r.selected !== true || r.requiresLoad !== true
@@ -253,6 +253,7 @@ window.EveDataStore = window.EveDataStore || {};
             const state = ns.state, review = await reviewedSelectionLocal(options);
             if (!review) return selectionFail();
             const { record, observed, after, epoch } = review;
+            if (window.EveAudioflixState) return selectionFail();
             const local = JSON.parse(after.json);
             state.transactionConflict = 'selection-application-pending';
             if (ns.transactionEquivalent(local, observed.state))

@@ -46,6 +46,13 @@ window.runProbe = async function () {
   check('integrated-source-durable', (await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true);
   const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
   check('real-selection-reviewed-target',review.ok&&review.expected===source.status.generation&&review.targetFingerprint===snapshot.sourceFingerprint);
+  // Presence of the production namespace alone is a blocker, including a
+  // partially initialized runtime. No server selection or local writes occur.
+  window.EveAudioflixState={ready:true};
+  try {
+   check('audio-owner-commit-preflight-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
+   check('audio-owner-direct-replacement-held',store.applyReviewedState(original.state)===false&&ns.transactionEquivalent(await capture(),local));
+  }finally{delete window.EveAudioflixState;}
   const selected=await ns.commitReviewedStoreSelection(review,true);
   const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
   check('real-selection-commit-preserves-local',selected.ok&&commits()===1&&ns.transactionEquivalent(await capture(),local));
@@ -56,6 +63,8 @@ window.runProbe = async function () {
   const incomplete={...original.state,library:null};
   check('replacement-incomplete-refused',store.applyReviewedState(incomplete)===false&&ns.transactionEquivalent(await capture(),local));
   check('replacement-scoped-refused',store.applyReviewedState({...original.state,metadata:{...original.state.metadata,type:'card'}})===false&&ns.transactionEquivalent(await capture(),local));
+  window.EveAudioflixState={ready:false};
+  try {check('audio-owner-late-application-held',!(await ns.applyReviewedSelection(choice)).ok&&ns.transactionEquivalent(await capture(),local)&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);}finally{delete window.EveAudioflixState;}
   const applied=await ns.applyReviewedSelection(choice);
   const after=await capture(),target=(await load()).payload;
   findings.push({name:'real-store-application-observation',applied:applied?.ok===true,equivalent:ns.transactionEquivalent(after,target.state),conflict:ns.state.transactionConflict||'',sourceOnlyPresent:after.bookmarks.links.some(x=>x.id==='selection-source-only')});
@@ -118,6 +127,28 @@ window.runProbe = async function () {
   check('mirror-final-write',(await queued).written===true&&(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok);
   check('mirror-legacy-preference-gap',guard.prefer(v1,v3)===v3);
   check('mirror-legacy-additive-topology-gap',guard.applyStructureSnapshot(JSON.parse(JSON.stringify(v1)),guard.captureStructure(v3)).musicGroups.includes('Group 3'));
+  // Reuse the real legacy recovery writer and compare its raw packed journal.
+  const legacyKey=mirrorKey+'-legacy', legacyStructure=legacyKey+guard.STRUCTURE_SUFFIX;
+  check('legacy-witness-absent-refused',!mirror.verifyLegacyPersistence(legacyKey,v3).ok);
+  check('legacy-native-write',guard.write(legacyKey,v3).written===true);
+  const legacy=mirror.verifyLegacyPersistence(legacyKey,v3);
+  check('legacy-raw-two-pass',legacy.ok&&legacy.legacyOnly&&legacy.keysVerified===2&&legacy.passes===2);
+  const oldFull=localStorage.getItem(legacyKey),oldStructure=localStorage.getItem(legacyStructure);
+  check('legacy-stale-expected-refused',!mirror.verifyLegacyPersistence(legacyKey,v2).ok);
+  localStorage.removeItem(legacyStructure);
+  check('legacy-missing-structure-refused',!mirror.verifyLegacyPersistence(legacyKey,v3).ok);
+  localStorage.setItem(legacyStructure,'{broken');
+  check('legacy-corrupt-read-only',!mirror.verifyLegacyPersistence(legacyKey,v3).ok&&localStorage.getItem(legacyStructure)==='{broken'&&localStorage.getItem(legacyKey+'.corrupt')===null);
+  const alteredLegacy=JSON.parse(oldStructure);alteredLegacy.musicGroups=['Wrong legacy topology'];localStorage.setItem(legacyStructure,JSON.stringify(alteredLegacy));
+  check('legacy-wrong-topology-refused',!mirror.verifyLegacyPersistence(legacyKey,v3).ok);
+  localStorage.setItem(legacyStructure,oldStructure);localStorage.setItem(legacyKey,JSON.stringify(v2));
+  check('legacy-wrong-full-refused',!mirror.verifyLegacyPersistence(legacyKey,v3).ok);
+  localStorage.setItem(legacyKey,oldFull);
+  check('legacy-exact-recovery-restored',mirror.verifyLegacyPersistence(legacyKey,v3).ok&&localStorage.getItem(legacyStructure)===oldStructure);
+  // Both recovery backends may coexist; exact IndexedDB proof does not attest legacy bytes.
+  check('legacy-conflict-seeded',guard.write(mirrorKey,v1).written===true);
+  check('legacy-indexed-independence',(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok&&!mirror.verifyLegacyPersistence(mirrorKey,v3).ok);
+  check('legacy-conflict-repair-isolated',guard.write(mirrorKey,v3).written===true&&mirror.verifyLegacyPersistence(mirrorKey,v3).ok&&(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok);
   check('mirror-no-settlement-authority',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
   // Leave the journal pending even after owner persistence.
@@ -147,6 +178,9 @@ window.runReloadProbe=async function(){
   check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
   check('mirror-fresh-raw-witness',(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(3))).ok);
   check('mirror-fresh-stale-refused',!(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(2))).ok);
+  check('legacy-fresh-raw-witness',window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey,mirrorState(3)).ok&&window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey+'-legacy',mirrorState(3)).ok);
+  const recovered={audioflix:mirrorState(1)};
+  check('mirror-fresh-native-restore',(await window.EveAudioflixRecoveryMirror.restoreConfig(recovered,mirrorKey)).restored===true&&same(recovered.audioflix,mirrorState(3)));
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);
   return {status:'QUALIFIED',rows,requests};
