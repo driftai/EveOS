@@ -70,6 +70,7 @@ def canonical_snapshot(facade, root, *, baseline=None):
     ordinary(root/'_meta'/'config.json', False)
     state = facade._read_copy(root, baseline=baseline)
     validate_payload(state)
+    return state
 
 
 def copy_verified(source, stage, fingerprint, txn):
@@ -122,3 +123,27 @@ def restore_snapshot(facade, source, *, expected, source_fingerprint, checkpoint
         guarded_save(service.txn, write, validate, baseline, checkpoint)
         return {'sourcePath':str(incoming.root),'sourceFingerprint':source_fingerprint,
                 'status':dict(service.status(), protocol='transaction-v3')}
+
+
+def review_selection(facade, target, *, expected):
+    """Read-only external full-store review, not permission to switch or write.
+
+    The active authority is checked before touching the target and again inside
+    the paired locks. Existing snapshot path and journal exclusions apply.
+    """
+    with facade.selection_operation():
+        active = facade.ready()
+        with active.operation():
+            require(check_expected(active, expected) is not None, 'Active state absent')
+        with pair(facade, target) as (service, incoming):
+            check_expected(service, expected)
+            baseline = incoming.snapshot(incoming.root)
+            require(baseline is not None, 'Review target absent')
+            state = canonical_snapshot(facade, incoming.root, baseline=baseline)
+            require(incoming.snapshot(incoming.root) == baseline, 'Review target changed')
+            check_expected(service, expected)
+            return {'reviewOnly': True, 'targetPath': str(incoming.root),
+                    'activeGeneration': expected, 'targetFingerprint': format_generation(baseline),
+                    'summary': {'files': baseline['count'],
+                                'bookmarks': len(state['bookmarks']['links']),
+                                'connections': len(state['library']['connections'])}}

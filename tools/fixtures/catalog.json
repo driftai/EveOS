@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 4,
+      "version": 5,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     },
     "engineering": {
@@ -192,6 +192,20 @@
         "source-inventory"
       ],
       "qualification": "strict"
+    },
+    {
+      "id": "storage.selection.review",
+      "family": "storage",
+      "adapter": "selection",
+      "policy": "review",
+      "cost": "normal",
+      "expected": 22,
+      "capabilities": [
+        "http",
+        "selection",
+        "target-review"
+      ],
+      "qualification": "strict"
     }
   ],
   "profiles": {
@@ -206,7 +220,8 @@
     "quick": [
       "storage.selection.conditional",
       "storage.profile.small",
-      "storage.consumers"
+      "storage.consumers",
+      "storage.selection.review"
     ],
     "crash": [
       "storage.snapshot.crash"
@@ -227,7 +242,8 @@
       "storage.profile.small",
       "storage.profile.large",
       "storage.consumers",
-      "engineering.context.inventory"
+      "engineering.context.inventory",
+      "storage.selection.review"
     ],
     "context": [
       "engineering.context.inventory",

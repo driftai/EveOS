@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 def run(source,case,out,policy):
-    assert policy in ("observed-gap","conditional")
+    assert policy in ("observed-gap","conditional","review")
     assert Path.cwd().resolve()==case and not any(case.iterdir()) and source not in case.parents and case not in source.parents
     sys.path.insert(0,str(source/'tools/smoke'))
     from modular_storage_facade_smoke import install_scope, payload, request_json
@@ -35,6 +35,9 @@ def run(source,case,out,policy):
             def load():return expect(200,'load')
             try:
                 initial=load();token=initial['status']['generation'];check('absent-authoritative-generation',token.endswith(':absent'))
+                if policy=='review':
+                    review_cases(case,api,root,tx,req,expect,load,check,server,token,payload,request_json)
+                    status='PASS';return
                 seed=payload('selection-fixture');seed['bookmarks']['links'].append({'id':'sibling','title':'Sibling','url':'https://example.invalid/sibling','workspace':'main','category':'Sibling'})
                 saved=expect(200,'save',seed,token);full=load();fulltoken=full['status']['generation'];before=tx.snapshot(root)
                 check('seed-three-bookmarks',len(full['state']['bookmarks']['links'])==3 and saved['status']['generation']==fulltoken)
@@ -86,5 +89,42 @@ def run(source,case,out,policy):
             finally:server.shutdown();thread.join(10);assert not thread.is_alive()
     finally:out.write_text(json.dumps({'status':status,'policy':policy,'rows':rows,'findings':findings},indent=2)+'\n',encoding='utf-8')
     print('SELECTION_FIXTURE_'+status,len(rows),flush=True)
+def review_cases(case,api,root,tx,req,expect,load,check,server,token,payload,request_json):
+    from server_modules.eve_state_store_transaction_service import format_generation
+    from server_modules.eve_state_store_transaction import Transaction
+    target=case/'review-target'; missing=case/'never-created'; settings=api.STORE_SETTINGS_FILE
+    def body(path):return {'mode':'review-selection-v1','layer':'store','targetPath':str(path)}
+    def review(path,gen=None):return req('selection-review',body(path),gen)
+    check('absent-active-held',review(target,token)[0]==400 and not target.exists())
+    seed=payload('review-source'); saved=expect(200,'save',seed,token)
+    expect(200,'path',{'path':str(root),'createIfMissing':False},saved['status']['generation'])
+    g=load()['status']['generation'];before=tx.snapshot(root); settings_before=settings.read_bytes()
+    check('missing-token-held',review(target)[0]==428)
+    check('malformed-token-held',review(target,'bad')[0]==400)
+    check('duplicate-token-held',request_json(server.server_port,'selection-review',body(target),g,True)[0]==400)
+    check('advisory-token-held',review(target,expect(200,'status')['changeHint'])[0]==400)
+    check('stale-token-held-before-target-lock',review(missing,token)[0]==409 and not Transaction(missing).control.exists() and not missing.with_name('.'+missing.name+'.dex-lock').exists())
+    check('missing-target-held',review(missing,g)[0]==400 and not missing.exists())
+    check('active-root-held',review(root,g)[0]==400)
+    check('nested-root-held',review(root/'tabs',g)[0]==400)
+    check('relative-path-held',review('relative',g)[0]==400)
+    check('extra-field-held',req('selection-review',dict(body(target),createIfMissing=True),g)[0]==400)
+    check('wrong-mode-held',req('selection-review',dict(body(target),mode='exact-snapshot-v1'),g)[0]==409)
+    check('scope-held',req('selection-review',dict(body(target),layer='card'),g)[0]==409)
+    backup=expect(200,'backup-layer',{'mode':'exact-snapshot-v1','layer':'store','destinationPath':str(target),'overwrite':False},g)
+    target_tx=Transaction(target); fingerprint=target_tx.snapshot(target)
+    check('snapshot-established',backup['sourceFingerprint']==format_generation(fingerprint))
+    response=expect(200,'selection-review',body(target),g)
+    check('review-explicitly-nonmutating',response['reviewOnly'] is True and response['targetPath']==str(target) and response['activeGeneration']==g)
+    check('review-target-fingerprint',response['targetFingerprint']==format_generation(fingerprint))
+    check('review-summary',response['summary']=={'files':fingerprint['count'],'bookmarks':len(seed['bookmarks']['links']),'connections':len(seed['library']['connections'])})
+    check('review-preserves-both-roots-and-settings',tx.snapshot(root)==before and target_tx.snapshot(target)==fingerprint and settings.read_bytes()==settings_before and load()['status']['generation']==g)
+    (target/'opaque-review.txt').write_text('preserve me',encoding='utf8');changed=target_tx.snapshot(target)
+    response=expect(200,'selection-review',body(target),g)
+    check('changed-target-new-fingerprint',response['targetFingerprint']==format_generation(changed) and changed!=fingerprint)
+    target_tx.control.mkdir();(target_tx.control/'unrecognized.txt').write_text('keep',encoding='utf8')
+    check('external-journal-held-not-recovered',review(target,g)[0]==400 and (target_tx.control/'unrecognized.txt').read_text()=='keep' and target_tx.snapshot(target)==changed)
+    check('review-never-selected-target',settings.read_bytes()==settings_before and api.get_active_store_root()==root and tx.snapshot(root)==before and load()['status']['generation']==g)
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)
+    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional','review'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)

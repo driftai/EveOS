@@ -122,7 +122,8 @@ def dispatch_post(handler, path, facade, lock, tlo, agent, api, deps):
                     return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
                 except Exception:
                     return _hold(handler, HTTPStatus.BAD_REQUEST, 'SELECTION_HELD')
-            if path in {'/api/eve-state/modular/backup-layer','/api/eve-state/modular/import-layer'}:
+            if path in {'/api/eve-state/modular/backup-layer','/api/eve-state/modular/import-layer',
+                        '/api/eve-state/modular/selection-review'}:
                 return dispatch_snapshot(handler, path, facade)
             if path != '/api/eve-state/modular/save':
                 return _hold_unread_post(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
@@ -134,7 +135,7 @@ def dispatch_snapshot(handler, path, facade):
     from server_modules.eve_state_store_api_helpers import read_request_json, send_json
     from server_modules.eve_state_store_transaction import StaleGeneration, UncertainTransaction
     from server_modules.eve_state_store_transaction_service import GENERATION_HEADER
-    from server_modules.eve_state_store_snapshot import backup_snapshot, restore_snapshot
+    from server_modules.eve_state_store_snapshot import backup_snapshot, restore_snapshot, review_selection
     lengths = handler.headers.get_all('Content-Length') or []
     try:
         if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
@@ -146,13 +147,19 @@ def dispatch_snapshot(handler, path, facade):
         return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SNAPSHOT_REQUEST')
     if error or not isinstance(payload, dict):
         return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SNAPSHOT_REQUEST')
-    if payload.get('mode') != 'exact-snapshot-v1' or payload.get('layer') != 'store':
+    review = path.endswith('/selection-review')
+    mode = 'review-selection-v1' if review else 'exact-snapshot-v1'
+    if payload.get('mode') != mode or payload.get('layer') != 'store':
         return _hold(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
     tokens = handler.headers.get_all(GENERATION_HEADER) or []
     if not tokens: return _hold(handler, HTTPStatus.PRECONDITION_REQUIRED, 'GENERATION_REQUIRED')
     if len(tokens) != 1: return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_GENERATION')
     try:
-        if path.endswith('/backup-layer'):
+        if review:
+            if set(payload) != {'mode','layer','targetPath'}:
+                raise ValueError('Explicit review target required')
+            result = review_selection(facade, payload['targetPath'], expected=tokens[0])
+        elif path.endswith('/backup-layer'):
             if set(payload) != {'mode','layer','destinationPath','overwrite'} or payload['overwrite'] is not False:
                 raise ValueError('Only a new destination is admitted')
             result = backup_snapshot(facade, payload['destinationPath'], expected=tokens[0])

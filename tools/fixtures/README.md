@@ -67,3 +67,9 @@ guardrail also runs `npm run smoke:modular-storage-settings-consumer` for offlin
 consumer contracts, including legacy and file-mode behavior. The existing disk
 workloads are unchanged. Cross-root transaction selection, restore UI and
 scoped mutations remain held until their separate integration is qualified.
+
+### Reviewed selection and reporter contracts
+
+Storage v5 adds `storage.selection.review`: conditionally review an existing external full-store target, compare its fingerprint and summary, and verify both roots and selection settings remain unchanged. The review is not a switch authorization or a browser apply. Explicit cross-root commit, return to the default root, and durable browser recovery remain separate acceptance boundaries. Lock sidecars and existing active-journal recovery are operational effects, not target datapack writes.
+
+Use `npm run test:reporter-contract` and explicit `node --test --test-reporter=tap` when consuming test verdicts programmatically. Reuse `tools/qualification/reporter_contract.py` to reject missing/duplicated counts and nonpassing verdicts.
