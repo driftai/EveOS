@@ -1,6 +1,6 @@
 // Real Store facade selection: disposable HTTP/DOM, actual capture/apply modules.
 // Initial globals are seeded only by runProbe. Fresh pages invoke the real owner loaders.
-// This is a bounded fixture, not full dashboard boot, mirror or settlement qualification.
+// This qualifies explicit owned replacement, not full dashboard boot, mirror or settlement.
 const ownerTarget=state=>({eveV22Data:state.bookmarks.links,eveV22BookmarkFolders:state.bookmarks.folders,
  eveV22QuickPins:state.bookmarks.pins,eveV22ConstellationDetached:{},
  eveV22Config:{...state.bookmarks.config,audioflix:state.audioflix},eveLibraryData:state.library.categories,
@@ -28,11 +28,18 @@ window.runProbe = async function () {
   check('real-selection-initial-equality',ns.transactionEquivalent(await capture(),original.state)&&original.state.audioflix.music[0].id==='m1');
   const snapshot=await ns.backupLayer({mode:'exact-snapshot-v1',layer:'store',destinationPath:window.snapshotPaths.good});
   check('real-selection-target-snapshot',snapshot.ok===true&&snapshot.sourceFingerprint===original.status.generation.slice(68));
+  window.config.selectionSourceOnly={value:'old-root'};
+  lib.State.setCategoryLibrary('main::SourceOnly',{entries:[{id:'source-exclusive-entry',title:'Exclusive',apiRatings:{},derivedRatings:{}}],dataType:'graphicNovels',folderView:{root:'all',chain:[],expanded:false}});
+  localStorage.setItem('sourceonly_wikiEntries',JSON.stringify([{id:'source-exclusive-knowledge'}]));
+  localStorage.setItem('unrelated-fixture-key','keep');
   window.config.marker='source-newer';lib.State.getAllLibraries()['main::Fixture'].entries[0].title='Source changed entry';window.links=[window.links[0],{id:'selection-source-only',title:'Source only',url:'https://example.invalid/source-only',workspace:'main',category:'Fixture'},...window.links.slice(1)];ns.invalidateLocalStateHash();
   check('real-selection-source-save',(await ns.contextSyncApi.syncNow()).ok===true);
   check('real-selection-source-canonical',await ns.contextSyncApi.pullNow());
   const source=(await load()).payload,local=await capture();
   check('real-selection-source-equality',ns.transactionEquivalent(local,source.state)&&local.bookmarks.config.marker==='source-newer'&&local.bookmarks.links.some(x=>x.id==='selection-source-only'));
+  check('replacement-source-exclusive-config',source.state.bookmarks.config.selectionSourceOnly?.value==='old-root');
+  check('replacement-source-exclusive-library',source.state.library.categories['main::SourceOnly']?.entries[0]?.id==='source-exclusive-entry');
+  check('replacement-source-exclusive-knowledge',source.state.knowledge.scopedStorage.sourceonly?.wikiEntries[0]?.id==='source-exclusive-knowledge');
   check('integrated-source-owner-flush',(await storage.flushOwnerPersistence(storage.captureOwnerPersistence())).ok===true);
   check('integrated-source-durable', (await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true);
   const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
@@ -43,12 +50,21 @@ window.runProbe = async function () {
   check('real-selection-pending-source-wire',pending?.kind==='selection'&&pending.id===selected.id&&ns.transactionEquivalent(JSON.parse(pending.wire),local));
   const observed=await ns.inspectReviewedSelection(),choice={confirmed:true,id:pending.id,generation:observed.generation};
   check('real-selection-target-observed',observed.ok&&observed.outcome==='target-reviewed'&&observed.generation===selected.generation);
+  check('replacement-owner-explicit',typeof store.applyReviewedState==='function'&&store.applyReviewedState!==store.applyState);
+  const incomplete={...original.state,library:null};
+  check('replacement-incomplete-refused',store.applyReviewedState(incomplete)===false&&ns.transactionEquivalent(await capture(),local));
+  check('replacement-scoped-refused',store.applyReviewedState({...original.state,metadata:{...original.state.metadata,type:'card'}})===false&&ns.transactionEquivalent(await capture(),local));
   const applied=await ns.applyReviewedSelection(choice);
   const after=await capture(),target=(await load()).payload;
   findings.push({name:'real-store-application-observation',applied:applied?.ok===true,equivalent:ns.transactionEquivalent(after,target.state),conflict:ns.state.transactionConflict||'',sourceOnlyPresent:after.bookmarks.links.some(x=>x.id==='selection-source-only')});
   check('real-selection-actual-apply',applied.ok&&applied.applied===true&&applied.requiresReconciliation===true);
   check('real-selection-all-owned-sections-equal',ns.transactionEquivalent(after,target.state)&&target.status.generation===choice.generation&&target.state.bookmarks.config.marker==='initial');
   check('real-selection-source-only-bookmark-removed',!after.bookmarks.links.some(x=>x.id==='selection-source-only')&&after.audioflix.music[0].id==='m1');
+  check('replacement-source-config-absent',!Object.prototype.hasOwnProperty.call(after.bookmarks.config,'selectionSourceOnly'));
+  check('replacement-source-library-absent',!Object.prototype.hasOwnProperty.call(after.library.categories,'main::SourceOnly'));
+  check('replacement-source-knowledge-absent',!Object.prototype.hasOwnProperty.call(after.knowledge.scopedStorage,'sourceonly')&&localStorage.getItem('sourceonly_wikiEntries')===null);
+  check('replacement-unrelated-local-key-retained',localStorage.getItem('unrelated-fixture-key')==='keep');
+  check('replacement-source-journal-complete',JSON.parse(pending.wire).bookmarks.config.selectionSourceOnly?.value==='old-root'&&JSON.parse(pending.wire).library.categories['main::SourceOnly']?.entries[0]?.id==='source-exclusive-entry');
   check('real-selection-original-wire-still-pending',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
   const before=requests.filter(x=>x.method==='POST').length;
   check('real-selection-no-ordinary-pull-save',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.filter(x=>x.method==='POST').length===before);
@@ -62,6 +78,8 @@ window.runProbe = async function () {
   check('integrated-owner-target-raw',(await storage.verifyOwnerPersistence(expected)).ok===true);
   check('integrated-library-target-restored',lib.State.getAllLibraries()['main::Fixture'].entries[0].title===original.state.library.categories['main::Fixture'].entries[0].title);
   check('integrated-knowledge-target-raw',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
+  check('replacement-owner-config-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveV22Config,'selectionSourceOnly'));
+  check('replacement-owner-library-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveLibraryData,'main::SourceOnly'));
   check('integrated-final-store-equality',ns.transactionEquivalent(await capture(),target.state));
   check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
   check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
@@ -87,6 +105,9 @@ window.runReloadProbe=async function(){
   check('integrated-fresh-library-hydration',same(await lib.Storage.loadLibrary({initialOnly:true}),expected.eveLibraryData));
   check('integrated-fresh-connections-hydration',same(await lib.ConnectionsCore.loadConnections({initialOnly:true}),expected.eveLibraryConnections));
   check('integrated-fresh-knowledge-hydration',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
+  check('replacement-fresh-config-absent',!Object.prototype.hasOwnProperty.call(window.config,'selectionSourceOnly'));
+  check('replacement-fresh-library-absent',!Object.prototype.hasOwnProperty.call(lib.State.getAllLibraries(),'main::SourceOnly'));
+  check('replacement-fresh-knowledge-absent',localStorage.getItem('sourceonly_wikiEntries')===null&&localStorage.getItem('unrelated-fixture-key')==='keep');
   check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);

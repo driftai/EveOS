@@ -4,6 +4,7 @@ window.runProbe = async function () {
  let local=copy(window.fixture), lose=false, applies=0, onCommit=null, applyMode="normal";
  window.eveState={config:{},get links(){return local.bookmarks.links;}};
  window.EveDataStore.Store={captureState:()=>copy(local),applyState:x=>{applies++;if(applyMode==="partial"){local.bookmarks.config.marker="partial-apply";return true;}local=copy(x);return true;}};
+ window.EveDataStore.Store.applyReviewedState=window.EveDataStore.Store.applyState;
  ns.withOperationMonitor=async fn=>fn(); const req=ns.requestJson;
  ns.requestJson=async(url,opts)=>{if(url.endsWith('/selection-commit'))await onCommit?.(); const r=await req(url,opts);requests.push({url,method:opts?.method||'GET',status:r.status});if(lose&&url.endsWith('/selection-commit'))throw Error('simulated lost ACK');return r;};
  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
@@ -42,6 +43,10 @@ window.runProbe = async function () {
   edit('unsaved-after-commit');check('selection-application-dirty-held',!(await ns.applyReviewedSelection(choice)).ok&&marker(local)==='unsaved-after-commit'&&applies===0);
   local=JSON.parse(saved.wire);ns.invalidateLocalStateHash();
   check('selection-application-lock-contention',await navigator.locks.request('eve.modular.selection-resolution.v1',async()=>!(await ns.applyReviewedSelection(choice)).ok&&!(await ns.resolveReviewedSelection(choice)).ok&&applies===0));
+  const reviewedApply=window.EveDataStore.Store.applyReviewedState;
+  delete window.EveDataStore.Store.applyReviewedState;
+  check('selection-replacement-owner-required',!(await ns.applyReviewedSelection(choice)).ok&&applies===0&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire);
+  window.EveDataStore.Store.applyReviewedState=reviewedApply;
   applyMode='partial';const partial=await ns.applyReviewedSelection(choice);applyMode='normal';
   check('selection-partial-apply-held',!partial.ok&&applies===1&&marker(local)==='partial-apply'&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire);
   check('selection-partial-no-reapply',!(await ns.applyReviewedSelection(choice)).ok&&applies===1);

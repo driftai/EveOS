@@ -261,7 +261,7 @@ window.EveDataStore = window.EveDataStore || {};
             if (!ns.transactionEquivalent(local, JSON.parse(record.wire)) || epoch !== state.localStateEpoch) return selectionFail();
             state.applyingRemoteState = true;
             try {
-                if (ns.getStore()?.applyState(observed.state) !== true) return selectionFail();
+                if (ns.getStore()?.applyReviewedState?.(observed.state) !== true) return selectionFail();
                 ns.invalidateLocalStateHash?.();
                 ns.refreshUiAfterRemoteApply();
                 const appliedEpoch = state.localStateEpoch, applied = await selectionCapture();
