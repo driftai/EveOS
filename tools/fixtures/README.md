@@ -77,3 +77,9 @@ Use `npm run test:reporter-contract` and explicit `node --test --test-reporter=t
 ### Reviewed selection commit (storage v6)
 
 `storage.selection.commit` exercises explicit target fingerprint and generation checks, default-root return, competing commits, exact data preservation and ambiguous settings persistence. The commit response requires a fresh authoritative load; it is not proof of browser application. Existing low-level conditional path selection remains compatible; the Settings browser cross-root operation remains held until a durable local reconciliation protocol is qualified. No implicit target recovery or root creation.
+
+### Browser selection intent (storage v7)
+
+`storage.browser.selection` qualifies source-wire preservation before a reviewed commit, held local state, authoritative readback, equality-only explicit reconciliation and lost-ACK reload/second-tab recovery. The journal is never auto-cleared or replayed. The internal commit/reconcile methods are not wired into Settings. Actual local target application and cross-tab application ownership remain held.
+
+A source-unchanged readback does not authorize clearing a selection journal after an uncertain dispatch; a late server request could still commit. This state stays held.

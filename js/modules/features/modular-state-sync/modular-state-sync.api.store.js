@@ -148,6 +148,7 @@ window.EveDataStore = window.EveDataStore || {};
                 || state.transactionConflict || !state.transactionGeneration || state.transactionGeneration.endsWith(':absent')) return fail('Exact snapshot held; establish a clean transaction baseline.');
             state.transactionBusy = true;
             try {
+                if (!await ns.transactionJournalReady()) return fail('Exact snapshot held; pending recovery record.');
                 const expected = state.transactionGeneration;
                 const snapshot = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
                 if (!snapshot?.hash || snapshot.hash !== state.lastSyncedLocalHash) return fail('Exact snapshot held; pending local edits.');

@@ -1,0 +1,64 @@
+// Isolated full-root review and journaled commit; no browser apply is authorized.
+window.runProbe = async function () {
+ const ns=window.EveDataStore._modularSync, copy=x=>JSON.parse(JSON.stringify(x)), rows=[], findings=[], requests=[];
+ let local=copy(window.fixture), lose=false, applies=0, onCommit=null;
+ window.eveState={config:{},get links(){return local.bookmarks.links;}};
+ window.EveDataStore.Store={captureState:()=>copy(local),applyState:x=>{local=copy(x);applies++;return true;}};
+ ns.withOperationMonitor=async fn=>fn(); const req=ns.requestJson;
+ ns.requestJson=async(url,opts)=>{if(url.endsWith('/selection-commit'))await onCommit?.(); const r=await req(url,opts);requests.push({url,method:opts?.method||'GET',status:r.status});if(lose&&url.endsWith('/selection-commit'))throw Error('simulated lost ACK');return r;};
+ const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+ const load=()=>ns.requestJson('/api/eve-state/modular/load'), path=()=>ns.requestJson('/api/eve-state/modular/path');
+ const marker=x=>x.bookmarks.config.marker, edit=x=>{local.bookmarks.config.marker=x;ns.invalidateLocalStateHash();};
+ const canonical=async()=>{const r=await load();local=copy(r.payload.state);ns.invalidateLocalStateHash();return r;};
+ const commits=()=>requests.filter(x=>x.url.endsWith('/selection-commit')).length;
+ try {
+  check('selection-seed-save',(await ns.contextSyncApi.syncNow()).ok);
+  const snapshot=await ns.backupLayer({mode:'exact-snapshot-v1',layer:'store',destinationPath:window.snapshotPaths.good});
+  check('selection-target-created',snapshot.ok);
+  edit('source-newer'); check('selection-source-newer-saved',(await ns.contextSyncApi.syncNow()).ok);
+  const source=await canonical();check('selection-source-baseline',await ns.contextSyncApi.pullNow());
+  const sourcePath=(await path()).payload.rootPath, sourceGen=source.payload.status.generation;
+  edit('unsaved'); const before=requests.length;
+  check('selection-dirty-review-held',!(await ns.reviewStoreSelection(window.snapshotPaths.good)).ok&&commits()===0&&marker(local)==='unsaved'&&!requests.slice(before).some(r=>r.url.endsWith('/selection-review')));
+  await canonical();check('selection-source-baseline-restored',await ns.contextSyncApi.pullNow());
+  const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
+  check('selection-review-bound',review.ok&&review.expected===sourceGen&&review.sourcePath===sourcePath&&review.targetFingerprint===snapshot.sourceFingerprint);
+  check('selection-review-no-mutation',(await path()).payload.rootPath===sourcePath&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
+  check('selection-explicit-confirm-required',!(await ns.commitReviewedStoreSelection(review,false)).ok&&commits()===0);
+  edit('changed-after-review');check('selection-edit-after-review-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&marker(local)==='changed-after-review');
+  await canonical();check('selection-reestablish-baseline',await ns.contextSyncApi.pullNow());
+  let saved=null;onCommit=async()=>{saved=(await ns.inspectTransactionRecovery({includeWire:true})).pending;};
+  const selected=await ns.commitReviewedStoreSelection(review,true);onCommit=null;
+  check('selection-durable-before-post',saved?.kind==='selection'&&saved.expected===sourceGen&&saved.sourcePath===sourcePath&&saved.targetPath===review.targetPath&&saved.targetFingerprint===review.targetFingerprint&&marker(JSON.parse(saved.wire))==='source-newer');
+  check('selection-ack-readback-held-local',selected.ok&&selected.requiresReconciliation===true&&commits()===1&&marker(local)==='source-newer'&&applies===0&&ns.state.transactionGeneration===sourceGen);
+  const observed=await ns.inspectReviewedSelection();check('selection-observed-target',observed.ok&&observed.id===saved.id&&observed.outcome==='target-reviewed'&&observed.generation===selected.generation);
+  check('selection-no-auto-clear-or-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&commits()===1&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
+  check('selection-pending-blocks-backup',!(await ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:window.snapshotPaths.dirty})).ok&&!requests.some(r=>r.url.endsWith('/backup-layer')&&r.status===400));
+  check('selection-unequal-local-resolution-held',!(await ns.resolveReviewedSelection({confirmed:true,id:saved.id,generation:observed.generation})).ok&&marker(local)==='source-newer'&&applies===0);
+  check('selection-generic-resolution-held',!(await ns.resolveTransactionRecovery({decision:'keep-reviewed-remote',id:saved.id,expectedGeneration:observed.generation})).ok);
+  // Synthetic fixture simulates an independently reviewed local replacement;
+  // the production selection API itself does not apply it.
+  await canonical();check('selection-equality-resolution',(await ns.resolveReviewedSelection({confirmed:true,id:saved.id,generation:observed.generation})).ok&&!(await ns.inspectTransactionRecovery()).pending&&applies===0);
+  check('selection-original-wire-archived',(await ns.inspectTransactionRecovery({archiveId:saved.id,includeWire:true})).pending?.wire===saved.wire);
+  const back=await ns.reviewStoreSelection(sourcePath);check('selection-review-return-root',back.ok&&back.targetPath===sourcePath&&back.targetFingerprint===sourceGen.slice(68));
+  lose=true;const lost=await ns.commitReviewedStoreSelection(back,true);lose=false;
+  const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
+  check('selection-lost-ack-held',!lost.ok&&pending?.kind==='selection'&&pending.targetPath===sourcePath&&marker(JSON.parse(pending.wire))==='initial'&&marker(local)==='initial'&&commits()===2&&applies===0);
+  const recovered=await ns.inspectReviewedSelection();check('selection-lost-ack-target-observed',recovered.outcome==='target-reviewed'&&recovered.id===pending.id);
+  check('selection-lost-ack-no-replay',!(await ns.contextSyncApi.pullNow())&&commits()===2&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  findings.push({name:'selection-root-witness',sourceFingerprint:sourceGen.slice(68),targetFingerprint:snapshot.sourceFingerprint});
+  return {status:'QUALIFIED',rows,findings,requests,timings:[]};
+ }catch(e){return {status:'FAIL',rows,findings,requests,error:String(e),conflict:ns.state.transactionConflict||''};}
+};
+window.runReloadProbe=async function(){
+ const ns=window.EveDataStore._modularSync,rows=[],requests=[];
+ window.EveDataStore.Store={captureState:()=>JSON.parse(JSON.stringify(window.fixture)),applyState:()=>{throw Error('unexpected apply');}};
+ window.eveState={config:{},links:window.fixture.bookmarks.links};ns.withOperationMonitor=async fn=>fn();const req=ns.requestJson;ns.requestJson=async(url,opts)=>{requests.push({url,method:opts?.method||'GET'});return req(url,opts);};
+ const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+ try {const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
+  check('selection-reload-durable-intent',pending?.kind==='selection'&&JSON.parse(pending.wire).bookmarks.config.marker==='initial'&&pending.targetFingerprint.length>64);
+  const result=await ns.inspectReviewedSelection();check('selection-reload-authoritative-outcome',result.ok&&result.outcome==='target-reviewed'&&result.id===pending.id);
+  check('selection-reload-no-automatic-replay',!(await ns.contextSyncApi.pullNow())&&requests.every(x=>x.method==='GET')&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  return {status:'QUALIFIED',rows,requests};
+ }catch(e){return {status:'FAIL',rows,requests,error:String(e)};}
+};

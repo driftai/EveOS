@@ -34,6 +34,8 @@ window.EveDataStore = window.EveDataStore || {};
         backupLayer: ns.backupLayer,
         importLayer: ns.importLayer,
         inspectTransactionRecovery: ns.inspectTransactionRecovery,
+        reviewStoreSelection: ns.reviewStoreSelection,
+        inspectReviewedSelection: ns.inspectReviewedSelection,
         resolveTransactionRecovery: ns.resolveTransactionRecovery,
         setEnabled: ns.setEnabled,
         setIntervalMs: ns.setIntervalMs,

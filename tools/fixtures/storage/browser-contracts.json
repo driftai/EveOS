@@ -146,5 +146,31 @@
     "settings-downgrade-mode-held",
     "settings-downgrade-no-bootstrap",
     "settings-final-no-config-draft-writes"
+  ],
+  "selection": [
+    "selection-seed-save",
+    "selection-target-created",
+    "selection-source-newer-saved",
+    "selection-source-baseline",
+    "selection-dirty-review-held",
+    "selection-source-baseline-restored",
+    "selection-review-bound",
+    "selection-review-no-mutation",
+    "selection-explicit-confirm-required",
+    "selection-edit-after-review-held",
+    "selection-reestablish-baseline",
+    "selection-durable-before-post",
+    "selection-ack-readback-held-local",
+    "selection-observed-target",
+    "selection-no-auto-clear-or-replay",
+    "selection-pending-blocks-backup",
+    "selection-unequal-local-resolution-held",
+    "selection-generic-resolution-held",
+    "selection-equality-resolution",
+    "selection-original-wire-archived",
+    "selection-review-return-root",
+    "selection-lost-ack-held",
+    "selection-lost-ack-target-observed",
+    "selection-lost-ack-no-replay"
   ]
 }
