@@ -12,6 +12,8 @@ const smartCompress = typeof EveStorageRuntime.smartCompress === 'function'
 
 var _lastCoreStateSignature = '';
 var _lastCoreStateSnapshot = null;
+var _lastCorePersistedSignature = '';
+var _pendingCoreSave = null;
 var _lastConfigSignature = '';
 var _lastConfigSnapshot = null;
 var _pendingConfigSave = null;
@@ -23,6 +25,7 @@ function markCoreStateClean(snapshot) {
     var currentSnapshot = snapshot || buildCoreStateSnapshot();
     _lastCoreStateSignature = buildStateSignature(currentSnapshot);
     _lastCoreStateSnapshot = cloneCoreStateForDelta(currentSnapshot, _lastCoreStateSignature);
+    if (!_pendingCoreSave) _lastCorePersistedSignature = _lastCoreStateSignature;
 }
 
 function durableConfigSnapshot(current) {
@@ -46,30 +49,43 @@ function persistCoreStateAsync(coreSnapshot) {
         ? coreSnapshot
         : buildCoreStateSnapshot();
 
-    return Promise.all([
-        storage.saveJson(EVE_LINKS_KEY, snapshot.links || [], {
-            localFallbackKey: EVE_LINKS_KEY,
-            cleanupLocalKeys: [EVE_LINKS_KEY],
-            // snapshot.links is already a sanitized detached array, so avoid a
-            // second full JSON clone before IndexedDB structured-clones it.
-            skipClone: true
-        }),
-        storage.saveJson(EVE_BOOKMARK_FOLDERS_KEY, snapshot.bookmarkFolders || {}, {
-            localFallbackKey: EVE_BOOKMARK_FOLDERS_KEY,
-            cleanupLocalKeys: [EVE_BOOKMARK_FOLDERS_KEY]
-        }),
-        storage.saveJson(EVE_QUICK_PINS_KEY, Array.isArray(snapshot.quickPins) ? snapshot.quickPins : [], {
-            localFallbackKey: EVE_QUICK_PINS_KEY,
-            cleanupLocalKeys: [EVE_QUICK_PINS_KEY]
-        }),
-        storage.saveJson(EVE_CONSTELLATION_DETACHED_KEY, snapshot.constellationDetachedChains || {}, {
-            localFallbackKey: EVE_CONSTELLATION_DETACHED_KEY,
-            cleanupLocalKeys: [EVE_CONSTELLATION_DETACHED_KEY]
-        })
-    ]).then(() => true).catch((error) => {
-        console.error('Core Storage: Failed to persist heavy core state', error);
-        return false;
-    });
+    // A false result is a failed write, not a resolved success. Wait for
+    // every section even on rejection: a later capture must not overtake it.
+    const entries = [
+        [EVE_LINKS_KEY, snapshot.links || []],
+        [EVE_BOOKMARK_FOLDERS_KEY, snapshot.bookmarkFolders || {}],
+        [EVE_QUICK_PINS_KEY, Array.isArray(snapshot.quickPins) ? snapshot.quickPins : []],
+        [EVE_CONSTELLATION_DETACHED_KEY, snapshot.constellationDetachedChains || {}]
+    ];
+    return Promise.allSettled(entries.map(async ([key, value]) => storage.saveJson(key, value, {
+        localFallbackKey: key, cleanupLocalKeys: [key], skipClone: key === EVE_LINKS_KEY
+    }))).then(results => results.every(result => result.status === 'fulfilled' && result.value === true));
+}
+
+// Mutation observation and persistence acknowledgement have separate baselines.
+// A partial write invalidates the accepted signature, even on a later revert.
+function queueCoreStateWrite(snapshot, signature) {
+    if (_pendingCoreSave?.signature === signature) return _pendingCoreSave.promise;
+    const previous = _pendingCoreSave;
+    if (!previous && signature === _lastCorePersistedSignature) return Promise.resolve(true);
+    const detached = cloneCoreStateForDelta(snapshot, signature);
+    if (!detached) return Promise.resolve(false);
+    let settle;
+    const pending = { signature, promise: new Promise(resolve => { settle = resolve; }) };
+    _pendingCoreSave = pending;
+    const complete = accepted => {
+        _lastCorePersistedSignature = accepted === true ? signature : '';
+        if (_pendingCoreSave === pending) _pendingCoreSave = null;
+        settle(accepted === true);
+    };
+    const start = () => {
+        _lastCorePersistedSignature = '';
+        try { Promise.resolve(persistCoreStateAsync(detached)).then(complete, () => complete(false)); }
+        catch { complete(false); }
+    };
+    if (previous) previous.promise.then(start);
+    else start();
+    return pending.promise;
 }
 
 var _saveDataTimer = 0;
@@ -87,29 +103,33 @@ function _saveDataImmediate(options = {}) {
     const signature = buildStateSignature(snapshot);
     const dirty = signature !== _lastCoreStateSignature;
 
+    const previousSnapshot = _lastCoreStateSnapshot;
+    if (dirty) {
+        _lastCoreStateSignature = signature;
+        _lastCoreStateSnapshot = cloneCoreStateForDelta(snapshot, signature);
+    }
+    // Queue the captured revision before dispatching synchronous listeners.
+    const persistPromise = queueCoreStateWrite(snapshot, signature);
     if (dirty) {
         const delta = (options.meta && options.meta.dataDelta && typeof options.meta.dataDelta === 'object')
             ? options.meta.dataDelta
-            : buildCoreDataDelta(_lastCoreStateSnapshot, snapshot);
+            : buildCoreDataDelta(previousSnapshot, snapshot);
         if (!options.meta?.skipEditHistory && window.EveEditHistory && typeof window.EveEditHistory.recordDataMutation === 'function') {
             window.EveEditHistory.recordDataMutation({
-                before: _lastCoreStateSnapshot,
+                before: previousSnapshot,
                 after: snapshot,
                 delta,
                 source: mutationSource,
                 meta: options.meta
             });
         }
-        _lastCoreStateSignature = signature;
-        _lastCoreStateSnapshot = cloneCoreStateForDelta(snapshot, signature);
         dispatchStateMutation(mutationSource, {
             kind: 'data',
-            immediate: true,
+            immediate: options.immediate !== false,
             meta: buildStateMutationMeta(options.meta, delta)
         });
     }
 
-    const persistPromise = dirty ? persistCoreStateAsync(snapshot) : Promise.resolve(true);
     const shouldRefresh = dirty || forceRender;
 
     // In perf mode, skip the full DOM rebuild; actions handle their own UI updates.
@@ -141,53 +161,11 @@ function saveData(options = {}) {
         return _saveDataImmediate({ skipRender, skipSuggestions, forceRender, immediate, source: mutationSource, meta: mutationMeta });
     }
 
-    // Debounce the expensive work: sanitize + persist + render
+    // The delayed and immediate lanes share the same acknowledgement contract.
     _saveDataTimer = setTimeout(function () {
-        const finishPerf = window.EvePerformanceMonitor?.startOperation?.('saveData', {
-            source: mutationSource,
-            skipRender
-        });
         _saveDataTimer = 0;
-        const snapshot = buildCoreStateSnapshot();
-        const signature = buildStateSignature(snapshot);
-        const dirty = signature !== _lastCoreStateSignature;
-        if (dirty) {
-            const delta = (mutationMeta && mutationMeta.dataDelta && typeof mutationMeta.dataDelta === 'object')
-                ? mutationMeta.dataDelta
-                : buildCoreDataDelta(_lastCoreStateSnapshot, snapshot);
-            if (!mutationMeta?.skipEditHistory && window.EveEditHistory && typeof window.EveEditHistory.recordDataMutation === 'function') {
-                window.EveEditHistory.recordDataMutation({
-                    before: _lastCoreStateSnapshot,
-                    after: snapshot,
-                    delta,
-                    source: mutationSource,
-                    meta: mutationMeta
-                });
-            }
-            _lastCoreStateSignature = signature;
-            _lastCoreStateSnapshot = cloneCoreStateForDelta(snapshot, signature);
-            dispatchStateMutation(mutationSource, {
-                kind: 'data',
-                immediate: false,
-                meta: buildStateMutationMeta(mutationMeta, delta)
-            });
-            persistCoreStateAsync(snapshot);
-        }
-        const shouldRefresh = dirty || forceRender;
-
-        // In perf mode, skip the full DOM rebuild — actions handle their own UI updates
-        if (window._evePerfMode && !forceRender) {
-            finishPerf?.({ dirty, skippedByPerfMode: true });
-            return;
-        }
-
-        if (shouldRefresh && !skipRender && typeof renderDashboard === 'function') {
-            // Tag as data-mutation so the render skips expensive scroll preservation
-            window.__eveDashboardRenderHint = { kind: 'data-mutation' };
-            renderDashboard();
-        }
-        if (shouldRefresh && !skipSuggestions && typeof updateSuggestions === 'function') updateSuggestions();
-        finishPerf?.({ dirty });
+        _saveDataImmediate({ skipRender, skipSuggestions, forceRender, immediate: false,
+            source: mutationSource, meta: mutationMeta });
     }, 100);
 }
 

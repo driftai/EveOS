@@ -25,6 +25,11 @@ def run_lane(repo,clone,t,out,lane):
                 for key in ('reload','secondTab'):
                     ev=data.get(key,{})
                     if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=['reload-no-fixture-pending-reseed', 'reload-exact-pending-wire-recovered', 'reload-conflict-reacquired', 'reload-no-write', 'reload-winner-preserved', 'reload-journal-still-exact'] or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Journal reload/tab evidence incomplete: '+key)
+            if lane=='core-persist':
+                expected_reload=['core-reload-empty-globals', 'core-reload-idb-ready', 'core-reload-eveV22Data', 'core-reload-eveV22BookmarkFolders', 'core-reload-eveV22QuickPins', 'core-reload-eveV22ConstellationDetached', 'core-reload-eveV22Config', 'core-reload-no-fallback']
+                for key in ('reload','secondTab'):
+                    ev=data.get(key,{})
+                    if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=expected_reload or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Core durable readback evidence incomplete: '+key)
             if lane in ('selection','selection-store'):
                 expected_reload=['selection-reload-durable-intent','selection-reload-authoritative-outcome','selection-reload-no-automatic-replay']
                 if lane=='selection-store': expected_reload=['real-selection-fresh-context-original-wire', 'real-selection-fresh-context-authority', 'real-selection-fresh-context-no-replay', 'real-selection-fresh-context-journal-preserved']

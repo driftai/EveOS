@@ -4,7 +4,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
-assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store')
+assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist')
 assert Path.cwd().resolve()==case and source!=case and case not in source.parents and source not in case.parents
 sys.path.insert(0,str(source/'tools/smoke'))
 from modular_storage_facade_smoke import install_scope,payload
@@ -32,6 +32,11 @@ if lane in ('store','store-apply','selection-store'):
     store_paths=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())['storePaths']
     for i,name in enumerate(store_paths):
         key=f'/store/{i}.js';files[key]=source/name;intro+=f'<script src="{key}"></script>'
+if lane=='core-persist':
+    files['/probe.js']=Path(__file__).with_name('core-persist-probe.js')
+    core_html='<script src="/idb.js"></script>'
+    for name in ('storage.runtime.shared','storage.runtime.backend','storage.runtime.io','storage.delta','storage'):
+        key=f'/core/{name}.js';files[key]=source/'js/modules/core'/f'{name}.js';core_html+=f'<script src="{key}"></script>'
 settings=''
 if lane=='settings':
     intro+='<input id="modularStorePathInput"><input id="modularStoreCreateIfMissing" type="checkbox"><input id="modularLayerPathInput"><select id="modularLayerScope"><option value="store">Store</option><option value="card">Card</option></select>'
@@ -42,6 +47,7 @@ if lane=='settings':
     files['/module/core.js']=base/'modular-state-sync.core.js'
     settings='<script>Object.assign(window.EveDataStore._modularSync,window.EveDataStore._modularSync.contextSyncApi,{apiReady:true,init:()=>{}});</script><script src="/module/core.js"></script>'+settings
 html=(intro+'<script src="/idb.js"></script>'+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script>'+settings+'<script src="/probe.js"></script>').encode()
+if lane=='core-persist': html=('<!doctype html><meta charset="utf-8">'+core_html+'<script src="/probe.js"></script>').encode()
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def reply(self,content,kind):

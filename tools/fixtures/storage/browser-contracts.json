@@ -201,5 +201,21 @@
     "real-selection-original-wire-still-pending",
     "real-selection-no-ordinary-pull-save",
     "real-selection-already-applied-no-replay"
+  ],
+  "core-persist": [
+    "core-owner-ready",
+    "core-fresh-no-seed",
+    "core-reject-partial",
+    "core-failed-section-absent",
+    "core-identical-retry",
+    "core-clean-no-rewrite",
+    "core-config-ack",
+    "core-main-idb-ready",
+    "core-main-eveV22Data",
+    "core-main-eveV22BookmarkFolders",
+    "core-main-eveV22QuickPins",
+    "core-main-eveV22ConstellationDetached",
+    "core-main-eveV22Config",
+    "core-main-no-fallback"
   ]
 }

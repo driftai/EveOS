@@ -91,3 +91,7 @@ The existing selection fixture now exercises separate confirmed local applicatio
 ### Storage v9 — actual Store selection
 
 `storage.browser.selection-store` reuses the existing real Store capture/apply script allowlist, seed, HTTP server and independent root fingerprint witness. It tests selection across a source-only bookmark and config change, full owned-state equality after explicit application, original wire retention and fresh-context no-replay. The new page intentionally seeds globals; this is not production boot persistence or Settings activation. Keep the journal pending; actual durable Store settlement and nonparticipating tabs remain separate. The browser profile now includes 213 observations across eight lanes; unchanged disk workloads.
+
+### Storage v10 — acknowledged core persistence
+
+The existing core persistence owner separates mutation history from acknowledged storage writes, serializes captures, waits for all section outcomes, and retries identical rejected captures without duplicate mutation history. `smoke:core-data-retry` tests rejection, partial writes, revert, ordering and debounce. `storage.browser.core-persist` uses the actual core storage runtime and IndexedDB, injects one rejected folder write, retries, and checks five raw durable keys on a reload and a second tab without reseeding them. This is core persistence, not full production boot, library persistence or selection settlement. Keep the selection journal until those boundaries are qualified. Disk workload is unchanged.
