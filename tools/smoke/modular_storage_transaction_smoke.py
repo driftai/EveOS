@@ -48,7 +48,7 @@ def projection(s):
     }
 
 
-def actual_store(root):
+def actual_store(root, **options):
     from server_modules import eve_state_store_io_write as wr, eve_state_store_io_read as rd, eve_state_store_runtime as rt
     def read(p):
         return rd.read_modular_state_raw(store_root=p, meta_dir=p/'_meta', tabs_dir=p/'tabs', format_version=1)
@@ -59,7 +59,7 @@ def actual_store(root):
     def validate(p, s):
         if projection(read(p)) != projection(s):
             raise ValueError('Stage projection mismatch')
-    return TransactionalStore(root, read, rt.collect_status, write, validate)
+    return TransactionalStore(root, read, rt.collect_status, write, validate, **options)
 
 
 class KernelContracts(unittest.TestCase):
@@ -216,12 +216,14 @@ class KernelContracts(unittest.TestCase):
 
 class ActualHandlerContracts(unittest.TestCase):
     """Actual production IO + conditional hook; restricted HTTP route adapter only."""
+    bound_generation = False
+
     def setUp(self):
         from server_modules.eve_state_store_api_get import handle_get_request
         from server_modules.eve_state_store_api_post import handle_post_request
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()/'store'
-        self.store = actual_store(self.root); self.store.startup()
+        self.store = actual_store(self.root, bound_generation=self.bound_generation); self.store.startup()
         self.legacy_calls = 0
         def unavailable(*args, **kwargs): raise RuntimeError('Outside qualified route scope')
         def legacy(*args, **kwargs):

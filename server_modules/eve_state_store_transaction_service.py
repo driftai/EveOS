@@ -13,6 +13,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from server_modules.eve_state_store_transaction import (
     Transaction, root_lock, StaleGeneration, UncertainTransaction, require,
@@ -38,6 +39,32 @@ def parse_generation(token):
     match = re.fullmatch(r"(0|[1-9][0-9]{0,17}):([0-9a-f]{64})", token)
     require(match is not None, "Invalid generation token")
     return {"count": int(match[1]), "sha256": match[2]}
+
+
+# v2 is opt-in until the actual facade/client are migrated. The root binding
+# distinguishes even empty stores, and a marker committed with the staged
+# tree distinguishes successful saves of identical logical data.
+REVISION_MARKER = ".eve-generation.json"
+
+
+def root_binding(root):
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
+
+
+def parse_wire_generation(token):
+    if isinstance(token, str) and token.startswith("v2:"):
+        match = re.fullmatch(r"v2:([0-9a-f]{64}):(.{1,90})", token)
+        require(match is not None, "Invalid bound generation token")
+        return match[1], parse_generation(match[2])
+    return None, parse_generation(token)
+
+
+def write_revision_marker(root):
+    ordinary(root)
+    with (root / REVISION_MARKER).open("x", encoding="utf-8") as fp:
+        json.dump({"schema": 1, "revision": uuid4().hex}, fp, sort_keys=True)
+        fp.flush()
+        os.fsync(fp.fileno())
 
 
 def metadata_hint(root):
@@ -66,7 +93,7 @@ def metadata_hint(root):
 
 
 class TransactionalStore:
-    def __init__(self, root, read, status, write, validate, timeout=120):
+    def __init__(self, root, read, status, write, validate, timeout=120, *, bound_generation=False):
         self.root = Path(root)
         self.txn = Transaction(self.root)
         self.read_raw = read
@@ -74,6 +101,8 @@ class TransactionalStore:
         self.write_raw = write
         self.validate = validate
         self.timeout = timeout
+        self.bound_generation = bound_generation
+        self._binding = root_binding(self.root)
         self._local = threading.local()
         self._observation = None
 
@@ -131,6 +160,8 @@ class TransactionalStore:
     def status(self):
         with self.operation():
             generation = format_generation(self.txn.snapshot(self.root))
+            if self.bound_generation:
+                generation = f"v2:{self._binding}:{generation}"
             return dict(self.status_raw(self.root), generation=generation)
 
     def read(self):
@@ -142,12 +173,20 @@ class TransactionalStore:
             return self.read_raw(self.root)
 
     def save(self, payload, *, expected, progress_callback=None, checkpoint=lambda phase: None):
-        expected_value = parse_generation(expected)
+        binding, expected_value = parse_wire_generation(expected)
+        if binding != (self._binding if self.bound_generation else None):
+            raise StaleGeneration("Generation is not bound to this storage mode and root")
+
+        def write_stage(path):
+            result = self.write_raw(path, payload, progress_callback)
+            if self.bound_generation and result.get("ok") is True:
+                write_revision_marker(path)
+            return result
         with self.operation():
             self._observation = None
             try:
                 result = self.txn.save(
-                    lambda p: self.write_raw(p, payload, progress_callback),
+                    write_stage,
                     lambda p: self.validate(p, payload), checkpoint, expected=expected_value,
                 )
             except Exception:

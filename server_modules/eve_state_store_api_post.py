@@ -2,7 +2,7 @@ import shutil
 from http import HTTPStatus
 
 from server_modules.eve_state_store_transaction_service import (
-    GENERATION_HEADER, parse_generation, StaleGeneration,
+    GENERATION_HEADER, parse_wire_generation, StaleGeneration,
 )
 
 from server_modules.eve_state_store_api_helpers import (
@@ -321,7 +321,7 @@ def handle_post_request(handler, path, deps):
             if len(tokens) != 1:
                 raise ValueError("Duplicate generation header")
             expected_generation = tokens[0]
-            parse_generation(expected_generation)
+            parse_wire_generation(expected_generation)
         except ValueError:
             send_json(handler, HTTPStatus.BAD_REQUEST, {
                 "ok": False, "code": "INVALID_GENERATION", "error": "Invalid generation token.",
