@@ -3,6 +3,9 @@
 // This qualifies explicit owned replacement, not full dashboard boot, mirror or settlement.
 const mirrorKey='dex-ap26-isolated-audio-mirror', mirrorFull='audioflix-recovery-v1:'+mirrorKey, mirrorStructure=mirrorFull+':structure';
 const mirrorState=rev=>({durabilityRevision:rev,durabilityUpdatedAt:1700000000000+rev,music:[{id:'fixture-song',title:'Revision '+rev,folder:'Folder',localPath:'fixture/song.mp3'}],soundboard:[],musicFolders:['Folder'],musicGroups:['Group '+rev],musicGroupMap:{'fixture-song':['Group '+rev]}});
+const transitionKey=mirrorKey+'-transition';
+const transitionSource=()=>({...mirrorState(3),portHotkeys:{'fixture-song':'ctrl+1'},musicClassifiers:['Old classifier']});
+const transitionTarget=()=>({durabilityRevision:4,durabilityUpdatedAt:1700000000004,music:[],soundboard:[],musicFolders:[],musicGroups:[],musicGroupMap:{},portHotkeys:{},musicClassifiers:[]});
 const ownerTarget=state=>({eveV22Data:state.bookmarks.links,eveV22BookmarkFolders:state.bookmarks.folders,
  eveV22QuickPins:state.bookmarks.pins,eveV22ConstellationDetached:{},
  eveV22Config:{...state.bookmarks.config,audioflix:state.audioflix},eveLibraryData:state.library.categories,
@@ -149,6 +152,32 @@ window.runProbe = async function () {
   check('legacy-conflict-seeded',guard.write(mirrorKey,v1).written===true);
   check('legacy-indexed-independence',(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok&&!mirror.verifyLegacyPersistence(mirrorKey,v3).ok);
   check('legacy-conflict-repair-isolated',guard.write(mirrorKey,v3).written===true&&mirror.verifyLegacyPersistence(mirrorKey,v3).ok&&(await mirror.verifyIndexedPersistence(mirrorKey,v3)).ok);
+  // Exercise a deliberate empty target on a separate fixture key. No
+  // production owner, real datapack, or settlement authority is involved.
+  const prior=transitionSource(), next=transitionTarget(), options={allowEmpty:true,allowDestructive:true};
+  check('combined-absent-held',!(await mirror.verifyCombinedPersistence(transitionKey,prior)).ok);
+  check('combined-source-seeded',guard.write(transitionKey,prior).written===true&&(await mirror.write(transitionKey,prior)).written===true);
+  const combined=await mirror.verifyCombinedPersistence(transitionKey,prior);
+  check('combined-source-proven',combined.ok&&combined.combinedOnly&&combined.keysVerified===4&&combined.settlementAuthorized===false);
+  check('combined-ordinary-empty-refused',!(await mirror.write(transitionKey,next)).written&&(await mirror.verifyCombinedPersistence(transitionKey,prior)).ok);
+  const oldLegacy=localStorage.getItem(transitionKey), oldTopology=localStorage.getItem(transitionKey+guard.STRUCTURE_SUFFIX);
+  check('combined-explicit-indexed-transition',(await mirror.write(transitionKey,next,options)).written===true&&(await mirror.verifyIndexedPersistence(transitionKey,next)).ok);
+  check('combined-split-held',!(await mirror.verifyCombinedPersistence(transitionKey,next)).ok&&!(await mirror.verifyCombinedPersistence(transitionKey,prior)).ok);
+  check('combined-source-legacy-preserved',localStorage.getItem(transitionKey)===oldLegacy&&localStorage.getItem(transitionKey+guard.STRUCTURE_SUFFIX)===oldTopology);
+  check('combined-richer-legacy-resurrection-risk',guard.prefer(next,prior)===prior);
+  check('combined-explicit-legacy-transition',guard.write(transitionKey,next,options).written===true);
+  check('combined-target-proven',(await mirror.verifyCombinedPersistence(transitionKey,next)).ok);
+  check('combined-source-not-current',!(await mirror.verifyCombinedPersistence(transitionKey,prior)).ok);
+  const transitionRaw=localStorage.getItem(transitionKey+guard.STRUCTURE_SUFFIX);
+  localStorage.setItem(transitionKey+guard.STRUCTURE_SUFFIX,oldTopology);
+  check('combined-old-topology-refused',!(await mirror.verifyCombinedPersistence(transitionKey,next)).ok&&(await mirror.verifyIndexedPersistence(transitionKey,next)).ok);
+  localStorage.setItem(transitionKey+guard.STRUCTURE_SUFFIX,transitionRaw);
+  // A legacy mutation during an awaited IndexedDB read invalidates the proof.
+  const get=db.get;let changed=false;
+  db.get=function(k,...args){if(!changed&&k==='audioflix-recovery-v1:'+transitionKey){changed=true;localStorage.setItem(transitionKey,oldLegacy);}return get.call(this,k,...args);};
+  try {check('combined-mid-read-legacy-drift-held',!(await mirror.verifyCombinedPersistence(transitionKey,next)).ok&&changed);}finally{db.get=get;localStorage.setItem(transitionKey,JSON.stringify(next));}
+  check('combined-retry-proven',(await mirror.verifyCombinedPersistence(transitionKey,next)).ok);
+  check('combined-source-full-backup-retained',same(JSON.parse(await (await db.get('audioflix-recovery-v1:'+transitionKey+':previous')).body.text()),prior));
   check('mirror-no-settlement-authority',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
   // Leave the journal pending even after owner persistence.
@@ -181,6 +210,13 @@ window.runReloadProbe=async function(){
   check('legacy-fresh-raw-witness',window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey,mirrorState(3)).ok&&window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey+'-legacy',mirrorState(3)).ok);
   const recovered={audioflix:mirrorState(1)};
   check('mirror-fresh-native-restore',(await window.EveAudioflixRecoveryMirror.restoreConfig(recovered,mirrorKey)).restored===true&&same(recovered.audioflix,mirrorState(3)));
+  const empty=transitionTarget(), old=transitionSource(), mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery;
+  check('combined-fresh-target-proven',(await mirror.verifyCombinedPersistence(transitionKey,empty)).ok);
+  check('combined-fresh-source-refused',!(await mirror.verifyCombinedPersistence(transitionKey,old)).ok);
+  const recoveredEmpty={audioflix:old};
+  check('combined-fresh-empty-restored',(await mirror.restoreConfig(recoveredEmpty,transitionKey)).restored===true&&same(recoveredEmpty.audioflix,empty));
+  const restoredTopology=guard.restoreStructure(transitionKey,JSON.parse(JSON.stringify(empty)));
+  check('combined-fresh-no-source-topology',restoredTopology.musicGroups.length===0&&Object.keys(restoredTopology.portHotkeys||{}).length===0&&(restoredTopology.musicClassifiers||[]).length===0);
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);
   return {status:'QUALIFIED',rows,requests};

@@ -212,6 +212,26 @@
         } catch { return held(); }
     }
 
+    // Both recovery paths can participate in startup. A positive result from
+    // one path never authorizes recovery settlement when the other disagrees.
+    async function verifyCombinedPersistence(key, expected) {
+        const held = () => ({ ok: false, combinedOnly: true });
+        const guard = window.EveAudioflixStateRecovery;
+        if (!valid(expected) || typeof guard?.STRUCTURE_SUFFIX !== 'string' || writes.has(key)) return held();
+        const epoch = writeEpoch;
+        const rawLegacy = () => JSON.stringify([localStorage.getItem(key), localStorage.getItem(key + guard.STRUCTURE_SUFFIX)]);
+        const current = () => epoch === writeEpoch && !writes.has(key);
+        try {
+            const sealed = JSON.parse(JSON.stringify(expected)), before = rawLegacy();
+            if (!verifyLegacyPersistence(key, sealed).ok) return held();
+            if (!(await verifyIndexedPersistence(key, sealed)).ok || !current() || rawLegacy() !== before) return held();
+            if (!verifyLegacyPersistence(key, sealed).ok || !current()) return held();
+            if (!(await verifyIndexedPersistence(key, sealed)).ok || !current() || rawLegacy() !== before) return held();
+            return verifyLegacyPersistence(key, sealed).ok && current()
+                ? { ok: true, combinedOnly: true, keysVerified: 4, settlementAuthorized: false } : held();
+        } catch { return held(); }
+    }
+
     async function restoreConfig(config, key = 'eveAudioflixFallbackState') {
         const initial = config?.audioflix;
         const initialRevision = revision(initial), initialTime = updated(initial);
@@ -255,5 +275,5 @@
         };
     }
 
-    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, restoreConfig, protectPendingClose, createWriter });
+    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, restoreConfig, protectPendingClose, createWriter });
 })();

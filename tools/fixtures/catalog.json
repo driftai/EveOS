@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 17,
+      "version": 18,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     },
     "engineering": {
@@ -243,7 +243,7 @@
       "adapter": "browser",
       "lane": "selection-store",
       "cost": "normal",
-      "expected": 117,
+      "expected": 140,
       "capabilities": [
         "http",
         "browser",
@@ -252,7 +252,8 @@
         "reviewed-full-replacement",
         "audioflix-indexed-mirror-witness",
         "audioflix-legacy-mirror-witness",
-        "audioflix-owner-preflight"
+        "audioflix-owner-preflight",
+        "audioflix-combined-recovery-witness"
       ],
       "qualification": "strict"
     },
