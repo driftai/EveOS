@@ -4,7 +4,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
-assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection')
+assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store')
 assert Path.cwd().resolve()==case and source!=case and case not in source.parents and source not in case.parents
 sys.path.insert(0,str(source/'tools/smoke'))
 from modular_storage_facade_smoke import install_scope,payload
@@ -19,12 +19,13 @@ files={f'/module/{x}.js':base/f'modular-state-sync.{x}.js' for x in names}
 files['/module/api.store.js']=base/'modular-state-sync.api.store.js'
 files['/idb.js']=source/'js/modules/core/indexeddb-store.js'
 files['/probe.js']=Path(__file__).with_name('restore-probe.js' if lane=='restore' else ('backup-probe.js' if lane=='backup' else ('probe.js' if lane=='synthetic' else 'store-probe.js')))
+if lane=='selection-store': files['/probe.js']=Path(__file__).with_name('selection-store-probe.js')
 if lane=='selection': files['/probe.js']=Path(__file__).with_name('selection-browser-probe.js')
 if lane=='settings': files['/probe.js']=Path(__file__).with_name('settings-probe.js')
 intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(payload('initial'))+';window.fixtureLane='+json.dumps(lane)+';</script>'
-if lane in ('backup','restore','settings','selection'):
+if lane in ('backup','restore','settings','selection','selection-store'):
     intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
-if lane in ('store','store-apply'):
+if lane in ('store','store-apply','selection-store'):
     files['/store-seed.js']=Path(__file__).with_name('store-seed.js')
     files['/audio-recovery.js']=source/'js/modules/features/audioflix/audioflix.state.recovery.js'
     intro+='<script src="/store-seed.js"></script><script src="/audio-recovery.js"></script>'

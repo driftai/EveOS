@@ -87,3 +87,7 @@ A source-unchanged readback does not authorize clearing a selection journal afte
 ### Storage v8 — explicit reviewed local application
 
 The existing selection fixture now exercises separate confirmed local application, origin-wide exclusive Web Locks contention, preservation of post-review edits, partial-apply hold, no automatic retry and independent equality reconciliation. The original wire remains pending after application. Actual Store persistence, uncooperative tabs, insecure origins and uncertain-source settlement are not qualified by the synthetic Store fixture. Existing disk workloads are unchanged.
+
+### Storage v9 — actual Store selection
+
+`storage.browser.selection-store` reuses the existing real Store capture/apply script allowlist, seed, HTTP server and independent root fingerprint witness. It tests selection across a source-only bookmark and config change, full owned-state equality after explicit application, original wire retention and fresh-context no-replay. The new page intentionally seeds globals; this is not production boot persistence or Settings activation. Keep the journal pending; actual durable Store settlement and nonparticipating tabs remain separate. The browser profile now includes 213 observations across eight lanes; unchanged disk workloads.

@@ -181,5 +181,25 @@
     "selection-lost-ack-held",
     "selection-lost-ack-target-observed",
     "selection-lost-ack-no-replay"
+  ],
+  "selection-store": [
+    "real-selection-store-owner",
+    "real-selection-initial-save",
+    "real-selection-initial-canonical",
+    "real-selection-initial-equality",
+    "real-selection-target-snapshot",
+    "real-selection-source-save",
+    "real-selection-source-canonical",
+    "real-selection-source-equality",
+    "real-selection-reviewed-target",
+    "real-selection-commit-preserves-local",
+    "real-selection-pending-source-wire",
+    "real-selection-target-observed",
+    "real-selection-actual-apply",
+    "real-selection-all-owned-sections-equal",
+    "real-selection-source-only-bookmark-removed",
+    "real-selection-original-wire-still-pending",
+    "real-selection-no-ordinary-pull-save",
+    "real-selection-already-applied-no-replay"
   ]
 }

@@ -25,8 +25,9 @@ def run_lane(repo,clone,t,out,lane):
                 for key in ('reload','secondTab'):
                     ev=data.get(key,{})
                     if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=['reload-no-fixture-pending-reseed', 'reload-exact-pending-wire-recovered', 'reload-conflict-reacquired', 'reload-no-write', 'reload-winner-preserved', 'reload-journal-still-exact'] or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Journal reload/tab evidence incomplete: '+key)
-            if lane=='selection':
+            if lane in ('selection','selection-store'):
                 expected_reload=['selection-reload-durable-intent','selection-reload-authoritative-outcome','selection-reload-no-automatic-replay']
+                if lane=='selection-store': expected_reload=['real-selection-fresh-context-original-wire', 'real-selection-fresh-context-authority', 'real-selection-fresh-context-no-replay', 'real-selection-fresh-context-journal-preserved']
                 for key in ('reload','secondTab'):
                     ev=data.get(key,{})
                     if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=expected_reload or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Selection journal reload/tab evidence incomplete: '+key)
@@ -38,7 +39,8 @@ def run_lane(repo,clone,t,out,lane):
                         if p.is_file():files.append([p.relative_to(root).as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()])
                     files.sort();return str(len(files))+':'+hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
                 witness={'name':'selection-root-witness','sourceFingerprint':fp(case/'data/modular-state'),'targetFingerprint':fp(case/'snapshot-good')}
-                if data['findings']!=[witness] or (case/'snapshot-dirty').exists():raise RuntimeError('Selection root byte witness mismatch')
+                expected_findings=[witness] if lane=='selection' else [{'name':'real-store-application-observation','applied':True,'equivalent':True,'conflict':'selection-application-pending','sourceOnlyPresent':False},witness]
+                if data['findings']!=expected_findings or (case/'snapshot-dirty').exists():raise RuntimeError('Selection root byte witness mismatch')
                 (out/'selection-byte-witness.json').write_text(json.dumps(witness,indent=2)+'\n',encoding='utf-8')
             if lane in ('backup','settings'):
                 root=case/'snapshot-good';files=[]
