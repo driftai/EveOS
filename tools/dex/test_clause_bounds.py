@@ -1,0 +1,119 @@
+"""Focused tests for scoped evidence and declared roles."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from clause_bounds import build, fingerprint, run
+from clause_evidence import canonical, sha
+from flow_evidence import bounded
+from role_obligations import explicit_targets, registrations
+from snapshot import snapshot
+
+
+def bundles(entries, commit='a'*40, tree='b'*40):
+    cr=[]; rr=[]; fr=[]
+    for i,e in enumerate(entries):
+        base=dict(id='cell-'+str(i),path=e.path,revision=e.oid,mode=e.mode,category='source-candidate')
+        evidence=dict(revision=e.oid,snapshot=tree)
+        fp=sha(canonical(evidence))
+        cr.append(dict(**base,evidence=evidence,evidenceFingerprint=fp,qualification='NOT_QUALIFIED',partition='source',
+            clauses={k:dict(score=None) for k in ('dead-file','dead-code','dup-code','outdated-code')},
+            reviewFlags=['no-detected-functional-connection'],duplicationObservation=dict(priority='NO_MATCH_DETECTED',
+            eligibleDefinitions=1,matchingDefinitions=0,structuralOverlapPercent=0.0,exactObjectPeer=False)))
+        rr.append(dict(**base,cellEvidence=fp,qualification='NOT_QUALIFIED',healthScore=None,redundancyScore=None,candidateGroups=0,triagedGroups=0))
+        f=dict(**base,priorCellEvidence=fp,qualification='NOT_QUALIFIED',healthScore=None,deadCodeScore=None,
+            snapshot=tree,analyzerFingerprint='test-analyzer',language='javascript',partition='source',
+            flow=bounded(dict(state='MEASURED',sites=2,witnesses=[])))
+        f['evidenceFingerprint']=fingerprint(f);fr.append(f)
+    result=[]; prior=None
+    for rows,schema,name in zip((cr,rr,fr),('eveos.dex.clause-evidence.v1','eveos.dex.review-workbench.v1','eveos.dex.direct-flow.v1'),
+            ('clause-evidence.jsonl','cell-review-progress.jsonl','flow-evidence.jsonl')):
+        artifacts={name:b''.join(canonical(r) for r in rows)}
+        if rows is fr:artifacts['unreachable-review.json']=canonical([])
+        s=dict(schema=schema,commit=commit,tree=tree,records=len(rows),healthScoresIssued=0,healthScore=None,
+            qualification='NOT_QUALIFIED',artifactHashes={n:sha(v) for n,v in artifacts.items()})
+        if prior:s['priorEvidenceFingerprint']=prior
+        if rows is fr:s['analyzerFingerprint']='test-analyzer'
+        s['evidenceFingerprint']=fingerprint(s);prior=s['evidenceFingerprint'];result.append((s,artifacts,rows))
+    return result
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        from snapshot import Entry
+        self.entries=[Entry('package.json','100644','blob','c'*40,1),Entry('a.js','100644','blob','d'*40,1)]
+        self.b=bundles(self.entries)
+        self.raw=b'{"scripts":{"smoke:a":"node a.js","also":"node a.js"}}'
+
+    def test_node(self):self.assertEqual(explicit_targets('node a.js --flag'),[(0,'node','a.js')])
+    def test_python(self):self.assertEqual(explicit_targets('python -B tools/a.py'),[(0,'python','tools/a.py')])
+    def test_chain(self):self.assertEqual(explicit_targets('npm run x && node a.js'),[(1,'node','a.js')])
+    def test_node_test(self):self.assertEqual(len(explicit_targets('node --test a.js b.mjs')),2)
+    def test_complex(self):
+        for s in ('node "a.js"','node $FILE','node a.js; rm x','echo a | node a.js','node a.js &&','cd sub && node a.js','echo a.js'):
+            self.assertIsNone(explicit_targets(s))
+    def test_unsupported(self):
+        for s in ('node --test --test-name-pattern a.js','python -m unittest a.py','node ../a.js','node /a.js','node -e a.js'):
+            self.assertEqual(explicit_targets(s),[])
+    def test_no_duplicates(self):
+        with self.assertRaises(ValueError):build(*self.b,raw_manifest=b'{"scripts":{"x":"node a.js","x":"node a.js"}}')
+    def test_multiple_roles(self):
+        rows,roles,tasks,s=build(*self.b,raw_manifest=self.raw)
+        self.assertEqual((len(roles),s['registeredRoleCells']), (2,1))
+        a=next(r for r in rows if r['path']=='a.js')
+        self.assertEqual(a['clauses']['dead-file']['state'],'REGISTERED_ROLE_RETAIN_PENDING_REVIEW')
+        self.assertFalse(a['clauses']['dead-file']['executionProven'])
+        self.assertNotIn(a['id'],tasks['missing-connection-investigation'])
+        self.assertIn(a['id'],tasks['missing-connection-with-registered-role'])
+    def test_unknown_not_dead(self):
+        rows,_,_,s=build(*self.b)
+        self.assertEqual(s['registeredRoleCells'],0)
+        self.assertTrue(all(r['healthScore'] is None and all(v['score'] is None for v in r['clauses'].values()) for r in rows))
+        self.assertEqual(rows[0]['clauses']['dead-code']['possibleReachabilityPercent'],[0,100])
+    def test_unresolved_target(self):
+        _,roles,_,s=build(*self.b,raw_manifest=b'{"scripts":{"x":"node missing.js"}}')
+        self.assertEqual(roles,[]);self.assertEqual(s['roleStats']['unresolvedTargets'],1)
+    def test_symlink(self):
+        from snapshot import Entry
+        b=bundles([self.entries[0],Entry('a.js','120000','blob','d'*40,1)])
+        self.assertEqual(build(*b,raw_manifest=self.raw)[1],[])
+    def test_tampered_flow(self):
+        self.b[2][2][0]['flow']['minimumUnreachablePercent']=100
+        with self.assertRaises(ValueError):build(*self.b)
+    def test_injected_score(self):
+        self.b[1][2][0]['healthScore']=100
+        with self.assertRaises(ValueError):build(*self.b)
+    def test_wrong_revision(self):
+        self.b[1][2][0]['revision']='e'*40
+        with self.assertRaises(ValueError):build(*self.b)
+    def test_duplicate_identity(self):
+        self.b[1][2][1]['id']=self.b[1][2][0]['id']
+        with self.assertRaises(ValueError):build(*self.b)
+    def test_chain_mismatch(self):
+        self.b[2][0]['priorEvidenceFingerprint']='x'
+        with self.assertRaises(ValueError):build(*self.b)
+    def test_determinism(self):self.assertEqual(build(*self.b,raw_manifest=self.raw),build(*self.b,raw_manifest=self.raw))
+    def test_immutable_manifest(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); repo=root/'repo';repo.mkdir()
+            def g(*a):subprocess.run(['git','-C',str(repo),*a],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            g('init');g('config','user.email','fixture@example.invalid');g('config','user.name','Fixture')
+            (repo/'package.json').write_bytes(self.raw);(repo/'a.js').write_text('function a() {}')
+            g('add','.');g('commit','-m','fixture')
+            commit,tree,entries=snapshot(repo);b=bundles(entries,commit,tree);paths=[]
+            for i,(s,artifacts,_) in enumerate(b):
+                p=root/f'{i}.zip';paths.append(p)
+                with zipfile.ZipFile(p,'w') as z:
+                    z.writestr('receipt.json',canonical(dict(summary=s)))
+                    z.writestr('assessment/summary.json',canonical(s))
+                    for n,v in artifacts.items():z.writestr('assessment/'+n,v)
+            (repo/'package.json').write_text('{"scripts":{}}')
+            result=run(repo,*paths,root/'out')
+            self.assertEqual(result['registeredRoleCells'],1)
+            self.assertEqual(result['roleStats']['explicitRegistrations'],2)
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

@@ -1,0 +1,88 @@
+"""Contract tests, including adversarial false-positive controls and immutable inputs."""
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from flow_evidence import bounded, empty, measure, python_sites, validate
+from clause_evidence import canonical, sha
+from snapshot import snapshot
+from js_measurement import PARSER_SHA
+
+PARSER = Path(os.environ['DEX_TEST_PARSER']).resolve()
+SENSOR = Path(__file__).with_name('flow_sensor.cjs')
+
+
+def js(source, extension='.js'):
+    env={k:v for k,v in os.environ.items() if k.upper() not in ('NODE_OPTIONS','NODE_PATH')}
+    p=subprocess.run(['node',str(SENSOR),str(PARSER),PARSER_SHA],input=canonical(dict(source=source,extension=extension)),capture_output=True,check=True,env=env)
+    return json.loads(p.stdout)
+
+
+def fixture(root):
+    def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL)
+    git('init','-q');git('config','user.name','DEX fixture');git('config','user.email','dex@example.invalid')
+    (root/'a.py').write_text('def f():\n    return 1\n    print(2)\n',encoding='utf-8')
+    (root/'b.js').write_text('function f(){return 1; console.log(2);}\n',encoding='utf-8')
+    (root/'secret.js').write_text('function f(){return 1; console.log(2);}\n',encoding='utf-8')
+    (root/'README.md').write_text('fixture',encoding='utf-8')
+    git('add','.');git('commit','-qm','fixture')
+    commit,tree,entries=snapshot(root)
+    clause=dict(commit=commit,tree=tree,records=len(entries),evidenceFingerprint='fixture-clause')
+    prior=dict(commit=commit,tree=tree,records=len(entries),priorEvidenceFingerprint='fixture-clause',evidenceFingerprint='fixture-review')
+    rows=[]; progress=[]
+    for i,e in enumerate(entries):
+        evidence=dict(snapshot=tree,revision=e.oid)
+        r=dict(id=str(i),path=e.path,revision=e.oid,mode=e.mode,category='documentation' if e.path.endswith('.md') else 'source-candidate',
+            partition=None if e.path.endswith('.md') else 'source',evidence=evidence,evidenceFingerprint=sha(canonical(evidence)),
+            qualification='NOT_QUALIFIED',clauses={'dead-code':{'score':None}})
+        rows.append(r);progress.append(dict(**{k:r[k] for k in ('id','path','revision','mode','category')},cellEvidence=r['evidenceFingerprint'],qualification='NOT_QUALIFIED',healthScore=None,redundancyScore=None))
+    return prior,progress,clause,rows,entries
+
+
+class Tests(unittest.TestCase):
+    def test_python_return(self):self.assertEqual(python_sites('def f():\n return 1\n x=2\n')['witnesses'][0]['kind'],'Assign')
+    def test_python_raise(self):self.assertEqual(len(python_sites('raise ValueError()\nprint(1)')['witnesses']),1)
+    def test_python_branch(self):self.assertFalse(python_sites('def f(x):\n if x: return 1\n print(2)')['witnesses'])
+    def test_python_finally(self):self.assertFalse(python_sites('def f():\n try: return 1\n finally: print(2)')['witnesses'])
+    def test_python_loop(self):self.assertEqual(len(python_sites('for x in []:\n continue\n print(x)\nprint(0)')['witnesses']),1)
+    def test_python_illegal(self):self.assertEqual(python_sites('return 1\nprint(2)')['state'],'PARSE_OR_BUDGET_UNAVAILABLE')
+    def test_python_empty(self):self.assertEqual(python_sites('# hi')['state'],'NO_ELIGIBLE_SITES')
+    def test_python_no_execution(self):self.assertEqual(python_sites('raise RuntimeError("never execute")')['sites'],1)
+    def test_js_return(self):self.assertEqual(len(js('function f(){return 1; console.log(2);}')['witnesses']),1)
+    def test_js_hoisting(self):self.assertFalse(js('function f(){return g(); function g(){return 1;}}')['witnesses'])
+    def test_js_var_hoisting(self):self.assertFalse(js('function f(){return x; var x=1;}')['witnesses'])
+    def test_js_branch(self):self.assertFalse(js('function f(x){if(x)return 1; console.log(2);}')['witnesses'])
+    def test_js_switch(self):self.assertEqual(len(js('switch(x){case 0:break; f(); case 1:g();}')['witnesses']),1)
+    def test_js_try(self):self.assertFalse(js('function f(){try{return 1;}finally{g();}}')['witnesses'])
+    def test_js_parse(self):self.assertEqual(js('function {')['state'],'PARSE_OR_BUDGET_UNAVAILABLE')
+    def test_bound(self):
+        p=bounded(python_sites('def f():\n return 1\n x=2\n'))
+        self.assertEqual((p['minimumUnreachablePercent'],p['possibleReachabilityPercent'],p['unknownSites']),(50.0,[0,50.0],1));self.assertFalse(p['removableCodeConfirmed'])
+    def test_no_witness_not_healthy(self):self.assertEqual(bounded(python_sites('print(1)'))['possibleReachabilityPercent'],[0,100.0])
+    def test_no_sites(self):self.assertIsNone(bounded(empty('NOT_MEASURED'))['possibleReachabilityPercent'])
+    def test_duplicate_witness(self):
+        p=python_sites('def f():\n return 1\n x=2\n');p['witnesses']*=2
+        with self.assertRaises(ValueError):bounded(p)
+    def test_immutable_snapshot_and_sensitive(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);prior,progress,clause,rows,_=fixture(root)
+            (root/'a.py').write_text('print(1)',encoding='utf-8')
+            measured,s=measure(root,prior,progress,clause,rows,PARSER)
+            bypath={r['path']:r for r in measured}
+            self.assertEqual(s['witnessCells'],2);self.assertEqual(bypath['secret.js']['flow']['state'],'NOT_MEASURED')
+            self.assertEqual(bypath['a.py']['flow']['provenUnreachableSites'],1)
+            self.assertTrue(all(r['healthScore'] is None for r in measured))
+            self.assertEqual(measured,measure(root,prior,progress,clause,rows,PARSER)[0])
+    def test_stale_review(self):
+        with tempfile.TemporaryDirectory() as d:
+            prior,progress,clause,rows,entries=fixture(Path(d));progress[0]['revision']='wrong'
+            with self.assertRaises(ValueError):validate(prior,progress,clause,rows,entries)
+    def test_score_injection(self):
+        with tempfile.TemporaryDirectory() as d:
+            prior,progress,clause,rows,entries=fixture(Path(d));progress[0]['healthScore']=100
+            with self.assertRaises(ValueError):validate(prior,progress,clause,rows,entries)
+
+if __name__=='__main__':unittest.main(verbosity=2)

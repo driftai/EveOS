@@ -1,0 +1,65 @@
+"""Build a portable draft ledger from independently reconciled Genesis evidence."""
+from pathlib import Path
+from collections import Counter
+from contextlib import closing
+import argparse
+import hashlib
+import json
+import sqlite3
+import sys
+import uuid
+from snapshot import snapshot
+from identity import NAMESPACE
+from ledger import seed
+from taxonomy import refine
+
+
+def canonical(obj):
+    return (json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':'))+'\n').encode()
+
+
+def build(root, ref, dbpath, out):
+    commit,tree,entries = snapshot(root,ref)
+    if not entries: raise ValueError('Empty snapshot')
+    with closing(sqlite3.connect(Path(dbpath).resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        db.execute('PRAGMA trusted_schema=OFF')
+        if db.execute('PRAGMA integrity_check').fetchall()[0][0]!='ok': raise ValueError('Registry integrity failed')
+        meta=[tuple(x) for x in db.execute('SELECT commit_id,tree_id,schema_version FROM snapshot')]
+        if meta!=[(commit,tree,1)]: raise ValueError('Registry snapshot mismatch')
+        rows={r['path']:dict(r) for r in db.execute('SELECT * FROM cells')}
+    if set(rows)!={e.path for e in entries}: raise ValueError('Registry path coverage mismatch')
+    ids, profiles, counts = {}, [], Counter()
+    for e in entries:
+        r=rows[e.path]
+        if (r['oid'],r['mode'],r['bytes'])!=(e.oid,e.mode,e.size):
+            raise ValueError('Registry object mismatch: '+e.path)
+        expected=str(uuid.uuid5(NAMESPACE,commit+'\0'+e.path))
+        if r['identity_state']!='genesis-proposed' or r['id']!=expected:
+            raise ValueError('Genesis identity mismatch: '+e.path)
+        ids[e.path]=expected
+        category,placement,basis=refine(e.path,r['category'],r['placement'],r['basis'])
+        counts[category]+=1
+        profiles.append(dict(id=expected,path=e.path,category=category,placement=placement,
+                             basis=basis,subsystem=r['subsystem'],assessment='not-assessed'))
+    draft=seed(commit,tree,entries,ids)
+    out=Path(out);out.mkdir(parents=True,exist_ok=False)
+    ledger_bytes=canonical(draft)
+    (out/'identity-ledger-draft.json').write_bytes(ledger_bytes)
+    with (out/'profiles.jsonl').open('xb') as f:
+        for r in profiles: f.write(canonical(r))
+    report=dict(status='DEX02_LEDGER_DRAFT_PASS',commit=commit,tree=tree,inventoryCount=len(entries),
+                preservedIds=len(ids),categories=dict(counts),unclassified=counts['unclassified'],
+                ledgerSha256=hashlib.sha256(ledger_bytes).hexdigest(),qualification='NOT_QUALIFIED',
+                issuance='DRAFT_NOT_ISSUED',healthScore=None)
+    (out/'summary.json').write_bytes(canonical(report))
+    print('DEX02_LEDGER_DRAFT_PASS',json.dumps(report),flush=True)
+    return report
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for a in ('repo','registry','out'): p.add_argument('--'+a,required=True,type=Path)
+    p.add_argument('--ref',default='HEAD');a=p.parse_args()
+    try: build(a.repo,a.ref,a.registry,a.out)
+    except (ValueError,OSError,sqlite3.Error) as e: print('DEX02_ERROR',e,file=sys.stderr);sys.exit(1)

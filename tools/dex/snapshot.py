@@ -1,0 +1,78 @@
+"""Read only immutable Git objects. No worktree contents or ignored data."""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from dataclasses import dataclass
+import re
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: str
+    mode: str
+    kind: str
+    oid: str
+    size: int | None
+
+
+def git(root, *args):
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+    env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
+    return subprocess.check_output(['git', '-C', str(root), *args], env=env)
+
+
+def snapshot(root, ref='HEAD'):
+    commit = git(root, 'rev-parse', '--verify', ref + '^{commit}').decode().strip()
+    if not re.fullmatch(r'[0-9a-f]{40,64}', commit):
+        raise ValueError('Invalid commit object')
+    tree = git(root, 'rev-parse', commit + '^{tree}').decode().strip()
+    rows = []
+    for line in git(root, 'ls-tree', '-r', '-z', '-l', commit).split(b'\0'):
+        if not line:
+            continue
+        head, name = line.split(b'\t', 1)
+        mode, kind, oid, size = head.decode('ascii').split()
+        path = name.decode('utf-8', errors='strict')
+        rows.append(Entry(path, mode, kind, oid, None if size == '-' else int(size)))
+    if len({x.path for x in rows}) != len(rows):
+        raise ValueError('Duplicate snapshot path')
+    return commit, tree, sorted(rows, key=lambda e: e.path)
+
+
+def blob_prefixes(root, entries, limit=1024*1024):
+    """Stream each eligible object once, never execute it; retain only prefix/line count."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+    env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
+    result = {}
+    with subprocess.Popen(['git', '-C', str(root), 'cat-file', '--batch'], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            for entry in entries:
+                if entry.oid in result or entry.kind != 'blob' or entry.size is None or entry.size > limit:
+                    continue
+                proc.stdin.write(entry.oid.encode('ascii') + b'\n')
+                proc.stdin.flush()
+                header = proc.stdout.readline().decode('ascii').split()
+                if header != [entry.oid, 'blob', str(entry.size)]:
+                    raise ValueError('Git object header mismatch')
+                data = proc.stdout.read(entry.size)
+                if len(data) != entry.size or proc.stdout.read(1) != b'\n':
+                    raise ValueError('Truncated Git object')
+                if b'\0' in data:
+                    result[entry.oid] = (None, None)
+                    continue
+                try:
+                    text = data.decode('utf-8-sig')
+                except UnicodeDecodeError:
+                    result[entry.oid] = (None, None)
+                    continue
+                result[entry.oid] = (text.splitlines()[:32], len(text.splitlines()))
+            proc.stdin.close()
+            if proc.wait() != 0:
+                raise ValueError('git cat-file failed')
+        except BaseException:
+            proc.kill()
+            raise
+    return result

@@ -1,0 +1,29 @@
+# DEX cellular interconnectivity (foundation candidate)
+
+Complexity through cooperation, not accumulation. No cell exists in isolation.
+
+One cell ID may participate in arbitrarily many contexts. Contexts (dashboards,
+services, capabilities, systems) may themselves have multiple parents. A context
+is not a second cell ID. Entry context IDs derive from cell IDs, not paths;
+physical directory scopes are explicitly path-based, not permanent identities.
+
+`interconnectivity.py` produces physical-location, entry-root-candidate,
+declared-root and reachable-candidate memberships. Functional discovery reuses
+DEX-3 candidate edges; these are not proven runtime execution or complete
+semantic memberships. A declaration API supports multiple roots and explicit
+parent links; production declaration persistence and authorization are pending.
+Reachability keeps a witness edge; the original graph retains all candidate edges.
+Tests and documentation references do not establish functional membership.
+
+Context review uses old AND new memberships and parent links, handles cycles,
+and keeps review candidates distinct from mandatory reassessment. Detaching a
+cell from a context never retires that cell globally. Context-specific evidence
+will be keyed by cell ID, context ID, clause, exact source/dependency fingerprints
+and analyzer/policy version. Global aggregates must count each cell once.
+The new view does not change actual health scores or issue identities.
+
+The initial run replays a pinned DEX-3 graph without rereading source blobs.
+It does not infer missing dynamic or semantic relationships, execute user code,
+or change existing hooks. Explicit budget overflow fails rather than pretending
+coverage is complete. Deep semantic discovery, impact proof and mandatory
+admission remain future work. Existing 450/440-line and publication guards stay.

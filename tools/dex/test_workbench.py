@@ -1,0 +1,112 @@
+"""Focused offline admission-preview contracts, using real isolated Git indexes."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from collections import defaultdict
+from workbench import bundle, indexed, sha, RECEIPTS
+from index_admission import index_delta, plan_delta
+from identity import NAMESPACE
+
+A='00000000-0000-4000-8000-000000000001'
+B='00000000-0000-4000-8000-000000000002'
+OID='a'*40
+
+
+def model():
+    nodes=[dict(id=i,path=p,oid=OID,mode='100644',category='source-candidate',subsystem='root',coverage='candidate-analysis',flags=[]) for i,p in [(A,'a.py'),(B,'b.py')]]
+    group=dict(kind='name-overlap-candidate',key=sha(b'sharedcapability'),ids=[A])
+    graph=dict(schema='eveos.dex.awareness.v1',tree='original',analyzerIdentity='same',nodes=nodes,
+               edges=[dict(source=B,target=A,kind='python-import-candidate')],groups=[group])
+    return SimpleNamespace(graph=graph)
+
+
+def delta(status='M',path='a.py',mode='100644'):
+    return {path:dict(status=status,oldMode='000000' if status=='A' else '100644',newMode='000000' if status=='D' else mode,
+                      oldOid='0'*40 if status=='A' else OID,newOid='0'*40 if status=='D' else 'b'*40)}
+
+
+def simulate(d, data=b'def sharedcapability():\n    return 1\n'):
+    return plan_delta(model(),d,lambda _:data,lambda _:len(data))
+
+
+class Contracts(unittest.TestCase):
+    def cli(self, *args):
+        return subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('dex.py')), *args],
+                              capture_output=True, text=True, timeout=30)
+    def test_cli_registered_commands(self):
+        for name, options in {'inventory':['--repo','--out'], 'query':['--registry'],
+                              'status':['--repo','--diagnostics'], 'cell':['--key'],
+                              'search':['--term','--limit'], 'plan-index':['--repo','--diagnostics']}.items():
+            with self.subTest(command=name):
+                r=self.cli(name,'--help'); self.assertEqual(r.returncode,0,r.stderr)
+                for option in options: self.assertIn(option,r.stdout)
+    def test_cli_required_options(self):
+        for name in ('status','cell','search','plan-index'):
+            with self.subTest(command=name):
+                r=self.cli(name); self.assertEqual(r.returncode,2,r.stderr)
+                self.assertIn('--repo',r.stderr); self.assertIn('--diagnostics',r.stderr)
+                self.assertNotIn('invalid choice',r.stderr)
+    def test_cli_dispatch_missing_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, extra in [('status',[]),('cell',['--key',A]),('search',['--term','cache']),('plan-index',[])]:
+                with self.subTest(command=name):
+                    r=self.cli(name,'--repo',d,'--diagnostics',d,*extra)
+                    self.assertEqual(r.returncode,1,r.stderr)
+                    self.assertIn('Missing receipt:',r.stderr)
+    def test_cli_legacy_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/'repo'; root.mkdir(); out=Path(d)/'inventory'
+            def git(*a):
+                return subprocess.check_output(['git','-C',str(root),'-c','core.autocrlf=false',
+                                                '-c','commit.gpgsign=false',*a],stderr=subprocess.STDOUT)
+            git('init','--template=');git('config','user.name','DEX Fixture');git('config','user.email','fixture@example.invalid')
+            (root/'a.py').write_bytes(b'print(1)\n');git('add','a.py');git('commit','-m','fixture')
+            r=self.cli('inventory','--repo',str(root),'--out',str(out));self.assertEqual(r.returncode,0,r.stderr)
+            r=self.cli('query','--registry',str(out/'registry.sqlite3'),'--term','a.py');self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual([x['path'] for x in json.loads(r.stdout)],['a.py'])
+    def test_no_change(self):
+        p=simulate({});self.assertEqual(p['affectedCandidateCount'],0);self.assertEqual(p['qualification'],'NOT_QUALIFIED')
+    def test_revision_preserves_id(self):
+        p=simulate(delta());self.assertEqual(p['events'][0]['id'],A);self.assertIn(B,{r['id'] for r in p['affectedCandidates']})
+    def test_birth_discovers_overlap_without_import(self):
+        p=simulate(delta('A','new.py'));self.assertIn(A,{r['id'] for r in p['affectedCandidates']});self.assertNotIn(p['events'][0]['id'],(A,B))
+    def test_birth_is_deterministic_draft(self):
+        d=delta('A','new.py');self.assertEqual(simulate(d),simulate(d));self.assertEqual(simulate(d)['identityIssuance'],'DRAFT_NOT_ISSUED')
+    def test_retirement_not_issued(self):
+        p=simulate(delta('D'));self.assertEqual(p['events'][0]['kind'],'retirement-proposal');self.assertEqual(p['candidateCells'],1)
+    def test_ambiguous_move(self):
+        p=simulate({**delta('D'),**delta('A','new.py')});self.assertTrue(any('lineage' in b for b in p['additionalBlockers']))
+    def test_marker_conflict(self):
+        p=simulate(delta('A','new.py'),('# @dex-id: '+A+'\n').encode());self.assertTrue(any('identity' in b for b in p['additionalBlockers']))
+    def test_sensitive_metadata(self):
+        p=plan_delta(model(),delta('A','private.key'),lambda _:self.fail('read secret'),lambda _:30);self.assertEqual(p['bytesRead'],0)
+    def test_invalid_base_object(self):
+        d=delta();d['a.py']['oldOid']='c'*40
+        with self.assertRaises(ValueError):simulate(d)
+    def test_mode_change(self):
+        p=simulate(delta('T',mode='120000'));self.assertTrue(any('mode change' in b for b in p['additionalBlockers']))
+    def test_duplicate_rows(self):
+        with self.assertRaises(ValueError):indexed([{'id':A},{'id':A}])
+    def test_bad_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);(p/RECEIPTS['ledger'][0]).write_bytes(b'bad')
+            with self.assertRaisesRegex(ValueError,'hash mismatch'):bundle(p,'ledger','ledger')
+    def test_exact_index_not_worktree_or_intent_to_add(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            def run(*a):return subprocess.check_output(['git','-C',d,'-c','core.autocrlf=false','-c','commit.gpgsign=false',*a],stderr=subprocess.STDOUT)
+            run('init');run('config','user.name','DEX Fixture');run('config','user.email','fixture@example.invalid')
+            (p/'a.py').write_bytes(b'a=1\n');run('add','a.py');run('commit','-m','fixture');base=run('rev-parse','HEAD').decode().strip()
+            (p/'a.py').write_bytes(b'a=2\n');run('add','a.py');oid=run('rev-parse',':a.py').decode().strip()
+            (p/'a.py').write_bytes(b'a=3\n');(p/'new.py').write_bytes(b'b=1\n');run('add','-N','new.py')
+            r=index_delta(p,base);self.assertEqual(set(r),{'a.py'});self.assertEqual(r['a.py']['newOid'],oid)
+            self.assertEqual(run('show',':a.py'),b'a=2\n')
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

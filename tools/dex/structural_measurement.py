@@ -1,0 +1,158 @@
+"""DEX-4B: exact-object and Python definition overlap, not semantic redundancy."""
+import argparse
+import ast
+from collections import Counter, defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
+from awareness import read_reason, BUDGET
+from ledger_genesis import canonical
+from snapshot import snapshot
+
+SCHEMA = 'eveos.dex.structural-measurement.v1'
+MIN_NODES = 30
+MAX_AST_NODES = 100000
+SOURCE = {'source-candidate', 'source-fragment', 'script-candidate', 'git-hook'}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def partition(row):
+    if row['category'] in SOURCE:
+        return 'source'
+    if row['category'] == 'test-candidate':
+        return 'test'
+    return None
+
+
+def definitions(text):
+    """Nonoverlapping top-level definitions; no name or literal normalization."""
+    tree = ast.parse(text, type_comments=True)
+    count = sum(1 for _ in ast.walk(tree))
+    if count > MAX_AST_NODES:
+        raise OverflowError('AST budget exceeded')
+    units = []
+    for ordinal, node in enumerate(tree.body):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        size = sum(1 for _ in ast.walk(node))
+        if size < MIN_NODES:
+            continue
+        units.append(dict(ordinal=ordinal, kind=type(node).__name__, startLine=min(
+            [node.lineno]+[x.lineno for x in node.decorator_list]), endLine=node.end_lineno,
+            astNodes=size, fingerprint=sha(ast.dump(node, include_attributes=False).encode('utf-8'))))
+    return units
+
+
+def validate_rows(rows, entries, fingerprint):
+    bypath = {r['path']:r for r in rows}
+    if len(bypath)!=len(rows) or len({r['id'] for r in rows})!=len(rows):
+        raise ValueError('Duplicate observation identity or path')
+    if set(bypath)!={e.path for e in entries}:
+        raise ValueError('Observation coverage mismatch')
+    for e in entries:
+        r=bypath[e.path]
+        if (r['revision'],r['mode'],r['evidenceFingerprint'])!=(e.oid,e.mode,fingerprint):
+            raise ValueError('Observation revision/evidence mismatch')
+        if r['qualification']!='NOT_QUALIFIED' or any(c['score'] is not None for c in r['clauses'].values()):
+            raise ValueError('Unexpected prior qualification')
+    return bypath
+
+
+def measure(root, rows, prior, *, ref='HEAD'):
+    commit,tree,entries=snapshot(root,ref)
+    if (commit,tree,len(entries))!=(prior['commit'],prior['tree'],prior['records']):
+        raise ValueError('Snapshot mismatch')
+    bypath=validate_rows(rows,entries,prior['evidenceFingerprint'])
+    profiles={}; exact=defaultdict(list); structural=defaultdict(list); used=0
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
+    env.update(GIT_OPTIONAL_LOCKS='0',GIT_NO_REPLACE_OBJECTS='1')
+    with subprocess.Popen(['git','-C',str(root),'cat-file','--batch'],env=env,
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+        try:
+            for e in entries:
+                r=bypath[e.path]; lane=partition(r); reason=read_reason(e,r)
+                p=dict(id=r['id'],path=e.path,revision=e.oid,mode=e.mode,category=r['category'],
+                       partition=lane,exactObjectState='NOT_APPLICABLE',pythonState='NOT_APPLICABLE',units=[])
+                profiles[r['id']]=p
+                if not lane:continue
+                if reason or r['coverage']!='candidate-analysis':
+                    p.update(exactObjectState='NOT_MEASURED',pythonState='NOT_MEASURED',limitation=reason or r['coverage']);continue
+                if not e.size:
+                    p.update(exactObjectState='EMPTY_NOT_MEASURED',pythonState='EMPTY_NOT_MEASURED');continue
+                p['exactObjectState']='MEASURED';exact[(lane,e.oid)].append(r['id'])
+                if PurePosixPath(e.path).suffix.lower()!='.py':continue
+                if used+e.size>BUDGET:
+                    p['pythonState']='BYTE_BUDGET';continue
+                proc.stdin.write(e.oid.encode('ascii')+b'\n');proc.stdin.flush()
+                if proc.stdout.readline().decode('ascii').split()!=[e.oid,'blob',str(e.size)]:raise ValueError('Git blob header mismatch')
+                data=proc.stdout.read(e.size)
+                if len(data)!=e.size or proc.stdout.read(1)!=b'\n':raise ValueError('Truncated Git blob')
+                used+=len(data)
+                try:
+                    if b'\0' in data:raise UnicodeError('Binary content')
+                    units=definitions(data.decode('utf-8-sig'))
+                except (UnicodeError,SyntaxError,ValueError,RecursionError,OverflowError):
+                    p['pythonState']='PARSE_OR_BUDGET_UNAVAILABLE';continue
+                p.update(pythonState='MEASURED' if units else 'NO_ELIGIBLE_DEFINITIONS',units=units)
+                for u in units:structural[(lane,u['fingerprint'])].append((r['id'],u['ordinal']))
+            proc.stdin.close()
+            if proc.wait():raise ValueError('Git reader failed')
+        except BaseException:
+            proc.kill();raise
+    groups=[]; matched=defaultdict(set); exact_ids=set()
+    for (lane,key),ids in sorted(exact.items()):
+        if len(ids)>1:
+            groups.append(dict(kind='exact-object',partition=lane,key=key,ids=sorted(ids)));exact_ids.update(ids)
+    for (lane,key),members in sorted(structural.items()):
+        if len({i for i,_ in members})<2:continue
+        groups.append(dict(kind='python-exact-ast',partition=lane,key=key,
+                           members=[dict(id=i,ordinal=o) for i,o in sorted(members)]))
+        for i,o in members:matched[i].add(o)
+    analyzer=sha(canonical(dict(policy=SCHEMA,python=list(sys.version_info[:3]),minNodes=MIN_NODES,
+        files={n:sha(Path(__file__).with_name(n).read_bytes()) for n in ('structural_measurement.py','awareness.py','snapshot.py','ledger_genesis.py')})))
+    fingerprint=sha(canonical(dict(analyzer=analyzer,prior=prior['evidenceFingerprint'],tree=tree,
+        observations=sha(b''.join(canonical(r) for r in rows)))))
+    for i,p in profiles.items():
+        count=len(p['units']);hits=len(matched[i]);p.update(evidenceFingerprint=fingerprint,
+            exactObjectPeer=(i in exact_ids) if p['exactObjectState']=='MEASURED' else None,
+            eligiblePythonDefinitions=count,matchedPythonDefinitions=hits,
+            structuralOverlapPercent=round(100*hits/count,4) if count else None,
+            redundancyScore=None,freshnessScore=None,outdatedScore=None,qualification='NOT_QUALIFIED')
+    records=sorted(profiles.values(),key=lambda r:r['id'])
+    summary=dict(schema=SCHEMA,status='DEX04B_STRUCTURAL_MEASUREMENT_PASS',commit=commit,tree=tree,
+        records=len(records),priorEvidenceFingerprint=prior['evidenceFingerprint'],evidenceFingerprint=fingerprint,
+        analyzerFingerprint=analyzer,pythonVersion=list(sys.version_info[:3]),bytesRead=used,
+        exactObjectStates=dict(Counter(p['exactObjectState'] for p in records)),
+        pythonStates=dict(Counter(p['pythonState'] for p in records)),
+        groups=dict(Counter(g['kind'] for g in groups)),exactObjectPeerCells=len(exact_ids),
+        structuralPeerCells=sum(bool(v) for v in matched.values()),eligiblePythonDefinitions=sum(p['eligiblePythonDefinitions'] for p in records),
+        matchedPythonDefinitions=sum(p['matchedPythonDefinitions'] for p in records),
+        semanticCompleteness='UNPROVEN',healthScore=None,healthScoresIssued=0,qualification='NOT_QUALIFIED')
+    return records,groups,summary
+
+
+def run(repo, observations, summary, out):
+    raw=observations.read_bytes();prior=json.loads(summary.read_bytes())
+    if sha(raw)!=prior['artifactHashes']['observations.jsonl'] or prior['schema']!='eveos.dex.assessment-observations.v1':
+        raise ValueError('Prior observations hash/schema mismatch')
+    rows=[json.loads(x) for x in raw.splitlines()]
+    records,groups,report=measure(repo,rows,prior)
+    payload={'measurements.jsonl':b''.join(canonical(r) for r in records),'clone-groups.json':canonical(groups)}
+    report.update(inputHashes={'observations.jsonl':sha(raw),'summary.json':sha(summary.read_bytes())},
+                  artifactHashes={n:sha(b) for n,b in payload.items()})
+    out.mkdir(parents=True,exist_ok=False)
+    for n,b in payload.items():(out/n).write_bytes(b)
+    (out/'summary.json').write_bytes(canonical(report))
+    print(report['status'],json.dumps(report,sort_keys=True));return report
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    for n in ('repo','observations','summary','out'):parser.add_argument('--'+n,type=Path,required=True)
+    a=parser.parse_args();run(a.repo,a.observations,a.summary,a.out)

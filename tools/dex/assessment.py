@@ -1,0 +1,89 @@
+"""DEX-4A: snapshot-bound candidate observations, never inferred health scores."""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+from invalidation import index
+from interconnectivity import build, context_index
+from ledger_genesis import canonical
+
+POLICY = 'eveos.dex.assessment-observations.v1'
+RELATION = {'js-module-candidate','python-import-candidate','literal-reference-candidate'}
+CODE = {'source-candidate','source-fragment','script-candidate','git-hook'}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def assess(graph, view, assets, *, analyzer):
+    nodes = index(graph)
+    if canonical(build(graph)) != canonical(view):
+        raise ValueError('Context reconstruction mismatch')
+    if assets['schema'] != 'eveos.dex.asset-evidence.v1' or any(assets[k] != graph[k] for k in ('commit','tree')):
+        raise ValueError('Asset evidence snapshot mismatch')
+    edge_keys = {(e['source'],e['target'],e['kind']) for e in graph['edges']}
+    if len(edge_keys) != len(graph['edges']):
+        raise ValueError('Duplicate edges')
+    sensor_keys = {(e['source'],e['target'],e['sensor']) for e in assets['candidates']}
+    if len(sensor_keys) != len(assets['candidates']) or any((a,b,'literal-reference-candidate') not in edge_keys for a,b,_ in sensor_keys):
+        raise ValueError('Asset evidence mismatch')
+    _, memberships, _, _ = context_index(view)
+    inbound, outbound, exact, overlap, sensors = (defaultdict(set) for _ in range(5))
+    for a,b,k in edge_keys:
+        if a != b:
+            inbound[b].add((a,k)); outbound[a].add((b,k))
+    for a,b,k in sensor_keys:
+        if a != b:sensors[b].add((a,k))
+    groups = set()
+    for group in graph['groups']:
+        kind,key,ids = group['kind'],group['key'],group['ids']
+        if (kind,key) in groups:raise ValueError('Duplicate group key')
+        groups.add((kind,key))
+        if kind == 'exact-blob-candidate' and any(nodes[i]['oid'] != key for i in ids):raise ValueError('Exact blob mismatch')
+        if len(ids)>1:
+            dest = exact if kind == 'exact-blob-candidate' else overlap
+            for i in ids:dest[i].add(key)
+    # A full input fingerprint is conservative until clause-specific invalidation is proven.
+    fingerprint = sha(canonical(dict(policy=POLICY,analyzer=analyzer,graph=sha(canonical(graph)),contexts=sha(canonical(view)),assets=sha(canonical(assets)))))
+    records=[];counts=Counter();categories=Counter();queues=defaultdict(list)
+    for i,n in sorted(nodes.items()):
+        refs = inbound[i]
+        # Only source-side candidate edges count toward possible functional consumers.
+        functional = {a for a,k in refs if k in RELATION and nodes[a]['category'] in CODE|{'configuration'}}
+        tests = {a for a,k in refs if nodes[a]['category']=='test-candidate' or k=='test-reference-candidate'}
+        docs = {a for a,k in refs if nodes[a]['category']=='documentation' or k=='documentation-reference-candidate'}
+        flags=[]
+        if n['coverage']!='candidate-analysis':flags.append('metadata-only-review')
+        if n['category'] in CODE and not functional and not memberships[i]:flags.append('no-detected-functional-connection')
+        if exact[i]:flags.append('exact-content-review')
+        if overlap[i]:flags.append('name-overlap-review')
+        if n['category'] in CODE and not tests:flags.append('no-detected-test-reference')
+        for f in flags:queues[f].append(i)
+        counts.update(flags);categories[n['category']]+=1
+        records.append(dict(id=i,path=n['path'],revision=n['oid'],mode=n['mode'],category=n['category'],coverage=n['coverage'],
+            evidenceFingerprint=fingerprint,observations=dict(incomingFunctionalCandidates=len(functional),incomingTestCandidates=len(tests),incomingDocumentationCandidates=len(docs),outgoingCandidates=len(outbound[i]),assetSensorCandidates=len(sensors[i]),functionalContexts=sorted(memberships[i]),exactBlobGroups=sorted(exact[i]),nameOverlapGroups=sorted(overlap[i])),
+            reviewFlags=flags,clauses={k:dict(state='UNASSESSED',score=None) for k in ('dead-file','dead-code','dup-code','outdated-code')},qualification='NOT_QUALIFIED'))
+    report=dict(schema=POLICY,commit=graph['commit'],tree=graph['tree'],evidenceFingerprint=fingerprint,records=len(records),categories=dict(categories),reviewCounts=dict(counts),healthScore=None,qualification='NOT_QUALIFIED',scoresIssued=0,status='DEX04A_OBSERVATIONS_PASS')
+    return records,dict(sorted(queues.items())),report
+
+
+def run(graph_path,context_path,asset_path,out):
+    raw=[p.read_bytes() for p in (graph_path,context_path,asset_path)]
+    inputs=[json.loads(b) for b in raw]
+    files=('assessment.py','invalidation.py','interconnectivity.py','awareness.py','ledger_genesis.py')
+    analyzer=sha(canonical({n:sha(Path(__file__).with_name(n).read_bytes()) for n in files}))
+    records,queues,report=assess(*inputs,analyzer=analyzer)
+    payload={'observations.jsonl':b''.join(canonical(r) for r in records),'review-queues.json':canonical(queues)}
+    report.update(inputHashes={p.name:sha(b) for p,b in zip((graph_path,context_path,asset_path),raw)},artifactHashes={n:sha(b) for n,b in payload.items()})
+    out.mkdir(parents=True,exist_ok=False)
+    for n,b in payload.items():(out/n).write_bytes(b)
+    (out/'summary.json').write_bytes(canonical(report))
+    print(report['status'],json.dumps(report,sort_keys=True));return report
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('graph','contexts','assets','out'):p.add_argument('--'+n,type=Path,required=True)
+    a=p.parse_args();run(a.graph,a.contexts,a.assets,a.out)

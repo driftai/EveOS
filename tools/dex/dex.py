@@ -1,0 +1,84 @@
+"""DEX-0/1 candidate: immutable inventory and provisional identity registry."""
+import argparse
+import json
+import sys
+from pathlib import Path
+from collections import Counter
+from snapshot import snapshot, blob_prefixes
+from classification import classify
+from identity import identity
+from registry import build, report, query
+
+
+def inventory(root, ref, out):
+    commit, tree, entries = snapshot(root, ref)
+    if not entries:
+        raise ValueError('Empty inventory is not qualification')
+    classes = {e.path: classify(e) for e in entries}
+    eligible = [e for e in entries if classes[e.path][2] == 'inline-candidate']
+    prefixes = blob_prefixes(root, eligible)
+    rows = []
+    for e in entries:
+        subsystem, category, placement, basis = classes[e.path]
+        prefix, lines = prefixes.get(e.oid, (None, None))
+        if placement == 'inline-candidate' and prefix is None:
+            placement = 'external-proposal'
+            basis += '; text unavailable or exceeds scan cap'
+        uid, state = identity(e, commit, prefix, placement)
+        rows.append((uid,e.path,e.oid,e.mode,e.size,subsystem,category,placement,state,basis,lines,'not-assessed'))
+    duplicates = [k for k,v in Counter(r[0] for r in rows).items() if v>1]
+    if duplicates:
+        raise ValueError('Duplicate identity: ' + ', '.join(duplicates[:10]))
+    out.mkdir(parents=True, exist_ok=False)
+    db = out/'registry.sqlite3'
+    build(db,commit,tree,rows)
+    result = report(db)
+    result['inventoryExpected'] = len(entries)
+    result['inventoryComplete'] = result['inventoryCount'] == len(entries)
+    result['identityScope'] = 'snapshot-local proposals; not permanent registrations'
+    result['classificationScope'] = 'provisional extension/path heuristics; not semantic validation'
+    result['scannedTextObjects'] = len(prefixes)
+    result['limits'] = ['No semantic scores','No relationship graph','No lineage/admission enforcement','No existing source modifications','Committed snapshot only; untracked installer files excluded']
+    (out/'summary.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    if not result['inventoryComplete']:
+        raise ValueError('Incomplete inventory')
+    print('DEX_GENESIS_INVENTORY_PASS',json.dumps({k:result[k] for k in ('commit','tree','inventoryCount','categories','identityStates','inventoryComplete','qualification')}))
+    return result
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest='command',required=True)
+    i=sub.add_parser('inventory'); i.add_argument('--repo',type=Path,required=True); i.add_argument('--ref',default='HEAD'); i.add_argument('--out',type=Path,required=True)
+    q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
+    for name in ('status', 'cell', 'search', 'plan-index'):
+        command = sub.add_parser(name)
+        command.add_argument('--repo', type=Path, required=True)
+        command.add_argument('--diagnostics', type=Path, required=True)
+        if name == 'cell':
+            command.add_argument('--key', required=True)
+        if name == 'search':
+            command.add_argument('--term', required=True)
+            command.add_argument('--limit', type=int, default=30)
+    args=p.parse_args()
+    if args.command=='inventory':
+        inventory(args.repo,args.ref,args.out)
+    elif args.command == 'query':
+        if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
+        print(json.dumps(query(args.registry,args.term,args.limit),indent=2))
+    else:
+        from workbench import Workbench
+        from index_admission import preview
+        w = Workbench(args.diagnostics)
+        w.verify_repo(args.repo)
+        if args.command == 'status': result = w.status()
+        elif args.command == 'cell': result = w.cell(args.key)
+        elif args.command == 'search': result = w.search(args.term,args.limit)
+        else: result = preview(args.repo,w)
+        print(json.dumps(result,indent=2))
+
+
+if __name__=='__main__':
+    try: main()
+    except (ValueError,OSError,RuntimeError) as exc:
+        print('DEX_ERROR:',exc,file=sys.stderr); sys.exit(1)

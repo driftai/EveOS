@@ -1,0 +1,143 @@
+"""Reconcile structural evidence and produce scoped investigation scores, not health claims."""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+import zipfile
+
+SCHEMA = 'eveos.dex.clause-evidence.v1'
+THRESHOLD = 55
+KEYS = ('id', 'path', 'revision', 'mode', 'category')
+
+
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True)+'\n').encode()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read_bundle(path, prefix, rowname, schema):
+    with zipfile.ZipFile(path) as z:
+        require(len(z.namelist()) == len(set(z.namelist())), 'Duplicate archive member')
+        raw = z.read(prefix+'summary.json')
+        summary = json.loads(raw)
+        receipt = json.loads(z.read('receipt.json'))
+        require(summary == receipt['summary'] and summary['schema'] == schema, 'Receipt summary mismatch')
+        require(summary['qualification'] == 'NOT_QUALIFIED' and summary['healthScore'] is None, 'Unexpected qualification')
+        artifacts = {n: z.read(prefix+n) for n in summary['artifactHashes']}
+        require(all(sha(v)==summary['artifactHashes'][n] for n,v in artifacts.items()), 'Artifact hash mismatch')
+        rows = [json.loads(line) for line in artifacts[rowname].splitlines()]
+        return summary, {'summary.json': raw, **artifacts}, rows
+
+
+def indexed(rows, summary):
+    byid = {r['id']:r for r in rows}
+    require(len(byid)==len(rows)==summary['records'] and len({r['path'] for r in rows})==len(rows), 'Inventory mismatch')
+    require(all(r['evidenceFingerprint']==summary['evidenceFingerprint'] and r['qualification']=='NOT_QUALIFIED' for r in rows), 'Stale or qualified record')
+    return byid
+
+
+def group_reconstruction(rows, kind, count_key, match_key, percent_key, state_key):
+    groups=defaultdict(list)
+    matched=defaultdict(set)
+    for i,r in rows.items():
+        units=r['units']
+        require(len({u['ordinal'] for u in units})==len(units)==r[count_key], 'Invalid definition inventory')
+        require(bool(units)==(r[state_key]=='MEASURED'), 'Invalid definition state')
+        for u in units:
+            require(r['partition'] in ('source','test'), 'Invalid definition partition')
+            groups[(r['partition'],u['fingerprint'])].append((i,u['ordinal']))
+    result=[]
+    for (partition,key),members in sorted(groups.items()):
+        if len({i for i,_ in members})<2: continue
+        result.append(dict(kind=kind,partition=partition,key=key,members=[dict(id=i,ordinal=o) for i,o in sorted(members)]))
+        for i,o in members:matched[i].add(o)
+    for i,r in rows.items():
+        count=r[count_key]; hits=len(matched[i])
+        require(r[match_key]==hits and r[percent_key]==(round(100*hits/count,4) if count else None), 'Structural score mismatch')
+    return result, matched
+
+
+def exact_reconstruction(rows):
+    groups=defaultdict(list); peers=set(); result=[]
+    for i,r in rows.items():
+        if r['exactObjectState']=='MEASURED':groups[(r['partition'],r['revision'])].append(i)
+    for (partition,key),ids in sorted(groups.items()):
+        if len(ids)>1:
+            result.append(dict(kind='exact-object',partition=partition,key=key,ids=sorted(ids)));peers.update(ids)
+    for i,r in rows.items():
+        require(r['exactObjectPeer']==(i in peers if r['exactObjectState']=='MEASURED' else None), 'Exact object mismatch')
+    return result,peers
+
+
+def reconcile(obs, py, js, summaries, artifacts):
+    for left,right,material in zip(summaries,summaries[1:],artifacts):
+        require(right['priorEvidenceFingerprint']==left['evidenceFingerprint'], 'Evidence chain mismatch')
+        require(all(sha(material[n])==v for n,v in right['inputHashes'].items()), 'Predecessor artifact mismatch')
+    require(len({(s['commit'],s['tree'],s['records']) for s in summaries})==1, 'Snapshot mismatch')
+    a,b,c=[indexed(rows,s) for rows,s in zip((obs,py,js),summaries)]
+    require(a.keys()==b.keys()==c.keys(), 'Missing cell')
+    for i,r in a.items():
+        require(all(tuple(r[k] for k in KEYS)==tuple(x[i][k] for k in KEYS) for x in (b,c)), 'Cell identity or revision mismatch')
+        require(all(v['score'] is None for v in r['clauses'].values()), 'Unexpected health score')
+        require(b[i]['partition']==c[i]['partition'], 'Partition mismatch')
+        for x in (b[i],c[i]):
+            require(all(x[k] is None for k in ('freshnessScore','redundancyScore','outdatedScore')), 'Unexpected health score')
+    exact,peers=exact_reconstruction(b)
+    pg,pm=group_reconstruction(b,'python-exact-ast','eligiblePythonDefinitions','matchedPythonDefinitions','structuralOverlapPercent','pythonState')
+    jg,jm=group_reconstruction(c,'javascript-exact-ast-candidate','eligibleJSDefinitions','matchedJSDefinitions','jsStructuralOverlapPercent','jsState')
+    require(exact+pg==json.loads(artifacts[1]['clone-groups.json']), 'Python/object groups mismatch')
+    require(jg==json.loads(artifacts[2]['js-clone-groups.json']), 'JavaScript groups mismatch')
+    groups=exact+pg+jg
+    memberships=defaultdict(list)
+    for g in groups:
+        gid=sha(canonical(g))
+        for i in set(g.get('ids',[]))|{m['id'] for m in g.get('members',[])}:memberships[i].append(gid)
+    records=[]; queues=defaultdict(list)
+    analyzer=sha(Path(__file__).read_bytes())
+    for i,r in sorted(a.items()):
+        p,j=b[i],c[i]
+        count=p['eligiblePythonDefinitions']+j['eligibleJSDefinitions']
+        hits=len(pm[i])+len(jm[i]); percent=round(100*hits/count,4) if count else None
+        # Compare exact fractions, not rounded percentages, at the priority boundary.
+        priority='PRIORITY_REVIEW' if i in peers or (count and 100*hits>THRESHOLD*count) else 'REVIEW' if hits else 'NO_MATCH_DETECTED' if count else 'NOT_MEASURED'
+        evidence=dict(analyzer=analyzer,snapshot=summaries[0]['tree'],revision=r['revision'],inputs=[s['evidenceFingerprint'] for s in summaries],groups=sorted(memberships[i]),observation=sha(canonical(r)))
+        profile=dict(**{k:r[k] for k in KEYS},partition=p['partition'],qualification='NOT_QUALIFIED',evidenceFingerprint=sha(canonical(evidence)),evidence=evidence,
+            clauses={k:dict(state='UNASSESSED',score=None) for k in r['clauses']},reviewFlags=r['reviewFlags'],
+            duplicationObservation=dict(eligibleDefinitions=count,matchingDefinitions=hits,structuralOverlapPercent=percent,exactObjectPeer=p['exactObjectPeer'],pythonState=p['pythonState'],jsState=j['jsState'],priority=priority,scope='eligible-definitions-only',redundancyConfirmed=False))
+        records.append(profile)
+        for flag in r['reviewFlags']:queues[flag].append(i)
+        if priority in ('PRIORITY_REVIEW','REVIEW'):queues['structural-'+priority.lower().replace('_','-')].append(i)
+    summary=dict(schema=SCHEMA,status='DEX04D_CLAUSE_EVIDENCE_PASS',commit=summaries[0]['commit'],tree=summaries[0]['tree'],records=len(records),qualification='NOT_QUALIFIED',healthScore=None,healthScoresIssued=0,
+        groups=dict(Counter(g['kind'] for g in groups)),reviewCounts={k:len(v) for k,v in sorted(queues.items())},priorEvidenceFingerprints=[s['evidenceFingerprint'] for s in summaries],
+        eligibleDefinitions=sum(r['duplicationObservation']['eligibleDefinitions'] for r in records),matchingDefinitions=sum(r['duplicationObservation']['matchingDefinitions'] for r in records),
+        partitions={lane:dict(Counter(r['duplicationObservation']['priority'] for r in records if r['partition']==lane)) for lane in ('source','test',None) if lane is not None})
+    return records,groups,dict(queues),summary
+
+
+def run(observations,python_receipt,js_receipt,out):
+    bundles=[read_bundle(observations,'assessment/','observations.jsonl','eveos.dex.assessment-observations.v1'),read_bundle(python_receipt,'measurement/','measurements.jsonl','eveos.dex.structural-measurement.v1'),read_bundle(js_receipt,'measurement/','js-measurements.jsonl','eveos.dex.js-measurement.v1')]
+    summaries,artifacts,rows=zip(*bundles)
+    records,groups,queues,summary=reconcile(*rows,summaries,artifacts)
+    files={'clause-evidence.jsonl':b''.join(canonical(r) for r in records),'review-groups.json':canonical(groups),'review-queues.json':canonical(queues)}
+    summary['artifactHashes']={n:sha(v) for n,v in files.items()}
+    summary['analyzerSha256']=sha(Path(__file__).read_bytes())
+    summary['evidenceFingerprint']=sha(canonical(summary))
+    out.mkdir(parents=True,exist_ok=False)
+    for n,v in files.items():(out/n).write_bytes(v)
+    (out/'summary.json').write_bytes(canonical(summary))
+    print(summary['status'],json.dumps(summary,sort_keys=True));return summary
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('observations','python-receipt','js-receipt','out'):p.add_argument('--'+n,type=Path,required=True)
+    a=p.parse_args();run(a.observations,a.python_receipt,a.js_receipt,a.out)

@@ -1,0 +1,166 @@
+"""Conservative direct-suite control-flow evidence; not a deletion or health verdict."""
+import argparse
+import ast
+from collections import Counter
+import json
+import os
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
+import warnings
+from awareness import read_reason, BUDGET
+from snapshot import snapshot
+from clause_evidence import canonical, sha, require, read_bundle, KEYS
+from js_measurement import PARSER_SHA, EXTENSIONS
+
+SCHEMA = 'eveos.dex.direct-flow.v1'
+TERMINATORS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
+EXCLUDED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal, ast.Pass)
+LANES = {'source-candidate','source-fragment','script-candidate','git-hook','test-candidate'}
+MAX_NODES = 100000
+
+
+def python_sites(source):
+    try:
+        tree = ast.parse(source, type_comments=True)
+        if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
+            raise OverflowError('AST budget')
+        # ast.parse alone accepts some illegal break/return/nonlocal locations.
+        # Compile for syntax/scope validity only; never execute the result.
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', SyntaxWarning)
+            compile(tree, '<dex-static>', 'exec', dont_inherit=True)
+        witnesses = []; sites = 0
+        for node in ast.walk(tree):
+            for _, suite in ast.iter_fields(node):
+                if not isinstance(suite, list) or not suite or not all(isinstance(s, ast.stmt) for s in suite):
+                    continue
+                terminator = None
+                for stmt in suite:
+                    if isinstance(stmt, EXCLUDED) or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)):
+                        continue
+                    sites += 1
+                    if terminator is not None:
+                        witnesses.append(dict(line=stmt.lineno, column=stmt.col_offset, endLine=stmt.end_lineno,
+                            endColumn=stmt.end_col_offset, kind=type(stmt).__name__,
+                            terminatorLine=terminator.lineno, terminatorKind=type(terminator).__name__))
+                    elif isinstance(stmt, TERMINATORS):
+                        terminator = stmt
+        witnesses.sort(key=lambda w:(w['line'],w['column'],w['endLine'],w['endColumn']))
+        return dict(state='MEASURED' if sites else 'NO_ELIGIBLE_SITES',sites=sites,witnesses=witnesses)
+    except (SyntaxError, ValueError, TypeError, RecursionError, OverflowError, UnicodeError):
+        return dict(state='PARSE_OR_BUDGET_UNAVAILABLE',sites=0,witnesses=[])
+
+
+def bounded(result):
+    """One-sided proof: absence of a witness proves nothing about reachability."""
+    state, total, hits = result['state'], result['sites'], result['witnesses']
+    require(state in {'MEASURED','NO_ELIGIBLE_SITES','PARSE_OR_BUDGET_UNAVAILABLE','NOT_APPLICABLE','NOT_MEASURED'}, 'Invalid sensor state')
+    require(type(total) is int and 0 <= len(hits) <= total and (total > 0)==(state=='MEASURED'), 'Invalid site count')
+    require(len({canonical(w) for w in hits})==len(hits), 'Duplicate witness')
+    require(all(type(w['line']) is int and type(w['terminatorLine']) is int and 1 <= w['terminatorLine'] <= w['line'] for w in hits), 'Invalid witness position')
+    # Fractions are authoritative; decimal bounds use outward rounding.
+    lower_dead = (1000000*len(hits)//total)/10000 if total else None
+    return dict(state=state, scope='direct-suite-statement-sites', sites=total,
+        provenUnreachableSites=len(hits), unknownSites=total-len(hits), provenReachableSites=0,
+        minimumUnreachablePercent=lower_dead,
+        possibleReachabilityPercent=[0, round(100-lower_dead,4)] if total else None,
+        witnesses=hits, removableCodeConfirmed=False)
+
+
+def empty(state):
+    return dict(state=state,sites=0,witnesses=[])
+
+
+def validate(prior, progress, clause_summary, clause_rows, entries):
+    require((prior['commit'],prior['tree'],prior['records'])==(clause_summary['commit'],clause_summary['tree'],clause_summary['records']), 'Snapshot chain mismatch')
+    require(prior['priorEvidenceFingerprint']==clause_summary['evidenceFingerprint'], 'Prior chain mismatch')
+    bypath={r['path']:r for r in clause_rows}; byid={r['id']:r for r in progress}
+    require(len(bypath)==len(clause_rows)==len(byid)==len(progress)==len(entries)==prior['records'], 'Inventory count mismatch')
+    require(set(bypath)=={e.path for e in entries} and len({r['id'] for r in clause_rows})==len(bypath), 'Inventory identity mismatch')
+    for e in entries:
+        r=bypath[e.path]; p=byid.get(r['id'])
+        require(p is not None and all(r[k]==p[k] for k in KEYS) and r['revision']==e.oid and r['mode']==e.mode, 'Identity/revision mismatch')
+        require(sha(canonical(r['evidence']))==r['evidenceFingerprint']==p['cellEvidence'] and r['evidence']['snapshot']==prior['tree'] and r['evidence']['revision']==e.oid, 'Evidence mismatch')
+        require(r['qualification']==p['qualification']=='NOT_QUALIFIED' and p['healthScore'] is None and p['redundancyScore'] is None and all(c['score'] is None for c in r['clauses'].values()), 'Unexpected qualification')
+    return bypath
+
+
+def measure(repo, prior, progress, clause_summary, clause_rows, parser, *, node='node', ref='HEAD'):
+    require(sha(parser.read_bytes())==PARSER_SHA, 'Parser hash mismatch')
+    commit,tree,entries=snapshot(repo,ref)
+    require((commit,tree)==(prior['commit'],prior['tree']), 'Git snapshot mismatch')
+    bypath=validate(prior,progress,clause_summary,clause_rows,entries)
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_') and k.upper() not in ('NODE_OPTIONS','NODE_PATH')}
+    env.update(GIT_OPTIONAL_LOCKS='0',GIT_NO_REPLACE_OBJECTS='1')
+    node_version=subprocess.check_output([node,'--version'],env=env).decode('ascii').strip()
+    sensor=Path(__file__).with_name('flow_sensor.cjs')
+    analyzer=sha(canonical(dict(schema=SCHEMA,python=list(sys.version_info[:3]),node=node_version,parser=PARSER_SHA,
+        files={n:sha(Path(__file__).with_name(n).read_bytes()) for n in ('flow_evidence.py','flow_sensor.cjs','snapshot.py','awareness.py','clause_evidence.py','js_measurement.py')})))
+    records=[]; used=0
+    with subprocess.Popen(['git','-C',str(repo),'cat-file','--batch'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as blobs, \
+         subprocess.Popen([node,str(sensor),str(parser.resolve()),PARSER_SHA],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as worker:
+        try:
+            for e in entries:
+                r=bypath[e.path]; ext=PurePosixPath(e.path).suffix.lower()
+                lang='python' if ext=='.py' else 'javascript' if ext in EXTENSIONS else None
+                result=empty('NOT_APPLICABLE'); limitation=None
+                if lang and r['category'] in LANES:
+                    limitation=read_reason(e,r)
+                    if not limitation and used+e.size>BUDGET: limitation='aggregate-byte-budget'
+                    if limitation: result=empty('NOT_MEASURED')
+                    else:
+                        blobs.stdin.write(e.oid.encode('ascii')+b'\n');blobs.stdin.flush()
+                        require(blobs.stdout.readline().decode('ascii').split()==[e.oid,'blob',str(e.size)], 'Git object header mismatch')
+                        data=blobs.stdout.read(e.size)
+                        require(len(data)==e.size and blobs.stdout.read(1)==b'\n', 'Truncated Git object')
+                        used+=len(data)
+                        try:
+                            if b'\0' in data: raise UnicodeError('Binary')
+                            source=data.decode('utf-8-sig')
+                        except UnicodeError: result=empty('NOT_MEASURED');limitation='nontext'
+                        else:
+                            if lang=='python': result=python_sites(source)
+                            else:
+                                worker.stdin.write(canonical(dict(source=source,extension=ext)));worker.stdin.flush()
+                                result=json.loads(worker.stdout.readline())
+                evidence=bounded(result)
+                record=dict(**{k:r[k] for k in KEYS},language=lang,partition=r['partition'],flow=evidence,limitation=limitation,
+                    priorCellEvidence=r['evidenceFingerprint'],analyzerFingerprint=analyzer,snapshot=tree,
+                    healthScore=None,deadCodeScore=None,qualification='NOT_QUALIFIED')
+                record['evidenceFingerprint']=sha(canonical(record));records.append(record)
+            blobs.stdin.close();worker.stdin.close()
+            require(blobs.wait()==0 and worker.wait()==0, 'Reader/parser failed')
+        except BaseException:
+            for p in (blobs,worker):
+                if p.poll() is None:p.kill()
+            raise
+    records.sort(key=lambda r:r['id'])
+    return records,dict(schema=SCHEMA,status='DEX04F_DIRECT_FLOW_PASS',commit=commit,tree=tree,records=len(records),
+        analyzerFingerprint=analyzer,priorEvidenceFingerprint=prior['evidenceFingerprint'],parserSha256=PARSER_SHA,
+        pythonVersion=list(sys.version_info[:3]),nodeVersion=node_version,bytesRead=used,
+        states=dict(Counter(r['flow']['state'] for r in records)),
+        populations={lane:{lang:dict(cells=sum(r['flow']['state']=='MEASURED' for r in records if r['partition']==lane and r['language']==lang),
+                sites=sum(r['flow']['sites'] for r in records if r['partition']==lane and r['language']==lang),
+                unreachable=sum(r['flow']['provenUnreachableSites'] for r in records if r['partition']==lane and r['language']==lang))
+                for lang in ('python','javascript')} for lane in ('source','test')},
+        witnessCells=sum(bool(r['flow']['witnesses']) for r in records),healthScore=None,healthScoresIssued=0,qualification='NOT_QUALIFIED')
+
+
+def run(repo, prior_path, clause_path, parser, out):
+    prior,_,progress=read_bundle(prior_path,'assessment/','cell-review-progress.jsonl','eveos.dex.review-workbench.v1')
+    clause,_,rows=read_bundle(clause_path,'assessment/','clause-evidence.jsonl','eveos.dex.clause-evidence.v1')
+    records,summary=measure(repo,prior,progress,clause,rows,parser)
+    queue=[dict(id=r['id'],path=r['path'],revision=r['revision'],language=r['language'],partition=r['partition'],
+        evidenceFingerprint=r['evidenceFingerprint'],flow=r['flow']) for r in records if r['flow']['witnesses']]
+    files={'flow-evidence.jsonl':b''.join(canonical(r) for r in records),'unreachable-review.json':canonical(queue)}
+    summary['artifactHashes']={n:sha(b) for n,b in files.items()};summary['evidenceFingerprint']=sha(canonical(summary))
+    out.mkdir(parents=True,exist_ok=False)
+    for n,b in files.items():(out/n).write_bytes(b)
+    (out/'summary.json').write_bytes(canonical(summary));print(summary['status'],json.dumps(summary,sort_keys=True));return summary
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('repo','prior','clause','parser','out'):p.add_argument('--'+n,type=Path,required=True)
+    a=p.parse_args();run(a.repo,a.prior,a.clause,a.parser,a.out)

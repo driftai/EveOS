@@ -1,0 +1,67 @@
+"""Static discovery and isolated Git integration checks."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from asset_discovery import extract, resolve_asset
+from discovery import enrich, run
+from interconnectivity import build
+from ledger_genesis import canonical
+from snapshot import snapshot
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_versioned_html(self):
+        links,_=extract('index.html','<script src="js/a.js?v=123"></script><link href="css/a.css#x">',{'js/a.js','css/a.css'})
+        self.assertIn(('js/a.js','html-asset'),links);self.assertIn(('css/a.css','html-asset'),links)
+    def test_unquoted_html(self):
+        self.assertIn(('a.js','html-asset'),extract('index.html','<script src=a.js></script>',{'a.js'})[0])
+    def test_bare_manifest(self):
+        self.assertEqual(extract('app/manifest.json','["01-layer.js.part"]',{'app/01-layer.js.part'})[0],{('app/01-layer.js.part','json-asset')})
+    def test_css(self):
+        self.assertIn(('css/a.css','css-asset'),extract('css/main.css','@import "a.css?v=2";',{'css/a.css'})[0])
+    def test_external(self):
+        for v in ('https://foo/a.js','//foo/a.js','data:a.js','${x}/a.js','C:\\a.js'):
+            self.assertEqual(resolve_asset('index.html',v,{'a.js'}),((),False))
+    def test_ambiguity(self):
+        links,flags=extract('tools/x/index.html','<script src="js/a.js"></script>',{'js/a.js','tools/x/js/a.js'})
+        self.assertFalse(links);self.assertIn('ambiguous-asset-reference',flags)
+    def test_public_relative(self):
+        self.assertEqual(resolve_asset('tools/x/public/index.html','/client/a.js',{'tools/x/public/client/a.js'})[0],('tools/x/public/client/a.js',))
+    def test_package_scripts_not_runtime(self):
+        links,_=extract('package.json','{"scripts":{"test":"test.js"},"main":"main.js"}',{'test.js','main.js'})
+        self.assertEqual(links,{('main.js','json-asset')})
+    def test_query_root(self):
+        self.assertIn(('js/a.js','quoted-asset'),extract('js/config/manifest/styles.js',"'js/a.js?v=123'",{'js/a.js'})[0])
+    def test_parent_traversal(self):
+        self.assertFalse(resolve_asset('index.html','../a.js',{'a.js'})[0])
+    def test_unknown_file(self):
+        self.assertEqual(extract('notes.md','"js/a.js"',{'js/a.js'})[0],set())
+    def test_missing_reference(self):
+        self.assertIn('unresolved-asset-candidate',extract('index.html','<script src="missing.js"></script>',set())[1])
+    def test_invalid_json(self):
+        self.assertIn('json-parse-unavailable',extract('manifest.json','["a.js",]',{'a.js'})[1])
+    def fixture(self,root):
+        def git(*args):subprocess.run(['git','-C',str(root),*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture')
+        for n,v in {'index.html':'<script src="shared.js?v=2"></script>','second.html':'<script src="shared.js?v=3"></script>','shared.js':'// shared','secret.json':'["unrelated.js"]','unrelated.js':'// dormant'}.items():(root/n).write_text(v,encoding='utf-8')
+        git('add','.');git('commit','-m','fixture');commit,tree,entries=snapshot(root)
+        return dict(schema='eveos.dex.awareness.v1',commit=commit,tree=tree,nodes=[dict(id=e.path,path=e.path,oid=e.oid,mode=e.mode,category='configuration' if e.path.endswith('.json') else 'source-candidate',subsystem='root',coverage='candidate-analysis',flags=[]) for e in entries],edges=[],groups=[])
+    def test_git_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);g=self.fixture(root);old=build(g)
+            (root/'index.html').write_text('<script src="unrelated.js"></script>')
+            x,e=enrich(root,g);self.assertEqual(e['newEdges'],2);self.assertEqual(e['coverage']['sensitive-name-metadata-only'],1)
+            self.assertFalse(any(z['target']=='unrelated.js' for z in x['edges']))
+            s=run(root,canonical(g),canonical(old),root/'out');self.assertEqual(s['functionalMultiMembershipCells'],1)
+            self.assertEqual(s['inventoryCount'],5);self.assertEqual(s['qualification'],'NOT_QUALIFIED')
+    def test_wrong_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);g=self.fixture(root);g['nodes'][0]['oid']='0'*40
+            with self.assertRaises(ValueError):enrich(root,g)
+    def test_repeatable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);g=self.fixture(root);self.assertEqual(enrich(root,g),enrich(root,g))
+
+if __name__=='__main__':unittest.main(verbosity=2)

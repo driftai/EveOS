@@ -1,0 +1,99 @@
+"""DEX-2 draft identity ledger: explicit transitions, never automatic issuance."""
+from collections import Counter
+from pathlib import PurePosixPath
+import uuid
+from identity import NAMESPACE
+
+SCHEMA = 'eveos.dex.lineage-draft.v1'
+
+
+def valid_path(path):
+    return (isinstance(path, str) and path and not path.startswith('/')
+            and '\\' not in path and all(x not in ('', '.', '..') for x in path.split('/')))
+
+
+def validate(ledger):
+    if ledger.get('schema') != SCHEMA or ledger.get('status') != 'DRAFT_NOT_ISSUED':
+        raise ValueError('Unsupported ledger or issuance state')
+    ids, active = set(), set()
+    for r in ledger['records']:
+        uid = r['id']
+        if str(uuid.UUID(uid)) != uid or uuid.UUID(uid).version not in (4, 5):
+            raise ValueError('Noncanonical identity')
+        if uid in ids:
+            raise ValueError('Duplicate identity')
+        ids.add(uid)
+        if not valid_path(r['path']) or r['state'] not in ('active', 'retired'):
+            raise ValueError('Invalid record')
+        if r['state'] == 'active':
+            if r['path'] in active:
+                raise ValueError('Duplicate active path')
+            active.add(r['path'])
+    return ledger
+
+
+def seed(commit, tree, entries, ids):
+    if set(ids) != {e.path for e in entries}:
+        raise ValueError('Genesis IDs do not cover snapshot')
+    records = [dict(id=ids[e.path], path=e.path, oid=e.oid, mode=e.mode,
+                    state='active', born=commit) for e in entries]
+    return validate(dict(schema=SCHEMA, status='DRAFT_NOT_ISSUED', commit=commit,
+                         tree=tree, records=sorted(records, key=lambda r:r['id'])))
+
+
+def transition(previous, commit, tree, entries, *, moves=None, restores=None):
+    """Plan from a validated prior ledger. Moves/restores require explicit mappings.
+
+    Callers must independently prove commit ancestry and mapping authorization.
+    This function does not publish, issue, or persist a transition.
+    """
+    validate(previous)
+    if commit == previous['commit']:
+        raise ValueError('Transition requires a different snapshot')
+    moves, restores = moves or {}, restores or {}
+    current = {e.path:e for e in entries}
+    if len(current) != len(entries): raise ValueError('Duplicate current path')
+    old = {r['path']:r for r in previous['records'] if r['state']=='active'}
+    retired = {r['id']:r for r in previous['records'] if r['state']=='retired'}
+    targets = list(moves.values()) + list(restores.values())
+    if len(set(targets)) != len(targets): raise ValueError('Duplicate transition target')
+    for src,dst in moves.items():
+        if src not in old or src in current or dst in old or dst not in current:
+            raise ValueError('Move must connect removed and newly added paths')
+        if old[src]['mode'] != current[dst].mode or old[src]['oid'] != current[dst].oid:
+            raise ValueError('Modified move needs a later explicit lineage review')
+    for uid,dst in restores.items():
+        if uid not in retired or dst in old or dst not in current:
+            raise ValueError('Invalid restoration')
+        if retired[uid]['oid'] != current[dst].oid or retired[uid]['mode'] != current[dst].mode:
+            raise ValueError('Restoration requires exact retired content and mode')
+    mapped = {dst:old[src] for src,dst in moves.items()}
+    mapped.update({dst:retired[uid] for uid,dst in restores.items()})
+    records, events = [], []
+    for r in previous['records']:
+        if r['state']=='retired':
+            if r['id'] not in restores: records.append(dict(r))
+        elif r['path'] not in current and r['path'] not in moves:
+            records.append(dict(r,state='retired',retired=commit))
+            events.append(dict(kind='retire',id=r['id'],path=r['path']))
+    for path,e in sorted(current.items()):
+        prior = old.get(path) or mapped.get(path)
+        if prior:
+            if prior['mode'] != e.mode:
+                raise ValueError('Mode change requires explicit review: '+path)
+            r = dict(prior,path=path,oid=e.oid,mode=e.mode,state='active')
+            r.pop('retired',None)
+            kind = ('restore' if prior['state']=='retired' else 'move' if prior['path']!=path
+                    else 'revise' if prior['oid']!=e.oid else 'unchanged')
+        else:
+            r = dict(id=str(uuid.uuid5(NAMESPACE,commit+'\0'+path)),path=path,
+                     oid=e.oid,mode=e.mode,state='active',born=commit)
+            kind = 'birth'
+        records.append(r)
+        if kind != 'unchanged':
+            events.append(dict(kind=kind,id=r['id'],path=path,priorPath=prior['path'] if prior else None))
+    result = validate(dict(schema=SCHEMA,status='DRAFT_NOT_ISSUED',commit=commit,tree=tree,
+                           records=sorted(records,key=lambda r:r['id'])))
+    if {r['path'] for r in records if r['state']=='active'} != set(current):
+        raise ValueError('Transition coverage mismatch')
+    return result, events

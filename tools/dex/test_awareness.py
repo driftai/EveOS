@@ -1,0 +1,74 @@
+"""DEX-3 focused tests; use only synthetic Git fixtures."""
+import tempfile
+from pathlib import Path
+import subprocess
+import unittest
+import uuid
+from relationships import inspect,resolve
+from awareness import build_graph, summarize, SCHEMA
+from invalidation import plan,index
+from snapshot import snapshot
+from ledger import seed
+
+
+def node(i,path,oid='a',category='source-candidate'):
+    return dict(id=i,path=path,oid=oid,mode='100644',category=category,subsystem='fixture',coverage='candidate-analysis',flags=[])
+
+
+def graph(nodes,edges=(),groups=()):
+    return dict(schema=SCHEMA,tree='fixture',nodes=nodes,edges=[dict(source=a,target=b,kind=c) for a,b,c in edges],groups=list(groups))
+
+
+class AwarenessTests(unittest.TestCase):
+    def test_js_module(self):
+        edges,names,flags=inspect('src/a.js','import {b} from "./b";\nexport function queueAdvance() {}',{'src/a.js','src/b.js'},'source-candidate')
+        self.assertIn(('src/b.js','js-module-candidate'),edges);self.assertIn('queueadvance',names)
+        self.assertIn('javascript-lexical-only',flags)
+    def test_python_relative(self):
+        edges,names,_=inspect('src/a.py','from . import b\ndef advance_queue(): pass',{'src/a.py','src/b.py'},'source-candidate')
+        self.assertIn(('src/b.py','python-import-candidate'),edges);self.assertIn('advancequeue',names)
+    def test_escape(self):
+        self.assertEqual(resolve({'secret.js'},'a.js','../secret.js'),[])
+        self.assertEqual(resolve({'secret.js'},'a.js','https://host/secret.js'),[])
+    def test_ambiguous(self):
+        _,_,flags=inspect('src/a.js','require("./b")',{'src/a.js','src/b.js','src/b.json'},'source-candidate')
+        self.assertIn('ambiguous-reference',flags)
+    def test_docs(self):
+        edges,_,_=inspect('docs/a.md','[help](../src/a.js#x)',{'docs/a.md','src/a.js'},'documentation')
+        self.assertIn(('src/a.js','documentation-reference-candidate'),edges)
+    def test_no_change(self):
+        g=graph([node('a','a')]);self.assertEqual(plan(g,g)['candidates'],[])
+    def test_transitive_cycle(self):
+        a,b,c=[node(i,i) for i in 'abc'];edges=[('b','a','import'),('c','b','import'),('a','c','import')]
+        result=plan(graph([a,b,c],edges),graph([dict(a,oid='b'),b,c],edges))
+        self.assertEqual({x['id'] for x in result['candidates']},set('abc'))
+    def test_new_overlap(self):
+        a,b=node('a','a'),node('b','b');g=dict(kind='name-overlap-candidate',key='x',ids=['a','b'])
+        r=plan(graph([a]),graph([a,b],groups=[g]));self.assertEqual({x['id'] for x in r['candidates']},set('ab'))
+    def test_retirement(self):
+        a,b=node('a','a'),node('b','b');r=plan(graph([a,b],[('b','a','import')]),graph([b]))
+        self.assertEqual({x['id']:x['state'] for x in r['candidates']},{'a':'retired','b':'reassessment-candidate'})
+    def test_test_evidence(self):
+        a,t=node('a','a'),node('t','t',category='test-candidate');edges=[('t','a','python-import-candidate')]
+        r=plan(graph([a,t],edges),graph([a,dict(t,oid='b')],edges));self.assertIn('supporting-evidence-changed',next(x for x in r['candidates'] if x['id']=='a')['reasons'])
+    def test_invalid_graph(self):
+        with self.assertRaises(ValueError):index(graph([node('a','a')],[('a','b','import')]))
+    def test_snapshot_isolation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            def git(*args):return subprocess.check_output(['git','-C',d,*args],stderr=subprocess.DEVNULL)
+            git('init');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
+            hooks=root/'.git'/'fixture-hooks';hooks.mkdir();git('config','core.hooksPath',str(hooks));git('config','core.autocrlf','false')
+            for name,content in {'a.js':'import "./b.js";','b.js':'export function queueAdvance() {}','server.key':'private fixture','large.js':'x'*(512*1024+1)}.items(): (root/name).write_text(content)
+            git('add','.');git('commit','-m','fixture');commit,tree,entries=snapshot(root)
+            ids={e.path:str(uuid.uuid4()) for e in entries};draft=seed(commit,tree,entries,ids)
+            profiles=[dict(id=ids[e.path],path=e.path,category='source-candidate',subsystem='fixture') for e in entries]
+            (root/'a.js').write_text('modified worktree');(root/'untracked.js').write_text('untracked')
+            g=build_graph(root,'HEAD',draft,profiles);self.assertEqual(g,build_graph(root,'HEAD',draft,profiles))
+            self.assertEqual(len(g['nodes']),4);self.assertEqual(summarize(g)['relationshipCandidates'],2)
+            self.assertEqual({n['path']:n['coverage'] for n in g['nodes']}['server.key'],'sensitive-name-metadata-only')
+            self.assertEqual({n['path']:n['coverage'] for n in g['nodes']}['large.js'],'size-budget-metadata-only')
+            self.assertNotIn('private fixture',str(g))
+
+
+if __name__=='__main__':unittest.main(verbosity=2)
