@@ -107,7 +107,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/storage/cache-ui.js?v=d83cbd85bfad",
     "js/modules/features/scraper/storage/cache-fandom.js?v=bb2ab56687fb",
     "js/modules/features/scraper/storage/cache-wikipedia-components/cw-storage.js?v=8e33fe94cdc7",
-    "js/modules/features/scraper/storage/cache-wikipedia-components/cw-view.js?v=f24333ad57a4",
+    "js/modules/features/scraper/storage/cache-wikipedia-components/cw-view.js?v=61003713584a",
     "js/modules/features/scraper/storage/cache-wikipedia-components/cw-sync.js?v=c6d14e5b62a3",
     "js/modules/features/scraper/storage/cache-wikipedia.js?v=fdf6dad7cfbb",
     "js/modules/features/scraper/storage/cache-manager.js?v=7a2895e14aee",
