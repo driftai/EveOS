@@ -1,5 +1,8 @@
 """Opt-in full-store facade. Scoped operations remain held until merge qualification."""
 import json
+import hashlib
+import threading
+from contextlib import contextmanager
 import os
 import shutil
 import tempfile
@@ -7,9 +10,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from server_modules.eve_state_store_transaction import (
-    Transaction, UncertainTransaction, StaleGeneration, ordinary, exists, require, root_lock,
+    Transaction, UncertainTransaction, StaleGeneration, ordinary, exists, require, root_lock, stamp,
 )
 from server_modules.eve_state_store_transaction_service import TransactionalStore, parse_wire_generation
+from server_modules.eve_state_store_transaction_dispatch import legacy_startup, dispatch_get, dispatch_post
 
 SCOPE = ('store', '', '', '', '')
 SECTIONS = {'bookmarks', 'library', 'knowledge', 'audioflix'}
@@ -66,6 +70,8 @@ class FullStoreFacade:
         self.lock = lock
         self.service = None
         self.hold = None
+        self._settings_pin = None
+        self._settings_local = threading.local()
 
     def _resolve_selection(self, raw):
         requested, root, selection = self.resolve_target(raw)
@@ -186,16 +192,43 @@ class FullStoreFacade:
         require(all(link.get('workspace') == identity[1] and (identity[0] == 'tab' or link.get('category') == identity[2]) for link in projected['bookmarks']['links']), 'Scope projection widened')
         return projected
 
+    def _settings_witness(self):
+        if not exists(self.settings): return None
+        before = stamp(ordinary(self.settings, False))
+        require(before[2] <= 65536, 'Settings size limit')
+        with self.settings.open('rb') as fp:
+            require(stamp(os.fstat(fp.fileno())) == before, 'Settings identity changed')
+            data = fp.read(65537)
+            require(len(data) == before[2] and stamp(os.fstat(fp.fileno())) == before, 'Settings changed during read')
+        require(stamp(ordinary(self.settings, False)) == before, 'Settings changed after read')
+        return before, hashlib.sha256(data).hexdigest()
+
+    @contextmanager
+    def selection_operation(self):
+        # Lock order: process facade -> shared settings -> canonical root.
+        with self.lock:
+            if getattr(self._settings_local, 'active', False):
+                yield; return
+            self.ready()
+            with root_lock(self.settings, timeout=120):
+                self.ready()
+                self._settings_local.active = True
+                try: yield
+                finally: self._settings_local.active = False
+
     def startup(self):
         with self.lock:
             try:
-                # A fresh installation may not have a data directory yet.
                 self.settings.parent.mkdir(parents=True, exist_ok=True)
                 ordinary(self.settings.parent)
-                value, repaired = self.load_settings()
-                require(not repaired, 'Unexpected settings fallback')
-                self.service, self.selection = self._candidate(value, allow_absent=not exists(self.settings))
-                self.hold = None
+                with root_lock(self.settings, timeout=120):
+                    before = self._settings_witness()
+                    value, repaired = self.load_settings()
+                    require(not repaired, 'Unexpected settings fallback')
+                    service, selection = self._candidate(value, allow_absent=before is None)
+                    require(self._settings_witness() == before, 'Settings changed during startup')
+                    self.service, self.selection, self._settings_pin = service, selection, before
+                    self.hold = None
             except Exception as exc:
                 self.service = None
                 self.hold = str(exc)
@@ -203,6 +236,8 @@ class FullStoreFacade:
     def ready(self):
         if self.service is None:
             raise UncertainTransaction('Storage startup held; explicit recovery required')
+        if self._settings_witness() != self._settings_pin:
+            raise UncertainTransaction('Selection settings changed; restart required')
         return self.service
 
     def _persist(self, root, requested=None):
@@ -213,14 +248,14 @@ class FullStoreFacade:
         try:
             with os.fdopen(fd, 'w', encoding='utf8') as fp:
                 json.dump({'schema':'eveos.modular-store-settings.v1','version':1,
-                           'activePath':str(root),'requestedPath':str(requested or root)}, fp)
+                           'activePath':str(root),'requestedPath':str(requested or root),'selectionRevision':uuid4().hex}, fp)
                 fp.flush(); os.fsync(fp.fileno())
             os.replace(path, self.settings)
         finally:
             if path.exists(): path.unlink()
 
     def switch(self, value, *, create_if_missing=False, persist=True):
-        with self.lock:
+        with self.selection_operation():
             current = self.ready().root
             # Resolve the selected path before testing canonical-root overlap.
             require(not create_if_missing and persist, 'Unqualified path creation or temporary switch')
@@ -234,20 +269,21 @@ class FullStoreFacade:
                                        exists=exists(service.root), path=str(service.root))
                     self._persist(service.root, selection['requestedPath'])
                     persisted = True
+                    next_pin = self._settings_witness()
             except Exception:
                 if persisted:
                     self.service = None
                     self.hold = 'Selection settings committed but operation completion uncertain'
                 raise
-            self.service, self.selection = service, selection
+            self.service, self.selection, self._settings_pin = service, selection, next_pin
             self.switch_observation = observation
             return service.root
 
     def root(self):
-        with self.lock: return self.ready().root
+        with self.selection_operation(): return self.ready().root
 
     def selected(self):
-        with self.lock:
+        with self.selection_operation():
             self.ready(); return dict(self.selection)
 
     def _read_copy(self, root):
@@ -271,7 +307,7 @@ class FullStoreFacade:
             preserve(payload[key], observed[key], 'state.'+key)
 
     def poll(self):
-        with self.lock:
+        with self.selection_operation():
             service = self.ready()
             with service.operation():
                 self._check_selection(service.root, self.selection, self._identity())
@@ -279,7 +315,7 @@ class FullStoreFacade:
                             exists=exists(service.root), path=str(service.root))
 
     def load(self):
-        with self.lock:
+        with self.selection_operation():
             service = self.ready()
             with service.operation():
                 # Status is authoritative only on load/save, not poll.
@@ -295,7 +331,7 @@ class FullStoreFacade:
                 return state, status
 
     def save(self, payload, *, expected, progress_callback=None):
-        with self.lock:
+        with self.selection_operation():
             service = self.ready()
             identity = self._identity()
             with service.operation():
@@ -328,76 +364,3 @@ def build_facade(default, settings, resolve_target, load_settings, read_io, writ
         load_settings=load_settings, read=read, write=write, status=status_io, lock=lock, scoped_enabled=scoped_enabled)
     facade.startup()
     return facade
-
-
-def legacy_startup(load, select, persist, set_paths, default, logger):
-    try:
-        startup_path, repaired_settings = load()
-        resolved_startup_root = select(startup_path, create_if_missing=False, persist=False)
-        if repaired_settings:
-            persist(resolved_startup_root, requested_path=str(resolved_startup_root))
-    except Exception as exc:
-        logger.warning('Failed to load modular store path from settings: %s', exc)
-        set_paths(default)
-
-
-def _hold(handler, status, code):
-    from server_modules.eve_state_store_api_helpers import send_json
-    send_json(handler, status, {'ok':False,'code':code,'error':'Transactional storage operation held.'})
-    return True
-
-
-def dispatch_get(handler, path, query, facade, lock, tlo, agent, api, deps):
-    from http import HTTPStatus
-    if tlo(handler, path, query) or agent(handler, path, query): return True
-    if path == '/api/eve-state/modular/progress':
-        return api(handler, path, query, deps())
-    with lock:
-        if facade is not None and path.startswith('/api/eve-state/modular/'):
-            try:
-                facade.ready()
-                if path == '/api/eve-state/modular/load' and not query:
-                    from server_modules.eve_state_store_api_helpers import send_json
-                    state, status = facade.load()
-                    send_json(handler, HTTPStatus.OK, {'ok':True,'state':state,'status':status})
-                    return True
-                if path not in {'/api/eve-state/modular/status','/api/eve-state/modular/path'} or query:
-                    return _hold(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
-            except Exception:
-                return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
-            # Poll/path handler can fail on an uncertain journal. Do not serve
-            # a stale legacy status as a successful transactional observation.
-            try:
-                return api(handler, path, query, deps())
-            except Exception:
-                return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
-        return api(handler, path, query, deps())
-
-
-def dispatch_post(handler, path, facade, lock, tlo, agent, api, deps):
-    from http import HTTPStatus
-    if tlo(handler, path) or agent(handler, path): return True
-    with lock:
-        if facade is not None and path.startswith('/api/eve-state/modular/'):
-            try:
-                facade.ready()
-            except Exception:
-                return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
-            if path == '/api/eve-state/modular/path':
-                from server_modules.eve_state_store_api_helpers import read_request_json, send_json
-                payload, error = read_request_json(handler)
-                if error or not isinstance(payload, dict):
-                    return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SELECTION')
-                value = payload.get('path')
-                if value is None or str(value).strip().lower() in {'', 'default', '<default>'}:
-                    value = facade.default
-                try:
-                    root = facade.switch(value, create_if_missing=bool(payload.get('createIfMissing')))
-                except Exception:
-                    return _hold(handler, HTTPStatus.BAD_REQUEST, 'SELECTION_HELD')
-                send_json(handler, HTTPStatus.OK, {'ok':True,'activePath':facade.selected()['requestedPath'],'rootPath':str(root),
-                    'selection':facade.selected(),'defaultPath':str(facade.default),'status':facade.switch_observation})
-                return True
-            if path != '/api/eve-state/modular/save':
-                return _hold(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
-        return api(handler, path, deps())

@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -109,6 +110,50 @@ class HelperContracts(unittest.TestCase):
         self.assertRaises(ValueError,merge_scoped_state,base,state,**scope,extract=project,merge=reorder)
 
 
+
+    def test_peer_settings_switch_holds_stale_facade(self):
+        peer=FullStoreFacade(**self.kwargs);peer.startup();state,status=peer.load();before=scan(self.root)
+        self.select(self.card)
+        for fn in (peer.load,peer.poll,peer.root,peer.selected,lambda:peer.save(state,expected=status['generation']),lambda:peer.switch(self.root)):
+            self.assertRaises(ValueError,fn)
+        self.assertEqual(scan(self.root),before)
+        self.assertEqual(self.facade.selected()['layer'],'card')
+    def test_same_selection_republication_rotates_shared_witness(self):
+        self.select(self.root);peer=FullStoreFacade(**self.kwargs);peer.startup();old=self.settings.read_bytes()
+        self.select(self.root);self.assertNotEqual(old,self.settings.read_bytes());self.assertRaises(ValueError,peer.load)
+    def test_same_bytes_settings_replacement_holds(self):
+        self.select(self.root);old=self.settings.read_bytes();replacement=self.settings.with_suffix('.replacement')
+        replacement.write_bytes(old);os.replace(replacement,self.settings)
+        self.assertRaises(ValueError,self.facade.load);self.assertRaises(ValueError,self.facade.poll)
+    def test_external_corrupt_settings_hold(self):
+        self.select(self.card);state,status=self.facade.load();before=scan(self.root)
+        self.settings.write_text('{',encoding='utf8')
+        self.assertRaises(ValueError,self.facade.save,state,expected=status['generation']);self.assertEqual(scan(self.root),before)
+    def test_settings_lock_excludes_peer_and_releases_after_death(self):
+        from server_modules.eve_state_store_transaction import root_lock, BusyError
+        marker=self.root.parent/'settings-owner-ready'
+        bootstrap='import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from server_modules.eve_state_store_transaction import root_lock;root=Path(sys.argv[2]);marker=Path(sys.argv[3]);\nwith root_lock(root):\n marker.write_text("ready");sys.stdin.read()'
+        # Only the transaction module is needed in this synthetic peer. Stub package init.
+        bootstrap=bootstrap.replace('from server_modules.eve_state_store_transaction import root_lock;','import types;pkg=types.ModuleType("server_modules");pkg.__path__=[str(Path(sys.argv[1])/"server_modules")];sys.modules["server_modules"]=pkg;from server_modules.eve_state_store_transaction import root_lock;')
+        child=subprocess.Popen([sys.executable,'-I','-B','-c',bootstrap,str(ROOT),str(self.settings),str(marker)],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        try:
+            deadline=time.monotonic()+15
+            while not marker.exists() and child.poll() is None and time.monotonic()<deadline:time.sleep(.025)
+            self.assertTrue(marker.exists(),'Peer lock not acquired')
+            with self.assertRaises(BusyError):
+                with root_lock(self.settings,timeout=.1):pass
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                work=pool.submit(self.facade.load)
+                try:
+                    with self.assertRaises(FuturesTimeoutError):work.result(timeout=.15)
+                    self.assertFalse(work.done(), "Operation completed while peer held settings lock")
+                finally:
+                    child.kill();child.wait(timeout=10)
+                self.assertEqual(len(work.result(timeout=15)[0]['bookmarks']['links']),5)
+        finally:
+            if child.poll() is None:child.kill();child.wait(timeout=10)
+            child.stdin.close();child.stderr.close()
+
 def actual_case(source,case,mode):
     assert Path.cwd().resolve()==case and source not in case.parents
     install_scope(source);os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='1';os.environ['EVEOS_STORAGE_SCOPED_GATE']='1'
@@ -123,7 +168,7 @@ def actual_case(source,case,mode):
     initial=fixture();write(root,initial)
     def find(parent,name,field,value):return next(p.parent for p in parent.rglob(name) if json.loads(p.read_text(encoding='utf8')).get(field)==value)
     tab=find(root,'tab.json','id','main');card=find(tab,'card.json','categoryName','Fixture');other=find(root,'tab.json','id','other')
-    if mode!='api':
+    if mode not in ('api','settings'):
         save_store_settings(root.parent,settings,1,root,requested_path=card)
         if mode=='missing':shutil.rmtree(card)
         else:
@@ -151,6 +196,20 @@ def actual_case(source,case,mode):
                 loaded=expect(200,'load');links=loaded['state']['bookmarks']['links'];assert len(links)==2
                 assert next(r['title'] for r in links if r['id']=='old-a')==('old' if mode=='old-moved' else 'new generation')
                 assert settings.read_bytes()==settings_before and not tx.control.exists() and loaded['status']['generation'].startswith('v3:')
+            elif mode=='settings':
+                full=expect(200,'load');initial_token=full['status']['generation'];before=scan(root)
+                # A separate real facade process switches away and back under the shared settings lock.
+                peer_code='import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from modular_storage_facade_smoke import install_scope;install_scope(Path(sys.argv[2]));from server_modules import eve_state_store as api;api.set_active_store_root(Path(sys.argv[3]));api.set_active_store_root(Path(sys.argv[4]));print("PEER_SETTINGS_SWITCH_PASS")'
+                result=subprocess.run([sys.executable,'-I','-B','-c',peer_code,str(Path(__file__).resolve().parent),str(source),str(card),str(root)],cwd=case,env=os.environ.copy(),capture_output=True,text=True,timeout=40)
+                assert result.returncode==0 and 'PEER_SETTINGS_SWITCH_PASS' in result.stdout,(result.stdout,result.stderr)
+                expect(503,'load');expect(503,'status');expect(503,'save',full['state'],initial_token);expect(503,'path',{'path':str(root)})
+                assert scan(root)==before
+                assert json.loads(settings.read_text(encoding='utf8'))['activePath']==str(root)
+                # Restart obtains a new selection epoch and observes the unchanged datapack.
+                restart_code='import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from modular_storage_facade_smoke import install_scope;install_scope(Path(sys.argv[2]));from server_modules import eve_state_store as api;assert api.get_active_store_root()==Path(sys.argv[3]);assert len(api.read_modular_state()["bookmarks"]["links"])==5;print("PEER_RESTART_PASS")'
+                result=subprocess.run([sys.executable,'-I','-B','-c',restart_code,str(Path(__file__).resolve().parent),str(source),str(root)],cwd=case,env=os.environ.copy(),capture_output=True,text=True,timeout=40)
+                assert result.returncode==0 and 'PEER_RESTART_PASS' in result.stdout,(result.stdout,result.stderr)
+                assert scan(root)==before
             elif mode=='api':
                 full=expect(200,'load');base=full['state'];token=full['status']['generation'];before=scan(root)
                 selected=select(tab/'cards');assert selected['rootPath']==str(root) and selected['selection']['layer']=='tab'
@@ -203,6 +262,7 @@ class ActualContracts(unittest.TestCase):
     def test_old_moved(self):self.run_case('old-moved')
     def test_new_promoted(self):self.run_case('new-promoted')
     def test_missing(self):self.run_case('missing')
+    def test_shared_settings(self):self.run_case('settings')
 
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='--case':actual_case(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve(),sys.argv[4])
