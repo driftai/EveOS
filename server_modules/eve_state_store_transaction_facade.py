@@ -62,7 +62,8 @@ def validate_payload(payload):
 
 
 class FullStoreFacade:
-    def __init__(self, *, default, settings, resolve_target, load_settings, read, write, status, lock, scoped_enabled=False):
+    def __init__(self, *, default, settings, resolve_target, load_settings, read, write, status, lock, scoped_enabled=False, raw_guard=None):
+        self.raw_guard = raw_guard
         self.scoped_enabled = scoped_enabled
         self.default, self.settings = Path(default), Path(settings)
         self.resolve_target, self.load_settings = resolve_target, load_settings
@@ -146,6 +147,7 @@ class FullStoreFacade:
                 require(allow_absent and root == self.default, 'Configured root absent')
             def validate(stage, payload):
                 self._validate_stage(stage, payload)
+                if self.raw_guard is not None: self.raw_guard(root, stage, full=identity == SCOPE)
                 if identity != SCOPE:
                     self._check_selection(stage, selection, identity, original=root)
                     self._check_removed_files(root, stage, selection, identity)
@@ -364,7 +366,8 @@ def build_facade(default, settings, resolve_target, load_settings, read_io, writ
         return write_io(state, store_root=root, meta_dir=meta, tabs_dir=tabs,
                         format_version=format_version, ensure_clean_store=lambda: clean_io(root, meta, tabs),
                         collect_status=lambda: status_io(root), progress_callback=progress)
+    from server_modules.eve_state_store_raw_guard import guard_rewrite
     facade = FullStoreFacade(default=default, settings=settings, resolve_target=resolve_target,
-        load_settings=load_settings, read=read, write=write, status=status_io, lock=lock, scoped_enabled=scoped_enabled)
+        load_settings=load_settings, read=read, write=write, status=status_io, lock=lock, scoped_enabled=scoped_enabled, raw_guard=guard_rewrite)
     facade.startup()
     return facade

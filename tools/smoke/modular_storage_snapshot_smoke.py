@@ -176,6 +176,70 @@ class HelperContracts(unittest.TestCase):
         self.assertEqual(socket.settimeout.call_args.args,(None,))
 
 
+class RawGuardContracts(unittest.TestCase):
+    def setUp(self):
+        from server_modules.eve_state_store_raw_guard import guard_rewrite
+        self.guard = guard_rewrite
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()/'old'; self.root.mkdir()
+        self.stage = self.root.parent/'stage'; self.stage.mkdir()
+    def file(self, root, name, value):
+        path = root/name; path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
+        return path
+    def record(self, **extras):
+        return dict(schema='eveos.bookmark.v1', bookmark={'id':'one'}, library={'linked':False,'connection':None,'entry':None}, **extras)
+    def test_root_opaque_carry_forward(self):
+        for name, data in [('opaque.bin',b'a\x00b'),('unknown.json',b'{"future":true}')]:
+            self.file(self.root,name,data)
+        self.guard(self.root,self.stage,full=True)
+        self.assertEqual(scan(self.root),scan(self.stage))
+    def test_scoped_and_nested_hold(self):
+        p=self.file(self.root,'opaque.bin',b'keep')
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):self.guard(self.root,self.stage,full=False)
+        p.unlink(); self.file(self.root,'tabs/W/cards/C/future.bin',b'keep')
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):self.guard(self.root,self.stage,full=True)
+    def test_opaque_collision_held(self):
+        self.file(self.root,'unknown.json',b'old'); self.file(self.stage,'unknown.json',b'new')
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):self.guard(self.root,self.stage,full=True)
+        self.file(self.stage,'unknown.json',b'old'); self.guard(self.root,self.stage,full=True)
+    def test_canonical_bookmark_delete_and_nested_layout(self):
+        for name in ('tabs/W/cards/C/entries/x.json','tabs/W/tabs/X/cards/C/folders/F/folders/G/entries/y.json'):
+            self.file(self.root,name,self.record())
+        self.guard(self.root,self.stage,full=True)
+    def test_unrecognized_managed_record_held(self):
+        name='tabs/W/cards/C/entries/x.json';self.file(self.root,name,dict(schema='future',data=1));self.file(self.stage,name,self.record())
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):self.guard(self.root,self.stage,full=True)
+        self.file(self.root,name,b'{"schema":"eveos.bookmark.v1","schema":"future"}')
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):self.guard(self.root,self.stage,full=True)
+    def test_extended_bookmark_envelope_held_or_preserved(self):
+        name='tabs/W/cards/C/entries/x.json';old=self.record(future={'enabled':True});old['library']['future']=1
+        self.file(self.root,name,old)
+        with self.assertRaisesRegex(ValueError,'Extended record removal held'):self.guard(self.root,self.stage,full=True)
+        self.file(self.stage,name,self.record(future={'enabled':1}))
+        with self.assertRaisesRegex(ValueError,'Unknown envelope field change held'):self.guard(self.root,self.stage,full=True)
+        self.file(self.stage,name,old);self.guard(self.root,self.stage,full=True)
+    def test_fixed_envelope_extra_held(self):
+        name='_meta/store.json';old=dict(format='eveos.modular-state.v1',version=1,updatedAt='old',activeWorkspace='main',workspaces=[],future='keep')
+        self.file(self.root,name,old);self.file(self.stage,name,{k:v for k,v in old.items() if k!='future'})
+        with self.assertRaisesRegex(ValueError,'Unknown envelope field change held'):self.guard(self.root,self.stage,full=True)
+    def test_transaction_carry_and_rollback(self):
+        from server_modules.eve_state_store_transaction_facade import build_facade
+        root=self.root;settings=root.parent/'settings.json'
+        def write_io(state, *, store_root, meta_dir, tabs_dir, **kwargs):
+            self.file(store_root,'_meta/config.json',state);tabs_dir.mkdir();return {'ok':True}
+        def read_io(*,store_root,**kwargs):return json.loads((store_root/'_meta'/'config.json').read_text(encoding='utf8'))
+        self.file(root,'_meta/config.json',payload('initial'));(root/'tabs').mkdir()
+        self.file(root,'opaque.bin',b'keep')
+        facade=build_facade(root,settings,lambda p:(p,p,{'layer':'store','requestedPath':str(p)}),lambda:(root,False),read_io,write_io,lambda *a:None,lambda p:{'path':str(p)},1,threading.RLock())
+        token=facade.load()[1]['generation'];self.assertTrue(facade.save(payload('new'),expected=token)['ok'])
+        self.assertEqual((root/'opaque.bin').read_bytes(),b'keep')
+        self.file(root,'tabs/W/opaque.bin',b'hold');before=scan(root);token=facade.load()[1]['generation']
+        with self.assertRaisesRegex(ValueError,'Opaque file change held'):facade.save(payload('bad'),expected=token)
+        self.assertEqual(scan(root),before);self.assertFalse(Transaction(root).control.exists())
+        self.assertEqual(facade.load()[0]['bookmarks']['config']['marker'],'new')
+
+
 def actual_case(source,case):
     assert Path.cwd().resolve()==case and source not in case.parents
     install_scope(source);os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='1';os.environ['EVEOS_STORAGE_SCOPED_GATE']='1'
@@ -206,6 +270,17 @@ def actual_case(source,case):
             # Existing full-store save is permitted to replace the logical state.
             changed=copy.deepcopy(loaded['state']);changed['bookmarks']['links'][0]['title']='changed'
             current=expect(200,'save',changed,token)['status']['generation']
+            assert (root/'opaque.bin').read_bytes()==b'opaque\x00bytes'
+            # An unmodeled envelope field must not be discarded by a logical save.
+            meta_file=root/'_meta'/'store.json'; original=meta_file.read_bytes()
+            extended=json.loads(original); extended['futureField']={'keep':True}
+            meta_file.write_text(json.dumps(extended),encoding='utf8'); held=expect(200,'load')
+            held_before=core.scan(root); code,rejection=request_json(server.server_port,'save',held['state'],held['status']['generation'])
+            assert 'Unknown envelope field change held' in rejection.get('error','')
+            assert code!=200 and core.scan(root)==held_before and not core.Transaction(root).control.exists()
+            meta_file.write_bytes(original); current=expect(200,'load')['status']['generation']
+            assert (root/'opaque.bin').read_bytes()==b'opaque\x00bytes'
+            print('ACTUAL_RAW_GUARD_PASS full-carry-and-extended-hold',flush=True)
             imp={'mode':'exact-snapshot-v1','layer':'store','sourcePath':str(backup),'sourceFingerprint':fp,'replaceExisting':True}
             expect(409,'import-layer',imp,token);expect(428,'import-layer',imp);expect(400,'import-layer',dict(imp,replaceExisting=False),current)
             saved=expect(200,'import-layer',imp,current);new=saved['status']['generation'];assert new not in (token,current)
@@ -234,5 +309,5 @@ class ActualContracts(unittest.TestCase):
 
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='--case':actual_case(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())
-    elif '--helper-only' in sys.argv:unittest.main(argv=[sys.argv[0],'HelperContracts'],verbosity=2)
+    elif '--helper-only' in sys.argv:unittest.main(argv=[sys.argv[0],'HelperContracts','RawGuardContracts'],verbosity=2)
     else:unittest.main(verbosity=2)
