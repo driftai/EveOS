@@ -67,6 +67,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Store path changes require server mode (localhost or LAN URL).' };
         }
 
+        if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Selection change held for transactional compatibility.' };
         const createIfMissing = options?.createIfMissing === undefined ? true : !!options.createIfMissing;
         const bootstrap = options?.bootstrap === undefined ? true : !!options.bootstrap;
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/path', {
@@ -120,6 +121,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Layer backup requires server mode (localhost or LAN URL).' };
         }
 
+        if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Snapshot operation held for transactional compatibility.' };
         const body = {
             layer: String(options.layer || 'store').toLowerCase(),
             workspaceId: options.workspaceId || '',
@@ -155,6 +157,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Layer import requires server mode (localhost or LAN URL).' };
         }
 
+        if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Snapshot operation held for transactional compatibility.' };
         const body = {
             layer: String(options.layer || '').toLowerCase(),
             workspaceId: options.workspaceId || '',

@@ -6,6 +6,13 @@ window.EveDataStore = window.EveDataStore || {};
     if (ns.contextSyncApi) return;
     async function syncNow(force = true) {
         if (!ns.isHttpContext()) return false;
+        const remote = await ns.getRemoteStatus();
+        if (ns.isTransactionStatus(remote)) {
+            return ns.withOperationMonitor(async () => (await ns.transactionAction(remote, 'save', force))
+                || { ok: false, error: 'Transactional save held; preserve local edits.' },
+            { kind: 'save', startMessage: 'Preparing conditional modular save' });
+        }
+        if (!remote || !(remote.signature || remote.fileCount === 0)) return false;
         const store = ns.getStore();
         if (!store?.captureState) return false;
 
@@ -41,6 +48,8 @@ window.EveDataStore = window.EveDataStore || {};
     async function pullNow(force = true) {
         if (!ns.isHttpContext()) return false;
         const remoteStatus = await ns.getRemoteStatus();
+        if (ns.isTransactionStatus(remoteStatus)) return !!(await ns.transactionAction(remoteStatus, 'pull'));
+        if (!remoteStatus) return false;
         return ns.pullRemoteState(!!force, remoteStatus?.signature || '', {
             ignoreEnabled: true,
             allowEmptyRemoteApply: true,
@@ -53,6 +62,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Normalization requires server mode (localhost or LAN URL).' };
         }
 
+        if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Operation held for transactional compatibility.' };
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/normalize-filenames', {
             method: 'POST'
         });

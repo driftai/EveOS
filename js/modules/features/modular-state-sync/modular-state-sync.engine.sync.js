@@ -88,9 +88,128 @@ window.EveDataStore = window.EveDataStore || {};
         return (await captureLocalPayload(options))?.hash || '';
     }
 
+    // Transaction-v3 is opt-in. Poll hints never authorize writes, and a
+    // previously observed v3 server cannot silently fall back to legacy saves.
+    function isTransactionStatus(status) {
+        if (status?.protocol === 'transaction-v3') state.transactionProtocol = true;
+        return !!state.transactionProtocol;
+    }
+
+    function generation(status) {
+        const token = status?.generation;
+        return status?.protocol === 'transaction-v3' && typeof token === 'string'
+            && /^v3:[0-9a-f]{64}:(?:absent|(?:0|[1-9][0-9]{0,17}):[0-9a-f]{64})$/.test(token) ? token : '';
+    }
+
+    function holdTransaction(reason) {
+        if (state.transactionConflict !== reason) console.warn('[ModularStateSync] Transaction held:', reason);
+        state.transactionConflict = reason;
+        return false;
+    }
+
+    function acceptTransaction(hash, status) {
+        state.transactionGeneration = generation(status);
+        state.lastUploadedHash = state.lastSyncedLocalHash = hash;
+        state.remoteSignature = status.signature || '';
+        state.transactionConflict = '';
+    }
+
+    async function transactionLoad(options = {}) {
+        const before = await captureLocalHash({ forceFresh: true });
+        if (!before) return false;
+        const epoch = state.localStateEpoch;
+        const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
+        const token = generation(payload?.status);
+        if (!ok || !payload?.ok || !token) return holdTransaction('load-unverified');
+        const after = await captureLocalHash({ forceFresh: true });
+        if (!after || before !== after || epoch !== state.localStateEpoch) return holdTransaction('local-edit-during-load');
+        const incoming = payload.state;
+        const baseline = state.lastSyncedLocalHash;
+        const previous = state.transactionGeneration;
+        if (previous && previous.slice(0,67) !== token.slice(0,67)) return holdTransaction('selection-changed');
+        if (incoming === null && token.endsWith(':absent')) {
+            if (previous || baseline) return holdTransaction('remote-absent');
+            state.transactionGeneration = token;
+            return true; // Initial absent store, bound to this exact selection.
+        }
+        if (token.endsWith(':absent') || !incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return holdTransaction('load-invalid');
+        const hash = ns.hashState(incoming);
+        if (!hash) return holdTransaction('load-invalid');
+        if (hash === after) { acceptTransaction(hash, payload.status); return true; }
+        if (state.transactionConflict || !previous || !baseline || after !== baseline) return holdTransaction('pending-local-edits');
+        if (shouldRejectEmptyRemoteState(incoming) || shouldRejectShrinkingRemoteState(incoming)
+            || shouldRejectShrinkingRemoteAudioflix(incoming)) return holdTransaction('destructive-remote');
+        const store = ns.getStore();
+        state.applyingRemoteState = true;
+        try {
+            if (!store?.applyState(incoming)) return holdTransaction('apply-unverified');
+            ns.invalidateLocalStateHash?.();
+            // Never promote an asynchronous post-apply capture containing later edits.
+            acceptTransaction(hash, payload.status);
+            ns.refreshUiAfterRemoteApply();
+            if (await captureLocalHash({ forceFresh: true }) !== hash) return holdTransaction('post-apply-local-divergence');
+            return true;
+        } finally { state.applyingRemoteState = false; }
+    }
+
+    async function transactionSave(force, knownHash = '') {
+        if (state.transactionConflict || !state.transactionGeneration) return false;
+        const expected = state.transactionGeneration;
+        const snapshot = await captureLocalPayload({ forceFresh: true });
+        if (!snapshot?.hash || typeof snapshot.json !== 'string' || (knownHash && knownHash !== snapshot.hash)) return false;
+        if (!force && snapshot.hash === state.lastSyncedLocalHash) return false;
+        try {
+            const body = typeof window.EveCooperativeWork?.jsonBody === 'function'
+                ? await window.EveCooperativeWork.jsonBody(snapshot.json)
+                : typeof window.Blob === 'function' ? new window.Blob([snapshot.json], { type: 'application/json' }) : snapshot.json;
+            const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Eve-Expected-Generation': expected }, body
+            });
+            const token = generation(payload?.status);
+            if (!ok || !payload?.ok || !token || token === expected || token.endsWith(':absent') || token.slice(0,67) !== expected.slice(0,67)) {
+                return holdTransaction('save-unconfirmed');
+            }
+            acceptTransaction(snapshot.hash, payload.status);
+            return { ok: true, summary: payload.summary || {}, status: payload.status };
+        } catch { return holdTransaction('save-unconfirmed'); }
+    }
+
+    async function transactionAction(status, action = 'auto', force = false, knownHash = '') {
+        if (!isTransactionStatus(status)) return false;
+        if (status?.protocol !== 'transaction-v3') return holdTransaction('protocol-unverified');
+        if (state.transactionBusy) return false;
+        state.transactionBusy = true;
+        try {
+            if (action === 'pull') return await transactionLoad();
+            if (state.transactionConflict) return false;
+            if (!state.transactionGeneration && !await transactionLoad()) return false;
+            const hash = await captureLocalHash({ forceFresh: true });
+            if (!hash) return false;
+            if (action === 'save' || state.transactionGeneration.endsWith(':absent') || hash !== state.lastSyncedLocalHash) {
+                return await transactionSave(force, knownHash || hash);
+            }
+            // Only an authoritative load can refresh a clean baseline. Cached
+            // poll hints are not comparable to a generation token.
+            if (status.changeHint && status.changeHint === state.transactionHint) return false;
+            const loaded = await transactionLoad();
+            if (loaded) state.transactionHint = status.changeHint || '';
+            return loaded;
+        } catch { return holdTransaction('transaction-unverified'); }
+        finally { state.transactionBusy = false; }
+    }
+
+    async function guardLegacyOperation() {
+        try {
+            const status = await ns.getRemoteStatus();
+            return !isTransactionStatus(status) && hasUsableRemoteStatus(status);
+        } catch { return false; }
+    }
+
     async function pushLocalState(force = false, knownHash = '', options = {}) {
         const ignoreEnabled = !!options?.ignoreEnabled;
         if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled())) return false;
+
+        if (state.transactionProtocol) return !!(await transactionAction(await ns.getRemoteStatus(), 'save', force, knownHash));
 
         const snapshot = await captureLocalPayload({ forceFresh: !knownHash });
         if (!snapshot?.hash || typeof snapshot.json !== 'string') return false;
@@ -126,6 +245,7 @@ window.EveDataStore = window.EveDataStore || {};
         const ignoreEnabled = !!options?.ignoreEnabled;
         if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled())) return false;
 
+        if (state.transactionProtocol) return !!(await transactionAction(await ns.getRemoteStatus(), 'pull'));
         const store = ns.getStore();
         if (!store?.applyState) return false;
 
@@ -139,6 +259,7 @@ window.EveDataStore = window.EveDataStore || {};
             return false;
         }
 
+        if (isTransactionStatus(payload?.status)) return holdTransaction('authoritative-load-required');
         const incomingState = payload?.state;
         if (!incomingState || typeof incomingState !== 'object') return false;
         if (shouldRejectEmptyRemoteState(incomingState, options)) {
@@ -217,12 +338,13 @@ window.EveDataStore = window.EveDataStore || {};
             let localHash = await captureLocalHash();
             let localDirty = ns.isLocalDirty(localHash);
             let hasBaseline = !!(state.lastUploadedHash || state.lastSyncedLocalHash);
-            const shouldCheckRemote = !hasBaseline || localDirty || !state.remoteSignature || ns.shouldRunIdleRemoteCheck();
+            const shouldCheckRemote = (state.transactionProtocol && !state.transactionGeneration) || !hasBaseline || localDirty || !state.remoteSignature || ns.shouldRunIdleRemoteCheck();
             let remoteStatus = null;
 
             if (shouldCheckRemote) {
                 state.lastRemoteCheckAt = Date.now();
                 remoteStatus = await ns.getRemoteStatus();
+                if (isTransactionStatus(remoteStatus)) { await transactionAction(remoteStatus); return; }
                 if (!hasUsableRemoteStatus(remoteStatus)) return;
                 // Remote status is an awaited boundary. Refresh local identity
                 // before making a push/pull decision so a mutation that occurred
@@ -280,6 +402,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!ns.isHttpContext() || !ns.isEnabled()) return;
 
         const remoteStatus = await ns.getRemoteStatus();
+        if (isTransactionStatus(remoteStatus)) { await transactionAction(remoteStatus); return; }
         if (!hasUsableRemoteStatus(remoteStatus)) return;
         state.lastRemoteCheckAt = Date.now();
 
@@ -297,6 +420,9 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     Object.assign(ns, {
+        isTransactionStatus,
+        transactionAction,
+        guardLegacyOperation,
         pushLocalState,
         pullRemoteState,
         syncCycle,

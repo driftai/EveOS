@@ -162,3 +162,49 @@ test('armed-polling-callback-recovers-after-rejection', async () => {
     assert.equal(h.state.lastUploadedHash, 'initial');
     assert.equal(h.state.syncInFlight, false);
 });
+
+// Transaction-v3 conditional authority and conflict preservation.
+{
+const dir=base;
+const source=n=>fs.readFileSync(path.join(dir,'modular-state-sync.'+n+'.js'),'utf8');
+const gen=(n=1,b='a')=>`v3:${b.repeat(64)}:${n}:${String(n).repeat(64)}`;
+const absent=`v3:${'a'.repeat(64)}:absent`,header='X-Eve-Expected-Generation';
+function fixture({local='base',remote='base',token=gen(),initial=false}={}){
+  let value=local,rv=remote,g=token, poll={protocol:'transaction-v3',changeHint:'hint',savePrecondition:false};
+  const requests=[],writes=[],applies=[];let onLoad=()=>{},onSave=()=>{},onApply=()=>{},failSave=false,badAck=false,throwSave=false;
+  const state={lastSyncedLocalHash:initial?'':'base',lastUploadedHash:initial?'':'base',localStateEpoch:0,transactionProtocol:!initial,transactionGeneration:initial?'':gen()};
+  const edit=v=>{value=v;state.localStateEpoch++;};
+  const ns={state,sharedReady:true,engineReady:true,constants:{},isHttpContext:()=>true,isEnabled:()=>true,
+    captureStatePayloadAsync:async()=>({hash:value,json:JSON.stringify({value})}),isLocalDirty:h=>h!==state.lastSyncedLocalHash,
+    shouldRunIdleRemoteCheck:()=>true,getRemoteStatus:async()=>poll,
+    requestJson:async(url,opts={})=>{requests.push(url);if(url.endsWith('/load')){onLoad();return {ok:true,payload:{ok:true,state:rv===null?null:{value:rv},status:{protocol:'transaction-v3',generation:g}}};}
+      if(url.endsWith('/save')){writes.push(opts);onSave();if(throwSave)throw Error('lost reply');if(failSave)return {ok:false,status:409,payload:{ok:false,code:'STALE_GENERATION'}};
+        assert.equal(opts.headers[header],g);rv=JSON.parse(opts.body).value;g=gen(3);return {ok:true,payload:{ok:true,status:{protocol:'transaction-v3',generation:badAck?undefined:g}}};}throw Error('unexpected '+url);},
+    getStore:()=>({captureState:()=>({value}),applyState(s){applies.push(s.value);edit(s.value);onApply();return true;}}),
+    hashState:s=>s.value,refreshUiAfterRemoteApply(){},invalidateLocalStateHash(){state.localStateEpoch++;},withOperationMonitor:fn=>fn()};
+  const ctx=vm.createContext({window:{EveDataStore:{_modularSync:ns}},console:{warn(){}},Date,setTimeout:()=>0});
+  for(const name of ['engine.sync','api.context.sync','api.store'])vm.runInContext(source(name),ctx);
+  return {ns,state,writes,applies,requests,edit,value:()=>value,remote:v=>{rv=v;g=gen(2);},setToken:t=>{g=t;},poll:s=>poll=s,loadHook:f=>onLoad=f,saveHook:f=>onSave=f,applyHook:f=>onApply=f,reject:()=>failSave=true,badAck:()=>badAck=true,lost:()=>throwSave=true};
+}
+
+ test('exact conditional save',async()=>{const h=fixture({local:'edit'});await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.writes[0].headers[header],gen());assert.equal(h.state.transactionGeneration,gen(3));assert.equal(h.state.lastSyncedLocalHash,'edit');});
+ test('conflict no automatic retry',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.value(),'edit');assert.ok(h.state.transactionConflict);});
+ test('dirty remote pull preserved',async()=>{const h=fixture({local:'edit',remote:'remote'});h.setToken(gen(2));await h.ns.pullRemoteState(true);assert.equal(h.applies.length,0);assert.equal(h.value(),'edit');assert.equal(h.writes.length,0);});
+ test('mutation during load preserved',async()=>{const h=fixture({remote:'remote'});h.loadHook(()=>h.edit('new'));await h.ns.pullRemoteState(true);assert.equal(h.applies.length,0);assert.equal(h.value(),'new');});
+ test('unbased unequal local retained',async()=>{const h=fixture({local:'edit',remote:'other',initial:true});await h.ns.bootstrap();assert.equal(h.applies.length,0);assert.equal(h.writes.length,0);assert.ok(h.state.transactionConflict);});
+ test('equal bootstrap binds load not poll',async()=>{const h=fixture({initial:true});h.poll({protocol:'transaction-v3',generation:gen(9),changeHint:'advisory'});await h.ns.bootstrap();assert.equal(h.state.transactionGeneration,gen());assert.equal(h.writes.length,0);});
+ test('absent load initializes conditionally',async()=>{const h=fixture({initial:true,remote:null,token:absent});await h.ns.bootstrap();assert.equal(h.writes[0].headers[header],absent);});
+ test('missing generation fails closed',async()=>{const h=fixture({initial:true,token:'bad'});await h.ns.bootstrap();assert.equal(h.writes.length,0);assert.equal(h.applies.length,0);});
+ test('remote selection change not rebound',async()=>{const h=fixture();h.setToken(gen(2,'b'));await h.ns.pullRemoteState(true);assert.equal(h.state.transactionGeneration,gen());assert.equal(h.state.transactionConflict,'selection-changed');});
+ test('protocol downgrade blocks writes',async()=>{const h=fixture({local:'edit'});h.poll({signature:'legacy'});await h.ns.syncCycle();assert.equal(h.writes.length,0);});
+ test('clean remote apply',async()=>{const h=fixture({remote:'new',token:gen(2)});await h.ns.syncCycle();assert.equal(h.value(),'new');assert.equal(h.state.lastSyncedLocalHash,'new');assert.equal(h.state.transactionGeneration,gen(2));});
+ test('save in-flight newer edit retained',async()=>{const h=fixture({local:'edit'});h.saveHook(()=>h.edit('newer'));await h.ns.syncCycle();assert.equal(h.state.lastSyncedLocalHash,'edit');assert.equal(h.value(),'newer');});
+ test('missing save acknowledgement blocks retry',async()=>{const h=fixture({local:'edit'});h.badAck();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.state.lastSyncedLocalHash,'base');});
+ test('transport loss blocks retry',async()=>{const h=fixture({local:'edit'});h.lost();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);});
+ test('manual save shares token and conflict fence',async()=>{const h=fixture({local:'edit'});assert.equal((await h.ns.contextSyncApi.syncNow()).ok,true);assert.equal(h.writes[0].headers[header],gen());});
+ test('manual forced pull cannot discard dirty',async()=>{const h=fixture({local:'edit',remote:'other'});assert.equal(await h.ns.contextSyncApi.pullNow(true),false);assert.equal(h.applies.length,0);});
+ test('competing manual save serialized',async()=>{const h=fixture({local:'edit'});await Promise.all([h.ns.contextSyncApi.syncNow(),h.ns.contextSyncApi.syncNow()]);assert.equal(h.writes.length,1);});
+ test('direct incompatible operations held',async()=>{const h=fixture();for(const r of [await h.ns.setStorePath('new'),await h.ns.backupLayer(),await h.ns.importLayer(),await h.ns.contextSyncApi.normalizeBookmarkFilenames()])assert.equal(r.ok,false);assert.equal(h.requests.length,0);});
+ test('post-apply divergence not a clean baseline',async()=>{const h=fixture({remote:'new',token:gen(2)});h.applyHook(()=>h.edit('later'));await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.state.lastSyncedLocalHash,'new');assert.equal(h.writes.length,0);assert.equal(h.value(),'later');});
+ test('explicit equality reconciliation without replay',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();h.remote('edit');await h.ns.contextSyncApi.pullNow();assert.equal(h.state.transactionConflict,'');assert.equal(h.state.lastSyncedLocalHash,'edit');assert.equal(h.writes.length,1);});
+}
