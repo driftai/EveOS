@@ -70,7 +70,15 @@ window.EveDataStore = window.EveDataStore || {};
         await waitForCoreDataBeforeSync(120000);
 
         bindMutationListeners();
-        await ns.bootstrap();
+        try {
+            await ns.bootstrap();
+        } catch (error) {
+            // Keep local state and schedule a later retry; do not turn a failed
+            // bootstrap transport into an immediate write or an unhandled rejection.
+            console.warn('[ModularStateSync] Bootstrap failed; polling will retry:', error);
+            startPolling();
+            return;
+        }
         await ns.syncCycle();
         startPolling();
         console.log('[ModularStateSync] Initialized.');

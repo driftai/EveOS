@@ -198,6 +198,12 @@ window.EveDataStore = window.EveDataStore || {};
         setTimeout(() => { void ns.syncCycle(); }, 0);
     }
 
+    // An unavailable status is not proof of an empty remote store.
+    function hasUsableRemoteStatus(status) {
+        return !!status && (typeof status.signature === 'string' && !!status.signature.trim()
+            || status.fileCount === 0 && (status.signature === '' || status.signature == null));
+    }
+
     async function syncCycle() {
         if (state.applyingRemoteState) return;
         if (state.syncInFlight) {
@@ -211,12 +217,13 @@ window.EveDataStore = window.EveDataStore || {};
             let localHash = await captureLocalHash();
             let localDirty = ns.isLocalDirty(localHash);
             let hasBaseline = !!(state.lastUploadedHash || state.lastSyncedLocalHash);
-            const shouldCheckRemote = localDirty || !state.remoteSignature || ns.shouldRunIdleRemoteCheck();
+            const shouldCheckRemote = !hasBaseline || localDirty || !state.remoteSignature || ns.shouldRunIdleRemoteCheck();
             let remoteStatus = null;
 
             if (shouldCheckRemote) {
                 state.lastRemoteCheckAt = Date.now();
                 remoteStatus = await ns.getRemoteStatus();
+                if (!hasUsableRemoteStatus(remoteStatus)) return;
                 // Remote status is an awaited boundary. Refresh local identity
                 // before making a push/pull decision so a mutation that occurred
                 // while awaiting cannot pair an older hash with newer payload.
@@ -253,7 +260,7 @@ window.EveDataStore = window.EveDataStore || {};
                 }
             }
 
-            if (!hasBaseline && (!remoteStatus || !remoteStatus.signature) && localHash) {
+            if (!hasBaseline && remoteStatus?.fileCount === 0 && !remoteStatus.signature && localHash) {
                 await pushLocalState(true, localHash);
                 return;
             }
@@ -273,10 +280,10 @@ window.EveDataStore = window.EveDataStore || {};
         if (!ns.isHttpContext() || !ns.isEnabled()) return;
 
         const remoteStatus = await ns.getRemoteStatus();
-        if (!remoteStatus) return;
+        if (!hasUsableRemoteStatus(remoteStatus)) return;
         state.lastRemoteCheckAt = Date.now();
 
-        if ((remoteStatus.fileCount || 0) > 0 && remoteStatus.signature) {
+        if (remoteStatus.signature) {
             const rejectedAt = state.lastRejectedRemoteAt || 0;
             const pulled = await pullRemoteState(true, remoteStatus.signature);
             if (!pulled && state.lastRejectedRemoteAt && state.lastRejectedRemoteAt !== rejectedAt) {
