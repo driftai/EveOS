@@ -15,13 +15,13 @@ from server_modules.eve_state_store_transaction_service import (
 from server_modules.eve_state_store_transaction import StaleGeneration, scan
 
 
-def synthetic(root, bound=True):
+def synthetic(root, bound=True, **options):
     def read(p): return (p/'data').read_text(encoding='utf8')
     def write(p, s, progress):
         p.mkdir(); (p/'data').write_text(s, encoding='utf8'); return {'ok': True}
     def validate(p, s):
         if read(p) != s: raise ValueError('Projection mismatch')
-    return TransactionalStore(root, read, lambda p: {'path': str(p)}, write, validate, bound_generation=bound)
+    return TransactionalStore(root, read, lambda p: {'path': str(p)}, write, validate, bound_generation=bound, **options)
 
 
 class BoundKernelContracts(unittest.TestCase):
@@ -115,6 +115,110 @@ class BoundHTTPContracts(unittest.TestCase):
         t1=saved['status']['generation']; code,loaded=self.request('load'); self.assertEqual(code,200)
         self.assertEqual(loaded['status']['generation'],t1)
         code,_=self.request('save',fixture('stale'),(token,)); self.assertEqual(code,409)
+        self.assertEqual(self.legacy_calls,0)
+
+
+STORE = ('store', '', '', '', '')
+TAB = ('tab', 'main', '', '', '')
+CARD = ('card', 'main', 'Card 0', '', '')
+EPOCH = '1' * 32
+
+
+class SelectionKernelContracts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve() / 'store'
+    def make(self, selection=STORE, epoch=EPOCH, **options):
+        return synthetic(self.root, selection=selection, selection_epoch=epoch, **options)
+    def test_same_root_selection_isolation(self):
+        stores = [self.make(s) for s in (STORE, TAB, CARD, ('card','main','Card 1','',''))]
+        tokens = [s.status()['generation'] for s in stores]
+        self.assertEqual(len(set(tokens)), 4)
+        for i, store in enumerate(stores):
+            for j, token in enumerate(tokens):
+                if i != j:
+                    with self.assertRaises(StaleGeneration): store.save('unsafe', expected=token)
+        self.assertFalse(self.root.exists())
+        outsider = synthetic(self.root.with_name('other'), selection=STORE, selection_epoch=EPOCH)
+        with self.assertRaises(StaleGeneration): outsider.save('unsafe', expected=tokens[0])
+        self.assertFalse(outsider.root.exists())
+        old = stores[0].save('old', expected=tokens[0])['status']['generation']
+        for store in stores[1:]:
+            with self.assertRaises(StaleGeneration): store.save('unsafe', expected=old)
+        self.assertEqual(stores[0].read(), 'old')
+    def test_epoch_rotation_and_reconstruction(self):
+        a = self.make(TAB); t = a.status()['generation']
+        self.assertEqual(self.make(TAB).status()['generation'], t)
+        b = self.make(TAB, '2'*32)
+        self.assertNotEqual(b.status()['generation'], t)
+        with self.assertRaises(StaleGeneration): b.save('unsafe', expected=t)
+        self.assertFalse(self.root.exists())
+        committed = a.save('old', expected=t)['status']['generation']
+        self.assertNotEqual(b.status()['generation'], committed)
+        with self.assertRaises(StaleGeneration): b.save('unsafe', expected=committed)
+        self.assertEqual(b.read(), 'old')
+    def test_scope_modes_do_not_mix(self):
+        a = self.make(); legacy = synthetic(self.root, False); v2 = synthetic(self.root)
+        for left, right in ((a, v2), (v2, a), (legacy, a), (a, legacy)):
+            with self.assertRaises(StaleGeneration): left.save('unsafe', expected=right.status()['generation'])
+        self.assertFalse(self.root.exists())
+    def test_scope_identity_is_immutable_snapshot(self):
+        selection = list(TAB); a = self.make(selection); token = a.status()['generation']
+        selection[1] = 'other'
+        self.assertEqual(a.status()['generation'], token)
+        self.assertNotEqual(self.make(selection).status()['generation'], token)
+    def test_invalid_scope_and_epoch_refused(self):
+        for selection in [('folder','main','Card 0','f',''), ('bookmark','main','Card 0','','b'),
+                          ('tab','','','',''), ('store','main','','',''), ('card','main','','',''),
+                          ('tab',' main','','',''), ('tab','main','','','x'), ('tab',)]:
+            with self.assertRaises(ValueError): self.make(selection)
+        for epoch in ('', 'not-an-epoch', None):
+            with self.assertRaises(ValueError): self.make(TAB, epoch)
+        with self.assertRaises(ValueError): self.make(TAB, bound=False)
+        with self.assertRaises(ValueError): synthetic(self.root, selection_epoch=EPOCH)
+        self.assertFalse(self.root.exists())
+    def test_advisory_observation_is_selection_bound(self):
+        a,b = self.make(TAB),self.make(CARD)
+        self.assertNotEqual(a.poll_observation()['changeHint'], b.poll_observation()['changeHint'])
+        with self.assertRaises(ValueError): a.save('unsafe', expected=a.poll_observation()['changeHint'])
+    def test_scope_wire_codec(self):
+        t = self.make().status()['generation']; binding,value = parse_wire_generation(t)
+        self.assertTrue(binding.startswith('v3:')); self.assertIsNone(value)
+        for bad in ('v3:bad:absent', 'v3:'+'0'*64+':', t+', '+t, t.upper()):
+            with self.assertRaises(ValueError): parse_wire_generation(bad)
+    def test_scope_marker_recovery(self):
+        a = self.make(TAB); old = a.save('old', expected=a.status()['generation'])['status']['generation']
+        class Stop(BaseException): pass
+        def checkpoint(phase):
+            if phase == 'old-moved': raise Stop()
+        with self.assertRaises(Stop): a.save('new', expected=old, checkpoint=checkpoint)
+        b = self.make(TAB); b.startup()
+        self.assertEqual(b.status()['generation'], old); self.assertEqual(b.read(), 'old')
+        with self.assertRaises(StaleGeneration): self.make(CARD).save('unsafe', expected=old)
+
+
+class SelectionHTTPContracts(unittest.TestCase):
+    bound_generation = True
+    request = previous.ActualHandlerContracts.request
+    def setUp(self):
+        # The actual route adapter still uses full-state fixture IO. This tests
+        # the precondition namespace, not scoped merge or production routing.
+        with patch.object(previous, 'actual_store', side_effect=lambda root, **opts:
+                          actual_store(root, selection=TAB, selection_epoch=EPOCH, **opts)):
+            previous.ActualHandlerContracts.setUp(self)
+    def test_actual_handler_scope_preconditions(self):
+        code, status = self.request('status'); self.assertEqual(code,200); token=status['generation']
+        other = actual_store(self.root, bound_generation=True, selection=CARD, selection_epoch=EPOCH)
+        stale_epoch = actual_store(self.root, bound_generation=True, selection=TAB, selection_epoch='2'*32)
+        v2 = actual_store(self.root, bound_generation=True)
+        for wrong in (other, stale_epoch, v2):
+            code, response = self.request('save', fixture('unsafe'), (wrong.status()['generation'],))
+            self.assertEqual((code,response.get('code')),(409,'GENERATION_CONFLICT'))
+        self.assertFalse(self.root.exists())
+        code, saved = self.request('save', fixture('safe'), (token,)); self.assertEqual(code,200)
+        code, loaded = self.request('load'); self.assertEqual(code,200)
+        self.assertEqual(loaded['status']['generation'], saved['status']['generation'])
+        self.assertEqual(projection(loaded['state']), projection(fixture('safe')))
         self.assertEqual(self.legacy_calls,0)
 
 

@@ -51,7 +51,32 @@ def root_binding(root):
     return hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
 
 
+def selection_binding(root, selection, epoch):
+    """Bind a resolved logical selection and a facade-issued selection epoch.
+
+    Folder/bookmark scope is deliberately held until its resolver is qualified.
+    This is a precondition namespace, not authorization or a scoped writer.
+    """
+    require(isinstance(selection, (tuple, list)) and len(selection) == 5,
+            "Invalid selection identity")
+    require(all(isinstance(v, str) and len(v) <= 4096 and v == v.strip() for v in selection),
+            "Invalid selection identity fields")
+    layer, workspace, category, folder, bookmark = selection
+    require((layer == "store" and not any(selection[1:])) or
+            (layer == "tab" and bool(workspace) and not any(selection[2:])) or
+            (layer == "card" and bool(workspace) and bool(category) and not folder and not bookmark),
+            "Unsupported or ambiguous selection")
+    require(isinstance(epoch, str) and re.fullmatch(r"[0-9a-f]{32}", epoch),
+            "Invalid selection epoch")
+    identity = ["eve-selection-v3", root_binding(root), list(selection), epoch]
+    return "v3:" + hashlib.sha256(json.dumps(identity, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def parse_wire_generation(token):
+    if isinstance(token, str) and token.startswith("v3:"):
+        match = re.fullmatch(r"v3:([0-9a-f]{64}):(.{1,90})", token)
+        require(match is not None, "Invalid selection generation token")
+        return "v3:" + match[1], parse_generation(match[2])
     if isinstance(token, str) and token.startswith("v2:"):
         match = re.fullmatch(r"v2:([0-9a-f]{64}):(.{1,90})", token)
         require(match is not None, "Invalid bound generation token")
@@ -93,7 +118,8 @@ def metadata_hint(root):
 
 
 class TransactionalStore:
-    def __init__(self, root, read, status, write, validate, timeout=120, *, bound_generation=False):
+    def __init__(self, root, read, status, write, validate, timeout=120, *, bound_generation=False,
+                 selection=None, selection_epoch=None):
         self.root = Path(root)
         self.txn = Transaction(self.root)
         self.read_raw = read
@@ -102,7 +128,11 @@ class TransactionalStore:
         self.validate = validate
         self.timeout = timeout
         self.bound_generation = bound_generation
-        self._binding = root_binding(self.root)
+        require((selection is None and selection_epoch is None) or
+                (bound_generation and selection is not None and selection_epoch is not None),
+                "Selection generation requires bound mode and epoch")
+        self._binding = (root_binding(self.root) if selection is None else
+                         selection_binding(self.root, selection, selection_epoch))
         self._local = threading.local()
         self._observation = None
 
@@ -153,7 +183,7 @@ class TransactionalStore:
                 _, digest, observed_at = previous
             self._observation = (hint, digest, observed_at)
             # Opaque, root-bound change hint, deliberately not parse_generation-compatible.
-            identity = hashlib.sha256(json.dumps([str(self.root), hint, digest], sort_keys=True).encode()).hexdigest()
+            identity = hashlib.sha256(json.dumps([str(self.root), self._binding, hint, digest], sort_keys=True).encode()).hexdigest()
             return {"changeHint": identity, "integrity": "AUDITED" if audit else "ADVISORY_CACHED",
                     "auditAgeSeconds": max(0, time.monotonic() - observed_at), "savePrecondition": False}
 
@@ -161,7 +191,8 @@ class TransactionalStore:
         with self.operation():
             generation = format_generation(self.txn.snapshot(self.root))
             if self.bound_generation:
-                generation = f"v2:{self._binding}:{generation}"
+                prefix = self._binding if self._binding.startswith("v3:") else f"v2:{self._binding}"
+                generation = f"{prefix}:{generation}"
             return dict(self.status_raw(self.root), generation=generation)
 
     def read(self):
