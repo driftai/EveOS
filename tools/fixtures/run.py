@@ -42,7 +42,7 @@ def catalog(path=HERE/'catalog.json'):
     for name,row in ids.items():
         need(re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+',name) is not None, 'INVALID_FIXTURE_ID')
         need(name.startswith(row['family']+'.') and row['family'] in data['families'], 'INVALID_FAMILY')
-        need(row['adapter'] in ('browser','crash','selection','profile','inventory'), 'UNKNOWN_ADAPTER')
+        need(row['adapter'] in ('browser','crash','selection','profile','inventory','context-inventory'), 'UNKNOWN_ADAPTER')
         need(row['cost'] in ('normal','heavy') and row['capabilities'], 'INVALID_CAPABILITY')
         need(row.get('qualification') in ('strict','characterization'), 'INVALID_QUALIFICATION_ROLE')
         need(row['qualification']==('characterization' if row.get('policy')=='observed-gap' else 'strict'), 'QUALIFICATION_ROLE_DRIFT')
@@ -110,10 +110,16 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity):
         count=len(result['rows'])+sum(len(result[k]['rows']) for k in ('reload','secondTab') if result.get(k))
         need(count==row['expected'],'BROWSER_COVERAGE_DRIFT')
         return {'status':'PASS','observations':count}
+    if adapter=='context-inventory':
+        from context_inventory import inventory_from_tree
+        value=inventory_from_tree(git(source,'ls-tree','-r','-z',identity['commit'],'--','docs','tools','tests','AGENTS.md','README.md'),identity['commit'])
+        need(all(value['counts'].values()),'CONTEXT_SURFACES_MISSING')
+        dump(out/'inventory.json',value)
+        return {'status':'PASS','counts':value['counts']}
     if adapter=='inventory':
         from inventory import inventory
         value=inventory(source,identity['commit']);dump(out/'inventory.json',value)
-        return {'status':'PASS','literalHits':value['literalHits']}
+        return {'status':'PASS','literalHits':value['literalHits'],'apiSymbolHits':value['apiSymbolHits']}
     result_path=out/'result.json';args=['--source',source,'--out',result_path]
     if adapter=='selection':
         child('selection_probe.py',args+['--case',case,'--policy',row['policy']],case,out/'child.log',120)

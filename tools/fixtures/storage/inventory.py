@@ -8,8 +8,9 @@ def inventory(clone,commit):
     env.update(GIT_NO_REPLACE_OBJECTS='1',GIT_NO_LAZY_FETCH='1',GIT_OPTIONAL_LOCKS='0',GIT_TERMINAL_PROMPT='0')
     base=['git','-c','core.fsmonitor=false','-C',str(clone)]
     results={};total=0
-    for route in routes:
-        needle=('/api/eve-state/modular/'+route).encode()
+    def collect(needle):
+        nonlocal total
+        needle=needle.encode()
         proc=subprocess.run(base+['grep','-l','-z','-I','-F','-e',needle.decode(),commit,'--','js','EveOS.html'],env=env,capture_output=True,timeout=30)
         need(proc.returncode in (0,1) and len(proc.stdout)<=1024*1024,'Endpoint inventory failed')
         rows=[]
@@ -23,6 +24,11 @@ def inventory(clone,commit):
             raw=result.stdout;lines=[i for i,line in enumerate(raw.splitlines(),1) if needle in line]
             need(lines,'Source inventory mismatch');total+=len(lines);need(total<=5000,'Inventory hit budget exceeded')
             rows.append({'path':name,'gitBlob':hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest(),'lines':lines})
-        results[route]=rows
+        return rows
+    for route in routes: results[route]=collect('/api/eve-state/modular/'+route)
+    literal_total=total
+    # Literal public API names catch indirect consumers that endpoint-only grep misses.
+    symbols=('setStorePath','getStorePath','pickFolderPath','backupLayer','importLayer','normalizeBookmarkFilenames','inspectTransactionRecovery','resolveTransactionRecovery')
+    calls={symbol:collect(symbol) for symbol in symbols}
     need(results['save'] and results['path'],'Missing expected endpoint consumers')
-    return {'status':'PASS','commit':commit,'literalHits':total,'routes':results,'limitations':'Literal endpoint references only; dynamic URL construction or indirect callers require separate analysis. No source text exported.'}
+    return {'status':'PASS','commit':commit,'literalHits':literal_total,'routes':results,'apiSymbolHits':total-literal_total,'apiSymbols':calls,'limitations':'Literal endpoint and API symbol references only; declarations and comments may match. Dynamic calls and actual UI execution require separate analysis. No source text exported.'}

@@ -2,8 +2,12 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 2,
+      "version": 3,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
+    },
+    "engineering": {
+      "version": 1,
+      "description": "Read-only discovery of tracked engineering assets and capability owners"
     }
   },
   "fixtures": [
@@ -161,6 +165,17 @@
         "selection"
       ],
       "qualification": "strict"
+    },
+    {
+      "id": "engineering.context.inventory",
+      "family": "engineering",
+      "adapter": "context-inventory",
+      "cost": "normal",
+      "capabilities": [
+        "context-discovery",
+        "source-inventory"
+      ],
+      "qualification": "strict"
     }
   ],
   "profiles": {
@@ -193,6 +208,11 @@
       "storage.selection.conditional",
       "storage.profile.small",
       "storage.profile.large",
+      "storage.consumers",
+      "engineering.context.inventory"
+    ],
+    "context": [
+      "engineering.context.inventory",
       "storage.consumers"
     ]
   }

@@ -6,9 +6,9 @@ spec=importlib.util.spec_from_file_location('fixture_runner',HERE/'run.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
-    def test_unique(self):self.assertEqual(len(self.ids),11)
+    def test_unique(self):self.assertEqual(len(self.ids),12)
     def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),117)
-    def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),10)
+    def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),11)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
     def test_capability(self):self.assertEqual({x['id'] for x in r.plan(self.data,self.ids,capabilities=['reload'])},{'storage.browser.store'})
@@ -23,6 +23,22 @@ class CatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'catalog.json';self.data['fixtures'].append(self.data['fixtures'][0]);p.write_text(json.dumps(self.data))
             with self.assertRaisesRegex(ValueError,'DUPLICATE_FIXTURE_ID'):r.catalog(p)
+    def test_context_profile(self):
+        self.assertEqual([x['id'] for x in r.plan(self.data,self.ids,'context')],['engineering.context.inventory','storage.consumers'])
+    def test_context_inventory(self):
+        from context_inventory import inventory_from_tree
+        oid='a'*40;commit='b'*40
+        names=['docs/example.md','tools/smoke/example.js','tools/qualification/example.py','tests/example.js','tools/fixtures/example.py','data/private.md','tools/X/data/secret.md','tools/X/runtime/secret.md','tools/X/node_modules/test.md']
+        raw=b''.join(('100644 blob '+oid+'\t'+n+'\0').encode() for n in names)
+        result=inventory_from_tree(raw,commit)
+        self.assertEqual(result['counts'],dict.fromkeys(('docs','tests','smokes','qualification','fixtures'),1))
+        self.assertNotIn('secret',json.dumps(result))
+    def test_context_duplicate_and_symlink(self):
+        from context_inventory import inventory_from_tree
+        blob=('100644 blob '+'a'*40+'\tdocs/example.md\0').encode()
+        with self.assertRaisesRegex(ValueError,'CONTEXT_TREE_IDENTITY'):inventory_from_tree(blob*2,'b'*40)
+        link=('120000 blob '+'a'*40+'\tdocs/example.md\0').encode()
+        self.assertEqual(inventory_from_tree(link,'b'*40)['counts']['docs'],0)
     def test_existing_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError,'OUTPUT_ALREADY_EXISTS'):r.external_output(r.ROOT,Path(tmp))
