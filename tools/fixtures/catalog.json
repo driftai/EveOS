@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 1,
+      "version": 2,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     }
   },
@@ -115,7 +115,7 @@
       "adapter": "selection",
       "policy": "conditional",
       "cost": "normal",
-      "expected": 19,
+      "expected": 27,
       "capabilities": [
         "http",
         "selection",
@@ -172,7 +172,7 @@
       "storage.browser.restore"
     ],
     "quick": [
-      "storage.selection.characterize",
+      "storage.selection.conditional",
       "storage.profile.small",
       "storage.consumers"
     ],

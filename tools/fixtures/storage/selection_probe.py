@@ -1,5 +1,6 @@
 """Characterize real selection HTTP boundaries on an empty disposable fixture."""
 import argparse, json, os, sys, threading, copy
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
@@ -67,6 +68,20 @@ def run(source,case,out,policy):
                 check('direct-unsupported-operations-held',all(req(route,{})[0]==409 for route in ('pick-folder','normalize-filenames','backup-layer','import-layer')))
                 file=next(card.rglob('*.json'));check('file-selection-held',select(file,end['status']['generation'])[0]==400)
                 check('all-selection-observations-preserved-root',tx.snapshot(root)==before and load()['status']['generation']==end['status']['generation'])
+                if policy=='conditional':
+                    et=end['status']['generation'];settings=api.STORE_SETTINGS_FILE;settings_bytes=settings.read_bytes()
+                    check('malformed-selection-token-rejected',select(card,'malformed')[0]==400)
+                    check('advisory-selection-token-rejected',select(card,expect(200,'status')['changeHint'])[0]==400)
+                    check('duplicate-selection-token-rejected',request_json(server.server_port,'path',{'path':str(card)},et,True)[0]==400)
+                    check('invalid-selection-payload-rejected',req('path',{'path':str(card),'createIfMissing':'false'},et)[0]==400)
+                    check('invalid-request-settings-and-bytes-unchanged',settings.read_bytes()==settings_bytes and tx.snapshot(root)==before and load()['status']['generation']==et)
+                    changed=copy.deepcopy(end['state']);changed['bookmarks']['links'][0]['title']='Changed content'
+                    new=expect(200,'save',changed,et)['status']['generation'];updated=tx.snapshot(root)
+                    check('stale-content-selection-rejected',select(card,et)[0]==409 and settings.read_bytes()==settings_bytes and tx.snapshot(root)==updated)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        codes=list(pool.map(lambda path:select(path,new)[0],(tab,card)))
+                    check('competing-selection-one-winner',sorted(codes)==[200,409])
+                    check('competing-selection-preserves-datapack',tx.snapshot(root)==updated and load()['status']['generation'][:67]!=new[:67])
                 status='CHARACTERIZED' if policy=='observed-gap' else 'PASS'
             finally:server.shutdown();thread.join(10);assert not thread.is_alive()
     finally:out.write_text(json.dumps({'status':status,'policy':policy,'rows':rows,'findings':findings},indent=2)+'\n',encoding='utf-8')

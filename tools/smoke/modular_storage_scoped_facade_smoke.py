@@ -204,7 +204,7 @@ def actual_case(source,case,mode):
         def req(path,body=None,token=None):return request_json(server.server_port,path,body,token)
         def expect(code,path,body=None,token=None):
             got,value=req(path,body,token);assert got==code,(path,got,value);return value
-        def select(path):return expect(200,'path',{'path':str(path)})
+        def select(path):return expect(200,'path',{'path':str(path)},expect(200,'load')['status']['generation'])
         try:
             if mode=='missing':
                 expect(503,'load');expect(503,'status');expect(503,'save',initial,'absent');assert settings.read_bytes()==settings_before

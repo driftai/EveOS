@@ -268,7 +268,7 @@ def actual_case(source, case, mode):
                     except RuntimeError:pass
                     else:raise AssertionError('Unconditional mutation bypass')
                 assert core.scan(default)==before
-                scope=next((default/'tabs').iterdir());expect(400,'path',{'path':str(scope)})
+                scope=next((default/'tabs').iterdir());expect(400,'path',{'path':str(scope)},new)
                 assert not any(default.rglob('*.dex-lock')) and core.scan(default)==before
                 # Progress remains readable during another thread's operation boundary.
                 with facade._STATE_LOCK:expect(200,'progress')
@@ -277,11 +277,11 @@ def actual_case(source, case, mode):
                 assert sorted(r[0] for r in results)==[200,409],results
                 winning=expect(200,'load');assert label(winning['state']) in ('b','c');winning_token=winning['status']['generation']
                 with patch('server_modules.eve_state_store_transaction_facade.os.replace',side_effect=OSError('injected')):
-                    expect(400,'path',{'path':str(other)})
+                    expect(400,'path',{'path':str(other)},winning_token)
                 assert facade.get_active_store_root()==default and expect(200,'load')['status']['generation']==winning_token
-                switched=expect(200,'path',{'path':str(other)});assert switched['rootPath']==str(other)
+                switched=expect(200,'path',{'path':str(other)},winning_token);assert switched['rootPath']==str(other)
                 expect(409,'save',payload('cross-root'),winning_token);assert label(expect(200,'load')['state'])=='other'
-                expect(200,'path',{'path':str(default)});expect(409,'save',payload('old-epoch'),winning_token)
+                expect(200,'path',{'path':str(default)},expect(200,'load')['status']['generation']);expect(409,'save',payload('old-epoch'),winning_token)
                 assert label(expect(200,'load')['state'])==label(winning['state'])
             else:raise ValueError(mode)
         finally:server.shutdown();thread.join(5)

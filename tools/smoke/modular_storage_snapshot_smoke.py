@@ -288,7 +288,7 @@ def actual_case(source,case):
             observed=expect(200,'load');assert observed['status']['generation']==new
             assert observed['state']['bookmarks']==loaded['state']['bookmarks'] and observed['state']['audioflix']==loaded['state']['audioflix'] and observed['state']['knowledge']==loaded['state']['knowledge']
             card=next(p.parent for p in root.rglob('card.json') if json.loads(p.read_text(encoding='utf8')).get('categoryName')=='Fixture')
-            expect(200,'path',{'path':str(card)});scoped=expect(200,'load')['status']['generation']
+            expect(200,'path',{'path':str(card)},new);scoped=expect(200,'load')['status']['generation']
             expect(400,'import-layer',imp,scoped);assert core.scan(backup)==before
             assert not core.Transaction(root).control.exists() and not core.Transaction(backup).control.exists()
         finally:server.shutdown();thread.join(5)

@@ -86,19 +86,40 @@ def dispatch_post(handler, path, facade, lock, tlo, agent, api, deps):
                 return _hold_unread_post(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
             if path == '/api/eve-state/modular/path':
                 from server_modules.eve_state_store_api_helpers import read_request_json, send_json
-                payload, error = read_request_json(handler)
+                from server_modules.eve_state_store_transaction import StaleGeneration, UncertainTransaction
+                from server_modules.eve_state_store_transaction_service import GENERATION_HEADER
+                lengths = handler.headers.get_all('Content-Length') or []
+                if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
+                        or len(lengths[0]) > 5 or not 0 < int(lengths[0]) <= 65536
+                        or handler.headers.get_all('Transfer-Encoding')):
+                    return _hold_unread_post(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SELECTION')
+                try:
+                    payload, error = read_request_json(handler)
+                except (OSError, ValueError):
+                    return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SELECTION')
                 if error or not isinstance(payload, dict):
+                    return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SELECTION')
+                tokens = handler.headers.get_all(GENERATION_HEADER) or []
+                if not tokens: return _hold(handler, HTTPStatus.PRECONDITION_REQUIRED, 'GENERATION_REQUIRED')
+                if len(tokens) != 1: return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_GENERATION')
+                if (set(payload) - {'path','createIfMissing'} or
+                        ('createIfMissing' in payload and type(payload['createIfMissing']) is not bool) or
+                        (payload.get('path') is not None and not isinstance(payload['path'], str))):
                     return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SELECTION')
                 value = payload.get('path')
                 if value is None or str(value).strip().lower() in {'', 'default', '<default>'}:
                     value = facade.default
                 try:
                     with facade.selection_operation():
-                        root = facade.switch(value, create_if_missing=bool(payload.get('createIfMissing')))
+                        root = facade.switch(value, create_if_missing=bool(payload.get('createIfMissing')), expected=tokens[0])
                         selection = facade.selected()
                         send_json(handler, HTTPStatus.OK, {'ok':True,'activePath':selection['requestedPath'],'rootPath':str(root),
                             'selection':selection,'defaultPath':str(facade.default),'status':facade.switch_observation})
                         return True
+                except StaleGeneration:
+                    return _hold(handler, HTTPStatus.CONFLICT, 'STALE_GENERATION')
+                except UncertainTransaction:
+                    return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
                 except Exception:
                     return _hold(handler, HTTPStatus.BAD_REQUEST, 'SELECTION_HELD')
             if path in {'/api/eve-state/modular/backup-layer','/api/eve-state/modular/import-layer'}:

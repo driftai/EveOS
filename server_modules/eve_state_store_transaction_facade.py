@@ -2,7 +2,7 @@
 import json
 import hashlib
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import os
 import shutil
 import tempfile
@@ -256,16 +256,29 @@ class FullStoreFacade:
         finally:
             if path.exists(): path.unlink()
 
-    def switch(self, value, *, create_if_missing=False, persist=True):
+    def switch(self, value, *, create_if_missing=False, persist=True, expected=None):
+        from server_modules.eve_state_store_snapshot import check_expected
         with self.selection_operation():
-            current = self.ready().root
+            previous = self.ready()
+            current = previous.root
+            if expected is not None:
+                # Reject stale authority before inspecting or recovering a destination.
+                with previous.operation():
+                    check_expected(previous, expected)
             # Resolve the selected path before testing canonical-root overlap.
             require(not create_if_missing and persist, 'Unqualified path creation or temporary switch')
             service, selection = self._candidate(value, current=current)
             require(service.root != self.settings.parent, 'Unsafe store selection')
             persisted = False
             try:
-                with service.operation():
+                with ExitStack() as locks:
+                    # Same-root switches use the new service's root lock once. Cross-root
+                    # switches acquire both roots in canonical order under the settings lock.
+                    pair = [service] if expected is None or current == service.root else sorted(
+                        (previous, service), key=lambda item: os.path.normcase(str(item.root)))
+                    for item in pair: locks.enter_context(item.operation())
+                    if expected is not None:
+                        check_expected(previous, expected)
                     self._check_selection(service.root, selection, tuple(str(selection.get(k) or '') for k in ('layer','workspaceId','categoryName','folderId','bookmarkId')))
                     observation = dict(service.poll_observation(), protocol='transaction-v3',
                                        exists=exists(service.root), path=str(service.root))

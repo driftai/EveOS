@@ -10,6 +10,7 @@ class CatalogTests(unittest.TestCase):
     def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),117)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),10)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
+    def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
     def test_capability(self):self.assertEqual({x['id'] for x in r.plan(self.data,self.ids,capabilities=['reload'])},{'storage.browser.store'})
     def test_dedup(self):self.assertEqual(len(r.plan(self.data,self.ids,'browser',['storage.browser.store'])),5)
     def test_unknown(self):
