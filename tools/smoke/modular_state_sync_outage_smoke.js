@@ -181,12 +181,21 @@ function fixture({local='base',remote='base',token=gen(),initial=false}={}){
       if(url.endsWith('/save')){writes.push(opts);onSave();if(throwSave)throw Error('lost reply');if(failSave)return {ok:false,status:409,payload:{ok:false,code:'STALE_GENERATION'}};
         assert.equal(opts.headers[header],g);rv=JSON.parse(opts.body).value;g=gen(3);return {ok:true,payload:{ok:true,status:{protocol:'transaction-v3',generation:badAck?undefined:g}}};}throw Error('unexpected '+url);},
     getStore:()=>({captureState:()=>({value}),applyState(s){applies.push(s.value);edit(s.value);onApply();return true;}}),
-    hashState:s=>s.value,refreshUiAfterRemoteApply(){},invalidateLocalStateHash(){state.localStateEpoch++;},withOperationMonitor:fn=>fn()};
+    transactionWireJson:j=>j,hashState:s=>s.value,refreshUiAfterRemoteApply(){},invalidateLocalStateHash(){state.localStateEpoch++;},withOperationMonitor:fn=>fn()};
   const ctx=vm.createContext({window:{EveDataStore:{_modularSync:ns}},console:{warn(){}},Date,setTimeout:()=>0});
   for(const name of ['engine.sync','api.context.sync','api.store'])vm.runInContext(source(name),ctx);
   return {ns,state,writes,applies,requests,edit,value:()=>value,remote:v=>{rv=v;g=gen(2);},setToken:t=>{g=t;},poll:s=>poll=s,loadHook:f=>onLoad=f,saveHook:f=>onSave=f,applyHook:f=>onApply=f,reject:()=>failSave=true,badAck:()=>badAck=true,lost:()=>throwSave=true};
 }
 
+ function wireFixture(derive) {
+   const window={EveModularCaptureCache:{create:()=>({})},EveAudioflixStateRecovery:derive?{captureStructure:derive}:undefined};
+   const ctx=vm.createContext({window,console,Date});
+   for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx);
+   return window.EveDataStore._modularSync.transactionWireJson;
+ }
+ test('wire removes only verified recovery derivative',()=>{const wire=wireFixture(a=>({ids:a.music.map(x=>x.id)}));const owned={metadata:{},audioflix:{music:[{id:'x',folder:'kept'}]},unknown:{kept:1}};assert.deepEqual(JSON.parse(wire(JSON.stringify({...owned,audioflixStructure:{ids:['x']}}))),owned);});
+ test('wire retains raw owned payload and handles null derivative',()=>{const wire=wireFixture();const raw='{ "audioflix": {"music":[]} }';assert.equal(wire(raw),raw);assert.deepEqual(JSON.parse(wire('{"audioflix":{"music":[]},"audioflixStructure":null}')),JSON.parse(raw));});
+ test('wire refuses unverified derivative rather than dropping data',()=>{const wire=wireFixture(a=>({ids:[]}));assert.throws(()=>wire('{"audioflix":{"music":[]},"audioflixStructure":{"ids":["unexpected"]}}'),/Unverified/);});
  test('exact conditional save',async()=>{const h=fixture({local:'edit'});await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.writes[0].headers[header],gen());assert.equal(h.state.transactionGeneration,gen(3));assert.equal(h.state.lastSyncedLocalHash,'edit');});
  test('conflict no automatic retry',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.value(),'edit');assert.ok(h.state.transactionConflict);});
  test('dirty remote pull preserved',async()=>{const h=fixture({local:'edit',remote:'remote'});h.setToken(gen(2));await h.ns.pullRemoteState(true);assert.equal(h.applies.length,0);assert.equal(h.value(),'edit');assert.equal(h.writes.length,0);});
@@ -206,5 +215,7 @@ function fixture({local='base',remote='base',token=gen(),initial=false}={}){
  test('competing manual save serialized',async()=>{const h=fixture({local:'edit'});await Promise.all([h.ns.contextSyncApi.syncNow(),h.ns.contextSyncApi.syncNow()]);assert.equal(h.writes.length,1);});
  test('direct incompatible operations held',async()=>{const h=fixture();for(const r of [await h.ns.setStorePath('new'),await h.ns.backupLayer(),await h.ns.importLayer(),await h.ns.contextSyncApi.normalizeBookmarkFilenames()])assert.equal(r.ok,false);assert.equal(h.requests.length,0);});
  test('post-apply divergence not a clean baseline',async()=>{const h=fixture({remote:'new',token:gen(2)});h.applyHook(()=>h.edit('later'));await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.state.lastSyncedLocalHash,'new');assert.equal(h.writes.length,0);assert.equal(h.value(),'later');});
+ test('clean same generation canonical readback does not overwrite',async()=>{const h=fixture({remote:'canonical'});await h.ns.pullRemoteState(true);assert.equal(h.value(),'base');assert.equal(h.applies.length,0);assert.equal(h.state.lastSyncedLocalHash,'base');assert.equal(h.state.transactionConflict||'','');});
+ test('dirty same generation canonical readback still held',async()=>{const h=fixture({local:'edit',remote:'canonical'});assert.equal(await h.ns.pullRemoteState(true),false);assert.equal(h.value(),'edit');assert.equal(h.applies.length,0);assert.ok(h.state.transactionConflict);});
  test('explicit equality reconciliation without replay',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();h.remote('edit');await h.ns.contextSyncApi.pullNow();assert.equal(h.state.transactionConflict,'');assert.equal(h.state.lastSyncedLocalHash,'edit');assert.equal(h.writes.length,1);});
 }

@@ -121,6 +121,20 @@ window.EveDataStore = window.EveDataStore || {};
         return window.EveModularCaptureCodec.hashState(sourceState);
     }
 
+    // Transaction-v3 persists the owned sections, not a derived recovery view.
+    // Validate the exact derivative before removing it; never drop unknown fields.
+    function transactionWireJson(json) {
+        const parts = window.EveModularCaptureCodec.splitObject(json);
+        if (!parts.has('audioflixStructure')) return json;
+        const audio = JSON.parse(parts.get('audioflix'));
+        const structure = audio ? window.EveAudioflixStateRecovery?.captureStructure?.(audio) || null : null;
+        if (parts.get('audioflixStructure') !== JSON.stringify(structure)) {
+            throw new Error('Unverified AudioFlix recovery structure');
+        }
+        parts.delete('audioflixStructure');
+        return '{' + Array.from(parts, ([key, raw]) => JSON.stringify(key) + ':' + raw).join(',') + '}';
+    }
+
     function clearLocalPayloadCache() {
         state.payloadCacheEpoch = -1;
         state.payloadCacheHash = '';
@@ -326,6 +340,7 @@ window.EveDataStore = window.EveDataStore || {};
         hashString,
         normalizeStateForHash,
         hashState,
+        transactionWireJson,
         clearLocalPayloadCache,
         invalidateLocalStateHash,
         shouldRunIdleRemoteCheck,

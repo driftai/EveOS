@@ -136,6 +136,8 @@ window.EveDataStore = window.EveDataStore || {};
         const hash = ns.hashState(incoming);
         if (!hash) return holdTransaction('load-invalid');
         if (hash === after) { acceptTransaction(hash, payload.status); return true; }
+        // A verified save acknowledges the submitted local baseline, not the server's normalized JSON.
+        if (!state.transactionConflict && previous === token && baseline && after === baseline) return true;
         if (state.transactionConflict || !previous || !baseline || after !== baseline) return holdTransaction('pending-local-edits');
         if (shouldRejectEmptyRemoteState(incoming) || shouldRejectShrinkingRemoteState(incoming)
             || shouldRejectShrinkingRemoteAudioflix(incoming)) return holdTransaction('destructive-remote');
@@ -159,9 +161,10 @@ window.EveDataStore = window.EveDataStore || {};
         if (!snapshot?.hash || typeof snapshot.json !== 'string' || (knownHash && knownHash !== snapshot.hash)) return false;
         if (!force && snapshot.hash === state.lastSyncedLocalHash) return false;
         try {
+            const wire = ns.transactionWireJson(snapshot.json);
             const body = typeof window.EveCooperativeWork?.jsonBody === 'function'
-                ? await window.EveCooperativeWork.jsonBody(snapshot.json)
-                : typeof window.Blob === 'function' ? new window.Blob([snapshot.json], { type: 'application/json' }) : snapshot.json;
+                ? await window.EveCooperativeWork.jsonBody(wire)
+                : typeof window.Blob === 'function' ? new window.Blob([wire], { type: 'application/json' }) : wire;
             const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Eve-Expected-Generation': expected }, body
             });
