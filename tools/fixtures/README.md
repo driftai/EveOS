@@ -99,3 +99,7 @@ The existing core persistence owner separates mutation history from acknowledged
 ### Storage v11 — core loader and library owner hydration
 
 Extend the core-persist fixture with the actual core startup loader, Library State/Storage and connection state owner. Verify a rejected library/connection write and explicit retry, replacement of the source bucket, raw IndexedDB contents and new-page hydration without reseeding. Knowledge checks only direct localStorage survival. Core config startup defaults are allowed; the persisted owned values must survive. This is an isolated owner-level qualification, not a full dashboard boot, actual Store-to-durable settlement or provider AudioFlix mirror qualification. Keep selection recovery pending.
+
+### Storage v12 — owner durability witness
+
+Exercise the shared storage queue completion identity and a read-only two-pass raw IndexedDB witness for seven complete core/Library owner keys. Reject incomplete, stale, degraded or fallback-backed snapshots, in-flight owner writes, intervening local enqueues and read failures. Verify fresh-page witness without reseeding. This witness does not certify deferred owner timers, AudioFlix mirrors, knowledge beyond the existing localStorage checks, cross-tab atomicity or full Store settlement. It must not clear a recovery journal.

@@ -41,6 +41,42 @@ async function saveLibraryTarget(check){
  localStorage.setItem(knowledgeKey,JSON.stringify(knowledgeTarget));
  check('knowledge-target-raw',equal(JSON.parse(localStorage.getItem(knowledgeKey)),knowledgeTarget));
 }
+const ownerExpected=()=>Object.fromEntries([...coreRows(),['eveLibraryData',libraryTarget()],['eveLibraryConnections',connectionTarget()]]);
+async function ownerWitness(check){
+ const storage=window.EveCoreStorage,db=window.IDBStore,expected=ownerExpected(),verify=x=>storage.verifyOwnerPersistence(x);
+ check('owner-witness-complete',(await verify(expected)).ok===true);
+ const missing={...expected};delete missing.eveLibraryData;
+ check('owner-witness-missing-key',!(await verify(missing)).ok);
+ const two=[...expected.eveV22QuickPins,{id:'fixture-second'}];await db.set('core_eveV22QuickPins',two);
+ try {check('owner-witness-array-order',!(await verify({...expected,eveV22QuickPins:two.slice().reverse()})).ok);} finally {await db.set('core_eveV22QuickPins',expected.eveV22QuickPins);}
+ const cfg=Object.fromEntries(Object.entries(expected.eveV22Config).reverse());
+ check('owner-witness-object-order',(await verify({...expected,eveV22Config:cfg})).ok===true);
+ await db.set('core_eveLibraryData',{});
+ try {check('owner-witness-stale-bytes',!(await verify(expected)).ok);} finally {await db.set('core_eveLibraryData',expected.eveLibraryData);}
+ localStorage.setItem('eveLibraryData','{}');
+ try {check('owner-witness-fallback',!(await verify(expected)).ok);} finally {localStorage.removeItem('eveLibraryData');}
+ storage._memoryFallback.eveLibraryData={};
+ try {check('owner-witness-memory',!(await verify(expected)).ok);} finally {delete storage._memoryFallback.eveLibraryData;}
+ const status=storage._status;storage._status={...status,degraded:true};
+ try {check('owner-witness-degraded',!(await verify(expected)).ok);} finally {storage._status=status;}
+ let release;const wait=new Promise(r=>release=r),pending=storage._enqueueWrite('eveLibraryData',()=>wait);
+ try {check('owner-witness-pending-write',!(await verify(expected)).ok);} finally {release(true);await pending;}
+ check('owner-witness-queue-drained',!storage._writeQueue.eveLibraryData&&(await verify(expected)).ok);
+ try {await storage._enqueueWrite('eveLibraryData',()=>Promise.reject(Error('fixture rejected')));} catch {}
+ check('owner-witness-rejected-queue',!storage._writeQueue.eveLibraryData&&(await verify(expected)).ok);
+ let release2;const wait2=new Promise(r=>release2=r),old=storage._enqueueWrite('eveLibraryData',()=>true),newer=storage._enqueueWrite('eveLibraryData',()=>wait2);
+ try {await old;check('owner-witness-newer-owner',!!storage._writeQueue.eveLibraryData&&!(await verify(expected)).ok);} finally {release2(true);await newer;}
+ const get=db.get;let triggered=false;db.get=async function(...args){if(!triggered){triggered=true;await storage._enqueueWrite('eveLibraryData',()=>true);}return get.apply(this,args);};
+ try {check('owner-witness-enqueue-during-read',!(await verify(expected)).ok);} finally {db.get=get;}
+ db.get=async()=>{throw Error('fixture read rejected');};
+ try {check('owner-witness-read-error',!(await verify(expected)).ok);} finally {db.get=get;}
+ let reads=0;db.get=async function(...args){if(++reads===8)return [];return get.apply(this,args);};
+ try {check('owner-witness-second-pass-drift',!(await verify(expected)).ok);} finally {db.get=get;}
+ check('owner-witness-invalid-json',!(await verify({...expected,eveV22Config:{invalid:undefined}})).ok);
+ const set=db.set;let writes=0;db.set=async function(...args){writes++;return set.apply(this,args);};
+ try {check('owner-witness-read-only',(await verify(expected)).ok&&writes===0);} finally {db.set=set;}
+ check('owner-witness-final',(await verify(expected)).ok===true);
+}
 async function bootReadback(check){
  const lib=window.EveLibrary, storage=window.EveCoreStorage, expected=coreRows();
  check('boot-core-loader-ready',typeof loadData==='function'&&!window.__eveCoreDataLoaded);
@@ -59,6 +95,7 @@ async function bootReadback(check){
  check('boot-connections-raw-unchanged',equal(await window.IDBStore.get('core_eveLibraryConnections'),connectionTarget()));
  check('boot-knowledge-survives',equal(JSON.parse(localStorage.getItem(knowledgeKey)),knowledgeTarget));
  check('boot-no-fallback',storage.getStatus().backend==='indexeddb'&&!storage.getStatus().degraded);
+ check('boot-owner-witness',(await storage.verifyOwnerPersistence(ownerExpected())).ok===true);
 }
 window.runProbe=async function(){
  const rows=[],check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
@@ -76,6 +113,7 @@ window.runProbe=async function(){
   check('core-config-ack',(await saveConfig({immediate:true}))===true);
   await coreReadback(check,'core-main');
   await saveLibraryTarget(check);
+  await ownerWitness(check);
   return {status:'QUALIFIED',rows,findings:[],requests:[],timings:[]};
  }catch(e){return {status:'FAIL',rows,findings:[],requests:[],error:String(e)};}
 };

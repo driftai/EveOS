@@ -32,6 +32,23 @@
         return { found: false, value: cloneStoredValue(defaultValue) };
     }
 
+    // Exact JSON structure, with ordered arrays and unordered object keys.
+    // Reject unsupported values rather than silently dropping them.
+    function ownerWire(value) {
+        if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+        if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
+        if (Array.isArray(value)) {
+            if (Object.keys(value).length !== value.length || Array.from(value.keys()).some(i => !Object.hasOwn(value, i))) throw Error('invalid-array');
+            return '[' + value.map(ownerWire).join(',') + ']';
+        }
+        if (value && Object.prototype.toString.call(value) === '[object Object]') {
+            return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + ownerWire(value[k])).join(',') + '}';
+        }
+        throw Error('invalid-value');
+    }
+    const ownerKeys = Object.freeze(['eveV22Data','eveV22BookmarkFolders','eveV22QuickPins',
+        'eveV22ConstellationDetached','eveV22Config','eveLibraryData','eveLibraryConnections']);
+
     Object.assign(coreStorage, {
         saveJson: async function (key, value, options = {}) {
             const storageKey = String(key || '').trim();
@@ -104,6 +121,36 @@
                 this._warnFallback('memory', 'Persistent storage unavailable');
                 return false;
             });
+        },
+
+        // A read-only witness for a caller-supplied complete owner snapshot.
+        // Never migrate, write, flush, or infer success from fallback reads.
+        // This is not a cross-tab write lock or an atomic Store settlement.
+        verifyOwnerPersistence: async function (expected) {
+            const held = reason => ({ ok: false, reason });
+            try {
+                if (!expected || Object.keys(expected).length !== ownerKeys.length ||
+                    !ownerKeys.every(k => Object.hasOwn(expected, k))) return held('incomplete-owner-snapshot');
+                const wires = ownerKeys.map(k => ownerWire(expected[k]));
+                const epoch = this._writeEpoch;
+                const available = () => window.IDBStore?.isAvailable?.() === true &&
+                    this._status.backend === 'indexeddb' && this._status.degraded === false;
+                const quiet = () => epoch === this._writeEpoch && ownerKeys.every(k => !this._writeQueue[k]);
+                const noFallback = () => ownerKeys.every(k => !Object.hasOwn(this._memoryFallback,k) && localStorage.getItem(k) === null);
+                if (!available()) return held('indexeddb-unavailable');
+                if (!quiet()) return held('owner-write-pending');
+                if (!noFallback()) return held('owner-fallback-present');
+                // Two raw passes detect observable readback divergence. A local
+                // enqueue during the interval invalidates the witness even if
+                // the final bytes happen to match. Nonparticipating tabs remain
+                // outside this guarantee.
+                for (let pass = 0; pass < 2; pass++) {
+                    const values = await Promise.all(ownerKeys.map(k => window.IDBStore.get(this._idbKey(k))));
+                    if (!available() || !quiet() || !noFallback()) return held('owner-witness-changed');
+                    if (values.some((v,i) => v === undefined || ownerWire(v) !== wires[i])) return held('owner-readback-mismatch');
+                }
+                return { ok: true, keysVerified: ownerKeys.length, passes: 2 };
+            } catch { return held('owner-witness-unavailable'); }
         },
 
         loadJson: async function (key, defaultValue, options = {}) {
@@ -295,6 +342,7 @@
         },
 
         clearAll: async function () {
+            this._writeEpoch += 1;
             this._memoryFallback = Object.create(null);
             this._writeQueue = Object.create(null);
             try {

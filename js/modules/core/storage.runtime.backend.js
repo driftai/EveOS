@@ -15,6 +15,7 @@
     const coreStorage = runtime.coreStorage || {
         _memoryFallback: Object.create(null),
         _writeQueue: Object.create(null),
+        _writeEpoch: 0,
         _idbCheckPromise: null,
         _warnedBackends: new Set(),
         _status: {
@@ -194,16 +195,15 @@
         _enqueueWrite: function (key, task) {
             const queueKey = String(key || 'core');
             const previous = this._writeQueue[queueKey] || Promise.resolve();
-            const next = previous
-                .catch(function () { return null; })
-                .then(task);
-
-            this._writeQueue[queueKey] = next.finally(() => {
-                if (this._writeQueue[queueKey] === next) {
-                    delete this._writeQueue[queueKey];
-                }
-            });
-
+            this._writeEpoch += 1;
+            const next = previous.catch(() => null).then(task);
+            const clean = () => {
+                if (this._writeQueue[queueKey] === settled) delete this._writeQueue[queueKey];
+            };
+            // The queue owns a non-rejecting completion witness; callers still
+            // receive the original result/rejection. Compare the actual owner.
+            const settled = next.then(clean, clean);
+            this._writeQueue[queueKey] = settled;
             return next;
         }
     });
