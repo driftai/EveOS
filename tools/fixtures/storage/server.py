@@ -35,8 +35,10 @@ if lane in ('store','store-apply','selection-store'):
 if lane=='core-persist':
     files['/probe.js']=Path(__file__).with_name('core-persist-probe.js')
     core_html='<script src="/idb.js"></script>'
-    for name in ('storage.runtime.shared','storage.runtime.backend','storage.runtime.io','storage.delta','storage'):
+    for name in ('storage.runtime.shared','storage.runtime.backend','storage.runtime.io','storage.delta','storage','storage.load'):
         key=f'/core/{name}.js';files[key]=source/'js/modules/core'/f'{name}.js';core_html+=f'<script src="{key}"></script>'
+    for name in ('library-state.js','library-storage.js','library-connections-components/lc-state.js'):
+        key='/library/'+name;files[key]=source/'js/modules/features/library'/name;core_html+=f'<script src="{key}"></script>'
 settings=''
 if lane=='settings':
     intro+='<input id="modularStorePathInput"><input id="modularStoreCreateIfMissing" type="checkbox"><input id="modularLayerPathInput"><select id="modularLayerScope"><option value="store">Store</option><option value="card">Card</option></select>'

@@ -95,3 +95,7 @@ The existing selection fixture now exercises separate confirmed local applicatio
 ### Storage v10 — acknowledged core persistence
 
 The existing core persistence owner separates mutation history from acknowledged storage writes, serializes captures, waits for all section outcomes, and retries identical rejected captures without duplicate mutation history. `smoke:core-data-retry` tests rejection, partial writes, revert, ordering and debounce. `storage.browser.core-persist` uses the actual core storage runtime and IndexedDB, injects one rejected folder write, retries, and checks five raw durable keys on a reload and a second tab without reseeding them. This is core persistence, not full production boot, library persistence or selection settlement. Keep the selection journal until those boundaries are qualified. Disk workload is unchanged.
+
+### Storage v11 — core loader and library owner hydration
+
+Extend the core-persist fixture with the actual core startup loader, Library State/Storage and connection state owner. Verify a rejected library/connection write and explicit retry, replacement of the source bucket, raw IndexedDB contents and new-page hydration without reseeding. Knowledge checks only direct localStorage survival. Core config startup defaults are allowed; the persisted owned values must survive. This is an isolated owner-level qualification, not a full dashboard boot, actual Store-to-durable settlement or provider AudioFlix mirror qualification. Keep selection recovery pending.

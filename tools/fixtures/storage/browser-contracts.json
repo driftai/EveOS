@@ -216,6 +216,17 @@
     "core-main-eveV22QuickPins",
     "core-main-eveV22ConstellationDetached",
     "core-main-eveV22Config",
-    "core-main-no-fallback"
+    "core-main-no-fallback",
+    "library-owners-ready",
+    "library-empty-before-write",
+    "library-source-ack",
+    "connections-source-ack",
+    "library-rejected-target",
+    "connections-rejected-target",
+    "library-target-retry",
+    "connections-target-retry",
+    "library-target-raw",
+    "connections-target-raw",
+    "knowledge-target-raw"
   ]
 }
