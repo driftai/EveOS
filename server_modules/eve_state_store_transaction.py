@@ -16,6 +16,7 @@ from contextlib import contextmanager
 MAX_ENTRIES = 250000
 MAX_BYTES = 16 * 1024**3
 CHUNK = 1024**2
+_UNCONDITIONAL = object()
 
 
 def require(ok, message):
@@ -175,8 +176,12 @@ class Transaction:
             raise ValueError('Ambiguous generation; preserve all evidence')
         self.cleanup();return verdict
 
-    def save(self,write,validate,checkpoint=lambda phase:None):
+    def save(self,write,validate,checkpoint=lambda phase:None,*,expected=_UNCONDITIONAL):
         self.recover();old=self.snapshot(self.root)
+        # Use the same captured generation for precondition and journal intent.
+        # The caller must hold the root lock; do not trust a cached fingerprint.
+        if expected is not _UNCONDITIONAL and expected != old:
+            raise StaleGeneration('Generation changed; reload and resolve conflict')
         self.control.mkdir();self.write_plan(old,None);checkpoint('intent')
         result=write(self.stage)
         require(result.get('ok') is True,'Stage writer failed')

@@ -138,6 +138,36 @@ class KernelContracts(unittest.TestCase):
         self.assertEqual(self.store.startup(), 'OLD_RESTORED')
         self.assertEqual(self.store.status()['generation'], self.old)
 
+    def test_replacement_scan_budget_preserves_safety(self):
+        from server_modules import eve_state_store_transaction as core
+        with patch.object(core, 'scan', wraps=core.scan) as traced:
+            saved = self.store.save('new', expected=self.old)
+        # Baseline, staged, pre-promotion, promoted, backup cleanup, response.
+        self.assertEqual(traced.call_count, 6)
+        self.assertEqual(saved['status']['generation'], format_generation(scan(self.root)))
+        self.assertEqual(self.store.read(), 'new')
+
+    def test_precondition_bound_to_journal_baseline(self):
+        tx = self.store.txn
+        (self.root/'a').write_text('external', encoding='utf-8')
+        def forbidden(*args): self.fail('Stale generation reached writer or validator')
+        with self.assertRaises(StaleGeneration):
+            tx.save(forbidden, forbidden, expected=parse_generation(self.old))
+        self.assertFalse(tx.control.exists())
+        self.assertEqual(self.store.read(), 'external')
+
+    def test_active_change_during_staging_held(self):
+        tx = self.store.txn
+        def write(p, s, progress):
+            p.mkdir(); (p/'a').write_text(s, encoding='utf-8')
+            (self.root/'a').write_text('external', encoding='utf-8')
+            return {'ok': True}
+        self.store.write_raw = write
+        with self.assertRaises(UncertainTransaction): self.store.save('new', expected=self.old)
+        self.assertEqual((self.root/'a').read_text(encoding='utf-8'), 'external')
+        self.assertTrue(tx.plan.exists())
+        self.assertEqual((tx.stage/'a').read_text(encoding='utf-8'), 'new')
+
     def test_hardlink_rejected(self):
         os.link(self.root/'a', self.root/'other')
         with self.assertRaises(ValueError): self.store.status()

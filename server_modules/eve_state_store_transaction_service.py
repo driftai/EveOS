@@ -79,12 +79,10 @@ class TransactionalStore:
     def save(self, payload, *, expected, progress_callback=None, checkpoint=lambda phase: None):
         expected_value = parse_generation(expected)
         with self.operation():
-            if expected_value != self.txn.snapshot(self.root):
-                raise StaleGeneration("Generation changed; reload and resolve conflict")
             try:
                 result = self.txn.save(
                     lambda p: self.write_raw(p, payload, progress_callback),
-                    lambda p: self.validate(p, payload), checkpoint,
+                    lambda p: self.validate(p, payload), checkpoint, expected=expected_value,
                 )
             except Exception:
                 try:
