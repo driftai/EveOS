@@ -98,7 +98,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/storage/storage-manager-components/sm-wiki.js?v=aa0756e9fae3",
     "js/modules/features/scraper/storage/storage-manager.js?v=d0af0e6f13d6",
     "js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js?v=47f448ec2039",
-    "js/modules/features/scraper/storage/cache-core.js?v=f5c642f21a84",
+    "js/modules/features/scraper/storage/cache-core.js?v=054a8f2a5b19",
     "js/modules/features/scraper/storage/cache-ui-components/cui-utils.js?v=f70e14e61d9d",
     "js/modules/features/scraper/storage/cache-ui-components/cui-stats.js?v=c8cdcdfea629",
     "js/modules/features/scraper/storage/cache-ui-components/cui-list.js?v=fd679bffff08",

@@ -40,9 +40,10 @@
                             if (store) Object.assign(this.wikiDataStore, store);
                             if (!this.wikiDataStore.searchResults) this.wikiDataStore.searchResults = {};
                             console.log(`CacheCore: Async wiki data [${context}] loaded from IDB.`);
-                            if (window.WikiManager) {
-                                WikiManager.refreshCacheStores();
-                                if (typeof WikiManager.renderFandomDomainList === 'function') WikiManager.renderFandomDomainList();
+                            const manager = window.WikiManager;
+                            if (typeof manager?.refreshCacheStores === 'function') {
+                                manager.refreshCacheStores();
+                                if (typeof manager.renderFandomDomainList === 'function') manager.renderFandomDomainList();
                             }
                         });
                         loadPromises.push(dataPromise);
@@ -51,9 +52,10 @@
                         const cachePromise = StorageManager.loadHeavyData('wikiCacheStore', {}, context).then(store => {
                             if (store) Object.assign(this.wikiCacheStore, store);
                             console.log(`CacheCore: Async wiki cache [${context}] loaded from IDB.`);
-                            if (window.WikiManager) {
-                                WikiManager.refreshCacheStores();
-                                if (typeof WikiManager.renderWikiEntryList === 'function') WikiManager.renderWikiEntryList();
+                            const manager = window.WikiManager;
+                            if (typeof manager?.refreshCacheStores === 'function') {
+                                manager.refreshCacheStores();
+                                if (typeof manager.renderWikiEntryList === 'function') manager.renderWikiEntryList();
                             }
                         });
                         loadPromises.push(cachePromise);
