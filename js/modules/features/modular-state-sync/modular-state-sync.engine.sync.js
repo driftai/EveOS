@@ -120,7 +120,7 @@ window.EveDataStore = window.EveDataStore || {};
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
         const token = generation(payload?.status);
         if (!ok || !payload?.ok || !token) return holdTransaction('load-unverified');
-        const after = await captureLocalHash({ forceFresh: true });
+        const current = await captureLocalPayload({ forceFresh: true }), after = current?.hash;
         if (!after || before !== after || epoch !== state.localStateEpoch) return holdTransaction('local-edit-during-load');
         const incoming = payload.state;
         const baseline = state.lastSyncedLocalHash;
@@ -134,7 +134,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (token.endsWith(':absent') || !incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return holdTransaction('load-invalid');
         const hash = ns.hashState(incoming);
         if (!hash) return holdTransaction('load-invalid');
-        if (hash === after) { acceptTransaction(hash, payload.status); return true; }
+        if (ns.transactionEquivalent(JSON.parse(current.json), incoming)) { acceptTransaction(after, payload.status); return true; }
         // A verified save acknowledges the submitted local baseline, not the server's normalized JSON.
         if (!state.transactionConflict && previous === token && baseline && after === baseline) return true;
         if (state.transactionConflict || !previous || !baseline || after !== baseline) return holdTransaction('pending-local-edits');
@@ -145,10 +145,12 @@ window.EveDataStore = window.EveDataStore || {};
         try {
             if (!store?.applyState(incoming)) return holdTransaction('apply-unverified');
             ns.invalidateLocalStateHash?.();
-            // Never promote an asynchronous post-apply capture containing later edits.
-            acceptTransaction(hash, payload.status);
+            // Commit the browser baseline only after owned-content verification.
             ns.refreshUiAfterRemoteApply();
-            if (await captureLocalHash({ forceFresh: true }) !== hash) return holdTransaction('post-apply-local-divergence');
+            const appliedEpoch = state.localStateEpoch, applied = await captureLocalPayload({ forceFresh: true });
+            if (!applied?.hash || appliedEpoch !== state.localStateEpoch
+                || !ns.transactionEquivalent(JSON.parse(applied.json), incoming)) return holdTransaction('post-apply-local-divergence');
+            acceptTransaction(applied.hash, payload.status);
             return true;
         } finally { state.applyingRemoteState = false; }
     }

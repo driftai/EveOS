@@ -121,6 +121,33 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: false, error: 'Layer backup requires server mode (localhost or LAN URL).' };
         }
 
+        if (options.mode === 'exact-snapshot-v1') {
+            const fail = error => ({ ok: false, error });
+            if (String(options.layer || 'store').toLowerCase() !== 'store' || options.overwrite
+                || options.workspaceId || options.categoryName || options.folderId || options.bookmarkId
+                || typeof options.destinationPath !== 'string' || !options.destinationPath.trim()) return fail('Explicit new full-store destination required.');
+            const status = await ns.getRemoteStatus().catch(() => null);
+            if (!ns.isTransactionStatus(status) || status?.protocol !== 'transaction-v3' || state.transactionBusy
+                || state.transactionConflict || !state.transactionGeneration || state.transactionGeneration.endsWith(':absent')) return fail('Exact snapshot held; establish a clean transaction baseline.');
+            state.transactionBusy = true;
+            try {
+                const expected = state.transactionGeneration;
+                const snapshot = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
+                if (!snapshot?.hash || snapshot.hash !== state.lastSyncedLocalHash) return fail('Exact snapshot held; pending local edits.');
+                const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
+                if (!ok || !payload?.ok || payload.status?.protocol !== 'transaction-v3' || payload.status.generation !== expected) return fail('Exact snapshot held; remote generation changed.');
+                const current = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
+                if (!current?.hash || current.hash !== snapshot.hash) return fail('Exact snapshot held; local state changed.');
+                const result = await ns.requestJson('/api/eve-state/modular/backup-layer', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Eve-Expected-Generation': expected },
+                    body: JSON.stringify({ mode: 'exact-snapshot-v1', layer: 'store', destinationPath: options.destinationPath.trim(), overwrite: false })
+                });
+                if (!result.ok || !result.payload?.ok || result.payload.layer !== 'store' || typeof result.payload.destinationPath !== 'string'
+                    || !/^[1-9][0-9]{0,17}:[0-9a-f]{64}$/.test(result.payload.sourceFingerprint || '')) return fail('Exact snapshot unconfirmed; inspect destination before retry.');
+                return result.payload;
+            } catch { return fail('Exact snapshot unconfirmed; inspect destination before retry.'); }
+            finally { state.transactionBusy = false; }
+        }
         if (!await ns.guardLegacyOperation()) return { ok: false, error: 'Snapshot operation held for transactional compatibility.' };
         const body = {
             layer: String(options.layer || 'store').toLowerCase(),

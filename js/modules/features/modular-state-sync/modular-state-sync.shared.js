@@ -157,6 +157,37 @@ window.EveDataStore = window.EveDataStore || {};
         return { ...snapshot, json: assembleTransactionParts(parts), hash: window.EveModularCaptureCodec.hashParts(parts) };
     }
 
+    // Compare owned content after Store apply, not order-sensitive cache hashes.
+    // Only the two documented generated metadata envelopes may differ.
+    function transactionEquivalent(left, right) {
+        function equal(a, b) {
+            const stack = [[a, b]];
+            while (stack.length) {
+                const [x, y] = stack.pop();
+                if (x === y) continue;
+                if (!x || !y || typeof x !== 'object' || typeof y !== 'object'
+                    || Array.isArray(x) !== Array.isArray(y)) return false;
+                const keys = Object.keys(x);
+                if (keys.length !== Object.keys(y).length) return false;
+                for (const k of keys) {
+                    if (!Object.hasOwn(y, k)) return false;
+                    stack.push([x[k], y[k]]);
+                }
+            }
+            return true;
+        }
+        function envelope(m) {
+            if (!m || m.version !== 1 || typeof m.date !== 'string' || !Number.isFinite(Date.parse(m.date))) return false;
+            const browser = m.generator === 'EveOS Unified Backup' && Object.keys(m).length === 3;
+            const server = m.generator === 'EveOS Modular State Loader' && m.source === 'modular-state' && Object.keys(m).length === 4;
+            return browser || server;
+        }
+        if (equal(left, right)) return true;
+        if (!envelope(left?.metadata) || !envelope(right?.metadata)) return false;
+        const { metadata: lm, ...l } = left, { metadata: rm, ...r } = right;
+        return equal(l, r);
+    }
+
     function clearLocalPayloadCache() {
         state.payloadCacheEpoch = -1;
         state.payloadCacheHash = '';
@@ -362,7 +393,7 @@ window.EveDataStore = window.EveDataStore || {};
         hashString,
         normalizeStateForHash,
         hashState,
-        transactionWireJson, transactionPayload,
+        transactionWireJson, transactionPayload, transactionEquivalent,
         clearLocalPayloadCache,
         invalidateLocalStateHash,
         shouldRunIdleRemoteCheck,
