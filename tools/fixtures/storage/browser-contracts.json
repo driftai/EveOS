@@ -175,6 +175,11 @@
     "selection-explicit-application",
     "selection-application-keeps-journal",
     "selection-already-applied-no-replay",
+    "selection-owner-flush-missing-held",
+    "selection-owner-flush-refusal-held",
+    "selection-owner-flush-readback-held",
+    "selection-owner-flush-target-drift-held",
+    "selection-owner-flush-qualified-journal-retained",
     "selection-equality-resolution",
     "selection-original-wire-archived",
     "selection-review-return-root",
@@ -245,6 +250,18 @@
     "owner-witness-second-pass-drift",
     "owner-witness-invalid-json",
     "owner-witness-read-only",
-    "owner-witness-final"
+    "owner-witness-final",
+    "owner-flush-detached-capture",
+    "owner-flush-preflight-mismatch",
+    "owner-flush-deferred-owners",
+    "owner-flush-rejected-library",
+    "owner-flush-rejected-connections",
+    "owner-flush-rejected-core",
+    "owner-flush-rejected-config",
+    "owner-flush-retry",
+    "owner-flush-stale-raw-held",
+    "owner-flush-concurrent-held",
+    "owner-flush-live-drift-held",
+    "owner-flush-final"
   ]
 }

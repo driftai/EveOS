@@ -52,6 +52,17 @@ window.runProbe = async function () {
   check('selection-application-keeps-journal',(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&ns.state.transactionGeneration===sourceGen);
   const again=await ns.applyReviewedSelection(choice);
   check('selection-already-applied-no-replay',again.ok&&again.applied===false&&applies===2&&commits()===1);
+  check('selection-owner-flush-missing-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);
+  // This lane tests the orchestration, not the owner implementation (core-persist owns that proof).
+  const ownerExpected={fixture:true};let mode='refuse';window.EveCoreStorage={captureOwnerPersistence:()=>ownerExpected,
+   flushOwnerPersistence:async()=>{if(mode==='drift')edit('during-owner-flush');return {ok:mode!=='refuse',keysVerified:7,passes:2};},
+   verifyOwnerPersistence:async()=>({ok:mode!=='readback',keysVerified:7,passes:2})};
+  check('selection-owner-flush-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
+  mode='readback';check('selection-owner-flush-readback-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);
+  mode='drift';check('selection-owner-flush-target-drift-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&marker(local)==='during-owner-flush');
+  await canonical();mode='pass';const persisted=await ns.persistReviewedSelectionOwners(choice);
+  check('selection-owner-flush-qualified-journal-retained',persisted.ok&&persisted.ownersPersisted&&persisted.requiresReconciliation&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&commits()===1&&applies===2);
+  delete window.EveCoreStorage;
   check('selection-equality-resolution',(await ns.resolveReviewedSelection(choice)).ok&&!(await ns.inspectTransactionRecovery()).pending&&applies===2);
   check('selection-original-wire-archived',(await ns.inspectTransactionRecovery({archiveId:saved.id,includeWire:true})).pending?.wire===saved.wire);
   const back=await ns.reviewStoreSelection(sourcePath);check('selection-review-return-root',back.ok&&back.targetPath===sourcePath&&back.targetFingerprint===sourceGen.slice(68));

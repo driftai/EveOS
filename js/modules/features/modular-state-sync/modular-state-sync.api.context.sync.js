@@ -274,6 +274,36 @@ window.EveDataStore = window.EveDataStore || {};
             } finally { state.applyingRemoteState = false; }
         });
     }
+    async function persistReviewedSelectionOwners(options = {}) {
+        return withSelectionResolution(options, async () => {
+            const state = ns.state, review = await reviewedSelectionLocal(options);
+            if (!review) return selectionFail();
+            const { record, observed, after } = review, storage = window.EveCoreStorage;
+            if (!ns.transactionEquivalent(JSON.parse(after.json), observed.state)
+                || typeof storage?.captureOwnerPersistence !== 'function'
+                || typeof storage?.flushOwnerPersistence !== 'function') return selectionFail();
+            state.transactionConflict = 'selection-owner-persistence-pending';
+            const expected = storage.captureOwnerPersistence();
+            if (!expected) return selectionFail();
+            const acknowledged = await storage.flushOwnerPersistence(expected);
+            if (acknowledged?.ok !== true || acknowledged.keysVerified !== 7 || acknowledged.passes !== 2) return selectionFail();
+            // Owner save events may advance the local epoch. Reacquire the
+            // complete target and journal witness rather than accepting the old one.
+            const fresh = await reviewedSelectionLocal(options);
+            if (!fresh || !samePending(fresh.record, record) || !selectionSame(after, fresh.after)
+                || fresh.observed.token !== observed.token
+                || !ns.transactionEquivalent(JSON.parse(fresh.after.json), fresh.observed.state)) return selectionFail();
+            const persisted = await storage.verifyOwnerPersistence(expected);
+            const final = await reviewedSelectionLocal(options);
+            if (persisted?.ok !== true || persisted.keysVerified !== 7 || persisted.passes !== 2 || !final
+                || !samePending(final.record, record) || !selectionSame(fresh.after, final.after)
+                || final.epoch !== fresh.epoch
+                || JSON.stringify(storage.captureOwnerPersistence()) !== JSON.stringify(expected)) return selectionFail();
+            // Keep the original wire. This does not attest AudioFlix mirrors,
+            // nonparticipating tabs or complete dashboard boot hydration.
+            return { ok: true, ownersPersisted: true, requiresReconciliation: true, id: record.id, generation: observed.token };
+        });
+    }
     async function resolveReviewedSelection(options = {}) {
         return withSelectionResolution(options, async () => {
             const state = ns.state, review = await reviewedSelectionLocal(options);
@@ -291,7 +321,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: true, archivedId: record.id, generation: observed.token };
         });
     }
-    Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, applyReviewedSelection, resolveReviewedSelection });
+    Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
     Object.assign(ns, { hasTransactionJournalFence, beginTransactionJournal, finishTransactionJournal,
         transactionJournalReady, inspectTransactionRecovery, resolveTransactionRecovery });
     async function syncNow(force = true) {

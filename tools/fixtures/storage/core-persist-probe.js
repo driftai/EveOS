@@ -77,6 +77,32 @@ async function ownerWitness(check){
  try {check('owner-witness-read-only',(await verify(expected)).ok&&writes===0);} finally {db.set=set;}
  check('owner-witness-final',(await verify(expected)).ok===true);
 }
+async function ownerFlush(check){
+ const s=window.EveCoreStorage,db=window.IDBStore,lib=window.EveLibrary,expected=ownerExpected(),flush=()=>s.flushOwnerPersistence(expected);
+ const captured=s.captureOwnerPersistence();captured.eveV22Data[0].title='detached';
+ check('owner-flush-detached-capture',window.links[0].title==='Core durable');
+ const original=s.saveJson;let writes=0;s.saveJson=function(...args){writes++;return original.apply(this,args);};
+ try {check('owner-flush-preflight-mismatch',!(await s.flushOwnerPersistence({...expected,eveV22Data:[]})).ok&&writes===0);}finally{s.saveJson=original;}
+ saveData({skipRender:true,skipSuggestions:true});saveConfig();lib.ConnectionsCore.saveConnections();
+ check('owner-flush-deferred-owners',(await flush()).ok===true);
+ const reject=async (key,tag,action)=>{
+  s.saveJson=function(k,...args){return k===key?Promise.resolve(false):original.call(this,k,...args);};
+  try{await action();check(tag,!(await flush()).ok);}finally{s.saveJson=original;}
+ };
+ await reject('eveLibraryData','owner-flush-rejected-library',async()=>{});
+ await reject('eveLibraryConnections','owner-flush-rejected-connections',async()=>{});
+ // Force the existing owner baseline dirty without changing expected contents.
+ await reject('eveV22Data','owner-flush-rejected-core',async()=>{window.links=[];await saveData({immediate:true,skipRender:true,skipSuggestions:true});window.links=expected.eveV22Data;});
+ window.config={theme:'light'};await saveConfig({immediate:true});window.config=expected.eveV22Config;
+ await reject('eveV22Config','owner-flush-rejected-config',async()=>{});
+ check('owner-flush-retry',(await flush()).ok===true);
+ await db.set('core_eveV22Data',[]);
+ try {check('owner-flush-stale-raw-held',!(await flush()).ok);}finally{await db.set('core_eveV22Data',expected.eveV22Data);}
+ const save=lib.Storage.saveLibrary;let release,entered;const waiting=new Promise(r=>release=r),started=new Promise(r=>entered=r);
+ lib.Storage.saveLibrary=async function(...args){entered();await waiting;return save.apply(this,args);};
+ const first=flush();try{await started;check('owner-flush-concurrent-held',!(await flush()).ok);window.links=[];release();check('owner-flush-live-drift-held',!(await first).ok);}finally{release();await first;lib.Storage.saveLibrary=save;window.links=expected.eveV22Data;}
+ check('owner-flush-final',(await flush()).ok===true&&(await s.verifyOwnerPersistence(expected)).ok===true);
+}
 async function bootReadback(check){
  const lib=window.EveLibrary, storage=window.EveCoreStorage, expected=coreRows();
  check('boot-core-loader-ready',typeof loadData==='function'&&!window.__eveCoreDataLoaded);
@@ -114,6 +140,7 @@ window.runProbe=async function(){
   await coreReadback(check,'core-main');
   await saveLibraryTarget(check);
   await ownerWitness(check);
+  await ownerFlush(check);
   return {status:'QUALIFIED',rows,findings:[],requests:[],timings:[]};
  }catch(e){return {status:'FAIL',rows,findings:[],requests:[],error:String(e)};}
 };

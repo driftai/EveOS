@@ -103,3 +103,7 @@ Extend the core-persist fixture with the actual core startup loader, Library Sta
 ### Storage v12 — owner durability witness
 
 Exercise the shared storage queue completion identity and a read-only two-pass raw IndexedDB witness for seven complete core/Library owner keys. Reject incomplete, stale, degraded or fallback-backed snapshots, in-flight owner writes, intervening local enqueues and read failures. Verify fresh-page witness without reseeding. This witness does not certify deferred owner timers, AudioFlix mirrors, knowledge beyond the existing localStorage checks, cross-tab atomicity or full Store settlement. It must not clear a recovery journal.
+
+### Storage v13 — acknowledged reviewed owner flush
+
+Invoke existing core/config/Library/connection owners, flush deferred saves, reject missing, stale or changed live snapshots and unacknowledged writes, and verify all seven raw keys. The selection fixture exercises the guarded orchestration with an owner stub; the core-persist lane exercises actual owners. No automatic apply or archive, no Settings activation, no full Store or cross-tab atomic settlement claim.

@@ -153,6 +153,51 @@
             } catch { return held('owner-witness-unavailable'); }
         },
 
+        // Capture the actual owner projection, not values read from storage.
+        // This is a detached seven-key witness, not a complete Store export.
+        captureOwnerPersistence: function () {
+            try {
+                const core = buildCoreStateSnapshot(), lib = window.EveLibrary;
+                const value = { eveV22Data: core.links, eveV22BookmarkFolders: core.bookmarkFolders,
+                    eveV22QuickPins: core.quickPins, eveV22ConstellationDetached: core.constellationDetachedChains,
+                    eveV22Config: durableConfigSnapshot(config || {}), eveLibraryData: lib.State.getAllLibraries(),
+                    eveLibraryConnections: lib.ConnectionsCore.getAll() };
+                return JSON.parse(ownerWire(value));
+            } catch { return null; }
+        },
+
+        // Flush existing owners rather than writing around their queues. Never
+        // apply, infer a target, retry automatically, or clear a recovery record.
+        flushOwnerPersistence: async function (expected) {
+            const held = reason => ({ ok: false, reason });
+            try {
+                if (!expected || Object.keys(expected).length !== ownerKeys.length ||
+                    !ownerKeys.every(k => Object.hasOwn(expected, k))) return held('incomplete-owner-snapshot');
+                const wire = ownerWire(expected), sealed = JSON.parse(wire);
+                const same = () => ownerWire(this.captureOwnerPersistence()) === wire;
+                const lib = window.EveLibrary;
+                if (this._ownerFlushBusy || !same() || this._status.backend !== 'indexeddb' ||
+                    this._status.degraded !== false || window.IDBStore?.isAvailable?.() !== true ||
+                    typeof saveData !== 'function' || typeof saveConfig !== 'function' ||
+                    typeof lib?.Storage?.saveLibrary !== 'function' ||
+                    typeof lib?.ConnectionsCore?.saveConnections !== 'function') return held('owner-flush-precondition');
+                this._ownerFlushBusy = true;
+                try {
+                    const actions = [() => saveData({ immediate: true, skipRender: true, skipSuggestions: true,
+                        source: 'reviewed-owner-flush', meta: { skipEditHistory: true } }),
+                        () => saveConfig({ immediate: true, source: 'reviewed-owner-flush', meta: { skipEditHistory: true } }),
+                        () => lib.Storage.saveLibrary({ skipBackup: true }),
+                        () => lib.ConnectionsCore.saveConnections({ immediate: true })];
+                    const results = await Promise.allSettled(actions.map(async action => action()));
+                    if (results.some(r => r.status !== 'fulfilled' || r.value !== true)) return held('owner-flush-unacknowledged');
+                    if (!same() || _saveDataTimer || _saveConfigTimer) return held('owner-live-state-changed');
+                    const witness = await this.verifyOwnerPersistence(sealed);
+                    if (witness.ok !== true || !same() || _saveDataTimer || _saveConfigTimer) return held('owner-flush-unverified');
+                    return { ok: true, keysVerified: 7, passes: 2, requiresSettlement: true };
+                } finally { this._ownerFlushBusy = false; }
+            } catch { return held('owner-flush-unavailable'); }
+        },
+
         loadJson: async function (key, defaultValue, options = {}) {
             const storageKey = String(key || '').trim();
             if (!storageKey) return cloneStoredValue(defaultValue);
