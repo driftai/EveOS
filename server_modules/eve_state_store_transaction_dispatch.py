@@ -123,7 +123,7 @@ def dispatch_post(handler, path, facade, lock, tlo, agent, api, deps):
                 except Exception:
                     return _hold(handler, HTTPStatus.BAD_REQUEST, 'SELECTION_HELD')
             if path in {'/api/eve-state/modular/backup-layer','/api/eve-state/modular/import-layer',
-                        '/api/eve-state/modular/selection-review'}:
+                        '/api/eve-state/modular/selection-review','/api/eve-state/modular/selection-commit'}:
                 return dispatch_snapshot(handler, path, facade)
             if path != '/api/eve-state/modular/save':
                 return _hold_unread_post(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
@@ -135,7 +135,7 @@ def dispatch_snapshot(handler, path, facade):
     from server_modules.eve_state_store_api_helpers import read_request_json, send_json
     from server_modules.eve_state_store_transaction import StaleGeneration, UncertainTransaction
     from server_modules.eve_state_store_transaction_service import GENERATION_HEADER
-    from server_modules.eve_state_store_snapshot import backup_snapshot, restore_snapshot, review_selection
+    from server_modules.eve_state_store_snapshot import backup_snapshot, restore_snapshot, review_selection, commit_reviewed_selection
     lengths = handler.headers.get_all('Content-Length') or []
     try:
         if (len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
@@ -148,7 +148,8 @@ def dispatch_snapshot(handler, path, facade):
     if error or not isinstance(payload, dict):
         return _hold(handler, HTTPStatus.BAD_REQUEST, 'INVALID_SNAPSHOT_REQUEST')
     review = path.endswith('/selection-review')
-    mode = 'review-selection-v1' if review else 'exact-snapshot-v1'
+    commit = path.endswith('/selection-commit')
+    mode = 'review-selection-v1' if review else 'commit-selection-v1' if commit else 'exact-snapshot-v1'
     if payload.get('mode') != mode or payload.get('layer') != 'store':
         return _hold(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
     tokens = handler.headers.get_all(GENERATION_HEADER) or []
@@ -159,6 +160,10 @@ def dispatch_snapshot(handler, path, facade):
             if set(payload) != {'mode','layer','targetPath'}:
                 raise ValueError('Explicit review target required')
             result = review_selection(facade, payload['targetPath'], expected=tokens[0])
+        elif commit:
+            if set(payload) != {'mode','layer','targetPath','targetFingerprint','confirmed'} or payload['confirmed'] is not True:
+                raise ValueError('Explicit reviewed selection required')
+            result = commit_reviewed_selection(facade, payload['targetPath'], expected=tokens[0], target_fingerprint=payload['targetFingerprint'])
         elif path.endswith('/backup-layer'):
             if set(payload) != {'mode','layer','destinationPath','overwrite'} or payload['overwrite'] is not False:
                 raise ValueError('Only a new destination is admitted')

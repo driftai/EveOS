@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 def run(source,case,out,policy):
-    assert policy in ("observed-gap","conditional","review")
+    assert policy in ("observed-gap","conditional","review","commit")
     assert Path.cwd().resolve()==case and not any(case.iterdir()) and source not in case.parents and case not in source.parents
     sys.path.insert(0,str(source/'tools/smoke'))
     from modular_storage_facade_smoke import install_scope, payload, request_json
@@ -35,6 +35,9 @@ def run(source,case,out,policy):
             def load():return expect(200,'load')
             try:
                 initial=load();token=initial['status']['generation'];check('absent-authoritative-generation',token.endswith(':absent'))
+                if policy=='commit':
+                    commit_cases(case,api,root,tx,req,expect,load,check,server,token,payload,request_json)
+                    status='PASS';return
                 if policy=='review':
                     review_cases(case,api,root,tx,req,expect,load,check,server,token,payload,request_json)
                     status='PASS';return
@@ -126,5 +129,61 @@ def review_cases(case,api,root,tx,req,expect,load,check,server,token,payload,req
     check('external-journal-held-not-recovered',review(target,g)[0]==400 and (target_tx.control/'unrecognized.txt').read_text()=='keep' and target_tx.snapshot(target)==changed)
     check('review-never-selected-target',settings.read_bytes()==settings_before and api.get_active_store_root()==root and tx.snapshot(root)==before and load()['status']['generation']==g)
 
+def commit_cases(case,api,root,tx,req,expect,load,check,server,token,payload,request_json):
+    from server_modules.eve_state_store_transaction import Transaction
+    from server_modules.eve_state_store_transaction_service import format_generation
+    from unittest.mock import patch
+    target=case/'reviewed-target'; target_tx=Transaction(target); settings=api.STORE_SETTINGS_FILE
+    def review(path,g):return expect(200,'selection-review',{'mode':'review-selection-v1','layer':'store','targetPath':str(path)},g)
+    def body(path,fp):return {'mode':'commit-selection-v1','layer':'store','targetPath':str(path),'targetFingerprint':fp,'confirmed':True}
+    def commit(path,fp,g):return req('selection-commit',body(path,fp),g)
+    seed=payload('destination'); g=expect(200,'save',seed,token)['status']['generation']
+    expect(200,'path',{'path':str(root)},g); g=load()['status']['generation']
+    expect(200,'backup-layer',{'mode':'exact-snapshot-v1','layer':'store','destinationPath':str(target),'overwrite':False},g)
+    g=expect(200,'save',payload('original'),g)['status']['generation']; before=tx.snapshot(root); settings_before=settings.read_bytes()
+    fp=review(target,g)['targetFingerprint']; target_before=target_tx.snapshot(target)
+    check('distinct-roots',before!=target_before and fp==format_generation(target_before))
+    check('missing-generation',commit(target,fp,None)[0]==428)
+    check('malformed-generation',commit(target,fp,'bad')[0]==400)
+    check('duplicate-generation',request_json(server.server_port,'selection-commit',body(target,fp),g,True)[0]==400)
+    check('missing-confirmation',req('selection-commit',dict(body(target,fp),confirmed=False),g)[0]==400)
+    check('extra-field',req('selection-commit',dict(body(target,fp),createIfMissing=True),g)[0]==400)
+    check('invalid-fingerprint',commit(target,'bad',g)[0]==400 and commit(target,'absent',g)[0]==400)
+    check('stale-active-generation',commit(target,fp,token)[0]==409)
+    check('same-root-held',commit(root,format_generation(before),g)[0]==400)
+    check('scoped-mode-held',req('selection-commit',dict(body(target,fp),layer='card'),g)[0]==409)
+    (target/'opaque.txt').write_text('changed',encoding='utf8'); changed=target_tx.snapshot(target)
+    check('changed-reviewed-fingerprint-held',commit(target,fp,g)[0]==409)
+    check('rejections-preserve-selection',settings.read_bytes()==settings_before and tx.snapshot(root)==before and target_tx.snapshot(target)==changed and load()['status']['generation']==g)
+    fp=review(target,g)['targetFingerprint']; target_tx.control.mkdir(); (target_tx.control/'unknown').write_text('keep',encoding='utf8')
+    check('external-journal-held',commit(target,fp,g)[0]==400 and (target_tx.control/'unknown').read_text()=='keep')
+    (target_tx.control/'unknown').unlink();target_tx.control.rmdir()
+    result=expect(200,'selection-commit',body(target,fp),g)
+    check('explicit-commit-result',result['selected'] is True and result['requiresLoad'] is True and result['targetFingerprint']==fp and result['rootPath']==str(target) and 'generation' not in result)
+    loaded=load(); new=loaded['status']['generation']
+    check('readback-target-state',loaded['state']['bookmarks']['config']['marker']=='destination' and new[:67]!=g[:67])
+    check('exact-both-root-bytes',tx.snapshot(root)==before and target_tx.snapshot(target)==changed and settings.read_bytes()!=settings_before)
+    check('old-save-held',req('save',payload('unsafe'),g)[0]==409 and target_tx.snapshot(target)==changed)
+    check('lost-ack-retry-held',commit(target,fp,g)[0]==409 and load()['status']['generation']==new)
+    back=review(root,new)['targetFingerprint'];check('inactive-default-review',back==format_generation(before))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes=list(pool.map(lambda _:commit(root,back,new)[0],range(2)))
+    check('competing-reviewed-commit-one-winner',sorted(codes)==[200,409])
+    restored=load(); final=restored['status']['generation']
+    check('return-default-exact',restored['state']['bookmarks']['config']['marker']=='original' and final[:67]!=g[:67] and tx.snapshot(root)==before and target_tx.snapshot(target)==changed)
+    # Failure before persistence must hold rather than silently retry. Restart
+    # explicitly reloads the durable selection, not a guessed browser state.
+    facade=api._TRANSACTION_FACADE
+    with patch.object(facade,'_persist',side_effect=OSError('fixture persist failure')):
+        check('persist-failure-held',commit(target,fp,final)[0]==503 and req('load')[0]==503)
+    facade.startup(); check('restart-preserves-durable-default',load()['state']['bookmarks']['config']['marker']=='original' and tx.snapshot(root)==before and target_tx.snapshot(target)==changed)
+    final=load()['status']['generation']; settings_before=settings.read_bytes()
+    original=facade._persist
+    def after_replace(*args):
+        original(*args);raise OSError('fixture ack failure after replace')
+    with patch.object(facade,'_persist',side_effect=after_replace):
+        check('post-replace-failure-held',commit(target,fp,final)[0]==503 and req('load')[0]==503 and settings.read_bytes()!=settings_before)
+    facade.startup();check('restart-readback-target-no-replay',load()['state']['bookmarks']['config']['marker']=='destination' and tx.snapshot(root)==before and target_tx.snapshot(target)==changed)
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional','review'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)
+    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional','review','commit'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)

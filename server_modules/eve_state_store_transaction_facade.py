@@ -145,17 +145,21 @@ class FullStoreFacade:
                 require(any((root / n).is_dir() for n in ('tabs','_meta','cards')) or not any(root.iterdir()), 'Not a recognized store root')
             else:
                 require(allow_absent and root == self.default, 'Configured root absent')
-            def validate(stage, payload):
-                self._validate_stage(stage, payload)
-                if self.raw_guard is not None: self.raw_guard(root, stage, full=identity == SCOPE)
-                if identity != SCOPE:
-                    self._check_selection(stage, selection, identity, original=root)
-                    self._check_removed_files(root, stage, selection, identity)
-            service = TransactionalStore(root, self._read_copy, self.status_raw, self.write_raw,
-                                         validate, bound_generation=True,
-                                         selection=identity, selection_epoch=uuid4().hex)
+            service = self._new_service(root, selection, identity)
             service.txn.snapshot(root)
         return service, selection
+
+    def _new_service(self, root, selection, identity):
+        def validate(stage, payload):
+            self._validate_stage(stage, payload)
+            if self.raw_guard is not None: self.raw_guard(root, stage, full=identity == SCOPE)
+            if identity != SCOPE:
+                self._check_selection(stage, selection, identity, original=root)
+                self._check_removed_files(root, stage, selection, identity)
+        service = TransactionalStore(root, self._read_copy, self.status_raw, self.write_raw,
+                                     validate, bound_generation=True,
+                                     selection=identity, selection_epoch=uuid4().hex)
+        return service
 
     def _check_selection(self, root, selection, identity, *, original=None):
         if identity == SCOPE: return

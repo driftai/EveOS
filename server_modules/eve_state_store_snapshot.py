@@ -17,14 +17,15 @@ def overlap(a, b):
     return a == b or a in b.parents or b in a.parents
 
 
-def external_root(facade, service, value):
+def external_root(facade, service, value, *, allow_default=False):
     require(isinstance(value, str) and value.strip() == value and value, 'Explicit snapshot path required')
     target = Path(value)
     require(target.is_absolute() and target.resolve() == target and target.name and not target.name.startswith('.'), 'Canonical snapshot root required')
     require(not any(p.name.lower().endswith(('.dex-prototype', '.dex-lock')) for p in (target, *target.parents)), 'Control paths held')
-    protected = [service.root, facade.default, facade.settings, service.txn.control,
+    protected = [service.root, facade.settings, service.txn.control,
                  service.root.with_name('.'+service.root.name+'.dex-lock'),
                  facade.settings.with_name('.'+facade.settings.name+'.dex-lock')]
+    if not (allow_default and target == facade.default): protected.append(facade.default)
     require(not any(overlap(target, p) for p in protected), 'Overlapping snapshot root held')
     for parent in target.parents:
         ordinary(parent)
@@ -34,19 +35,19 @@ def external_root(facade, service, value):
 
 
 @contextmanager
-def pair(facade, value):
+def pair(facade, value, *, allow_default=False):
     # A shared settings lock precedes two root locks in canonical order.
     # The active service lock includes recovery; the external root is never
     # recovered implicitly (an interrupted or preexisting journal is held).
     with facade.selection_operation():
         service = facade.ready()
         require(facade._identity() == ('store','','','',''), 'Full-store selection required')
-        target = external_root(facade, service, value)
+        target = external_root(facade, service, value, allow_default=allow_default)
         txn = Transaction(target)
         with ExitStack() as stack:
             for root in sorted((service.root, target), key=lambda p: os.path.normcase(str(p))):
                 stack.enter_context(service.operation() if root == service.root else root_lock(root, timeout=120))
-            require(external_root(facade, service, value) == target, 'Snapshot path changed')
+            require(external_root(facade, service, value, allow_default=allow_default) == target, 'Snapshot path changed')
             require(not exists(txn.control), 'External snapshot transaction held; explicit recovery required')
             yield service, txn
 
@@ -135,7 +136,7 @@ def review_selection(facade, target, *, expected):
         active = facade.ready()
         with active.operation():
             require(check_expected(active, expected) is not None, 'Active state absent')
-        with pair(facade, target) as (service, incoming):
+        with pair(facade, target, allow_default=True) as (service, incoming):
             check_expected(service, expected)
             baseline = incoming.snapshot(incoming.root)
             require(baseline is not None, 'Review target absent')
@@ -147,3 +148,40 @@ def review_selection(facade, target, *, expected):
                     'summary': {'files': baseline['count'],
                                 'bookmarks': len(state['bookmarks']['links']),
                                 'connections': len(state['library']['connections'])}}
+
+
+def commit_reviewed_selection(facade, target, *, expected, target_fingerprint):
+    """Commit an explicitly reviewed existing full root, never write its content."""
+    wanted = parse_generation(target_fingerprint)
+    require(wanted is not None, 'Existing reviewed target required')
+    with facade.selection_operation():
+        active = facade.ready()
+        with active.operation():
+            require(check_expected(active, expected) is not None, 'Active state absent')
+        with pair(facade, target, allow_default=True) as (service, incoming):
+            check_expected(service, expected)
+            if incoming.snapshot(incoming.root) != wanted:
+                raise StaleGeneration('Reviewed target changed')
+            canonical_snapshot(facade, incoming.root, baseline=wanted)
+            root, selection, identity = facade._resolve_selection(incoming.root)
+            require(root == incoming.root and identity == ('store','','','',''), 'Full root required')
+            candidate = facade._new_service(root, selection, identity)
+            require(not exists(incoming.control), 'External journal held')
+            require(facade.ready() is service, 'Selection changed')
+            check_expected(service, expected)
+            if incoming.snapshot(root) != wanted:
+                raise StaleGeneration('Reviewed target changed during validation')
+            try:
+                facade._persist(root, selection['requestedPath'])
+                pin = facade._settings_witness()
+                require(pin is not None, 'Selection settings missing after commit')
+            except Exception as exc:
+                facade.service = None
+                facade.hold = 'Reviewed selection commit uncertain; explicit restart/readback required'
+                raise UncertainTransaction(facade.hold) from exc
+            facade.service, facade.selection, facade._settings_pin = candidate, selection, pin
+            facade.switch_observation = None
+            return {'selected': True, 'activePath': selection['requestedPath'],
+                    'rootPath': str(root), 'selection': selection,
+                    'targetFingerprint': target_fingerprint, 'previousGeneration': expected,
+                    'requiresLoad': True}

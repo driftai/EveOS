@@ -73,3 +73,7 @@ scoped mutations remain held until their separate integration is qualified.
 Storage v5 adds `storage.selection.review`: conditionally review an existing external full-store target, compare its fingerprint and summary, and verify both roots and selection settings remain unchanged. The review is not a switch authorization or a browser apply. Explicit cross-root commit, return to the default root, and durable browser recovery remain separate acceptance boundaries. Lock sidecars and existing active-journal recovery are operational effects, not target datapack writes.
 
 Use `npm run test:reporter-contract` and explicit `node --test --test-reporter=tap` when consuming test verdicts programmatically. Reuse `tools/qualification/reporter_contract.py` to reject missing/duplicated counts and nonpassing verdicts.
+
+### Reviewed selection commit (storage v6)
+
+`storage.selection.commit` exercises explicit target fingerprint and generation checks, default-root return, competing commits, exact data preservation and ambiguous settings persistence. The commit response requires a fresh authoritative load; it is not proof of browser application. Existing low-level conditional path selection remains compatible; the Settings browser cross-root operation remains held until a durable local reconciliation protocol is qualified. No implicit target recovery or root creation.
