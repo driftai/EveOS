@@ -256,4 +256,139 @@ class ActualHandlerContracts(unittest.TestCase):
         self.assertEqual(projection(final['state']),projection(fixture(label)))
         self.assertEqual(self.legacy_calls,0)
 
+class StartupSelectionContracts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.parent = Path(self.tmp.name).resolve()
+        self.root = self.parent/'selected'; self.default = self.parent/'default'
+        self.settings = self.parent/'settings.json'
+        self.root.mkdir(); self.default.mkdir(); (self.root/'data').write_text('old')
+        (self.default/'sentinel').write_text('default must stay untouched')
+        self.txn = Transaction(self.root)
+        self.save_settings(self.root)
+
+    def save_settings(self, selected):
+        from server_modules.eve_state_store_session import save_store_settings
+        save_store_settings(self.parent, self.settings, 1, self.root, selected)
+
+    def load(self, strict=True):
+        from server_modules.eve_state_store_session import load_store_settings_path
+        return load_store_settings_path(self.default, self.settings, Path,
+            lambda p: self.root if p == self.root or self.root in p.parents else p,
+            logging.getLogger('startup-fixture'), recover_transactions=strict)
+
+    def prepare(self, phase):
+        old = scan(self.root); self.txn.control.mkdir(); self.txn.stage.mkdir()
+        (self.txn.stage/'data').write_text('new'); new = scan(self.txn.stage)
+        self.txn.write_plan(old, new); self.root.rename(self.txn.backup)
+        if phase == 'new-promoted': self.txn.stage.rename(self.root)
+
+    def test_old_moved_recovered_before_selection(self):
+        before = self.settings.read_bytes(); self.prepare('old-moved')
+        self.assertEqual(self.load(), (self.root, False))
+        self.assertEqual((self.root/'data').read_text(), 'old')
+        self.assertEqual(self.load(), (self.root, False))
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertFalse(self.txn.control.exists())
+        self.assertEqual((self.default/'sentinel').read_text(), 'default must stay untouched')
+
+    def test_new_promoted_recovered_before_selection(self):
+        self.prepare('new-promoted'); self.assertEqual(self.load(), (self.root, False))
+        self.assertEqual((self.root/'data').read_text(), 'new'); self.assertFalse(self.txn.control.exists())
+
+    def test_legacy_fallback_exposes_original_defect(self):
+        self.prepare('old-moved'); self.assertEqual(self.load(False), (self.default, True))
+        self.assertFalse(self.root.exists()); self.assertTrue(self.txn.backup.exists())
+
+    def test_scoped_selection_preserved(self):
+        child = self.root/'tabs'/'tab'; child.mkdir(parents=True); self.save_settings(child)
+        self.prepare('old-moved'); self.assertEqual(self.load(), (child, False))
+
+    def test_missing_scope_never_widens(self):
+        self.save_settings(self.root/'missing')
+        before = self.settings.read_bytes()
+        with self.assertRaises(UncertainTransaction): self.load()
+        self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_ambiguous_journal_held(self):
+        self.txn.control.mkdir(); (self.txn.control/'unexpected').write_text('keep')
+        with self.assertRaises(ValueError): self.load()
+        self.assertTrue((self.txn.control/'unexpected').exists())
+
+    def test_missing_configured_root_never_falls_back(self):
+        (self.root/'data').unlink(); self.root.rmdir()
+        with self.assertRaises(UncertainTransaction): self.load()
+        self.assertFalse(self.root.exists())
+
+    def test_corrupt_settings_and_outside_selection_held(self):
+        self.settings.write_text('{')
+        with self.assertRaises(ValueError): self.load()
+        self.save_settings(self.default)
+        with self.assertRaises(UncertainTransaction): self.load()
+
+    def test_unconfigured_default_recovery(self):
+        self.settings.unlink(); txn = Transaction(self.default)
+        txn.control.mkdir(); txn.stage.mkdir(); (txn.stage/'data').write_text('new')
+        txn.write_plan(scan(self.default), scan(txn.stage)); self.default.rename(txn.backup)
+        self.assertEqual(self.load(), (self.default, False))
+        self.assertTrue((self.default/'sentinel').exists())
+        self.assertFalse(txn.control.exists())
+
+
+class ActualPathResolverContracts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.parent = Path(self.tmp.name).resolve(); self.root = self.parent/'store'
+        (self.root/'_meta').mkdir(parents=True)
+        self.tab = self.make_tab(self.root, 'main')
+        self.nested = self.make_tab(self.tab, 'nested')
+        self.card = self.nested/'cards'/'Fixture'; (self.card/'entries').mkdir(parents=True)
+        (self.card/'card.json').write_text(json.dumps({'workspaceId':'nested','categoryName':'Fixture'}))
+
+    def make_tab(self, parent, name):
+        tab = parent/'tabs'/name; (tab/'cards').mkdir(parents=True)
+        (tab/'tab.json').write_text(json.dumps({'id':name})); return tab
+
+    def check_target(self, path, layer, workspace='', category=''):
+        from server_modules.eve_state_store_paths import resolve_store_target
+        _, root, selection = resolve_store_target(path)
+        self.assertEqual(root, self.root)
+        self.assertEqual((selection['layer'], selection['workspaceId'], selection['categoryName']),
+                         (layer, workspace, category))
+
+    def test_tab_scope_root_and_identity(self):
+        self.check_target(self.tab, 'tab', 'main')
+        self.check_target(self.nested, 'tab', 'nested')
+
+    def test_cards_scope_root_and_identity(self):
+        self.check_target(self.tab/'cards', 'tab', 'main')
+        self.check_target(self.nested/'cards', 'tab', 'nested')
+
+    def test_card_and_entries_scope(self):
+        self.check_target(self.card, 'card', 'nested', 'Fixture')
+        self.check_target(self.card/'entries', 'card', 'nested', 'Fixture')
+
+    def test_canonical_and_legacy_root(self):
+        from server_modules.eve_state_store_paths import resolve_store_path
+        self.check_target(self.root, 'store')
+        self.check_target(self.root/'tabs', 'store')
+        legacy = self.parent/'legacy'; (legacy/'cards').mkdir(parents=True)
+        self.assertEqual(resolve_store_path(legacy), legacy)
+        self.assertEqual(resolve_store_path(legacy/'cards'), legacy)
+
+    def test_actual_resolver_recovery_keeps_nested_selection(self):
+        from server_modules.eve_state_store_paths import resolve_raw_path, resolve_store_path
+        from server_modules.eve_state_store_session import save_store_settings, load_store_settings_path
+        settings = self.parent/'settings.json'; fallback = self.parent/'fallback'; fallback.mkdir()
+        save_store_settings(self.parent, settings, 1, self.root, self.nested/'cards')
+        before = settings.read_bytes(); txn = Transaction(self.root)
+        old = scan(self.root); txn.control.mkdir(); txn.stage.mkdir()
+        (txn.stage/'new').write_text('replacement'); txn.write_plan(old, scan(txn.stage))
+        self.root.rename(txn.backup)
+        self.assertEqual(load_store_settings_path(fallback, settings, resolve_raw_path, resolve_store_path,
+            logging.getLogger('real-path-fixture'), recover_transactions=True), (self.nested/'cards', False))
+        self.assertEqual(scan(self.root), old); self.assertEqual(settings.read_bytes(), before)
+        self.assertFalse(txn.control.exists()); self.assertEqual(list(fallback.iterdir()), [])
+
+
 if __name__ == '__main__': unittest.main(verbosity=2)

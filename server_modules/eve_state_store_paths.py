@@ -145,6 +145,8 @@ def coerce_store_root(path_obj, depth=0):
         return candidate.parent.resolve()
 
     if candidate_name == "cards":
+        if looks_like_tab_folder(candidate.parent):
+            return _store_root_from_tab_folder(candidate.parent)
         if candidate.parent.name.lower() == "tabs":
             return candidate.parent.parent.resolve()
         return candidate.parent.resolve()
@@ -152,28 +154,16 @@ def coerce_store_root(path_obj, depth=0):
     if candidate_name in {"entries", "folders", "state"}:
         return coerce_store_root(candidate.parent, depth + 1)
 
+    # A workspace tab contains cards (and may contain nested tabs), so
+    # recognize its specific shape before the generic store-root predicate.
+    if looks_like_tab_folder(candidate):
+        return _store_root_from_tab_folder(candidate)
+
     if looks_like_store_root(candidate):
         return candidate
 
     if looks_like_tabs_root(candidate):
         return candidate.parent.resolve()
-
-    if candidate.name.lower() == "cards":
-        tab_folder = candidate.parent
-        if looks_like_tab_folder(tab_folder):
-            return _store_root_from_tab_folder(tab_folder)
-        if candidate.is_dir():
-            try:
-                if any(child.is_dir() for child in candidate.iterdir()):
-                    return candidate.parent.resolve()
-            except Exception:
-                pass
-
-    if candidate.name.lower() == "entries":
-        return coerce_store_root(candidate.parent, depth + 1)
-
-    if looks_like_tab_folder(candidate):
-        return _store_root_from_tab_folder(candidate)
 
     if looks_like_card_folder(candidate):
         if candidate.parent.name.lower() == "cards":
