@@ -198,7 +198,7 @@ def _temporary_store_root(path_value):
 if _TRANSACTION_MODE:
     _TRANSACTION_FACADE = build_facade(DEFAULT_STORE_ROOT.resolve(), STORE_SETTINGS_FILE.resolve(), _resolve_store_target,
         _load_store_settings_path, _read_modular_state_raw, _write_modular_state_full_io, _ensure_clean_store_impl,
-        _collect_status_impl, FORMAT_VERSION, _STATE_LOCK)
+        _collect_status_impl, FORMAT_VERSION, _STATE_LOCK, scoped_enabled=os.environ.get("EVEOS_STORAGE_SCOPED_GATE") == "1")
 else:
     legacy_startup(_load_store_settings_path, set_active_store_root, _save_store_settings, _set_store_root_paths, DEFAULT_STORE_ROOT, logger)
 
@@ -308,9 +308,11 @@ def write_modular_state(state, progress_callback=None):
 
 def read_modular_state(apply_selection=True):
     if _TRANSACTION_MODE:
-        state, _ = _TRANSACTION_FACADE.load()
-        if state is None: raise FileNotFoundError("Modular state absent")
-        return state
+        with _STATE_LOCK:
+            if not apply_selection and _TRANSACTION_FACADE.selected().get("layer") != "store": raise RuntimeError("Unscoped read held")
+            state, _ = _TRANSACTION_FACADE.load()
+            if state is None: raise FileNotFoundError("Modular state absent")
+            return state
     unified = _read_modular_state_raw(
         store_root=STORE_ROOT,
         meta_dir=META_DIR,

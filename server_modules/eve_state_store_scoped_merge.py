@@ -43,6 +43,16 @@ def _outside(full, selected):
     return total-subset
 
 
+def _outside_order(full, selected):
+    remaining = _items(selected)
+    result = []
+    for record in full:
+        key = json.dumps(record,sort_keys=True,ensure_ascii=True,allow_nan=False)
+        if remaining[key]: remaining[key] -= 1
+        else: result.append(key)
+    return result
+
+
 def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='', extract=None, merge=None):
     """Use real layer semantics, but fail closed on loss, normalization or scope widening.
 
@@ -84,4 +94,6 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     for s,k in COLLECTIONS:
         require(_equal(after[s][k],incoming[s][k]), 'Scoped merge lost or changed input: '+k)
         require(_outside(result[s][k],after[s][k])==outside[s,k], 'Scoped merge changed unrelated data: '+k)
+        if isinstance(base[s][k], list):
+            require(_outside_order(base[s][k],old[s][k])==_outside_order(result[s][k],after[s][k]), 'Scoped merge reordered unrelated data: '+k)
     return result
