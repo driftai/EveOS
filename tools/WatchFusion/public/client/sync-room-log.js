@@ -12,11 +12,10 @@
   const BURST = /^(?:host-source-(?:rejoin-accepted|landing-incomplete|backoff|settled)|host-rejoin-accepted|rejoin-landing|zero-converge-pulse)$/;
   let burstUntil = -Infinity, lastHealthKey = '', lastHealthCritical = false;
   let soloCopyScope = ''; let entries = [], events = [], roomScope = '', lastPeers = new Map(), lastRowsByMember = new Map(), lastKey = '', lastAt = 0, requestAt = -Infinity;
-  let lastRendered = '', lastSegmentKey = '', segmentSequence = 0;
+  let lastRendered = '', lastSegmentKey = '', segmentSequence = 0, preview=null;
   let observedSong = 0, lastSongKey = '', trackSummaries=[], previousActivity=null;
   let plateauScope = '', plateauSamples = [];
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
-  // Explicit opt-in title in copied diagnostics, never a URL, artwork, token, or full metadata blob.
   const title = value => typeof value === 'string' ? value.replace(/(?:https?:\/\/|www\.)\S+/gi,'[link]').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,110)||null : null;
   const timeMs = sec => Number.isFinite(sec) && sec>=0 && sec<43200 ? Math.round(sec*1000) : null;
   function song() {
@@ -30,7 +29,6 @@
       title:title(m.title||state?.source?.title),durationMs:dur,elapsedMs:pos,remainingMs:dur!==null&&pos!==null?Math.max(0,dur-pos):null};
   }
   const clock = ms => Number.isFinite(ms)?Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0'):'?';
-  // Keep one trace across consecutive songs within the same room; no room IDs exported.
   const currentScope = () => roomId && session ? [roomId,session.memberId].join(':') : '';
   function recover(peer) {
     const d=peer.hostRecovery;if(!d)return null;
@@ -220,19 +218,20 @@
         ? window.WatchFusionFreezeTelemetry?.capture?.(peer, coordination) ?? null : null,
       signals};
   }
+  let renderQueued=false; function renderSoon(){if(!panel.open||copyBusy||manualContent!==null||renderQueued)return;renderQueued=true;setTimeout(()=>{renderQueued=false;render();},250);}
   function render() {
-    if (!panel.open) return;
-    refreshScope();
-    if(window.WatchFusionSoloDiagnostics?.active?.()){const view=window.WatchFusionSoloDiagnostics.logView();if(manualContent===null&&document.activeElement!==area&&view.display!==lastRendered){area.value=view.display||'Gathering linked timing…';lastRendered=view.display;}if(count)count.textContent=manualContent!==null?'Snapshot held · Ctrl+C to copy · close/reopen log for live view':view.count;return;} prune();
-    const recent = entries.slice(-15).map(item => {
+    if (!panel.open || copyBusy) return;
+    refreshScope(); if(manualContent!==null){const label='Snapshot held · '+(manualSelected?'Ctrl+C to copy':'Select to copy')+' · '+manualStamp;if(count&&count.textContent!==label)count.textContent=label;return;}
+    if(window.WatchFusionSoloDiagnostics?.active?.()){const view=window.WatchFusionSoloDiagnostics.logView();if(manualContent===null&&document.activeElement!==area&&view.display!==lastRendered){area.value=view.display||'Gathering linked timing…';lastRendered=view.display;}if(count&&count.textContent!==view.count)count.textContent=view.count;return;} prune();
+    if(!preview||preview.row!==entries.at(-1)||preview.event!==events.at(-1)||preview.n!==entries.length||preview.e!==events.length){const recent = entries.slice(-15).map(item => {
       const peers = item.peers.map(p => `${p.device}: ${p.targetErrorMs === null ? 'timing unmeasured; raw ' + (p.rawOffsetMs ?? '?') : 'target ' + p.targetErrorMs}ms · startup ${p.startupWaitMs ?? '?'}ms · ${p.corrections ?? '-'} corrections${p.decoderRecovery?.steps||p.decoderRecovery?.stallMs>=6000?' · recovery '+(p.decoderRecovery.outcome??'unknown')+' ('+(p.decoderRecovery.steps??0)+'/2)':''}${p.signals.length ? ' [' + p.signals.join(',') + ']' : ''}`).join(' / ');
       const h=item.peers.find(p=>p.freeze)?.freeze;
       return `${item.at.slice(11,19)} #${item.segmentSequence||'?'} song${item.song?.playlistIndex||item.song?.observedSong||'?'} ${item.song?.title||'title unavailable'} ${clock(item.song?.elapsedMs)}/${clock(item.song?.durationMs)} (-${clock(item.song?.remainingMs)}) ${item.ref || 'room-clock'}${item.source ? ' src:' + item.source : ''}${item.groupPhase ? ' · ' + item.groupPhase : ''} · measured ${item.timelinePlayerCount}/${item.expectedMemberCount??item.roster?.members??'?'}${item.activity?' · '+item.activity.localParticipation+' · '+item.activity.sourceContinuity:''} | ${peers}${h ? ' · host:'+h.state+(h.guard ? ' ('+h.guard+')' : '') : ''}`;
     }).join('\n');
     const transitions = events.slice(-10).map(e => `${e.at.slice(11,19)} #${e.segmentSequence||'?'} ! ${e.kind}${e.reason?' · '+e.reason:''}${e.repeatCount?' ×'+e.repeatCount:''}`).join('\n');
-    const display = [recent,transitions].filter(Boolean).join('\n');
-    if (manualContent===null && document.activeElement!==area && display !== lastRendered) {area.value = display || 'Gathering room timing…'; lastRendered = display;}
-    if (count) count.textContent = manualContent!==null?'Snapshot held · Ctrl+C to copy · close/reopen log for live view':entries.length + ' snapshots · ' + events.length + ' transitions';
+    preview={row:entries.at(-1),event:events.at(-1),n:entries.length,e:events.length,display:[recent,transitions].filter(Boolean).join('\n')};} const display=preview.display;
+    if (manualContent===null && (document.activeElement!==area||!area.value) && display !== lastRendered) {area.value = display || 'Gathering room timing…'; lastRendered = display;}
+    const label=entries.length + ' snapshots · ' + events.length + ' transitions';if(count&&count.textContent!==label)count.textContent=label;
   }
   function emit(now, peers, coordination, roster) {
     recordSegment(); const room = state?.playback, anchorAt = room?.projectedAt ?? state?.serverTime, commonRoomMs = Number.isFinite(room?.position)&&Number.isFinite(anchorAt)&&Number.isFinite(room.rate)&&room.rate>0 ? room.position*1000+(!room.paused&&!room.ended?Math.max(0,now-anchorAt)*room.rate:0) : null;
@@ -273,7 +272,7 @@
       row.linkedSourceEvidence?.audioRoute !== entries.at(-1)?.linkedSourceEvidence?.audioRoute ||
       row.linkedSourceEvidence?.mode !== entries.at(-1)?.linkedSourceEvidence?.mode || row.linkedSourceEvidence?.sourcePlayerSilenced !== entries.at(-1)?.linkedSourceEvidence?.sourcePlayerSilenced ||
       row.expectedMemberCount !== entries.at(-1)?.expectedMemberCount || row.roster?.members !== entries.at(-1)?.roster?.members || row.outputs !== entries.at(-1)?.outputs || row.roster?.reporting !== entries.at(-1)?.roster?.reporting || [...nextRowsByMember].some(([id,p])=>{const q=lastRowsByMember.get(id);return q&&(q.startupPhase!==p.startupPhase||q.audioReadiness!==p.audioReadiness||q.decoderRecovery?.outcome!==p.decoderRecovery?.outcome||q.decoderRecovery?.steps!==p.decoderRecovery?.steps||((q.action==='tv-decoder-settling')!==(p.action==='tv-decoder-settling'))||acquisitionChanged(p,q));});
-    if (!changed && now - lastAt < (performance.now() < burstUntil ? 500 : lastHealthCritical ? 1100 : 4500)) return;
+    if (!changed && now - lastAt < (window.WatchFusionSyncEventRetention?.sampleInterval?.(row,room?.paused===true||room?.ended===true,performance.now()<burstUntil,lastHealthCritical)??(performance.now()<burstUntil?500:lastHealthCritical?1100:4500))) return;
     lastKey = key; lastAt = now; previousActivity=activity;lastRowsByMember=nextRowsByMember;
     row.localRuntime=runtimeEvidence(); entries.push(row); summarizeTrack(row); prune();
     const local=rows.find(p=>p.freeze), health=local?.freeze;
@@ -286,20 +285,20 @@
   function summarizeTrack(row) {
     if (!row.song?.observedSong) return;
     let t=trackSummaries.at(-1); if(t?.observedSong!==row.song.observedSong){t={observedSong:row.song.observedSong,title:row.song.title,firstAt:row.at,lastAt:row.at,samples:0,within5:0,within10:0,within25:0,within50:0,qualifiedWithin50:0,above100:0,unmeasured:0,unready:0,maxSpreadMs:null,firstWithin50At:null,maxSampleGapMs:0};trackSummaries.push(t);if(trackSummaries.length>32)trackSummaries.shift();}
-    t.maxSampleGapMs=Math.max(t.maxSampleGapMs,Date.parse(row.at)-Date.parse(t.lastAt));t.lastAt=row.at;t.samples++;
+    t.maxSampleGapMs=Math.max(t.maxSampleGapMs,Date.parse(row.at)-Date.parse(t.lastAt));t.lastAt=row.at;t.samples++;if(row.activity?.localParticipation==='room-paused')t.idleSamples=(t.idleSamples||0)+1;
     if(row.activity){const a=row.activity;for(const [key,yes] of [['backgroundInactive',a.localParticipation==='background-inactive'],['foregroundReacquiring',a.localParticipation==='foreground-reacquiring'],['sourceViewerWithin50',a.sourceContinuity==='viewer-source-within-50'],['sourceViewerMonitoring',a.sourceContinuity==='viewer-source-monitoring'],['sourceViewerOutside100',a.sourceContinuity==='viewer-source-outside-100'],['sourceViewerUnmeasured',['source-unverified','viewer-source-unmeasured'].includes(a.sourceContinuity)],['coverageGapsOver10s',a.coverageGapMs>10000]])t[key]=(t[key]??0)+Number(yes);}
     const v=row.timelineSpreadMs; if(!Number.isFinite(v))t.unmeasured++;else{if(v<=5)t.within5++;if(v<=10)t.within10++;if(v<=25)t.within25++;if(v<=50){t.within50++;t.firstWithin50At??=row.at;}if(v>100)t.above100++;t.maxSpreadMs=Math.max(t.maxSpreadMs??0,v);}
     const full=Number.isFinite(row.expectedMemberCount)&&row.expectedMemberCount>=2&&row.timelinePlayerCount===row.expectedMemberCount&&Number.isFinite(v);
-    t.fullRoomComparable=(t.fullRoomComparable??0)+Number(full);t.fullRoomUnmeasured=(t.fullRoomUnmeasured??0)+Number(!full);t.fullRoomWithin50=(t.fullRoomWithin50??0)+Number(full&&v<=50);t.fullRoomAbove100=(t.fullRoomAbove100??0)+Number(full&&v>100);t.firstAllWithin50At??=full&&v<=50?row.at:null;t.firstQualifiedWithin50At??=null;t.fullRoomQualifiedWithin50??=0;
+    window.WatchFusionSyncEventRetention?.summarizeFailure?.(t,row);window.WatchFusionSyncEventRetention?.summarizePrecision?.(t,row);t.fullRoomComparable=(t.fullRoomComparable??0)+Number(full);t.fullRoomUnmeasured=(t.fullRoomUnmeasured??0)+Number(!full);t.fullRoomWithin50=(t.fullRoomWithin50??0)+Number(full&&v<=50);t.fullRoomAbove100=(t.fullRoomAbove100??0)+Number(full&&v>100);t.firstAllWithin50At??=full&&v<=50?row.at:null;t.firstQualifiedWithin50At??=null;t.fullRoomQualifiedWithin50??=0;
     if(row.timelinePlayerCount<(row.roster?.members??row.peers.length)||row.peers.some(p=>!p.playing||p.buffering||p.reportAgeMs===null||p.reportAgeMs>1500||p.sensor?.timelineState!=='advancing'||p.sensor?.clockState!=='bounded'))t.unready++;else if(Number.isFinite(v)&&v<=50){t.qualifiedWithin50++;if(full){t.fullRoomQualifiedWithin50=(t.fullRoomQualifiedWithin50??0)+1;t.firstQualifiedWithin50At??=row.at;}}
   }
   function refreshScope() {
     const scope = currentScope();
     const solo=scope?'':window.WatchFusionSoloDiagnostics?.scopeToken?.()||''; if(solo!==soloCopyScope){soloCopyScope=solo;resetCopy();area.value='';} if (scope === roomScope) return;
     roomScope = scope;
-    entries = []; events = []; eventRetention?.reset(); trackSummaries=[]; previousActivity=null; droppedSnapshots=droppedEvents=0;
+    entries = []; events = []; eventRetention?.reset(); eventRetention?.clearArchive?.(); trackSummaries=[]; previousActivity=null; droppedSnapshots=droppedEvents=0;
     lastPeers.clear();lastRowsByMember.clear();
-    lastKey = lastRendered = '';lastSegmentKey='';segmentSequence=0;lastHealthKey='';lastHealthCritical=false;observedSong=0;lastSongKey='';plateauScope='';plateauSamples=[];
+    lastKey = lastRendered = '';preview=null;lastSegmentKey='';segmentSequence=0;lastHealthKey='';lastHealthCritical=false;observedSong=0;lastSongKey='';plateauScope='';plateauSamples=[];
     window.WatchFusionFreezeTelemetry?.reset?.();
     resetCopy(); lastAt = 0; requestAt = -Infinity; area.value = '';
   }
@@ -307,12 +306,12 @@
     const at=Date.now(), n=entries.length, e=events.length;
     if(full || n&&at-Date.parse(entries[0].at)>=MAX_AGE) entries=entries.filter(row=>at-Date.parse(row.at)<MAX_AGE);
     if(full || e&&at-Date.parse(events[0].at)>=MAX_AGE) events=events.filter(row=>at-Date.parse(row.at)<MAX_AGE);
-    if(entries.length>MAX_ENTRIES) entries=entries.slice(-MAX_ENTRIES); if(events.length>MAX_EVENTS) events=events.slice(-MAX_EVENTS);
+    if(entries.length>MAX_ENTRIES) entries.splice(0,entries.length-MAX_ENTRIES); if(events.length>MAX_EVENTS) events.splice(0,events.length-MAX_EVENTS);
     droppedSnapshots+=n-entries.length; droppedEvents+=e-events.length;
   }
   function note(kind, detail={}) {
     refreshScope(); if(!roomScope){try{window.WatchFusionSoloLinkSync?.transport?.(kind);window.WatchFusionSoloDiagnostics?.note?.(kind,detail);}catch{}return;}
-    if(!roomScope || !/^(?:ui-intent|source-(?:play|pause|volume|track-transition|seek-confirmed|seek-unconfirmed|seek-retry|transport-unconfirmed|transport-retry|command-timeout|volume-unconfirmed)|embedded-control|mirror-(?:request|applied|expired|anchor-rebased)|room-transition|host-rejoin-(?:gated|triggered|accepted|rejected|settled|incomplete|verifying|retry-armed|budget-exhausted|drift-returned)|playlist-(?:transition|resume-attempt|resume-confirmed|resume-blocked|resume-expired|pause-preserved|pause-deferred|preview-guarded)|media-player-error|linked-acquisition|solo-sync-one-rejoin|zero-converge-pulse|zero-actuator-(?:finished|verified|verification-lost|sample-rejected|measurement-rearmed)|runtime-(?:visibility|freeze|resume|timer-gap)|host-zero-(?:pulse-gated|rate-recheck-verified)|host-hold-(?:started|result)|tv-next-release-model-adjusted|tv-decoder-(?:reload|rebuild|rearmed|recovered|budget-spent|manual-restart|resumed)|room-audio-(?:unlocked|reapplied|needs-tap|deferred|retry-pending)|startup-prime-result|source-stall-held|host-link-(?:lost|resumed|restore-attempt|denied|suppressed)|host-source-(?:rejoin-triggered|rejoin-accepted|rejoin-refused|settled|landing-incomplete|backoff|contradicted)|mirror-drift-observing|rejoin-landing|correction-deadline-missed|host-background-direct-rejoin|sync-health-state)$/.test(kind)) return;
+    if(!roomScope || !/^(?:ui-intent|source-(?:play|pause|volume|track-transition|seek-confirmed|seek-unconfirmed|seek-retry|transport-unconfirmed|transport-retry|command-timeout|volume-unconfirmed)|embedded-control|mirror-(?:request|applied|expired|anchor-rebased)|room-transition|host-rejoin-(?:gated|triggered|accepted|rejected|settled|incomplete|verifying|retry-armed|budget-exhausted|drift-returned)|playlist-(?:transition|resume-attempt|resume-confirmed|resume-blocked|resume-expired|pause-preserved|pause-deferred|preview-guarded)|media-player-error|linked-acquisition|solo-sync-one-rejoin|zero-converge-pulse|zero-actuator-(?:finished|verified|verification-lost|sample-rejected|measurement-rearmed)|runtime-(?:visibility|freeze|resume|timer-gap|copy-stage)|host-zero-(?:pulse-gated|rate-recheck-verified)|host-hold-(?:started|result)|tv-next-release-model-adjusted|tv-decoder-(?:reload|rebuild|rearmed|recovered|budget-spent|manual-restart|resumed)|room-audio-(?:unlocked|reapplied|needs-tap|deferred|retry-pending)|startup-prime-result|source-stall-held|host-link-(?:lost|resumed|restore-attempt|denied|suppressed)|host-source-(?:rejoin-triggered|rejoin-accepted|rejoin-refused|settled|landing-incomplete|backoff|contradicted)|mirror-drift-observing|rejoin-landing|correction-deadline-missed|host-background-direct-rejoin|sync-health-state)$/.test(kind)) return;
     recordSegment();
     const fields={};
     for(const key of ['action','reason','playing','paused','positionMs','sampleAgeMs','sourceAgeMs','volumePct','rate','sequence','ackLatencyMs','roundTripMs','reference','hostErrorMs','peerErrorMs','gapMs','peerCount','observedPeerCount','observedPeerErrorMs','peerSpreadMs','dwellMs','attempts','status','backoffMs','muted','generation','step','errorMs','driftMs','beforeMs','residualMs','progressMs','expectedMs','leadMs','landedShortMs','releaseLeadMs','releaseErrMs','holdMs','startLatencyMs','mirrorDriftMs','sourcePhaseMs','clockGapMs','clockEvidence','sampleClock','relayAgeGapMs','durationMs','playerErrorMs','heldMs','owner','guard','hidden','phaseMs','extraMs','targetProgressMs']) {
@@ -321,7 +320,7 @@
           typeof v==='string' && /^[a-z-]{1,35}$/.test(v)) fields[key]=v;
     }
     if (BURST.test(kind)) burstUntil = performance.now() + 6000;
-    const row={at:new Date().toISOString(),kind,segmentSequence,song:song(),...fields}; if(eventRetention)eventRetention.append(events,row,fields);else events.push(row);prune();render();
+    const row={at:new Date().toISOString(),kind,segmentSequence,song:song(),...fields}; if(eventRetention)eventRetention.append(events,row,fields);else events.push(row);prune();renderSoon();
   }
   function wantsSample() {
     refreshScope();
@@ -335,7 +334,6 @@
     if (peers.length || (state?.linkedSourceActive===true && (document.hidden===true || previousActivity?.localParticipation==='background-inactive' || previousActivity?.localParticipation==='foreground-reacquiring'))) emit(estimatedServerNow(), peers, coordination, roster);
     else render();
   }
-  // Local allowlist only: no parent access, room IDs, URLs, tokens, storage, player metadata or network requests.
   function localActuatorEvidence() {
     const num=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=10000000?Math.round(v*1000)/1000:null;
     const word=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(v)?v:null;
@@ -367,11 +365,10 @@
     refreshScope(); if(window.WatchFusionSoloDiagnostics?.active?.())return window.WatchFusionSoloDiagnostics.payload();
     prune(true);
     return {format:'WatchFusion room sync trace v3',generatedAt:new Date().toISOString(),windowMs:MAX_AGE,
-      disclosure:'Player timing, source-supplied song titles and durations, user control intents and redacted transitions only; no audio, URLs, tokens or microphone measurements. Titles are included only when the user copies this local log. Repetitive observations may include firstAt, repeatCount and numeric repeatRanges and sequenceTotal for counter deltas; at and scalar fields describe the latest observation. Retention counts stored rows, not underlying repetitions. Up to 32 per-video sampled summaries survive detailed-row expiry; cleared on room change or Clear. Room spread uses a common timestamp and room anchor; individual target and linked-source errors remain separate. Clock-only spread upper estimates omit decoder sampling and output latency. Activity labels distinguish local availability and sampled viewer source-following; missing intervals are not passes. Qualified samples are not a strict error bound. Player timing does not measure speaker latency; clock bounds include unknown asymmetry.',
-      diagnosticsVersion:'v13.10.8x-room-recovery',traceVersion:'adaptive-room-06je-trace',clientBuild:window.watchFusionPresentation?.build==='wf-06jid'?'wf-06jid':null,serverBuild:window.watchFusionPresentation?.serverBuild?.()==='wf-06jid'?'wf-06jid':null,retention:{maxSnapshots:MAX_ENTRIES,maxEvents:MAX_EVENTS,droppedSnapshots,droppedEvents},localRuntime:runtimeEvidence(),localActuator:localActuatorEvidence(),trackSummaries:trackSummaries.map(t=>({...t})),snapshots:entries,events};
+      disclosure:'Player timing, source-supplied song titles and durations, user control intents and redacted transitions only; no audio, URLs, tokens or microphone measurements. Titles are included only when the user copies this local log. Repetitive observations may include firstAt, repeatCount and numeric repeatRanges and sequenceTotal for counter deltas; at and scalar fields describe the latest observation. Retention counts stored rows, not underlying repetitions. Up to 32 per-video sampled summaries and compact first/last/worst failure evidence plus selected local correction outcomes and role-level precision observations survive detailed-row expiry; idle heartbeats may be spaced 30 seconds; cleared on room change or Clear. Room spread uses a common timestamp and room anchor; individual target and linked-source errors remain separate. Clock-only spread upper estimates omit decoder sampling and output latency. Activity labels distinguish local availability and sampled viewer source-following; missing intervals are not passes. Qualified samples are not a strict error bound. Player timing does not measure speaker latency; clock bounds include unknown asymmetry.',
+      diagnosticsVersion:'v13.10.8x-room-recovery',traceVersion:'adaptive-room-06je-trace',clientBuild:window.watchFusionPresentation?.build==='wf-06jid'?'wf-06jid':null,serverBuild:window.watchFusionPresentation?.serverBuild?.()==='wf-06jid'?'wf-06jid':null,retention:{maxSnapshots:MAX_ENTRIES,maxEvents:MAX_EVENTS,droppedSnapshots,droppedEvents},localRuntime:runtimeEvidence(),localActuator:localActuatorEvidence(),trackSummaries:trackSummaries.map(t=>({...t})),correctionHistory:eventRetention?.snapshot?.()??[],snapshots:entries,events};
   }
-  function exported() { return JSON.stringify(exportPayload(),null,2); }
-  // Yield to playback while exporting a fixed, redacted snapshot.
+  function exported() { return JSON.stringify(exportPayload(),null,2); } // Explicit synchronous compatibility export; UI copy yields to playback.
   async function cooperativeExport() {
     const payload=exportPayload();
     const rows=payload.snapshots.slice(), transitions=payload.events.slice(); const header=JSON.stringify({...payload,snapshots:undefined,events:undefined});
@@ -389,29 +386,34 @@
     chunks.push(']}');
     return chunks.join('');
   }
-  let copyBusy=false, manualContent=null, copyGeneration=0;
-  function resetCopy() { copyGeneration++; manualContent=null; lastRendered=''; if(copy)copy.textContent='Copy log'; }
+  let copyBusy=false, manualContent=null, manualSelected=false, manualStamp='', copyGeneration=0; const fresh=copy?.after?document.createElement('button'):null, live=fresh?document.createElement('button'):null; const save=panel.appendChild&&typeof URL!=='undefined'&&typeof URL.createObjectURL==='function'&&typeof Blob==='function'?document.createElement('button'):null;
+  function resetCopy() { copyGeneration++; manualContent=null; manualSelected=false; manualStamp=''; lastRendered=''; if(copy)copy.textContent='Copy log';if(fresh)fresh.hidden=live.hidden=true;if(save)save.hidden=true; }
   function selectManual() {
     if (manualContent===null) return;
-    area.value=manualContent; area.focus({preventScroll:true}); area.select();
-    if(copy)copy.textContent='Select to copy'; render();
+    if(area.value!==manualContent)area.value=manualContent; area.focus({preventScroll:true}); area.select();
+    manualSelected=true;if(copy)copy.textContent='Select to copy';if(fresh)fresh.hidden=live.hidden=false;render();
   }
-  async function copyLog(event) {
+  function gestureCopy(content) { let handled=false;const send=e=>{if(e.isTrusted!==true||!e.clipboardData)return;try{e.preventDefault();e.clipboardData.setData('text/plain',content);handled=true;}catch{}}; document.addEventListener('copy',send,true);try{return document.execCommand('copy')===true&&handled;}catch{return false;}finally{document.removeEventListener('copy',send,true);}
+  } async function copyLog(event,forceFresh=false) {
     event?.preventDefault?.(); event?.stopPropagation?.();
     refreshScope(); if(copyBusy)return;
-    if(manualContent!==null){selectManual();return;}
+    if(forceFresh&&manualContent!==null){resetCopy();area.value='';} if(manualContent!==null){selectManual();return;}
     copyBusy=true; const generation=copyGeneration, soloContext=soloCopyScope;
     if(copy){copy.disabled=true;copy.textContent='Copying...';}
     try {
       note('ui-intent',{action:'copy-log'});
-      const content=await cooperativeExport();
+      const current=()=>generation===copyGeneration&&currentScope()===roomScope&&(window.WatchFusionSoloDiagnostics?.scopeToken?.()||'')===soloContext;
+      const gesture=!navigator.clipboard?.write&&!navigator.clipboard?.writeText&&typeof document.execCommand==='function'&&typeof document.addEventListener==='function'&&typeof document.removeEventListener==='function'&&(event?.isTrusted===true||(event?.isTrusted!==false&&navigator.userActivation?.isActive===true));
+      const started=performance.now(),direct=gesture?JSON.stringify(exportPayload()):null,serialized=direct===null?null:Math.round(performance.now()-started);let clipboardAttempt=null,clipboardAt=null,gestureCopied=false;
+      if(direct!==null&&current()){clipboardAt=performance.now();gestureCopied=gestureCopy(direct);}const contentPromise=direct===null?cooperativeExport():Promise.resolve(direct);
+      // Reserve the user gesture before the cooperative export yields. No playback or focus change.
+      if(navigator.clipboard?.write&&typeof ClipboardItem==='function'&&typeof Blob==='function')try{const blob=contentPromise.then(value=>{if(!current())throw Error('copy-scope-changed');clipboardAt=performance.now();return new Blob([value],{type:'text/plain'});});blob.catch(()=>{});clipboardAttempt=Promise.resolve(navigator.clipboard.write([new ClipboardItem({'text/plain':blob})])).then(()=>true,()=>false);}catch{}
+      const content=await contentPromise;if(!current())return;note('runtime-copy-stage',{reason:'serialized',durationMs:serialized??Math.round(performance.now()-started)});
+      let copied=gestureCopied||(clipboardAttempt?await clipboardAttempt:false);
+      if(!copied&&!clipboardAttempt&&navigator.clipboard?.writeText)try{clipboardAt=performance.now();await navigator.clipboard.writeText(content);copied=true;}catch{}
+      if(current())note('runtime-copy-stage',{reason:copied?(gestureCopied?'gesture-clipboard-complete':'clipboard-complete'):'clipboard-unavailable',durationMs:clipboardAt===null?0:Math.round(performance.now()-clipboardAt)});
       if(generation!==copyGeneration || currentScope()!==roomScope || (window.WatchFusionSoloDiagnostics?.scopeToken?.()||'')!==soloContext)return;
-      let copied=false;
-      if(navigator.clipboard?.writeText) {
-        try {await navigator.clipboard.writeText(content);copied=true;} catch {}
-      }
-      if(generation!==copyGeneration || currentScope()!==roomScope || (window.WatchFusionSoloDiagnostics?.scopeToken?.()||'')!==soloContext)return;
-      if(!copied) {
+      if(!copied&&!gesture&&content.length<=262144) {
         const previous=document.activeElement, temporary=document.createElement('textarea');
         temporary.value=content; temporary.setAttribute('aria-hidden','true');
         Object.assign(temporary.style,{position:'fixed',top:'-10000px',left:'-10000px',width:'1px',height:'1px'});
@@ -425,14 +427,14 @@
       if(copied) {
         copy.textContent='Copied';
         setTimeout(()=>{if(copy && generation===copyGeneration && !copyBusy && manualContent===null)copy.textContent='Copy log';},1500);
-      } else {manualContent=content; selectManual();}
+      } else {manualContent=content;manualStamp=content.match(/"generatedAt"\s*:\s*"([^"]+)"/)?.[1]||'time unavailable';if(content.length<=262144)selectManual();else if(copy)copy.textContent='Select to copy';if(fresh)fresh.hidden=live.hidden=false;if(save)save.hidden=content.length<=262144;}
     } catch {if(copy && generation===copyGeneration)copy.textContent='Copy failed';}
-    finally {copyBusy=false; if(copy)copy.disabled=false;}
+    finally {copyBusy=false; if(copy)copy.disabled=false;render();}
   }
-  copy?.addEventListener('click', copyLog);
-  clear?.addEventListener('click', () => {resetCopy();if(window.WatchFusionSoloDiagnostics?.active?.()){window.WatchFusionSoloDiagnostics.clear();area.value='';render();return;}entries=[];events=[];eventRetention?.reset();trackSummaries=[];previousActivity=null;lastAt=0;requestAt=-Infinity;droppedSnapshots=droppedEvents=0;lastPeers.clear();lastRowsByMember.clear();lastKey='';lastRendered='';observedSong=0;lastSongKey='';area.value='';render();});
-  panel.addEventListener('toggle',()=>{if(!panel.open)resetCopy();render();});
-  area.addEventListener?.('blur',render);
+  copy?.addEventListener('click', copyLog);if(fresh){fresh.id='syncRoomLogFresh';fresh.type='button';fresh.className=copy.className;fresh.textContent='Copy fresh log';fresh.hidden=true;fresh.addEventListener('click',e=>copyLog(e,true));copy.after(fresh);live.id='syncRoomLogLive';live.type='button';live.className=copy.className;live.textContent='Return to live';live.hidden=true;live.addEventListener('click',()=>{resetCopy();area.value='';render();});fresh.after?.(live);if(!fresh.after)copy.after(live);}
+  if(save){save.id='syncRoomLogSave';save.type='button';save.className=copy?.className||'';save.textContent='Save log JSON';save.hidden=true;panel.appendChild(save);save.addEventListener('click',e=>{e.preventDefault?.();e.stopPropagation?.();refreshScope();if(copyBusy||manualContent===null||save.hidden)return;let url;try{url=URL.createObjectURL(new Blob([manualContent],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='WatchFusion-Room-'+manualStamp.replace(/[^0-9TZ-]/g,'-')+'.json';document.body.appendChild(link);try{link.click();}finally{link.remove();}resetCopy();area.value='';render();}catch{if(count)count.textContent='Save unavailable · Select to copy';}finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),60000);}});} clear?.addEventListener('click', () => {resetCopy();if(window.WatchFusionSoloDiagnostics?.active?.()){window.WatchFusionSoloDiagnostics.clear();area.value='';render();return;}entries=[];events=[];eventRetention?.reset();eventRetention?.clearArchive?.();trackSummaries=[];previousActivity=null;lastAt=0;requestAt=-Infinity;droppedSnapshots=droppedEvents=0;lastPeers.clear();lastRowsByMember.clear();lastKey='';lastRendered='';preview=null;observedSong=0;lastSongKey='';area.value='';render();});
+  panel.addEventListener('toggle',()=>{if(!panel.open){resetCopy();area.value='';}render();});
+  area.addEventListener?.('blur',render); area.addEventListener?.('copy',e=>{if(!e.isTrusted||manualContent===null||!manualSelected||area.selectionStart!==0||area.selectionEnd!==manualContent.length)return;const generation=copyGeneration;setTimeout(()=>{if(!e.defaultPrevented&&generation===copyGeneration&&manualSelected){resetCopy();area.value='';render();}},0);});
   for(const [event,kind] of [['visibilitychange','visibility'],['freeze','freeze'],['resume','resume']]) document.addEventListener?.(event,()=>{requestAt=-Infinity;note('runtime-'+kind,{hidden:document.hidden===true});});
   window.watchFusionRoomSyncLog = {export:exported, wantsSample, observe, note, render};
 })();

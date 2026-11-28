@@ -393,7 +393,7 @@
     }
     renderControls(display);
     if(sample.tabMuted===false&&sample.paused===false)status('Linked tab is still playing sound · WatchFusion asked the extension to mute it. If you hear two copies, reload EveOS Bridge in chrome://extensions.');
-    const pageUrl=String(lastMetadata.pageUrl||''); if(document.hidden&&backgroundLinkActive())window.WatchFusionZeroConverge?.sourceWake?.();
+    const pageUrl=String(lastMetadata.pageUrl||''); if(document.hidden&&backgroundLinkActive()){if(sample.paused===false)window.watchPartyRealtime?.clockWake?.();window.WatchFusionZeroConverge?.sourceWake?.();}
     if(pageUrl&&pageUrl!==loadedPageUrl){void followUrl(pageUrl);return;}
     const deliveryHold=window.WatchFusionSourceDelivery?.holdSteady?.(previous,sample,now,deliveryGap,!!seekConfirmed||confirmed||['seek','play','pause','rate'].some(a=>pendingControls.has(a)));if(deliveryHold){window.WatchFusionRoomSyncLog?.note?.('linked-acquisition',{reason:'source-post-gap-hold'});return;}if (!pendingControls.has('seek')) followLocal(display,!!seekConfirmed,lastMetadata);
     const forceSeek=seekMirrorDue?.link===link&&seekMirrorDue.page===pageUrl&&now>=seekMirrorDue.at&&now-seekMirrorDue.at<=SEEK_ACK_TTL_MS;if(!forceSeek||(!pendingControls.has('seek')&&!pendingControls.has('play')&&!pendingControls.has('pause')))seekMirrorDue=null;scheduleMirror(lastMetadata,!!forceSeek);

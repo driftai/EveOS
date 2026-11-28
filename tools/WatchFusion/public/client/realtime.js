@@ -1,4 +1,4 @@
-let realtimeSocket = null;
+let realtimeSocket = null, realtimeClockWake = null;
 let realtimeReconnectTimer = null, realtimeHandshakeTimer = null;
 let realtimeReconnectAttempt = 0;
 let realtimeFallback = null;
@@ -32,7 +32,7 @@ function rejectRealtimeChats(error = new Error('Realtime chat disconnected')) {
 
 function stopRealtimeSocket() {
   realtimeStarted = false;
-  realtimeJoined = false;
+  realtimeClockWake = null; realtimeJoined = false;
   rejectRealtimeChats();
   if (realtimeReconnectTimer) { clearTimeout(realtimeReconnectTimer); realtimeReconnectTimer = null; }
   if (realtimeHandshakeTimer) { clearTimeout(realtimeHandshakeTimer); realtimeHandshakeTimer = null; }
@@ -63,13 +63,16 @@ function openRealtimeSocket() {
     const socket = new WebSocket(websocketUrl());
     realtimeSocket = socket;
     let probe=null, probeSequence=0, nextProbeAt=0;const joinedRoom=roomId,joinedMember=session.memberId;
-    const clockTimer=setInterval(()=>{
-      if(realtimeSocket!==socket||!realtimeStarted){clearInterval(clockTimer);return;}
-      const now=Date.now();if(!realtimeJoined||socket.readyState!==WebSocket.OPEN||document.hidden||roomId!==joinedRoom||session?.memberId!==joinedMember||state?.playback?.paused||state?.playback?.ended||now<nextProbeAt)return;
+    function probeClock(sourceWake=false){
+      if(realtimeSocket!==socket||!realtimeStarted)return;
+      const hiddenAllowed=sourceWake&&state?.linkedSourceActive===true&&state?.playback?.paused===false&&typeof isHost==='function'&&isHost();
+      const now=Date.now();if(!realtimeJoined||socket.readyState!==WebSocket.OPEN||(document.hidden&&!hiddenAllowed)||roomId!==joinedRoom||session?.memberId!==joinedMember||state?.playback?.paused||state?.playback?.ended||now<nextProbeAt)return;
       if(probe&&now-probe.sent<=1200)return;probe={id:++probeSequence,sent:now,mono:performance.now()};
       const allowance=window.watchPartyClock?.fineAllowanceMs?.();nextProbeAt=now+(Number.isFinite(allowance)&&allowance<=8?5000:1200);
       try{socket.send(JSON.stringify({type:'clock-probe',id:probe.id}));}catch{probe=null;}
-    },500);
+    }
+    realtimeClockWake=()=>probeClock(true);
+    const clockTimer=setInterval(()=>{if(realtimeSocket!==socket||!realtimeStarted){clearInterval(clockTimer);return;}probeClock();},500);
     realtimeHandshakeTimer = setTimeout(() => { if (realtimeSocket === socket && realtimeStarted && !realtimeJoined) promoteFallback(); }, 4000);
     socket.onopen = () => {
       if (realtimeSocket !== socket || !realtimeStarted) return;
@@ -173,5 +176,6 @@ window.watchPartyRealtime = {
   stop: stopRealtimeSocket,
   sendChat: sendRealtimeChat,
   resetRevision: revision => { realtimeRevision = Number.isFinite(Number(revision)) ? Number(revision) : -1; },
+  clockWake: () => realtimeClockWake?.(),
   connected: () => realtimeSocket?.readyState === WebSocket.OPEN && realtimeJoined
 };

@@ -3,7 +3,7 @@
 (function(root){
   'use strict';
   const finite=Number.isFinite;
-  function create(){
+  function create(roomGap=false){
     let key=null, samples=[];
     function clear(){key=null;samples=[];}
     function observe(c,now,hostId){
@@ -15,7 +15,7 @@
         ['decoder-confirmed','fine-locked'].includes(h.startupPhase)&&finite(h.rttMs)&&h.rttMs>=0&&h.rttMs<=45&&finite(allowance)&&allowance>=0&&allowance<=12&&finite(h.sampledAt)&&now>=h.sampledAt&&now-h.sampledAt<=1000&&finite(h.positionMs);
       if(!ready){clear();return null;}
       const error=h.positionMs-(c.anchorPositionMs+(h.sampledAt-c.anchorAt)*c.rate+c.phaseMs), next=[hostId,h.outputSession,c.segment].join(':');
-      if(!finite(error)||Math.abs(error)+allowance+c.uncertaintyMs>25){clear();return null;}
+      if(!finite(error)||(roomGap ? Math.abs(error)<35||Math.abs(error)+allowance+c.uncertaintyMs>110 : Math.abs(error)+allowance+c.uncertaintyMs>25)){clear();return null;}
       if(key!==next){key=next;samples=[];}
       const previous=samples.at(-1);
       if(previous&&(h.sampledAt<previous.at||(h.sampledAt===previous.at&&(Math.abs(error-previous.error)>.1||allowance!==previous.clock||h.positionMs!==previous.position)))){clear();return null;}
@@ -32,17 +32,19 @@
     }
     function evidence(c,now,hostId,e,sourceBound,clock){
       const h=observe(c,now,hostId);
-      if(!h||![e,sourceBound,clock].every(finite)||sourceBound<0||clock<0||sourceBound<clock||Math.abs(e)+sourceBound>50)return null;
-      return {...h,relative:e+h.hostError,relativeBound:Math.ceil(clock+h.hostClock+4),sourceBound};
+      if(!h||![e,sourceBound,clock].every(finite)||sourceBound<0||clock<0||sourceBound<clock)return null;
+      if(roomGap ? clock>12||sourceBound>30||Math.abs(e)+sourceBound>125||Math.sign(e)!==Math.sign(h.hostError) : Math.abs(e)+sourceBound>50)return null;
+      return {...h,relative:e+h.hostError,relativeBound:Math.ceil(clock+h.hostClock+4),sourceBound,...(roomGap?{roomGap:true,viewerError:e}:{})};
     }
     function admit(c,now,hostId,e,sourceBound,clock,step){
       const h=evidence(c,now,hostId,e,sourceBound,clock),delta=step*50;
+      if(roomGap) return h&&step>=.24&&step<=.26&&Math.abs(e)>=50&&Math.abs(e)<=95&&Math.abs(e)-sourceBound>=30&&Math.abs(h.relative)-h.relativeBound>100&&Math.abs(e)-delta>=sourceBound+8?h:null;
       if(!h||!((step>=.12&&step<=.15)||(step>=.24&&step<=.26))||Math.abs(e)<=10||Math.abs(e)>32||Math.sign(h.relative)!==Math.sign(e)||Math.abs(h.relative)<h.relativeBound+delta+2||Math.abs(e-Math.sign(e)*delta)+sourceBound>50)return null;
       return h;
     }
     function verified(c,now,hostId,e,sourceBound,clock,prior){
       const h=evidence(c,now,hostId,e,sourceBound,clock);
-      return !!h&&h.key===prior.key&&h.sampledAt>prior.sampledAt&&h.relativeBound<=prior.relativeBound+2&&Math.abs(h.hostError-prior.hostError)<=4&&Math.abs(prior.relative)-Math.abs(h.relative)>=6;
+      return !!h&&h.key===prior.key&&h.sampledAt>prior.sampledAt&&h.relativeBound<=prior.relativeBound+2&&Math.abs(h.hostError-prior.hostError)<=4&&Math.abs(prior.relative)-Math.abs(h.relative)>=6&&(!roomGap||(prior.roomGap===true&&Math.abs(prior.viewerError)-Math.abs(e)>=6));
     }
     return {clear,observe,evidence,admit,verified};
   }

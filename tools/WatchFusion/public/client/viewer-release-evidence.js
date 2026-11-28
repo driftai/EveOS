@@ -5,6 +5,9 @@
 (() => {
   'use strict';
   const LATE_RELEASE_RETRY_WINDOW_MS = 22000;
+  const bounded = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+  const stableReference = io => io.referenceTrusted?.()===true && io.sourceBuffering?.()!==true && io.mirrorContradicted?.()!==true;
+  const rateReference = io => io.sourceReferenceQualified?.(100)===true && stableReference(io);
   function createReleaseEvidence() {
     let postRelease = null;
     function reset() { postRelease = null; }
@@ -64,10 +67,9 @@
   }
   function sourceRecoveryHoldEligible({error,recovery,trust,uncertainty,rates,buffering}) {
     return error <= -.20 && error >= -.44 && trust === true && buffering !== true
-      && Number.isFinite(uncertainty) && uncertainty >= 0 && uncertainty <= 70
-      && Array.isArray(rates) && rates.length === 1 && Math.abs(rates[0]-1) < .01
+      && bounded(uncertainty, 0, 70) && Array.isArray(rates) && rates.length === 1 && Math.abs(rates[0]-1) < .01
       && recovery && Number.isInteger(recovery.sequence) && recovery.sequence > 0
-      && Number.isFinite(recovery.ageMs) && recovery.ageMs >= 900 && recovery.ageMs <= 15000
+      && bounded(recovery.ageMs, 900, 15000)
       && recovery.source === 'live' && recovery.reference === 'linked-tab'
       && !recovery.authorityBuffering && Number.isFinite(recovery.uncertaintyMs)
       && recovery.uncertaintyMs <= 70;
@@ -102,8 +104,7 @@
     function consider({scope,nowMs,error,io,verifiedFixed=false,releaseLatencyMs,quietStallMs}) {
       const key=scope.split(':').slice(0,3).join(':');
       const precision=io.referenceUncertaintyMs?.(); const rates=io.availableRates?.();
-      // A separate mirror clock can disagree despite a stable, low-uncertainty
-      // linked-tab timeline. Never use that exception for a live hold or seek.
+      // Mirror isolation permits model learning only, never a live hold or seek.
       const c=globalThis.watchFusionPlayout?.status?.(), mirrored=io.mirrorContradicted?.()===true;
       const modelOnly=Number.isFinite(error)&&error>=.11&&error<=.24;
       const isolated=mirrored&&modelOnly&&c?.source==='live'&&c.reference==='linked-tab'
@@ -114,11 +115,9 @@
         ||(modelOnly&&verifiedFixed===true&&rates.some(x=>Number.isFinite(x)&&Math.abs(x-io.baseRate)<.01)));
       const good=io.hostLinked!==true && io.state?.()===1 && io.referenceTrusted?.()===true
         && io.sourceBuffering?.()!==true && (!mirrored||isolated)
-        && Number.isFinite(precision) && precision>=0 && precision<=45
-        && fixed
+        && fixed && bounded(precision, 0, 45)
         && Number.isFinite(error) && ((error<=-.125 && error>=-.28)||(error>=.11 && error<=.24))
-        && Number.isFinite(releaseLatencyMs) && releaseLatencyMs>=0 && releaseLatencyMs<=2000
-        && Number.isFinite(quietStallMs) && quietStallMs>=15000;
+        && bounded(releaseLatencyMs, 0, 2000) && Number.isFinite(quietStallMs) && quietStallMs>=15000;
       if(spent.has(key)){reason='already-consumed-for-video';candidate=null;return null;}
       if(!good){reason='capability-or-evidence-unverified';candidate=null;return null;}
       if(!candidate || candidate.key!==key || Math.abs(candidate.error-error)>.035 || nowMs-candidate.lastAt>1000) {
@@ -168,17 +167,13 @@
       }
       const precision=io.referenceUncertaintyMs?.(), rates=io.availableRates?.();
       const validPhase=Number.isFinite(error) && ((error>=.24 && error<=.43) || (error<=-.27 && error>=-.43));
-      // Explicit 1x-only capability: an optimistic rate claim is not evidence.
       const fixed=Number.isFinite(io.baseRate) && Math.abs(io.baseRate-1)<.01 &&
         ((Array.isArray(rates) && rates.length===1 && Number.isFinite(rates[0]) &&
           Math.abs(rates[0]-io.baseRate)<.01) || verifiedFixed===true);
-      const safe=validPhase && fixed && io.hostLinked!==true && io.state?.()===1 &&
-        io.referenceTrusted?.()===true && io.sourceBuffering?.()!==true &&
-        io.mirrorContradicted?.()!==true && Number.isFinite(precision) &&
-        precision>=0 && precision<=40 && Math.abs(error)*1000-precision>=180 &&
+      const safe=validPhase && fixed && io.hostLinked!==true && io.state?.()===1 && stableReference(io) &&
+        bounded(precision, 0, 40) && Math.abs(error)*1000-precision>=180 &&
         Number.isFinite(quietStallMs) && quietStallMs>=20000 &&
-        Number.isFinite(quietRejoinMs) && quietRejoinMs>=30000 &&
-        Number.isFinite(leadSec) && leadSec>=.35 && leadSec<=10;
+        Number.isFinite(quietRejoinMs) && quietRejoinMs>=30000 && bounded(leadSec, .35, 10);
       if(!safe){reason='precision-capability-or-healthy-playback-unverified';candidate=null;return null;}
       // Landing-aware rejoin is safe only if the paused seek can land without
       // a new network fetch. No blind keyframe hop, reload or pause/play pulse.
@@ -224,10 +219,8 @@
       const uncertainty=io.referenceUncertaintyMs?.();
       // Gather valid motion during the existing cooldown, without releasing before 4.5s.
       const candidateOk=!retriedThisVideo && age>=2300 && age<20000 && io.valid?.()!==false &&
-        error>=2.5 && error<=4 && io.state?.()===1 &&
-        io.referenceTrusted?.()===true && io.sourceReferenceQualified?.(100)===true &&
-        io.sourceBuffering?.()!==true && io.mirrorContradicted?.()!==true &&
-        Number.isFinite(uncertainty) && uncertainty>=0 && uncertainty<=35 &&
+        error>=2.5 && error<=4 && io.state?.()===1 && rateReference(io) &&
+        bounded(uncertainty, 0, 35) &&
         Number.isFinite(target) && Number.isFinite(current) && Math.abs(target-current-error)<=.14 &&
         io.buffered?.(target+4)===true;
       if(candidateOk) {
@@ -281,7 +274,7 @@
         io.state() === 1 && io.referenceTrusted?.() === true &&
         io.sourceReferenceQualified?.() === true && Number.isFinite(c.releaseLeadSec) &&
         !io.sourceBuffering?.() && !io.mirrorContradicted?.() &&
-        Number.isFinite(precisionMs) && precisionMs >= 0 && precisionMs <= 35 &&
+        bounded(precisionMs, 0, 35) &&
         error >= .65 && error <= 2.5 && ageMs >= 4000 && ageMs <= LATE_RELEASE_RETRY_WINDOW_MS &&
         Math.abs(target - c.releaseTarget - ageMs / 1000 * io.baseRate) <= .08 &&
         latency >= .35 && latency <= 2;
@@ -304,12 +297,13 @@
 
   // Bounded source-qualified rate trials for TVs with unproven speed control.
   function createTvRateRecheckGate() {
-    const spent=new Map();let candidate=null,reason='idle',attempts=0,lock=null;
+    const spent=new Map(), plateauUsed=new Set();let candidate=null,reason='idle',attempts=0,lock=null;
     const videoKey=scope=>String(scope||'').split(':').slice(0,3).join(':');
     function settle(scope, verdict, job, io) {
       const trial=spent.get(videoKey(scope));
       if(trial?.scope!==scope)return;
       trial.verdict=verdict;
+      trial.settled=job?.valid?.()===true&&io?.valid?.()===true&&io?.state?.()===1&&io?.referenceTrusted?.()===true&&io?.sourceReferenceQualified?.(100)===true&&!io?.sourceBuffering?.()&&!io?.mirrorContradicted?.();
       const elapsed=(io?.now?.()-job?.probe?.nowMs)/1000;
       const extra=(io?.current?.()-job?.probe?.current)-elapsed*io?.baseRate;
       const expected=(job?.rate-io?.baseRate)*elapsed;
@@ -328,7 +322,7 @@
     function observeLock(scope,nowMs,error,io){
       if(candidate&&(candidate.raw||candidate.grossAt!=null)&&(candidate.scope!==scope||(candidate.raw&&(!Number.isFinite(io.referenceUncertaintyMs?.())||io.referenceUncertaintyMs()<0||io.referenceUncertaintyMs()>35))||io.state?.()!==1||io.valid?.()===false||io.sourceBuffering?.()===true||io.mirrorContradicted?.()===true||io.sourceReferenceQualified?.(100)!==true||io.referenceTrusted?.()!==true)){if(candidate.raw)candidate=null;else {candidate.grossAt=null;candidate.grossReads=0;}}
       const key=videoKey(scope),prior=spent.get(key);
-      if(!prior||prior.scope!==scope||prior.verdict==='rejected'||!(prior.motion||prior.verdict==='honored')||
+      if(!prior||prior.scope!==scope||prior.verdict==='rejected'||(!(prior.motion||prior.verdict==='honored')&&(io.valid?.()!==true||io.follower!==true||io.hostLinked===true))||
         !Number.isFinite(error)||Math.abs(error)>.05||io.state?.()!==1||io.sourceReferenceQualified?.(100)!==true||
         io.referenceTrusted?.()!==true||io.sourceBuffering?.()||io.mirrorContradicted?.()||
         !Number.isFinite(io.referenceUncertaintyMs?.())||io.referenceUncertaintyMs()<0||io.referenceUncertaintyMs()>35){lock=null;return;}
@@ -337,7 +331,7 @@
       if(!lock||lock.scope!==scope||nowMs-lock.last>1000||nowMs<lock.last||
         Math.abs(pos-lock.pos-(nowMs-lock.last)*io.baseRate/1000)>.06)lock={scope,at:nowMs,last:nowMs,pos};
       lock.last=nowMs;lock.pos=pos;
-      if(nowMs-lock.at>=15000){spent.delete(key);candidate=null;lock=null;reason='healthy-lock-rearmed';}
+      if(nowMs-lock.at>=15000){if(prior.motion||prior.verdict==='honored'){spent.delete(key);candidate=null;lock=null;reason='healthy-lock-rearmed';}else prior.lockProven=true;}
     }
     function consider({scope,nowMs,error,io,rateHonored,quietStallMs,quietRejoinMs}) {
       const key=videoKey(scope),rates=io.availableRates?.();
@@ -346,17 +340,25 @@
         (error<=.85 || (r-io.baseRate)*10>=error))
         .sort((a,b)=>Math.abs(a-io.baseRate)-Math.abs(b-io.baseRate))[0] : null;
       const prior=spent.get(key);
-      // The first burst may have helped without proving its actuator. A meaningful
-      // same-direction reduction can earn one finish, but not an ineffective trial.
-      const improvement=prior ? prior.error-Math.abs(error) : 0; const recoveredTrial=!!prior&&!prior.recoveryRetried&&Math.abs(error)>.1005&&Math.abs(error)<=.25&&quietStallMs>=15000&&quietRejoinMs>=15000&&globalThis.WatchFusionDecoderRescue?.postRecoveryRateReady?.(io,nowMs,scope)===true; const interruptedSegment=!!prior&&!prior.requalified&&prior.verdict==null&&(prior.resume===true||prior.tailEligible===true)&&/^\d+$/.test(String(scope).split(':').at(-1))&&/^\d+$/.test(String(prior.scope).split(':').at(-1))&&Number(scope.split(':').at(-1))>Number(prior.scope.split(':').at(-1))&&nowMs-prior.spentAt>=20000&&quietStallMs>=(prior.tailEligible===true?8000:15000)&&quietRejoinMs>=(prior.tailEligible===true?8000:15000)&&Math.abs(error)>=.25&&Math.abs(error)<=.85&&io.valid?.()===true; const requalifying=interruptedSegment||!!prior&&!prior.requalified&&prior.verdict==='honored'&&prior.scope!==scope&&/^\d+$/.test(String(scope).split(':').at(-1))&&nowMs-prior.spentAt>=20000&&quietStallMs>=15000&&quietRejoinMs>=15000&&Math.abs(error)>.1005;
+      if(prior?.plateauFinal===true&&prior.scope===scope){reason='per-video-trial-spent';candidate=null;return null;}
+      // One additional raw-qualified trial after an independently witnessed healthy lock; residual reduction alone cannot rearm.
+      const forward=prior&&/^\d+$/.test(scope.split(':').at(-1))&&/^\d+$/.test(prior.scope.split(':').at(-1))&&Number(scope.split(':').at(-1))>Number(prior.scope.split(':').at(-1));
+      const endurance=!!prior&&!prior.enduranceRetried&&prior.verdict!=='rejected'&&Math.abs(error)>=.115&&Math.abs(error)<=.43&&nowMs-prior.spentAt>=30000&&quietStallMs>=15000&&quietRejoinMs>=15000&&io.valid?.()===true&&prior.lockProven===true&&(forward||prior.scope===scope);
+      const improvement=prior ? Math.abs(prior.error)-Math.abs(error) : 0; const recoveredTrial=!!prior&&!prior.recoveryRetried&&Math.abs(error)>.1005&&Math.abs(error)<=.25&&quietStallMs>=15000&&quietRejoinMs>=15000&&globalThis.WatchFusionDecoderRescue?.postRecoveryRateReady?.(io,nowMs,scope)===true; const interruptedSegment=!!prior&&!prior.requalified&&prior.verdict==null&&(prior.resume===true||prior.tailEligible===true)&&/^\d+$/.test(String(scope).split(':').at(-1))&&/^\d+$/.test(String(prior.scope).split(':').at(-1))&&Number(scope.split(':').at(-1))>Number(prior.scope.split(':').at(-1))&&nowMs-prior.spentAt>=20000&&quietStallMs>=(prior.tailEligible===true?8000:15000)&&quietRejoinMs>=(prior.tailEligible===true?8000:15000)&&Math.abs(error)>=.25&&Math.abs(error)<=.85&&io.valid?.()===true; const requalifying=interruptedSegment||!!prior&&!prior.requalified&&prior.verdict==='honored'&&prior.scope!==scope&&/^\d+$/.test(String(scope).split(':').at(-1))&&nowMs-prior.spentAt>=20000&&quietStallMs>=15000&&quietRejoinMs>=15000&&Math.abs(error)>.1005;
       const earlyRetry=prior?.resume===true&&!prior.expedited&&!prior.earlyVetoRetried&&prior.scope===scope&&Math.sign(error)===Math.sign(prior.error)&&Math.abs(error)>.1005&&Math.abs(error)<=.85&&Math.abs(Math.abs(error)-Math.abs(prior.error))<=.06&&quietStallMs>=15000&&quietRejoinMs>=15000;
       const tail=prior?.tailEligible===true&&!prior.finish&&prior.scope===scope&&Math.sign(error)===Math.sign(prior.error)&&Math.abs(error-prior.tailResidual)<=.06&&Math.abs(error)>.1005&&Math.abs(error)<=.20&&Math.abs(prior.error)-Math.abs(error)>=.12&&Math.abs(error)<=Math.abs(prior.error)*.65;
       const nearFinish=!!prior&&!prior.finish&&prior.scope===scope&&prior.verdict!=='rejected'&&prior.tailEligible===true&&Math.abs(error)<=Math.abs(prior.tailResidual)+.035&&Math.sign(error)===Math.sign(prior.error)&&Math.abs(error)>.1005&&Math.abs(error)<.115&&improvement>=.20&&improvement>=Math.abs(prior.error)*.35&&io.valid?.()===true; const finishing=tail||nearFinish||prior?.mayFinish===true && !prior.finish && prior.scope===scope &&
         ((error>=.115 && error<=.43 && improvement>=.20 && improvement>=prior.error*.35) ||
         (error<=-.115 && error>=-.43 && (improvement>=.25 ||
-          (prior.error>=.25 && prior.error<.45 && prior.motion && improvement>=.12 && improvement>=prior.error*.35))));
+          (Math.abs(prior.error)>=.25 && Math.abs(prior.error)<.45 && prior.motion && improvement>=.12 && improvement>=Math.abs(prior.error)*.35))));
+      // One independent finishing lane after a gross finish or a measured moderate acquisition trial.
+      const acquisitionFinish=!!prior&&!finishing&&!prior.finish&&!prior.expedited&&prior.motion===true&&Math.abs(prior.error)>=.25&&Math.abs(prior.error)<=.45&&Math.sign(prior.error)===Math.sign(error)&&improvement>=.10;
+      const transportFinish=!!prior&&forward&&prior.motion===true&&prior.settled===true&&!prior.finish&&bounded(Math.abs(error),Math.abs(prior.error)>=.45?.115:.20,.85), wideFinish=!!prior&&!finishing&&prior.scope===scope&&prior.motion===true&&prior.settled===true&&!prior.finish&&Math.abs(prior.error)>=.45&&Math.sign(prior.error)===Math.sign(error)&&improvement>=.075&&bounded(Math.abs(error),.20,.85);
+      const plateau=!!prior&&(transportFinish||wideFinish||prior.scope===scope&&(prior.grossFinish===true||acquisitionFinish))&&prior.settled===true&&prior.verdict!=='rejected'&&
+        !plateauUsed.has(key)&&plateauUsed.size<128&&nowMs-prior.spentAt>=(wideFinish?3000:acquisitionFinish?15000:30000)&&quietStallMs>=(wideFinish?6000:acquisitionFinish?15000:30000)&&quietRejoinMs>=(wideFinish?6000:acquisitionFinish?15000:30000)&&
+        Math.abs(error)>.1005&&Math.abs(error)<=((transportFinish||wideFinish)?.85:.20)&&io.valid?.()===true&&Math.abs(io.baseRate-1)<.01;
       const resuming=prior?.resume===true && prior.expedited===true && prior.scope===scope && error>=.45 && error<=prior.error+.035 && (prior.motion?improvement>=.06:Math.abs(improvement)<=.07);
-      if (prior && !finishing && !resuming && !requalifying && !recoveredTrial && !earlyRetry){reason=prior.expedited&&prior.scope===scope&&error>=.45&&error<=2.5&&(io.sourceReferenceQualified?.(100)!==true||io.referenceTrusted?.()!==true||io.sourceBuffering?.()||io.mirrorContradicted?.())?'rate-trial-awaiting-qualified-reference':'per-video-trial-spent';candidate=null;return null;}
+      if (prior && !finishing && !resuming && !requalifying && !recoveredTrial && !earlyRetry && !endurance && !plateau){reason=prior.expedited&&prior.scope===scope&&error>=.45&&error<=2.5&&(io.sourceReferenceQualified?.(100)!==true||io.referenceTrusted?.()!==true||io.sourceBuffering?.()||io.mirrorContradicted?.())?'rate-trial-awaiting-qualified-reference':'per-video-trial-spent';candidate=null;return null;}
       const precision=io.referenceUncertaintyMs?.();
       const largeLag = error >= .35;
       // Moderate residuals after a release can qualify sooner, but only with raw
@@ -364,14 +366,12 @@
       const pos=io.current?.(), target=io.target?.(nowMs), early=!finishing&&error>=.25&&error<.35&&
         Number.isFinite(pos)&&Number.isFinite(target)&&Math.abs(target-pos-error)<=.045&&quietStallMs>=5000&&quietRejoinMs>=6000;
       const dt=(nowMs-candidate?.lastAt)/1000, advancing=!!candidate&&dt>0&&dt<=1&&Math.abs(pos-candidate.pos-dt*io.baseRate)<=.06&&Math.abs(target-candidate.target-dt*io.baseRate)<=.035;
-      const acquiring=!prior&&error>=.45&&error<=.65&&io.valid?.()===true, aheadPlateau=!prior&&error>=-.45&&error<=-.38&&quietStallMs>=20000&&quietRejoinMs>=25000&&io.valid?.()===true; const rawLane=io.valid?.()===true&&(aheadPlateau||acquiring||interruptedSegment||nearFinish||((!prior||requalifying)&&Math.abs(error)>.1005&&Math.abs(error)<.35)||recoveredTrial||earlyRetry||tail||(finishing&&prior?.tailEligible===true&&Math.abs(error-prior.tailResidual)<=.06)), rawAgreement=Number.isFinite(pos)&&Number.isFinite(target)&&Math.abs(target-pos-error)<=.035&&Math.abs(error)*1000-precision>50&&(Math.abs(error)>=.115||(Math.sign(target-pos)===Math.sign(error)&&Math.abs(target-pos)>.1005));
+      const acquiring=!prior&&error>=.45&&error<=.65&&io.valid?.()===true, aheadPlateau=!prior&&error>=-.45&&error<=-.38&&quietStallMs>=20000&&quietRejoinMs>=25000&&io.valid?.()===true; const rawLane=io.valid?.()===true&&(aheadPlateau||acquiring||interruptedSegment||nearFinish||((!prior||requalifying)&&Math.abs(error)>.1005&&Math.abs(error)<.35)||recoveredTrial||earlyRetry||endurance||plateau||tail||(finishing&&prior?.tailEligible===true&&Math.abs(error-prior.tailResidual)<=.06)), rawAgreement=Number.isFinite(pos)&&Number.isFinite(target)&&Math.abs(target-pos-error)<=.035&&Math.abs(error)*1000-precision>50&&(Math.abs(error)>=.115||(Math.sign(target-pos)===Math.sign(error)&&Math.abs(target-pos)>.1005));
       const fast=rawLane||early&&(!candidate||candidate.fast&&advancing);
       const gross=!finishing&&(resuming||error>=1)&&Number.isFinite(pos)&&Number.isFinite(target)&&Math.abs(target-pos-error)<=.045&&io.valid?.()!==false;
       const eligible=key.split(':').length===3 && rateHonored===false && !!alternate &&
         io.follower===true && io.hostLinked!==true && io.linkedSourceActive?.()===true &&
-        io.sourceReferenceQualified?.(100)===true && io.state?.()===1 &&
-        io.referenceTrusted?.()===true && io.sourceBuffering?.()!==true && io.mirrorContradicted?.()!==true &&
-        Number.isFinite(precision)&&precision>=0&&precision<=35 &&
+        rateReference(io) && io.state?.()===1 && bounded(precision, 0, 35) &&
         Number.isFinite(error)&&(error>=-.43||aheadPlateau)&&error<=2.5&&(Math.abs(error)>=.115||rawLane&&Math.abs(error)>.1005||tail||requalifying&&Math.abs(error)>.1005)&&io.valid?.()!==false&&(!(tail||nearFinish||interruptedSegment)||rawLane)&&(!rawLane||rawAgreement)&&
         Number.isFinite(nowMs)&&quietStallMs>=((largeLag||fast)?5000:20000)&&quietRejoinMs>=((largeLag||fast)?6000:25000);
       if(!eligible){
@@ -382,18 +382,19 @@
         const timing=io.sourceReferenceQualified?.(100)===true&&io.referenceTrusted?.()===true&&!io.sourceBuffering?.()&&!io.mirrorContradicted?.();
         reason=waiting?'rate-trial-awaiting-qualified-reference':!alternate?'no-advertised-rate-actuator':rateHonored===false&&io.follower===true&&!io.hostLinked&&io.linkedSourceActive?.()===true&&!timing?'rate-trial-awaiting-qualified-reference':rawLane&&(!Number.isFinite(precision)||precision<0||precision>35||Math.abs(error)*1000-precision<=50)?'rate-trial-precision':rawLane&&!rawAgreement?'rate-trial-motion':rateHonored===false&&io.follower===true&&!io.hostLinked&&io.linkedSourceActive?.()===true&&(quietStallMs<((largeLag||fast)?5000:20000)||quietRejoinMs<((largeLag||fast)?6000:25000))?'rate-trial-quiet-time':'source-motion-or-quiet-time-not-qualified';candidate=null;return null;
       }
-      if(rawLane&&candidate?.raw&&candidate.scope===scope&&nowMs===candidate.lastAt)return null;
-      if(!candidate || candidate.scope!==scope || candidate.rate!==alternate || candidate.fast!==fast || candidate.raw!==rawLane || (rawLane&&(!advancing||pos-candidate.pos<dt*io.baseRate*.5||target-candidate.target<dt*io.baseRate*.5)) || Math.sign(candidate.error)!==Math.sign(error) ||
+      if(rawLane&&candidate?.raw&&candidate.scope===scope&&candidate.plateau===plateau&&nowMs===candidate.lastAt)return null;
+      if(!candidate || candidate.scope!==scope || candidate.rate!==alternate || candidate.fast!==fast || candidate.raw!==rawLane || candidate.plateau!==plateau || (rawLane&&(!advancing||pos-candidate.pos<dt*io.baseRate*.5||target-candidate.target<dt*io.baseRate*.5)) || Math.sign(candidate.error)!==Math.sign(error) ||
           Math.abs(candidate.error-error)>.035 || nowMs-candidate.lastAt>1000 || nowMs<candidate.lastAt){
-        candidate={scope,rate:alternate,error,at:nowMs,lastAt:nowMs,samples:1,fast,raw:rawLane,pos,target,startPos:pos,startTarget:target,grossAt:gross?nowMs:null,grossReads:gross?1:0};reason='stable-rate-trial-dwell';return null;
+        candidate={scope,rate:alternate,error,at:nowMs,lastAt:nowMs,samples:1,fast,raw:rawLane,plateau,pos,target,startPos:pos,startTarget:target,grossAt:gross?nowMs:null,grossReads:gross?1:0};reason='stable-rate-trial-dwell';return null;
       }
       if(!gross||!advancing||candidate.grossAt===null){candidate.grossAt=gross?nowMs:null;candidate.grossReads=gross?1:0;}else candidate.grossReads++;
       const expedited=gross&&candidate.grossAt!==null&&nowMs-candidate.grossAt>=750&&candidate.grossReads>=4;
       candidate.samples++;candidate.lastAt=nowMs;candidate.pos=pos;candidate.target=target;
-      const dwellMs=acquiring?1250:rawLane?2500:finishing ? 4000 : (largeLag||fast) ? 2500 : 10000;
+      const dwellMs=plateau?12000:acquiring?1250:rawLane?2500:finishing ? 4000 : (largeLag||fast) ? 2500 : 10000;
       if(!expedited&&(resuming||nowMs-candidate.at<dwellMs || candidate.samples<(acquiring?6:8)||(rawLane&&pos-candidate.startPos<(nowMs-candidate.at)/1000*io.baseRate*.7))){reason='stable-rate-trial-dwell';return null;}
-      spent.set(key,{scope,error,spentAt:nowMs,requalified:!!prior?.requalified||requalifying,recoveryRetried:!!prior?.recoveryRetried||recoveredTrial,earlyVetoRetried:!!prior?.earlyVetoRetried||earlyRetry,finish:finishing||recoveredTrial,expedited:expedited||resuming,retries:resuming?prior.retries+1:0,startPos:pos,startTarget:target});
-      candidate=null;attempts++;reason=interruptedSegment?'single-interrupted-segment-requalify':acquiring?'qualified-acquisition-rate-trial':earlyRetry?'single-early-reference-retry':finishing?'single-advertised-rate-finish':'single-advertised-rate-trial';
+      if(plateau)plateauUsed.add(key);
+      spent.set(key,{scope,error,plateauFinal:plateau,grossFinish:!plateau&&finishing&&Math.abs(prior?.error)>=.85,spentAt:nowMs,enduranceRetried:!!prior?.enduranceRetried||endurance,requalified:!!prior?.requalified||requalifying,recoveryRetried:!!prior?.recoveryRetried||recoveredTrial,earlyVetoRetried:!!prior?.earlyVetoRetried||earlyRetry,finish:finishing||recoveredTrial||plateau,expedited:expedited||resuming,retries:resuming?prior.retries+1:0,startPos:pos,startTarget:target});
+      candidate=null;attempts++;reason=plateau?(transportFinish?'qualified-transport-plateau-once':wideFinish?'qualified-wide-plateau-once':acquisitionFinish?'qualified-acquisition-plateau-once':'qualified-post-gross-plateau-once'):endurance?'qualified-endurance-rate-retry':interruptedSegment?'single-interrupted-segment-requalify':acquiring?'qualified-acquisition-rate-trial':earlyRetry?'single-early-reference-retry':finishing?'single-advertised-rate-finish':'single-advertised-rate-trial';
       return {rate:alternate};
     }
     return {consider,settle,observeLock,snapshot:()=>({reason,attempts,watching:!!candidate||reason==='rate-trial-awaiting-qualified-reference'})};
@@ -403,10 +404,9 @@
   // A raw reading can stop a burst early; only settled evidence may prove success.
   function viewerRateBrake(job,io,nowMs) {
     if(job.recheck!==true || io.follower!==true || io.hostLinked===true || io.linkedSourceActive?.()!==true ||
-       Math.abs(job.before)<.10 || io.sourceReferenceQualified?.(100)!==true ||
-       io.referenceTrusted?.()!==true || io.sourceBuffering?.()===true || io.mirrorContradicted?.()===true) return false;
+       Math.abs(job.before)<.10 || !rateReference(io)) return false;
     const error=io.target(nowMs)-io.current(), precision=io.referenceUncertaintyMs?.();
-    return Number.isFinite(error)&&Number.isFinite(precision)&&precision>=0&&precision<=35&&
+    return Number.isFinite(error)&&bounded(precision, 0, 35)&&
       Math.sign(job.before)*error<=.025;
   }
 
@@ -414,8 +414,7 @@
   // Short subsecond bursts otherwise end before the old 1600ms probe begins.
   function classifyRateProbe(job,io,nowMs) {
     const elapsed=(nowMs-job?.probe?.nowMs)/1000;
-    if(!Number.isFinite(elapsed)||elapsed<.55||elapsed>15||io.state?.()!==1||
-       io.sourceBuffering?.()===true||io.referenceTrusted?.()!==true||io.mirrorContradicted?.()===true) return 'unverified';
+    if(!bounded(elapsed, .55, 15)||io.state?.()!==1||!stableReference(io)) return 'unverified';
     const current=io.current?.(),start=job.probe.current,base=io.baseRate,trial=job.rate;
     if(![current,start,base,trial].every(Number.isFinite))return 'unverified';
     const actual=current-start-base*elapsed,expected=(trial-base)*elapsed;

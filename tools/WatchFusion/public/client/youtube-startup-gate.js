@@ -12,6 +12,20 @@
     const coldFast = coldCandidate && Number.isFinite(coldPrecision) && coldPrecision>=0 && coldPrecision<=25;
     return coldFast;
   }
+  // A recent, accurately scheduled host rejoin that still has no sustained motion
+  // is a failed warm release, not a fresh cold decoder. Only shorten the existing
+  // first non-seeking kick; the caller retains ownership, spacing and budget.
+  function earlyHostReleaseStall({correction:c,io,nowMs,stalledMs,recentRejoin}={}) {
+    if (!recentRejoin || io?.hostLinked!==true || io.linkedSourceActive?.()!==true ||
+        io.background?.()!==false || io.valid?.()!==true || io.state?.()!==1 ||
+        io.referenceTrusted?.()!==true || io.sourceReferenceQualified?.(25)!==true ||
+        io.hostFineHoldTrusted?.()!==true || io.sourceBuffering?.()!==false || io.mirrorContradicted?.()!==false ||
+        c?.kind!=='rejoin' || c.hostLinked!==true || c.why==='manual' || !c.releaseVerified || !c.sourceVerified) return false;
+    const age=nowMs-c.releasedAt, bound=io.referenceUncertaintyMs?.(), error=io.target?.(nowMs)-io.current?.();
+    return [age,stalledMs,bound,error,c.releaseLeadSec].every(Number.isFinite) &&
+      stalledMs>=2750 && age>=stalledMs && age-stalledMs<=1500 &&
+      bound>=0 && bound<=25 && error>=.70 && error<=30 && Math.abs(c.releaseLeadSec)<=.9;
+  }
   function createStartupGate() {
     let sourceKey = '', pauseKey = '', wasPaused = false, hadPlayed = false, pausedSeekTolerance = null;
     let activeSegment = '', observedAt = -1, firstPlayingAt = -1, coldEligible = false;
@@ -186,5 +200,5 @@
     return {paused, running, seekIssued, snapshot};
   }
   globalThis.watchFusionYouTubeStartup = createStartupGate();
-  globalThis.WatchFusionYouTubeStartup = {createStartupGate, coldFastEligible};
+  globalThis.WatchFusionYouTubeStartup = {createStartupGate, coldFastEligible, earlyHostReleaseStall};
 })();

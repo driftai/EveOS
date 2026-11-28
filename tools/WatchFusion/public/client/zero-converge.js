@@ -23,7 +23,7 @@
   let lastTick = null, tickGapMs = null, maxTickGapMs = 0;
   let scope = '', samples = [], job = null, pending = null, lastAt = -Infinity;
   let reason = 'idle', pulses = 0, strikes = 0, medianMs = null, madMs = null, lastErrorMs = null;
-  let subFineDirections=new Set(), model = new Map(), lastTrial = null, hostProbeUsed = false, hostProbeProven = false;
+  let subFineDirections=new Set(), viewerFineRearmed=new Set(), model = new Map(), lastTrial = null, hostProbeUsed = false, hostProbeProven = false;
   const now = () => performance.now();
   const median = v => { const s = v.slice().sort((a,b)=>a-b); const m=s.length>>1; return s.length%2?s[m]:(s[m-1]+s[m])/2; };
   const host = () => typeof isHost === 'function' && isHost() && state?.linkedSourceActive === true;
@@ -114,7 +114,7 @@
     if (j.player===ytPlayer && !otherOwner()) restoring={player:j.player,base:j.base,rate:j.rate,at:lastAt,scope};
     reason=why;
     // An ambiguous time read is not proof of an incapable rate actuator.
-    if (why==='implausible-phase-sample') { j.cap.contaminated++; j.cap.retryable=Math.min(j.cap.attempts,j.cap.retryable+1); }
+    if (why==='implausible-phase-sample'&&!j.relative?.roomGap) { j.cap.contaminated++; j.cap.retryable=Math.min(j.cap.attempts,j.cap.retryable+1); }
     // A reference veto before meaningful excitation is not a failed actuator. It shares the existing one-rearm budget, never refills it on visibility or scope churn.
     if(j.host && !j.background && !j.micro && !j.viewerFine && !verify && !interrupted && j.best<6 &&
         lastAt-j.at<=EARLY_SAMPLE_MS && lastAt>=j.at && !document.hidden && !otherOwner() &&
@@ -139,7 +139,7 @@
     note('zero-actuator-verification-lost',{reason:why});
   }
   function reset(next,why) {
-    finish('interrupted'); scope=next; observedPlayer=ytPlayer; samples=[]; pending=null; model.clear(); subFineDirections.clear(); pulses=strikes=0; retentionLockAt=null;
+    finish('interrupted'); scope=next; observedPlayer=ytPlayer; samples=[]; pending=null; model.clear(); subFineDirections.clear(); viewerFineRearmed.clear(); pulses=strikes=0; retentionLockAt=null;
     if(!host() || learnedPlayer!==ytPlayer || learnedRoom!==roomId || !next){verifiedRates.clear();learnedPlayer=ytPlayer;learnedRoom=roomId;}
     medianMs=madMs=lastErrorMs=null; hostProbeUsed=hostProbeProven=false; lastTrial=null; reason=why;
   }
@@ -168,7 +168,7 @@
         // pulse, one 50ms sample can support a bounded 12.5ms trim, but only
         // settled base-rate evidence can certify the result.
         const bound=j.viewerFine?viewerFineBound(t,err,at,j):null;
-        if(j.relative&&window.watchFusionPlayout?.relativeFine?.('evidence',err,bound)?.key!==j.relative.key)return finish('relative-host-witness-lost');
+        if(j.relative&&window.watchFusionPlayout?.relativeFine?.(j.relative.roomGap?'room-evidence':'evidence',err,bound)?.key!==j.relative.key)return finish('relative-host-witness-lost');
         if((j.viewerFine ? bound===null||bound>j.fineBound+(j.subFine?0:2) : j.hostSubFine?hostFineBound(t,err,at,j)===null||hostFineBound(t,err,at,j)>j.fineBound:!microTrusted(t,err,at,j)) || elapsed>j.limit+((j.subFine||j.hostSubFine)?10:25)) return finish('micro-reference-or-timer-unverified');
         if(Math.abs(r-j.rate)<.015 && j.ack===null)j.ack=at;
         const possible=Math.abs(j.rate-j.base)*elapsed;
@@ -244,10 +244,12 @@
     if(host() && base===1 && step>=.24 && step<=.26 && magnitude<=24 && !micro){reason='micro-reference-unqualified';return;}
     const precisionStep=host() && base===1 && step>=.24 && step<=.26 && magnitude>24 && magnitude<=40 &&
       magnitude>=precision+12 && quietFine(raw,m,mad) && microTrusted(t,raw,at);
-    const fineBound=hostSubFine?hostFineBound(t,raw,at):!host()&&magnitude<50?viewerFineBound(t,raw,at):null;
+    const roomBound=!host()&&base===1&&magnitude>=50&&magnitude<=95&&quietFine(raw,m,mad)&&!subFineDirections.has(Math.sign(m))?viewerFineBound(t,raw,at):null;
+    const roomRelative=roomBound!==null?window.watchFusionPlayout?.relativeFine?.('room-admit',raw,roomBound,step):null;
+    const fineBound=roomRelative?roomBound:hostSubFine?hostFineBound(t,raw,at):!host()&&magnitude<50?viewerFineBound(t,raw,at):null;
     const subFine=base===1&&!host()&&subBand(t,raw,m,mad,at,step); if(typeof isHost==='function'&&!isHost()&&Math.abs(m)<=ENTER&&(!subFine||cap.subFineUsed||subFineDirections.has(Math.sign(m)))){reason=cap.subFineUsed?'viewer-subband-budget-used':'viewer-subband-unqualified';return;}
     const wideRelative=!host()&&base===1&&fineBound!==null&&magnitude>ENTER&&Math.abs(m)<=32&&!subFineDirections.has(Math.sign(m))&&quietFine(raw,m,mad)&&relativeTrim(raw,fineBound,step);
-    const viewerFine=subFine || !!wideRelative || fineBound!==null && base===1 && step>=.24 && step<=.26 && magnitude>ENTER && magnitude>=fineBound+12 &&
+    const viewerFine=subFine || !!wideRelative || !!roomRelative || fineBound!==null && magnitude<50 && base===1 && step>=.24 && step<=.26 && magnitude>ENTER && magnitude>=fineBound+12 &&
       quietFine(raw,m,mad);
     // Older clients retain the existing measured-actuator continuation, not a new precision lane.
     // A present but stale/wide operational clock must never fall back to this compatibility path.
@@ -266,16 +268,16 @@
       note('zero-actuator-measurement-rearmed',{reason:'fresh-stable-evidence',attempts:cap.rearms});
     }
     if (cap.attempts>=MAX_ATTEMPTS || at-cap.lastAt<(cap.status==='verified'?SETTLE:RETRY_MS)) {reason=cap.attempts>=MAX_ATTEMPTS?'rate-probe-budget-exhausted':'rate-probe-cooldown';return;}
-    const relative=wideRelative||(subFine&&!strictSubBand(m,raw,fineBound,step)?relativeTrim(raw,fineBound,step):null);if(subFine&&!strictSubBand(m,raw,fineBound,step)&&!relative){reason='relative-host-witness-lost';return;} cap.attempts++; cap.lastAt=at;
-    if(micro)cap.microUsed=true; if(subFine||hostSubFine||wideRelative){cap.subFineUsed=true;subFineDirections.add(Math.sign(m));}
+    const relative=roomRelative||wideRelative||(subFine&&!strictSubBand(m,raw,fineBound,step)?relativeTrim(raw,fineBound,step):null);if(subFine&&!strictSubBand(m,raw,fineBound,step)&&!relative){reason='relative-host-witness-lost';return;} cap.attempts++; cap.lastAt=at;
+    if(micro)cap.microUsed=true; if(subFine||hostSubFine||wideRelative||roomRelative){cap.subFineUsed=true;cap.viewerFineProven=false;subFineDirections.add(Math.sign(m));}
     const limit=background?Math.min(1000,Math.floor(goal/step)):viewerFine||hostSubFine?50:micro||precisionStep?100:catchup?MAX_CATCHUP_COMMAND:MAX_FINE_COMMAND;
     job={player:ytPlayer,at,position:pos,target:t,before:m,beforeRaw:raw,mad,base,rate,roomRate:state.playback.rate,
       reference:window.watchFusionPlayout?.status?.()?.reference, viewerWitness:viewerTrusted(t,raw,at),
-      goal,limit,cap,micro,precisionStep,viewerFine,subFine:subFine||!!wideRelative,hostSubFine,fineBound,relative,viewerRetention,background,host:host(),brakeMs:host()?Math.min(goal*.4,cap.tailMs||0):0,ack:null,best:0,evidenceAnchor:null,timer:null};
+      goal,limit,cap,micro,precisionStep,viewerFine,subFine:subFine||!!wideRelative||!!roomRelative,hostSubFine,fineBound,relative,viewerRetention,background,host:host(),brakeMs:host()?Math.min(goal*.4,cap.tailMs||0):0,ack:null,best:0,evidenceAnchor:null,timer:null};
     if(host())hostProbeUsed=true;
     try {ytPlayer.setPlaybackRate(rate);} catch {finish('rate-change-failed');return;}
-    job.timer=setTimeout(monitor,ACTIVE_PERIOD); samples=[]; pulses++; reason=background?'background-coarse-converging':job.relative?'qualified-room-relative-trim':viewerFine?'qualified-viewer-precision-step':precisionStep?'qualified-precision-step':viewerRetention?'qualified-viewer-retention':'converging-to-zero';
-    note('zero-converge-pulse', {errorMs: Math.round(m),rate,durationMs:Math.round(subFine||hostSubFine||wideRelative?limit:background?Math.min(limit,goal/step):goal/step)});
+    job.timer=setTimeout(monitor,ACTIVE_PERIOD); samples=[]; pulses++; reason=background?'background-coarse-converging':job.relative?.roomGap?'qualified-room-gap-trim':job.relative?'qualified-room-relative-trim':viewerFine?'qualified-viewer-precision-step':precisionStep?'qualified-precision-step':viewerRetention?'qualified-viewer-retention':'converging-to-zero';
+    note('zero-converge-pulse', {errorMs: Math.round(m),rate,durationMs:Math.round(subFine||hostSubFine||wideRelative||roomRelative?limit:background?Math.min(limit,goal/step):goal/step)});
   }
   function tick() {
     const tickAt=now(); tickGapMs=lastTick===null?null:Math.round(tickAt-lastTick);lastTick=tickAt;
@@ -323,7 +325,7 @@
       const p=pending;
       if(!stable&&at-p.endedAt<8000){reason='rate-verification-measuring';return;}
       const improved=Math.abs(p.before)-Math.abs(m);
-      if(p.viewerAbort){const bound=viewerFineBound(t,m,at),net=Math.sign(p.rate-p.base)*((pos-p.position)*1000-(at-p.at)*p.base),valid=stable&&at-p.endedAt<=8000&&bound!==null&&bound<=p.fineBound&&quietFine(e,m,mad)&&Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=4&&(!p.relative||window.watchFusionPlayout?.relativeFine?.('verified',m,bound,p.relative)===true);const retained=valid&&improved>=6&&improved<=Math.abs(p.rate-p.base)*(p.endedAt-p.at)+4&&Math.abs(net-improved)<=4&&(Math.sign(m)===Math.sign(p.before)||Math.abs(m)<=5),worse=valid&&improved<=-8&&Math.abs(net-improved)<=4;if(worse)p.cap.transitionUnsafe=true;lastTrial={...lastTrial,verdict:retained?'settled-progress':'inconclusive',verificationReason:retained?'viewer-early-abort-settled-progress':worse?'viewer-abort-settled-worsening':'viewer-abort-insufficient-evidence',residualMs:Math.round(m),improvementMs:Math.round(improved)};note('zero-actuator-verified',{reason:lastTrial.verificationReason,beforeMs:Math.round(p.before),residualMs:Math.round(m),progressMs:Math.round(improved)});pending=null;}else if(p.settledAbort){
+      if(p.viewerAbort){const bound=viewerFineBound(t,m,at),net=Math.sign(p.rate-p.base)*((pos-p.position)*1000-(at-p.at)*p.base),valid=stable&&at-p.endedAt<=8000&&bound!==null&&bound<=p.fineBound&&quietFine(e,m,mad)&&Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=4&&(!p.relative||window.watchFusionPlayout?.relativeFine?.(p.relative.roomGap?'room-verified':'verified',m,bound,p.relative)===true);const retained=valid&&improved>=6&&improved<=Math.abs(p.rate-p.base)*(p.endedAt-p.at)+4&&Math.abs(net-improved)<=4&&(Math.sign(m)===Math.sign(p.before)||Math.abs(m)<=5),worse=valid&&improved<=-8&&Math.abs(net-improved)<=4;if(worse)p.cap.transitionUnsafe=true;lastTrial={...lastTrial,verdict:retained?'settled-progress':'inconclusive',verificationReason:retained?'viewer-early-abort-settled-progress':worse?'viewer-abort-settled-worsening':'viewer-abort-insufficient-evidence',residualMs:Math.round(m),improvementMs:Math.round(improved)};note('zero-actuator-verified',{reason:lastTrial.verificationReason,beforeMs:Math.round(p.before),residualMs:Math.round(m),progressMs:Math.round(improved)});pending=null;}else if(p.settledAbort){
         // Do not credit the rejected sample, learn a gain/tail, or replenish the rearm allowance.
         const net=Math.sign(p.rate-p.base)*((pos-p.position)*1000-(at-p.at)*p.base);
         const settled=stable&&at-p.endedAt<=8000&&!document.hidden&&hostTrusted(t,e,at)&&
@@ -346,12 +348,12 @@
         (!p.viewerFine || (viewerFineBound(t,m,at)!==null && viewerFineBound(t,m,at)<=p.fineBound+(p.subFine?0:2) && mad<=2 && Math.max(...values)-Math.min(...values)<=5 &&
           Math.abs(improved-p.best)<=5 && Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=4 &&
           (Math.sign(m)===Math.sign(p.before)||Math.abs(m)<=5))) &&
-        (!p.relative || window.watchFusionPlayout?.relativeFine?.('verified',m,viewerFineBound(t,m,at),p.relative)===true) && (!p.viewerRetention || (viewerTrusted(t,m,at) && Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=35 && improved<=p.best+18)) &&
+        (!p.relative || window.watchFusionPlayout?.relativeFine?.(p.relative.roomGap?'room-verified':'verified',m,viewerFineBound(t,m,at),p.relative)===true) && (!p.viewerRetention || (viewerTrusted(t,m,at) && Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=35 && improved<=p.best+18)) &&
         (!p.interrupted || (improved<=p.best+35 && Math.sign(m)===Math.sign(p.before) && (p.host || viewerTrusted(t,m,at)))) &&
         (!p.hostRelayHold || (hostTrusted(t,e,at,Math.abs(m)>OUTER)&&mad<=3&&Math.abs(e-m)<=3&&Math.abs(improved-p.best)<=18&&Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=12));
       p.cap.status=proven?'verified':'inconclusive';
       if(proven){p.cap.attempts=p.cap.contaminated=p.cap.retryable=p.cap.neutralRetries=0;p.cap.rearmAtProof=p.cap.rearms;p.cap.lastProvenAt=at;strikes=0;
-        if(p.micro)p.cap.microProven=true;
+        if(p.micro)p.cap.microProven=true; if(p.viewerFine&&p.subFine&&!p.relative?.roomGap)p.cap.viewerFineProven=true;
         if(host()){
         hostProbeProven=true;const tail=Math.max(0,Math.min(150*Math.abs(p.rate-p.base),improved-p.best));
         p.cap.tailMs=p.cap.tailMs==null?tail:(p.cap.tailMs+tail)/2;
@@ -361,7 +363,7 @@
         if(p.micro)p.cap.microProven=false;
         // Clean raw motion with a neutral settled result is ambiguous, not
         // proof of a dead actuator. Do not rearm a no-motion or worsening trial.
-        if(!p.hostRelayHold && (p.host || (p.viewerWitness && viewerTrusted(t,m,at) && Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=35)) && stable && at-p.endedAt<=8000 &&
+        if(!p.relative?.roomGap && !p.hostRelayHold && (p.host || (p.viewerWitness && viewerTrusted(t,m,at) && Math.abs((t-p.target)*1000-(at-p.at)*p.base)<=35)) && stable && at-p.endedAt<=8000 &&
             p.ack!==null && p.best>=6 && improved>=-3 && p.cap.retryable<p.cap.attempts) {
           p.cap.retryable++;if(!p.host)p.cap.viewerNeutral=true;else if(improved>=-1)p.cap.neutralRetries=(p.cap.neutralRetries||0)+1;
         }
@@ -377,15 +379,15 @@
     if(Math.abs(m)<=ENTER&&!subRate){
       // A genuinely quiet, continuously measured new lock earns another small
       // trim in the SAME direction. A lock flag or hidden interval never does.
-      const quiet=!document.hidden && host() && Math.abs(m)<=10 && quietFine(e,m,mad) && microTrusted(t,e,at);
+      const viewerBound=!host()&&typeof isHost==='function'&&!isHost()?viewerFineBound(t,e,at):null, quiet=!document.hidden && Math.abs(m)<=10 && quietFine(e,m,mad) && (host()?microTrusted(t,e,at):viewerBound!==null&&viewerBound<=20);
       if(!quiet)retentionLockAt=null;
       else {
         if(retentionLockAt===null)retentionLockAt=at;
-        if(at-retentionLockAt>=RETENTION_LOCK_MS)for(const cap of model.values()) {
+        if(at-retentionLockAt>=RETENTION_LOCK_MS)for(const [id,cap] of model) {
           if(cap.microUsed && cap.microProven && cap.status==='verified'){
             cap.microUsed=false;cap.microProven=false;cap.microRearms=(cap.microRearms||0)+1;
             note('zero-actuator-measurement-rearmed',{reason:'qualified-fine-lock-retention',attempts:cap.microRearms});
-          }
+          }else if(!host()&&cap.subFineUsed&&cap.viewerFineProven&&cap.status==='verified'&&!cap.transitionUnsafe){const [baseRate,trimRate]=id.split(':').map(Number),dir=Math.sign(trimRate-baseRate);if(!viewerFineRearmed.has(dir)){viewerFineRearmed.add(dir);subFineDirections.delete(dir);cap.subFineUsed=false;cap.viewerFineProven=false;note('zero-actuator-measurement-rearmed',{reason:'viewer-verified-lock-retention',attempts:1});}}
         }
       }
       reason=typeof isHost==='function'&&!isHost()&&state.linkedSourceActive===true&&Math.abs(m)>10?(subFineDirections.has(Math.sign(m))?'viewer-subband-budget-used':'viewer-subband-unqualified'):'zero-band';return;
