@@ -11,7 +11,7 @@
     let embeddedUrl = '';
     let embeddedStorageAccess = null;
     let exposureOrigin = '';
-    let hostExposureOrigin = '', fallbackEmbedOrigin = '';
+    let hostExposureOrigin = '', fallbackEmbedOrigin = '', lanIpOrigin = '';
     let lastCanonical = '';
 
     function port() {
@@ -33,6 +33,7 @@
         const values = [];
         if (hostExposureOrigin) values.push(hostExposureOrigin);
         if (fallbackEmbedOrigin) values.push(fallbackEmbedOrigin);
+        if (lanIpOrigin) values.push(lanIpOrigin);
         if (!targetPort) {
             if (exposureOrigin) values.push(exposureOrigin);
             return unique(values);
@@ -67,10 +68,25 @@
     function canonicalOrigin(value) {
         try { const u = new URL(value); return u.protocol === 'http:' && Number(u.port) === port() && /^(?:\d{1,3}-){3}\d{1,3}\.sslip\.io$/i.test(u.hostname) && !u.username && !u.password ? u.origin : ''; } catch { return ''; }
     }
+    // Derive an SSLIP candidate only from a trusted controller-advertised
+    // private IPv4 LAN address on the registered WatchFusion port. A candidate
+    // must still pass probeOrigin before it can become the selected runtime.
+    function privateLanAlias(value) {
+        try {
+            const u = new URL(value);
+            if (u.protocol !== 'http:' || !port() || Number(u.port) !== port() || u.username || u.password) return '';
+            const match = u.hostname.match(/^(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})\.sslip\.io$/i);
+            const parts = (match ? match.slice(1) : u.hostname.split('.'));
+            if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return '';
+            const [a,b,c,d] = parts.map(Number);
+            if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))) return '';
+            return `http://${a}-${b}-${c}-${d}.sslip.io:${port()}`;
+        } catch { return ''; }
+    }
     function configureExposure(snapshot) {
         // A failed status poll is not proof that the previously advertised host changed.
         if (snapshot?.controllerAvailable === false && snapshot?.directRuntime === true && matchesControlStatus(snapshot) && (canonicalOrigin(hostExposureOrigin) || canonicalOrigin(fallbackEmbedOrigin))) return hostExposureOrigin || fallbackEmbedOrigin;
-        if (!matchesControlStatus(snapshot)) { hostExposureOrigin = fallbackEmbedOrigin = exposureOrigin = lastCanonical = ''; return ''; }
+        if (!matchesControlStatus(snapshot)) { hostExposureOrigin = fallbackEmbedOrigin = exposureOrigin = lastCanonical = lanIpOrigin = ''; return ''; }
         const mode = String(snapshot?.exposureMode || 'local').toLowerCase();
         const raw = mode === 'lan' || mode === 'cloudflare' ? String(snapshot?.publicUrl || '') : '';
         try {
@@ -79,8 +95,15 @@
         } catch {
             exposureOrigin = '';
         }
+        lanIpOrigin = '';
         try {
-            const lanHost = [snapshot?.publicUrl,snapshot?.hostUrl,snapshot?.url].map(canonicalOrigin).find(Boolean);
+            const surfaces = [snapshot?.publicUrl, snapshot?.preferredLanHost, snapshot?.preferredLanAddress, snapshot?.hostUrl, snapshot?.url];
+            const privateAlias = mode === 'lan' ? surfaces.map(privateLanAlias).find(Boolean) : '';
+            const lanHost = privateAlias || [snapshot?.publicUrl, snapshot?.hostUrl, snapshot?.url].map(canonicalOrigin).find(Boolean);
+            if (privateAlias) {
+                const ip = new URL(privateAlias).hostname.split('.')[0].replace(/-/g, '.');
+                lanIpOrigin = `http://${ip}:${port()}`;
+            }
             const parsed = new URL(mode === 'lan' ? String(lanHost || '') : String(snapshot?.hostUrl || ''));
             hostExposureOrigin = /^https?:$/.test(parsed.protocol) && Number(parsed.port)===port() && !parsed.username && !parsed.password ? parsed.origin : '';
         } catch {
@@ -163,7 +186,10 @@
         const canonicals = unique([canonicalOrigin(hostExposureOrigin), fallbackEmbedOrigin]);
         const preferredCanonical = canonicals.includes(preferredOrigin) ? preferredOrigin : '';
         // Prefer the active verified SSLIP surface to avoid switching between two healthy aliases.
-        const ordered = unique([preferredCanonical, lastCanonical, ...canonicals]).filter(origin => canonicals.includes(origin));
+        // Keep an actively selected canonical origin stable, but a fresh view
+        // should prefer the advertised LAN alias over a previous loopback fallback.
+        const preferredLan = lanIpOrigin ? privateLanAlias(hostExposureOrigin) : '';
+        const ordered = unique([preferredCanonical, preferredLan, lastCanonical, ...canonicals]).filter(origin => canonicals.includes(origin));
         for (const origin of ordered) {
             const selected = await probeOrigin(origin, 1100);
             if (selected) { lastCanonical = origin; return selected; }

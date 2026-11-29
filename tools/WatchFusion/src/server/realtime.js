@@ -35,13 +35,14 @@ export function broadcastRealtime(roomId, event) {
 
 globalThis.watchPartyRealtime = broadcastRealtime;
 
-export function attachRealtime(server) {
+export function attachRealtime(server, maintenance=null) {
   wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
   wss.on('connection', socket => {
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
 
     socket.on('message', raw => {
+      if(maintenance?.held())return socket.close(1012,'Maintenance reconnect');
       const receivedAt=Date.now();let message;
       try { message = JSON.parse(raw.toString()); } catch { return send(socket, { type: 'error', error: 'invalid JSON' }); }
       if (!message || typeof message.type !== 'string') return send(socket, { type: 'error', error: 'invalid realtime message' });
@@ -63,6 +64,7 @@ export function attachRealtime(server) {
         socket.lastClockProbeAt=receivedAt;return send(socket,{type:'clock-probe-ack',id:message.id,receivedAt,serverTime:Date.now()});
       }
       if (message.type === 'chat') {
+        if(maintenance?.playback.preparing())return send(socket,{type:'chat-ack',clientId:String(message.clientId||''),ok:false,error:'Maintenance playback held'});
         const roomId = socket.roomId;
         const memberId = String(socket.memberId || '');
         const clientId = String(message.clientId || '');
@@ -99,7 +101,7 @@ export function attachRealtime(server) {
     try {
       const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
       if (url.pathname === '/live-ws') return;
-      if (url.pathname !== '/ws') return socket.destroy();
+      if (url.pathname !== '/ws'||maintenance?.held()) return socket.destroy();
       wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request));
     } catch { socket.destroy(); }
   });

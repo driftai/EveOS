@@ -11,12 +11,15 @@ import {
 import { now } from './http-utils.js';
 import { presentationScope } from './presentation-routes.js';
 import { summarizeRoomActivity } from './maintenance-activity.js';
+import { captureRoomState, prepareRoomRestore, publishRoomUpdate, roomUpdateNotice } from './room-continuity.js';
+import {createRoomUpdateCoordinator} from './room-update-coordinator.js';
 
 const rooms = new Map();
 const roomAliases = new Map();
 const deletedRooms = new Map();
 const sessions = new Map();
 const pendingLeaves = new Map();
+let maintenanceRestore = null, maintenanceUpdates = null;
 
 export const id = () => crypto.randomUUID();
 
@@ -96,6 +99,7 @@ export function publicState(room) {
     playback: { ...room.playback, position: projectedPosition(room, serverTime), updatedAt: room.playback.updatedAt, projectedAt: serverTime },
     members: publicMembers,
     temporaryHost: !!room.temporaryHost,
+    ...(roomUpdateNotice(room,serverTime)?{maintenanceUpdate:roomUpdateNotice(room,serverTime)}:{}),
     messages: room.messages.map(({ id: msgId, memberId, name, text, attachment, at }) => ({
       id: msgId,
       memberId: room.members.get(memberId)?.publicId || null,
@@ -247,6 +251,48 @@ export function deleteRoom(roomId, room) {
 export function isDeleted(roomId) { return deletedRooms.has(roomId); }
 export function counts() { return { rooms: rooms.size, aliases: roomAliases.size }; }
 export function maintenanceCounts() { return summarizeRoomActivity(rooms.values()); }
+
+// Internal-only foundation: caller must first quiesce mutation and establish terminal authority.
+export function captureMaintenanceRooms() {
+  if ([...roomAliases].some(([alias,id])=>rooms.get(id)?.alias!==alias)) throw Error('ROOM_ALIAS_STATE_UNSUPPORTED');
+  return captureRoomState({rooms,pendingLeaves,positionAt:projectedPosition});
+}
+export function restoreMaintenanceRooms(checkpoint,build) {
+  if(rooms.size||roomAliases.size||sessions.size||pendingLeaves.size||deletedRooms.size||maintenanceRestore)throw Error('ROOM_RESTORE_CONFLICT');
+  const next=prepareRoomRestore(checkpoint,{build});
+  // All validation is complete before any live map is mutated.
+  for(const [id,room] of next.rooms)rooms.set(id,room);
+  for(const [alias,id] of next.aliases)roomAliases.set(alias,id);
+  for(const [id,session] of next.sessions)sessions.set(id,session);
+  maintenanceRestore={generation:next.generation,build,playbackPending:process.env.WATCHFUSION_ROOM_PLAYBACK==='1'&&process.env.WATCHFUSION_ROOM_COORDINATE==='1',resume:next.resume,expected:new Map(next.resume.map(r=>[r.roomId,{room:rooms.get(r.roomId),link:r.expectedLink}]))};
+  return {generation:next.generation,resume:next.resume};
+}
+export function announceMaintenanceRoomUpdate(roomId,generation,build) {
+  const entry=maintenanceRestore?.expected.get(roomId),room=rooms.get(roomId);
+  if(!entry||entry.room!==room||maintenanceRestore.generation!==generation||maintenanceRestore.build!==build)throw Error('ROOM_UPDATE_SCOPE_MISMATCH');
+  if(entry.link && room.linkedSourceId!==entry.link)throw Error('ROOM_UPDATE_LINK_NOT_RESTORED');
+  // Future coordinator must also prove actual publisher and member readiness before calling.
+  publishRoomUpdate(room,generation,build);maintenanceRestore.expected.delete(roomId);broadcastState(room);
+}
+
+export function beginMaintenanceRoomUpdates(generation,build){
+  if(!maintenanceRestore||maintenanceUpdates||maintenanceRestore.generation!==generation||maintenanceRestore.build!==build)throw Error('ROOM_UPDATE_START_SCOPE');
+  const records=[...maintenanceRestore.expected.values()];
+  maintenanceUpdates=createRoomUpdateCoordinator({generation,build,records,lookup:id=>rooms.get(id)});
+  for(const {room} of records)announceMaintenanceRoomUpdate(room.id,generation,build);
+}
+export function acknowledgeMaintenanceRoom(roomId,memberId,body,hostReclaimed){return maintenanceUpdates?.acknowledge(roomId,memberId,body,Date.now(),hostReclaimed)===true;}
+export function maintenanceUpdateStatus(sourceReady){return maintenanceUpdates?.status(sourceReady)??null;}
+export function maintenancePlaybackPending(){return maintenanceRestore?.playbackPending===true;}
+export function maintenancePlaybackRecords(){
+  if(!maintenancePlaybackPending()||!maintenanceUpdates)throw Error('ROOM_PLAYBACK_RECOVERY_NOT_SELECTED');
+  return maintenanceRestore.resume.map(r=>({room:rooms.get(r.roomId),link:r.expectedLink,intent:r.playback}));
+}
+export function commitMaintenancePlayback(entries,at){
+  if(!maintenancePlaybackPending()||entries.length!==maintenanceRestore.resume.length||!entries.every(e=>rooms.get(e.room.id)===e.room&&e.room.playback.paused&&Number.isFinite(e.position)))throw Error('ROOM_PLAYBACK_COMMIT_SCOPE');
+  for(const e of entries)e.room.playback={...e.intent,position:e.position,updatedAt:at};
+  maintenanceRestore.playbackPending=false;for(const e of entries)broadcastState(e.room);
+}
 
 export function pruneRooms() {
   const nowMs = now(), cutoff = nowMs - ROOM_TTL_MS;

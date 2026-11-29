@@ -62,13 +62,13 @@
       }
     }
   }
-  function active(){return !!link;}
+  function active(){return !!link;} function linkScope(){return {room:roomId,member:session?.memberId,publicId:session?.publicId,host:!!roomId&&isHost(),linked:state?.linkedSourceActive===true,active:!!link};}
   function roomProof(){return roomId && link?.roomId === roomId ? {id:link.id,token:link.publisherToken} : undefined;}
   async function bindRoom(source, targetRoom) {
     const bound=await post(`/api/live/${source.id}/room`,{publisherToken:source.publisherToken,roomId:targetRoom,mode:'linked-tab'});
     if(roomId!==targetRoom)throw new Error('Room changed while attaching source.');
     source.roomId=targetRoom;
-    if(bound.state&&applyIncomingRoomState(bound.state))render();
+    if(bound.state&&applyIncomingRoomState(bound.state))render();window.WatchFusionHostLinkRestore?.remember?.(linkScope(),source);
   }
   async function promoteToRoom() {
     if(!link||!roomId)return false;
@@ -424,7 +424,7 @@
     status('Pair the source tab. WatchFusion will resolve its URL and keep only playback state attached.');connectPeer();
   }
   async function stop(options={}){
-    if(!link)return true;
+    window.WatchFusionHostLinkRestore?.forget?.();if(!link)return true;
     clearVolumeDraft();
     window.WatchFusionLinkedAcquisition?.reset?.();if(typeof navigationAgent!=='undefined')navigationAgent?.cancel();navigationNotice=null;const old=link;link=null;resolveRevision++;resolvingUrl='';pendingUrl='';loadedPageUrl='';lastMirrorAnchor=null;queuedMirror=null;pendingControls.clear();confirmedVolume=null;zeroVolumeSince=0;
     peer?.stop();peer=null;const stopped=await post(`/api/live/${old.id}/stop`,old).catch(()=>null);
@@ -433,7 +433,7 @@
   }
   function reconnect(){if(!link)return start();mirrorGuard()?.reset?.();navigationNotice=null;window.WatchFusionLinkedAcquisition?.reset?.();window.watchFusionRoomSyncLog?.note?.('linked-acquisition',{reason:'manual-reconnect'});volumeRestorePage='';pendingControls.clear();confirmedVolume=null;zeroVolumeSince=0;lastMirrorAnchor=null;recoveryCount=0;lastRecoveryAt=-Infinity;connectPeer();status('Reconnecting source · refreshing controls…');return true;}
   $('linkTabBtn').onclick=()=>{void(active()?stop():start());};
-  window.watchFusionLinkedTab={active,pinnedVolume,promoteToRoom,publishing:()=>!!(roomProof()&&state?.linkedSourceActive),applying:()=>transitionPending || applying || performance.now()<Math.max(playbackEchoUntil,soloRateEchoUntil,audioEchoUntil) || window.WatchFusionHostPeerRecovery?.suppressEcho?.()===true,soloCorrectionBlock,setApplying,suppressPlaybackEcho,control,queueVolume,start,stop,reconnect,render:renderControls,
+  window.watchFusionLinkedTab={active,pinnedVolume,promoteToRoom,revalidate:()=>window.WatchFusionHostLinkRestore?.revalidate({scope:linkScope,activeLink:()=>link,verify:p=>window.WatchFusionHostLinkRestore.verify(apiUrl(`/api/live/${p.id}/reclaim`),p)}),restore:()=>window.WatchFusionHostLinkRestore?.reclaim({scope:linkScope,verify:p=>window.WatchFusionHostLinkRestore.verify(apiUrl(`/api/live/${p.id}/reclaim`),p),adopt:p=>{link=p;loadedPageUrl=/^[A-Za-z0-9_-]{11}$/.test(state?.source?.videoId||'')?'https://www.youtube.com/watch?v='+state.source.videoId:'';lastMetadata={};lastMirrorAnchor=null;recoveryWindowAt=performance.now();recoveryCount=0;lastRecoveryAt=-Infinity;$('livePairHelp').hidden=true;renderControls({});connectPeer();}}),publishing:()=>!!(roomProof()&&state?.linkedSourceActive),applying:()=>transitionPending || applying || performance.now()<Math.max(playbackEchoUntil,soloRateEchoUntil,audioEchoUntil) || window.WatchFusionHostPeerRecovery?.suppressEcho?.()===true,soloCorrectionBlock,setApplying,suppressPlaybackEcho,control,queueVolume,start,stop,reconnect,render:renderControls,
     metadata:()=>lastMetadata,pendingControl:action=>active() &&
       performance.now() - (pendingControls.get(action)?.at ?? -Infinity) <= (action === 'volume' ? VOLUME_ECHO_TTL_MS : action === 'seek' ? SEEK_ACK_TTL_MS : CONTROL_ECHO_TTL_MS),
     soloEvidence:()=>({scope:link?.id,connected:peerReady(),matches:!transitionPending&&!!loadedPageUrl&&loadedPageUrl===lastMetadata.pageUrl&&soloResolvedKey===soloSourceKey(),pending:["seek","play","pause","rate"].some(a=>pendingControls.has(a))}), diagnostics:()=>({transport:lastTransportTiming,peerReady:peerReady(),recoveryCount,lastLinkedSampleAt,mirrorGuard:mirrorGuard()?.diagnostics?.()})};

@@ -1,6 +1,6 @@
 import { json, readBody } from './http-utils.js';
 import { createPlayoutCoordinator } from './playout-coordinator.js';
-import { noteRejection, roster, sanitizeHostRecovery, sanitizeSensor, sanitizeDecoderRecovery, sanitizeMemberPrecision, collectRecoveryEvents, recoveryHistory } from './presentation-report-schema.js';
+import { noteRejection, roster, sanitizeHostRecovery, sanitizeSensor, sanitizeDecoderRecovery, sanitizeMemberPrecision, sanitizeFullscreen, collectRecoveryEvents, recoveryHistory } from './presentation-report-schema.js';
 
 const reportsByRoom = new WeakMap();
 const reportLifetime = 5000;
@@ -95,7 +95,7 @@ export async function handlePresentation(req, res, room, member, at = Date.now()
         audible: report.audible === true, follows: report.follows === true, correcting: report.correcting === true,
         // v13.10.8e: host recovery (legacy peer path and source-led path) and sensor provenance survive, bounded.
         hostRecovery: member.id === room.hostId ? sanitizeHostRecovery(report.hostRecovery) : null,
-        sensor: sanitizeSensor(report.sensor), decoderRecovery: sanitizeDecoderRecovery(report.decoderRecovery), memberPrecision:sanitizeMemberPrecision(report.memberPrecision), precisionAllowanceMs:member.id===room.hostId&&current.mode==='youtube'&&body.segment===segment&&report.clockWitness===true&&finite(report.rttMs,0,45)?metric(report.precisionAllowanceMs,0,12):null
+        sensor: sanitizeSensor(report.sensor), decoderRecovery: sanitizeDecoderRecovery(report.decoderRecovery), memberPrecision:sanitizeMemberPrecision(report.memberPrecision), fullscreen:body.segment===segment?sanitizeFullscreen(report.fullscreen):null, precisionAllowanceMs:member.id===room.hostId&&current.mode==='youtube'&&body.segment===segment&&report.clockWitness===true&&finite(report.rttMs,0,45)?metric(report.precisionAllowanceMs,0,12):null
       });
       // Off-rate playback is active correction, not a reason to drop the device:
       // it remains observed as telemetry while excluded from reference selection.

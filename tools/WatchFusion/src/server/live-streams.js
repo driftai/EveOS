@@ -9,9 +9,57 @@ import { createRelayLoopWitness } from './relay-loop-witness.js';
 import { PROJECT_ROOT } from './config.js';
 import { attachMaintenanceUnlink, publisherProvenance } from './maintenance-unlink.js';
 import { trustedExtensionIds } from './extension-identity.js';
+import {captureSourceHandoff,restoreSourceHandoff,restoredPublisherAllowed} from './room-source-handoff.js';
+import {captureMaintenanceRooms,maintenanceUpdateStatus,maintenancePlaybackPending,maintenancePlaybackRecords,commitMaintenancePlayback} from './room-store.js';
+import {publisherReady} from './room-update-coordinator.js';
+import {persistRoomCheckpoint,retireSelectedRoomStartup} from './room-checkpoint-disk.js';
 
 const streams = new Map();
+// Internal-only: called by an authorized, quiescent maintenance coordinator.
+export function captureMaintenanceSources(checkpoint){return captureSourceHandoff(checkpoint,streams,{trustedIds:new Set(trustedExtensionIds())});}
+export function restoreMaintenanceSources(checkpoint,pairings){return restoreSourceHandoff(checkpoint,pairings,{streams,lookupRoom:id=>hasRoom(id)?getRoom(id,{touch:false}):null,trustedIds:new Set(trustedExtensionIds())});}
+export function restoredHostClaimed(room,link,memberId){
+  const stream=streams.get(link);return !!(stream?.restoredPublisherOrigin&&stream.roomId===room.id&&stream.linkedMemberId===memberId&&stream.recoveryHostClaimed===memberId);
+}
+function restoredSourceReady(room,link,at){
+  const stream=streams.get(link), matches=!!room.source?.videoId&&parseYoutubeUrl(stream?.metadata?.pageUrl||'')===room.source.videoId;
+  return publisherReady(room,link,stream,matches,at);
+}
 let maintenanceControl=()=>null;
+let retiredGeneration=null;
+function playbackEntries(records){return records.map(r=>{const room=r.room,link=r.link,stream=link?streams.get(link):null;
+  return {...r,stream,lookup:()=>room&&hasRoom(room.id)?getRoom(room.id,{touch:false}):null,mediaMatches:()=>streams.get(link)===stream&&!!room?.source?.videoId&&parseYoutubeUrl(stream?.metadata?.pageUrl||'')===room.source.videoId&&trustedExtensionIds().includes(stream.maintenancePublisherOrigin)&&(!stream.restoredPublisherOrigin||stream.restoredPublisherOrigin===stream.maintenancePublisherOrigin)};
+});}
+function checkpointEntries(cp){return playbackEntries(cp.rooms.map(r=>({room:hasRoom(r.id)?getRoom(r.id,{touch:false}):null,link:r.expectedLink,intent:r.playback})));}
+function sendMaintenanceControl(entry,action){const socket=entry.stream.publisher;if(socket?.readyState!==WebSocket.OPEN)throw Error('ROOM_PLAYBACK_SOCKET_LOST');socket.send(JSON.stringify({type:'control',action,value:0}));}
+function continuityAction(maintenance,action,server,wss){
+  const playback=maintenance.playback,ready=()=>{const s=maintenanceUpdateStatus(restoredSourceReady);return s?.allMembersAcknowledged===true&&s.allPublishersReady===true;};
+  const fail=code=>({ok:false,code});
+  if(action==='continuity-status')return {...maintenance.status(),recovery:maintenanceUpdateStatus(restoredSourceReady),playbackPending:maintenancePlaybackPending(),playback:playback.status(),retiredGeneration};
+  if(maintenance.held())return fail('ROOM_MAINTENANCE_ALREADY_HELD');
+  if(!maintenance.exclusive())return fail('ROOM_MAINTENANCE_HTTP_BUSY');
+  try{
+    if(action==='continuity-pause'){
+      if(maintenancePlaybackPending())return fail('ROOM_PLAYBACK_RECOVERY_PENDING');
+      const cp=captureMaintenanceRooms();captureMaintenanceSources(cp);
+      return playback.beginPause(checkpointEntries(cp),sendMaintenanceControl);
+    }
+    if(action==='continuity-cancel-pause')return playback.cancelPause();
+    if(action==='continuity-retire'){
+      const s=maintenanceUpdateStatus(restoredSourceReady);
+      if(!s||maintenancePlaybackPending()||playback.status().resume.state!=='committed'||retiredGeneration)return fail('ROOM_MAINTENANCE_RETIRE_BLOCKED');
+      const result=retireSelectedRoomStartup({root:PROJECT_ROOT,port:server.address().port,generation:s.generation});
+      retiredGeneration=result.generation;return {ok:true,...result};
+    }
+    if(action==='continuity-resume')return playback.beginResume(playbackEntries(maintenancePlaybackRecords()),ready(),sendMaintenanceControl);
+    if(action==='continuity-finish')return playback.finishResume(ready(),commitMaintenancePlayback);
+    if(maintenancePlaybackPending()||action==='checkpoint-suspend'&&playback.preparing())return fail('ROOM_PLAYBACK_VERIFIED_CAPTURE_REQUIRED');
+    return maintenance.suspend({captureRooms:()=>{const cp=captureMaintenanceRooms();if(action==='checkpoint-suspend-verified'){
+      const positions=playback.pausePositions(checkpointEntries(cp));for(const r of cp.rooms)if(positions.has(r.id))r.playback.position=positions.get(r.id);
+    }return cp;},captureSources:captureMaintenanceSources,
+      persist:(checkpoint,pairings)=>persistRoomCheckpoint({root:PROJECT_ROOT,port:server.address().port,generation:checkpoint.generation,checkpoint,pairings}),sockets:()=>[...wss.clients]});
+  }catch{return fail('ROOM_PLAYBACK_TRANSITION_BLOCKED');}
+}
 const token = () => crypto.randomBytes(24).toString('hex');
 const send = (socket, data) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
 const text = (value, limit = 200) => String(value || '').slice(0, limit);
@@ -129,6 +177,13 @@ export async function handleLiveRoute(req, res, parts) {
   }
   const stream = streams.get(parts[2]);
   if (!authorized(stream, body.publisherToken)) return json(res, 403, { error: 'Live source ownership required.' });
+  if (parts[3] === 'reclaim') {
+    const memberId=String(req.headers['x-member-id']||''),roomId=body.roomId;
+    const room=typeof roomId==='string'&&hasRoom(roomId)?getRoom(roomId,{touch:false}):null;
+    if(!room||room.linkedSourceId!==stream.id||stream.roomId!==room.id||stream.linkedMemberId!==memberId||room.hostId!==memberId||!room.members.has(memberId))return json(res,403,{error:'Linked source ownership required.'});
+    if(stream.restoredPublisherOrigin)stream.recoveryHostClaimed=memberId;
+    return json(res,200,{ok:true});
+  }
   stream.at = Date.now();
   if (parts[3] === 'stop') {
     const room = dispose(stream);
@@ -201,10 +256,10 @@ function metadata(value = {}) {
     index: Math.max(0, Number(value.index) || 0), shuffle: !!value.shuffle, loop: !!value.loop,
     status: text(value.status), queue: Array.isArray(value.queue) ? value.queue.slice(0, 500).map(item => ({ id: text(item.id, 100), title: text(item.title) })) : [] };
 }
-export function attachLiveStreams(server) {
+export function attachLiveStreams(server,maintenance=null) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024, perMessageDeflate: false });
   const extensionIds=new Set(trustedExtensionIds());
-  maintenanceControl=attachMaintenanceUnlink(server,{root:PROJECT_ROOT,streams,dispose,eligible:(stream,id)=>{
+  maintenanceControl=attachMaintenanceUnlink(server,{root:PROJECT_ROOT,streams,dispose,continuity:maintenance?action=>continuityAction(maintenance,action,server,wss):null,eligible:(stream,id)=>{
     if(!extensionIds.has(id)||stream.maintenancePublisherOrigin!==id||stream.publisher?.readyState!==WebSocket.OPEN||!Number.isSafeInteger(stream.metadata?.deliverySeq)||stream.metadata.deliverySeq<=0)return false;
     if(!stream.roomId)return !stream.linkedMemberId;
     if(!stream.linkedMemberId||!hasRoom(stream.roomId))return false;
@@ -212,6 +267,7 @@ export function attachLiveStreams(server) {
   }});
   server.on('upgrade', (req, socket, head) => {
     if (String(req.url).split('?')[0] !== '/live-ws') return;
+    if(maintenance?.held())return socket.destroy();
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
   });
   const loopWitness=createRelayLoopWitness();let loopAt=performance.now(),loopDelay=0,loopDelayAt=0;
@@ -221,6 +277,7 @@ export function attachLiveStreams(server) {
     let count = 0, windowAt = Date.now();const delivery={seq:0,sent:0,floor:Infinity};
     const authTimer = setTimeout(() => socket.close(1008, 'Authentication required'), 5000);
     socket.on('message', raw => {
+      if(maintenance?.held())return socket.close(1012,'Maintenance reconnect');
       try {
         const receivedAt = Date.now();
         if (receivedAt - windowAt > 1000) { count = 0; windowAt = Date.now(); }
@@ -232,11 +289,11 @@ export function attachLiveStreams(server) {
           publisher = message.role === 'publisher' && authorized(candidate, message.token);
           credential = { roomId: message.roomId, memberId: text(message.memberId, 100), owner: authorized(candidate, message.token), solo: message.token === candidate.viewerToken };
           if (!publisher && !credential.owner && !credential.solo && !roomAccess(credential.roomId, credential.memberId, candidate.id)) return socket.close(1008, 'Live source access denied');
-          if (message.role === 'publisher' && !publisher) return socket.close(1008, 'Publisher access denied');
+          if (message.role === 'publisher' && (!publisher || !restoredPublisherAllowed(candidate,publisherProvenance(request)))) return socket.close(1008, 'Publisher access denied');
           if (!publisher && candidate.viewers.size >= 16) return socket.close(1008, 'Live viewer limit reached');
           stream = candidate; stream.at = Date.now(); clearTimeout(authTimer);
           if (publisher) {
-            stream.publisher?.close(1000, 'Publisher replaced'); stream.publisher = socket;stream.maintenancePublisherOrigin=publisherProvenance(request);
+            stream.publisher?.close(1000, 'Publisher replaced'); stream.publisher = socket;stream.maintenancePublisherOrigin=publisherProvenance(request);stream.recoveryPublisherWitness=null;stream.maintenanceTransportWitness=null;
             send(socket, { type: 'ready', iceServers: iceServers() });
             for (const [id, viewer] of stream.viewers) { send(socket, { type: 'viewer', peer: id }); send(viewer, { type: 'status', status: 'Source connected' }); }
           } else {
@@ -263,6 +320,8 @@ export function attachLiveStreams(server) {
           stream.metadata = metadata(message.metadata);
           if(proof){Object.assign(stream.metadata,{deliverySeq:proof.seq,relayLagMs:proof.lag,relayLoopDelayMs:loopDelay});const witness=loopWitness.current();if(witness)Object.assign(stream.metadata,{relayLoopSequence:witness.sequence,relayLoopKind:witness.kind,relayLoopCallbackMs:witness.callbackMs,relayLoopProcessCpuMs:witness.processCpuMs});
             if(typeof networkProbeStats==='function'){const n=networkProbeStats();Object.assign(stream.metadata,{relayNetworkProbeMs:n.ms,relayNetworkProbeSequence:n.sequence,relayNetworkProbeAgeMs:n.ageMs,relaySyncNetworkProbeMs:n.syncMs,relaySyncNetworkProbeSequence:n.syncSequence,relaySyncNetworkProbeAgeMs:n.syncAgeMs});}}
+          if(proof?.accept&&stream.restoredPublisherOrigin)stream.recoveryPublisherWitness={socket,seq:proof.seq};
+          stream.maintenanceTransportWitness=proof?.accept?{socket,seq:proof.seq,explicit:typeof message.metadata.paused==='boolean'&&typeof message.metadata.ended==='boolean'&&typeof message.metadata.buffering==='boolean'&&Number.isFinite(message.metadata.currentTime)&&message.metadata.currentTime>=0&&message.metadata.currentTime<=1e9&&Number.isFinite(message.metadata.rate)&&message.metadata.rate>=.25&&message.metadata.rate<=2}:null;
           relayLinkedPlayout(stream, message.metadata);
           for (const viewer of stream.viewers.values()) {if(proof&&(viewer.bufferedAmount||0)>65536)continue;send(viewer, { type: 'metadata', metadata: { ...stream.metadata, relaySentAt: Date.now() } });}
         } else if (publisher && message.type === 'navigation-result') {
@@ -271,6 +330,7 @@ export function attachLiveStreams(server) {
           const sample = audioSyncSample(message.sample);
           if (sample) { stream.syncSamples.set(peerId, sample); broadcastAudioSync(stream); }
         } else if (!publisher && message.type === 'control') {
+          if(maintenance?.playback.preparing()||maintenancePlaybackPending())return send(socket,{type:'status',status:'Maintenance playback held'});
           const roomHost = roomAccess(credential.roomId, credential.memberId, stream.id)?.host;
           const canControl = roomHost || (!stream.linkedMemberId && credential.owner);
           if (!canControl) return send(socket, { type: 'status', status: 'Only the host controls this live source.' });
@@ -299,6 +359,7 @@ export function attachLiveStreams(server) {
     socket.on('error', () => {});
   });
   const timer = setInterval(() => {
+    if(maintenance?.held()||maintenance?.playback.preparing())return;
     for (const stream of streams.values()) {
       for (const [id, viewer] of stream.viewers) {
         if (viewer.readyState !== WebSocket.OPEN) stream.viewers.delete(id);
@@ -306,5 +367,5 @@ export function attachLiveStreams(server) {
       if (Date.now() - stream.at > 120000) dispose(stream);
     }
   }, 30000);
-  timer.unref(); server.on('close', () => { clearInterval(timer);clearInterval(loopMonitor);loopWitness.close(); for (const stream of streams.values()) dispose(stream); wss.close(); });
+  timer.unref(); server.on('close', () => { clearInterval(timer);clearInterval(loopMonitor);loopWitness.close(); if(!maintenance?.held())for (const stream of streams.values()) dispose(stream); wss.close(); });
 }

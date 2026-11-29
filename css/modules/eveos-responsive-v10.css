@@ -102,3 +102,41 @@
   #watchfusion-overlay .watchfusion-idle-actions button { min-width: 0; }
   #watchfusion-overlay .watchfusion-brand-mark { display: grid; place-items: center; box-sizing: border-box; padding: 0; font-size: 15px; line-height: 1; text-align: center; }
 }
+
+/* Main dashboard omnibox: width follows content, height follows controls. */
+#main-content > .header > .search-container {
+  display: flex;
+  flex-direction: row;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding-inline: 0;
+  margin-inline: auto;
+  align-items: center;
+  justify-content: center;
+}
+#main-content > .header > .search-container > .search-wrapper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  margin-inline: auto;
+}
+#main-content > .header > .search-container > .search-wrapper > #search {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
+#main-content > .header > .search-container > .search-wrapper > button {
+  flex: 0 0 auto;
+}

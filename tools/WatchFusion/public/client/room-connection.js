@@ -48,6 +48,7 @@ async function join(id, name, roomCodeHint = null, options = {}) {
   joinCode = data.state?.joinCode || session.joinCode || roomCode || roomId;
   replaceRoomHistory(joinCode || roomId);
   saveRoomSession(session, requestedId, roomId, roomCode, joinCode);
+  if(typeof window!=='undefined'&&window.WatchFusionRoomUpdate?.observe(state,roomId,session.publicId))return true;
   noteRoomStateReceipt();
   lobby.hidden = true; app.hidden = false;
   $('roomPill').textContent = displayRoomLabel();
@@ -63,7 +64,32 @@ async function join(id, name, roomCodeHint = null, options = {}) {
 function hydrateRoomUi() {
   if (!state) return;
   renderedChatSignature = '';
-  render();
+  render(); if(typeof window!=='undefined')void Promise.resolve(window.watchFusionLinkedTab?.restore?.()).then(()=>acknowledgeRoomUpdate()).catch(()=>{});
+}
+
+let maintenanceHostClaim=null,maintenanceHostClaimPending=null;
+async function acknowledgeRoomUpdate(){
+  if(typeof window==='undefined'||!roomId||!session||!state?.maintenanceUpdate)return false;
+  const activeRoom=roomId,member=session,notice=state.maintenanceUpdate;
+  const update=window.WatchFusionRoomUpdate,linked=window.watchFusionLinkedTab;
+  if(!update||state.roomId!==activeRoom||!Array.isArray(state.members)||!state.members.some(m=>m.id===member.publicId)||notice.build!==update.build||!Number.isFinite(state.serverTime)||!Number.isFinite(notice.expiresAt)||notice.expiresAt<=state.serverTime||notice.expiresAt-state.serverTime>600000||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(notice.generation||''))return false;
+  const current=()=>roomId===activeRoom&&session?.memberId===member.memberId&&state?.maintenanceUpdate?.generation===notice.generation&&state.maintenanceUpdate.build===notice.build;
+  if(state.linkedSourceActive&&state.hostId===member.publicId){
+    const key=JSON.stringify([activeRoom,member.memberId,notice.generation,notice.build]);
+    if(maintenanceHostClaim!==key){
+      if(maintenanceHostClaimPending)return false;
+      maintenanceHostClaimPending=key;
+      try{if(linked?.active?.()!==true)await linked?.restore?.();
+        if(!current()||linked?.active?.()!==true||await linked?.revalidate?.()!==true||!current())return false;
+        maintenanceHostClaim=key;
+      }catch{return false;}finally{maintenanceHostClaimPending=null;}
+    }
+  }
+  if(!current())return false;
+  return update.acknowledge(state,activeRoom,member,linked?.active?.()===true,async body=>{
+    const {response,data}=await roomRequest(apiUrl(`/api/rooms/${encodeURIComponent(activeRoom)}/maintenance-ready`),{method:'POST',headers:{'Content-Type':'application/json','x-member-id':member.memberId},body:JSON.stringify(body),cache:'no-store'});
+    return {ok:response.ok&&data?.ok===true&&roomId===activeRoom&&session?.memberId===member.memberId};
+  });
 }
 
 function connectEvents() {
@@ -87,6 +113,7 @@ function applyIncomingRoomState(nextState) {
     if (revision < current || (revision === current && Number(nextState.serverTime) < Number(state.serverTime))) return false;
   }
   state = nextState;
+  if(typeof window!=='undefined'&&window.WatchFusionRoomUpdate?.observe(state,roomId,session?.publicId))return false;
   noteRoomStateReceipt();
   return true;
 }
@@ -157,7 +184,7 @@ async function pingServerClock(recoverMembership = false) {
   try {
     const {response,data,receivedAt} = await roomRequest(apiUrl(`/api/rooms/${activeRoom}/ping`), {method:'POST',headers:{'x-member-id':activeMember},cache:'no-store'});
     if (roomId !== activeRoom || session?.memberId !== activeMember) return;
-    if (response.ok) { pingRecovery = null; updateServerClock(data.serverTime, sentAt, receivedAt, data.serverReceivedAt); }
+    if (response.ok) { pingRecovery = null; updateServerClock(data.serverTime, sentAt, receivedAt, data.serverReceivedAt); if(state?.maintenanceUpdate)void acknowledgeRoomUpdate(); }
     else if (response.status === 401 && recoverMembership && !remotePollTimer && !remotePollBusy && !roomResumePromise &&
         (pingRecovery?.room !== activeRoom || performance.now()-pingRecovery.at >= 30000)) {
       pingRecovery = {room:activeRoom,at:performance.now()}; void resumeRoomSession(); // membership rejection only, bounded retries

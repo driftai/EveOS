@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC, PROJECT_ROOT } from './config.js';
 import { json } from './http-utils.js';
+import { stampClientBundle } from './room-update-coordinator.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -42,6 +43,73 @@ async function readContainedPublicText(name) {
   return fs.promises.readFile(resolved.file, 'utf8');
 }
 
+async function readAppBundle(){
+  const clientFiles = [
+    'client/core.js',
+    'client/room-update-reload.js',
+    'client/room-connection.js',
+    'client/provider-registry.js',
+    'client/render.js',
+    'client/youtube-player.js',
+    'client/youtube-layout.js',
+    'client/precision-policy.js',
+    'client/linked-playback-sync.js',
+    'client/commands.js',
+    'client/media-player.js',
+    'client/media-diagnostics.js',
+    'client/media-controls.js',
+    'client/youtube-playback-mode.js',
+    'client/youtube-stability.js',
+    'client/realtime.js',
+    'client/nuvio-embedded-toolbar.js',
+    'client/nuvio-native-viewport-connector.js',
+    'client/nuvio-player-input-fix.js',
+    'client/nuvio-adapter.js',
+    'client/voxelvision-adapter.js',
+    'client/setup-health.js',
+    'client/eveos-continuity-state.js',
+    'client/eveos-nuvio-auth-continuity.js',
+    'client/eveos-embed-bridge.js',
+    'client/room-resize.js',
+    'client/bootstrap.js',
+    'client/live-source.js',
+    'client/playlist-continuity.js',
+    'client/linked-mirror-guard.js',
+    'client/mirror-convergence-gate.js',
+    'client/room-link-restore.js',
+    'client/linked-tab.js',
+    'client/solo-link-sync.js',
+    'client/watchfusion-host-input-fix.js',
+    'client/sync-center.js',
+    'client/youtube-startup-gate.js',
+    'client/rejoin-probe.js',
+    'client/host-source-converge.js',
+    'client/target-projection-guard.js',
+    'client/host-seek-policy.js',
+    'client/viewer-release-evidence.js',
+    'client/viewer-timing-math.js',
+    'client/viewer-sync-arbiter.js',
+    'playback-sync.js',
+    'client/tv-decoder-rescue.js',
+    'client/sensor-provenance.js',
+    'client/acoustic-timing.js',
+    'client/fullscreen-observation.js',
+    'client/presentation-sync.js',
+    'client/relative-precision.js',
+    'client/room-playout.js',
+    'client/zero-converge.js',
+    'client/room-audio-unlock.js',
+    'client/freeze-telemetry.js',
+    'client/sync-event-retention.js',
+    'client/sync-room-log.js'
+  ];
+  const parts = await Promise.all(clientFiles.map(name => readContainedPublicText(name)));
+  const bundle = `${parts.filter(Boolean).join('\n\n')}\n`;
+  // Content identity is stable across recovery generations; the notice carries generation separately.
+  return stampClientBundle(bundle, '');
+}
+export async function roomClientBuild(){return (await readAppBundle()).build;}
+
 export async function sendFile(req, res) {
   const requestUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   let pathname;
@@ -61,65 +129,8 @@ export async function sendFile(req, res) {
   if (!isContainedPath(publicRoot, candidate)) return json(res, 403, { error: 'path outside public root' });
 
   if (relative.replace(/\\/g, '/').toLowerCase() === 'app.js') {
-    const clientFiles = [
-      'client/core.js',
-      'client/room-connection.js',
-      'client/provider-registry.js',
-      'client/render.js',
-      'client/youtube-player.js',
-      'client/youtube-layout.js',
-      'client/precision-policy.js',
-      'client/linked-playback-sync.js',
-      'client/commands.js',
-      'client/media-player.js',
-      'client/media-diagnostics.js',
-      'client/media-controls.js',
-      'client/youtube-playback-mode.js',
-      'client/youtube-stability.js',
-      'client/realtime.js',
-      'client/nuvio-embedded-toolbar.js',
-      'client/nuvio-native-viewport-connector.js',
-      'client/nuvio-player-input-fix.js',
-      'client/nuvio-adapter.js',
-      'client/voxelvision-adapter.js',
-      'client/setup-health.js',
-      'client/eveos-continuity-state.js',
-      'client/eveos-nuvio-auth-continuity.js',
-      'client/eveos-embed-bridge.js',
-      'client/room-resize.js',
-      'client/bootstrap.js',
-      'client/live-source.js',
-      'client/playlist-continuity.js',
-      'client/linked-mirror-guard.js',
-      'client/mirror-convergence-gate.js',
-      'client/linked-tab.js',
-      'client/solo-link-sync.js',
-      'client/watchfusion-host-input-fix.js',
-      'client/sync-center.js',
-      'client/youtube-startup-gate.js',
-      'client/rejoin-probe.js',
-      'client/host-source-converge.js',
-      'client/target-projection-guard.js',
-      'client/host-seek-policy.js',
-      'client/viewer-release-evidence.js',
-      'client/viewer-timing-math.js',
-      'client/viewer-sync-arbiter.js',
-      'playback-sync.js',
-      'client/tv-decoder-rescue.js',
-      'client/sensor-provenance.js',
-      'client/acoustic-timing.js',
-      'client/presentation-sync.js',
-      'client/relative-precision.js',
-      'client/room-playout.js',
-      'client/zero-converge.js',
-      'client/room-audio-unlock.js',
-      'client/freeze-telemetry.js',
-      'client/sync-event-retention.js',
-      'client/sync-room-log.js'
-    ];
     try {
-      const parts = await Promise.all(clientFiles.map(name => readContainedPublicText(name)));
-      const bundle = `${parts.filter(Boolean).join('\n\n')}\n`;
+      const {bundle} = await readAppBundle();
       const buf = Buffer.from(bundle, 'utf8');
       res.writeHead(200, {
         'Content-Type': 'text/javascript; charset=utf-8',

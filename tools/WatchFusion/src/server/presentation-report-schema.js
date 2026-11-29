@@ -7,6 +7,14 @@ const ms = value => int(value, -600000, 600000);
 const count = value => int(value, 0, 100000);
 
 // Which clock the player position was read against; a speaker is never one of them.
+
+// Display observations are non-authoritative and optional. No strings other than the fixed mode enum.
+export function sanitizeFullscreen(v) {
+  if(!v||typeof v!=='object'||Array.isArray(v)||!['windowed','wf-viewport','wf-native','native-iframe','native-element','unknown'].includes(v.mode))return null;
+  const total=int(v.total,0,1e9),dropped=int(v.dropped,0,1e9);
+  return {mode:v.mode,ageMs:int(v.ageMs,0,86400000),sequence:int(v.sequence,0,1e6),hidden:typeof v.hidden==='boolean'?v.hidden:null,tickMs:int(v.tickMs,0,600000),lifetimeMaxTickMs:int(v.lifetimeMaxTickMs,0,600000),total,dropped:total!==null&&dropped!==null&&dropped<=total?dropped:null};
+}
+
 export const SENSOR_DOMAINS = new Set(['player-timeline', 'media-element', 'video-frame']);
 export const AUDIBLE_OUTPUTS = new Set(['player', 'source-tab', 'both', 'none', 'unknown']);
 const CLOCK_STATES = new Set(['bounded', 'coarse', 'thin', 'unstable', 'stale', 'unknown']);

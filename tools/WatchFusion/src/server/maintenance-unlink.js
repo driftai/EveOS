@@ -28,14 +28,20 @@ export function publisherProvenance(req) {
 }
 // All selection is server-owned; neither a caller-supplied stream ID nor a
 // browser's reported media URL can choose a source. No token is ever returned.
-export function createUnlinkControl({secret,instance,port,streams,eligible,dispose,clock=Date.now,makeLease=random}) {
+export function createUnlinkControl({secret,instance,port,streams,eligible,dispose,continuity,clock=Date.now,makeLease=random}) {
   let pending=null;
   const deny=(code,status=409)=>({status,body:{ok:false,code}});
   const matches=id=>[...streams.values()].filter(s=>eligible(s,id));
   function authorized(req){return directTerminalRequest(req,port)&&sameSecret(req.headers['x-wf-maintenance-key'],secret);}
   function execute(req,body){
     if(!authorized(req))return deny('MAINTENANCE_AUTH_REQUIRED',403);
-    if(!body||typeof body!=='object'||body.instance!==instance||!/^([a-p]{32})$/.test(body.extensionId||''))return deny('MAINTENANCE_INSTANCE_MISMATCH');
+    if(!body||typeof body!=='object'||Array.isArray(body)||body.instance!==instance)return deny('MAINTENANCE_INSTANCE_MISMATCH');
+    if(['checkpoint-suspend','continuity-status','continuity-pause','checkpoint-suspend-verified','continuity-cancel-pause','continuity-resume','continuity-finish','continuity-retire'].includes(body.action)){
+      if(typeof continuity!=='function'||Object.keys(body).some(k=>!['action','instance'].includes(k)))return deny('MAINTENANCE_ACTION_INVALID',400);
+      const result=continuity(body.action);return {status:result.ok?200:409,body:{...result,instance,pid:process.pid}};
+    }
+    const status=continuity?.('continuity-status');if(status?.held||status?.playbackPending||status?.playback?.pause?.state&&status.playback.pause.state!=='idle'||status?.playback?.resume?.state&&status.playback.resume.state!=='idle'&&status.playback.resume.state!=='committed')return deny('ROOM_MAINTENANCE_ALREADY_HELD');
+    if(!/^([a-p]{32})$/.test(body.extensionId||''))return deny('MAINTENANCE_INSTANCE_MISMATCH');
     if(body.action==='prepare'){
       pending=null;const selected=matches(body.extensionId);
       if(selected.length!==1)return deny(selected.length?'SOURCE_AMBIGUOUS':'SOURCE_NOT_FOUND');
@@ -55,7 +61,7 @@ export function createUnlinkControl({secret,instance,port,streams,eligible,dispo
 function verifyPrivateDirectory(dir){
   for(let p=dir;;p=path.dirname(p)){if(fs.existsSync(p)&&fs.lstatSync(p).isSymbolicLink())throw Error('PRIVATE_CONTROL_LINK_FORBIDDEN');if(p===path.dirname(p))break;}
 }
-export function attachMaintenanceUnlink(server,{root,streams,eligible,dispose}) {
+export function attachMaintenanceUnlink(server,{root,streams,eligible,dispose,continuity}) {
   let control=null,file=null,record=null;
   server.once('listening',()=>{
     try {
@@ -64,7 +70,7 @@ export function attachMaintenanceUnlink(server,{root,streams,eligible,dispose}) 
       if(fs.existsSync(file)&&(!fs.lstatSync(file).isFile()||fs.lstatSync(file).isSymbolicLink()))throw Error('PRIVATE_CONTROL_FILE_INVALID');
       record={schema:1,pid:process.pid,port,instance:random(),secret:random()};
       const tmp=file+'.'+random()+'.tmp';try{fs.writeFileSync(tmp,JSON.stringify(record),{flag:'wx',mode:0o600});fs.renameSync(tmp,file);}finally{try{fs.rmSync(tmp,{force:true});}catch{}}
-      control=createUnlinkControl({...record,streams,eligible,dispose});
+      control=createUnlinkControl({...record,streams,eligible,dispose,continuity});
     }catch{control=null;console.warn('WatchFusion local maintenance capability unavailable');}
   });
   server.once('close',()=>{control=null;try{if(record&&JSON.parse(fs.readFileSync(file,'utf8')).instance===record.instance)fs.unlinkSync(file);}catch{}});

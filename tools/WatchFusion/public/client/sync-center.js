@@ -283,6 +283,7 @@
         ['Group evidence', index === 0 && aligned ? 'Advancing players within 50 ms; audio not measured' : null],
         ['Player-room position (diagnostic)', progress.get(peer.member)?.qualified && peer.ready ? signed(peer.positionMs - peer.roomPositionMs) : null],
         ['Timing adjustment', peer.ready && Math.abs(peer.adjustmentMs || 0) >= 1 ? signed(peer.adjustmentMs) : null],
+        ['Display mode', window.WatchFusionFullscreenObservation?.label?.(peer,now,state?.playoutSegment)??'Unknown'],
         ['Round trip', peer.rttMs == null ? null : Math.round(peer.rttMs) + ' ms'],
         ['Source sample age', peer.sourceAgeMs == null ? null : Math.round(peer.sourceAgeMs) + ' ms'],
         ['Timing reference', peer.timingReference ?? null],
