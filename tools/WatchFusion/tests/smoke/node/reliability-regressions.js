@@ -11,6 +11,6 @@ export function runReliabilityRegressions() {
   const valid=lines[0]==='TAP version 13'&&tail.length===8&&keys.every((k,i)=>{
     const m=tail[i].match(new RegExp('^# '+k+' (0|[1-9][0-9]*)$'));if(!m)return false;counts[k]=Number(m[1]);return Number.isSafeInteger(counts[k]);
   })&&/^# duration_ms \d+(?:\.\d+)?$/.test(tail[7]);
-  const ok=valid&&!r.error&&!r.signal&&r.status===0&&counts.tests===471&&counts.pass===471&&!counts.fail&&!counts.cancelled&&!counts.skipped&&!counts.todo;
+  const ok=valid&&!r.error&&!r.signal&&r.status===0&&counts.tests===492&&counts.pass===492&&!counts.fail&&!counts.cancelled&&!counts.skipped&&!counts.todo;
   return [{id:'RELIABILITY:grand-regressions',status:ok?'PASS':'FAIL',...(ok?{tests:counts.tests}:{error:'Reliability TAP incomplete or failed: '+lines.filter(l=>/^not ok|^# (?:tests|pass|fail|cancelled|skipped|todo) /.test(l)).slice(-20).join(' | ')})}];
 }

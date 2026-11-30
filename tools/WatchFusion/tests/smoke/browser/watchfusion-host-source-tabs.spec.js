@@ -1,4 +1,21 @@
 import { test, expect } from '@playwright/test';
+// FS21: canonical shared rooms keep the room runtime inside a persistent owner.
+// Require the real public route and actual frame, never bypass with a test URL.
+async function canonicalRoomRuntime(page) {
+  await expect(page).toHaveURL(/\/watch\/[A-Za-z0-9_-]+/);
+  await expect(page.locator('#roomFrame')).toBeVisible();
+  const handle = await page.locator('#roomFrame').elementHandle();
+  const frame = await handle.contentFrame();
+  if (!frame) throw new Error('Canonical room runtime missing');
+  await expect(frame.locator('#app')).toBeVisible();
+  const route = new URL(frame.url());
+  expect(route.origin).toBe(new URL(page.url()).origin);
+  expect(route.pathname).toMatch(/^\/watch\//);
+  expect(route.searchParams.get('wf-runtime')).toBe('1');
+  expect(new URL(page.url()).searchParams.has('wf-runtime')).toBe(false);
+  return frame;
+}
+
 import { fileURLToPath } from 'node:url';
 
 test.describe('WatchFusion host source controls', () => {
@@ -24,11 +41,12 @@ test.describe('WatchFusion host source controls', () => {
 
     await viewerContext.addInitScript(() => localStorage.setItem('wp-name', 'ViewerCloseTester'));
     await viewerPage.goto(hostPage.url());
+    const viewerPageRoom = await canonicalRoomRuntime(viewerPage);
     await expect(viewerPage).toHaveURL(/\/watch\//, { timeout: 5000 });
-    await expect(viewerPage.locator('#app')).toBeVisible();
-    await expect(viewerPage.locator('#partyPanel')).toBeVisible();
-    await expect(viewerPage.locator('#sourceModeLabel')).toHaveText('Nuvio');
-    await expect(viewerPage.locator('#nuvioFrame')).toBeVisible();
+    await expect(viewerPageRoom.locator('#app')).toBeVisible();
+    await expect(viewerPageRoom.locator('#partyPanel')).toBeVisible();
+    await expect(viewerPageRoom.locator('#sourceModeLabel')).toHaveText('Nuvio');
+    await expect(viewerPageRoom.locator('#nuvioFrame')).toBeVisible();
 
     const sourceBeforeClose = await hostPage.evaluate(() => JSON.stringify(state.source));
     await hostPage.click('#nuvioCloseBtn');
@@ -41,8 +59,8 @@ test.describe('WatchFusion host source controls', () => {
     const closedKey = await hostPage.evaluate(() => nuvioViewKey(state.source));
     await expect(hostPage.locator('#nuvioFrame')).toHaveAttribute('data-watch-fusion-nuvio-closed', closedKey);
 
-    await expect(viewerPage.locator('#sourceModeLabel')).toHaveText('Nuvio');
-    await expect(viewerPage.locator('#nuvioFrame')).toBeVisible();
+    await expect(viewerPageRoom.locator('#sourceModeLabel')).toHaveText('Nuvio');
+    await expect(viewerPageRoom.locator('#nuvioFrame')).toBeVisible();
 
     expect(await hostPage.evaluate(() => JSON.stringify(state.source))).toBe(sourceBeforeClose);
     await hostPage.click('#shortcutNuvioBtn');

@@ -180,9 +180,23 @@ function render() {
   if($('unloadMediaBtn'))$('unloadMediaBtn').hidden=!hasLoadedMedia||(inRoom&&!isHost());
   document.querySelector('.media-status-row').hidden = !hasLoadedMedia;
   const idleTools = $('roomIdleOptions');
-  idleTools.hidden = !roomIdleNoMedia;
-  if (!roomIdleNoMedia) idleTools.open = false;
-  for (const button of idleTools.querySelectorAll('[data-room-idle-action]')) button.hidden = $(button.dataset.roomIdleAction).hidden;
+  if (idleTools) {
+    idleTools.hidden = !inRoom;
+    if (!inRoom) idleTools.open = false;
+  }
+  const roomSettings = $('roomReconnectSettings');
+  if (roomSettings) {
+    const key = inRoom ? String(roomId) : '';
+    if (roomSettings.dataset.room !== key) {
+      roomSettings.dataset.room = key; roomSettings.open = false;
+      $('roomReconnectResult').textContent = 'Reconnects this device without restarting the room.';
+    }
+    roomSettings.hidden = !inRoom;
+    const linked = state?.linkedSourceActive === true;
+    $('roomReconnectRequirements').textContent = linked
+      ? 'Linked room: full maintenance requires Local Control, Nexus Browser, connected extension and the original linked source. Readiness is not verified by this panel.'
+      : 'Ordinary room: device reconnect does not require Nexus Browser or the source-tab extension.';
+  }
   if(nuvioFrame){nuvioFrame.hidden=!nuvioViewVisible;nuvioFrame.style.display=nuvioViewVisible?'block':'none';}
   if(nuvioToolbar)nuvioToolbar.hidden=!nuvioViewVisible;
   if(voxelVisionFrame){voxelVisionFrame.hidden=!isVoxelVision;voxelVisionFrame.style.display=isVoxelVision?'block':'none';}

@@ -29,10 +29,17 @@
     try { return ytPlayer?.isMuted?.() === false && Math.abs(safeVolume() - target.volume) <= VOLUME_TOLERANCE; }
     catch { return false; }
   };
+  function placeAudioButton(node,anchor){
+    const host=document.getElementById('playerHost');
+    const overlay=!!host&&window.watchFusionYoutubeLayout?.fullscreenActive?.()===true;
+    if(overlay){if(node.parentNode!==host){host.appendChild(node);Object.assign(node.style,{position:'absolute',bottom:'72px',left:'50%',transform:'translateX(-50%)',zIndex:'25'});}}
+    else if(anchor?.parentNode&&node.parentNode!==anchor.parentNode){const previousParent=node.parentNode;anchor.parentNode.insertBefore(node,anchor.nextSibling);if(previousParent)for(const k of ['position','bottom','left','transform','z-index'])node.style?.removeProperty?.(k);}
+  }
   function button() {
     let node = document.getElementById(ID);
-    if (node) return node;
-    const anchor = document.getElementById('syncStatus'); if (!anchor?.parentNode) return null;
+    const anchor = document.getElementById('syncStatus');
+    if (node) {placeAudioButton(node,anchor);return node;}
+    if (!anchor?.parentNode) return null;
     node = document.createElement('button'); node.id = ID; node.type = 'button'; node.className = 'secondary';
     node.textContent = 'Enable room audio'; node.hidden = true; node.title = 'This browser needs one tap before it can play sound';
     node.addEventListener('click', () => {
@@ -43,7 +50,7 @@
       probe = needsTap ? null : {at: performance.now(), kind:'tap', blockedAt:blockedEvents};
       node.hidden = true; reason = needsTap ? 'audio-tap-failed' : 'audio-tap-verifying';
     });
-    anchor.parentNode.insertBefore(node, anchor.nextSibling); return node;
+    placeAudioButton(node,anchor); return node;
   }
   function tick() {
     const audio = typeof authoritativeRoomAudio === 'function' ? authoritativeRoomAudio() : null;

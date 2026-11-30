@@ -1,23 +1,11 @@
-/* v13.10.7 (+v13.10.8 segment-stable dwell): Terminal recovery for a wedged TV decoder (replaces the v13.10 one-shot rescue).
- * Drift's trace: the TV exhausted its 3-step stall ladder, then sat in BUFFERING for ~60 s and fell
- * 86 s behind while laptop and phone stayed Locked. Only a manual page reload fixed it. The old rescue
- * never fired: it required PLAYING (not BUFFERING) and its dwell restarted every time the linked source
- * status blinked to "frozen" for one report.
- * Ladder, per video segment, only on this device, never moving the room or the other members:
- *   1. one decoder reload at the live room position (loadVideoById)
- *   2. if still wedged, one rebuild of the YouTube player (what the manual reload did)
- * Then it stops and says so. Never runs while the room reference itself is frozen or buffering.
- */
+/* Bounded local TV decoder recovery; history and rationale: docs/watchfusion/WATCHFUSION-DECODER-RECOVERY-NOTES.md. */
 (() => {
   'use strict';
   if (typeof window === 'undefined') return;
   const STALL_DWELL_MS = 6000, BUFFER_DWELL_MS = 9000, MIN_DRIFT_SEC = 2.5, RETRY_AFTER_MS = 15000;
   const TRUST_GRACE_MS = 6000, MAX_REBUILDS_PER_10_MIN = 2, FAILED_RELOAD_MS = 8000;
   const CHECKPOINT_KEY = "wf.decoder-recovery.v1", CHECKPOINT_MS = 600000;
-  // R14v: decoder health is not proof of 0 ms room/speaker phase.  The TV in
-  // the November 21 physical run advanced for >3 minutes with a stable ~170 ms
-  // player-timeline offset. Give ONE additional decoder budget after a full
-  // minute of actual, steady progress; never interpret this as audible lock.
+  // R14v: one additional budget after qualified steady progress; decoder health is not audible lock.
   const HEALED_MS = 60000, HEALTH_PHASE_SEC = .25, HEALTH_PROGRESS_MS = 45000, HEALTH_GAP_MS = 4000;
   const HEALTH_JITTER_SEC = .04, HEAL_REARM_WINDOW_MS = 600000;
   // R14s: a genuinely long room pause may grant ONE new bounded terminal attempt
@@ -71,13 +59,15 @@
   function handoffReady(io,at,error){return steps>0&&!warm&&!rejoinSpent&&provenStep===lastStepAt&&error>=.45&&error<=8&&motionVerified(transportScope,at)&&io?.follower===true&&!io.hostLinked&&io.tvIdentity===scope&&io.valid?.()===true;}
   // Only a decoder that really recovered and subsequently stalled gets one
   // further reload, after a fresh reference dwell. Persistent failure stops.
+  // Display continuity is best-effort and must never authorize or prevent decoder commands.
+  function recoverDisplay(input,action){let ticket=null;const layout=window.watchFusionYoutubeLayout;try{ticket=layout?.beginMediaRecovery?.();}catch{}try{return input[action]();}catch(e){if(ticket)try{layout?.cancelMediaRecovery?.(ticket);}catch{}throw e;}}
   function retryTerminal(input,at,wedged){
     const confirmed=input.buffering&&Math.abs(input.drift)>=MIN_DRIFT_SEC||input.qualifiedStall===true&&input.stalledMs>=STALL_DWELL_MS;
     if(!wedged||!confirmed||input.follower!==true||!input.trusted||input.sourceQualified!==true||input.sourceBuffering||input.mirrorContradicted||document.hidden||steps!==2||warm||provenStep!==lastStepAt||at-lastStepAt<(handoff&&handoff.scope===input.scope&&rejoinSpent?15000:45000)||at-retryAt<CHECKPOINT_MS||typeof input.reload!=='function'){retrySince=null;return false;}
     if(!retrySince||retrySince.scope!==input.scope||at-retrySince.last>1000||at<retrySince.last){retrySince={scope:input.scope,at,last:at};return false;}
     retrySince.last=at;if(at-retrySince.at<5000)return false;
     retrySince=null;retryAt=lastStepAt=at;provenStep=-Infinity;motion=null;recovered=null;rejoinCandidate=null;rejoinSpent=false;since=0;warm={scope:input.scope,at,sample:null,progress:0};checkpoint(at);
-    recordRecovery('retry-reload-requested',input);try{input.reload();outcome='terminal-retry-reload';recordRecovery('retry-reload-issued',input);return true;}catch{warm=null;outcome='recovery-failed';recordRecovery('retry-reload-failed',input);return false;}
+    recordRecovery('retry-reload-requested',input);try{recoverDisplay(input,'reload');outcome='terminal-retry-reload';recordRecovery('retry-reload-issued',input);return true;}catch{warm=null;outcome='recovery-failed';recordRecovery('retry-reload-failed',input);return false;}
   }
   function isSettling(raw, at) { return !!warm && raw === warm.scope && !document.hidden && Number.isFinite(at) && at >= warm.at && at-warm.at < 12000; }
   function settling({scope: raw, nowMs: at, ready, playing, buffering, position, rate = 1} = {}) {
@@ -202,7 +192,7 @@
     since = 0;
     recordRecovery('manual-rebuild-requested',input);
     try {
-      input.rebuild();
+      recoverDisplay(input,'rebuild');
       outcome = 'manual-player-rebuilt';recordRecovery('manual-rebuild-issued',input);
       window.watchFusionRoomSyncLog?.note?.('tv-decoder-manual-restart', {reason:outcome});
     } catch { outcome = 'manual-restart-failed';recordRecovery('manual-rebuild-failed',input); }
@@ -264,8 +254,8 @@
     warm = {scope:input.scope,at:nowMs,sample:null,progress:0};
     const action=rebuild?'rebuild':'reload';recordRecovery(action+'-requested',input);
     try {
-      if (rebuild) { rebuilds.push(nowMs); checkpoint(nowMs); input.rebuild(); outcome = 'player-rebuilt-once'; }
-      else { checkpoint(nowMs); input.reload(); outcome = 'one-decoder-reload'; }
+      if (rebuild) { rebuilds.push(nowMs); checkpoint(nowMs); recoverDisplay(input,'rebuild'); outcome = 'player-rebuilt-once'; }
+      else { checkpoint(nowMs); recoverDisplay(input,'reload'); outcome = 'one-decoder-reload'; }
       recordRecovery(action+'-issued',input);
       window.watchFusionRoomSyncLog?.note?.('tv-decoder-' + (rebuild ? 'rebuild' : 'reload'), {positionMs: Math.round(Number(input.drift) * 1000),step:steps,
         reason:failedReload?'verified-reload-failure':prequalified?'verified-stall-exhausted':'ordinary-dwell'});

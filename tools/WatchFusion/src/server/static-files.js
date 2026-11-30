@@ -121,7 +121,15 @@ export async function sendFile(req, res) {
     return sendLocalDependency(res, path.join(PROJECT_ROOT, 'node_modules', 'hls.js', 'dist', 'hls.min.js'), 'text/javascript; charset=utf-8');
   }
 
-  if (pathname === '/' || /^\/watch\/[A-Za-z0-9_-]{3,32}\/?$/i.test(pathname)) pathname = '/index.html';
+  if (pathname === '/') pathname = '/index.html';
+  else if (/^\/watch\/[A-Za-z0-9_-]{3,32}\/?$/i.test(pathname)) {
+    // Public room navigation gets the persistent presentation owner; the real
+    // runtime and existing EveOS iframe clients keep the original index.
+    const embedded = ['iframe','frame'].includes(String(req.headers['sec-fetch-dest']||'').toLowerCase());
+    const runtime = requestUrl.searchParams.get('wf-runtime') === '1';
+    const eveos = requestUrl.searchParams.get('eveos') === '1';
+    pathname = runtime || embedded || eveos ? '/index.html' : '/native-room.html';
+  }
   const relative = pathname.replace(/^\/+/, '');
   const publicRoot = path.resolve(PUBLIC);
   const candidate = path.resolve(publicRoot, relative);

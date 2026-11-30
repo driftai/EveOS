@@ -232,16 +232,11 @@ function playbackAuthorityKey(roomState = state) {
   const source = roomState?.source || {};
   const playback = roomState?.playback || {};
   return [
-    source.kind || '',
-    source.type || '',
-    source.videoId || '',
-    source.url || '',
-    source.streamId || '',
-    source.mode || '',
+    source.kind || '', source.type || '', source.videoId || '',
+    source.url || '', source.streamId || '', source.mode || '',
     roomState?.linkedSourceActive === true, roomState?.playoutSegment,
     Number(playback.updatedAt) || 0,
-    playback.paused === true ? 1 : 0,
-    playback.ended === true ? 1 : 0,
+    playback.paused === true ? 1 : 0, playback.ended === true ? 1 : 0,
     Number(playback.rate) || 1,
     Number.isFinite(Number(playback.volume)) ? Number(playback.volume) : '',
     playback.muted === true ? 1 : 0
@@ -350,7 +345,10 @@ async function readNetworkInfo() {
 function isReachableLanHost(hostname) { return /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname) || /(?:^|\.)sslip\.io$/i.test(hostname); }
 function shareRoomToken() { return joinCode || roomCode || roomId; }
 function roomLink(baseUrl) {
-  const token = shareRoomToken();
+  // Share the standard room URL; the server chooses the internal presentation owner.
+  const shared = shareRoomToken();
+  const valid = value => typeof value === 'string' && /^[A-Za-z0-9_-]{3,32}$/.test(value);
+  const token = valid(shared) ? shared : valid(roomId) ? roomId : null;
   return baseUrl && token ? `${String(baseUrl).replace(/\/$/, '')}/watch/${encodeURIComponent(token)}` : null;
 }
 function lanRoomLink() {
@@ -377,6 +375,7 @@ function replaceRoomHistory(id = null) {
   url.pathname = id ? `/watch/${encodeURIComponent(id)}` : '/';
   url.hash = '';
   history.replaceState({}, '', `${url.pathname}${url.search}`);
+  try { if(window.parent!==window) window.parent.WatchFusionNativeRoomShell?.route?.(window,id ? String(id) : null); } catch {}
   queueMicrotask(()=>window.watchFusionEveBridge?.heartbeat?.());
 }
 function displayRoomLabel() { return !roomId ? 'No room' : roomCode ? `ROOM ${roomId} · ${roomCode}` : `ROOM ${roomId}`; }

@@ -57,14 +57,28 @@
   function createArchive() {
     const members=new Map();let omitted=0;
     const max=(o,k,v)=>{if(finite(v)&&v>=0)o[k]=Math.max(o[k]??0,v);};
-    function observe(peers,rows,now,segment,at,spread,readUncertainty) {
+    const word=x=>typeof x==='string'&&/^[a-z0-9-]{1,48}$/.test(x)?x:null;
+    function closeStall(m,why,at){const s=m.stallEvidence;if(s?.active){s.active=false;s.latest={...s.latest,closedAt:at,closure:why};if(s.longest?.episode===s.latest.episode)s.longest=s.latest;if(s.worst?.episode===s.latest.episode)s.worst=s.latest;}}
+    function observe(peers,rows,now,segment,at,spread,readUncertainty,expected,paused=false) {
+      const freshIds=new Set();
       for(const peer of peers) {
         const row=rows.get(peer.member),v=fresh(peer,now,segment);
         if(!row||!finite(peer.sampledAt)||peer.playoutSegment!==segment||now<peer.sampledAt||now-peer.sampledAt>1500)continue;
         let m=members.get(peer.member);
         if(!m){if(members.size>=16){omitted=Math.min(1e9,omitted+1);continue;}
           m={slot:members.size+1,device:typeof row.device==='string'?row.device.replace(/(?:https?:\/\/|www\.)\S+/gi,'[link]').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,80):'Viewer',role:row.role==='host'?'host':'viewer',previous:null,transitions:0,firstTransition:null,lastTransition:null,buckets:{}};members.set(peer.member,m);}
-        const old=m.previous;if(old&&old.session===peer.outputSession&&peer.sampledAt<=old.at)continue;
+        freshIds.add(peer.member);const old=m.previous;if(old&&old.session===peer.outputSession&&peer.sampledAt<=old.at)continue;
+        const coverage=m.coverage??={sessionChanges:0,gapsOver10s:0,idleGapsOver10s:0,maxReportIntervalMs:0,missingSamples:0,latestGap:null,longestGap:null,latestSessionChange:null};
+        const interval=old?peer.sampledAt-old.at:0,sessionChanged=!!(old&&old.session!=null&&peer.outputSession!=null&&old.session!==peer.outputSession);
+        if(sessionChanged){coverage.sessionChanges++;coverage.latestSessionChange={at,segment,fromMode:old.v?.mode??null,toMode:v?.mode??null};}
+        if(old&&interval>0){coverage.maxReportIntervalMs=Math.max(coverage.maxReportIntervalMs,interval);if(interval>10000){const idle=paused&&old.paused===true;const gap={from:old.wallAt,to:at,intervalMs:interval,kind:idle?'idle-sampling-interval':'observed-report-gap'};if(idle)coverage.idleGapsOver10s++;else coverage.gapsOver10s++;coverage.latestGap=gap;if(!coverage.longestGap||interval>coverage.longestGap.intervalMs)coverage.longestGap=gap;}}
+        if(sessionChanged||interval>10000||old&&old.segment!==segment)closeStall(m,'scope-or-coverage-changed',at);
+        const stall=row.decoderRecovery?.stallMs,point={at,segment,mode:v?.mode??null,reportedStallMs:finite(stall)?stall:null,buffering:row.buffering===true,action:word(row.action),recovery:word(row.decoderRecovery?.outcome),reason:word(row.decoderRecovery?.arbiterReason),steps:finite(row.decoderRecovery?.steps)?row.decoderRecovery.steps:null};
+        if(row.buffering||finite(stall)&&stall>=6000){
+          const h=m.stallEvidence??={episodes:0,active:false,first:null,latest:null,longest:null,worst:null};const oldStall=h.active?h.latest:null;
+          const e=oldStall?{...oldStall,last:point,samples:oldStall.samples+1,durationMs:Math.max(0,Date.parse(at)-Date.parse(oldStall.first.at)),peak:Math.max(oldStall.peak,point.reportedStallMs||0),peakPoint:(point.reportedStallMs||0)>oldStall.peak?point:oldStall.peakPoint}:{episode:h.episodes+1,first:point,last:point,samples:1,durationMs:0,peak:point.reportedStallMs||0,peakPoint:point};
+          h.episodes+=Number(!oldStall);h.active=true;h.first??=point;h.latest=e;if(!h.longest||e.durationMs>=h.longest.durationMs)h.longest=e;if(!h.worst||e.peak>=h.worst.peak)h.worst=e;
+        }else if(row.playing&&row.sensor?.timelineState==='advancing')closeStall(m,'advancing-report-observed',at);else closeStall(m,'unverified-end',at);
         const modeName=v?.mode||'unknown',phase=v?.ageMs!=null&&v.ageMs>=3000?'steady':'transition-or-unknown';
         const sameSession=old&&old.session===peer.outputSession;
         if(sameSession&&old.v&&v&&(old.v.mode!==v.mode||old.v.sequence!==v.sequence)){
@@ -81,10 +95,11 @@
           const frames=v.total-old.v.total,dropped=v.dropped-old.v.dropped;
           if(frames>0&&dropped>=0&&dropped<=frames){b.frameIntervals++;b.frames+=frames;b.droppedFrames+=dropped;}
         }
-        m.previous={session:peer.outputSession,at:peer.sampledAt,segment,v,playing:row.playing&&!row.buffering};
+        m.previous={session:peer.outputSession,at:peer.sampledAt,segment,v,playing:row.playing&&!row.buffering,paused,wallAt:at};
       }
+      if(Array.isArray(expected))for(const [id,m] of members){if(expected.includes(id)&&!freshIds.has(id)){m.coverage.missingSamples++;closeStall(m,'report-unavailable',at);}else if(!expected.includes(id))closeStall(m,'member-no-longer-observed',at);}
     }
-    function snapshot(){return {omittedMemberSamples:omitted,members:[...members.values()].map(({previous,...m})=>({...m,buckets:Object.fromEntries(Object.entries(m.buckets).map(([k,b])=>[k,{...b}]))}))};}
+    function snapshot(){return {omittedMemberSamples:omitted,members:[...members.values()].map(({previous,...m})=>JSON.parse(JSON.stringify(m)))};}
     return {observe,snapshot,clear:()=>{members.clear();omitted=0;}};
   }
   const sampler=createSampler(document,()=>window.watchFusionYoutubeLayout,()=>performance.now(),()=>window.WatchFusionZeroConverge?.diagnostics?.());

@@ -253,3 +253,38 @@
     // Otherwise eve:watchfusion-status binds it when WatchFusion is opened/refreshed.
     patchFrame();
 })();
+
+/* FS22: EveOS owns its existing frame wrapper; no privilege or transport authority. */
+(function(){
+  'use strict';
+  if(window.EveWatchFusionEmbeddedPresentation)return;
+  const channel='watchfusion:embedded-presentation-v1', cls='wf-embedded-presentation-owner';
+  let frame=null,wrap=null,origin=null,token=null,ready=false,loads=0,lastNative=false,requesting=false,exiting=false,observer=null,button=null,seq=0;
+  const journal=[];
+  const owner=()=>document.fullscreenElement||document.webkitFullscreenElement||null;
+  const native=()=>!!wrap&&owner()===wrap;
+  const current=()=>document.querySelector('#watchfusion-overlay .watchfusion-frame');
+  function record(event){journal.push({at:new Date().toISOString(),event,loads,native:native(),layout:ready});if(journal.length>32)journal.shift();}
+  function valid(f){try{return !!f&&f===current()&&f.isConnected&&!f.hidden&&!f.closest('#watchfusion-overlay')?.hidden&&/^https?:$/.test(new URL(f.src).protocol)&&window.EveWatchFusionRuntimeSensor?.isCandidateOrigin?.(new URL(f.src).origin)===true;}catch{return false;}}
+  function post(){if(!token||!valid(frame)||new URL(frame.src).origin!==origin)return;try{frame.contentWindow.postMessage({channel,kind:'state',token,seq,native:native(),wantsLayout:native()&&!exiting,layoutReady:ready,childLoads:loads,journal:journal.map(x=>({...x}))},origin);}catch{}}
+  function paint(){if(!wrap)return;wrap.classList.toggle(cls,native());wrap.dataset.wfFs22Ready=String(ready);if(button)button.hidden=!native()||ready;}
+  function changed(){const n=native();if(n!==lastNative){lastNative=n;ready=false;seq++;record(n?'native-enter':'native-exit');}if(!n)exiting=false;paint();post();}
+  function exit(){if(!native()||exiting)return false;const f=document.exitFullscreen||document.webkitExitFullscreen;if(typeof f!=='function')return false;exiting=true;post();try{Promise.resolve(f.call(document)).catch(()=>record('exit-denied')).finally(()=>{exiting=false;changed();});return true;}catch{exiting=false;changed();return false;}}
+  function onLoad(){loads++;ready=false;seq++;record('child-load');paint();post();}
+  function cleanup(){if(native())exit();frame?.removeEventListener('load',onLoad);observer?.disconnect();observer=null;button?.remove();button=null;wrap?.classList.remove(cls);if(wrap)delete wrap.dataset.wfFs22Ready;frame=wrap=origin=token=null;ready=false;lastNative=false;requesting=exiting=false;loads=0;seq++;journal.length=0;}
+  function bind(f){if(!valid(f)){cleanup();return false;}const o=new URL(f.src).origin;if(frame===f&&origin===o)return true;cleanup();frame=f;wrap=f.closest('.watchfusion-frame-wrap');origin=o;if(!wrap){cleanup();return false;}
+    button=document.createElement('button');button.type='button';button.className='wf-fs22-fallback-exit';button.textContent='Exit fullscreen';button.hidden=true;button.addEventListener('click',exit);wrap.append(button);
+    frame.addEventListener('load',onLoad);observer=new MutationObserver(()=>{if(!valid(frame)||new URL(frame.src).origin!==origin)cleanup();});observer.observe(frame,{attributes:true,attributeFilter:['src','hidden']});const overlay=f.closest('#watchfusion-overlay');if(overlay)observer.observe(overlay,{attributes:true,attributeFilter:['hidden']});return true;
+  }
+  const style=document.createElement('style');style.textContent=`.wf-embedded-presentation-owner:fullscreen{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;overflow:hidden!important;margin:0!important;padding:0!important;border:0!important;box-sizing:border-box!important;background:#000!important;transform:none!important}.wf-embedded-presentation-owner:fullscreen>.watchfusion-frame{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;display:block!important}.wf-embedded-presentation-owner:fullscreen>:not(.watchfusion-frame):not(.wf-fs22-fallback-exit){display:none!important}.wf-embedded-presentation-owner:fullscreen[data-wf-fs22-ready="false"]>.watchfusion-frame{opacity:0!important;pointer-events:none!important}.wf-fs22-fallback-exit{position:absolute;bottom:12px;left:12px;z-index:2147483647;padding:8px 12px;color:#fff;background:#222;border:1px solid #888;border-radius:6px}.wf-fs22-fallback-exit[hidden]{display:none!important}`;(document.head||document.documentElement).append(style);
+  window.addEventListener('message',event=>{const d=event.data,f=current();if(!d||d.channel!==channel||!valid(f)||event.source!==f.contentWindow||event.origin!==new URL(f.src).origin||typeof d.token!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(d.token))return;
+    if(d.kind==='hello'){if(!bind(f))return;if(token!==d.token){token=d.token;ready=false;seq++;record('runtime-hello');paint();}post();return;}
+    if(frame!==f||event.origin!==origin||d.token!==token)return;
+    if(d.kind==='request'){if(native()||requesting||owner()||navigator.userActivation?.isActive===false){record('native-unavailable');post();return;}const fn=wrap.requestFullscreen||wrap.webkitRequestFullscreen;if(typeof fn!=='function'||document.fullscreenEnabled===false){record('native-unavailable');post();return;}requesting=true;try{Promise.resolve(fn.call(wrap)).catch(()=>record('native-denied')).finally(()=>{requesting=false;changed();});}catch{requesting=false;record('native-denied');changed();}return;}
+    if(d.kind==='exit'){exit();return;}
+    if(d.kind==='layout'&&native()&&d.seq===seq&&typeof d.ready==='boolean'&&d.ready!==ready){ready=d.ready;record(ready?'layout-ready':'layout-pending');paint();post();}
+  });
+  document.addEventListener('fullscreenchange',changed);document.addEventListener('webkitfullscreenchange',changed);
+  window.addEventListener('eve:watchfusion-status',()=>{if(frame&&!valid(frame))cleanup();});
+  window.EveWatchFusionEmbeddedPresentation=Object.freeze({evidence:()=>({schema:2,mode:native()?'native-shell':'windowed',childLoads:loads,layoutReady:ready,journal:journal.map(x=>({...x}))})});
+})();

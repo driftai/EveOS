@@ -39,3 +39,14 @@ html:is(.eveos-embedded, .eveos-detached) .watch-shell:is(.room-idle, .solo-idle
   html.eveos-embedded .sync-center-body, html.eveos-detached .sync-center-body { padding: 3px 6px 7px; }
   html.eveos-embedded .sync-peer-card, html.eveos-detached .sync-peer-card { padding: 6px 7px; }
 }
+
+/* FS23: same room tools in idle and media-loaded rooms; scoped settings disclosure. */
+#partyPanel .sidehead { flex-wrap: wrap; gap: 4px; }
+#roomIdleOptions[hidden], #roomIdleOptions button[hidden], #roomReconnectSettings[hidden] { display: none !important; }
+#partyPanel .room-reconnect-settings { margin: 6px; min-width: 0; font-size: 11px; }
+#partyPanel .room-reconnect-settings > summary { cursor: pointer; list-style: none; width: fit-content; padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: 7px; }
+#partyPanel .room-reconnect-settings > summary::-webkit-details-marker { display: none; }
+#partyPanel .room-reconnect-settings[open] { flex: 1 1 100%; }
+#partyPanel .room-reconnect-panel { display: grid; gap: 6px; padding: 8px 0; overflow-wrap: anywhere; }
+#partyPanel .room-reconnect-panel p { margin: 0; }
+#partyPanel .room-reconnect-panel button { justify-self: start; }

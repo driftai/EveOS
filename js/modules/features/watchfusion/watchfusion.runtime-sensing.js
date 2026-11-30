@@ -155,7 +155,36 @@
         return url;
     }
 
-    async function probeOrigin(origin, timeoutMs = 900) {
+    // FS23: failure-only cooldown; never reuse a stale successful readiness witness.
+    const originProbeSlots = new Map();
+    function probeOrigin(origin, timeoutMs = 900) {
+        if (!origin) return Promise.resolve(null);
+        const key = String(origin).replace(/\/$/, '');
+        let slot = originProbeSlots.get(key);
+        if (!slot) {
+            if (originProbeSlots.size >= 16) {
+                const evict = [...originProbeSlots].find(([, x]) => !x.flight);
+                if (!evict) return Promise.resolve(null);
+                originProbeSlots.delete(evict[0]);
+            }
+            slot = { failures: 0, retryAt: 0, flight: null };
+            originProbeSlots.set(key, slot);
+        }
+        if (slot.flight) return slot.flight;
+        const clock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+        if (clock() < slot.retryAt) return Promise.resolve(null);
+        slot.flight = Promise.resolve().then(() => probeOriginOnce(key, timeoutMs)).then(result => {
+            if (result) { slot.failures = 0; slot.retryAt = 0; }
+            else {
+                slot.failures = Math.min(5, slot.failures + 1);
+                slot.retryAt = clock() + Math.min(30000, 2000 * 2 ** (slot.failures - 1));
+            }
+            return result;
+        }).finally(() => { slot.flight = null; });
+        return slot.flight;
+    }
+
+    async function probeOriginOnce(origin, timeoutMs = 900) {
         if (!origin) return null;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);

@@ -27,7 +27,17 @@ $('createBtn').onclick=async()=>{await networkInfoReady;const name=$('nameInput'
 $('joinBtn').onclick=()=>{const id=$('roomInput').value.trim();const name=$('nameInput').value.trim()||'Guest';if(!/^[A-Za-z0-9_-]{3,32}$/.test(id))return alert('Enter the room number or encoded room ID');join(id,name);};
 function updateSourceInputButton(){const btn=$('loadBtn');if(btn)btn.textContent='Find / Load';}
 $('sourceInput').addEventListener('input',()=>{sourceInputDirty=true;updateSourceInputButton();});
-$('roomIdleOptions')?.addEventListener('click',event=>{ const id=event.target?.closest?.('[data-room-idle-action]')?.dataset.roomIdleAction; if(id)$(id)?.click(); });
+$('roomReconnectDeviceBtn')?.addEventListener('click', async () => {
+  const button = $('roomReconnectDeviceBtn'), result = $('roomReconnectResult');
+  if (!roomId || !session || button.disabled) return;
+  const active = roomId;
+  button.disabled = true; result.textContent = 'Reconnecting this device...';
+  try {
+    const ok = await resumeRoomSession();
+    if (roomId === active) result.textContent = ok ? 'Device session reconnected.' : 'Reconnect not verified. Check the connection and try again.';
+  } catch { if (roomId === active) result.textContent = 'Reconnect not verified. Check the connection and try again.'; }
+  finally { button.disabled = false; }
+});
 $('loadBtn').onclick=async()=>{
   if(roomId&&!isHost())return alert('Only the host can load video sources.');
   const input=$('sourceInput').value.trim();

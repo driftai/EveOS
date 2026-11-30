@@ -1,4 +1,21 @@
 import { test, expect } from '@playwright/test';
+// FS21: canonical shared rooms keep the room runtime inside a persistent owner.
+// Require the real public route and actual frame, never bypass with a test URL.
+async function canonicalRoomRuntime(page) {
+  await expect(page).toHaveURL(/\/watch\/[A-Za-z0-9_-]+/);
+  await expect(page.locator('#roomFrame')).toBeVisible();
+  const handle = await page.locator('#roomFrame').elementHandle();
+  const frame = await handle.contentFrame();
+  if (!frame) throw new Error('Canonical room runtime missing');
+  await expect(frame.locator('#app')).toBeVisible();
+  const route = new URL(frame.url());
+  expect(route.origin).toBe(new URL(page.url()).origin);
+  expect(route.pathname).toMatch(/^\/watch\//);
+  expect(route.searchParams.get('wf-runtime')).toBe('1');
+  expect(new URL(page.url()).searchParams.has('wf-runtime')).toBe(false);
+  return frame;
+}
+
 
 async function createRoom(page, code) {
   await page.goto('/');
@@ -25,9 +42,10 @@ test('a second browser receives room state over WebSocket', async ({ browser }) 
   const viewer = await browser.newPage();
   await viewer.addInitScript(() => localStorage.setItem('wp-name', 'WSViewer'));
   await viewer.goto(roomUrl);
-  await expect(viewer.locator('#app')).toBeVisible();
-  await expect.poll(() => viewer.evaluate(() => window.watchPartyRealtime?.connected?.() === true), { timeout: 5000 }).toBe(true);
-  await expect(viewer.locator('#members')).toContainText('WSViewer');
+    const viewerRoom = await canonicalRoomRuntime(viewer);
+  await expect(viewerRoom.locator('#app')).toBeVisible();
+  await expect.poll(() => viewerRoom.evaluate(() => window.watchPartyRealtime?.connected?.() === true), { timeout: 5000 }).toBe(true);
+  await expect(viewerRoom.locator('#members')).toContainText('WSViewer');
   await expect(host.locator('#members')).toContainText('WSViewer');
 
   await host.close();
@@ -50,9 +68,10 @@ test('falls back to SSE when WebSocket is unavailable without changing room sema
     window.WebSocket = BlockedWebSocket;
   });
   await viewer.goto(roomUrl);
-  await expect(viewer.locator('#app')).toBeVisible();
-  await expect.poll(() => viewer.evaluate(() => eventSource?.readyState === 1), { timeout: 5000 }).toBe(true);
-  await expect(viewer.locator('#members')).toContainText('RealtimeHost');
+    const viewerRoom = await canonicalRoomRuntime(viewer);
+  await expect(viewerRoom.locator('#app')).toBeVisible();
+  await expect.poll(() => viewerRoom.evaluate(() => eventSource?.readyState === 1), { timeout: 5000 }).toBe(true);
+  await expect(viewerRoom.locator('#members')).toContainText('RealtimeHost');
 
   await host.close();
   await viewer.close();

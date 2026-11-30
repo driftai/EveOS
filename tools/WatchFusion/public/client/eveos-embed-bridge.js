@@ -4,7 +4,9 @@
   if (window.__watchFusionEveBridgeReady) return;
   window.__watchFusionEveBridgeReady = true;
 
-  const embedded = window.parent && window.parent !== window;
+  let roomShell=false;try{roomShell=window.parent!==window&&window.parent.WatchFusionNativeRoomShell?.version===1&&!!window.parent.WatchFusionNativeRoomShell.state(window);}catch{}
+  // A presentation frame is not an EveOS workspace and must not initiate an EveOS transfer.
+  const embedded = !roomShell && window.parent && window.parent !== window;
   const detached = !embedded && window.opener && !window.opener.closed;
   const role = embedded ? 'embedded' : detached ? 'detached' : 'standalone';
   document.documentElement.classList.toggle('eveos-detached', role === 'detached');

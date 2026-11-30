@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { assertCanonicalClipboard, canonicalRoomRuntime } from './watchparty-test-helpers.js';
 import { YOUTUBE_FIXTURES } from '../fixtures/youtube.js';
 
 test.describe('WatchFusion Multi-Client Suite', () => {
@@ -139,14 +140,29 @@ test.describe('WatchFusion Multi-Client Suite', () => {
 
     const shareLink = await hostPage.evaluate(() => shareRoomLink());
     expect(shareLink).toBe('http://192-168-50-7.sslip.io:9087/watch/906');
+    // Exercise the actual buttons, not merely their URL helper.
+    await assertCanonicalClipboard(hostPage, hostPage, shareLink, 'host-idle', true);
 
-    const viewerContext = await browser.newContext();
+    const viewerContext = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    await viewerContext.route('**/api/network-info', route => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, localMode:false, localOnly:false, requestIsVirtual:false, preferredLanAddress:'http://192.168.50.7:9087', lanAddresses:['http://192.168.50.7:9087'], preferredLanHost:'http://192-168-50-7.sslip.io:9087'})
+    }));
     await viewerContext.addInitScript(() => localStorage.setItem('wp-name', 'LanViewer'));
     const viewerPage = await viewerContext.newPage();
     await viewerPage.goto('/watch/906');
-    await expect(viewerPage.locator('#partyPanel')).toBeVisible();
-    await expect(viewerPage.locator('#members')).toContainText('LanHost');
-    await expect(viewerPage.locator('#members')).toContainText('LanViewer');
+    const viewerPageRoom = await canonicalRoomRuntime(viewerPage);
+    await expect(viewerPageRoom.locator('#partyPanel')).toBeVisible();
+    await expect(viewerPageRoom.locator('#members')).toContainText('LanHost');
+    await expect(viewerPageRoom.locator('#members')).toContainText('LanViewer');
+    await assertCanonicalClipboard(viewerPage, viewerPageRoom, shareLink, 'viewer-idle', true);
+    // Same synthetic live source used by the existing media-unload test. No external media or live room.
+    await hostPage.evaluate(async () => {
+      await command('source', { source: { kind: 'live', type: 'live', streamId: '00000000-0000-4000-8000-000000000906', viewerToken: 'synthetic-test-token', title: 'Synthetic live source', mode: 'tab' } });
+    });
+    await expect(hostPage.locator('#sourceModeLabel')).toHaveText('Live media');
+    await expect(viewerPageRoom.locator('#sourceModeLabel')).toHaveText('Live media');
+    await assertCanonicalClipboard(hostPage, hostPage, shareLink, 'host-media', false);
+    await assertCanonicalClipboard(viewerPage, viewerPageRoom, shareLink, 'viewer-media', false);
     await hostContext.close();
     await viewerContext.close();
   });
@@ -173,34 +189,35 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     });
     const viewerPage = await viewerContext.newPage();
     await viewerPage.goto(hostUrl);
+    const viewerPageRoom = await canonicalRoomRuntime(viewerPage);
 
-    await expect(viewerPage.locator('#app')).toBeVisible();
-    await expect(viewerPage.locator('#partyPanel')).toBeVisible();
-    await expect(viewerPage.locator('#hostBadge')).toHaveText('');
+    await expect(viewerPageRoom.locator('#app')).toBeVisible();
+    await expect(viewerPageRoom.locator('#partyPanel')).toBeVisible();
+    await expect(viewerPageRoom.locator('#hostBadge')).toHaveText('');
 
     // Verify both members show in both browsers
     await expect(hostPage.locator('#members')).toContainText('ViewerBob');
-    await expect(viewerPage.locator('#members')).toContainText('HostAlice');
+    await expect(viewerPageRoom.locator('#members')).toContainText('HostAlice');
 
     // 3. Chat: Host sends message, viewer receives in real time
     await hostPage.fill('#chatInput', 'Welcome to the party!');
     await hostPage.press('#chatInput', 'Enter');
 
-    await expect(viewerPage.locator('#chat')).toContainText('Welcome to the party!');
-    await expect(viewerPage.locator('#chat')).toContainText('HostAlice');
-    await expect(viewerPage.locator('[data-copy-message]')).toHaveCount(1);
-    await viewerPage.locator('[data-copy-message]').first().click();
-    await expect(viewerPage.locator('[data-copy-message]').first()).toHaveText('Copied ✓');
+    await expect(viewerPageRoom.locator('#chat')).toContainText('Welcome to the party!');
+    await expect(viewerPageRoom.locator('#chat')).toContainText('HostAlice');
+    await expect(viewerPageRoom.locator('[data-copy-message]')).toHaveCount(1);
+    await viewerPageRoom.locator('[data-copy-message]').first().click();
+    await expect(viewerPageRoom.locator('[data-copy-message]').first()).toHaveText('Copied ✓');
 
     // Viewer replies
-    await viewerPage.fill('#chatInput', 'Thanks Alice!');
-    await viewerPage.press('#chatInput', 'Enter');
+    await viewerPageRoom.fill('#chatInput', 'Thanks Alice!');
+    await viewerPageRoom.press('#chatInput', 'Enter');
 
     await expect(hostPage.locator('#chat')).toContainText('Thanks Alice!');
     await expect(hostPage.locator('#chat')).toContainText('ViewerBob');
 
     const pixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-    await viewerPage.locator('#chatImageInput').setInputFiles({ name: 'relay.png', mimeType: 'image/png', buffer: pixelPng });
+    await viewerPageRoom.locator('#chatImageInput').setInputFiles({ name: 'relay.png', mimeType: 'image/png', buffer: pixelPng });
     await expect(hostPage.locator('.message-image')).toHaveCount(1);
     await expect(hostPage.locator('.message-file-name')).toHaveText('relay.png');
     await expect(hostPage.locator('[data-copy-image]')).toHaveCount(1);
@@ -220,7 +237,7 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     await expect(hostPage.locator('#syncStatus')).toHaveText('Image copied');
     expect(nativeClipboardRequests).toBe(1);
 
-    await viewerPage.evaluate(() => {
+    await viewerPageRoom.evaluate(() => {
       const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), char => char.charCodeAt(0));
       const transfer = new DataTransfer();
       transfer.items.add(new File([bytes], 'clipboard.png', { type: 'image/png' }));
@@ -237,11 +254,12 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     });
     const mobilePage = await mobileContext.newPage();
     await mobilePage.goto(hostUrl);
-    await expect(mobilePage.locator('.message-image')).toHaveCount(2);
-    await mobilePage.locator('[data-copy-image]').first().click();
-    await expect(mobilePage.locator('.image-copy-assist')).toBeVisible();
-    await expect(mobilePage.locator('.image-copy-assist')).toContainText('Press and hold the image');
-    await expect(mobilePage.locator('[data-copy-image]').first()).toHaveText('Hold image');
+    const mobilePageRoom = await canonicalRoomRuntime(mobilePage);
+    await expect(mobilePageRoom.locator('.message-image')).toHaveCount(2);
+    await mobilePageRoom.locator('[data-copy-image]').first().click();
+    await expect(mobilePageRoom.locator('.image-copy-assist')).toBeVisible();
+    await expect(mobilePageRoom.locator('.image-copy-assist')).toContainText('Press and hold the image');
+    await expect(mobilePageRoom.locator('[data-copy-image]').first()).toHaveText('Hold image');
     await mobileContext.close();
 
     // 4. Source loading & ready state transition via Find Media
@@ -254,20 +272,23 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     await expect(hostPage.locator('#syncStatus')).toHaveText('Video ready', { timeout: 5000 });
 
     // Any member can leave without deleting the room. The remaining host keeps the room alive.
-    await expect(viewerPage.locator('#leaveRoomBtn')).toBeVisible();
-    await viewerPage.locator('#leaveRoomBtn').click();
-    await expect(viewerPage.locator('#roomPill')).toHaveText('Solo');
+    if (!(await viewerPageRoom.locator('#roomIdleOptions').evaluate(node => node.open))) {
+      await viewerPageRoom.locator('#roomIdleOptions > summary').click();
+    }
+    await expect(viewerPageRoom.locator('#leaveRoomBtn')).toBeVisible();
+    await viewerPageRoom.locator('#leaveRoomBtn').click();
+    await expect(viewerPageRoom.locator('#roomPill')).toHaveText('Solo');
     await expect(hostPage.locator('#members')).not.toContainText('ViewerBob');
     await expect(hostPage.locator('#hostBadge')).toHaveText('YOU ARE HOST');
 
     const roomToken = new URL(hostUrl).pathname.split('/').filter(Boolean).at(-1);
-    await viewerPage.click('#headerToggleBtn');
-    await viewerPage.click('#openRoomBtn');
-    await viewerPage.fill('#roomInput', roomToken);
-    await viewerPage.click('#joinBtn');
-    await expect(viewerPage.locator('#partyDetails')).toBeVisible();
-    await expect(viewerPage.locator('#chat')).toContainText('Welcome to the party!');
-    await expect(viewerPage.locator('#chatForm')).toBeVisible();
+    await viewerPageRoom.click('#headerToggleBtn');
+    await viewerPageRoom.click('#openRoomBtn');
+    await viewerPageRoom.fill('#roomInput', roomToken);
+    await viewerPageRoom.click('#joinBtn');
+    await expect(viewerPageRoom.locator('#partyDetails')).toBeVisible();
+    await expect(viewerPageRoom.locator('#chat')).toContainText('Welcome to the party!');
+    await expect(viewerPageRoom.locator('#chatForm')).toBeVisible();
 
     await hostContext.close();
     await viewerContext.close();
@@ -288,15 +309,16 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     await hostPage.click('#createBtn');
     await expect(hostPage).toHaveURL(/\/watch\//, { timeout: 5000 });
     await viewerPage.goto(hostPage.url());
-    await expect(viewerPage.locator('#members')).toContainText('ResumeHost');
+    const viewerPageRoom = await canonicalRoomRuntime(viewerPage);
+    await expect(viewerPageRoom.locator('#members')).toContainText('ResumeHost');
 
-    await viewerPage.evaluate(() => window.watchPartyRealtime.stop());
+    await viewerPageRoom.evaluate(() => window.watchPartyRealtime.stop());
     await hostPage.fill('#chatInput', 'Missed while backgrounded');
     await hostPage.press('#chatInput', 'Enter');
-    await viewerPage.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await viewerPageRoom.evaluate(() => window.dispatchEvent(new Event('pageshow')));
 
-    await expect(viewerPage.locator('#chat')).toContainText('Missed while backgrounded');
-    await expect(viewerPage.locator('#partyDetails')).toBeVisible();
+    await expect(viewerPageRoom.locator('#chat')).toContainText('Missed while backgrounded');
+    await expect(viewerPageRoom.locator('#partyDetails')).toBeVisible();
     await hostContext.close();
     await viewerContext.close();
   });
@@ -364,14 +386,15 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     });
     const latePage = await lateContext.newPage();
     await latePage.goto(roomUrl);
+    const latePageRoom = await canonicalRoomRuntime(latePage);
 
-    await expect(latePage.locator('#app')).toBeVisible();
-    await expect(latePage.locator('#partyPanel')).toBeVisible();
-    await expect(latePage.locator('#members')).toContainText('LateJoiner');
-    await expect(latePage.locator('#members')).toContainText('LateHost');
+    await expect(latePageRoom.locator('#app')).toBeVisible();
+    await expect(latePageRoom.locator('#partyPanel')).toBeVisible();
+    await expect(latePageRoom.locator('#members')).toContainText('LateJoiner');
+    await expect(latePageRoom.locator('#members')).toContainText('LateHost');
 
     // Late joiner should see the room is connected
-    await expect(latePage.locator('#syncStatus')).toContainText(/Connected|Joining/);
+    await expect(latePageRoom.locator('#syncStatus')).toContainText(/Connected|Joining/);
 
     await hostContext.close();
     await lateContext.close();
@@ -389,13 +412,14 @@ test.describe('WatchFusion Multi-Client Suite', () => {
     const initialPillText = await page.locator('#roomPill').textContent();
 
     await page.reload();
+    const pageRoom = await canonicalRoomRuntime(page);
 
     // After reload, app should resume connected state with the same room
-    await expect(page.locator('#app')).toBeVisible({ timeout: 5000 });
-    await expect(page.locator('#partyPanel')).toBeVisible();
-    await expect(page.locator('#roomPill')).toHaveText(initialPillText);
-    await expect(page.locator('#hostBadge')).toHaveText('YOU ARE HOST');
-    await expect(page.locator('#members .member')).toHaveCount(1);
+    await expect(pageRoom.locator('#app')).toBeVisible({ timeout: 5000 });
+    await expect(pageRoom.locator('#partyPanel')).toBeVisible();
+    await expect(pageRoom.locator('#roomPill')).toHaveText(initialPillText);
+    await expect(pageRoom.locator('#hostBadge')).toHaveText('YOU ARE HOST');
+    await expect(pageRoom.locator('#members .member')).toHaveCount(1);
   });
 
 

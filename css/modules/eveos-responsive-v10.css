@@ -1,5 +1,5 @@
 /* Keep narrow navigation in one scrollable row above the clock. */
-@media (max-width: 760px) {
+@media (max-width: 1000px) {
   #main-content > .top-bar {
     display: flex !important;
     flex-wrap: nowrap !important;
@@ -140,3 +140,34 @@
 #main-content > .header > .search-container > .search-wrapper > button {
   flex: 0 0 auto;
 }
+
+/* Dashboard flow: reserve real navigation/header height, even with a dense card grid. */
+#main-content { min-width: 0; }
+#main-content > .top-bar, #main-content > .header { flex: 0 0 auto; min-width: 0; }
+#main-content > .top-bar { height: auto; }
+@media (max-width: 1000px) {
+  #main-content > .header #main-display { font-size: clamp(24px, 6vw, 42px) !important; line-height: 1.15 !important; max-width: 100%; overflow-wrap: anywhere; }
+  #main-content > .top-bar .top-right { scrollbar-width: thin; }
+  #main-content > .top-bar .top-right::-webkit-scrollbar { display: block; height: 5px; }
+}
+
+/* FS24 R1: keep the menu at the dashboard's sidebar edge; preserve the scroll lane. */
+#main-content { --eve-dashboard-inline-pad: 40px; }
+@media (max-width: 760px) { #main-content { --eve-dashboard-inline-pad: 12px; } }
+#main-content > .top-bar {
+  margin-inline-start: calc(8px - var(--eve-dashboard-inline-pad));
+  width: calc(100% + var(--eve-dashboard-inline-pad) - 8px);
+}
+#main-content > .top-bar > div:first-child {
+  margin-inline-start: 0 !important;
+  flex: 0 0 auto !important;
+  max-width: none;
+}
+#main-content > .top-bar .logo { white-space: nowrap !important; }
+#main-content > .top-bar .top-right {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none;
+}
+#main-content > .top-bar .top-right::-webkit-scrollbar { display: none !important; width: 0; height: 0; }

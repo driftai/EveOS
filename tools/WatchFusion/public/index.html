@@ -172,10 +172,6 @@
               <span id="syncStatus">Solo mode</span>
               <button id="syncBtn" class="secondary" hidden>Sync me</button>
               <button id="unloadMediaBtn" class="secondary" hidden>Unload media</button>
-              <button id="copyBtn" class="secondary" hidden>Copy room link</button>
-              <button id="copyLanBtn" class="secondary" hidden>Copy LAN link</button>
-              <button id="leaveRoomBtn" class="secondary" hidden>Leave room</button>
-              <button id="deleteRoomBtn" class="danger" hidden>Delete room</button>
             </div>
             <details id="watchSyncCenter" class="watch-sync-center" aria-label="WatchFusion synchronization" hidden>
               <summary class="sync-center-header" aria-label="Auto Sync and timing details">
@@ -265,10 +261,20 @@
             <details id="roomIdleOptions" class="room-idle-actions" hidden>
               <summary>Room tools</summary>
               <div>
-                <button type="button" data-room-idle-action="copyBtn">Copy room link</button>
-                <button type="button" data-room-idle-action="copyLanBtn">Copy LAN link</button>
-                <button type="button" data-room-idle-action="leaveRoomBtn">Leave room</button>
-                <button type="button" class="danger" data-room-idle-action="deleteRoomBtn">Delete room</button>
+                <button id="copyBtn" type="button" class="secondary" data-room-idle-action="copyBtn" hidden>Copy room link</button>
+                <button id="copyLanBtn" type="button" class="secondary" data-room-idle-action="copyLanBtn" hidden>Copy LAN link</button>
+                <button id="leaveRoomBtn" type="button" class="secondary" data-room-idle-action="leaveRoomBtn" hidden>Leave room</button>
+                <button id="deleteRoomBtn" type="button" class="danger" data-room-idle-action="deleteRoomBtn" hidden>Delete room</button>
+              </div>
+            </details>
+            <details id="roomReconnectSettings" class="room-reconnect-settings" hidden>
+              <summary title="Room settings" aria-label="Room settings"><span aria-hidden="true">&#9881;</span></summary>
+              <div class="room-reconnect-panel">
+                <strong>Reconnect &amp; continuity</strong>
+                <p id="roomReconnectRequirements"></p>
+                <button id="roomReconnectDeviceBtn" type="button" class="secondary">Reconnect this device</button>
+                <small id="roomReconnectResult" role="status">Reconnects this device without restarting the room.</small>
+                <small>Entire-room maintenance currently uses the verified local PowerShell coordinator; this panel does not restart the server.</small>
               </div>
             </details>
           </div>

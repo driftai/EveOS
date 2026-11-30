@@ -56,7 +56,7 @@
                     '__eveWatchFusionAudioflixLinkReady'
                 ),
                 companionReady(
-                    'js/modules/features/watchfusion/watchfusion.frame-capabilities.js?v=d25a36d55f29',
+                    'js/modules/features/watchfusion/watchfusion.frame-capabilities.js?v=38d79930f454',
                     'data-eve-watchfusion-frame-capabilities',
                     '__eveWatchFusionFrameCapabilitiesReady'
                 ),
