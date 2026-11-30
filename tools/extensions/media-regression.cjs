@@ -9,11 +9,14 @@ async function qualifyMediaWorker() {
   let activeTab = { id:7, url:'https://example.test/watch', mutedInfo:{ muted:false } };
   let livePeer = null;
   class LivePeer {
-    constructor(options) { this.options=options;this.closed=false;livePeer=this;options.onReady?.(); }
+    constructor(options) { this.options=options;this.closed=false;livePeer=this;queueMicrotask(() => { if (!this.closed) options.onReady?.(); }); }
     metadata(value) { published.push(value); }
+    send(message) { if(this.closed)return false; if(message.type==='metadata')this.metadata(message.metadata); return true; }
     stop() { this.closed=true; }
   }
-  const context = vm.createContext({ console, URL, Date, Map, Set, Promise, importScripts() {},
+  const timers=new Map(); let timerId=0;
+  const context = vm.createContext({ console, URL, Date, Map, Set, Promise, crypto:require('node:crypto').webcrypto, setTimeout, clearTimeout,
+    setInterval:fn=>{const id=++timerId;timers.set(id,fn);return id;}, clearInterval:id=>timers.delete(id), importScripts() {},
     WatchFusionLivePeer:LivePeer, EveOSExtensionModuleRoots: { watchfusion: 'modules/watchfusion/' } });
   context.chrome = {
     runtime: {
@@ -33,12 +36,18 @@ async function qualifyMediaWorker() {
           ...('muted' in value ? {mutedInfo:{...activeTab.mutedInfo,muted:!!value.muted}} : {})};
         return activeTab;
       },
-      sendMessage: async (...args) => { sent.push(args); return { ok: true }; },
+      sendMessage: async (...args) => { sent.push(args);
+        if(args[1]?.type==='probe-start'&&args[2]?.frameId===1){
+          const message={to:'worker',type:'sample',generation:args[1].generation,token:'player',topFrame:false,hasMedia:true,score:3,metadata:{title:'frame',pageUrl:'https://example.test/watch',sampledAt:Date.now()}};
+          // Chrome dispatches the probe's message independently of the start ACK.
+          listeners[0](message,{id:'official',tab:activeTab,frameId:1},()=>{});
+        }
+        return { ok: true }; },
       onUpdated: { addListener() {} }, onRemoved: { addListener() {} } },
     scripting: { executeScript: async details => {
       injected.push(details);
-      // The real probe can report before executeScript resolves. Keep that sample.
-      vm.runInContext(`combinedSample(1, {token:'player',topFrame:false,hasMedia:true,score:3,metadata:{title:'frame',pageUrl:'https://example.test/watch'}})`, context);
+      // Before probe-start the document has no current generation; do not admit its samples.
+      if(details.files?.some(file=>file.endsWith('source-probe.js')))listeners[0]({to:'worker',type:'sample',generation:null,token:'old',topFrame:false,hasMedia:true,score:3,metadata:{title:'old',pageUrl:'https://example.test/watch',sampledAt:Date.now()}},{id:'official',tab:activeTab,frameId:1},()=>{});
       return [{ frameId: 0 }, { frameId: 1 }];
     } }
   };
@@ -54,12 +63,15 @@ async function qualifyMediaWorker() {
   assert.equal(injectedFiles[0].files[0], 'modules/watchfusion/source-page-adapter.js');
   assert.equal(injectedFiles[1].files[0], 'modules/watchfusion/source-probe.js');
   assert.equal(vm.runInContext('frameSamples.get(1).metadata.title', context), 'frame');
-  const missing = vm.runInContext(`frameSamples.clear();combinedSample(0, {token:'root',topFrame:true,hasMedia:false,metadata:{pageUrl:'https://example.test/watch'}})`, context);
+  assert.equal(timers.size,1,'exactly one linked watchdog');
+  assert(published.some(value=>value.title==='frame'&&Number.isFinite(value.sampledAt)),'fresh generation publishes actual media metadata');
+  const missing = vm.runInContext(`frameSamples.clear();combinedSample(0, {token:'root',topFrame:true,hasMedia:false,metadata:{pageUrl:'https://example.test/watch',sampledAt:Date.now()}})`, context);
   assert.match(missing.metadata.status, /embedded players/);
   await livePeer.options.onControl('pause',0);
   assert(sent.some(value => Array.isArray(value) && value[2]?.frameId === 1 && value[1].type === 'source-control'));
   assert(published.every(value => !Object.hasOwn(value,'stream')),'state-link metadata must never publish captured pixels');
   await context.WatchFusionMediaLink.stop();
+  assert.equal(timers.size,0,'unlink clears linked watchdog');
   assert.equal(tabUpdates.at(-1).value.muted,false,'unlink restores the original browser mute state');
   assert.equal((await context.chrome.tabs.get(7)).mutedInfo.muted, false, 'Chrome readback confirms original mute restored');
   activeTab = null;
@@ -109,7 +121,7 @@ async function qualifyMediaPopup() {
       if (!elements.has(id)) elements.set(id, { hidden:id === 'stop', value:'pairing', textContent:'', dataset:{} });
       return elements.get(id);
     };
-    const context = vm.createContext({ Object, location:{ pathname:`/${prefix}popup.html` }, setInterval:()=>1,clearInterval:()=>{},window:{addEventListener(){}},
+    const context = vm.createContext({ Object, URLSearchParams, location:{ pathname:`/${prefix}popup.html`, search:"" }, setInterval:()=>1,clearInterval:()=>{},window:{addEventListener(){}},
       document:{ getElementById:element },
       chrome:{ tabs:{ query:async () => [{ id:7 }] }, permissions:{ request:async () => true, contains:async () => true },
         storage:{ onChanged:{ addListener:fn => { listeners.storage = fn; } },

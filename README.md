@@ -16,6 +16,12 @@ It is Windows-oriented, browser-first, and intentionally modular. Many core work
 
 *The public screenshots use synthetic demo content. Personal datapacks, private World Book data, saved Piano libraries, credentials, and machine-local state are not included in the repository.*
 
+## Compounding foundations
+
+**What can we reliably accomplish today that previously represented an ambitious undertaking, and how can that become a foundation for something greater?**
+
+As we advance, yesterday's frontier can become tomorrow's starting point.
+
 ## Start here
 
 For public documentation, development guides, agent roles and the public/private boundary, begin with the [EveOS documentation index](docs/README.md). Contributor agents share repository rules without publishing their personal instructions or sessions.
