@@ -254,6 +254,70 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
             } catch { return null; }
         }
 
+        // Interpret exact raw bytes from the sealed plan. A mixed state can be
+        // classified for recovery but is not by itself proof of a staged write.
+        function inspectReviewedKnowledgeProgress(plan) {
+            const held = reason => ({ ok: false, reason });
+            try {
+                if (!plan || Object.keys(plan).sort().join(',') !== 'after,before') return held('invalid-plan');
+                const parseRows = rows => {
+                    if (!Array.isArray(rows)) throw Error('missing rows');
+                    const values = new Map(), identities = new Set();
+                    for (const row of rows) {
+                        if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string'
+                            || typeof row[1] !== 'string' || values.has(row[0])) throw Error('invalid row');
+                        const parsed = parseKnowledgeStorageKey(row[0]);
+                        if (!parsed || ['__proto__','constructor','prototype'].includes(parsed.contextKey)) throw Error('unowned row');
+                        const identity = JSON.stringify([parsed.contextKey,parsed.fieldKey]);
+                        if (identities.has(identity)) throw Error('ambiguous alias');
+                        JSON.parse(row[1]);
+                        identities.add(identity);
+                        values.set(row[0],row[1]);
+                    }
+                    return values;
+                };
+                const before = parseRows(plan.before), after = parseRows(plan.after);
+                const keys = new Set([...before.keys(), ...after.keys()]);
+                const storage = window.localStorage;
+                function scan() {
+                    const observed = [];
+                    const length = storage.length;
+                    if (!Number.isSafeInteger(length) || length < 0) throw Error('storage unavailable');
+                    for (let i=0; i<length; i++) {
+                        const key = storage.key(i);
+                        if (typeof key !== 'string') throw Error('storage enumeration changed');
+                        if (parseKnowledgeStorageKey(key)) observed.push([key,storage.getItem(key)]);
+                    }
+                    if (length !== storage.length) throw Error('storage enumeration changed');
+                    return [...parseRows(observed)].sort(([a],[b]) => a<b ? -1 : a>b ? 1 : 0);
+                }
+                const first = scan(), observedRows = new Map(first), wire = JSON.stringify(first);
+                const current = () => {
+                    try { return window.localStorage === storage && JSON.stringify(scan()) === wire; }
+                    catch { return false; }
+                };
+                if (!current()) return held('knowledge-changed');
+                if (first.some(([key]) => !keys.has(key))) return held('foreign-knowledge-key');
+                let remainingPuts = 0, remainingDeletes = 0, appliedPuts = 0, appliedDeletes = 0;
+                for (const key of keys) {
+                    const source = before.get(key), target = after.get(key), observed = observedRows.get(key);
+                    if (observed !== source && observed !== target) return held('foreign-knowledge-value');
+                    if (source === target) continue;
+                    if (target === undefined) {
+                        if (observed === target) appliedDeletes++;
+                        else remainingDeletes++;
+                    } else if (observed === target) appliedPuts++;
+                    else remainingPuts++;
+                }
+                if (remainingPuts && appliedDeletes) return held('knowledge-delete-before-target-write');
+                const sourceExact = appliedPuts === 0 && appliedDeletes === 0;
+                const destinationExact = remainingPuts === 0 && remainingDeletes === 0;
+                const progress = Object.freeze({ sourceExact, destinationExact, appliedPuts, appliedDeletes,
+                    remainingPuts, remainingDeletes, keysVerified:observedRows.size });
+                return Object.freeze({ ok:true, progress, current });
+            } catch { return held('unverified-knowledge-progress'); }
+        }
+
         function filterKnowledgeState(knowledgeState, contexts) {
             const normalizedContexts = new Set(
                 (Array.isArray(contexts) ? contexts : [contexts])
@@ -330,6 +394,7 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
             cloneKnowledgeState,
             captureKnowledgePersistenceWitness,
             planReviewedKnowledgeReplacement,
+            inspectReviewedKnowledgeProgress,
             filterKnowledgeState,
             cloneAudioflix,
             cloneAudioflixStructure,

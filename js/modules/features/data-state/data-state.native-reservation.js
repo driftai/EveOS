@@ -22,8 +22,9 @@
         if (!value || value.format !== 1 || !value.body || value.body.size > recoveryLimit
             || Object.keys(value).sort().join(',') !== 'body,count,format,revision,updated') throw Error('mirror envelope');
         const bytes = new Uint8Array(await value.body.arrayBuffer());
-        const text = await value.body.text(), encoded = new TextEncoder().encode(text);
-        if (bytes.length !== encoded.length || !bytes.every((b, i) => b === encoded[i])) throw Error('mirror UTF-8');
+        if (bytes.length !== value.body.size || (bytes[0]===0xef && bytes[1]===0xbb && bytes[2]===0xbf))
+            throw Error('mirror UTF-8');
+        const text = new TextDecoder('utf-8', { fatal:true }).decode(bytes);
         return { key, ...metadata(value), text };
     }
 
@@ -84,8 +85,11 @@
     async function inspect(reviewedShape, options = {}, authority = null) {
         const held = reason => ({ ok: false, reason, writeAuthorized: false, settlementAuthorized: false });
         try {
-            const db = window.IDBStore, includeOwners = options.includeOwners === true;
-            const includeCore = options.includeCore === true || includeOwners;
+            const db = window.IDBStore;
+            const inspectKnowledge = options.includeKnowledgeProgress === true ? ns.inspectReviewedKnowledgeProgress : null;
+            if (options.includeKnowledgeProgress === true && typeof inspectKnowledge !== 'function') return held('knowledge-inspector-unavailable');
+            const includeOwners = options.includeOwners === true;
+            const includeCore = options.includeCore === true || includeOwners || !!inspectKnowledge;
             const readSnapshot = () => includeOwners ? db.readSelectionCoreSnapshot({ includeMirrors: true }) : db.readSelectionCoreSnapshot();
             const full = includeCore ? await readSnapshot() : null;
             const snapshot = coreOnly(full, includeOwners && !!full);
@@ -120,6 +124,10 @@
                 const coreState = snapshot[slot]?.present === false && coreMatches(original) ? 'source-prepared'
                     : matches(slot, marker) && coreMatches(projection) ? 'destination-core-staged' : null;
                 if (!coreState) return held('core-stage-conflict');
+                const knowledgeWitness = inspectKnowledge?.(plan);
+                const progress = knowledgeWitness?.progress;
+                if (inspectKnowledge && (!knowledgeWitness?.ok || (!progress.sourceExact && coreState !== 'destination-core-staged')))
+                    return held(knowledgeWitness?.reason || 'knowledge-outside-core-stage');
                 if (includeOwners && !await verifySourceOwners(full, payload, journal, target, guard)) return held('source-owner-conflict');
                 if (authority && !await authority.verify(seal, record.recoveryDigest, target, payload.audioWire))
                     return held('backend-authority-held');
@@ -128,9 +136,12 @@
                     || !db.isAvailable() || window.IDBStore !== db) return held('core-stage-conflict');
                 if (includeOwners && (!await verifySourceOwners(final, payload, journal, target, guard)
                     || !db.isAvailable() || window.IDBStore !== db)) return held('source-owner-conflict');
+                if (knowledgeWitness && (inspectKnowledge !== ns.inspectReviewedKnowledgeProgress
+                    || knowledgeWitness.current() !== true)) return held('knowledge-progress-changed');
                 if (authority && !authority.current()) return held('reconciliation-lease-changed');
                 return { ok: true, evidenceOnly: true, coreState, coreKeysVerified: 7,
                     ...(authority ? { rootAuthorityVerified: true } : {}),
+                    ...(progress ? { knowledgeProgress: progress } : {}),
                     ...(includeOwners ? { sourceOwnersVerified: true, mirrorKeysVerified: 2, legacyKeysVerified: 3,
                         knowledgeKeysVerified: plan.before.length } : {}),
                     requiresReconciliation: true, writeAuthorized: false, settlementAuthorized: false, recoveryDigest: record.recoveryDigest };
