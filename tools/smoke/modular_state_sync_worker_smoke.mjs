@@ -238,6 +238,7 @@ async function browserPushContracts(page, received) {
         };
         window.EveDataStore.Store = { captureState: () => JSON.parse(JSON.stringify(state)) };
         const ns = window.EveDataStore._modularSync, snapshot = ns.captureStatePayload();
+        ns.inspectTransactionRecovery = async () => ({ ok: true, pending: null });
         const expectedHash = ns.hashState(JSON.parse(snapshot.json));
         Object.assign(ns.state, { lastUploadedHash: 'old-upload', lastSyncedLocalHash: 'old-sync', remoteSignature: 'old-remote' });
         const nativeFetch = window.fetch.bind(window), NativeBlob = window.Blob, bodies = [];

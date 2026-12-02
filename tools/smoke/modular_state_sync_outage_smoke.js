@@ -12,6 +12,7 @@ function harness(status){
  const state={lastUploadedHash:'',lastSyncedLocalHash:'',remoteSignature:'',syncInFlight:false};
  const ns={sharedReady:true,state,constants:{CONFLICT_LOCAL_WINS:'local-wins',MUTATION_DEBOUNCE_MS:50},
   isHttpContext:()=>true,isEnabled:()=>true,ensureConfigDefaults(){},getIntervalMs:()=>1000,
+  inspectTransactionRecovery:async()=>({ok:true,pending:null}),
   captureStatePayloadAsync:async()=>({hash:value,json:JSON.stringify({value})}),
   isLocalDirty:h=>h!==state.lastSyncedLocalHash,shouldRunIdleRemoteCheck:()=>true,getConflictStrategy:()=>ns.strategy||'remote-wins',
   getRemoteStatus:async()=>{requests.push('status');if(remote instanceof Error)throw remote;return remote;},
@@ -170,12 +171,14 @@ const source=n=>fs.readFileSync(path.join(dir,'modular-state-sync.'+n+'.js'),'ut
 const gen=(n=1,b='a')=>`v3:${b.repeat(64)}:${n}:${String(n).repeat(64)}`;
 const absent=`v3:${'a'.repeat(64)}:absent`,header='X-Eve-Expected-Generation';
 function recoveryStorage() {
-  const data=new Map(), local=new Map();let seq=0,fail=false;
-  return {data,fail:v=>fail=v,storage:{getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,String(v))},
+  const data=new Map(), local=new Map();let seq=0,fail=false,failWrite=false;
+  return {data,fail:v=>fail=v,failWrite:v=>failWrite=v,storage:{getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,String(v))},
     crypto:{getRandomValues:a=>{a.fill(++seq);return a;}},
     db:{isAvailable:()=>!fail,get:async k=>fail?undefined:structuredClone(data.get(k)),
+      hasKey:async k=>fail?null:data.has(k),
       keys:async()=>[...data.keys()],setIf:async(k,v,accept,options={})=>{
-        if(fail)return false;const prior=structuredClone(data.get(k));if(!accept(prior))return false;
+        if(fail||failWrite||options.absentKeys?.some(key=>data.has(key)))return false;
+        const prior=structuredClone(data.get(k));if(!accept(prior))return false;
         if(options.backupKey)data.set(options.backupKey,prior);data.set(k,structuredClone(v));return true;
       }}};
 }
@@ -187,7 +190,7 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
   const ns={state,sharedReady:true,engineReady:true,constants:{},isHttpContext:()=>true,isEnabled:()=>true,
     captureStatePayloadAsync:async()=>({hash:value,json:JSON.stringify({value})}),isLocalDirty:h=>h!==state.lastSyncedLocalHash,
     shouldRunIdleRemoteCheck:()=>true,getRemoteStatus:async()=>poll,
-    requestJson:async(url,opts={})=>{requests.push(url);if(url.endsWith('/load')){onLoad();return {ok:true,payload:{ok:true,state:rv===null?null:{value:rv},status:{protocol:'transaction-v3',generation:g}}};}
+    requestJson:async(url,opts={})=>{requests.push(url);if(url.endsWith('/load')){onLoad();return {ok:true,payload:{ok:true,state:rv===null?null:{value:rv},status:{protocol:'transaction-v3',generation:g,storeRootWitness:'source'}}};}
       if(url.endsWith('/save')){writes.push(opts);onSave();if(throwSave)throw Error('lost reply');if(failSave)return {ok:false,status:409,payload:{ok:false,code:'STALE_GENERATION'}};
         assert.equal(opts.headers[header],g);rv=JSON.parse(opts.body).value;g=gen(3);return {ok:true,payload:{ok:true,status:{protocol:'transaction-v3',generation:badAck?undefined:g}}};}throw Error('unexpected '+url);},
     getStore:()=>({captureState:()=>({value}),applyState(s){applies.push(s.value);edit(s.value);onApply();return true;}}),
@@ -241,7 +244,12 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('explicit exact backup refuses unavailable status without dispatch',async()=>{const h=fixture();h.ns.getRemoteStatus=async()=>{throw Error('offline');};assert.equal((await h.ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:'new'})).ok,false);assert.equal(h.requests.length,0);});
 
  test('journal captures exact owned bytes before dispatch and clears only on acknowledged save',async()=>{const h=fixture({local:'edit'});let witness;h.saveHook(()=>{witness=[...h.recovery.data.values()][0];});assert.equal((await h.ns.contextSyncApi.syncNow()).ok,true);assert.equal(witness.wire,'{"value":"edit"}');assert.equal(witness.expected,gen());assert.equal(witness.kind,'save');assert.equal((await h.ns.inspectTransactionRecovery()).pending,null);});
- test('durability failure holds before POST',async()=>{const h=fixture({local:'edit'});h.recovery.fail(true);await h.ns.syncCycle();assert.equal(h.writes.length,0);assert.ok(h.state.transactionConflict);});
+ test('durability failure holds before POST',async()=>{const h=fixture({local:'edit'});h.recovery.failWrite(true);await h.ns.syncCycle();assert.equal(h.writes.length,0);assert.ok(h.state.transactionConflict);});
+ test('unreadable journal holds before contacting the backend',async()=>{
+   const h=fixture({local:'edit'});h.recovery.fail(true);await h.ns.syncCycle();
+   assert.equal(h.requests.length,0);
+   assert.equal((await h.ns.inspectTransactionRecovery()).ok,false);
+ });
  test('lost response survives new engine and blocks absent remote initialization',async()=>{const h=fixture({local:'edit'});h.lost();await h.ns.syncCycle();const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;assert.equal(pending.wire,'{"value":"edit"}');const next=fixture({local:'initial',remote:null,token:absent,initial:true,recovery:h.recovery});await next.ns.bootstrap();assert.equal(next.writes.length,0);assert.equal((await next.ns.inspectTransactionRecovery({includeWire:true})).pending.wire,pending.wire);});
  test('persisted protocol fence blocks legacy after reload',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();const next=fixture({initial:true,recovery:h.recovery});next.poll({signature:'legacy'});await next.ns.bootstrap();assert.equal(next.writes.length,0);assert.equal(next.applies.length,0);});
  test('second tab cannot replace pending record',async()=>{const h=fixture({local:'edit'});h.lost();await h.ns.syncCycle();const old=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;const next=fixture({local:'other',recovery:h.recovery});await next.ns.syncCycle();assert.equal(next.writes.length,0);assert.equal(JSON.stringify((await next.ns.inspectTransactionRecovery({includeWire:true})).pending),JSON.stringify(old));});
