@@ -52,6 +52,11 @@ class Tests(unittest.TestCase):
     def test_python(self):self.assertEqual(explicit_targets('python -B tools/a.py'),[(0,'python','tools/a.py')])
     def test_chain(self):self.assertEqual(explicit_targets('npm run x && node a.js'),[(1,'node','a.js')])
     def test_node_test(self):self.assertEqual(len(explicit_targets('node --test a.js b.mjs')),2)
+    def test_explicit_node_reporter_does_not_hide_registered_tests(self):
+        self.assertEqual(explicit_targets('node --test --test-reporter=tap a.js b.mjs'),
+                         [(0,'node','a.js'),(0,'node','b.mjs')])
+        self.assertEqual(explicit_targets('node --test --test-reporter=./local.cjs a.js'),[])
+
     def test_complex(self):
         for s in ('node "a.js"','node $FILE','node a.js; rm x','echo a | node a.js','node a.js &&','cd sub && node a.js','echo a.js'):
             self.assertIsNone(explicit_targets(s))

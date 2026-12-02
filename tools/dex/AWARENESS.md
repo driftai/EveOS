@@ -8,3 +8,13 @@ Complexity through cooperation, not accumulation. A cell's usefulness depends on
 - `test_awareness.py` uses synthetic Git fixtures and small graphs. Run via `python -B tools/dex/test_awareness.py` from repo root. No root smoke entry or hook changed until integration is explicitly qualified. Candidate source remains untracked pending publication work.
 
 Next: improve graph precision with existing runtime asset graph, smoke registry and qualification manifest; build exact staged/committed snapshot transitions (including DEX's own cells), durable issuance, calibrated assessment-specific dependency fingerprints and conservative fallback; only then qualify mandatory admission. No cleanup or retirement authorized by these findings.
+
+
+To audit an evolved committed tree, pass its existing draft lineage ledger to
+`python -B tools/dex/awareness.py --repo . --ref <commit> --ledger <draft.json> --out <new-dir>`.
+Omit `--profiles` to derive provisional classifications from the exact active
+ledger entries. The scanner checks all path, mode and blob identities and
+preserves the IDs it receives. Supply reviewed profiles explicitly when
+available. Computed JavaScript module specifiers and Python import calls
+are flagged as unresolved relationship candidates. Both sensors are
+conservative and do not establish capability, reachability or removal authority.

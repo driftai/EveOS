@@ -1,6 +1,6 @@
 """DEX-2 draft identity ledger: explicit transitions, never automatic issuance."""
 from collections import Counter
-from pathlib import PurePosixPath
+from graphlib import CycleError, TopologicalSorter
 import uuid
 from identity import NAMESPACE
 
@@ -15,7 +15,7 @@ def valid_path(path):
 def validate(ledger):
     if ledger.get('schema') != SCHEMA or ledger.get('status') != 'DRAFT_NOT_ISSUED':
         raise ValueError('Unsupported ledger or issuance state')
-    ids, active = set(), set()
+    ids, active, ancestry = set(), set(), {}
     for r in ledger['records']:
         uid = r['id']
         if str(uuid.UUID(uid)) != uid or uuid.UUID(uid).version not in (4, 5):
@@ -25,10 +25,20 @@ def validate(ledger):
         ids.add(uid)
         if not valid_path(r['path']) or r['state'] not in ('active', 'retired'):
             raise ValueError('Invalid record')
+        parents = r.get('parents', [])
+        if not isinstance(parents, list) or any(not isinstance(parent, str) for parent in parents) or len(set(parents)) != len(parents):
+            raise ValueError('Invalid parent identities')
+        ancestry[uid] = parents
         if r['state'] == 'active':
             if r['path'] in active:
                 raise ValueError('Duplicate active path')
             active.add(r['path'])
+    if any(not set(parents) <= ids for parents in ancestry.values()):
+        raise ValueError('Unknown parent identity')
+    try:
+        tuple(TopologicalSorter(ancestry).static_order())
+    except CycleError as error:
+        raise ValueError('Cyclic identity ancestry') from error
     return ledger
 
 
@@ -41,16 +51,17 @@ def seed(commit, tree, entries, ids):
                          tree=tree, records=sorted(records, key=lambda r:r['id'])))
 
 
-def transition(previous, commit, tree, entries, *, moves=None, restores=None):
+def transition(previous, commit, tree, entries, *, moves=None, restores=None, derived_from=None):
     """Plan from a validated prior ledger. Moves/restores require explicit mappings.
 
+    A birth may explicitly derive from one or more active prior identities.
     Callers must independently prove commit ancestry and mapping authorization.
     This function does not publish, issue, or persist a transition.
     """
     validate(previous)
     if commit == previous['commit']:
         raise ValueError('Transition requires a different snapshot')
-    moves, restores = moves or {}, restores or {}
+    moves, restores, derived_from = moves or {}, restores or {}, derived_from or {}
     current = {e.path:e for e in entries}
     if len(current) != len(entries): raise ValueError('Duplicate current path')
     old = {r['path']:r for r in previous['records'] if r['state']=='active'}
@@ -67,6 +78,13 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None):
             raise ValueError('Invalid restoration')
         if retired[uid]['oid'] != current[dst].oid or retired[uid]['mode'] != current[dst].mode:
             raise ValueError('Restoration requires exact retired content and mode')
+    prior_ids = {r['id'] for r in old.values()}
+    for path, parents in derived_from.items():
+        if path not in current or path in old or path in targets:
+            raise ValueError('Derived ancestry requires a newly born path')
+        if (not isinstance(parents, (list, tuple)) or not parents or any(not isinstance(parent, str) for parent in parents)
+                or len(set(parents)) != len(parents) or not set(parents) <= prior_ids):
+            raise ValueError('Derived ancestry requires distinct active prior identities')
     mapped = {dst:old[src] for src,dst in moves.items()}
     mapped.update({dst:retired[uid] for uid,dst in restores.items()})
     records, events = [], []
@@ -89,9 +107,14 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None):
             r = dict(id=str(uuid.uuid5(NAMESPACE,commit+'\0'+path)),path=path,
                      oid=e.oid,mode=e.mode,state='active',born=commit)
             kind = 'birth'
+            if path in derived_from:
+                r['parents'] = sorted(derived_from[path])
         records.append(r)
         if kind != 'unchanged':
-            events.append(dict(kind=kind,id=r['id'],path=path,priorPath=prior['path'] if prior else None))
+            event = dict(kind=kind,id=r['id'],path=path,priorPath=prior['path'] if prior else None)
+            if kind == 'birth' and 'parents' in r:
+                event['parents'] = r['parents']
+            events.append(event)
     result = validate(dict(schema=SCHEMA,status='DRAFT_NOT_ISSUED',commit=commit,tree=tree,
                            records=sorted(records,key=lambda r:r['id'])))
     if {r['path'] for r in records if r['state']=='active'} != set(current):

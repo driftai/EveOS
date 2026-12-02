@@ -6,6 +6,7 @@ from clause_evidence import require, canonical, sha
 
 TOKEN = re.compile(r'[A-Za-z0-9_./:@=+-]+')
 SCRIPT = re.compile(r'[A-Za-z0-9_.:-]+')
+NODE_TEST_REPORTERS = {'--test-reporter=tap', '--test-reporter=spec', '--test-reporter=dot'}
 
 
 def no_duplicates(pairs):
@@ -36,6 +37,8 @@ def explicit_targets(command):
             test = bool(args and args[0] == '--test')
             if test:
                 args = args[1:]
+                if args and args[0] in NODE_TEST_REPORTERS:
+                    args = args[1:]
             if test and any(t.startswith('-') for t in args):
                 continue
             candidates = args if test else args[:1]

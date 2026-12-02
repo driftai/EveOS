@@ -9,14 +9,16 @@ import subprocess
 import sys
 from ledger import validate
 from snapshot import snapshot
-from ledger_genesis import canonical
+from ledger_genesis import canonical, profiles_from_draft
 from relationships import inspect
 
 SCHEMA = 'eveos.dex.awareness.v1'
 
 def analyzer_identity():
     folder=Path(__file__).resolve().parent
-    return hashlib.sha256(b''.join((folder/n).read_bytes() for n in ('awareness.py','relationships.py','snapshot.py','invalidation.py'))).hexdigest()
+    return hashlib.sha256(canonical({n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in (
+        'awareness.py','relationships.py','snapshot.py','invalidation.py','classification.py','taxonomy.py','ledger_genesis.py'
+    )})).hexdigest()
 ALLOWED = {'source-candidate','test-candidate','documentation','configuration',
            'source-fragment','script-candidate','git-hook','legal-document'}
 LIMIT = 512 * 1024
@@ -39,6 +41,7 @@ def build_graph(root, ref, draft, profiles):
     commit, tree, entries = snapshot(root,ref)
     validate(draft)
     if (draft['commit'],draft['tree']) != (commit,tree): raise ValueError('Ledger snapshot mismatch')
+    if profiles is None: profiles = profiles_from_draft(commit,tree,entries,draft)
     records={r['path']:r for r in draft['records'] if r['state']=='active'}
     bypath={p['path']:p for p in profiles}
     paths={e.path for e in entries}
@@ -87,7 +90,8 @@ def build_graph(root, ref, draft, profiles):
 
 def summarize(graph):
     return dict(status='DEX03_AWARENESS_PASS',commit=graph['commit'],tree=graph['tree'],
-                inventoryCount=len(graph['nodes']),coverage=dict(Counter(n['coverage'] for n in graph['nodes'])),
+                inventoryCount=len(graph['nodes']),categories=dict(Counter(n['category'] for n in graph['nodes'])),coverage=dict(Counter(n['coverage'] for n in graph['nodes'])),
+                coverageFlags=dict(Counter(flag for n in graph['nodes'] for flag in n['flags'])),
                 relationshipCandidates=len(graph['edges']),relationshipTypes=dict(Counter(e['kind'] for e in graph['edges'])),
                 overlapGroups=dict(Counter(g['kind'] for g in graph['groups'] if len(g['ids'])>1)),
                 bytesRead=graph['bytesRead'],semanticCompleteness='UNPROVEN',qualification='NOT_QUALIFIED',healthScore=None)
@@ -95,9 +99,11 @@ def summarize(graph):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ('repo','ledger','profiles','out'): p.add_argument('--'+key,type=Path,required=True)
+    for key in ('repo','ledger','out'): p.add_argument('--'+key,type=Path,required=True)
+    p.add_argument('--profiles',type=Path,help='Optional reviewed profiles. Otherwise derive provisional taxonomy from the draft ledger.')
     p.add_argument('--ref',default='HEAD');a=p.parse_args()
-    graph=build_graph(a.repo,a.ref,json.loads(a.ledger.read_bytes()),[json.loads(x) for x in a.profiles.read_bytes().splitlines()])
+    profiles=[json.loads(x) for x in a.profiles.read_bytes().splitlines()] if a.profiles else None
+    graph=build_graph(a.repo,a.ref,json.loads(a.ledger.read_bytes()),profiles)
     a.out.mkdir(parents=True,exist_ok=False)
     data=canonical(graph);(a.out/'graph.json').write_bytes(data)
     summary=summarize(graph);summary['graphSha256']=hashlib.sha256(data).hexdigest()

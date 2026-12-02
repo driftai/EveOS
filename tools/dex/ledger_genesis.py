@@ -10,12 +10,33 @@ import sys
 import uuid
 from snapshot import snapshot
 from identity import NAMESPACE
-from ledger import seed
+from classification import classify
+from ledger import seed, validate
 from taxonomy import refine
 
 
 def canonical(obj):
     return (json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':'))+'\n').encode()
+
+
+def profiles_from_draft(commit, tree, entries, draft):
+    """Reconcile classification against the preserved draft ledger's exact snapshot."""
+    validate(draft)
+    if (draft['commit'], draft['tree']) != (commit, tree):
+        raise ValueError('Ledger snapshot mismatch')
+    records = {r['path']:r for r in draft['records'] if r['state']=='active'}
+    if set(records) != {entry.path for entry in entries}:
+        raise ValueError('Ledger path coverage mismatch')
+    profiles = []
+    for entry in entries:
+        record = records[entry.path]
+        if (record['oid'], record['mode']) != (entry.oid, entry.mode):
+            raise ValueError('Ledger object mismatch: '+entry.path)
+        subsystem, category, placement, basis = classify(entry)
+        category, placement, basis = refine(entry.path, category, placement, basis)
+        profiles.append(dict(id=record['id'],path=entry.path,category=category,placement=placement,
+                             basis=basis,subsystem=subsystem,assessment='not-assessed'))
+    return profiles
 
 
 def build(root, ref, dbpath, out):

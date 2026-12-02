@@ -24,6 +24,19 @@ class AwarenessTests(unittest.TestCase):
         edges,names,flags=inspect('src/a.js','import {b} from "./b";\nexport function queueAdvance() {}',{'src/a.js','src/b.js'},'source-candidate')
         self.assertIn(('src/b.js','js-module-candidate'),edges);self.assertIn('queueadvance',names)
         self.assertIn('javascript-lexical-only',flags)
+    def test_computed_module_references_are_unknown(self):
+        files = {'src/a.js','src/b.js'}
+        candidate = 'import("./b.js"); require("./b.js" + suffix); import(name);'
+        edges, _, flags = inspect('src/a.js', candidate, files, 'source-candidate')
+        self.assertIn(('src/b.js','js-module-candidate'), edges)
+        self.assertIn('computed-module-reference-candidate', flags)
+        computed, _, _ = inspect('src/a.js', 'require("./b.js" + suffix);', files, 'source-candidate')
+        self.assertNotIn(('src/b.js','js-module-candidate'),computed)
+        self.assertNotIn('computed-module-reference-candidate',
+                         inspect('src/a.js', 'import("./b.js", options)', files, 'source-candidate')[2])
+        _, _, py_flags = inspect('src/app.py', 'importlib.import_module(name)', set(), 'source-candidate')
+        self.assertIn('dynamic-module-reference-candidate', py_flags)
+
     def test_python_relative(self):
         edges,names,_=inspect('src/a.py','from . import b\ndef advance_queue(): pass',{'src/a.py','src/b.py'},'source-candidate')
         self.assertIn(('src/b.py','python-import-candidate'),edges);self.assertIn('advancequeue',names)
@@ -69,6 +82,12 @@ class AwarenessTests(unittest.TestCase):
             self.assertEqual({n['path']:n['coverage'] for n in g['nodes']}['server.key'],'sensitive-name-metadata-only')
             self.assertEqual({n['path']:n['coverage'] for n in g['nodes']}['large.js'],'size-budget-metadata-only')
             self.assertNotIn('private fixture',str(g))
+            derived = build_graph(root,'HEAD',draft,None)
+            self.assertEqual({n['id'] for n in derived['nodes']},set(ids.values()))
+            wrong = dict(draft, records=[dict(r,oid='0'*40) if r['path']=='a.js' else r for r in draft['records']])
+            with self.assertRaisesRegex(ValueError,'Ledger object mismatch'):
+                build_graph(root,'HEAD',wrong,None)
+
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -10,6 +10,8 @@ SUFFIXES = ('', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.py',
 # Literal references are candidates, not proofs of execution. No source snippets exported.
 LITERAL = re.compile(r'''["']((?:\.{1,2}/|/|[\w.-]+/)[\w./@+ -]{1,300})["']''')
 JS_MODULE = re.compile(r'''\b(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["']([^"'\n]{1,300})["']''')
+JS_CALL = re.compile(r'\b(?:import|require)\s*\(')
+JS_LITERAL_ARGUMENT = re.compile(r'''\s*["'][^"'\n]{1,300}["']\s*(?:,|\))''')
 JS_EXPORT = re.compile(r'(?m)^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)')
 MD_LINK = re.compile(r'\]\(([^\s)#]{1,300})(?:#[^)]*)?\)')
 GENERIC = {'main','init','setup','run','start','stop','test','config','default','handler','index','render'}
@@ -70,9 +72,19 @@ def inspect(path, text, paths, category):
                     for alias in node.names:
                         if alias.name != '*':
                             add(prefix + (module+'/' if module else '') + alias.name, 'python-import-candidate')
+                elif isinstance(node, ast.Call):
+                    callee = node.func
+                    if ((isinstance(callee, ast.Name) and callee.id in {'__import__', 'import_module'})
+                            or (isinstance(callee, ast.Attribute) and callee.attr == 'import_module')):
+                        flags.add('dynamic-module-reference-candidate')
             flags.add('python-static-only')
     elif suffix in JS or path.endswith('.js.part'):
+        if any(not JS_LITERAL_ARGUMENT.match(text, match.end()) for match in JS_CALL.finditer(text)):
+            flags.add('computed-module-reference-candidate')
         for match in JS_MODULE.finditer(text):
+            call = JS_CALL.match(text, match.start())
+            if call and not JS_LITERAL_ARGUMENT.match(text, call.end()):
+                continue
             value = match[1]
             if value.startswith(('.', '/')):
                 add(value, 'js-module-candidate')

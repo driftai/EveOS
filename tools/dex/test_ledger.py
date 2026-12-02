@@ -46,6 +46,26 @@ class LedgerContract(unittest.TestCase):
         with self.assertRaises(ValueError):self.step([entry('a.js',mode='100755'),self.b])
     def test_seed_coverage(self):
         with self.assertRaises(ValueError):seed('1','2',[self.a,self.b],{'a.js':self.ids['a.js']})
+    def test_birth_retains_explicit_split_and_merge_ancestry(self):
+        child = entry('child.js', 'c'*40)
+        parents = [self.ids['b.js'], self.ids['a.js']]
+        n, events = self.step([self.a, child], derived_from={child.path: parents})
+        child_record = next(r for r in n['records'] if r['path'] == child.path)
+        self.assertEqual(child_record['parents'], sorted(parents))
+        self.assertEqual(next(e for e in events if e['kind']=='birth')['parents'], sorted(parents))
+        self.assertEqual(self.active(n)['a.js'], self.ids['a.js'])
+        revised, _ = transition(n,'5'*40,'6'*40,[self.a,entry(child.path, 'd'*40)])
+        self.assertEqual(next(r for r in revised['records'] if r['path']==child.path)['parents'], sorted(parents))
+
+    def test_lineage_must_be_explicit_and_acyclic(self):
+        for path, parents in [('a.js', [self.ids['b.js']]), ('new.js', [str(uuid.uuid4())]),
+                              ('new.js', [self.ids['a.js']]*2)]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.step([self.a,self.b,entry('new.js')], derived_from={path: parents})
+        records = [dict(r,parents=[self.ids['b.js' if r['path']=='a.js' else 'a.js']]) for r in self.seed['records']]
+        with self.assertRaisesRegex(ValueError,'Cyclic identity ancestry'):
+            validate(dict(self.seed,records=records))
+
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 
