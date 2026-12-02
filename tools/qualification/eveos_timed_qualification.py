@@ -167,11 +167,26 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
                                             slow_warning=timeout, previous=previous, runner=runner,
                                             quiet=quiet, stop_on_failure=profile != 'affected')
     executed_at = time.monotonic()
+    source_stable, source_error = False, None
+    try:
+        final_fingerprint, _ = source_fingerprint(validated)
+        source_stable = final_fingerprint == fingerprint
+        if not source_stable:
+            source_error = 'Source changed during qualification'
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        source_error = 'Final source witness unavailable'
+    source_checked_at = time.monotonic()
     report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
                          fingerprint, fingerprint_material, interrupted)
+    report['inputSourceStable'] = source_stable
+    if not source_stable:
+        report.update(releaseEligible=False, dependencyClosureComplete=False, sourceWitnessError=source_error)
+        if report['status'] == 'PASS':
+            report['status'] = 'HELD'
     report['phaseSeconds'] = {'selectionAndSetup': round(selected_at-begun, 4),
                               'execution': round(executed_at-selected_at, 4),
-                              'reportConstruction': round(time.monotonic()-executed_at, 4)}
+                              'finalSourceWitness': round(source_checked_at-executed_at, 4),
+                              'reportConstruction': round(time.monotonic()-source_checked_at, 4)}
     (evidence/'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     say('QUALIFICATION_'+report['status'], 'elapsed', clock(report['elapsedSeconds']), 'gates',
         len(results), '/', len(gates), 'executed', report['executedChecks'], 'reused', report['reusedChecks'],

@@ -73,9 +73,34 @@ class TimedQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Cannot determine affected paths'):
                 runner.changed_files('invalid-git-base', root)
 
+    def test_source_witness_distinguishes_dirty_bytes_with_same_status(self):
+        manifest = {'manifestIdentity': 'fixture', 'coverageGraphIdentity': 'fixture'}
+        with tempfile.TemporaryDirectory(prefix='eveos-source-witness-') as folder:
+            root = pathlib.Path(folder)
+
+            def git(*args):
+                result = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+            git('init')
+            source = root/'tracked.txt'
+            source.write_text('original')
+            git('add', '--', source.name)
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-m', 'fixture')
+            source.write_text('changed')
+            first, one = runner.source_fingerprint(manifest, root)
+            source.write_text('another')
+            second, two = runner.source_fingerprint(manifest, root)
+            self.assertEqual(one['status'], two['status'])
+            self.assertEqual(one['tree'], two['tree'])
+            self.assertNotEqual(first, second)
+            git('add', '--', source.name)
+            self.assertNotEqual(two['indexSha256'], runner.source_fingerprint(manifest, root)[1]['indexSha256'])
+
     def test_scoped_pass_reuse_observes_inputs_environment_and_failure(self):
         with tempfile.TemporaryDirectory(prefix='eveos-pass-reuse-') as folder, \
-             patch.dict(os.environ, {'NODE_OPTIONS': ''}):
+             patch.object(os, 'environ', {**os.environ, 'NODE_OPTIONS': ''}):
             root = pathlib.Path(folder)
             for name in (*WORLD_BOOK_CLIENT_INPUTS, *RULE_INPUTS):
                 path = root/name
@@ -109,9 +134,9 @@ class TimedQualificationTests(unittest.TestCase):
             self.assertEqual(invoke()['cacheDecision'], 'receipt integrity mismatch')
             (root/WORLD_BOOK_CLIENT_INPUTS[-1]).write_text('transitive input changed')
             self.assertEqual(invoke()['cacheDecision'], 'previous input key invalidated')
-            with patch.dict(os.environ, {'EVEOS_QUALIFICATION_FIXTURE': 'environment changed'}):
+            with patch.object(os, 'environ', {**os.environ, 'EVEOS_QUALIFICATION_FIXTURE': 'environment changed'}):
                 self.assertIsNone(cache.lookup(check, cache.fingerprint(check)))
-            with patch.dict(os.environ, {'NODE_OPTIONS': '--require some-preload.cjs'}):
+            with patch.object(os, 'environ', {**os.environ, 'NODE_OPTIONS': '--require some-preload.cjs'}):
                 self.assertIsNone(cache.fingerprint(check))
             self.assertIsNone(cache.fingerprint({**check, 'resources': ['playwright']}))
             fresh = AffectedPasses(root, root/'passes', reuse=False)
