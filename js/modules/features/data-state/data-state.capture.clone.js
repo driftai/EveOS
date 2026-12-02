@@ -278,6 +278,13 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
                 };
                 const before = parseRows(plan.before), after = parseRows(plan.after);
                 const keys = new Set([...before.keys(), ...after.keys()]);
+                const layout = new Set();
+                for (const key of keys) {
+                    const {contextKey,fieldKey} = parseKnowledgeStorageKey(key);
+                    const identity = JSON.stringify([contextKey,fieldKey]);
+                    if (layout.has(identity)) return held('knowledge-key-remap-held');
+                    layout.add(identity);
+                }
                 const storage = window.localStorage;
                 function scan() {
                     const observed = [];

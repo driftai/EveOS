@@ -9,7 +9,7 @@ window.EveDataStore = window.EveDataStore || {};
     // single origin-wide slot prevents one tab overwriting another's pending
     // save. A resolved tombstone is safer than an unconditional remove.
     const JOURNAL = 'eve.modular.transaction.pending.v1';
-    const ARCHIVE = 'eve.modular.transaction.archive.v1.', PREPARE = 'eve.modular.selection.prepare.v1', CORE = 'eve.modular.selection.core.v1';
+    const ARCHIVE = 'eve.modular.transaction.archive.v1.', PREPARE = 'eve.modular.selection.prepare.v1', CORE = 'eve.modular.selection.core.v1', KNOWLEDGE = 'eve.modular.selection.knowledge.v1';
     const FENCE = 'eve.modular.transaction.v3-seen';
     const validToken = token => typeof token === 'string'
         && /^v3:[0-9a-f]{64}:(?:absent|(?:0|[1-9][0-9]{0,17}):[0-9a-f]{64})$/.test(token);
@@ -41,7 +41,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!db?.get || !db?.setIf || !db?.isAvailable) return { ok: false };
         try {
             const value = await db.get(key);
-            if (!db.isAvailable() || (key === JOURNAL && value?.kind !== 'selection' && (await db.hasKey?.(PREPARE) !== false || await db.hasKey?.(CORE) !== false))) return { ok: false };
+            if (!db.isAvailable() || (key === JOURNAL && value?.kind !== 'selection' && (await db.hasKey?.(PREPARE) !== false || await db.hasKey?.(CORE) !== false || await db.hasKey?.(KNOWLEDGE) !== false))) return { ok: false };
             if (isClear(value)) return { ok: true, pending: null, value };
             return validPending(value) ? { ok: true, pending: value, value } : { ok: false };
         } catch { return { ok: false }; }
@@ -56,7 +56,7 @@ window.EveDataStore = window.EveDataStore || {};
             const id = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
             const record = { schema: 1, kind, id, expected, wire: snapshot.json, ...(kind === 'selection' ?
                 { sourcePath: intent.sourcePath, targetPath: intent.targetPath, targetFingerprint: intent.targetFingerprint } : {}) };
-            if (!validPending(record) || !await db.setIf(JOURNAL, record, isClear, { absentKeys: [PREPARE, CORE] })) return null;
+            if (!validPending(record) || !await db.setIf(JOURNAL, record, isClear, { absentKeys: [PREPARE, CORE, KNOWLEDGE] })) return null;
             const witness = await readJournal();
             return witness.ok && samePending(witness.pending, record) ? record : null;
         } catch { return null; }
@@ -72,7 +72,7 @@ window.EveDataStore = window.EveDataStore || {};
                 if (!db.isAvailable() || keys.filter(k => typeof k === 'string' && k.startsWith(ARCHIVE)).length >= 8
                     || keys.includes(key)) return false;
             }
-            if (!await db.setIf(JOURNAL, clear, old => samePending(old, record), { ...(archive ? { backupKey: key, backupPrefix: ARCHIVE, backupLimit: 8 } : {}), absentKeys: [PREPARE, CORE] })) return false;
+            if (!await db.setIf(JOURNAL, clear, old => samePending(old, record), { ...(archive ? { backupKey: key, backupPrefix: ARCHIVE, backupLimit: 8 } : {}), absentKeys: [PREPARE, CORE, KNOWLEDGE] })) return false;
             const witness = await readJournal();
             if (!witness.ok || witness.value?.kind !== 'clear' || witness.value.id !== record.id) return false;
             if (archive) {

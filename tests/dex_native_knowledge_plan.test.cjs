@@ -70,3 +70,10 @@ test('intentional empty remains distinguishable from unreadable evidence', () =>
     assert.equal(result.progress.appliedDeletes,2);
     assert.equal(empty.data.get('unrelated-key'),'keep');
 });
+
+
+test('renaming a legacy alias needs an independent migration plan', () => {
+    const {inspect} = create([['_wikiCategories','[]']]);
+    const result = inspect({before:[['_wikiCategories','[]']],after:[['wikiCategories','[]']]});
+    assert.equal(result.reason,'knowledge-key-remap-held');
+});

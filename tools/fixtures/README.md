@@ -146,3 +146,14 @@ empty profiles and provide a terminal fixture tombstone. The earlier hydration
 assertions still run against real owner loaders. This covers the startup
 boundary and does not prove that a production selection can reach settlement.
 The selection-store lane now requires 152 observations.
+
+
+The held native knowledge stage accepts an explicit stage-native-knowledge
+decision after the seven-key core is staged. The existing selection lease
+and backend authority bind it to the capsule. It inserts a durable checkpoint
+against the exact journal, capsule, marker and core records before editing
+owned localStorage keys. It applies raw target strings before deleting
+source-only keys, preserving unrelated storage. An exact checkpoint permits
+resumption across known partial writes. Foreign bytes, early deletions and
+missing authority hold. This is a cooperating-owner protocol across separate
+storage systems. AudioFlix adoption and terminal settlement remain separate.

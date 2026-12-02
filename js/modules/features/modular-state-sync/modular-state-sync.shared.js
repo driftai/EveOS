@@ -68,7 +68,7 @@ window.EveDataStore = window.EveDataStore || {};
         async function run(options, action) {
             const state = ns.state, locks = window.navigator?.locks;
             if (state.transactionBusy || typeof locks?.request !== 'function') return fail();
-            const ticket = Object.freeze({ id: options.id, generation: options.generation, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest });
+            const ticket = Object.freeze({ id: options.id, generation: options.generation, decision: options.decision, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest });
             state.transactionBusy = true;
             try {
                 return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true }, async lock => {

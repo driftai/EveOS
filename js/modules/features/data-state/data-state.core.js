@@ -262,8 +262,8 @@ window.EveDataStore = window.EveDataStore || {};
                 const present = await db.hasKey(key), existing = await db.get(key);
                 if (!db.isAvailable() || present === null || !current() || !await recovery.verify() || !current()) return held();
                 if (present && !exact(existing, preparedWire)) { retained(); return { ...held(), reservationHeld: true }; }
-                if (await db.hasKey('eve.modular.selection.core.v1') !== false || (stage && (!present || lease.recoveryDigest !== recoveryDigest))) return { ...held(), reservationHeld: present };
-                if (!present && !await db.setIf(key, prepared, v => v === undefined && current() && recovery.current(), { insertOnly: true, witnesses, absentKeys: ['eve.modular.selection.core.v1'] })) {
+                if (await db.hasKey('eve.modular.selection.core.v1') !== false || await db.hasKey('eve.modular.selection.knowledge.v1') !== false || (stage && (!present || lease.recoveryDigest !== recoveryDigest))) return { ...held(), reservationHeld: present };
+                if (!present && !await db.setIf(key, prepared, v => v === undefined && current() && recovery.current(), { insertOnly: true, witnesses, absentKeys: ['eve.modular.selection.core.v1','eve.modular.selection.knowledge.v1'] })) {
                     if (await db.hasKey(key) !== false) { retained(); return { ...held(), reservationHeld: true }; }
                     return held();
                 }
@@ -280,6 +280,7 @@ window.EveDataStore = window.EveDataStore || {};
                     const heldStage = () => ({ ...held(), reservationHeld: true, requiresReconciliation: true });
                     if (!final() || !await recovery.verify() || !final()) return heldStage();
                     const committed = await db.setIf(slot, marker, v => v === undefined && final(), { insertOnly: true,
+                        absentKeys: ['eve.modular.selection.knowledge.v1'],
                         witnesses: [...recovery.witnesses, { key: journal, accept: v => exact(v, journalWire) }, { key, accept: v => exact(v, preparedWire) }],
                         companions: Object.keys(original).map(k => ({ key: 'core_' + k, value: projected[k], accept: v => exact(v, strictWire(original[k])) })) });
                     const readback = async () => {
@@ -325,13 +326,22 @@ window.EveDataStore = window.EveDataStore || {};
             ? preview(options, 'native-reconcile') : Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
     }
 
+    function stageReviewedNativeKnowledge(options) {
+        const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
+        if (options?.decision !== 'stage-native-knowledge' || options.confirmed !== true
+            || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
+            return Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
+        return preview(Object.freeze({ ...options }), 'native-reconcile');
+    }
+
     // Compare the held capsule against two complete durable snapshots around
     // fresh root-bound authority, while the existing selection lease is active.
     async function reconcileReviewedNativeOwners(options, lease) {
         const held = { ok: false, reason: 'reconciliation-lease-unavailable', writeAuthorized: false, settlementAuthorized: false };
         const sync = ns._modularSync, state = sync?.state, recovery = ns._nativeReservation;
         const store = ns.Store, owner = window.EveAudioflixState, storage = window.EveCoreStorage;
-        if (options?.decision !== 'reconcile-native-core' || options.confirmed !== true || !state || !recovery || !storage
+        const advanceKnowledge = options?.decision === 'stage-native-knowledge' && lease?.decision === options.decision;
+        if ((!advanceKnowledge && options?.decision !== 'reconcile-native-core') || options.confirmed !== true || !state || !recovery || !storage
             || !lease || lease.reserve || options.recoveryDigest !== lease.recoveryDigest) return held;
         const nativeLease = sync.isReviewedSelectionLeaseCurrent, verify = sync.verifyReviewedAudioflixAuthority;
         const epoch = state.localStateEpoch, ownerEpoch = storage._writeEpoch, source = captureReviewedAudioflixSource();
@@ -342,7 +352,7 @@ window.EveDataStore = window.EveDataStore || {};
             && window.EveCoreStorage === storage && storage._writeEpoch === ownerEpoch;
         if (typeof verify !== 'function' || !current()) return held;
         return recovery.inspect(reviewedShape, { includeOwners: true }, {
-            current,
+            current, advanceKnowledge, lease,
             verify: async (seal, recoveryDigest, target, audioWire) => {
                 if (!current() || seal.id !== lease.id || seal.generation !== lease.generation
                     || recoveryDigest !== lease.recoveryDigest) return false;
@@ -396,6 +406,7 @@ window.EveDataStore = window.EveDataStore || {};
         stageReviewedNativeCore,
         inspectReviewedNativeReservation,
         reconcileReviewedNativeCore,
+        stageReviewedNativeKnowledge,
         reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
         captureReviewedAudioflixSource,

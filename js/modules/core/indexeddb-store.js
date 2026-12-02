@@ -13,6 +13,7 @@
         const allowed = reason => finish({ ok: true, reason });
         const key = 'eve.modular.transaction.pending.v1';
         const prepared = s.count('eve.modular.selection.prepare.v1'), coreStage = s.count('eve.modular.selection.core.v1');
+        const knowledgeStage = s.count('eve.modular.selection.knowledge.v1');
         const validId = id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
         const pending = r => {
             if (!r || r.schema !== 1 || !['save','restore','conflict'].includes(r.kind)
@@ -25,7 +26,7 @@
         read.onsuccess = () => {
             try {
                 const v = read.result;
-                if (v?.kind !== 'selection' && (prepared.result !== 0 || coreStage.result !== 0)) return held('selection-preparation-retained');
+                if (v?.kind !== 'selection' && (prepared.result !== 0 || coreStage.result !== 0 || knowledgeStage.result !== 0)) return held('selection-preparation-retained');
                 if (count.result === 0) return allowed('journal-absent');
                 if (count.result !== 1 || v === undefined) return held('journal-unverified');
                 if (v?.kind === 'selection') return held('selection-pending');
@@ -139,6 +140,7 @@
             const keys = ['eve.modular.transaction.pending.v1', 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
                 ...['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
                     'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(k => 'core_' + k)];
+            if (options.includeKnowledge === true) keys.push('eve.modular.selection.knowledge.v1');
             if (options.includeMirrors === true) {
                 const mirror = 'audioflix-recovery-v1:eveAudioflixFallbackState';
                 keys.push(mirror, mirror + ':structure');
@@ -328,7 +330,7 @@
                     journal.onsuccess = () => {
                         try {
                             if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
-                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1'))) return;
+                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1'))) return;
                             if (keys.result.includes(key)) {
                                 const v = journal.result;
                                 if (!v || v.schema !== 1 || v.kind !== 'clear' || Object.keys(v).length !== 3 ||

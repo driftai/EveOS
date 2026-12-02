@@ -1,4 +1,4 @@
-// Read-only native selection recovery witnesses used by the Store facade.
+// Native selection recovery witnesses and the lease-bound knowledge stage.
 (function () {
     const ns = window.EveDataStore = window.EveDataStore || {};
     const strictWire = value => {
@@ -10,6 +10,7 @@
 
     // Recoverable source bytes, not just a digest. Only the reservation path uses these.
     const recoverySlot = 'eve.modular.selection.prepare.v1';
+    const knowledgeSlot = 'eve.modular.selection.knowledge.v1';
     const recoveryLimit = 32 * 1024 * 1024;
     const digestWire = async v => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), n => n.toString(16).padStart(2, '0')).join('');
     const legacyKey = 'eveAudioflixFallbackState';
@@ -50,15 +51,15 @@
 
     // The native snapshot contains Blob values. Compare their verified UTF-8
     // bytes and envelope separately from the strict JSON core snapshot.
-    async function verifySourceOwners(snapshot, payload, journal, target, guard) {
+    async function verifySourceOwners(snapshot, payload, journal, target, guard, knowledge = null) {
         const storage = window.localStorage, plan = ns.planReviewedKnowledgeReplacement;
-        if (typeof plan !== 'function') return false;
+        if (!knowledge && typeof plan !== 'function') return false;
         const expectedKnowledge = payload.knowledgeWire;
         const source = JSON.parse(journal.wire);
         const current = () => window.localStorage === storage && window.EveAudioflixStateRecovery === guard
             && ns.planReviewedKnowledgeReplacement === plan
             && payload.legacy.every(([key, text]) => storage.getItem(key) === text)
-            && strictWire(plan(source.knowledge, target.knowledge)) === expectedKnowledge;
+            && (knowledge ? knowledge.current() === true : strictWire(plan(source.knowledge, target.knowledge)) === expectedKnowledge);
         if (!current()) return false;
         for (let i = 0; i < mirrorKeys.length; i++) {
             const key = mirrorKeys[i], entry = snapshot[key];
@@ -67,9 +68,9 @@
         return current();
     }
 
-    function coreOnly(snapshot, includeOwners) {
-        if (!includeOwners) return snapshot;
-        return Object.fromEntries(Object.entries(snapshot).filter(([key]) => !mirrorKeys.includes(key)));
+    function coreOnly(snapshot, hasExtras) {
+        if (!hasExtras) return snapshot;
+        return Object.fromEntries(Object.entries(snapshot).filter(([key]) => key !== knowledgeSlot && !mirrorKeys.includes(key)));
     }
 
     async function captureAuthority(sync, binding, proposal, readers) {
@@ -81,18 +82,95 @@
                 && sync.state.localStateEpoch === epoch && window.IDBStore === db && sync.requestJson === request });
     }
 
+    function applyExactKnowledge(plan, storage, witness, current) {
+        if (!current() || !witness.current()) return false;
+        const before = new Map(plan.before), after = new Map(plan.after);
+        // Check exact source bytes again immediately before each individual write.
+        // localStorage and IndexedDB cannot share an atomic transaction.
+        for (const [key, target] of after) {
+            const old = storage.getItem(key);
+            if (old === target) continue;
+            if (!current() || old !== (before.get(key) ?? null)) return false;
+            storage.setItem(key,target);
+            if (storage.getItem(key) !== target) return false;
+        }
+        for (const [key, target] of after) if (storage.getItem(key) !== target) return false;
+        for (const [key, source] of before) {
+            if (after.has(key)) continue;
+            const old = storage.getItem(key);
+            if (old === null) continue;
+            if (!current() || old !== source) return false;
+            storage.removeItem(key);
+            if (storage.getItem(key) !== null) return false;
+        }
+        return current();
+    }
+
+    // Journal, capsule, marker and seven core keys must still be exact in the
+    // same IndexedDB transaction that births the knowledge checkpoint.
+    async function advanceReviewedKnowledge({db, snapshot, full, record, seal, target, payload, journal,
+        plan, guard, authority, inspectKnowledge, knowledgeWitness, held}) {
+        const storage = window.localStorage, sync = ns._modularSync, lease = authority.lease;
+        const current = () => ns._modularSync === sync && lease?.decision === 'stage-native-knowledge'
+            && lease.recoveryDigest === record.recoveryDigest
+            && sync?.isReviewedSelectionLeaseCurrent?.(lease,seal.id,seal.generation) === true
+            && authority.current() === true && window.localStorage === storage && window.IDBStore === db
+            && db.isAvailable() && ns.inspectReviewedKnowledgeProgress === inspectKnowledge;
+        const exact = (actual, expected) => {
+            try { return strictWire(actual) === strictWire(expected); } catch { return false; }
+        };
+        const checkpoint = {schema:1,kind:'native-knowledge-started',id:seal.id,recoveryDigest:record.recoveryDigest,
+            knowledgePlanDigest:record.knowledgePlanDigest,projectionDigest:record.projectionDigest};
+        const retained = reason => ({...held(reason),requiresReconciliation:true});
+        const existing = full[knowledgeSlot];
+        const authorized = () => authority.verify(seal,record.recoveryDigest,target,payload.audioWire);
+        const readVerified = async () => {
+            const view = await db.readSelectionCoreSnapshot({includeMirrors:true,includeKnowledge:true});
+            return view && exact(coreOnly(view,true),snapshot) && view[knowledgeSlot]?.present === true
+                && exact(view[knowledgeSlot].value,checkpoint) && current() ? view : null;
+        };
+        if (!existing || !current() || !knowledgeWitness.current()) return retained('knowledge-checkpoint-unavailable');
+        if (existing.present === true) {
+            if (!exact(existing.value,checkpoint)) return retained('foreign-knowledge-checkpoint');
+        } else {
+            if (existing.present !== false || !knowledgeWitness.progress.sourceExact) return retained('knowledge-progress-without-checkpoint');
+            const witnesses = Object.entries(snapshot).map(([key, entry]) => ({key,accept: value => entry.present === true && exact(value,entry.value)}));
+            if (!await db.setIf(knowledgeSlot,checkpoint,() => current() && knowledgeWitness.current(),{insertOnly:true,witnesses}))
+                return retained('knowledge-checkpoint-not-acknowledged');
+        }
+        try {
+            if (!await authorized() || !current()) return retained('knowledge-backend-held');
+            const opened = await readVerified();
+            if (!opened || !await verifySourceOwners(opened,payload,journal,target,guard,knowledgeWitness)
+                || !current()) return retained('knowledge-checkpoint-witness-drift');
+            if (!applyExactKnowledge(plan,storage,knowledgeWitness,current)) return retained('knowledge-write-held');
+            const completed = inspectKnowledge(plan);
+            if (!completed?.progress?.destinationExact || !await authorized()) return retained('knowledge-destination-unverified');
+            const closed = await readVerified();
+            if (!closed || !await verifySourceOwners(closed,payload,journal,target,guard,completed) || !current())
+                return retained('knowledge-readback-held');
+            return {ok:true,knowledgeStaged:true,requiresReconciliation:true,writeAuthorized:false,settlementAuthorized:false,
+                knowledgeProgress:completed.progress,recoveryDigest:record.recoveryDigest};
+        } catch { return retained('knowledge-write-interrupted'); }
+    }
+
     // Inspection is deliberately not recovery or an authorization capability.
     async function inspect(reviewedShape, options = {}, authority = null) {
         const held = reason => ({ ok: false, reason, writeAuthorized: false, settlementAuthorized: false });
         try {
             const db = window.IDBStore;
-            const inspectKnowledge = options.includeKnowledgeProgress === true ? ns.inspectReviewedKnowledgeProgress : null;
-            if (options.includeKnowledgeProgress === true && typeof inspectKnowledge !== 'function') return held('knowledge-inspector-unavailable');
+            const advanceKnowledge = authority?.advanceKnowledge === true;
+            const trackKnowledge = options.includeKnowledgeProgress === true || advanceKnowledge;
+            const inspectKnowledge = trackKnowledge ? ns.inspectReviewedKnowledgeProgress : null;
+            if (trackKnowledge && typeof inspectKnowledge !== 'function') return held('knowledge-inspector-unavailable');
             const includeOwners = options.includeOwners === true;
             const includeCore = options.includeCore === true || includeOwners || !!inspectKnowledge;
-            const readSnapshot = () => includeOwners ? db.readSelectionCoreSnapshot({ includeMirrors: true }) : db.readSelectionCoreSnapshot();
+            const hasExtras = includeOwners || advanceKnowledge;
+            const readSnapshot = () => hasExtras
+                ? db.readSelectionCoreSnapshot({ includeMirrors: includeOwners, includeKnowledge: advanceKnowledge })
+                : db.readSelectionCoreSnapshot();
             const full = includeCore ? await readSnapshot() : null;
-            const snapshot = coreOnly(full, includeOwners && !!full);
+            const snapshot = coreOnly(full, hasExtras && !!full);
             if (includeCore && !snapshot) return held('core-snapshot-unavailable');
             const record = snapshot ? snapshot[recoverySlot]?.value : await db.get(recoverySlot);
             if (!db.isAvailable() || !record || record.schema !== 2 || record.kind !== 'native-selection-prepared'
@@ -128,17 +206,24 @@
                 const progress = knowledgeWitness?.progress;
                 if (inspectKnowledge && (!knowledgeWitness?.ok || (!progress.sourceExact && coreState !== 'destination-core-staged')))
                     return held(knowledgeWitness?.reason || 'knowledge-outside-core-stage');
-                if (includeOwners && !await verifySourceOwners(full, payload, journal, target, guard)) return held('source-owner-conflict');
+                if (advanceKnowledge && (coreState !== 'destination-core-staged' || !includeOwners))
+                    return held('knowledge-requires-staged-core');
+                const progressWitness = advanceKnowledge ? knowledgeWitness : null;
+                if (includeOwners && !await verifySourceOwners(full, payload, journal, target, guard, progressWitness)) return held('source-owner-conflict');
                 if (authority && !await authority.verify(seal, record.recoveryDigest, target, payload.audioWire))
                     return held('backend-authority-held');
                 const final = await readSnapshot();
-                if (!final || strictWire(coreOnly(final, includeOwners)) !== strictWire(snapshot)
+                if (!final || strictWire(coreOnly(final, hasExtras)) !== strictWire(snapshot)
                     || !db.isAvailable() || window.IDBStore !== db) return held('core-stage-conflict');
-                if (includeOwners && (!await verifySourceOwners(final, payload, journal, target, guard)
+                if (includeOwners && (!await verifySourceOwners(final, payload, journal, target, guard, progressWitness)
                     || !db.isAvailable() || window.IDBStore !== db)) return held('source-owner-conflict');
                 if (knowledgeWitness && (inspectKnowledge !== ns.inspectReviewedKnowledgeProgress
                     || knowledgeWitness.current() !== true)) return held('knowledge-progress-changed');
                 if (authority && !authority.current()) return held('reconciliation-lease-changed');
+                if (advanceKnowledge) return await advanceReviewedKnowledge({
+                    db,snapshot,full:final,record,seal,target,payload,journal,plan,guard,authority,
+                    inspectKnowledge,knowledgeWitness,held
+                });
                 return { ok: true, evidenceOnly: true, coreState, coreKeysVerified: 7,
                     ...(authority ? { rootAuthorityVerified: true } : {}),
                     ...(progress ? { knowledgeProgress: progress } : {}),
