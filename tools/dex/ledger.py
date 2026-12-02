@@ -120,3 +120,33 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None, de
     if {r['path'] for r in records if r['state']=='active'} != set(current):
         raise ValueError('Transition coverage mismatch')
     return result, events
+
+
+
+def reconcile(ancestor, left, right, commit, tree, entries):
+    """Three-way draft reconciliation. Concurrent divergent histories need a review."""
+    common, first, second = ({r['id']:r for r in validate(ledger)['records']}
+                             for ledger in (ancestor,left,right))
+    if not common.keys() <= first.keys() or not common.keys() <= second.keys():
+        raise ValueError('Branch ledger dropped a reserved identity')
+    merged, events = [], []
+    for uid in sorted(first.keys() | second.keys()):
+        base, a, b = common.get(uid), first.get(uid), second.get(uid)
+        if base and any((row.get('born'),row.get('parents', [])) != (base.get('born'),base.get('parents', []))
+                        for row in (a,b)):
+            raise ValueError('Branch changed established identity ancestry')
+        if a == b or b == base:
+            chosen = a
+        elif a == base:
+            chosen = b
+        else:
+            raise ValueError('Concurrent identity conflict: '+uid)
+        merged.append(dict(chosen))
+        if chosen != base:
+            events.append(dict(id=uid,path=chosen['path'],state=chosen['state'],
+                               fromBranch='both' if a==b else 'left' if chosen==a else 'right'))
+    result = validate(dict(schema=SCHEMA,status='DRAFT_NOT_ISSUED',commit=commit,tree=tree,records=merged))
+    active = {r['path']:(r['mode'],r['oid']) for r in merged if r['state']=='active'}
+    if active != {e.path:(e.mode,e.oid) for e in entries}:
+        raise ValueError('Merged tree requires an explicit identity or revision decision')
+    return result, events

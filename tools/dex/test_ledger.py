@@ -2,7 +2,7 @@
 import unittest
 import uuid
 from snapshot import Entry
-from ledger import seed,transition,validate
+from ledger import reconcile,seed,transition,validate
 from taxonomy import refine
 
 
@@ -65,6 +65,26 @@ class LedgerContract(unittest.TestCase):
         records = [dict(r,parents=[self.ids['b.js' if r['path']=='a.js' else 'a.js']]) for r in self.seed['records']]
         with self.assertRaisesRegex(ValueError,'Cyclic identity ancestry'):
             validate(dict(self.seed,records=records))
+
+    def test_disjoint_branch_births_and_revisions_reconcile_without_new_ids(self):
+        left_entries=[entry('a.js','c'*40),self.b,entry('left.js')]
+        right_entries=[self.a,self.b,entry('right.js')]
+        left,_=self.step(left_entries)
+        right,_=transition(self.seed,'5'*40,'6'*40,right_entries)
+        result,events=reconcile(self.seed,left,right,'7'*40,'8'*40,[*left_entries,right_entries[-1]])
+        expected={**self.active(left),'right.js':self.active(right)['right.js']}
+        self.assertEqual(self.active(result),expected)
+        self.assertEqual({e['path'] for e in events},{'a.js','left.js','right.js'})
+
+    def test_concurrent_different_content_or_colliding_birth_requires_review(self):
+        for branches in (
+            ([entry('a.js','c'*40),self.b],[entry('a.js','d'*40),self.b]),
+            ([self.a,self.b,entry('same.js')],[self.a,self.b,entry('same.js')]),
+        ):
+            left,_=self.step(branches[0])
+            right,_=transition(self.seed,'5'*40,'6'*40,branches[1])
+            with self.assertRaises(ValueError):
+                reconcile(self.seed,left,right,'7'*40,'8'*40,branches[0])
 
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))

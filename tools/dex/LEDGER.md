@@ -7,3 +7,11 @@ Additive candidate. Genesis IDs are preserved exactly, not yet issued. The porta
 `python -B tools/dex/test_ledger.py` exercises the draft transition contract. Same-path same-mode revisions preserve identity, copies are births, moves and restorations require explicit mapping and identical content/mode. Explicit source ancestry can be recorded on a newly born cell with `derived_from` using active IDs from the prior ledger. Parent IDs survive later revisions, moves and restoration. Unknown parents, duplicate parents and cycles are rejected. Modified moves, mode changes, branch reconciliation, staged admission and durable authority remain open. The planner is pure and cannot issue or persist transitions. Before enabling transitions in real workflows, independently verify ancestry, mapping authorization, prior ledger integrity and concurrent updates. Retired IDs remain reserved; restoring exact contents with explicit approval can revive the same identity. An unrelated reappearance receives a new ID.
 
 No hooks, runtime, application files, or existing DEX files changed. No commits or pushes until actual staged coverage and qualification integration. Follow the existing 440-line growth and 450-line hard cap. Do not delete on an analyzer score. Complexity through cooperation, not accumulation.
+
+
+For branches sharing a verified draft, `dex.py reconcile-ledgers` checks the
+exact three ledgers against Git, verifies the single merge base and both
+parents of the candidate merge, and preserves recorded IDs for compatible
+changes. A competing revision, colliding birth, missing reserved ID, changed
+ancestry or novel object in the merger requires explicit review. The output
+is external draft evidence. There is no automatic issuance.

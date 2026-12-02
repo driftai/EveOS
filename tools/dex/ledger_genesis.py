@@ -8,10 +8,10 @@ import json
 import sqlite3
 import sys
 import uuid
-from snapshot import snapshot
+from snapshot import git, snapshot
 from identity import NAMESPACE
 from classification import classify
-from ledger import seed, validate
+from ledger import reconcile, seed, validate
 from taxonomy import refine
 
 
@@ -37,6 +37,36 @@ def profiles_from_draft(commit, tree, entries, draft):
         profiles.append(dict(id=record['id'],path=entry.path,category=category,placement=placement,
                              basis=basis,subsystem=subsystem,assessment='not-assessed'))
     return profiles
+
+
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output):
+    """Build a verified draft from compatible branch histories and a committed merge."""
+    histories = []
+    for file in (base_path,left_path,right_path):
+        draft = json.loads(file.read_bytes())
+        commit,tree,entries = snapshot(repo,draft['commit'])
+        profiles_from_draft(commit,tree,entries,draft)
+        histories.append(draft)
+    base,left,right = histories
+    sides = [left['commit'],right['commit']]
+    if sides[0] == sides[1] or git(repo,'merge-base','--all',*sides).decode().splitlines() != [base['commit']]:
+        raise ValueError('Branch merge base must match the single verified common draft')
+    commit,tree,entries = snapshot(repo,ref)
+    parents = git(repo,'show','-s','--format=%P',commit).decode().split()
+    if len(parents) != 2 or set(parents) != set(sides):
+        raise ValueError('Verify the exact two-parent merge candidate first')
+    ledger,events = reconcile(*histories,commit,tree,entries)
+    output = output.resolve()
+    if output.is_relative_to(repo.resolve()):
+        raise ValueError('Draft merge evidence must be outside the checkout')
+    output.mkdir(parents=True,exist_ok=False)
+    (output/'identity-ledger-draft.json').write_bytes(canonical(ledger))
+    (output/'lineage-merge-events.json').write_bytes(canonical(events))
+    summary = dict(commit=commit,tree=tree,parents=parents,base=base['commit'],records=len(ledger['records']),
+                   events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
+    (output/'summary.json').write_bytes(canonical(summary))
+    print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
+    return summary
 
 
 def build(root, ref, dbpath, out):

@@ -50,6 +50,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
     i=sub.add_parser('inventory'); i.add_argument('--repo',type=Path,required=True); i.add_argument('--ref',default='HEAD'); i.add_argument('--out',type=Path,required=True)
+    merge = sub.add_parser('reconcile-ledgers')
+    for name in ('repo','base-ledger','left-ledger','right-ledger','out'):
+        merge.add_argument('--'+name,type=Path,required=True)
+    merge.add_argument('--ref',default='HEAD')
     assessment = sub.add_parser('review-cells')
     for name in ('repo','ledger','evidence','out'):
         assessment.add_argument('--'+name,type=Path,required=True)
@@ -68,6 +72,9 @@ def main():
     args=p.parse_args()
     if args.command=='inventory':
         inventory(args.repo,args.ref,args.out)
+    elif args.command=='reconcile-ledgers':
+        from ledger_genesis import reconcile_branches
+        reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out)
     elif args.command=='review-cells':
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out)
@@ -88,5 +95,5 @@ def main():
 
 if __name__=='__main__':
     try: main()
-    except (ValueError,OSError,RuntimeError) as exc:
+    except (ValueError,OSError,RuntimeError,KeyError) as exc:
         print('DEX_ERROR:',exc,file=sys.stderr); sys.exit(1)
