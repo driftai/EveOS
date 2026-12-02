@@ -46,3 +46,13 @@ issuance and publication gate.
 Historical v1 counts remain readable with the observed-unit aggregate labeled
 and admission held. Run the policy checks with
 `python -B -m unittest discover -s tools/dex -p "test_cell_review*.py" -q`.
+
+Use `dex.py prepare-review-pack --repo <checkout> --ref <commit> --ledger
+<ledger> --path <tracked-path> --out <external-directory>` to prepare a queue
+for an independent reviewer. Repeat `--path` in review order and keep that
+order for resuming with `--cursor <nextCursor>`. The cursor binds the exact
+snapshot, ledger and ordered queue. The pack records committed byte hashes,
+same-object matches, bounded Git literal reference candidates and their
+exact revisions. Use those leads to define review scopes, check dynamic
+consumers and corroborate tests with runtime receipts before assigning
+observations or approving a denominator.

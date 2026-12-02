@@ -61,6 +61,13 @@ def main():
     assessment.add_argument('--authority',type=Path)
     assessment.add_argument('--authority-sha256')
     assessment.add_argument('--ref',default='HEAD')
+    pack = sub.add_parser('prepare-review-pack')
+    for name in ('repo','ledger','out'):
+        pack.add_argument('--'+name,type=Path,required=True)
+    pack.add_argument('--ref',default='HEAD')
+    pack.add_argument('--path',action='append',required=True)
+    pack.add_argument('--cursor')
+    pack.add_argument('--batch-size',type=int,default=16)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -81,6 +88,9 @@ def main():
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,
             args.authority,args.authority_sha256)
+    elif args.command=='prepare-review-pack':
+        from review_pack import run
+        run(args.repo,args.ref,args.ledger,args.path,args.cursor,args.batch_size,args.out)
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))
