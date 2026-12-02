@@ -44,7 +44,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     }
 
     function quarantine(key, raw) {
-        if (!raw) return null;
+        if (!raw || window.__eveCoreStartupHold) return null;
         const slot = `${key}${QUARANTINE_SUFFIX}`;
         try {
             localStorage.setItem(slot, raw);
@@ -129,6 +129,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     function writeStructure(key, state) {
         const slot = `${key}${STRUCTURE_SUFFIX}`;
         const structure = captureStructure(state);
+        if (window.__eveCoreStartupHold) return { written: false, slot, structure, reason: "Recovery held" };
         try {
             localStorage.setItem(slot, JSON.stringify(packStructure(structure)));
             return { written: true, slot, structure };
@@ -400,10 +401,12 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     }
 
     function write(key, state, options = {}) {
+        if (window.__eveCoreStartupHold) return { written: false, kind: "guard", reason: "Recovery held" };
         const rejected = validateWrite(state, read(key), options);
         if (rejected) return rejected;
 
         writeStructure(key, state);
+        if (window.__eveCoreStartupHold) return { written: false, kind: "guard", reason: "Recovery held" };
         try {
             localStorage.setItem(key, JSON.stringify(state));
             revisionFloors.set(key, Math.max(

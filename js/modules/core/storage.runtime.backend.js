@@ -126,6 +126,7 @@
         },
 
         _removeLocalKeys: function (keys) {
+            if ((window.__eveCoreStartupHold || this._wipeBusy)) return false;
             (Array.isArray(keys) ? keys : []).forEach(function (key) {
                 if (!key) return;
                 try {
@@ -137,6 +138,7 @@
         },
 
         _writeLocalRaw: function (key, serializedValue, pruneRatio = 0.5) {
+            if ((window.__eveCoreStartupHold || this._wipeBusy)) return false;
             try {
                 localStorage.setItem(key, serializedValue);
                 return true;
@@ -144,7 +146,9 @@
                 if (error && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error.code === 22)) {
                     console.warn(`Core Storage: Quota exceeded for [${key}]. Attempting emergency prune...`);
                     if (window.CCMaintenance && typeof window.CCMaintenance.emergencyPrune === 'function') {
+                        if ((window.__eveCoreStartupHold || this._wipeBusy)) return false;
                         window.CCMaintenance.emergencyPrune(pruneRatio);
+                        if ((window.__eveCoreStartupHold || this._wipeBusy)) return false;
                         try {
                             localStorage.setItem(key, serializedValue);
                             return true;
@@ -196,7 +200,7 @@
             const queueKey = String(key || 'core');
             const previous = this._writeQueue[queueKey] || Promise.resolve();
             this._writeEpoch += 1;
-            const next = previous.catch(() => null).then(task);
+            const next = previous.catch(() => null).then(() => (window.__eveCoreStartupHold || this._wipeBusy) ? false : task());
             const clean = () => {
                 if (this._writeQueue[queueKey] === settled) delete this._writeQueue[queueKey];
             };

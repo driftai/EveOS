@@ -32,6 +32,10 @@ class StaleGeneration(ValueError):
     pass
 
 
+class InvalidCategoryRepresentation(ValueError):
+    """Category scope cannot be represented without changing the input."""
+
+
 class UncertainTransaction(ValueError):
     pass
 

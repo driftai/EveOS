@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from server_modules.eve_state_store_transaction import (
-    Transaction, UncertainTransaction, StaleGeneration, ordinary, exists, require, root_lock, stamp,
+    Transaction, UncertainTransaction, StaleGeneration, InvalidCategoryRepresentation, ordinary, exists, require, root_lock, stamp,
 )
 from server_modules.eve_state_store_transaction_service import TransactionalStore, parse_wire_generation
 from server_modules.eve_state_store_transaction_dispatch import legacy_startup, dispatch_get, dispatch_post
@@ -59,6 +59,24 @@ def validate_payload(payload):
     require(isinstance(payload.get('audioflix'), dict), 'Explicit AudioFlix section required in full-store gate')
     metadata = payload.get('metadata', {})
     require(isinstance(metadata, dict) and all(metadata.get(k) in (None, '', 'store') for k in ('type','layer')), 'Scoped payload held')
+
+    # The disk representation uses canonical workspace::category identities.
+    # Do not rewrite aliases, merge colliding buckets, or resurrect empty deleted tabs.
+    from server_modules.eve_state_store_files_shared import parse_scoped_category_key, scoped_key
+    from server_modules.eve_state_store_files_workspaces import build_workspaces, prepare_workspace_map
+    from server_modules.eve_state_store_io_shared import normalize_bookmark_folders_map
+    bookmarks, categories = payload['bookmarks'], payload['library']['categories']
+    for key in categories:
+        parsed = parse_scoped_category_key(key)
+        if not parsed['workspace_id'] or key != scoped_key(parsed['workspace_id'], parsed['category_name']):
+            raise InvalidCategoryRepresentation('Library category requires canonical workspace::category identity.')
+    if categories:
+        workspaces = prepare_workspace_map(bookmarks['links'], build_workspaces(bookmarks['config']),
+            categories=categories, folder_trees=normalize_bookmark_folders_map(bookmarks['folders']))
+        for key in categories:
+            parsed = parse_scoped_category_key(key)
+            if parsed['category_name'] not in workspaces.get(parsed['workspace_id'], {}).get('categories', {}):
+                raise InvalidCategoryRepresentation('Library category would be omitted by the workspace serializer.')
 
 
 class FullStoreFacade:
@@ -351,6 +369,10 @@ class FullStoreFacade:
                 require(parse_wire_generation(status['generation'])[1] == baseline,
                         'Generation changed during load')
                 if identity != SCOPE: state = self._project(state, identity)
+                else:
+                    # Bind the full-store root to this authoritative load under
+                    # the same settings and root locks. Poll/path stay advisory.
+                    status['storeRootWitness'] = str(service.root)
                 return state, status
 
     def save(self, payload, *, expected, progress_callback=None):
@@ -377,7 +399,7 @@ class FullStoreFacade:
 def build_facade(default, settings, resolve_target, load_settings, read_io, write_io,
                  clean_io, status_io, format_version, lock, *, scoped_enabled=False):
     def read(root):
-        return read_io(store_root=root, meta_dir=root/'_meta', tabs_dir=root/'tabs', format_version=format_version)
+        return read_io(store_root=root, meta_dir=root/'_meta', tabs_dir=root/'tabs', format_version=format_version, stable_metadata=True)
     def write(root, state, progress):
         meta, tabs = root/'_meta', root/'tabs'
         return write_io(state, store_root=root, meta_dir=meta, tabs_dir=tabs,

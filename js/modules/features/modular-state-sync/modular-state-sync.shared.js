@@ -58,6 +58,29 @@ window.EveDataStore = window.EveDataStore || {};
         }
     });
 
+    // A lease is private to the context API instance, not the public busy flag.
+    // This is coordination among trusted owners, not a same-origin security boundary.
+    function createReviewedSelectionLease(fail) {
+        let active = null;
+        const current = (ticket, id, generation, reserve = false) => !!active && active.ticket === ticket
+            && ticket.id === id && ticket.generation === generation && (!reserve || ticket.reserve)
+            && ns.state === active.state && active.state.transactionBusy === true && window.navigator?.locks === active.locks;
+        async function run(options, action) {
+            const state = ns.state, locks = window.navigator?.locks;
+            if (state.transactionBusy || typeof locks?.request !== 'function') return fail();
+            const ticket = Object.freeze({ id: options.id, generation: options.generation, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest });
+            state.transactionBusy = true;
+            try {
+                return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true }, async lock => {
+                    if (!lock || ns.state !== state || !state.transactionBusy || window.navigator?.locks !== locks) return fail();
+                    active = { ticket, state, locks };
+                    try { return await action(ticket); } finally { active = null; }
+                });
+            } catch { return fail(); } finally { state.transactionBusy = false; }
+        }
+        return Object.freeze({ current, run });
+    }
+
     function getStore() {
         return window.EveDataStore?.Store || null;
     }
@@ -384,6 +407,7 @@ window.EveDataStore = window.EveDataStore || {};
         constants,
         state,
         getStore,
+        createReviewedSelectionLease,
         getConfig,
         isHttpContext,
         isEnabled,

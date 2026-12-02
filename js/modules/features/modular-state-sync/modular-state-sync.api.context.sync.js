@@ -9,7 +9,7 @@ window.EveDataStore = window.EveDataStore || {};
     // single origin-wide slot prevents one tab overwriting another's pending
     // save. A resolved tombstone is safer than an unconditional remove.
     const JOURNAL = 'eve.modular.transaction.pending.v1';
-    const ARCHIVE = 'eve.modular.transaction.archive.v1.';
+    const ARCHIVE = 'eve.modular.transaction.archive.v1.', PREPARE = 'eve.modular.selection.prepare.v1', CORE = 'eve.modular.selection.core.v1';
     const FENCE = 'eve.modular.transaction.v3-seen';
     const validToken = token => typeof token === 'string'
         && /^v3:[0-9a-f]{64}:(?:absent|(?:0|[1-9][0-9]{0,17}):[0-9a-f]{64})$/.test(token);
@@ -41,7 +41,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!db?.get || !db?.setIf || !db?.isAvailable) return { ok: false };
         try {
             const value = await db.get(key);
-            if (!db.isAvailable()) return { ok: false };
+            if (!db.isAvailable() || (key === JOURNAL && value?.kind !== 'selection' && (await db.hasKey?.(PREPARE) !== false || await db.hasKey?.(CORE) !== false))) return { ok: false };
             if (isClear(value)) return { ok: true, pending: null, value };
             return validPending(value) ? { ok: true, pending: value, value } : { ok: false };
         } catch { return { ok: false }; }
@@ -56,7 +56,7 @@ window.EveDataStore = window.EveDataStore || {};
             const id = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
             const record = { schema: 1, kind, id, expected, wire: snapshot.json, ...(kind === 'selection' ?
                 { sourcePath: intent.sourcePath, targetPath: intent.targetPath, targetFingerprint: intent.targetFingerprint } : {}) };
-            if (!validPending(record) || !await db.setIf(JOURNAL, record, isClear)) return null;
+            if (!validPending(record) || !await db.setIf(JOURNAL, record, isClear, { absentKeys: [PREPARE, CORE] })) return null;
             const witness = await readJournal();
             return witness.ok && samePending(witness.pending, record) ? record : null;
         } catch { return null; }
@@ -64,7 +64,7 @@ window.EveDataStore = window.EveDataStore || {};
     async function finishTransactionJournal(record, archive = false) {
         try {
             const db = window.IDBStore;
-            if (!validPending(record) || (record.kind === 'selection' && !archive)) return false;
+            if (!validPending(record) || record.kind === 'selection') return false;
             const clear = { schema: 1, kind: 'clear', id: record.id };
             const key = ARCHIVE + record.id;
             if (archive) {
@@ -72,7 +72,7 @@ window.EveDataStore = window.EveDataStore || {};
                 if (!db.isAvailable() || keys.filter(k => typeof k === 'string' && k.startsWith(ARCHIVE)).length >= 8
                     || keys.includes(key)) return false;
             }
-            if (!await db.setIf(JOURNAL, clear, old => samePending(old, record), archive ? { backupKey: key } : {})) return false;
+            if (!await db.setIf(JOURNAL, clear, old => samePending(old, record), { ...(archive ? { backupKey: key, backupPrefix: ARCHIVE, backupLimit: 8 } : {}), absentKeys: [PREPARE, CORE] })) return false;
             const witness = await readJournal();
             if (!witness.ok || witness.value?.kind !== 'clear' || witness.value.id !== record.id) return false;
             if (archive) {
@@ -149,13 +149,13 @@ window.EveDataStore = window.EveDataStore || {};
     });
     async function readSelectionAuthority() {
         const a = await selectionLoad(), p = await ns.requestJson('/api/eve-state/modular/path'), b = await selectionLoad();
-        const token = a.payload?.status?.generation;
+        const token = a.payload?.status?.generation, root = p.payload?.rootPath;
         if (!a.ok || !a.payload?.ok || !b.ok || !b.payload?.ok || !p.ok || !p.payload?.ok
             || a.payload.status?.protocol !== 'transaction-v3' || b.payload.status?.protocol !== 'transaction-v3'
             || p.payload.status?.protocol !== 'transaction-v3' || !existingToken(token) || b.payload.status.generation !== token
-            || p.payload.selection?.layer !== 'store' || !pathValid(p.payload.rootPath)
+            || p.payload.selection?.layer !== 'store' || !pathValid(root) || a.payload.status.storeRootWitness !== root || b.payload.status.storeRootWitness !== root
             || !a.payload.state || !b.payload.state || !ns.transactionEquivalent(a.payload.state, b.payload.state)) return null;
-        return { token, path: p.payload.rootPath, state: b.payload.state, status: b.payload.status };
+        return { token, path: root, state: b.payload.state, status: b.payload.status };
     }
     async function cleanSelectionBaseline() {
         const state = ns.state, expected = state.transactionGeneration, epoch = state.localStateEpoch;
@@ -222,18 +222,10 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: true, id: entry.pending.id, outcome, generation: observed?.token || '' };
         } catch { return selectionFail(); } finally { ns.state.transactionBusy = false; }
     }
-    // Serialize explicit local application and equality reconciliation across
-    // cooperating tabs. Unsupported/insecure origins fail closed. This lock
-    // is not a substitute for the durable journal or server generation.
-    async function withSelectionResolution(options, action) {
-        const state = ns.state, locks = window.navigator?.locks;
-        if (!ns.isHttpContext() || state.transactionBusy || typeof locks?.request !== 'function'
-            || options.confirmed !== true || !validId(options.id) || !existingToken(options.generation)) return selectionFail();
-        state.transactionBusy = true;
-        try {
-            return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true },
-                lock => lock ? action() : selectionFail());
-        } catch { return selectionFail(); } finally { state.transactionBusy = false; }
+    const selectionLease = ns.createReviewedSelectionLease(selectionFail);
+    function withSelectionResolution(options, action) {
+        if (!ns.isHttpContext() || options.confirmed !== true || !validId(options.id) || !existingToken(options.generation)) return Promise.resolve(selectionFail());
+        return selectionLease.run(options, action);
     }
     async function reviewedSelectionLocal(options) {
         const entry = await readJournal(), record = entry.pending, epoch = ns.state.localStateEpoch;
@@ -244,6 +236,47 @@ window.EveDataStore = window.EveDataStore || {};
             || epoch !== ns.state.localStateEpoch || !selectionSame(before, after)
             || !witness.ok || !samePending(witness.pending, record)) return null;
         return { record, observed, after, epoch };
+    }
+    // Bind a detached proposal to an existing reviewed selection. This is not
+    // a capability token: all witnesses must be reacquired by a future writer.
+    async function previewReviewedSelectionAudioflix(options = {}, requireSource = false) {
+        return withSelectionResolution(options, async lease => {
+            const store = ns.getStore(), source = requireSource ? store?.captureReviewedAudioflixSource?.() : null;
+            if (requireSource && (!source || !await source.verify())) return selectionFail();
+            const review = await reviewedSelectionLocal(options);
+            if (!review || (requireSource && !source.current())) return selectionFail();
+            const { record, observed, after, epoch } = review;
+            const owner = window.EveAudioflixState;
+            if (ns.getStore() !== store) return selectionFail();
+            const local = JSON.parse(after.json);
+            if (!owner || typeof store?.previewReviewedAudioflix !== 'function'
+                || (!ns.transactionEquivalent(local, JSON.parse(record.wire))
+                    && !ns.transactionEquivalent(local, observed.state))) return selectionFail();
+            if (requireSource && !ns.transactionEquivalent(local, JSON.parse(record.wire))) return selectionFail();
+            const target = JSON.stringify(observed.state);
+            const proposal = store.previewReviewedAudioflix(JSON.parse(target));
+            if (!proposal) return selectionFail();
+            const encoded = JSON.stringify(proposal);
+            if (requireSource && !await source.verify()) return selectionFail();
+            const fresh = await reviewedSelectionLocal(options);
+            if (!fresh || fresh.epoch !== epoch || !samePending(fresh.record, record)
+                || fresh.observed.path !== observed.path || fresh.observed.token !== observed.token
+                || !selectionSame(after, fresh.after) || !ns.transactionEquivalent(JSON.parse(target), fresh.observed.state)
+                || JSON.stringify(fresh.observed.state.audioflix) !== JSON.stringify(JSON.parse(target).audioflix)
+                || window.EveAudioflixState !== owner || ns.getStore() !== store) return selectionFail();
+            if (requireSource) {
+                if (!await source.verify()) return selectionFail();
+                const final = await selectionCapture(), witness = await readJournal();
+                if (!selectionSame(fresh.after, final) || !witness.ok || !samePending(witness.pending, record)) return selectionFail();
+            }
+            const again = store.previewReviewedAudioflix(JSON.parse(JSON.stringify(fresh.observed.state)));
+            if (!again || JSON.stringify(again) !== encoded || ns.state.localStateEpoch !== epoch
+                || window.EveAudioflixState !== owner || ns.getStore() !== store || (requireSource && !source.current())) return selectionFail();
+            if (['native', 'native-reserve', 'native-stage'].includes(requireSource)) return store.preflightReviewedNativeStore(record, observed, proposal, epoch, lease, requireSource !== 'native', ...(requireSource === 'native-stage' ? [true] : []));
+            return { ok: true, ...(requireSource ? { sourceRecoveryVerified: true, sourceKeysVerified: 5 } : {}), previewOnly: true, writeAuthorized: false, requiresReconciliation: true,
+                id: record.id, sourceRoot: record.sourcePath, destinationRoot: observed.path,
+                generation: observed.token, targetFingerprint: record.targetFingerprint, audioflix: JSON.parse(encoded) };
+        });
     }
     // Explicit target application is a separate stage. Keep the old wire in
     // the pending journal even after equality: a later explicit reconciliation
@@ -316,18 +349,26 @@ window.EveDataStore = window.EveDataStore || {};
             return selectionFail();
         });
     }
-    Object.assign(ns, { reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
+    async function captureReviewedAudioflixAuthority(binding, proposal) {
+        const store = ns.getStore(), owner = window.EveAudioflixState, epoch = ns.state.localStateEpoch, db = window.IDBStore, request = ns.requestJson;
+        if (!ns.isHttpContext() || !owner || !store?.captureReviewedAudioflixAuthority) return null;
+        return store.captureReviewedAudioflixAuthority(binding, proposal, { readJournal, readAuthority: readSelectionAuthority, samePending, classify: classifySelection,
+            current: () => ns.getStore() === store && window.EveAudioflixState === owner && ns.state.localStateEpoch === epoch && window.IDBStore === db && ns.requestJson === request });
+    }
+    const verifyReviewedAudioflixAuthority = async (binding, proposal) => !!binding?.sourceDigest && !!binding?.targetDigest && !!await captureReviewedAudioflixAuthority(binding, proposal);
+    const preflightReviewedSelectionAudioflix = options => previewReviewedSelectionAudioflix(options, true);
+    Object.assign(ns, { isReviewedSelectionLeaseCurrent: selectionLease.current, captureReviewedAudioflixAuthority, verifyReviewedAudioflixAuthority, preflightReviewedSelectionAudioflix, reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, previewReviewedSelectionAudioflix, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
     Object.assign(ns, { hasTransactionJournalFence, beginTransactionJournal, finishTransactionJournal,
         transactionJournalReady, inspectTransactionRecovery, resolveTransactionRecovery });
     async function syncNow(force = true) {
-        if (!ns.isHttpContext()) return false;
+        if (!ns.isHttpContext() || !await ns.guardSelectionRecovery?.(true)) return false;
         const remote = await ns.getRemoteStatus();
         if (ns.isTransactionStatus(remote)) {
             return ns.withOperationMonitor(async () => (await ns.transactionAction(remote, 'save', force))
                 || { ok: false, error: 'Transactional save held; preserve local edits.' },
             { kind: 'save', startMessage: 'Preparing conditional modular save' });
         }
-        if (!remote || !(remote.signature || remote.fileCount === 0)) return false;
+        if (!remote || !(remote.signature || remote.fileCount === 0) || !await ns.guardSelectionRecovery()) return false;
         const store = ns.getStore();
         if (!store?.captureState) return false;
 
@@ -338,6 +379,7 @@ window.EveDataStore = window.EveDataStore || {};
         }
 
         return ns.withOperationMonitor(async () => {
+            if (!await ns.guardSelectionRecovery()) return false;
             const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
                 method: 'POST',
                 body: JSON.stringify(currentState)
@@ -361,7 +403,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     async function pullNow(force = true) {
-        if (!ns.isHttpContext()) return false;
+        if (!ns.isHttpContext() || !await ns.guardSelectionRecovery?.(true)) return false;
         const remoteStatus = await ns.getRemoteStatus();
         if (ns.isTransactionStatus(remoteStatus)) return !!(await ns.transactionAction(remoteStatus, 'pull'));
         if (!remoteStatus) return false;

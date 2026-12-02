@@ -33,6 +33,7 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function persistJson(key, value, options = {}) {
+        if (window.__eveCoreStartupHold) return Promise.resolve(false);
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
             return storage.saveJson(key, value, {
@@ -73,7 +74,7 @@ window.EveLibrary = window.EveLibrary || {};
             });
     }
 
-    function migrateLibraryDataStructure(rawData) {
+    function migrateLibraryDataStructure(rawData, ratingOptions) {
         if (!rawData || typeof rawData !== 'object') return {};
         const migrated = JSON.parse(JSON.stringify(rawData));
         Object.values(migrated).forEach(category => {
@@ -82,7 +83,7 @@ window.EveLibrary = window.EveLibrary || {};
             category.entries.forEach(entry => {
                 if (!entry || typeof entry !== 'object') return;
                 if (Ratings?.applyDerivedRatings) {
-                    Ratings.applyDerivedRatings(entry);
+                    Ratings.applyDerivedRatings(entry, ratingOptions);
                 } else {
                     entry.apiRatings = entry.apiRatings || {};
                     entry.derivedRatings = entry.derivedRatings || {};
@@ -90,6 +91,27 @@ window.EveLibrary = window.EveLibrary || {};
             });
         });
         return migrated;
+    }
+
+    // Detached persistence proposal using the reviewed destination's rating settings.
+    // Never fall back to the current config or the legacy ratings shim for review.
+    function previewReviewedLibraryPersistence(raw, destinationConfig) {
+        try {
+            if (!destinationConfig || typeof destinationConfig !== 'object' || Array.isArray(destinationConfig)
+                || typeof Ratings?.applyDerivedRatings !== 'function' || typeof Ratings?.getSettings !== 'function'
+                || window.EveLibrary.Ratings !== Ratings) return null;
+            const configWire = JSON.stringify(destinationConfig, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid destination config');
+                return value;
+            });
+            const cfg = JSON.parse(configWire);
+            const proposal = State.previewReviewedLibraryBuckets(raw);
+            if (!proposal) return null;
+            const persistence = migrateLibraryDataStructure(proposal.persistence, { settings: Ratings.getSettings(cfg) });
+            return { persistence, pruned: proposal.pruned };
+        } catch { return null; }
     }
 
     function applyLibraryData(rawData) {
@@ -133,6 +155,7 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function saveLibrary(options = {}) {
+        if (window.__eveCoreStartupHold) return Promise.resolve(false);
         libraryStateRevision += 1;
         if (typeof State.pruneEmptyTransientLibraries === 'function') {
             State.pruneEmptyTransientLibraries();
@@ -162,6 +185,7 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function createBackup(sourceData) {
+        if (window.__eveCoreStartupHold) return;
         const backup = {
             timestamp: new Date().toISOString(),
             data: JSON.stringify(sourceData || State.getAllLibraries())
@@ -176,6 +200,7 @@ window.EveLibrary = window.EveLibrary || {};
     function getBackups() { return backups; }
 
     function restoreBackup(index) {
+        if (window.__eveCoreStartupHold) return false;
         const backup = backups[index];
         if (backup) {
             try {
@@ -204,9 +229,11 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function importCategoryLibrary(categoryName, file, callback) {
+        if (window.__eveCoreStartupHold) { if (callback) callback(false, "Recovery held"); return; }
         if (!file) return;
         const reader = new FileReader();
         reader.onload = function (evt) {
+            if (window.__eveCoreStartupHold) { if (callback) callback(false, "Recovery held"); return; }
             try {
                 let data = JSON.parse(evt.target.result);
 
@@ -274,6 +301,7 @@ window.EveLibrary = window.EveLibrary || {};
     window.EveLibrary.Storage = {
         loadLibrary,
         saveLibrary,
+        previewReviewedLibraryPersistence,
         getBackups,
         restoreBackup,
         exportCategoryLibrary,

@@ -64,6 +64,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     function deleteKnowledgeBucket(contextKey) {
+        if (window.__eveCoreStartupHold) return false;
         const normalizedContext = normalizeKnowledgeContextKey(contextKey);
         if (normalizedContext === '__global__') {
             KNOWLEDGE_STORAGE_KEYS.forEach((fieldKey) => {
@@ -99,6 +100,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     function saveKnowledgeBucket(contextKey, bucket) {
+        if (window.__eveCoreStartupHold) return false;
         const normalizedContext = normalizeKnowledgeContextKey(contextKey);
         const source = bucket && typeof bucket === 'object' ? bucket : {};
         if (normalizedContext === '__global__') {
@@ -160,6 +162,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     function applyKnowledgeState(knowledgeState, contexts = null) {
+        if (window.__eveCoreStartupHold) return false;
         if (!knowledgeState || typeof knowledgeState !== 'object') return;
 
         const incomingBuckets = knowledgeState.scopedStorage && typeof knowledgeState.scopedStorage === 'object'

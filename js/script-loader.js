@@ -1,5 +1,6 @@
 /* Script Loader for EveOS */
 (function () {
+    window.__eveCoreStartupAdmissionRequired = true;
     const scripts = window.EveModuleManifest ? window.EveModuleManifest.scripts : [];
     const EXTERNAL_SCRIPT_LOAD_TIMEOUT_MS = 45000;
     const bootstrap = window.EveScriptLoaderBootstrap;
@@ -355,6 +356,12 @@
                 console.log(`All scripts loaded in ${criticalMs}ms. Initializing...`);
             }
 
+            // Stop before UI initialization or hydration when recovery is held.
+            if (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission()) {
+                console.warn('[ScriptLoader] Core startup admission held; no deferred initialization.');
+                return;
+            }
+
             // Initialize Modals
             if (typeof initModals === 'function') initModals();
 
@@ -371,7 +378,7 @@
             attachGlobalBodyListeners();
 
             // Initialize Data
-            if (typeof loadData === 'function') await loadData();
+            if (typeof loadData !== 'function' || await loadData() !== true) return;
 
             const runDeferredLoad = async () => {
                 if (!hasDeferredScripts) {

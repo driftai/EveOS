@@ -6,6 +6,52 @@
     const DB_VERSION = 1;
     const STORE_NAME = 'keyval';
 
+    // Both startup and an admitted ordinary core write use the same journal policy.
+    // A guarded write issues its put synchronously inside the readwrite transaction.
+    function inspectSelectionJournal(s, finish) {
+        const held = reason => finish({ ok: false, reason });
+        const allowed = reason => finish({ ok: true, reason });
+        const key = 'eve.modular.transaction.pending.v1';
+        const prepared = s.count('eve.modular.selection.prepare.v1'), coreStage = s.count('eve.modular.selection.core.v1');
+        const validId = id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
+        const pending = r => {
+            if (!r || r.schema !== 1 || !['save','restore','conflict'].includes(r.kind)
+                || !validId(r.id) || Object.keys(r).length !== 5 || typeof r.expected !== 'string'
+                || !/^v3:[0-9a-f]{64}:(?:absent|(?:0|[1-9][0-9]{0,17}):[0-9a-f]{64})$/.test(r.expected)
+                || typeof r.wire !== 'string' || !r.wire.length || r.wire.length > 64 * 1024 * 1024) return false;
+            try { const v = JSON.parse(r.wire); return !!v && typeof v === 'object' && !Array.isArray(v); } catch { return false; }
+        };
+        const count = s.count(key), read = s.get(key);
+        read.onsuccess = () => {
+            try {
+                const v = read.result;
+                if (v?.kind !== 'selection' && (prepared.result !== 0 || coreStage.result !== 0)) return held('selection-preparation-retained');
+                if (count.result === 0) return allowed('journal-absent');
+                if (count.result !== 1 || v === undefined) return held('journal-unverified');
+                if (v?.kind === 'selection') return held('selection-pending');
+                if (pending(v)) return allowed('nonselection-recovery');
+                if (v?.schema !== 1 || v.kind !== 'clear' || !validId(v.id) || Object.keys(v).length !== 3) return held('journal-unverified');
+                const archiveKey = 'eve.modular.transaction.archive.v1.' + v.id;
+                const ac = s.count(archiveKey), ar = s.get(archiveKey);
+                ar.onsuccess = () => {
+                    if (ac.result === 0) allowed('journal-clear');
+                    else if (ac.result === 1 && pending(ar.result) && ar.result.id === v.id) allowed('nonselection-archive');
+                    else held('selection-or-invalid-archive');
+                };
+            } catch { held('journal-unverified'); }
+        };
+    }
+
+    function admitOrdinaryWrite(result) {
+        if (window.__eveCoreStartupHold) return false;
+        const fence = typeof localStorage !== 'undefined' && localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+        if (result.ok !== true || (fence && result.reason === 'journal-absent')) {
+            window.__eveCoreStartupHold = { reason: result.ok ? 'missing-fenced-journal' : result.reason };
+            return false;
+        }
+        return true;
+    }
+
     const IDBStore = {
         _db: null,
         _ready: null,
@@ -62,17 +108,71 @@
             }
         },
 
-        set: async function(key, value) {
+        hasKey: async function(key) {
+            try {
+                const db = await this.init();
+                return await new Promise(resolve => {
+                    const tx = db.transaction(STORE_NAME, 'readonly'), req = tx.objectStore(STORE_NAME).count(key);
+                    tx.oncomplete = () => resolve(req.result === 1);
+                    tx.onabort = tx.onerror = () => resolve(null);
+                });
+            } catch { return null; }
+        },
+
+        // Startup-only read witness. Never clear, archive or adopt here. The
+        // matching archive and journal are observed in one readonly transaction.
+        inspectSelectionStartup: async function() {
+            try {
+                const db = await this.init();
+                return await new Promise(resolve => {
+                    const tx = db.transaction(STORE_NAME, 'readonly');
+                    let result = { ok: false, reason: 'journal-unverified' };
+                    tx.oncomplete = () => resolve(result);
+                    tx.onabort = tx.onerror = () => resolve({ ok: false, reason: 'journal-read-failed' });
+                    inspectSelectionJournal(tx.objectStore(STORE_NAME), value => { result = value; });
+                });
+            } catch { return { ok: false, reason: 'journal-unavailable' }; }
+        },
+
+        // One readonly transaction distinguishes an absent key from a stored undefined value.
+        readSelectionCoreSnapshot: async function() {
+            const keys = ['eve.modular.transaction.pending.v1', 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
+                ...['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
+                    'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(k => 'core_' + k)];
+            try {
+                const db = await this.init();
+                return await new Promise(resolve => {
+                    const tx = db.transaction(STORE_NAME, 'readonly'), store = tx.objectStore(STORE_NAME);
+                    const requests = keys.map(key => ({ key, count: store.count(key), read: store.get(key) }));
+                    tx.onabort = tx.onerror = () => resolve(null);
+                    tx.oncomplete = () => {
+                        try {
+                            if (requests.some(r => ![0, 1].includes(r.count.result) || (r.count.result === 0 && r.read.result !== undefined))) return resolve(null);
+                            resolve(Object.fromEntries(requests.map(r => [r.key, r.count.result === 1 ? { present: true, value: r.read.result } : { present: false }])));
+                        } catch { resolve(null); }
+                    };
+                });
+            } catch { return null; }
+        },
+
+        set: async function(key, value, options = {}) {
+            const guarded = options.requireSelectionAdmission === true;
             try {
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite');
                     const store = tx.objectStore(STORE_NAME);
-                    const req = store.put(value, key);
-                    tx.oncomplete = () => resolve(true);
+                    let written = false;
+                    tx.oncomplete = () => resolve(written);
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
-                    req.onerror = () => reject(req.error);
+                    const put = () => { store.put(value, key); written = true; };
+                    if (!guarded) { put(); return; }
+                    inspectSelectionJournal(store, result => {
+                        try {
+                            if (admitOrdinaryWrite(result)) put();
+                        } catch (error) { tx.abort(); reject(error); }
+                    });
                 });
             } catch (error) {
                 this._available = false;
@@ -82,41 +182,108 @@
             }
         },
 
-        // Compare and commit in one transaction so another tab cannot insert a newer
-        // recovery generation between a read and put. Only a committed transaction is durable.
+        // Compare, archive and commit in one strict transaction. Archive keys
+        // are immutable; extra synchronous witnesses share the write transaction.
         setIf: async function(key, value, accept, options = {}) {
             try {
+                const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false } = options;
+                // Multi-key writes require a new, insert-only primary checkpoint. The caller
+                // supplies authority witnesses; this primitive does not confer authority.
+                if (companions !== undefined && (companion !== undefined || insertOnly !== true || !Array.isArray(companions)
+                    || !companions.length || companions.length > 16)) return false;
+                const writes = companions === undefined ? (companion === undefined ? [] : [companion]) : companions;
+                if (writes.some(w => !w || !Object.prototype.hasOwnProperty.call(w, 'value'))) return false;
+                const witnesses = [...readWitnesses, ...writes];
+                if (!Array.isArray(absentKeys) || absentKeys.length > 32) return false;
+                const keys = [key, ...witnesses.map(w => w.key), ...absentKeys, ...(backupKey ? [backupKey] : [])];
+                if (keys.some(k => typeof k !== 'string' || !k) || new Set(keys).size !== keys.length
+                    || typeof accept !== 'function' || witnesses.length > 32
+                    || witnesses.some(w => typeof w.accept !== 'function')
+                    || (backupPrefix !== undefined && (!backupKey || typeof backupPrefix !== 'string' || !backupPrefix
+                        || !backupKey.startsWith(backupPrefix) || !Number.isSafeInteger(backupLimit) || backupLimit < 1))) return false;
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
                     const store = tx.objectStore(STORE_NAME);
-                    let written = false;
+                    let written = false, remaining = 1 + witnesses.length + absentKeys.length + (backupPrefix !== undefined ? 1 : 0) + (requireSelectionAdmission ? 1 : 0), allowed = true;
+                    let previous;
+                    const observed = [];
                     tx.oncomplete = () => resolve(written);
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB conditional write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB conditional write failed'));
-                    const request = store.get(key);
-                    request.onerror = () => reject(request.error);
-                    request.onsuccess = () => {
+                    const ready = () => {
+                        if (--remaining !== 0 || !allowed) return;
                         try {
-                            if (!accept(request.result)) return;
-                            if (options.backupKey && request.result != null) {
-                                store.put(request.result, options.backupKey).onerror = event => {
-                                    reject(event.target.error);
-                                    tx.abort();
-                                };
+                            if ((requireSelectionAdmission && window.__eveCoreStartupHold) || accept(previous) !== true || witnesses.some((w, i) => w.accept(observed[i]) !== true)) return;
+                            if (backupKey) {
+                                if (previous == null) return;
+                                store.add(previous, backupKey); // constraint failure aborts the whole transaction
                             }
-                            const put = store.put(value, key);
+                            for (const w of writes) store.put(w.value, w.key);
+                            if (insertOnly === true) store.add(value, key);
+                            else store.put(value, key);
                             written = true;
-                            put.onerror = () => reject(put.error);
-                        } catch (error) {
-                            tx.abort();
-                            reject(error);
-                        }
+                        } catch (error) { tx.abort(); reject(error); }
                     };
+                    if (requireSelectionAdmission) inspectSelectionJournal(store, result => {
+                        try { allowed = allowed && admitOrdinaryWrite(result); ready(); }
+                        catch (error) { tx.abort(); reject(error); }
+                    });
+                    const request = store.get(key);
+                    request.onsuccess = () => { previous = request.result; ready(); };
+                    witnesses.forEach((w, i) => {
+                        const req = store.get(w.key);
+                        req.onsuccess = () => { observed[i] = req.result; ready(); };
+                    });
+                    for (const k of absentKeys) {
+                        const req = store.count(k);
+                        req.onsuccess = () => { allowed = allowed && req.result === 0; ready(); };
+                    }
+                    if (backupPrefix !== undefined) {
+                        const req = store.getAllKeys();
+                        req.onsuccess = () => {
+                            allowed = allowed && req.result.filter(k => typeof k === 'string' && k.startsWith(backupPrefix)).length < backupLimit;
+                            ready();
+                        };
+                    }
                 });
             } catch (error) {
                 this._lastError = error;
                 console.warn('IDBStore.setIf failed:', error);
+                return false;
+            }
+        },
+
+        // Both recovery copies must be born together. Count detects even a stored null/undefined.
+        insertPairIfAbsent: async function(first, second, accept, blockers = []) {
+            try {
+                const keys = [first.key, second.key, ...blockers];
+                if (keys.some(key => typeof key !== 'string' || !key) || new Set(keys).size !== keys.length
+                    || typeof accept !== 'function') return false;
+                const db = await this.init();
+                return await new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
+                    const store = tx.objectStore(STORE_NAME);
+                    let remaining = keys.length, absent = true, written = false;
+                    tx.oncomplete = () => resolve(written);
+                    tx.onabort = () => reject(tx.error || new Error('Pair insertion aborted'));
+                    tx.onerror = () => reject(tx.error || new Error('Pair insertion failed'));
+                    for (const key of keys) {
+                        const req = store.count(key);
+                        req.onsuccess = () => {
+                            absent = absent && req.result === 0;
+                            if (--remaining !== 0 || !absent) return;
+                            try {
+                                if (accept() !== true) return;
+                                store.add(first.value, first.key);
+                                store.add(second.value, second.key);
+                                written = true;
+                            } catch (error) { tx.abort(); reject(error); }
+                        };
+                    }
+                });
+            } catch (error) {
+                this._lastError = error;
                 return false;
             }
         },
@@ -141,20 +308,35 @@
             }
         },
 
+        // Destructive wipe is not a recovery action. Check the journal and
+        // retained archives in the SAME readwrite transaction as the clear.
         clear: async function() {
             try {
+                if (window.__eveCoreStartupHold) return false;
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readwrite');
-                    const store = tx.objectStore(STORE_NAME);
-                    const req = store.clear();
-                    tx.oncomplete = () => resolve(true);
-                    tx.onabort = () => reject(tx.error || new Error('IndexedDB clear aborted'));
-                    tx.onerror = () => reject(tx.error || new Error('IndexedDB clear failed'));
-                    req.onerror = () => reject(req.error);
+                    const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
+                    const store = tx.objectStore(STORE_NAME), key = 'eve.modular.transaction.pending.v1';
+                    let written = false;
+                    tx.oncomplete = () => resolve(written);
+                    tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB clear failed'));
+                    const keys = store.getAllKeys(), journal = store.get(key);
+                    journal.onsuccess = () => {
+                        try {
+                            if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
+                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1'))) return;
+                            if (keys.result.includes(key)) {
+                                const v = journal.result;
+                                if (!v || v.schema !== 1 || v.kind !== 'clear' || Object.keys(v).length !== 3 ||
+                                    typeof v.id !== 'string' || !/^[0-9a-f]{32}$/.test(v.id)) return;
+                            } else if (typeof localStorage !== 'undefined' &&
+                                localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return;
+                            store.clear();
+                            written = true;
+                        } catch (error) { tx.abort(); reject(error); }
+                    };
                 });
             } catch (error) {
-                this._available = false;
                 this._lastError = error;
                 console.warn('IDBStore.clear failed:', error);
                 return false;

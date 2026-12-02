@@ -12,7 +12,7 @@
     const failure = (kind, reason) => ({ written: false, kind, reason });
     const yieldTask = () => window.EveCooperativeWork?.yieldTask?.() || Promise.resolve();
     const clock = () => window.performance?.now?.() ?? Date.now();
-    const current = options => typeof options.isCurrent !== 'function' || options.isCurrent();
+    const current = options => !window.__eveCoreStartupHold && (typeof options.isCurrent !== 'function' || options.isCurrent());
     const peek = key => caches.get(key) || null;
     const needs = (key, state) => (state?.music?.length || 0) > 2000 || !!peek(key)?.present;
 
@@ -96,6 +96,7 @@
     }
 
     async function performWrite(key, state, options) {
+        if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
         const store = window.IDBStore, guard = window.EveAudioflixStateRecovery;
         if (!store?.setIf || !guard) return failure('storage', 'IndexedDB recovery backend unavailable');
         const old = await load(key);
@@ -114,8 +115,27 @@
             const envelope = body => ({ format: 1, revision: revision(state), updated: updated(state),
                 count: guard.countEntries(state), body });
             const full = envelope(captured.body), structural = envelope(journal.body);
-            const savedStructure = await store.setIf(structureKey(key), structural,
-                previous => current(options) && accepts(previous, structural, options));
+            let savedStructure = false;
+            if (window.__eveCoreAdmissionObserved === true) {
+                // One transaction checks both generations and the selection journal;
+                // neither recovery copy can commit without the other.
+                const saved = await store.setIf(keyFor(key), full,
+                    previous => current(options) && accepts(previous, full, options), {
+                        companion: { key: structureKey(key), value: structural,
+                            accept: previous => current(options) && accepts(previous, structural, options) },
+                        ...(options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {}),
+                        requireSelectionAdmission: true
+                    });
+                if (!saved || !current(options) || typeof window.EveCoreStartupAdmission !== 'function'
+                    || !await window.EveCoreStartupAdmission() || !current(options)) {
+                    caches.delete(key);
+                    return failure(current(options) ? 'guard' : 'superseded', 'Recovery pair acknowledgment held');
+                }
+                savedStructure = true;
+            } else {
+            savedStructure = await store.setIf(structureKey(key), structural,
+                previous => current(options) && accepts(previous, structural, options),
+                { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
             if (!savedStructure || !current(options)) {
                 caches.delete(key);
                 return failure(current(options) ? 'guard' : 'superseded', 'Structural recovery write was not acknowledged');
@@ -123,11 +143,13 @@
             let accepted = true;
             const saved = await store.setIf(keyFor(key), full,
                 previous => { accepted = current(options) && accepts(previous, full, options); return accepted; },
-                options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {});
+                { ...(options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {}),
+                    requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
             if (!saved || !current(options)) {
                 caches.delete(key);
                 return failure(!current(options) ? 'superseded' : accepted ? 'storage' : 'guard',
                     'Full recovery write was not acknowledged for the current generation');
+            }
             }
             // Owned decoded values, never the mutable state supplied by the caller.
             caches.set(key, { state: captured.value, structure: savedStructure ? journal.value : old.structure,
@@ -140,6 +162,7 @@
     }
 
     function write(key, state, options = {}) {
+        if (window.__eveCoreStartupHold) return Promise.resolve(failure('guard', 'Recovery held'));
         // Public callers without an owner fence must detach before the first await.
         const input = typeof options.isCurrent === 'function' ? state : JSON.parse(JSON.stringify(state));
         writeEpoch += 1;
@@ -232,12 +255,45 @@
         } catch { return held(); }
     }
 
+    // Explicit admission for a coherent legacy-only source. Not a replacement path.
+    // The caller must bind the current owner and reviewed authority; never overwrite either key.
+    async function seedLegacyIfAbsent(key, expected, options = {}) {
+        const held = reason => ({ ok: false, reason, settlementAuthorized: false });
+        const store = window.IDBStore, guard = window.EveAudioflixStateRecovery;
+        const journal = window.EveAudioflixHotkeyJournal;
+        if (key !== 'eveAudioflixFallbackState' || !valid(expected) || !store?.insertPairIfAbsent
+            || !store?.isAvailable || !guard?.captureStructure || !journal?.captureDestinationWitness
+            || typeof options.isCurrent !== 'function' || typeof options.blockerKey !== 'string'
+            || !options.blockerKey || writes.has(key)) return held('admission unavailable');
+        try {
+            const state = JSON.parse(JSON.stringify(expected)), epoch = ++writeEpoch;
+            const hot = journal.captureDestinationWitness(state.portHotkeys);
+            const raw = () => JSON.stringify([localStorage.getItem(key), localStorage.getItem(key + guard.STRUCTURE_SUFFIX)]);
+            const before = raw();
+            const current = () => !window.__eveCoreStartupHold && epoch === writeEpoch && !writes.has(key) && store === window.IDBStore
+                && guard === window.EveAudioflixStateRecovery && journal === window.EveAudioflixHotkeyJournal
+                && store.isAvailable() === true && options.isCurrent() === true && raw() === before
+                && hot !== null && journal.captureDestinationWitness(state.portHotkeys) === hot;
+            if (!current() || !verifyLegacyPersistence(key, state).ok) return held('legacy source not verified');
+            const full = await ownedJson(state, { isCurrent: current });
+            const structure = await ownedJson(guard.captureStructure(full.value), { isCurrent: current });
+            // Deliberately conservative candidate bound; oversized libraries stay held, not truncated.
+            if (full.body.size + structure.body.size > 8 * 1024 * 1024) return held('admission byte budget exceeded');
+            const envelope = body => ({ format: 1, revision: revision(state), updated: updated(state), count: guard.countEntries(state), body });
+            if (!current() || !await store.insertPairIfAbsent({ key: keyFor(key), value: envelope(full.body) },
+                { key: structureKey(key), value: envelope(structure.body) }, current, [options.blockerKey])) return held('absent pair not committed');
+            caches.delete(key);
+            if (!current() || !(await verifyCombinedPersistence(key, state)).ok || !current()) return held('pair committed; verification held');
+            return { ok: true, keysVerified: 5, seeded: true, settlementAuthorized: false };
+        } catch (error) { return held(String(error?.message || error)); }
+    }
+
     async function restoreConfig(config, key = 'eveAudioflixFallbackState') {
         const initial = config?.audioflix;
         const initialRevision = revision(initial), initialTime = updated(initial);
         const stateRevision = window.EveAudioflixState?.getRevision?.();
         const result = await load(key);
-        if (!valid(config) || config.audioflix !== initial || revision(config.audioflix) !== initialRevision
+        if (window.__eveCoreStartupHold || !valid(config) || config.audioflix !== initial || revision(config.audioflix) !== initialRevision
             || updated(config.audioflix) !== initialTime || window.EveAudioflixState?.getRevision?.() !== stateRevision) {
             return { restored: false, reason: 'Local state changed while recovery loaded' };
         }
@@ -258,6 +314,7 @@
 
     function createWriter(deps) {
         return (state, options) => {
+            if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
             if (!needs(deps.key, state)) {
                 const local = deps.fallbackWrite(state);
                 if (local.written || local.kind !== 'storage') return local;
@@ -268,6 +325,7 @@
             const done = deps.span('state:persist:mirror');
             return write(deps.key, durable, { ...intent?.options, ...options }).then(result => {
                 done?.(result?.written !== true);
+                if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
                 if (result.written) deps.accepted(state, intent);
                 if (!result.written && result.kind === 'storage') return deps.fallbackWrite(state, intent?.options);
                 return result;
@@ -275,5 +333,5 @@
         };
     }
 
-    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, restoreConfig, protectPendingClose, createWriter });
+    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, seedLegacyIfAbsent, restoreConfig, protectPendingClose, createWriter });
 })();

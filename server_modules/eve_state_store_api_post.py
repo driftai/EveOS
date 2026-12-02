@@ -5,6 +5,8 @@ from server_modules.eve_state_store_transaction_service import (
     GENERATION_HEADER, parse_wire_generation, StaleGeneration,
 )
 
+from server_modules.eve_state_store_transaction import InvalidCategoryRepresentation
+
 from server_modules.eve_state_store_api_helpers import (
     read_request_json,
     send_json,
@@ -354,6 +356,12 @@ def handle_post_request(handler, path, deps):
             "ok": True,
             "summary": result.get("summary") or {},
             "status": result.get("status") or collect_status(),
+        })
+    except InvalidCategoryRepresentation as exc:
+        if callable(finish_operation_progress):
+            finish_operation_progress(ok=False, kind="save", phase="error", message=str(exc))
+        send_json(handler, HTTPStatus.BAD_REQUEST, {
+            "ok": False, "code": "INVALID_CATEGORY_REPRESENTATION", "error": str(exc),
         })
     except StaleGeneration:
         if callable(finish_operation_progress):

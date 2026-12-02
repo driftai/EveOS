@@ -52,7 +52,7 @@
     Object.assign(coreStorage, {
         saveJson: async function (key, value, options = {}) {
             const storageKey = String(key || '').trim();
-            if (!storageKey) return false;
+            if (!storageKey || window.__eveCoreStartupHold || this._wipeBusy) return false;
 
             const cleanupLocalKeys = Array.isArray(options.cleanupLocalKeys) && options.cleanupLocalKeys.length
                 ? options.cleanupLocalKeys.slice()
@@ -63,12 +63,18 @@
 
             return await this._enqueueWrite(storageKey, async () => {
                 const clonedValue = options.skipClone ? value : cloneStoredValue(value);
+                // Critical scripts may request migration before the loader reaches admission.
+                if (window.__eveCoreStartupAdmissionRequired && !window.__eveCoreDataLoaded
+                    && (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission())) return false;
                 const canUseIdb = await this.canUseIndexedDb();
+                if (window.__eveCoreStartupHold) return false;
 
                 if (canUseIdb) {
                     try {
-                        const saved = await window.IDBStore.set(this._idbKey(storageKey), clonedValue);
+                        const saved = await window.IDBStore.set(this._idbKey(storageKey), clonedValue, { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
+                        if (window.__eveCoreStartupHold) return false;
                         if (saved !== false) {
+                            if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
                             this._setStatus({
                                 backend: 'indexeddb',
                                 indexeddbAvailable: true,
@@ -95,6 +101,8 @@
                     }
                 }
 
+                if (window.__eveCoreStartupHold) return false;
+                if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
                 const wroteFallback = this._writeLocalJson(localFallbackKey, clonedValue, options.localPruneRatio || 0.5);
                 if (mirrorLocalKey && mirrorLocalKey !== localFallbackKey) {
                     this._writeLocalJson(mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1);
@@ -111,6 +119,7 @@
                     return true;
                 }
 
+                if (window.__eveCoreStartupHold) return false;
                 this._memoryFallback[storageKey] = clonedValue;
                 this._setStatus({
                     backend: 'memory',
@@ -267,17 +276,23 @@
 
         saveText: async function (key, value, options = {}) {
             const storageKey = String(key || '').trim();
-            if (!storageKey) return false;
+            if (!storageKey || window.__eveCoreStartupHold || this._wipeBusy) return false;
 
             return await this._enqueueWrite(storageKey, async () => {
                 const textValue = String(value || '');
                 const localFallbackKey = String(options.localFallbackKey || storageKey).trim();
+                // Critical scripts may request migration before the loader reaches admission.
+                if (window.__eveCoreStartupAdmissionRequired && !window.__eveCoreDataLoaded
+                    && (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission())) return false;
                 const canUseIdb = await this.canUseIndexedDb();
+                if (window.__eveCoreStartupHold) return false;
 
                 if (canUseIdb) {
                     try {
-                        const saved = await window.IDBStore.set(this._idbKey(storageKey), textValue);
+                        const saved = await window.IDBStore.set(this._idbKey(storageKey), textValue, { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
+                        if (window.__eveCoreStartupHold) return false;
                         if (saved !== false) {
+                            if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
                             delete this._memoryFallback[storageKey];
                             this._removeLocalKeys([localFallbackKey]);
                             return true;
@@ -293,6 +308,8 @@
                     }
                 }
 
+                if (window.__eveCoreStartupHold) return false;
+                if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
                 if (this._writeLocalText(localFallbackKey, textValue, options.localPruneRatio || 0.1)) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -304,6 +321,7 @@
                     return true;
                 }
 
+                if (window.__eveCoreStartupHold) return false;
                 this._memoryFallback[storageKey] = textValue;
                 this._setStatus({
                     backend: 'memory',
@@ -383,20 +401,26 @@
         },
 
         syncThemeBootConfig: function (nextConfig) {
-            this._writeLocalJson(themeBootKey, this.getThemeBootConfig(nextConfig), 0.05);
+            return this._writeLocalJson(themeBootKey, this.getThemeBootConfig(nextConfig), 0.05);
         },
 
         clearAll: async function () {
-            this._writeEpoch += 1;
-            this._memoryFallback = Object.create(null);
-            this._writeQueue = Object.create(null);
+            if (window.__eveCoreStartupHold || this._wipeBusy || Object.keys(this._writeQueue).length) return false;
+            this._wipeBusy = true;
             try {
-                if (window.IDBStore && typeof window.IDBStore.clear === 'function') {
-                    await window.IDBStore.clear();
-                }
+                if (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission()
+                    || Object.keys(this._writeQueue).length) return false;
+                if (location.protocol === 'file:' && typeof indexedDB === 'undefined') {
+                    // Admission already verified the unfenced legacy-only case.
+                } else if (typeof window.IDBStore?.clear !== 'function' || !await window.IDBStore.clear()) return false;
+                if (window.__eveCoreStartupHold) return false;
+                this._writeEpoch += 1;
+                this._memoryFallback = Object.create(null);
+                return true;
             } catch (error) {
                 console.warn('Core Storage: Failed to clear IndexedDB store', error);
-            }
+                return false;
+            } finally { this._wipeBusy = false; }
         }
     });
 

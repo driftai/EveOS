@@ -115,7 +115,7 @@ window.EveDataStore = window.EveDataStore || {};
         const epoch = state.localStateEpoch;
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
         const token = generation(payload?.status);
-        if (!ok || !payload?.ok || !token) return holdTransaction('load-unverified');
+        if (!ok || !payload?.ok || !token || !await guardSelectionRecovery()) return holdTransaction('load-unverified');
         const current = await captureLocalPayload({ forceFresh: true }), after = current?.hash;
         if (!after || before !== after || epoch !== state.localStateEpoch) {
             if (current?.hash) await ns.beginTransactionJournal(state.transactionGeneration || token, current, 'conflict');
@@ -140,7 +140,7 @@ window.EveDataStore = window.EveDataStore || {};
             await ns.beginTransactionJournal(previous || token, current, 'conflict');
             return holdTransaction('pending-local-edits');
         }
-        if (shouldRejectEmptyRemoteState(incoming) || shouldRejectShrinkingRemoteState(incoming)
+        if (!await guardSelectionRecovery() || shouldRejectEmptyRemoteState(incoming) || shouldRejectShrinkingRemoteState(incoming)
             || shouldRejectShrinkingRemoteAudioflix(incoming)) return holdTransaction('destructive-remote');
         const store = ns.getStore();
         state.applyingRemoteState = true;
@@ -205,17 +205,23 @@ window.EveDataStore = window.EveDataStore || {};
         } catch { return holdTransaction('transaction-unverified'); }
         finally { state.transactionBusy = false; }
     }
+    // Inspect durable selection recovery before automatic capture or legacy mutation.
+    async function guardSelectionRecovery(allowTransactionRecovery = false) {
+        try { const r = await ns.inspectTransactionRecovery(); return r?.ok === true && (!r.pending || (allowTransactionRecovery && r.pending.kind !== 'selection')); }
+        catch { return false; }
+    }
     async function guardLegacyOperation() {
         try {
             const status = await ns.getRemoteStatus();
-            return !isTransactionStatus(status) && hasUsableRemoteStatus(status);
+            return !isTransactionStatus(status) && hasUsableRemoteStatus(status) && await guardSelectionRecovery();
         } catch { return false; }
     }
     async function pushLocalState(force = false, knownHash = '', options = {}) {
         const ignoreEnabled = !!options?.ignoreEnabled;
-        if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled())) return false;
+        if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled()) || !await guardSelectionRecovery(true)) return false;
 
         if (isTransactionStatus(null)) return !!(await transactionAction(await ns.getRemoteStatus(), 'save', force, knownHash));
+        if (!await guardSelectionRecovery()) return false;
 
         const snapshot = await captureLocalPayload({ forceFresh: !knownHash });
         if (!snapshot?.hash || typeof snapshot.json !== 'string') return false;
@@ -227,6 +233,7 @@ window.EveDataStore = window.EveDataStore || {};
         const body = typeof window.EveCooperativeWork?.jsonBody === 'function'
             ? await window.EveCooperativeWork.jsonBody(snapshot.json)
             : typeof window.Blob === 'function' ? new window.Blob([snapshot.json], { type: 'application/json' }) : snapshot.json;
+        if (!await guardSelectionRecovery()) return false;
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
             method: 'POST',
             // Blob-backed upload avoids Chromium's synchronous large inline-body
@@ -249,9 +256,10 @@ window.EveDataStore = window.EveDataStore || {};
 
     async function pullRemoteState(force = false, knownSignature = '', options = {}) {
         const ignoreEnabled = !!options?.ignoreEnabled;
-        if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled())) return false;
+        if (!ns.isHttpContext() || (!ignoreEnabled && !ns.isEnabled()) || !await guardSelectionRecovery(true)) return false;
 
         if (isTransactionStatus(null)) return !!(await transactionAction(await ns.getRemoteStatus(), 'pull'));
+        if (!await guardSelectionRecovery()) return false;
         const store = ns.getStore();
         if (!store?.applyState) return false;
 
@@ -265,7 +273,7 @@ window.EveDataStore = window.EveDataStore || {};
             return false;
         }
 
-        if (isTransactionStatus(payload?.status)) return holdTransaction('authoritative-load-required');
+        if (isTransactionStatus(payload?.status) || !await guardSelectionRecovery()) return holdTransaction('authoritative-load-required');
         const incomingState = payload?.state;
         if (!incomingState || typeof incomingState !== 'object') return false;
         if (shouldRejectEmptyRemoteState(incomingState, options)) {
@@ -299,6 +307,7 @@ window.EveDataStore = window.EveDataStore || {};
             return false;
         }
 
+        if (!await guardSelectionRecovery()) return false;
         state.applyingRemoteState = true;
         try {
             const applied = !!store.applyState(incomingState);
@@ -341,6 +350,7 @@ window.EveDataStore = window.EveDataStore || {};
         }
         state.syncInFlight = true;
         try {
+            if (!await guardSelectionRecovery(true)) return;
             let localHash = await captureLocalHash();
             let localDirty = ns.isLocalDirty(localHash);
             let hasBaseline = !!(state.lastUploadedHash || state.lastSyncedLocalHash);
@@ -351,7 +361,7 @@ window.EveDataStore = window.EveDataStore || {};
                 state.lastRemoteCheckAt = Date.now();
                 remoteStatus = await ns.getRemoteStatus();
                 if (isTransactionStatus(remoteStatus)) { await transactionAction(remoteStatus); return; }
-                if (!hasUsableRemoteStatus(remoteStatus)) return;
+                if (!hasUsableRemoteStatus(remoteStatus) || !await guardSelectionRecovery()) return;
                 // Remote status is an awaited boundary. Refresh local identity
                 // before making a push/pull decision so a mutation that occurred
                 // while awaiting cannot pair an older hash with newer payload.
@@ -405,11 +415,11 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     async function bootstrap() {
-        if (!ns.isHttpContext() || !ns.isEnabled()) return;
+        if (!ns.isHttpContext() || !ns.isEnabled() || !await guardSelectionRecovery(true)) return;
 
         const remoteStatus = await ns.getRemoteStatus();
         if (isTransactionStatus(remoteStatus)) { await transactionAction(remoteStatus); return; }
-        if (!hasUsableRemoteStatus(remoteStatus)) return;
+        if (!hasUsableRemoteStatus(remoteStatus) || !await guardSelectionRecovery()) return;
         state.lastRemoteCheckAt = Date.now();
 
         if (remoteStatus.signature) {
@@ -428,7 +438,7 @@ window.EveDataStore = window.EveDataStore || {};
     Object.assign(ns, {
         isTransactionStatus,
         transactionAction, acceptTransaction,
-        guardLegacyOperation,
+        guardLegacyOperation, guardSelectionRecovery,
         pushLocalState,
         pullRemoteState,
         syncCycle,

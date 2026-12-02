@@ -180,6 +180,80 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
             return { scopedStorage };
         }
 
+        // Strict review witness: ordinary backups may tolerate malformed keys,
+        // but reviewed replacement must not silently omit or merge them.
+        function captureKnowledgePersistenceWitness(expected) {
+            try {
+                const storage = window.localStorage;
+                const canonical = value => {
+                    if (Array.isArray(value)) return value.map(canonical);
+                    if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
+                    return value;
+                };
+                const encode = value => JSON.stringify(canonical(value));
+                if (!expected || typeof expected !== 'object' || Array.isArray(expected) || Object.keys(expected).length !== 1
+                    || !expected.scopedStorage || typeof expected.scopedStorage !== 'object' || Array.isArray(expected.scopedStorage)) return null;
+                const target = encode(expected);
+                function scan() {
+                    const buckets = Object.create(null), raw = [], seen = new Set();
+                    const length = storage.length;
+                    if (!Number.isSafeInteger(length) || length < 0) throw Error('storage unavailable');
+                    for (let i = 0; i < length; i++) {
+                        const key = storage.key(i);
+                        if (typeof key !== 'string' || seen.has(key)) throw Error('storage key drift');
+                        seen.add(key);
+                        const parsed = parseKnowledgeStorageKey(key);
+                        if (!parsed) continue;
+                        const { contextKey, fieldKey } = parsed;
+                        if (['__proto__', 'constructor', 'prototype'].includes(contextKey)) throw Error('ambiguous context');
+                        const bucket = buckets[contextKey] ||= Object.create(null);
+                        if (Object.prototype.hasOwnProperty.call(bucket, fieldKey)) throw Error('ambiguous knowledge alias');
+                        const value = storage.getItem(key);
+                        if (typeof value !== 'string') throw Error('missing storage value');
+                        bucket[fieldKey] = JSON.parse(value);
+                        raw.push([key, value]);
+                    }
+                    if (storage.length !== length || encode({ scopedStorage: buckets }) !== target) throw Error('knowledge mismatch');
+                    return JSON.stringify(raw.sort((a,b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+                }
+                const sealed = scan();
+                const current = () => {
+                    try { return window.localStorage === storage && encode(expected) === target && scan() === sealed && scan() === sealed; }
+                    catch { return false; }
+                };
+                return current() ? Object.freeze({ current, keysVerified: JSON.parse(sealed).length }) : null;
+            } catch { return null; }
+        }
+
+        // Exact, detached knowledge replacement plan. Never grants authority or writes.
+        function planReviewedKnowledgeReplacement(source, target) {
+            try {
+                const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+                const own = (v, k) => Object.prototype.hasOwnProperty.call(v, k);
+                const witness = captureKnowledgePersistenceWitness(source);
+                if (!witness || !object(target) || Object.keys(target).length !== 1 || !own(target, 'scopedStorage') || !object(target.scopedStorage)) return null;
+                const storage = window.localStorage, before = [], after = [], seen = new Set();
+                for (let i = 0; i < storage.length; i++) {
+                    const key = storage.key(i);
+                    if (parseKnowledgeStorageKey(key)) before.push([key, storage.getItem(key)]);
+                }
+                for (const [context, bucket] of Object.entries(target.scopedStorage)) {
+                    if (!object(bucket) || !Object.keys(bucket).length || context !== normalizeKnowledgeContextKey(context) || ['__proto__','constructor','prototype'].includes(context)) return null;
+                    for (const [field, value] of Object.entries(bucket)) {
+                        if (!KNOWLEDGE_STORAGE_KEYS.includes(field)) return null;
+                        const special = field === 'apiSearchCachePool' || field === 'apiSearchPrefs';
+                        const key = context === '__global__' ? field : `${special ? 'api_' : ''}${context}_${field}`;
+                        const parsed = parseKnowledgeStorageKey(key), raw = JSON.stringify(value);
+                        if (parsed?.contextKey !== context || parsed?.fieldKey !== field || seen.has(key) || typeof raw !== 'string') return null;
+                        seen.add(key); after.push([key, raw]);
+                    }
+                }
+                const sort = entries => entries.sort((a,b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+                if (!witness.current()) return null;
+                return JSON.parse(JSON.stringify({ before: sort(before), after: sort(after) }));
+            } catch { return null; }
+        }
+
         function filterKnowledgeState(knowledgeState, contexts) {
             const normalizedContexts = new Set(
                 (Array.isArray(contexts) ? contexts : [contexts])
@@ -254,6 +328,8 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
             normalizeKnowledgeContextKey,
             parseKnowledgeStorageKey,
             cloneKnowledgeState,
+            captureKnowledgePersistenceWitness,
+            planReviewedKnowledgeReplacement,
             filterKnowledgeState,
             cloneAudioflix,
             cloneAudioflixStructure,

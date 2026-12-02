@@ -28,10 +28,10 @@ async function transactionFixture() {
     const db = {
         objectStoreNames: { contains: () => true },
         transaction(storeName, mode, options) {
-            const req = {}, getReq = {};
+            const req = {}, getReq = {}, keysReq = { result: [] };
             const tx = { error: null, objectStore: () => ({ put: () => req, get: () => getReq,
-                delete: () => req, clear: () => req }) };
-            transactions.push({ tx, req, getReq, storeName, mode, options });
+                delete: () => req, clear: () => req, getAllKeys: () => keysReq }) };
+            transactions.push({ tx, req, getReq, keysReq, storeName, mode, options });
             return tx;
         }
     };
@@ -133,7 +133,8 @@ function mirrorFixture(options = {}) {
             });
             await drain();
             assert.equal(f.transactions.length, 1);
-            const { req, tx } = f.transactions[0];
+            const { req, tx, getReq, keysReq } = f.transactions[0];
+            if (operation === 'clear') { keysReq.onsuccess?.(); getReq.onsuccess?.(); }
             req.onsuccess?.({ target: { result: true } });
             await drain();
             assert.equal(settled, false, 'request success is not committed durability');
@@ -145,7 +146,8 @@ function mirrorFixture(options = {}) {
             const f = await transactionFixture();
             const pending = Promise.resolve(f.api[operation]('test-key', { value: 1 }));
             await drain();
-            const { req, tx } = f.transactions[0];
+            const { req, tx, getReq, keysReq } = f.transactions[0];
+            if (operation === 'clear') { keysReq.onsuccess?.(); getReq.onsuccess?.(); }
             req.onsuccess?.();
             tx.error = new Error('synthetic transaction abort');
             assert.equal(typeof tx.onabort, 'function');

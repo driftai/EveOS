@@ -58,7 +58,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
 
     // Per-item cleaners live in a sibling module and share these coerce/clamp/id primitives.
     const { cleanItem, cleanPort, boundedItems, boundedBindings, cleanPlaybackPolicy, cleanScopePolicies } = window.EveAudioflixStateSchema.create({ text, normalizeVolume, id });
-    function normalize(raw) {
+    function normalize(raw, destination = false) {
         const source = raw && typeof raw === 'object' ? raw : {};
         const tree = window.EveAudioflixGroupTree;
         const soundboardGroups = Array.isArray(source.soundboardGroups)
@@ -70,7 +70,9 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         const legacyClassifier = legacyMusicFocus.startsWith('class:') ? legacyMusicFocus : '';
         const soundboard = boundedItems(source.soundboard, 'sound', MAX_SOUNDBOARD), music = boundedItems(source.music, 'music');
         const incomingHotkeys = source.portHotkeys && typeof source.portHotkeys === 'object' && !Array.isArray(source.portHotkeys) ? { ...source.portHotkeys } : {}, catalogHotkeys = { ...incomingHotkeys }; for (const item of [...soundboard, ...music]) if (item.hotkey && !(item.id in catalogHotkeys)) catalogHotkeys[item.id] = item.hotkey;
-        const portHotkeys = window.EveAudioflixHotkeyJournal?.reconcile?.(catalogHotkeys) || catalogHotkeys;
+        const portHotkeys = destination ? window.EveAudioflixHotkeyJournal.projectDestination(source, soundboard, music)?.assignments
+            : window.EveAudioflixHotkeyJournal?.reconcile?.(catalogHotkeys) || catalogHotkeys;
+        if (!portHotkeys) return null;
         for (const item of [...soundboard, ...music]) {
             if (portHotkeys[item.id] === null) item.hotkey = ''; // Explicit per-item clear tombstone.
             else if (text(portHotkeys[item.id], '')) item.hotkey = text(portHotkeys[item.id], '');
@@ -193,7 +195,6 @@ window.EveAudioflixState = window.EveAudioflixState || {};
             }
         };
     }
-
     function ensure() {
         const root = getConfigRoot();
         if (!root) {
@@ -213,7 +214,6 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         revision += 1;
         return cachedState;
     }
-
     function installState(rawState) {
         const next = normalize(rawState);
         mutations.cancelPendingVolumes();
@@ -368,14 +368,12 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         state.counters.routedGeminiEvents += 1;
         scheduleSave('audioflix-gemini-audio');
     }
-
     function clearGeminiAudioEvents() {
         const state = ensure();
         state.counters.routedGeminiEvents = 0;
         scheduleSave('audioflix-clear-gemini-events');
         return ensure();
     }
-
     function setItemExposed(type, itemId, exposed) {
         const state = ensure();
         const key = type === 'music' ? 'music' : 'soundboard';
@@ -389,7 +387,6 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         scheduleSave('audioflix-exposed');
         return ensure();
     }
-
     function setItemHotkey(type, itemId, hotkey, options = {}) {
         const state = ensure(), combo = text(hotkey, '').toLowerCase();
         if (!combo && options.explicitClear !== true) return state;
@@ -400,7 +397,6 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         window.EveAudioflixStateRecovery?.writeStructure?.(STORAGE_KEY, state); scheduleSave('audioflix-hotkey');
         return ensure();
     }
-
     // Group + folder organization editors live in a sibling module (audioflix.state.groups.js)
     // so this store stays under the line cap; they run against the same live-state primitives.
     const groupOps = window.EveAudioflixStateGroups.create({ ensure, text, scheduleSave, syncRootOrFallback,
@@ -408,13 +404,11 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         noteItem: (type, item) => window.EveAudioflixLibraryIndex.upsert(ensure(), type, item),
         registerFolder: (state, item) => mutations.registerFolder(state, item),
         invalidate: type => window.EveAudioflixLibraryIndex.invalidate(ensure(), type) });
-
     window.addEventListener('pagehide', () => {
         mutations.finalizePendingVolumes();
         if (persistence.hasPending()) void persistNow('audioflix-pagehide');
     });
     window.EveAudioflixRecoveryMirror?.protectPendingClose(ensure, persistence.hasUnmirrored);
-
     Object.assign(ns, {
         ready: true,
         ensure,
@@ -422,6 +416,16 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         flush: persistNow,
         replaceState,
         replaceDatapackState,
+        // Read-only: destination hotkeys use the real catalog cleaners, never the current recovery journal.
+        previewDatapackHotkeys(raw) {
+            const journal = window.EveAudioflixHotkeyJournal;
+            if (!journal?.projectDestination || !journal.hasDestinationShape(raw)) return null;
+            try {
+                const source = JSON.parse(JSON.stringify(raw));
+                return journal.projectDestination(source, boundedItems(source.soundboard, 'sound', MAX_SOUNDBOARD), boundedItems(source.music, 'music'));
+            } catch { return null; }
+        },
+        previewDatapackState: raw => window.EveAudioflixStateSchema.previewDestination(raw, normalize),
         addItem,
         removeItem,
         addPort,
@@ -435,6 +439,12 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         // Serialize immediately; unlike durableSnapshot, this projection may retain live aliases.
         durableProjectionForSerialization: mutations.durableProjection,
         getRevision: function () { return revision; },
+        capturePersistenceWitness() {
+            const root = getConfigRoot(), state = cachedState, stamp = revision, volume = mutations.volumeWitness?.();
+            const current = () => window.EveAudioflixState === ns && !!root && root === getConfigRoot() && root === cachedRoot && !!state && state === cachedState && root.audioflix === state && stamp === revision && Number.isSafeInteger(volume) && mutations.volumeWitness?.() === volume;
+            return persistence.captureIdleWitness?.(current) || null;
+        },
+        isPersistenceWitnessCurrent: token => persistence.isIdleWitnessCurrent?.(token) === true,
         isTextBrainMode: function () { return ensure().geminiConversationMode === 'text-brain-live-voice'; }
     });
 })();

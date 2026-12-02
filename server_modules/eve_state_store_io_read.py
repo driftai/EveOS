@@ -23,7 +23,7 @@ from server_modules.eve_state_store_io_write import _write_bookmark_payload  # n
 from server_modules.eve_state_store_paths import infer_workspace_from_cards_root
 
 
-def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
+def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, stable_metadata=False):
     if not store_root.exists():
         raise FileNotFoundError(f"Modular state store not found at: {store_root}")
 
@@ -276,10 +276,14 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
         or workspaces[0]["id"]
     )
 
+    # Transactional readback must be stable for an unchanged byte snapshot.
+    # Older stores without a recorded timestamp leave it unknown, not invented.
+    persisted_date = store_meta.get("updatedAt")
+    readback_date = (persisted_date if isinstance(persisted_date, str) else "") if stable_metadata else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     state = {
         "metadata": {
             "version": format_version,
-            "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "date": readback_date,
             "generator": "EveOS Modular State Loader",
             "source": "modular-state",
         },

@@ -243,6 +243,43 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         return normalized || 'Unsorted';
     }
 
+    // Review only already-canonical connections. Native repair may otherwise
+    // deduplicate links, generate IDs, migrate buckets or persist extra writes.
+    function previewReviewedConnections(raw, targetLinks, buckets, targetConfig) {
+        try {
+            const object = v => v && typeof v === 'object' && !Array.isArray(v);
+            const canonicalId = v => typeof v === 'string' && v.length > 0 && v.trim() === v
+                && !['__proto__', 'constructor', 'prototype'].includes(v);
+            if (!Array.isArray(raw) || !Array.isArray(targetLinks) || !object(buckets) || !object(targetConfig)) return null;
+            if (typeof Core.repairScopedLibraryEntries !== 'function') return null;
+            const clone = JSON.parse(JSON.stringify(raw, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid connection');
+                return value;
+            }));
+            const linksById = new Map(), ids = new Set(), seenLinks = new Set();
+            for (const link of targetLinks) {
+                if (!object(link) || !canonicalId(link.id) || linksById.has(link.id)) return null;
+                linksById.set(link.id, link);
+            }
+            for (const row of clone) {
+                if (!object(row) || ![row.id, row.linkId, row.libraryEntryId, row.workspace, row.categoryName].every(canonicalId)
+                    || ids.has(row.id) || seenLinks.has(row.linkId)) return null;
+                const link = linksById.get(row.linkId);
+                if (!link || String(link.workspace || row.workspace).trim() !== row.workspace
+                    || String(link.category || row.categoryName).trim() !== row.categoryName
+                    || row.workspace.includes('::') || row.categoryName.includes('::')) return null;
+                const key = row.workspace + '::' + row.categoryName;
+                const bucket = Object.hasOwn(buckets, key) ? buckets[key] : null;
+                if (!object(bucket) || !Array.isArray(bucket.entries)
+                    || bucket.entries.filter(e => String(e?.id) === row.libraryEntryId).length !== 1) return null;
+                ids.add(row.id); seenLinks.add(row.linkId);
+            }
+            return clone;
+        } catch { return null; }
+    }
+
     Object.assign(Core, {
         getLinks,
         getConfig,
@@ -252,6 +289,7 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         loadConnections,
         setAll,
         getAll,
+        previewReviewedConnections,
         deepClone,
         generateId,
         findConnectionByLinkId,
