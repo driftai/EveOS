@@ -165,3 +165,13 @@ path. Affected runs continue independent gates after a failure and hold all
 dependents. Full verification retains its release-stop policy. A slow warning
 is advisory. Child CPU figures are unavailable when per-child accounting is
 unreliable.
+
+
+Affected qualification recognizes version-only changes in the dashboard and
+script manifests when normalized literals match the base, HEAD, index and
+working copy. Structural guardrails still check the actual version values.
+Changes to paths, order, code, mode or unsupported literals retain fallback.
+Known isolated DEX analyzer and ledger changes select fresh DEX contracts
+using the pinned Acorn parser through DEX_TEST_PARSER. Unknown files retain
+the existing conservative fallback. Browser, integration and release gates
+keep their existing freshness requirements.

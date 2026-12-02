@@ -16,7 +16,9 @@ import threading
 import time
 
 from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
-from eveos_affected_selection import build_affected_plan, changed_files, validate_affected_selection
+from eveos_affected_selection import (
+    build_affected_plan, changed_files, synchronized_asset_references, validate_affected_selection,
+)
 from eveos_affected_passes import AffectedPasses
 from eveos_timed_qualification_execution import (
     ProcessRegistry, ResourceCoordinator, clock, run_dag, run_gate, say, validate_gate_graph,
@@ -40,7 +42,8 @@ def affected_plan_for_files(files, base):
 
 
 def affected_plan(base):
-    return affected_plan_for_files(changed_files(base), base)
+    files = changed_files(base)
+    return build_affected_plan(files, base, gate, npm, synchronized=synchronized_asset_references(base, files))
 
 
 def gate_plan(profile, base='HEAD', validated=None):

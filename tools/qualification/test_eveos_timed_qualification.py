@@ -98,6 +98,35 @@ class TimedQualificationTests(unittest.TestCase):
             git('add', '--', source.name)
             self.assertNotEqual(two['indexSha256'], runner.source_fingerprint(manifest, root)[1]['indexSha256'])
 
+    def test_only_literal_generated_asset_tokens_can_avoid_runtime_fallback(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-asset-selection-') as folder:
+            root = pathlib.Path(folder)
+            file = root/'EveOS.html'
+
+            def git(*args):
+                subprocess.run(['git', *args], cwd=root, capture_output=True, check=True)
+
+            git('init')
+            original = b'<script src="js/boot.js?v=deadbeef1234"></script>\n'
+            file.write_bytes(original)
+            git('add', '--', file.name)
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-m', 'fixture')
+            file.write_bytes(original.replace(b'deadbeef1234',b'cafe12345678'))
+            self.assertEqual(runner.synchronized_asset_references('HEAD',[file.name],root),{file.name})
+            file.write_bytes(original.replace(b'boot.js',b'other.js'))
+            git('add','--',file.name)
+            file.write_bytes(original.replace(b'deadbeef1234',b'cafe12345678'))
+            self.assertFalse(runner.synchronized_asset_references('HEAD',[file.name],root))
+
+    def test_known_dex_changes_schedule_fresh_contracts(self):
+        gates,metadata = runner.affected_plan_for_files(['tools/dex/ledger.py','tools/dex/LEDGER.md'],'fixture')
+        self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
+        self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
+        gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
+        self.assertEqual(gates[0]['label'],'fast')
+        self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
+
     def test_scoped_pass_reuse_observes_inputs_environment_and_failure(self):
         with tempfile.TemporaryDirectory(prefix='eveos-pass-reuse-') as folder, \
              patch.object(os, 'environ', {**os.environ, 'NODE_OPTIONS': ''}):

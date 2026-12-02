@@ -2,6 +2,9 @@
 
 import json
 import os
+import re
+import stat
+import sys
 import subprocess
 
 from eveos_qualification_manifest import ROOT, load_package, transitive_inventory
@@ -44,10 +47,14 @@ def _git(root, *argv):
     return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
 
 
+def _comparison_base(base, root):
+    commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
+    return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
+
+
 def changed_files(base, root=ROOT):
     try:
-        commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
-        fork = _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
+        fork = _comparison_base(base, root)
         diff = ('diff', '--name-only', '--no-renames', '-z')
         names = set()
         for argv in ((*diff, fork, 'HEAD', '--'), (*diff, '--'),
@@ -56,6 +63,53 @@ def changed_files(base, root=ROOT):
     except subprocess.CalledProcessError as error:
         raise ValueError(f'Cannot determine affected paths for Git base {base!r}') from error
     return sorted(names)
+
+
+ASSET_LITERAL = rb'["\'][a-zA-Z0-9_./-]+\.(?:js|css)\?v='
+HTML_VERSION = re.compile(rb'(?m)^([ \t]*<(?:script src=|link rel="stylesheet" href=)' +
+                          ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'])')
+SCRIPT_VERSION = re.compile(rb'(?m)^([ \t]*' + ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'],?[ \t]*\r?$)')
+ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+\.js')
+
+
+def synchronized_asset_references(base, files, root=ROOT):
+    """Recognize only unchanged manifest structure across commit, index and working copy."""
+    candidates = [p for p in files if p == 'EveOS.html' or ASSET_MANIFEST.fullmatch(p)]
+    if not candidates:
+        return set()
+    fork = _comparison_base(base, root)
+    result = set()
+    for name in candidates:
+        path = root/name
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or path.resolve(strict=True) != path.absolute():
+                continue
+            modes = [_git(root, 'ls-tree', '-z', ref, '--', name).split(b' ', 1)[0] for ref in (fork, 'HEAD')]
+            indexed = _git(root, 'ls-files', '--stage', '-z', '--', name)
+            if modes != [b'100644', b'100644'] or indexed.count(b'\0') != 1 or not indexed.startswith(b'100644 '):
+                continue
+            states = [_git(root, 'show', f'{ref}:{name}') for ref in (fork, 'HEAD', '')] + [path.read_bytes()]
+            pattern = HTML_VERSION if name == 'EveOS.html' else SCRIPT_VERSION
+            bodies = {pattern.sub(lambda match: match[1]+b'0'*12, state) for state in states}
+            if len(bodies) == 1 and len(set(states)) > 1:
+                result.add(name)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+    return result
+
+
+# Explicitly supported DEX source and test contracts. Unknown births keep the
+# ordinary fallback until their ownership and test coverage have been reviewed.
+DEX_TOOLS = frozenset('assessment awareness calibration classification clause_bounds clause_evidence context_assessment '
+                      'dex discovery flow_evidence identity index_admission interconnectivity invalidation '
+                      'js_measurement ledger ledger_genesis registry relationships renewal review_workbench '
+                      'role_obligations snapshot structural_measurement taxonomy workbench'.split())
+DEX_TESTS = frozenset('assessment awareness calibration clause_bounds clause_evidence dex discovery flow_evidence '
+                      'interconnectivity js_measurement ledger review_workbench structural_measurement workbench'.split())
+DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
+             | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
+             | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/test_cache_renewal.cjs'})
 
 
 def _local_only(path):
@@ -70,7 +124,7 @@ def _local_only(path):
 
 
 def _documentation(path):
-    return path.endswith('.md') and (path.startswith(('docs/', 'tools/qualification/')) or '/' not in path)
+    return path.endswith('.md') and (path.startswith(('docs/', 'tools/qualification/', 'tools/dex/', 'tools/fixtures/')) or '/' not in path)
 
 
 def _profile_scripts(argv):
@@ -94,9 +148,18 @@ def _without_nested_gates(specs, covered_by_profile=()):
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
 
 
-def build_affected_plan(files, base, gate, npm):
+def build_affected_plan(files, base, gate, npm, *, synchronized=()):
     selected, classes, owned = [], set(), set()
-    lowered = [path.lower() for path in files if not _documentation(path.lower())]
+    synchronized = set(synchronized)
+    lowered = [path.lower() for path in files if path not in synchronized and not _documentation(path.lower())]
+    dex = DEX_PATHS.intersection(lowered)
+    if dex:
+        owned.update(dex)
+        classes.add('dex-contracts')
+        selected.append(gate('dex-contracts', [sys.executable, '-B', '-m', 'unittest', 'discover',
+                                              '-s', 'tools/dex', '-q'], depends=('guardrails',), category='pure'))
+    if synchronized:
+        classes.add('asset-version-only')
 
     def add(label, script, resources=(), category='integration'):
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
@@ -173,7 +236,9 @@ def build_affected_plan(files, base, gate, npm):
                          ('build-output',), category='build-dependent')
         selected = _without_nested_gates(selected)
     return [base_gate, *selected], {'base': base, 'changedFiles': files, 'affectedClasses': sorted(classes),
-                                    'selectionPolicy': 'domain rules with conservative profile fallback',
+                                    'selectionPolicy': 'explicit owners and exact generated token witnesses with conservative fallback',
+                                    'synchronizedAssetReferences': sorted(synchronized),
+                                    'dexContractInputs': sorted(dex),
                                     'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 
