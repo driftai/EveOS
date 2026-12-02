@@ -1,0 +1,131 @@
+"""Negative controls for review eligibility and population-wide bounds."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+import uuid
+
+from cell_review import CLAUSES, canonical, sha
+from cell_review_policy import AUTHORITY, SCHEMA, SCOPE, WITNESS, assess, load_review
+from ledger import seed
+from snapshot import Entry
+
+
+class PinnedReviewContract(unittest.TestCase):
+    def setUp(self):
+        self.entries = [Entry('a.js','100644','blob','1'*40,1),
+                        Entry('notes.md','100644','blob','2'*40,9)]
+        ids = {entry.path:str(uuid.uuid4()) for entry in self.entries}
+        self.ledger = seed('a'*40,'b'*40,self.entries,ids)
+        binding = dict(commit='a'*40,tree='b'*40,ledgerSha256='3'*64)
+        self.scope = dict(schema=SCOPE,scopes=[],**binding)
+        self.review = dict(schema=SCHEMA,**binding,producer='producer',reviewer='reviewer',
+                           cells=[dict(id=ids['a.js'],criticality='high',clauses=[])])
+        self.witnesses = {}
+        for kind in sorted(CLAUSES):
+            self.observe(self.entries[0],kind,['PASS']*17+['FAIL']*3)
+
+    def observe(self, entry, kind, results, reason=None):
+        cid = next(r['id'] for r in self.ledger['records'] if r['path']==entry.path)
+        key = 'observations.json',cid,kind
+        units = {f'u{i}':status for i,status in enumerate(results)}
+        row = dict(id=cid,kind=kind,units=list(units),unit='cases',
+                   analyzer='notes.md',applicability='eligible' if results else 'not-applicable',
+                   dependencies={e.path:dict(mode=e.mode,oid=e.oid) for e in self.entries})
+        if reason:
+            row['reason'] = reason
+        observation = dict(id=cid,kind=kind,scopeFingerprint=sha(canonical(row)),
+                           results=units,disqualifying={},reason=reason)
+        self.scope['scopes'].append(row)
+        self.witnesses[key] = observation
+        cell = next((r for r in self.review['cells'] if r['id']==cid),None)
+        if cell is None:
+            cell = dict(id=cid,criticality='normal',clauses=[])
+            self.review['cells'].append(cell)
+        cell['clauses'].append(dict(kind=kind,witness=key[0],claimSha256=sha(canonical(observation))))
+        return row, observation, cell['clauses'][-1]
+
+    def assess(self):
+        return assess(self.entries,self.ledger,self.scope,self.review,self.witnesses)
+
+    def test_maintainable_scope_and_population_bounds(self):
+        rows, report = self.assess()
+        row = next(row for row in rows if row['path']=='a.js')
+        self.assertEqual(row['admission'],'REVIEWED_SCOPE_ELIGIBLE')
+        self.assertEqual(row['clauses']['dead-code']['disposition'],'MAINTAINABLE')
+        self.assertEqual(row['clauses']['dup-code']['range'],[15,15])
+        summary = next(r for r in report['aggregates'] if r['kind']=='dead-code')
+        self.assertEqual(summary['equalCellBounds'],[42.5,92.5])
+        self.assertEqual(summary['sizeWeightedBounds'],[8.5,98.5])
+        self.assertEqual(summary['applicabilityUnknownCells'],1)
+        self.assertEqual(report['heldCells'],1)
+
+    def test_findings_and_unwitnessed_scopes_hold(self):
+        claim = self.review['cells'][0]['clauses'].pop()
+        ref = self.review['cells'][0]['clauses'][0]
+        observation = self.witnesses[(ref['witness'], self.review['cells'][0]['id'],ref['kind'])]
+        observation['disqualifying'] = {'u19':'data-loss'}
+        ref['claimSha256'] = sha(canonical(observation))
+        rows,report = self.assess()
+        reviewed = next(row for row in rows if row['path']=='a.js')
+        self.assertEqual(reviewed['holds'],['EVIDENCE_INCOMPLETE','DISQUALIFYING_FINDING'])
+        summary = next(r for r in report['aggregates'] if r['kind']==claim['kind'])
+        self.assertEqual(summary['units'][0]['bounds'],[0,100])
+        self.assertEqual(summary['units'][0]['eligible'],20)
+
+    def test_claim_digest_scope_and_eligible_units_fail_closed(self):
+        row = self.scope['scopes'][0]
+        row['dependencies']['a.js']['oid'] = '9'*40
+        with self.assertRaisesRegex(ValueError,'dependency evidence'):
+            self.assess()
+        row['dependencies']['a.js']['oid'] = '1'*40
+        ref = self.review['cells'][0]['clauses'][0]
+        observation = self.witnesses[(ref['witness'], row['id'],ref['kind'])]
+        observation['results']['forged'] = 'PASS'
+        with self.assertRaisesRegex(ValueError,'Claim-to-witness'):
+            self.assess()
+        ref['claimSha256'] = sha(canonical(observation))
+        with self.assertRaisesRegex(ValueError,'observed units'):
+            self.assess()
+
+    def test_not_applicable_requires_supported_scope_and_observation(self):
+        reason = 'documentation-excluded-from-executable-scope'
+        scope,observation,ref = self.observe(self.entries[1],'dead-code',[],reason)
+        _,report = self.assess()
+        summary = next(row for row in report['aggregates'] if row['kind']=='dead-code')
+        self.assertEqual(summary['notApplicableCells'],1)
+        self.assertEqual(summary['equalCellBounds'],[85,85])
+        observation['reason'] = 'missing'
+        ref['claimSha256'] = sha(canonical(observation))
+        with self.assertRaisesRegex(ValueError,'matching evidence'):
+            self.assess()
+        scope['reason'] = 'missing'
+        with self.assertRaisesRegex(ValueError,'Unsupported not-applicable'):
+            self.assess()
+
+    def test_authority_binds_distinct_reviewer_and_every_artifact(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            def write(name,doc):
+                raw = canonical(doc)
+                (root/name).write_bytes(raw)
+                return sha(raw)
+
+            scope_hash = write('scope.json',self.scope)
+            witness_hash = write('observations.json',dict(schema=WITNESS,scopeSha256=scope_hash,
+                                                        observations=list(self.witnesses.values())))
+            self.review.update(scopeSha256=scope_hash,witnesses={'observations.json':witness_hash})
+            review_hash = write('review.json',self.review)
+            authority = dict(schema=AUTHORITY,reviewSha256=review_hash,**{
+                key:self.review[key] for key in ('producer','reviewer','commit','tree','ledgerSha256','scopeSha256')})
+            authority_hash = write('authority.json',authority)
+            self.assertEqual(load_review(root,review_hash,root/'authority.json',authority_hash)[0],self.scope)
+            self.assertNotEqual(authority_hash,write('authority.json',{**authority,'reviewer':'Producer'}))
+            with self.assertRaisesRegex(ValueError,'Pinned artifact hash'):
+                load_review(root,review_hash,root/'authority.json',authority_hash)
+            forged = write('authority.json',{**authority,'reviewer':'Producer'})
+            with self.assertRaisesRegex(ValueError,'Self-reviewed'):
+                load_review(root,review_hash,root/'authority.json',forged)
+
+
+if __name__=='__main__':
+    unittest.main()

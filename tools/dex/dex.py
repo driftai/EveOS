@@ -58,6 +58,8 @@ def main():
     for name in ('repo','ledger','evidence','out'):
         assessment.add_argument('--'+name,type=Path,required=True)
     assessment.add_argument('--review-sha256',required=True)
+    assessment.add_argument('--authority',type=Path)
+    assessment.add_argument('--authority-sha256')
     assessment.add_argument('--ref',default='HEAD')
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
@@ -77,7 +79,8 @@ def main():
         reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out)
     elif args.command=='review-cells':
         from cell_review import run
-        run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out)
+        run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,
+            args.authority,args.authority_sha256)
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))
@@ -95,5 +98,5 @@ def main():
 
 if __name__=='__main__':
     try: main()
-    except (ValueError,OSError,RuntimeError,KeyError) as exc:
+    except (ValueError,OSError,RuntimeError,KeyError,TypeError) as exc:
         print('DEX_ERROR:',exc,file=sys.stderr); sys.exit(1)

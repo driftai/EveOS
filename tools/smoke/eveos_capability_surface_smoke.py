@@ -215,7 +215,7 @@ def normalized_status(name, payload):
     missing = sorted(key for key in spec["required"] if key not in payload)
     require(not missing, f"{name} status missing tool signals: {missing}")
     for field, port_key in spec["ports"].items():
-        expected = eveos_ports.registered_port(port_key)
+        expected = eveos_ports.service_port(port_key)
         require(payload.get(field) == expected,
                 f"{name}.{field} drifted from {port_key}: {payload.get(field)!r} != {expected}")
 

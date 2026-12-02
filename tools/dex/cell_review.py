@@ -132,33 +132,42 @@ def assess(entries, ledger, review, review_hash):
                 groups[kind, observed['unit']].append(observed)
         for kind in sorted(CLAUSES):
             result = assessments.get(kind)
-            state = ('UNREVIEWED' if result is None else 'FAILED' if result['fail'] else
-                     'INCOMPLETE' if result['unknown'] else 'PASS')
+            state = ('UNREVIEWED' if result is None else 'INCOMPLETE' if result['unknown'] else
+                     'LEGACY_COUNTS_ONLY')
             states[kind] = state
             if state != 'PASS':
                 hold_counts[kind,state] += 1
-        disqualified = any(v != 'PASS' for v in states.values()) or criticality == 'unreviewed'
         rows.append(dict(id=cell_id,path=record['path'],mode=record['mode'],revision=record['oid'],
                          criticality=criticality,states=states,assessments=assessments,
-                         admission='HELD' if disqualified else 'REVIEWED_SCOPE_PASS'))
+                         admission='HELD'))
     report = dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],reviewSha256=review_hash,
                   activeCells=len(rows),heldCells=sum(r['admission']=='HELD' for r in rows),
                   criticality=dict(Counter(r['criticality'] for r in rows)),
                   unreviewedCriticalCells=sum(r['criticality']=='critical' and r['admission']=='HELD' for r in rows),
                   clauseHolds=[dict(kind=k,state=s,count=n) for (k,s),n in sorted(hold_counts.items())],
-                  aggregates=summarize(groups),identityIssuance='DRAFT_NOT_ISSUED',
+                  aggregates=summarize(groups),aggregateScope='LEGACY_REPORTED_UNITS_ONLY',
+                  identityIssuance='DRAFT_NOT_ISSUED',
                   publicationQualification='HELD_FOR_INDEPENDENT_ADMISSION')
     return rows,report
 
 
-def run(repo, ref, ledger_path, review_dir, expected_hash, out):
+def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=None, authority_digest=None):
     commit,tree,entries = snapshot(repo, ref)
     ledger_raw = read_bounded(ledger_path)
     ledger = json.loads(ledger_raw, object_pairs_hook=unique_fields)
-    review = trusted_review(review_dir, expected_hash)
     require((ledger['commit'],ledger['tree']) == (commit,tree), 'Ledger references a different snapshot')
-    require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
-    rows,report = assess(entries,ledger,review,expected_hash)
+    require((authority_file is None) == (authority_digest is None), 'Authority file and exact digest are required together')
+    if authority_file is None:
+        review = trusted_review(review_dir, expected_hash)
+        require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
+        rows,report = assess(entries,ledger,review,expected_hash)
+    else:
+        from cell_review_policy import assess as assess_pinned, load_review
+        scope,review,witnesses = load_review(review_dir.resolve(),expected_hash,authority_file,authority_digest)
+        require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
+        rows,report = assess_pinned(entries,ledger,scope,review,witnesses)
+        report.update(reviewSha256=expected_hash,scopeSha256=review['scopeSha256'],
+                      authoritySha256=authority_digest,reviewer=review['reviewer'],producer=review['producer'])
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Assessment output must be outside the checkout')
     out.mkdir(parents=True,exist_ok=False)

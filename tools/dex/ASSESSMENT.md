@@ -7,16 +7,42 @@ Every cell has one global record, many functional context memberships, and indep
 Each record binds the ID and Git object to a conservative full-evidence fingerprint (policy, graph, context, asset evidence and analyzer sources). A changed input makes this observation snapshot stale; selective clause-level reuse is not yet implemented. Counts and review queues are metadata, not calibrated probabilities. Do not gate commits on them. Global records count every cell once; contexts may overlap. No new runtime dependency, hook, or service. Fixture tests run explicitly in the installer; integration into the established qualification manifest remains a later scoped operation.
 
 
-An independently reviewed scope can be checked with `dex.py review-cells`.
-Supply the exact draft ledger and a separate reviewer-approved digest for
-`review.json`. The review binds commit, tree, ledger digest, cell IDs,
-paths, modes and revisions. Named observations include an eligible count
-partitioned into passed, failed and unknown units and a witness file whose
-contents are hash-checked. The reviewer digest must come from an independent
-trusted review channel.
+Use `dex.py review-cells --repo <checkout> --ref <commit> --ledger <ledger>
+--evidence <directory> --review-sha256 <digest> --authority <authority.json>
+--authority-sha256 <trusted-digest> --out <external-directory>` to check a reviewed scope.
+The authority digest must come from the independent review channel. The
+validator verifies the pins and distinct producer and reviewer identifiers.
+The operator verifies who supplied the authority pin.
 
-The report separates observed rates, coverage, confidence and lower and
-upper bounds. Aggregate comparisons use the same clause and units. Both
-equal-cell and denominator-weighted bounds are reported. Criticality is a
-separate reviewed field. Missing assessments and unresolved or failed units
-hold admission. This process issues draft evidence and performs no publication.
+- `authority.json` uses schema `eveos.dex.review-authority.v1` and binds
+  `commit`, `tree`, `ledgerSha256`, `producer`, `reviewer`,
+  `reviewSha256` and `scopeSha256`.
+- `scope.json` uses schema `eveos.dex.review-scope.v1`. It binds the
+  snapshot and draft ledger. Each scope names the cell `id`, clause `kind`,
+  `applicability`, eligible `units` and their `unit` label, the
+  `analyzer` path and `dependencies` mapping of paths to exact modes and
+  object IDs. The dependencies include the cell and analyzer.
+- `review.json` uses schema `eveos.dex.independent-cell-review.v2` and
+  binds the snapshot, ledger, producer, reviewer, scope hash and named witness
+  hashes. Each cell declares its criticality and clause references
+  `kind`, `witness` and `claimSha256`. Each witness uses schema
+  `eveos.dex.review-observations.v1` and pins the scope. Each observation
+  binds the cell and clause, the canonical scope row digest, exact unit
+  results and any disqualifying findings tied to failed units.
+
+Freshness uses passed eligible units. Complete scopes classify 100% as fully
+fresh, 55% to below 100% as maintainable, 50% to below 55% as boundary,
+above 20% to below 50% as at risk and 20% or less as near-dead. Duplication,
+staleness, fragmentation and contract divergence use failed units as a
+burden measure. Complete burden measurements of 55% or more are prioritized.
+Missing scope, incomplete coverage, low freshness and bound disqualifying findings
+hold eligibility. The reviewed dead-code exclusion applies to documentation
+files with matching scope and observation reasons. Unreviewed and unscoped
+cells contribute a 0–100 interval to full-population equal-cell and size-weighted
+bounds. Unit-weighted comparisons cover the explicitly scoped population with
+the same clause and unit. All results remain draft evidence under the existing
+issuance and publication gate.
+
+Historical v1 counts remain readable with the observed-unit aggregate labeled
+and admission held. Run the policy checks with
+`python -B -m unittest discover -s tools/dex -p "test_cell_review*.py" -q`.

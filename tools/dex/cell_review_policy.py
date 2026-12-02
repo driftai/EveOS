@@ -1,0 +1,198 @@
+"""DEX review policy for independently pinned scopes and exact observations."""
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+
+from cell_review import (ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, canonical,
+                         percent, read_bounded, require, sha, unique_fields, validate)
+
+AUTHORITY = 'eveos.dex.review-authority.v1'
+SCHEMA = 'eveos.dex.independent-cell-review.v2'
+SCOPE = 'eveos.dex.review-scope.v1'
+WITNESS = 'eveos.dex.review-observations.v1'
+BURDEN = frozenset({'dup-code','outdated-code','fragmentation','contract-divergence'})
+DOC_FORMATS = {'.md','.rst','.adoc','.txt'}
+HARD_FINDINGS = {'authority-violation','data-loss','privacy-violation','broken-required-contract'}
+MAX_UNITS = 100000
+
+
+def objects(value, label):
+    require(isinstance(value, list) and all(isinstance(row, dict) for row in value),
+            'Invalid '+label+' inventory')
+    return value
+
+
+def read_json(path, digest):
+    require(isinstance(digest,str) and HEX.fullmatch(digest), 'Exact independent digest required')
+    raw = read_bounded(path)
+    require(sha(raw) == digest, 'Pinned artifact hash mismatch: '+path.name)
+    obj = json.loads(raw, object_pairs_hook=unique_fields)
+    require(isinstance(obj,dict), 'Evidence must be a JSON object')
+    return obj
+
+
+def load_review(directory, review_digest, authority_file, authority_digest):
+    authority = read_json(authority_file.absolute(), authority_digest)
+    review = read_json(directory/'review.json', review_digest)
+    require(authority.get('schema')==AUTHORITY and review.get('schema')==SCHEMA, 'Unsupported authority or review schema')
+    actors = [authority.get(key) for key in ('producer','reviewer')]
+    require(all(isinstance(actor,str) and ARTIFACT_NAME.fullmatch(actor) for actor in actors)
+            and actors[0].casefold()!=actors[1].casefold(), 'Self-reviewed evidence cannot establish independence')
+    require(authority.get('reviewSha256')==review_digest and
+            all(authority[key]==review[key] for key in ('commit','tree','ledgerSha256','producer','reviewer')),
+            'Authority does not bind this review')
+    require(authority.get('scopeSha256')==review.get('scopeSha256'), 'Authority does not bind this scope')
+    scope = read_json(directory/'scope.json', authority['scopeSha256'])
+    require(scope.get('schema')==SCOPE and all(scope[k]==review[k] for k in ('commit','tree','ledgerSha256')),
+            'Scope belongs to a different snapshot')
+    inventory = review.get('witnesses')
+    require(isinstance(inventory,dict) and 0<len(inventory)<=64, 'Invalid witness inventory')
+    witnesses = {}
+    for name, digest in inventory.items():
+        require(ARTIFACT_NAME.fullmatch(name) and name not in ('review.json','scope.json'), 'Invalid observation path')
+        document = read_json(directory/name, digest)
+        require(document.get('schema')==WITNESS and document.get('scopeSha256')==authority['scopeSha256'],
+                'Observation artifact belongs to another scope')
+        for row in objects(document['observations'], 'observation'):
+            key = (name,row['id'],row['kind'])
+            require(key not in witnesses, 'Duplicate observation claim')
+            witnesses[key] = row
+    return scope,review,witnesses
+
+
+def index_scopes(scope, records, exact):
+    by_cell = {}
+    for row in objects(scope['scopes'], 'scope'):
+        cid,kind = row['id'],row['kind']
+        key = (cid,kind)
+        require(cid in records and kind in CLAUSES and key not in by_cell, 'Duplicate or unsupported scope')
+        cell = records[cid]
+        deps = row['dependencies']
+        require(isinstance(deps,dict) and row['analyzer'] in deps and deps.get(cell['path'])==exact[cell['path']]
+                and all(exact.get(path)==object_id and path in exact for path,object_id in deps.items()),
+                'Scope includes stale or incomplete dependency evidence')
+        units = row['units']
+        require(isinstance(units,list) and len(units)<=MAX_UNITS
+                and all(isinstance(unit,str) and ARTIFACT_NAME.fullmatch(unit) for unit in units)
+                and len(set(units))==len(units), 'Invalid scoped units')
+        mode = row['applicability']
+        if mode=='not-applicable':
+            require(not units and kind=='dead-code' and cell['mode'] in ('100644','100755')
+                    and Path(cell['path']).suffix.lower() in DOC_FORMATS
+                    and row.get('reason')=='documentation-excluded-from-executable-scope',
+                    'Unsupported not-applicable claim')
+        else:
+            require(mode=='eligible' and len(units)>0 and ARTIFACT_NAME.fullmatch(row['unit']),
+                    'Eligible population needs explicit units')
+        by_cell[key]=row
+    return by_cell
+
+
+def score_scope(scope, observation):
+    units = set(scope['units'])
+    if observation is None:
+        return dict(coverage='UNREVIEWED',range=[0,100],observed=0,eligible=len(units),
+                    numerator=0,unknown=len(units),unit=scope.get('unit'))
+    require(observation['scopeFingerprint']==sha(canonical(scope)), 'Claim does not match witnessed scope')
+    results = observation['results']
+    require(isinstance(results,dict) and results.keys()<=units
+            and all(value in ('PASS','FAIL','UNKNOWN') for value in results.values()), 'Invalid observed units')
+    findings = observation['disqualifying']
+    require(isinstance(findings,dict) and set(findings.values())<=HARD_FINDINGS
+            and all(results.get(unit)=='FAIL' for unit in findings), 'Unbound disqualifying finding')
+    if scope['applicability']=='not-applicable':
+        require(not results and not findings and observation.get('reason')==scope['reason'],
+                'Not-applicable claim lacks matching evidence')
+        return {'coverage':'NOT_APPLICABLE','eligible':0,'observed':0}
+    observed = Counter(results.values())
+    total = len(units)
+    unknown = total-observed['PASS']-observed['FAIL']
+    burden = scope['kind'] in BURDEN
+    numerator = observed['FAIL' if burden else 'PASS']
+    low,high = percent(numerator,total),percent(numerator+unknown,total)
+    disposition = 'UNRESOLVED'
+    if not unknown:
+        if burden:
+            disposition = 'PRIORITY_INVESTIGATION' if low>=55 else 'MEASURED'
+        else:
+            floors = ((100,'FULLY_FRESH'),(55,'MAINTAINABLE'),(50,'BOUNDARY'),(0,'AT_RISK'))
+            disposition = 'NEAR_DEAD' if low<=20 else next(label for floor,label in floors if low>=floor)
+    if findings:
+        disposition = 'DISQUALIFYING_FINDING'
+    return dict(coverage='INCOMPLETE' if unknown else 'COMPLETE',metric='burden' if burden else 'freshness',
+                unit=scope['unit'],eligible=total,observed=total-unknown,unknown=unknown,numerator=numerator,
+                range=[low,high],observedPercent=percent(numerator,total-unknown),
+                coveragePercent=percent(total-unknown,total),
+                disposition=disposition,disqualifying=findings)
+
+
+def population(rows, entries):
+    weights = {entry.path:max(entry.size or 0,1) for entry in entries}
+    for kind in sorted(CLAUSES):
+        candidates = [(weights[row['path']],row['clauses'][kind]) for row in rows]
+        eligible = [(weight,value) for weight,value in candidates if value['coverage']!='NOT_APPLICABLE']
+        totals = Counter(value['coverage'] for _,value in candidates)
+        comparable = defaultdict(list)
+        for _,value in eligible:
+            if value.get('unit'):
+                comparable[value['unit']].append(value)
+        def bounds(size_weighted):
+            denominator = sum(weight if size_weighted else 1 for weight,_ in eligible)
+            return [round(sum((weight if size_weighted else 1)*value['range'][i] for weight,value in eligible)/denominator,4)
+                    for i in (0,1)] if denominator else [None,None]
+        units = []
+        for unit, values in sorted(comparable.items()):
+            count = sum(v['eligible'] for v in values)
+            measured = sum(v['observed'] for v in values)
+            low = sum(v['numerator'] for v in values)
+            units.append(dict(unit=unit,scopedCells=len(values),eligible=count,observed=measured,
+                              bounds=[percent(low,count),percent(low+count-measured,count)]))
+        yield dict(kind=kind, metric='burden' if kind in BURDEN else 'freshness',
+                   totalCells=len(rows), coverageCounts=dict(totals), eligibleOrUnknownCells=len(eligible),
+                   eligibleCells=sum(value.get('eligible') not in (None,0) for _,value in eligible),
+                   unreviewedOrUnscopedCells=totals['UNREVIEWED']+totals['UNSCOPED'],
+                   notApplicableCells=totals['NOT_APPLICABLE'],
+                   applicabilityUnknownCells=sum(value.get('eligible') in (None,0) for _,value in eligible),
+                   equalCellBounds=bounds(False),sizeWeightedBounds=bounds(True),
+                   units=units)
+
+
+def assess(entries, ledger, scope, review, witnesses):
+    validate(ledger)
+    require(all((doc['commit'],doc['tree'])==(ledger['commit'],ledger['tree']) for doc in (scope,review)),
+            'Snapshot mismatch')
+    records = {row['id']:row for row in ledger['records'] if row['state']=='active'}
+    exact = {entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
+    require({row['path']:dict(mode=row['mode'],oid=row['oid']) for row in records.values()}==exact,
+            'Ledger does not cover exact snapshot')
+    scopes = index_scopes(scope,records,exact)
+    claims = {row['id']:row for row in objects(review['cells'], 'cell review')}
+    require(len(claims)==len(review['cells']) and claims.keys()<=records.keys(), 'Duplicate or foreign review identity')
+    rows = []
+    for cid,cell in sorted(records.items()):
+        claim = claims.get(cid)
+        refs, criticality = {}, 'unreviewed'
+        if claim:
+            criticality = claim['criticality']
+            require(criticality in CRITICALITY, 'Invalid criticality')
+            for ref in objects(claim['clauses'], 'clause'):
+                kind = ref['kind']
+                require((cid,kind) in scopes and kind not in refs, 'Unscoped or duplicate clause claim')
+                observation = witnesses.get((ref['witness'],cid,kind))
+                require(observation and sha(canonical(observation))==ref['claimSha256'], 'Claim-to-witness binding mismatch')
+                refs[kind] = observation
+        clauses = {kind:(score_scope(scopes[cid,kind],refs.get(kind)) if (cid,kind) in scopes else
+                         {'coverage':'UNSCOPED','range':[0,100]}) for kind in sorted(CLAUSES)}
+        holds = []
+        if criticality=='unreviewed' or any(row['coverage'] not in ('COMPLETE','NOT_APPLICABLE') for row in clauses.values()):
+            holds.append('EVIDENCE_INCOMPLETE')
+        if any(row.get('disqualifying') for row in clauses.values()):
+            holds.append('DISQUALIFYING_FINDING')
+        if any(row.get('disposition') in ('BOUNDARY','AT_RISK','NEAR_DEAD') for row in clauses.values()):
+            holds.append('FRESHNESS_REVIEW_REQUIRED')
+        rows.append(dict(id=cid,path=cell['path'],revision=cell['oid'],mode=cell['mode'],criticality=criticality,
+                         clauses=clauses,holds=holds,admission='HELD' if holds else 'REVIEWED_SCOPE_ELIGIBLE'))
+    report = dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],activeCells=len(rows),
+                  heldCells=sum(bool(row['holds']) for row in rows),aggregates=list(population(rows,entries)),
+                  identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD_FOR_INDEPENDENT_ADMISSION')
+    return rows,report
