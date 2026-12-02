@@ -145,3 +145,23 @@ The remaining critical tail is deliberately serialized by `playwright` and `audi
 Spotify 177.77s, AudioFlix playback 64.48s, Bookmark Intelligence 46.30s, Local Control 41.78s,
 and World Book 35.31s. Further parallelism requires narrower proven runtime ownership; v3 does
 not trade lifecycle isolation for a lower number.
+
+
+### Pass evidence and timing
+
+Affected qualification reports executed and reused passes separately. The two
+allowlisted in-process checks include runner and policy bytes, the complete
+declared inputs, file modes, Node executable and an environment digest in
+their key. A missing or corrupt receipt or log forces execution. Reuse
+requires the same key before and after receipt verification. Drift during a
+keyed execution holds the result. Local integrity hashes protect against
+accidental corruption and do not grant release or publication authority.
+Existing broader, browser, security and integration checks require fresh
+execution.
+
+The timed runner measures process launch and execution, qualification setup
+and report construction, queue waits, summed gate time and dependency critical
+path. Affected runs continue independent gates after a failure and hold all
+dependents. Full verification retains its release-stop policy. A slow warning
+is advisory. Child CPU figures are unavailable when per-child accounting is
+unreliable.

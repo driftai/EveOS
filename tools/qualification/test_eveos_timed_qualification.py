@@ -1,8 +1,10 @@
 """Hermetic Qualification Engine v3 invariants; never starts EveOS services."""
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
+from threading import Barrier
 import sys
 import tempfile
 import unittest
@@ -14,7 +16,7 @@ sys.path.insert(0, str(DIRECTORY))
 spec = importlib.util.spec_from_file_location('timed_qualification', DIRECTORY / 'eveos_timed_qualification.py')
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
-from eveos_affected_passes import AffectedPasses
+from eveos_affected_passes import AffectedPasses, RULE_INPUTS
 from eveos_affected_selection import WORLD_BOOK_CLIENT, WORLD_BOOK_CLIENT_INPUTS
 from eveos_publication_scope import publication_scripts
 
@@ -75,31 +77,75 @@ class TimedQualificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='eveos-pass-reuse-') as folder, \
              patch.dict(os.environ, {'NODE_OPTIONS': ''}):
             root = pathlib.Path(folder)
-            for name in (*WORLD_BOOK_CLIENT_INPUTS, 'package.json', 'tools/qualification/eveos_affected_passes.py'):
+            for name in (*WORLD_BOOK_CLIENT_INPUTS, *RULE_INPUTS):
                 path = root/name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('first')
-            (root/'executed.log').write_text('test evidence')
             cache = AffectedPasses(root, root/'passes')
             check = runner.gate('world-book-client', ['node', WORLD_BOOK_CLIENT], category='pure')
 
-            def execute(*_args, status='PASS'):
-                return {'status': status, 'execution': 'executed', 'log': 'executed.log', 'seconds': 0.5}
+            def execute(_spec, evidence, *, status='PASS'):
+                log = evidence/'executed.log'
+                log.write_text('test evidence')
+                return {'status': status, 'execution': 'executed', 'exitCode': 0 if status == 'PASS' else 1,
+                        'log': log.relative_to(root).as_posix(), 'seconds': 0.5}
 
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'executed')
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'reused')
+            def invoke(owner=cache, execution=execute):
+                with tempfile.NamedTemporaryFile(dir=root, delete=True) as token:
+                    evidence = root/(pathlib.Path(token.name).name+'-run')
+                    evidence.mkdir()
+                return owner.run(execution, check, evidence)
+
+            self.assertEqual(invoke()['execution'], 'executed')
+            reused = invoke()
+            self.assertEqual(reused['evidenceDisposition'], 'REUSED_PASS')
+            self.assertEqual(invoke()['sourceReceiptSha256'], reused['sourceReceiptSha256'])
             (root/'unrelated-spotify.js').write_text('unrelated')
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'reused')
-            (root/WORLD_BOOK_CLIENT).write_text('input changed')
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'executed')
+            self.assertEqual(invoke()['execution'], 'reused')
+            (root/reused['log']).write_text('corrupted')
+            self.assertEqual(invoke()['cacheDecision'], 'log integrity mismatch')
+            pointer = json.loads((root/'passes/world-book-client.json').read_bytes())
+            (root/pointer['receipt']).write_text('{}')
+            self.assertEqual(invoke()['cacheDecision'], 'receipt integrity mismatch')
+            (root/WORLD_BOOK_CLIENT_INPUTS[-1]).write_text('transitive input changed')
+            self.assertEqual(invoke()['cacheDecision'], 'previous input key invalidated')
             with patch.dict(os.environ, {'EVEOS_QUALIFICATION_FIXTURE': 'environment changed'}):
                 self.assertIsNone(cache.lookup(check, cache.fingerprint(check)))
             with patch.dict(os.environ, {'NODE_OPTIONS': '--require some-preload.cjs'}):
                 self.assertIsNone(cache.fingerprint(check))
             self.assertIsNone(cache.fingerprint({**check, 'resources': ['playwright']}))
             fresh = AffectedPasses(root, root/'passes', reuse=False)
-            self.assertEqual(fresh.run(execute, check, root, status='FAIL')['status'], 'FAIL')
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'executed')
+            self.assertEqual(invoke(fresh, lambda *args: execute(*args, status='FAIL'))['status'], 'FAIL')
+            self.assertEqual(invoke()['cacheDecision'], 'previous outcome was ineligible')
+
+            def mutate(*args):
+                (root/WORLD_BOOK_CLIENT).write_text('changed mid-run')
+                return execute(*args)
+
+            self.assertEqual(invoke(fresh, mutate)['status'], 'HELD')
+            self.assertEqual(invoke()['execution'], 'executed')
+            (root/'tools/hooks/pre-commit').unlink()
+            self.assertIsNone(cache.fingerprint(check))
+
+    def test_affected_failed_prerequisite_holds_dependents_and_allows_independent_work(self):
+        gates = [runner.gate('grandchild', [], depends=('child',)),
+                 runner.gate('child', [], depends=('bad',)),
+                 runner.gate('bad', []), runner.gate('independent', [])]
+        overlap = Barrier(2, timeout=3)
+
+        def execute(spec, _evidence, **_options):
+            overlap.wait()
+            return {'gate': spec['label'], 'status': 'FAIL' if spec['label'] == 'bad' else 'PASS',
+                    'seconds': 0.25}
+
+        results, skipped, interrupted = runner.run_dag(
+            gates, None, jobs=2, heartbeat=5, slow_warning=60, runner=execute,
+            quiet=True, stop_on_failure=False)
+        self.assertEqual({x['gate']:x['status'] for x in results}, {'bad':'FAIL', 'independent':'PASS'})
+        self.assertEqual({x['gate'] for x in skipped}, {'child', 'grandchild'})
+        self.assertFalse(interrupted)
+        self.assertEqual(runner._dependency_critical_path(gates, [
+            {'gate':g['label'], 'seconds':0.25} for g in gates]), 0.75)
 
     def test_release_rejects_any_reused_checks(self):
         gates = [runner.gate('sample', ['node'], category='pure')]

@@ -25,7 +25,7 @@ DOMAIN_RULES = (
     ('watchfusion', 'smoke:watchfusion', 'integration', ('services', 'ports', 'playwright'),
      ('tools/watchfusion/', 'js/modules/features/watchfusion/', 'css/modules/watchfusion',
       'server_modules/watchfusion_', 'tools/smoke/watchfusion_', 'tests/watchfusion_', 'extension/modules/watchfusion/',
-      WATCHFUSION_SYNC)),
+      WATCHFUSION_SYNC.lower())),
     ('world-book', 'smoke:world-book', 'browser-owned', ('playwright', 'services', 'ports'),
      ('tools/world-book/', 'js/modules/features/world-book/', 'js/modules/features/notes/',
       'server_modules/world_book_', 'server_modules/notes_workspace', 'tools/smoke/world_book_',
@@ -112,7 +112,7 @@ def build_affected_plan(files, base, gate, npm):
         if label == 'world-book' and matches <= client_inputs:
             classes.add('world-book-client')
             selected.append(gate('world-book-client', ['node', WORLD_BOOK_CLIENT], depends=('guardrails',), category='pure'))
-        elif label == 'watchfusion' and all(path in WATCHFUSION_SYNC_PATHS or path == WATCHFUSION_SYNC
+        elif label == 'watchfusion' and all(path in WATCHFUSION_SYNC_PATHS or path == WATCHFUSION_SYNC.lower()
                                            or path.startswith(WATCHFUSION_SYNC_LAB.lower())
                                            for path in matches):
             classes.add('watchfusion-sync')
@@ -173,6 +173,8 @@ def build_affected_plan(files, base, gate, npm):
                          ('build-output',), category='build-dependent')
         selected = _without_nested_gates(selected)
     return [base_gate, *selected], {'base': base, 'changedFiles': files, 'affectedClasses': sorted(classes),
+                                    'selectionPolicy': 'domain rules with conservative profile fallback',
+                                    'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 
 

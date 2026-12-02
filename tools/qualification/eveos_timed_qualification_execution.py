@@ -1,0 +1,226 @@
+"""Resource-aware qualification execution shared by all timed profiles."""
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+PRINT_LOCK = threading.Lock()
+RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
+TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
+
+
+def clock(seconds):
+    seconds = max(0, round(seconds))
+    return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'
+
+
+def say(*values):
+    with PRINT_LOCK: print(*values, flush=True)
+
+
+class ResourceCoordinator:
+    def __init__(self): self.active = {}
+    def acquire(self, label, resources):
+        if any(name in self.active for name in resources): return False
+        for name in resources: self.active[name] = label
+        return True
+    def release(self, label, resources):
+        for name in resources:
+            if self.active.get(name) == label: self.active.pop(name, None)
+
+
+class ProcessRegistry:
+    def __init__(self):
+        self.guard, self.processes, self.stopped = threading.Lock(), {}, False
+
+    def add(self, process):
+        with self.guard:
+            self.processes[process.pid] = process
+            stopped = self.stopped
+        if stopped:
+            self.terminate(process)
+
+    def discard(self, process):
+        with self.guard:
+            self.processes.pop(process.pid, None)
+
+    @staticmethod
+    def terminate(process):
+        if process.poll() is not None:
+            return
+        try:
+            if os.name == 'nt':
+                subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, check=False)
+            else:
+                process.terminate()
+        except OSError:
+            pass
+
+    def terminate_all(self):
+        with self.guard:
+            self.stopped = True
+            processes = list(self.processes.values())
+        for process in processes:
+            self.terminate(process)
+
+
+def nested_reports(started_epoch):
+    reports, root = [], ROOT / 'data/runtime/smoke-results'
+    for path in root.glob('**/latest.json') if root.exists() else []:
+        try:
+            if path.stat().st_mtime + .01 < started_epoch: continue
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if data.get('schema') == 'eveos.quiet-child-suite.v1':
+                reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
+                                'totalSeconds': data.get('totalSeconds'), 'results': data.get('results', [])})
+        except (OSError, ValueError): pass
+    return reports
+
+
+def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
+    label, argv = spec['label'], spec['argv']
+    started, started_epoch = time.monotonic(), time.time()
+    dest = evidence / f'{label}.log'; last_notice, warned = started, False
+    if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
+    with dest.open('xb') as log:
+        try:
+            process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                       shell=False, stdin=subprocess.DEVNULL,
+                                       env={**os.environ, 'EVEOS_REQUIRE_FRESH_SMOKES': '1'} if fresh_nested else None)
+        except OSError as error:
+            log.write((str(error)+'\n').encode('utf-8', 'replace'))
+            return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
+                    'reason': str(error), 'log': str(dest.relative_to(ROOT)), 'execution': 'executed'}
+        registry.add(process)
+        launched_at = time.monotonic()
+        try:
+            while True:
+                try:
+                    exit_code = process.wait(timeout=min(heartbeat, slow_warning))
+                    break
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    if not quiet and now-last_notice >= heartbeat:
+                        estimate = float(spec.get('estimateSeconds') or 0)
+                        say('IN_PROGRESS', label, 'elapsed', clock(now-started), 'remaining_estimate',
+                            clock(max(0, estimate-(now-started))) if estimate else 'UNKNOWN')
+                        last_notice = now
+                    if now-started > slow_warning and not warned:
+                        say('LONG_RUNNING_GATE', label, clock(now-started))
+                        warned = True
+        finally:
+            registry.discard(process)
+    ended = time.monotonic()
+    retries = timeouts = 0
+    tail = deque(maxlen=24)
+    with dest.open(encoding='utf-8', errors='replace') as log:
+        for line in log:
+            retries += len(RETRY.findall(line))
+            timeouts += len(TIMEOUT.findall(line))
+            tail.append(line.rstrip())
+    status = 'PASS' if exit_code == 0 else 'FAIL'
+    result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
+              'resources': spec.get('resources', []), 'category': spec.get('category'),
+              'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
+              'log': str(dest.relative_to(ROOT)), 'cpuSeconds': None,
+              'phaseSeconds': {'processLaunch': round(launched_at-started, 4),
+                               'processExecution': round(ended-launched_at, 4)},
+              'retryMentions': retries, 'timeoutMentions': timeouts,
+              'nestedReports': nested_reports(started_epoch),
+              'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
+    if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
+    if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(tail))
+    return result
+
+
+def validate_gate_graph(gates):
+    by_id = {item['label']: item for item in gates}
+    if len(by_id) != len(gates): raise ValueError('duplicate gate label')
+    for item in gates:
+        missing = set(item.get('dependsOn', ())) - set(by_id)
+        if missing: raise ValueError(f"{item['label']} missing dependencies: {sorted(missing)}")
+    indegree = {name: len(item.get('dependsOn', ())) for name, item in by_id.items()}
+    ready = [name for name, count in indegree.items() if count == 0]; visited = 0
+    while ready:
+        current = ready.pop(); visited += 1
+        for name, item in by_id.items():
+            if current in item.get('dependsOn', ()):
+                indegree[name] -= 1
+                if indegree[name] == 0: ready.append(name)
+    if visited != len(gates): raise ValueError('qualification dependency cycle detected')
+
+
+def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate, quiet=False, stop_on_failure=True):
+    validate_gate_graph(gates)
+    previous_times = {item.get('gate'): item.get('seconds') for item in (previous or {}).get('gates', [])}
+    for item in gates:
+        if previous_times.get(item['label']): item['estimateSeconds'] = previous_times[item['label']]
+    pending = {item['label']: item for item in gates}; completed, results, skipped = {}, [], []
+    ready_since, resource_blocked_since, dependency_wait, begun = {}, {}, {}, time.monotonic()
+    resources, registry, interrupted = ResourceCoordinator(), ProcessRegistry(), False
+    futures = {}
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        while pending or futures:
+            now = time.monotonic()
+            pending_before = len(pending)
+            for label, item in list(pending.items()):
+                deps = item.get('dependsOn', ())
+                if any(completed.get(dep, {}).get('status', 'PASS') != 'PASS' for dep in deps):
+                    skipped.append({'gate': label, 'reason': 'dependency failed'})
+                    completed[label] = {'status': 'HELD'}
+                    pending.pop(label)
+                    continue
+                if all(completed.get(dep, {}).get('status') == 'PASS' for dep in deps): ready_since.setdefault(label, now)
+            capacity = jobs-len(futures)
+            if capacity > 0:
+                for label, item in list(pending.items()):
+                    if capacity <= 0: break
+                    if label not in ready_since: continue
+                    if not resources.acquire(label, item.get('resources', ())):
+                        resource_blocked_since.setdefault(label, now)
+                        continue
+                    dependency_wait[label] = round(ready_since[label]-begun, 3)
+                    item['queueWaitSeconds'] = round(now-ready_since[label], 3)
+                    item['resourceWaitSeconds'] = round(
+                        now-resource_blocked_since.get(label, now), 3)
+                    item['workerWaitSeconds'] = round(max(
+                        0, item['queueWaitSeconds']-item['resourceWaitSeconds']), 3)
+                    future = pool.submit(runner, item, evidence, registry=registry,
+                                         heartbeat=heartbeat, slow_warning=slow_warning, quiet=quiet)
+                    futures[future] = item; pending.pop(label); capacity -= 1
+            if not futures:
+                if pending and len(pending) < pending_before:
+                    continue
+                if pending: raise RuntimeError('scheduler stalled without runnable gates')
+                break
+            done, _ = wait(futures, timeout=.5, return_when=FIRST_COMPLETED)
+            for future in done:
+                item = futures.pop(future); resources.release(item['label'], item.get('resources', ()))
+                result = future.result(); result['queueWaitSeconds'] = item.get('queueWaitSeconds', 0)
+                result['resourceWaitSeconds'] = item.get('resourceWaitSeconds', 0)
+                result['workerWaitSeconds'] = item.get('workerWaitSeconds', 0)
+                result['dependencyWaitSeconds'] = dependency_wait.get(item['label'], 0)
+                results.append(result); completed[item['label']] = result
+                if not quiet: say('PROGRESS', len(results), '/', len(gates), 'active', len(futures), '/', jobs)
+                if stop_on_failure and result['status'] != 'PASS':
+                    for label in list(pending):
+                        reason = ('dependency failed' if item['label'] in pending[label].get('dependsOn', ())
+                                  else f"release stopped after {item['label']} failed")
+                        skipped.append({'gate': label, 'reason': reason})
+                        pending.pop(label)
+    except KeyboardInterrupt:
+        interrupted = True
+        registry.terminate_all()
+        skipped.extend({'gate': label, 'reason': 'interrupted'} for label in
+                       [*pending, *(item['label'] for item in futures.values())])
+        say('INTERRUPTED', 'owned child processes terminated')
+    finally:
+        pool.shutdown(wait=True, cancel_futures=interrupted)
+    return results, skipped, interrupted
