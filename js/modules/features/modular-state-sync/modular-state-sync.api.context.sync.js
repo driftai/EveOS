@@ -223,7 +223,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: true, id: entry.pending.id, outcome, generation: observed?.token || '' };
         } catch { return selectionFail(); } finally { ns.state.transactionBusy = false; }
     }
-    const selectionLease = ns.createReviewedSelectionLease(selectionFail);
+    const selectionLease = ns.createReviewedSelectionLease?.(selectionFail) ?? { current: () => false, run: selectionFail };
     function withSelectionResolution(options, action) {
         if (!ns.isHttpContext() || options.confirmed !== true || !validId(options.id) || !existingToken(options.generation)) return Promise.resolve(selectionFail());
         return selectionLease.run(options, action);
