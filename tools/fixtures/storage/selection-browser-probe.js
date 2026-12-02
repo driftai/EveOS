@@ -1,12 +1,12 @@
 // Isolated full-root review, journaled commit and explicitly held local application.
 window.runProbe = async function () {
  const ns=window.EveDataStore._modularSync, copy=x=>JSON.parse(JSON.stringify(x)), rows=[], findings=[], requests=[];
- let local=copy(window.fixture), lose=false, applies=0, onCommit=null, applyMode="normal";
+ let local=copy(window.fixture), applies=0, onCommit=null, applyMode="normal";
  window.eveState={config:{},get links(){return local.bookmarks.links;}};
  window.EveDataStore.Store={captureState:()=>copy(local),applyState:x=>{applies++;if(applyMode==="partial"){local.bookmarks.config.marker="partial-apply";return true;}local=copy(x);return true;}};
  window.EveDataStore.Store.applyReviewedState=window.EveDataStore.Store.applyState;
  ns.withOperationMonitor=async fn=>fn(); const req=ns.requestJson;
- ns.requestJson=async(url,opts)=>{if(url.endsWith('/selection-commit'))await onCommit?.(); const r=await req(url,opts);requests.push({url,method:opts?.method||'GET',status:r.status});if(lose&&url.endsWith('/selection-commit'))throw Error('simulated lost ACK');return r;};
+ ns.requestJson=async(url,opts)=>{if(url.endsWith('/selection-commit'))await onCommit?.(); const r=await req(url,opts);requests.push({url,method:opts?.method||'GET',status:r.status});return r;};
  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
  const load=()=>ns.requestJson('/api/eve-state/modular/load'), path=()=>ns.requestJson('/api/eve-state/modular/path');
  const marker=x=>x.bookmarks.config.marker, edit=x=>{local.bookmarks.config.marker=x;ns.invalidateLocalStateHash();};
@@ -70,23 +70,56 @@ window.runProbe = async function () {
   check('selection-equality-resolution-held',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&applies===2);
   delete window.EveCoreStorage;
   check('selection-no-owners-resolution-held',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
-  // Fixture-only direct CAS proof, not a production settlement route. This
-  // permits the independent lost-ACK return scenario in this disposable case.
   const raw=await IDBStore.get('eve.modular.transaction.pending.v1');
-  check('selection-archive-primitive',await ns.finishTransactionJournal(raw,true)&&!(await ns.inspectTransactionRecovery()).pending);
-  const final=ns.transactionPayload(await ns.captureStatePayloadAsync({forceFresh:true}));
-  ns.acceptTransaction(final.hash,(await load()).payload.status);
-  check('selection-original-wire-archived',(await ns.inspectTransactionRecovery({archiveId:saved.id,includeWire:true})).pending?.wire===saved.wire);
-  const back=await ns.reviewStoreSelection(sourcePath);check('selection-review-return-root',back.ok&&back.targetPath===sourcePath&&back.targetFingerprint===sourceGen.slice(68));
-  lose=true;const lost=await ns.commitReviewedStoreSelection(back,true);lose=false;
-  const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
-  check('selection-lost-ack-held',!lost.ok&&pending?.kind==='selection'&&pending.targetPath===sourcePath&&marker(JSON.parse(pending.wire))==='initial'&&marker(local)==='initial'&&commits()===2&&applies===2);
-  const recovered=await ns.inspectReviewedSelection();check('selection-lost-ack-target-observed',recovered.outcome==='target-reviewed'&&recovered.id===pending.id);
-  check('selection-lost-ack-no-replay',!(await ns.contextSyncApi.pullNow())&&commits()===2&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  check('selection-archive-fenced',!(await ns.finishTransactionJournal(raw,true))
+    && (await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===saved.wire
+    && !(await ns.inspectTransactionRecovery({archiveId:saved.id})).pending);
   findings.push({name:'selection-root-witness',sourceFingerprint:sourceGen.slice(68),targetFingerprint:snapshot.sourceFingerprint});
-  return {status:'QUALIFIED',rows,findings,requests,timings:[]};
+  return {status:'QUALIFIED',rows,findings,requests,timings:[],returnInput:{sourcePath,sourceGen,local,saved}};
  }catch(e){return {status:'FAIL',rows,findings,requests,error:String(e),conflict:ns.state.transactionConflict||''};}
 };
+
+window.checkOriginalSelection=async record=>{
+ const witness=await EveDataStore._modularSync.inspectTransactionRecovery({includeWire:true});
+ return witness.ok&&witness.pending?.id===record.id&&witness.pending.wire===record.wire;
+};
+
+// The lost acknowledgement scenario begins with a separate browser profile
+// on the already selected synthetic backend. The original journal stays held.
+window.runReturnProbe=async input=>{
+ const ns=window.EveDataStore._modularSync, rows=[], requests=[], req=ns.requestJson;
+ const local=JSON.parse(JSON.stringify(input.local)), marker=x=>x.bookmarks.config.marker;
+ const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+ window.eveState={config:{},get links(){return local.bookmarks.links;}};
+ window.EveDataStore.Store={captureState:()=>JSON.parse(JSON.stringify(local)),applyState:()=>{throw Error('unexpected apply');}};
+ ns.withOperationMonitor=async fn=>fn();
+ ns.requestJson=async (url,opts)=>{
+  const result=await req(url,opts);
+  requests.push({url,method:opts?.method||'GET',status:result.status});
+  if(url.endsWith('/selection-commit'))throw Error('simulated lost ACK');
+  return result;
+ };
+ const commits=()=>requests.filter(row=>row.url.endsWith('/selection-commit')).length;
+ try{
+  check('selection-clean-return-profile',(await IDBStore.keys()).length===0&&localStorage.length===0);
+  const remote=(await ns.requestJson('/api/eve-state/modular/load')).payload;
+  const captured=ns.transactionPayload(await ns.captureStatePayloadAsync({forceFresh:true}));
+  check('selection-clean-return-bound',remote.ok&&ns.transactionEquivalent(JSON.parse(captured.json),remote.state));
+  ns.acceptTransaction(captured.hash,remote.status);
+  const back=await ns.reviewStoreSelection(input.sourcePath);
+  check('selection-review-return-root',back.ok&&back.targetPath===input.sourcePath&&back.targetFingerprint===input.sourceGen.slice(68));
+  const lost=await ns.commitReviewedStoreSelection(back,true);
+  const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
+  check('selection-lost-ack-held',!lost.ok&&pending?.kind==='selection'&&pending.targetPath===input.sourcePath
+    && marker(JSON.parse(pending.wire))==='initial'&&marker(local)==='initial'&&commits()===1);
+  const recovered=await ns.inspectReviewedSelection();
+  check('selection-lost-ack-target-observed',recovered.outcome==='target-reviewed'&&recovered.id===pending.id);
+  check('selection-lost-ack-no-replay',!(await ns.contextSyncApi.pullNow())&&commits()===1
+    && (await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  return {status:'QUALIFIED',rows,requests};
+ }catch(e){return {status:'FAIL',rows,requests,error:String(e)};}
+};
+
 window.runReloadProbe=async function(){
  const ns=window.EveDataStore._modularSync,rows=[],requests=[];
  window.EveDataStore.Store={captureState:()=>JSON.parse(JSON.stringify(window.fixture)),applyState:()=>{throw Error('unexpected apply');}};

@@ -7,7 +7,7 @@ r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
     def test_unique(self):self.assertEqual(len(self.ids),18)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),452)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),454)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),17)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
@@ -21,7 +21,7 @@ class CatalogTests(unittest.TestCase):
     def test_reviewed_commit(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-commit'])],[('storage.selection.commit',26)])
     def test_selection_journal(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-journal'])],[('storage.browser.selection',47)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-journal'])],[('storage.browser.selection',49)])
     def test_actual_store_selection(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['actual-store-selection'])],[('storage.browser.selection-store',152)])
     def test_integrated_store_owner(self):
@@ -30,7 +30,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-full-replacement'])],[('storage.browser.selection-store',152)])
     def test_mirror_and_settlement_fence(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['audioflix-indexed-mirror-witness'])],[('storage.browser.selection-store',152)])
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-settlement-fence'])],[('storage.browser.selection',47)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['selection-settlement-fence'])],[('storage.browser.selection',49)])
     def test_legacy_mirror_and_owner_preflight(self):
         for capability in ('audioflix-legacy-mirror-witness','audioflix-owner-preflight'):
             self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=[capability])],[('storage.browser.selection-store',152)])
@@ -44,7 +44,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-durability-witness'])],[('storage.browser.core-persist',105)])
     def test_owner_flush(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-flush-acknowledgement'])],[('storage.browser.core-persist',105)])
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-owner-flush'])],[('storage.browser.selection',47)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-owner-flush'])],[('storage.browser.selection',49)])
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError,'UNKNOWN_FIXTURE'):r.plan(self.data,self.ids,names=['unknown'])
     def test_heavy(self):

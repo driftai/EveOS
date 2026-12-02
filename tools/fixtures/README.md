@@ -157,3 +157,10 @@ source-only keys, preserving unrelated storage. An exact checkpoint permits
 resumption across known partial writes. Foreign bytes, early deletions and
 missing authority hold. This is a cooperating-owner protocol across separate
 storage systems. AudioFlix adoption and terminal settlement remain separate.
+
+
+Storage v20 verifies that the production archive helper declines a pending
+selection. The lost-acknowledgement return operation runs from a second
+disposable browser profile bound to the same synthetic backend. The original
+profile retains the exact pending wire and receives no settlement operation.
+The selection lane now requires 49 observations including reload and second tab.

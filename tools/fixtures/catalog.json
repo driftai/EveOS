@@ -2,7 +2,7 @@
   "schema": 1,
   "families": {
     "storage": {
-      "version": 19,
+      "version": 20,
       "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
     },
     "engineering": {
@@ -227,7 +227,7 @@
       "adapter": "browser",
       "lane": "selection",
       "cost": "normal",
-      "expected": 47,
+      "expected": 49,
       "capabilities": [
         "http",
         "browser",

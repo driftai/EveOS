@@ -183,12 +183,14 @@
     "selection-owner-flush-qualified-journal-retained",
     "selection-equality-resolution-held",
     "selection-no-owners-resolution-held",
-    "selection-archive-primitive",
-    "selection-original-wire-archived",
+    "selection-archive-fenced",
+    "selection-clean-return-profile",
+    "selection-clean-return-bound",
     "selection-review-return-root",
     "selection-lost-ack-held",
     "selection-lost-ack-target-observed",
-    "selection-lost-ack-no-replay"
+    "selection-lost-ack-no-replay",
+    "selection-original-wire-still-pending"
   ],
   "selection-store": [
     "real-selection-store-owner",
