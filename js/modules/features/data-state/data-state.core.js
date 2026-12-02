@@ -262,8 +262,10 @@ window.EveDataStore = window.EveDataStore || {};
                 const present = await db.hasKey(key), existing = await db.get(key);
                 if (!db.isAvailable() || present === null || !current() || !await recovery.verify() || !current()) return held();
                 if (present && !exact(existing, preparedWire)) { retained(); return { ...held(), reservationHeld: true }; }
-                if (await db.hasKey('eve.modular.selection.core.v1') !== false || await db.hasKey('eve.modular.selection.knowledge.v1') !== false || (stage && (!present || lease.recoveryDigest !== recoveryDigest))) return { ...held(), reservationHeld: present };
-                if (!present && !await db.setIf(key, prepared, v => v === undefined && current() && recovery.current(), { insertOnly: true, witnesses, absentKeys: ['eve.modular.selection.core.v1','eve.modular.selection.knowledge.v1'] })) {
+                const laterStages = ['core','knowledge','audio'].map(stage => 'eve.modular.selection.'+stage+'.v1');
+                if ((await Promise.all(laterStages.map(k => db.hasKey(k)))).some(v => v !== false)
+                    || (stage && (!present || lease.recoveryDigest !== recoveryDigest))) return { ...held(), reservationHeld: present };
+                if (!present && !await db.setIf(key, prepared, v => v === undefined && current() && recovery.current(), { insertOnly: true, witnesses, absentKeys:laterStages })) {
                     if (await db.hasKey(key) !== false) { retained(); return { ...held(), reservationHeld: true }; }
                     return held();
                 }
@@ -280,7 +282,7 @@ window.EveDataStore = window.EveDataStore || {};
                     const heldStage = () => ({ ...held(), reservationHeld: true, requiresReconciliation: true });
                     if (!final() || !await recovery.verify() || !final()) return heldStage();
                     const committed = await db.setIf(slot, marker, v => v === undefined && final(), { insertOnly: true,
-                        absentKeys: ['eve.modular.selection.knowledge.v1'],
+                        absentKeys: laterStages.slice(1),
                         witnesses: [...recovery.witnesses, { key: journal, accept: v => exact(v, journalWire) }, { key, accept: v => exact(v, preparedWire) }],
                         companions: Object.keys(original).map(k => ({ key: 'core_' + k, value: projected[k], accept: v => exact(v, strictWire(original[k])) })) });
                     const readback = async () => {
@@ -407,6 +409,9 @@ window.EveDataStore = window.EveDataStore || {};
         inspectReviewedNativeReservation,
         reconcileReviewedNativeCore,
         stageReviewedNativeKnowledge,
+        isReviewedSelectionShape: reviewedShape,
+        stageReviewedNativeAudio: options => ns._modularSync?.previewReviewedSelectionAudioflix?.(
+            Object.freeze({ ...options }), 'native-audio'),
         reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
         captureReviewedAudioflixSource,

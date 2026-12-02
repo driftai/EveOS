@@ -5,6 +5,8 @@
     const DB_NAME = 'EveOS_DataStore';
     const DB_VERSION = 1;
     const STORE_NAME = 'keyval';
+    const AUDIO_STAGE = 'eve.modular.selection.audio.v1';
+    const AUDIO_MIRROR = 'audioflix-recovery-v1:eveAudioflixFallbackState';
 
     // Both startup and an admitted ordinary core write use the same journal policy.
     // A guarded write issues its put synchronously inside the readwrite transaction.
@@ -13,7 +15,7 @@
         const allowed = reason => finish({ ok: true, reason });
         const key = 'eve.modular.transaction.pending.v1';
         const prepared = s.count('eve.modular.selection.prepare.v1'), coreStage = s.count('eve.modular.selection.core.v1');
-        const knowledgeStage = s.count('eve.modular.selection.knowledge.v1');
+        const knowledgeStage = s.count('eve.modular.selection.knowledge.v1'), audioStage = s.count(AUDIO_STAGE);
         const validId = id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
         const pending = r => {
             if (!r || r.schema !== 1 || !['save','restore','conflict'].includes(r.kind)
@@ -26,7 +28,7 @@
         read.onsuccess = () => {
             try {
                 const v = read.result;
-                if (v?.kind !== 'selection' && (prepared.result !== 0 || coreStage.result !== 0 || knowledgeStage.result !== 0)) return held('selection-preparation-retained');
+                if (v?.kind !== 'selection' && [prepared,coreStage,knowledgeStage,audioStage].some(r => r.result !== 0)) return held('selection-preparation-retained');
                 if (count.result === 0) return allowed('journal-absent');
                 if (count.result !== 1 || v === undefined) return held('journal-unverified');
                 if (v?.kind === 'selection') return held('selection-pending');
@@ -51,6 +53,22 @@
             return false;
         }
         return true;
+    }
+
+    // Blob reads complete outside IndexedDB request callbacks. Keep the single
+    // strict write transaction alive briefly, then decide in an active callback.
+    function compareAudioBlobs(store, comparisons, commit) {
+        if (!comparisons.length) { commit(); return; }
+        let accepted;
+        const expires = performance.now() + 3000;
+        Promise.all(comparisons.map(compare => Promise.resolve().then(compare)))
+            .then(results => { accepted = results.every(v => v === true); }, () => { accepted = false; });
+        const check = () => {
+            if (performance.now() >= expires || accepted === false) return;
+            if (accepted === true) commit();
+            else store.count(AUDIO_STAGE).onsuccess = check;
+        };
+        check();
     }
 
     const IDBStore = {
@@ -141,9 +159,9 @@
                 ...['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
                     'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(k => 'core_' + k)];
             if (options.includeKnowledge === true) keys.push('eve.modular.selection.knowledge.v1');
+            if (options.includeAudio === true) keys.push(AUDIO_STAGE);
             if (options.includeMirrors === true) {
-                const mirror = 'audioflix-recovery-v1:eveAudioflixFallbackState';
-                keys.push(mirror, mirror + ':structure');
+                keys.push(AUDIO_MIRROR, AUDIO_MIRROR + ':structure');
             }
             try {
                 const db = await this.init();
@@ -200,6 +218,10 @@
                 const writes = companions === undefined ? (companion === undefined ? [] : [companion]) : companions;
                 if (writes.some(w => !w || !Object.prototype.hasOwnProperty.call(w, 'value'))) return false;
                 const witnesses = [...readWitnesses, ...writes];
+                const blobKeys = new Set([AUDIO_MIRROR,AUDIO_MIRROR+':structure']);
+                const blobWitnesses = witnesses.flatMap((w,i) => w?.acceptExactBlob === undefined ? [] : [{ witness:w,index:i }]);
+                if (blobWitnesses.length && (key !== AUDIO_STAGE || !insertOnly || blobWitnesses.length !== 2
+                    || blobWitnesses.some(({witness}) => !blobKeys.has(witness.key) || typeof witness.acceptExactBlob !== 'function'))) return false;
                 if (!Array.isArray(absentKeys) || absentKeys.length > 32) return false;
                 const keys = [key, ...witnesses.map(w => w.key), ...absentKeys, ...(backupKey ? [backupKey] : [])];
                 if (keys.some(k => typeof k !== 'string' || !k) || new Set(keys).size !== keys.length
@@ -217,10 +239,11 @@
                     tx.oncomplete = () => resolve(written);
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB conditional write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB conditional write failed'));
-                    const ready = () => {
-                        if (--remaining !== 0 || !allowed) return;
+                    const accepted = () => (!requireSelectionAdmission || !window.__eveCoreStartupHold)
+                        && accept(previous) === true && witnesses.every((w,i) => w.accept(observed[i]) === true);
+                    const commit = () => {
                         try {
-                            if ((requireSelectionAdmission && window.__eveCoreStartupHold) || accept(previous) !== true || witnesses.some((w, i) => w.accept(observed[i]) !== true)) return;
+                            if (!accepted()) return;
                             if (backupKey) {
                                 if (previous == null) return;
                                 store.add(previous, backupKey); // constraint failure aborts the whole transaction
@@ -229,6 +252,13 @@
                             if (insertOnly === true) store.add(value, key);
                             else store.put(value, key);
                             written = true;
+                        } catch (error) { tx.abort(); reject(error); }
+                    };
+                    const ready = () => {
+                        if (--remaining !== 0 || !allowed) return;
+                        try {
+                            if (blobWitnesses.length && !accepted()) return;
+                            compareAudioBlobs(store,blobWitnesses.map(({witness,index}) => () => witness.acceptExactBlob(observed[index])),commit);
                         } catch (error) { tx.abort(); reject(error); }
                     };
                     if (requireSelectionAdmission) inspectSelectionJournal(store, result => {
@@ -330,7 +360,7 @@
                     journal.onsuccess = () => {
                         try {
                             if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
-                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1'))) return;
+                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1' || k === AUDIO_STAGE))) return;
                             if (keys.result.includes(key)) {
                                 const v = journal.result;
                                 if (!v || v.schema !== 1 || v.kind !== 'clear' || Object.keys(v).length !== 3 ||

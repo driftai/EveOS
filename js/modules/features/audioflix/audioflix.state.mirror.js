@@ -215,8 +215,6 @@
             || writes.has(key)) return held();
         const canonical = value => JSON.stringify(value, (_, v) => valid(v)
             ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
-        const fields = ['id', 'title', 'localPath', 'playlistId', 'sourceId', 'portConnectionId',
-            'sourceKind', 'folder', 'classifiers', 'groups', 'musicPortGroup', 'playbackPolicy'];
         const read = () => [localStorage.getItem(key), localStorage.getItem(key + guard.STRUCTURE_SUFFIX)];
         try {
             const sealed = JSON.parse(JSON.stringify(expected)), first = read();
@@ -225,8 +223,7 @@
             const topology = guard.captureStructure(sealed);
             if (!valid(full) || !valid(packed) || packed.packedMusicRefs !== 1
                 || !Number.isFinite(packed.savedAt) || !Array.isArray(topology.musicRefs)) return held();
-            const projected = { ...topology, packedMusicRefs: 1,
-                musicRefs: topology.musicRefs.map(ref => fields.map(field => ref[field] ?? null)) };
+            const projected = JSON.parse(guard.encodeLegacyStructure(topology));
             delete projected.savedAt;
             const { savedAt, ...owned } = packed;
             if (canonical(full) !== canonical(sealed) || canonical(owned) !== canonical(projected)

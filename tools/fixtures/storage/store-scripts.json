@@ -15,6 +15,7 @@
     "js/modules/features/data-state/data-state.apply.scoped.js",
     "js/modules/features/data-state/data-state.apply.js",
     "js/modules/features/data-state/data-state.native-reservation.js",
+    "js/modules/features/data-state/data-state.native-audio.js",
     "js/modules/features/data-state/data-state.core.js"
   ]
 }

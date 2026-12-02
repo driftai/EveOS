@@ -82,6 +82,31 @@
                 && sync.state.localStateEpoch === epoch && window.IDBStore === db && sync.requestJson === request });
     }
 
+    // The capsule already records the reviewed projection. On a recovery tab,
+    // validate the original wire and two root-bound reads without hydrating it.
+    function advanceAudio(sync, options, lease, readers) {
+        const helper = ns._nativeAudio, db = window.IDBStore, request = sync.requestJson;
+        const { readJournal, readAuthority, classify } = readers;
+        const store = sync.getStore(), state = sync.state, epoch = state.localStateEpoch;
+        const current = () => ns._modularSync === sync && sync.getStore() === store && sync.state === state
+            && state.localStateEpoch === epoch && sync.requestJson === request && ns._nativeAudio === helper
+            && window.IDBStore === db && sync.isReviewedSelectionLeaseCurrent(lease,options.id,options.generation)
+            && lease.decision === 'stage-native-audio' && lease.recoveryDigest === options.recoveryDigest;
+        const verify = async (seal,digest,targetWire) => {
+            if (!current() || lease.id !== seal.id || lease.generation !== seal.generation || lease.recoveryDigest !== digest) return false;
+            const before = await readJournal(), pending = before.pending;
+            const a = await readAuthority(), b = await readAuthority(), after = await readJournal();
+            const exact = observed => classify(pending,observed) === 'target-reviewed'
+                && observed.token === seal.generation && JSON.stringify(observed.state) === targetWire;
+            return before.ok && after.ok && pending?.kind === 'selection' && pending.id === seal.id
+                && pending.sourcePath === seal.sourceRoot && pending.targetPath === seal.destinationRoot
+                && pending.targetFingerprint === seal.targetFingerprint
+                && strictWire(pending) === strictWire(after.pending) && exact(a) && exact(b)
+                && await digestWire(pending.wire) === seal.sourceDigest && current();
+        };
+        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper });
+    }
+
     function applyExactKnowledge(plan, storage, witness, current) {
         if (!current() || !witness.current()) return false;
         const before = new Map(plan.before), after = new Map(plan.after);
@@ -135,7 +160,8 @@
         } else {
             if (existing.present !== false || !knowledgeWitness.progress.sourceExact) return retained('knowledge-progress-without-checkpoint');
             const witnesses = Object.entries(snapshot).map(([key, entry]) => ({key,accept: value => entry.present === true && exact(value,entry.value)}));
-            if (!await db.setIf(knowledgeSlot,checkpoint,() => current() && knowledgeWitness.current(),{insertOnly:true,witnesses}))
+            if (!await db.setIf(knowledgeSlot,checkpoint,() => current() && knowledgeWitness.current(),
+                {insertOnly:true,witnesses,absentKeys:['eve.modular.selection.audio.v1']}))
                 return retained('knowledge-checkpoint-not-acknowledged');
         }
         try {
@@ -194,6 +220,8 @@
                 || await digestWire(payload.knowledgeWire) !== record.knowledgePlanDigest) return held('reservation-digest-mismatch');
             if (strictWire(await db.get('eve.modular.transaction.pending.v1')) !== payload.journalWire
                 || !db.isAvailable() || window.IDBStore !== db || strictWire(await db.get(recoverySlot)) !== sealed) return held('reservation-journal-mismatch');
+            if (authority?.audio && authority.current())
+                return await authority.audio.stage({db,record,payload,original,projection,plan,audio,journal,authority,describeMirror,digestWire,held});
             if (snapshot) {
                 const slot = 'eve.modular.selection.core.v1', marker = { schema: 1, kind: 'native-core-staged', id: seal.id, recoveryDigest: record.recoveryDigest, projectionDigest: record.projectionDigest };
                 const matches = (key, value) => snapshot[key]?.present === true && strictWire(snapshot[key].value) === strictWire(value);
@@ -235,5 +263,5 @@
         } catch { return held('reservation-unverified'); }
     }
 
-    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, captureReservationRecovery, captureAuthority, inspect });
+    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, captureReservationRecovery, captureAuthority, inspect, advanceAudio });
 })();
