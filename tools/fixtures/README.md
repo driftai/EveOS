@@ -137,3 +137,12 @@ and refuses owner epoch or local witness drift. It reports source-prepared
 or destination-core-staged only while the noncore owners still match source.
 Browser storage and HTTP remain separate samples. Startup, adoption, replay,
 owner hydration and settlement have their own admission boundaries.
+
+
+Storage v19 runs the pending selection fence and clean target hydration in
+independent profiles. Reload and second-tab checks leave the journal and source
+evidence intact. Clean target controls copy exact synthetic owner values into
+empty profiles and provide a terminal fixture tombstone. The earlier hydration
+assertions still run against real owner loaders. This covers the startup
+boundary and does not prove that a production selection can reach settlement.
+The selection-store lane now requires 152 observations.

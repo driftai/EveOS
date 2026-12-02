@@ -108,6 +108,7 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity):
         from drive import run_lane
         result=run_lane(browser_repo,source,case,out,row['lane'])
         count=len(result['rows'])+sum(len(result[k]['rows']) for k in ('reload','secondTab') if result.get(k))
+        count+=sum(len(report['rows']) for report in result.get('hydration',{}).values())
         need(count==row['expected'],'BROWSER_COVERAGE_DRIFT')
         return {'status':'PASS','observations':count}
     if adapter=='context-inventory':

@@ -1,5 +1,5 @@
 // Real Store facade selection: disposable HTTP/DOM, actual capture/apply modules.
-// Initial globals are seeded only by runProbe. Fresh pages invoke the real owner loaders.
+// A pending selection and a clean target copy exercise separate startup contracts.
 // This qualifies explicit owned replacement, not full dashboard boot, mirror or settlement.
 const mirrorKey='dex-ap26-isolated-audio-mirror', mirrorFull='audioflix-recovery-v1:'+mirrorKey, mirrorStructure=mirrorFull+':structure';
 const mirrorState=rev=>({durabilityRevision:rev,durabilityUpdatedAt:1700000000000+rev,music:[{id:'fixture-song',title:'Revision '+rev,folder:'Folder',localPath:'fixture/song.mp3'}],soundboard:[],musicFolders:['Folder'],musicGroups:['Group '+rev],musicGroupMap:{'fixture-song':['Group '+rev]}});
@@ -196,29 +196,78 @@ window.runReloadProbe=async function(){
   const result=await ns.inspectReviewedSelection();check('real-selection-fresh-context-authority',result.ok&&result.id===p.id&&result.outcome==='target-reviewed');
   const target=(await ns.requestJson('/api/eve-state/modular/load')).payload,expected=ownerTarget(target.state);
   check('integrated-fresh-raw-before',(await storage.canUseIndexedDb())&&(await storage.verifyOwnerPersistence(expected)).ok===true);
-  check('integrated-fresh-core-hydration',(await loadData())===true&&same(window.links,expected.eveV22Data)&&same(window.bookmarkFolders,expected.eveV22BookmarkFolders)&&same(window.quickPins,expected.eveV22QuickPins));
-  check('integrated-fresh-config-hydration',Object.entries(expected.eveV22Config).every(([k,v])=>same(window.config[k],v)));
-  check('integrated-fresh-library-hydration',same(await lib.Storage.loadLibrary({initialOnly:true}),expected.eveLibraryData));
-  check('integrated-fresh-connections-hydration',same(await lib.ConnectionsCore.loadConnections({initialOnly:true}),expected.eveLibraryConnections));
-  check('integrated-fresh-knowledge-hydration',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
-  check('replacement-fresh-config-absent',!Object.prototype.hasOwnProperty.call(window.config,'selectionSourceOnly'));
-  check('replacement-fresh-library-absent',!Object.prototype.hasOwnProperty.call(lib.State.getAllLibraries(),'main::SourceOnly'));
-  check('replacement-fresh-knowledge-absent',localStorage.getItem('sourceonly_wikiEntries')===null&&localStorage.getItem('unrelated-fixture-key')==='keep');
-  check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
+  const before=await IDBStore.readSelectionCoreSnapshot();
+  const raw=Object.keys(expected).map(k=>['core_'+k,before['core_'+k]?.value]);
+  const guard=window.EveAudioflixStateRecovery;
+  const ownership=['test_wikiEntries','sourceonly_wikiEntries','unrelated-fixture-key',
+    ...[mirrorKey,transitionKey].flatMap(key=>[key,key+guard.STRUCTURE_SUFFIX])];
+  const local=ownership.map(key=>[key,localStorage.getItem(key)]);
+  check('pending-selection-blocks-core-hydration',(await loadData())===false
+    && window.__eveCoreStartupHold?.reason==='selection-pending');
+  check('pending-selection-preserves-owners',window.links.length===0
+    && Object.keys(window.config).length===0
+    && Object.keys(lib.State.getAllLibraries()).length===0);
   check('mirror-fresh-raw-witness',(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(3))).ok);
   check('mirror-fresh-stale-refused',!(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(mirrorKey,mirrorState(2))).ok);
   check('legacy-fresh-raw-witness',window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey,mirrorState(3)).ok&&window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(mirrorKey+'-legacy',mirrorState(3)).ok);
   const recovered={audioflix:mirrorState(1)};
-  check('mirror-fresh-native-restore',(await window.EveAudioflixRecoveryMirror.restoreConfig(recovered,mirrorKey)).restored===true&&same(recovered.audioflix,mirrorState(3)));
-  const empty=transitionTarget(), old=transitionSource(), mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery;
+  check('pending-selection-blocks-mirror-hydration',!(await window.EveAudioflixRecoveryMirror.restoreConfig(recovered,mirrorKey)).restored
+    && same(recovered.audioflix,mirrorState(1)));
+  const empty=transitionTarget(), old=transitionSource(), mirror=window.EveAudioflixRecoveryMirror;
   check('combined-fresh-target-proven',(await mirror.verifyCombinedPersistence(transitionKey,empty)).ok);
   check('combined-fresh-source-refused',!(await mirror.verifyCombinedPersistence(transitionKey,old)).ok);
-  const recoveredEmpty={audioflix:old};
-  check('combined-fresh-empty-restored',(await mirror.restoreConfig(recoveredEmpty,transitionKey)).restored===true&&same(recoveredEmpty.audioflix,empty));
-  const restoredTopology=guard.restoreStructure(transitionKey,JSON.parse(JSON.stringify(empty)));
-  check('combined-fresh-no-source-topology',restoredTopology.musicGroups.length===0&&Object.keys(restoredTopology.portHotkeys||{}).length===0&&(restoredTopology.musicClassifiers||[]).length===0);
+  const indexed=[];
+  for(const key of [mirrorFull,mirrorStructure,...['',':structure'].map(suffix=>'audioflix-recovery-v1:'+transitionKey+suffix)]){
+   const entry=await IDBStore.get(key), {body,...envelope}=entry;
+   if(!(body instanceof Blob)||body.size>1024*1024)throw Error('Unexpected synthetic mirror size');
+   indexed.push([key,envelope,body.type,[...new Uint8Array(await body.arrayBuffer())]]);
+  }
   check('real-selection-fresh-context-no-replay',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.every(x=>x.method==='GET'));
   check('real-selection-fresh-context-journal-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===p.wire);
-  return {status:'QUALIFIED',rows,requests};
+  check('pending-selection-preserves-exact-core',(await storage.verifyOwnerPersistence(expected)).ok===true
+    && same(before,await IDBStore.readSelectionCoreSnapshot())
+    && local.every(([key,value])=>localStorage.getItem(key)===value));
+  return {status:'QUALIFIED',rows,requests,hydrationInput:{id:p.id,raw,local,indexed,expected,knowledge:target.state.knowledge.scopedStorage.test.wikiEntries}};
  }catch(e){return {status:'FAIL',rows,requests,error:String(e)};}
+};
+
+// Seed only the witnessed synthetic target values into an independent profile.
+// The clear tombstone represents a terminal fixture state. No real journal is cleared.
+window.runTargetHydrationControl=async function(input){
+ const rows=[], check=(name,value)=>{rows.push({name,pass:!!value});if(!value)throw Error(name);};
+ const storage=window.EveCoreStorage,lib=window.EveLibrary,{expected}=input;
+ try{
+  check('clean-target-independent-empty-profile',(await IDBStore.keys()).length===0
+    && localStorage.length===0 && window.links.length===0 && Object.keys(window.config).length===0);
+  const journal='eve.modular.transaction.pending.v1';
+  for(const [key,value] of input.raw) {
+   if(!Object.keys(expected).some(name=>'core_'+name===key)||!await IDBStore.set(key,value))
+    throw Error('Unable to seed synthetic target owner');
+  }
+  for(const [key,envelope,type,bytes] of input.indexed){
+   if(!await IDBStore.set(key,{...envelope,body:new Blob([Uint8Array.from(bytes)],{type})}))throw Error('Unable to seed synthetic mirror');
+  }
+  for(const [key,value] of input.local)if(value!==null)localStorage.setItem(key,value);
+  if(!await IDBStore.set(journal,{schema:1,kind:'clear',id:input.id}))throw Error('Unable to seed terminal control');
+  check('clean-target-raw-and-terminal-state',(await storage.canUseIndexedDb())&&(await storage.verifyOwnerPersistence(expected)).ok===true
+    && !(await EveDataStore._modularSync.inspectTransactionRecovery()).pending
+    && (await IDBStore.inspectSelectionStartup()).ok===true);
+  check('integrated-fresh-core-hydration',(await loadData())===true&&same(window.links,expected.eveV22Data)&&same(window.bookmarkFolders,expected.eveV22BookmarkFolders)&&same(window.quickPins,expected.eveV22QuickPins));
+  check('integrated-fresh-config-hydration',Object.entries(expected.eveV22Config).every(([k,v])=>same(window.config[k],v)));
+  check('integrated-fresh-library-hydration',same(await lib.Storage.loadLibrary({initialOnly:true}),expected.eveLibraryData));
+  check('integrated-fresh-connections-hydration',same(await lib.ConnectionsCore.loadConnections({initialOnly:true}),expected.eveLibraryConnections));
+  check('integrated-fresh-knowledge-hydration',same(JSON.parse(localStorage.getItem('test_wikiEntries')),input.knowledge));
+  check('replacement-fresh-config-absent',!Object.prototype.hasOwnProperty.call(window.config,'selectionSourceOnly'));
+  check('replacement-fresh-library-absent',!Object.prototype.hasOwnProperty.call(lib.State.getAllLibraries(),'main::SourceOnly'));
+  check('replacement-fresh-knowledge-absent',localStorage.getItem('sourceonly_wikiEntries')===null&&localStorage.getItem('unrelated-fixture-key')==='keep');
+  check('integrated-fresh-raw-after',(await storage.verifyOwnerPersistence(expected)).ok===true);
+  const mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery;
+  const recovered={audioflix:mirrorState(1)};
+  check('mirror-fresh-native-restore',(await mirror.restoreConfig(recovered,mirrorKey)).restored===true&&same(recovered.audioflix,mirrorState(3)));
+  const empty=transitionTarget(), recoveredEmpty={audioflix:transitionSource()};
+  check('combined-fresh-empty-restored',(await mirror.restoreConfig(recoveredEmpty,transitionKey)).restored===true&&same(recoveredEmpty.audioflix,empty));
+  const topology=guard.restoreStructure(transitionKey,JSON.parse(JSON.stringify(empty)));
+  check('combined-fresh-no-source-topology',topology.musicGroups.length===0&&Object.keys(topology.portHotkeys||{}).length===0&&(topology.musicClassifiers||[]).length===0);
+  return {status:'QUALIFIED',rows};
+ }catch(e){return {status:'FAIL',rows,error:String(e)};}
 };

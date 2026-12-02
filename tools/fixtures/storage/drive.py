@@ -3,6 +3,13 @@ import hashlib, json, os, subprocess, sys, time
 from pathlib import Path
 H=Path(__file__).resolve().parent
 
+def check_browser_rows(report, names, error):
+    observations = report.get('rows', [])
+    if (report.get('status') != 'QUALIFIED' or [row.get('name') for row in observations] != names
+            or any(row.get('pass') is not True for row in observations)):
+        raise RuntimeError(error)
+
+
 def run_lane(repo,clone,t,out,lane):
     case=t/('http-case-'+lane);case.mkdir();ready=t/('server-ready-'+lane+'.json')
     env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}}
@@ -15,6 +22,7 @@ def run_lane(repo,clone,t,out,lane):
                 if child.poll() is not None or time.monotonic()>deadline:raise RuntimeError('Isolated HTTP startup failed')
                 time.sleep(.1)
             port=json.loads(ready.read_bytes())['port'];assert isinstance(port,int) and 0<port<65536
+            print(f'FIXTURE_SERVER {lane} | PID {child.pid} | 127.0.0.1:{port}',flush=True)
             with (out/(lane+'-browser.log')).open('wb') as b:
                 result=subprocess.run(['node',str(H/'browser.cjs'),str(repo),f'http://127.0.0.1:{port}/',str(out/(lane+'-browser.json')),lane],cwd=case,env=env,stdout=b,stderr=subprocess.STDOUT,timeout=200)
             if result.returncode:raise RuntimeError('Browser qualification exited '+str(result.returncode))
@@ -32,10 +40,13 @@ def run_lane(repo,clone,t,out,lane):
                     if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=expected_reload or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Core durable readback evidence incomplete: '+key)
             if lane in ('selection','selection-store'):
                 expected_reload=['selection-reload-durable-intent','selection-reload-authoritative-outcome','selection-reload-no-automatic-replay']
-                if lane=='selection-store': expected_reload=['integrated-fresh-empty-globals', 'real-selection-fresh-context-original-wire', 'real-selection-fresh-context-authority', 'integrated-fresh-raw-before', 'integrated-fresh-core-hydration', 'integrated-fresh-config-hydration', 'integrated-fresh-library-hydration', 'integrated-fresh-connections-hydration', 'integrated-fresh-knowledge-hydration', 'replacement-fresh-config-absent', 'replacement-fresh-library-absent', 'replacement-fresh-knowledge-absent', 'integrated-fresh-raw-after', 'mirror-fresh-raw-witness', 'mirror-fresh-stale-refused', 'legacy-fresh-raw-witness', 'mirror-fresh-native-restore', 'combined-fresh-target-proven', 'combined-fresh-source-refused', 'combined-fresh-empty-restored', 'combined-fresh-no-source-topology', 'real-selection-fresh-context-no-replay', 'real-selection-fresh-context-journal-preserved']
+                if lane=='selection-store':
+                    expected_reload=['integrated-fresh-empty-globals', 'real-selection-fresh-context-original-wire', 'real-selection-fresh-context-authority', 'integrated-fresh-raw-before', 'pending-selection-blocks-core-hydration', 'pending-selection-preserves-owners', 'mirror-fresh-raw-witness', 'mirror-fresh-stale-refused', 'legacy-fresh-raw-witness', 'pending-selection-blocks-mirror-hydration', 'combined-fresh-target-proven', 'combined-fresh-source-refused', 'real-selection-fresh-context-no-replay', 'real-selection-fresh-context-journal-preserved', 'pending-selection-preserves-exact-core']
+                    expected_hydration=['clean-target-independent-empty-profile', 'clean-target-raw-and-terminal-state', 'integrated-fresh-core-hydration', 'integrated-fresh-config-hydration', 'integrated-fresh-library-hydration', 'integrated-fresh-connections-hydration', 'integrated-fresh-knowledge-hydration', 'replacement-fresh-config-absent', 'replacement-fresh-library-absent', 'replacement-fresh-knowledge-absent', 'integrated-fresh-raw-after', 'mirror-fresh-native-restore', 'combined-fresh-empty-restored', 'combined-fresh-no-source-topology']
                 for key in ('reload','secondTab'):
-                    ev=data.get(key,{})
-                    if ev.get('status')!='QUALIFIED' or [v.get('name') for v in ev.get('rows',[])]!=expected_reload or any(v.get('pass') is not True for v in ev['rows']):raise RuntimeError('Selection journal reload/tab evidence incomplete: '+key)
+                    check_browser_rows(data.get(key,{}),expected_reload,'Selection journal reload/tab evidence incomplete: '+key)
+                    if lane=='selection-store':
+                        check_browser_rows(data.get('hydration',{}).get(key,{}),expected_hydration,'Separate target hydration evidence incomplete: '+key)
                 def fp(root):
                     files=[]
                     if not root.is_dir():raise RuntimeError('Selection witness missing')
