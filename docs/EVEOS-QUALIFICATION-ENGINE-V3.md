@@ -175,3 +175,11 @@ Known isolated DEX analyzer and ledger changes select fresh DEX contracts
 using the pinned Acorn parser through DEX_TEST_PARSER. Unknown files retain
 the existing conservative fallback. Browser, integration and release gates
 keep their existing freshness requirements.
+
+
+To include DEX graph evidence, supply `--dex-impact <receipt>` and its
+`--dex-impact-sha256 <digest>` with the affected profile. Both Git trees,
+changed-path selection and the tracked candidate paths are verified. Graph
+candidates can add obligations. They do not remove existing obligations
+or replace fresh guards. Dirty workspaces require a new immutable snapshot
+before reusing a graph plan.

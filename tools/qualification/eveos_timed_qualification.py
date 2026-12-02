@@ -17,7 +17,7 @@ import time
 
 from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
 from eveos_affected_selection import (
-    build_affected_plan, changed_files, synchronized_asset_references, validate_affected_selection,
+    build_affected_plan, changed_files, graph_impacts, synchronized_asset_references, validate_affected_selection,
 )
 from eveos_affected_passes import AffectedPasses
 from eveos_timed_qualification_execution import (
@@ -41,18 +41,24 @@ def affected_plan_for_files(files, base):
     return build_affected_plan(files, base, gate, npm)
 
 
-def affected_plan(base):
-    files = changed_files(base)
-    return build_affected_plan(files, base, gate, npm, synchronized=synchronized_asset_references(base, files))
+def affected_plan(base, impact=None):
+    direct = changed_files(base)
+    impacts = graph_impacts(base,*impact) if impact else {}
+    files = sorted(set(direct) | impacts.keys())
+    plan, metadata = build_affected_plan(files, base, gate, npm, synchronized=synchronized_asset_references(base, direct))
+    if impact:
+        metadata.update(directChangedFiles=direct,dexImpactReceiptSha256=impact[1],
+                        dexGraphCandidates=impacts,graphSubstitutesForFreshChecks=False)
+    return plan,metadata
 
 
-def gate_plan(profile, base='HEAD', validated=None):
+def gate_plan(profile, base='HEAD', validated=None, impact=None):
     validated = validated or validate_manifest()
     if profile in {'verify', 'release'}: return gate_specs(validated), {'coverage': validated}
     if profile == 'fast': return [gate('fast', npm('run', '--silent', 'test:smoke'), ('build-output',))], {}
     if profile == 'integration':
         return [gate('deep', npm('run', '--silent', 'test:deep'), ('services', 'ports', 'playwright'))], {}
-    if profile == 'affected': return affected_plan(base)
+    if profile == 'affected': return affected_plan(base, impact)
     if profile != 'nexus': raise ValueError('Supported profiles: fast, affected, integration, verify/release, nexus')
     nb = 'tools/Nexus-Browser'
     plan = [gate('guardrails', npm('run', '--silent', 'test:guardrails'), ('build-output',), category='build-dependent')]
@@ -147,12 +153,12 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'gates': results, 'dynamicResultsCached': False, 'publicationPerformed': False}
 
 
-def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False):
+def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False, impact=None):
     begun = time.monotonic()
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     validated = validate_manifest()
     fingerprint, fingerprint_material = source_fingerprint(validated)
-    gates, metadata = gate_plan(profile, base, validated)
+    gates, metadata = gate_plan(profile, base, validated, impact)
     validate_gate_graph(gates)
     evidence.mkdir(parents=True, exist_ok=False)
     previous = prior_report(profile, evidence)
@@ -259,6 +265,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', choices=['fast','affected','integration','verify','release','nexus'], default='verify')
     parser.add_argument('--base', default='HEAD', help='Git base for affected selection. Defaults to local changes.')
+    parser.add_argument('--dex-impact',type=Path,help='Add candidates from exact DEX invalidation evidence.')
+    parser.add_argument('--dex-impact-sha256',help='SHA-256 witness for the supplied DEX impact file.')
     parser.add_argument('--plan', action='store_true', help='Print the selected commands as JSON without executing them.')
     parser.add_argument('--fresh', action='store_true', help='Run affected checks without reusing local passes.')
     parser.add_argument('--verbose', action='store_true', help='Show per-gate progress in the affected profile.')
@@ -270,9 +278,12 @@ def main():
     if args.self_test: return self_test()
     if not (5 <= args.heartbeat <= 120) or not (60 <= args.timeout <= 14400):
         parser.error('Heartbeat must be 5..120 seconds; slow-warning must be 60..14400 seconds.')
+    if bool(args.dex_impact) != bool(args.dex_impact_sha256) or (args.dex_impact and args.profile!='affected'):
+        parser.error('DEX impact requires both its file and SHA-256 and the affected profile.')
+    impact = (args.dex_impact,args.dex_impact_sha256) if args.dex_impact else None
     if args.plan:
         try:
-            gates, metadata = gate_plan(args.profile, args.base)
+            gates, metadata = gate_plan(args.profile, args.base, impact=impact)
             validate_gate_graph(gates)
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.error(str(error))
@@ -282,7 +293,7 @@ def main():
     evidence = EVIDENCE/f'{args.profile}-{stamp}'
     try:
         report = run(args.profile, evidence, jobs=args.jobs, heartbeat=args.heartbeat,
-                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose)
+                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose, impact=impact)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     return 0 if report['status'] == 'PASS' else 1

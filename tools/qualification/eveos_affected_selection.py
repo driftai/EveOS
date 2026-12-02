@@ -1,5 +1,6 @@
 """Proportional affected-test selection for EveOS qualification."""
 
+import hashlib
 import json
 import os
 import re
@@ -110,6 +111,46 @@ DEX_TESTS = frozenset('assessment awareness calibration cell_review clause_bound
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/test_cache_renewal.cjs'})
+
+
+def graph_impacts(base, receipt, digest, root=ROOT):
+    """Augment existing selection with exact, independently pinned DEX graph impacts."""
+    if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
+        raise ValueError('A matching SHA-256 is required for a DEX impact receipt')
+    with receipt.open('rb') as stream:
+        raw = stream.read(4 * 1024 * 1024 + 1)
+    if len(raw)>4 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('DEX impact receipt does not match its supplied digest')
+    data = json.loads(raw)
+    if not isinstance(data,dict):
+        raise ValueError('Invalid DEX impact receipt')
+    data = data.get('cells',data)
+    if not isinstance(data,dict) or data.get('schema')!='eveos.dex.invalidation-plan.v1':
+        raise ValueError('Unsupported DEX impact receipt')
+    if _git(root,'status','--porcelain=v1','-z','--untracked-files=all'):
+        raise ValueError('DEX impact receipt must match a clean candidate checkout')
+    fork = _comparison_base(base,root)
+    refs = (fork+'^{tree}','HEAD^{tree}')
+    trees = [_git(root,'rev-parse',ref).strip().decode('ascii') for ref in refs]
+    if [data.get('oldTree'),data.get('newTree')] != trees:
+        raise ValueError('DEX impact receipt refers to different trees')
+    def paths(tree):
+        return {os.fsdecode(path) for path in _git(root,'ls-tree','-rz','--name-only',tree).split(b'\0') if path}
+    old_paths,new_paths = map(paths,trees)
+    selected = {}
+    if not isinstance(data.get('candidates'),list):
+        raise ValueError('DEX impact receipt is missing its candidates')
+    for row in data['candidates']:
+        if not isinstance(row,dict) or not isinstance(row.get('path'),str):
+            raise ValueError('DEX impact receipt contains an invalid candidate')
+        path,state,reasons = row['path'],row.get('state'),row.get('reasons')
+        present = ((state=='retired' and path in old_paths and path not in new_paths)
+                   or (state=='reassessment-candidate' and path in new_paths))
+        if (not present or not isinstance(reasons,list) or not reasons
+                or not all(isinstance(reason,str) for reason in reasons) or path in selected):
+            raise ValueError('DEX impact receipt contains a foreign or invalid cell')
+        selected[path] = reasons
+    return selected
 
 
 def _local_only(path):

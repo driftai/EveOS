@@ -1,4 +1,5 @@
 """Hermetic Qualification Engine v3 invariants; never starts EveOS services."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -126,6 +127,39 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
+
+    def test_graph_augmentation_requires_bound_clean_trees(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-dex-guided-') as folder:
+            parent = pathlib.Path(folder)
+            root = parent/'repo'
+            root.mkdir()
+            evidence = parent/'impact.json'
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, stderr=subprocess.DEVNULL).decode().strip()
+
+            git('init')
+            (root/'a.js').write_text('fixture dependency')
+            git('add','--','a.js')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                '-c','core.hooksPath=.fixture-hooks','commit','-m','fixture')
+            head_tree = git('rev-parse','HEAD^{tree}')
+            receipt = dict(schema='eveos.dex.invalidation-plan.v1',oldTree=head_tree,newTree=head_tree,
+                           candidates=[dict(path='a.js',state='reassessment-candidate',reasons=['dependent:script-event-candidate'])])
+            def write_artifact():
+                evidence.write_text(json.dumps(receipt),encoding='utf-8')
+                return hashlib.sha256(evidence.read_bytes()).hexdigest()
+            digest=write_artifact()
+            self.assertEqual(runner.graph_impacts('HEAD',evidence,digest,root),
+                             {'a.js':['dependent:script-event-candidate']})
+            with self.assertRaisesRegex(ValueError,'supplied digest'):
+                runner.graph_impacts('HEAD',evidence,'0'*64,root)
+            receipt['candidates'][0]['path']='outside.js'
+            with self.assertRaisesRegex(ValueError,'foreign or invalid'):
+                runner.graph_impacts('HEAD',evidence,write_artifact(),root)
+            (root/'a.js').write_text('dirty')
+            with self.assertRaisesRegex(ValueError,'clean candidate'):
+                runner.graph_impacts('HEAD',evidence,digest=write_artifact(),root=root)
 
     def test_scoped_pass_reuse_observes_inputs_environment_and_failure(self):
         with tempfile.TemporaryDirectory(prefix='eveos-pass-reuse-') as folder, \
