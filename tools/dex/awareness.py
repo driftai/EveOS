@@ -10,7 +10,7 @@ import sys
 from ledger import validate
 from snapshot import snapshot
 from ledger_genesis import canonical, profiles_from_draft
-from relationships import inspect
+from relationships import connected_browser_roles, inspect, literal_browser_roles
 
 SCHEMA = 'eveos.dex.awareness.v1'
 
@@ -47,6 +47,7 @@ def build_graph(root, ref, draft, profiles):
     paths={e.path for e in entries}
     if len(bypath)!=len(profiles) or set(records)!=paths or set(bypath)!=paths: raise ValueError('Coverage mismatch')
     nodes, edges, keys, duplicate = [], set(), defaultdict(set), defaultdict(list)
+    browser_roles = defaultdict(lambda: {'read':set(), 'write':set()})
     total=0
     env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0',GIT_NO_REPLACE_OBJECTS='1')
@@ -70,6 +71,12 @@ def build_graph(root, ref, draft, profiles):
                     if text is None: reason='nontext-metadata-only'
                     else:
                         links,names,flags=inspect(e.path,text,paths,p['category'])
+                        if p['category']=='source-candidate':
+                            roles, role_flags = literal_browser_roles(e.path,text)
+                            flags = sorted(set(flags) | role_flags)
+                            for family,action,name in roles:
+                                key = hashlib.sha256(name.encode()).hexdigest()
+                                browser_roles[family,key][action].add(r['id'])
                         for target,kind in links: edges.add((r['id'],records[target]['id'],kind))
                         if p['category']=='source-candidate':
                             for name in names: keys[hashlib.sha256(name.encode()).hexdigest()].add(r['id'])
@@ -81,6 +88,11 @@ def build_graph(root, ref, draft, profiles):
             if proc.wait()!=0: raise ValueError('Git object reader failed')
         except BaseException:
             proc.kill();raise
+    role_edges, omitted_roles = connected_browser_roles(browser_roles)
+    edges.update(role_edges)
+    for node in nodes:
+        if node['id'] in omitted_roles:
+            node['flags'] = sorted(set(node['flags']) | {'browser-role-edge-budget'})
     groups=[dict(kind='name-overlap-candidate',key=k,ids=sorted(v)) for k,v in sorted(keys.items())]
     groups.extend(dict(kind='exact-blob-candidate',key=k,ids=sorted(v)) for k,v in sorted(duplicate.items()))
     return dict(schema=SCHEMA,commit=commit,tree=tree,analyzerIdentity=analyzer_identity(),nodes=nodes,

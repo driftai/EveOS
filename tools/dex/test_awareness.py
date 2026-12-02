@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 import uuid
-from relationships import inspect,resolve
+from relationships import connected_browser_roles, inspect, literal_browser_roles, resolve
 from awareness import build_graph, summarize, SCHEMA
 from invalidation import plan,index
 from snapshot import snapshot
@@ -36,6 +36,32 @@ class AwarenessTests(unittest.TestCase):
                          inspect('src/a.js', 'import("./b.js", options)', files, 'source-candidate')[2])
         _, _, py_flags = inspect('src/app.py', 'importlib.import_module(name)', set(), 'source-candidate')
         self.assertIn('dynamic-module-reference-candidate', py_flags)
+
+    def test_typed_literal_roles_qualify_only_candidate_relationships(self):
+        script = """
+        document.addEventListener("eve:test", handler);
+        window.dispatchEvent(new CustomEvent('eve:ready', {detail: payload}));
+        localStorage.getItem("state");
+        window.localStorage.setItem(key, value);
+        """
+        roles,flags=literal_browser_roles('src/test.js',script)
+        self.assertEqual(roles,{('event','read','eve:test'),('event','write','eve:ready'),
+                                ('browser-storage','read','state')})
+        self.assertIn('computed-browser-storage-reference-candidate',flags)
+        edges,unknown=connected_browser_roles({
+            ('browser-storage','hash'):{'read':{'browser','same'}, 'write':{'writer','same'}},
+            ('event','other'):{'read':{'consumer'}, 'write':{'producer'}},
+        })
+        self.assertIn(('browser','writer','shared-browser-storage-candidate'),edges)
+        self.assertIn(('consumer','producer','script-event-candidate'),edges)
+        self.assertNotIn(('same','same','shared-browser-storage-candidate'),edges)
+        self.assertFalse(unknown)
+
+    def test_large_role_fanout_remains_unknown(self):
+        users={str(index) for index in range(300)}
+        edges,unknown=connected_browser_roles({('event','hash'):{'read':users, 'write':{'producer'}}})
+        self.assertFalse(edges)
+        self.assertEqual(unknown,users|{'producer'})
 
     def test_python_relative(self):
         edges,names,_=inspect('src/a.py','from . import b\ndef advance_queue(): pass',{'src/a.py','src/b.py'},'source-candidate')

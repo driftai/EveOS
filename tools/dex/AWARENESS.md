@@ -18,3 +18,10 @@ preserves the IDs it receives. Supply reviewed profiles explicitly when
 available. Computed JavaScript module specifiers and Python import calls
 are flagged as unresolved relationship candidates. Both sensors are
 conservative and do not establish capability, reachability or removal authority.
+
+
+Literal browser storage writers/readers and custom event emitters/listeners
+now contribute typed candidate edges. The graph aggregates by hashed
+literals and keeps computed keys and over-budget fanout explicit. These
+edges expand candidate invalidation. They do not establish same-origin
+execution, event delivery or shared state ownership on their own.

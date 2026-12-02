@@ -17,6 +17,47 @@ MD_LINK = re.compile(r'\]\(([^\s)#]{1,300})(?:#[^)]*)?\)')
 GENERIC = {'main','init','setup','run','start','stop','test','config','default','handler','index','render'}
 
 
+# These patterns only produce candidate relationships. Scope, dispatch,
+# service origin and indirect callers cannot be established lexically.
+ROLE_CALLS = (
+    ('event','write',re.compile(r'\bnew\s+CustomEvent\s*\(')),
+    ('event','read',re.compile(r'\baddEventListener\s*\(')),
+    ('browser-storage','write',re.compile(r'\b(?:window\.)?localStorage\.(?:setItem|removeItem)\s*\(')),
+    ('browser-storage','read',re.compile(r'\b(?:window\.)?localStorage\.getItem\s*\(')),
+)
+ROLE_LITERAL = re.compile(r"""\s*(['"])([A-Za-z0-9_.:-]{1,160})\1\s*(?=[,)])""")
+ROLE_LIMIT = 256
+ROLE_EDGE_BUDGET = 100000
+
+
+def literal_browser_roles(path, text):
+    if PurePosixPath(path).suffix.lower() not in JS and not path.endswith('.js.part'):
+        return set(), set()
+    roles, flags = set(), set()
+    for family, action, call in ROLE_CALLS:
+        for occurrence in call.finditer(text):
+            literal = ROLE_LITERAL.match(text, occurrence.end())
+            if literal:
+                roles.add((family, action, literal[2]))
+            else:
+                flags.add('computed-'+family+'-reference-candidate')
+    return roles,flags
+
+
+def connected_browser_roles(registry):
+    """Join same-literal data producers and consumers with bounded coverage."""
+    edges, unknown = set(), set()
+    for (family, _), actors in sorted(registry.items()):
+        readers, writers = actors['read'], actors['write']
+        if (len(readers | writers)>ROLE_LIMIT or
+                len(readers)*len(writers)+len(edges)>ROLE_EDGE_BUDGET):
+            unknown.update(readers | writers)
+            continue
+        kind = 'script-event-candidate' if family=='event' else 'shared-browser-storage-candidate'
+        edges.update((reader,writer,kind) for reader in readers for writer in writers if reader!=writer)
+    return edges,unknown
+
+
 def resolve(paths, source, value, *, relative=False):
     if ':' in value or '\\' in value or '\x00' in value:
         return []
