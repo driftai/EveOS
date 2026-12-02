@@ -92,7 +92,7 @@ def build_graph(root, ref, draft, profiles):
     edges.update(role_edges)
     for node in nodes:
         if node['id'] in omitted_roles:
-            node['flags'] = sorted(set(node['flags']) | {'browser-role-edge-budget'})
+            node['flags'] = sorted(set(node['flags']) | {'browser-role-unresolved-or-budget'})
     groups=[dict(kind='name-overlap-candidate',key=k,ids=sorted(v)) for k,v in sorted(keys.items())]
     groups.extend(dict(kind='exact-blob-candidate',key=k,ids=sorted(v)) for k,v in sorted(duplicate.items()))
     return dict(schema=SCHEMA,commit=commit,tree=tree,analyzerIdentity=analyzer_identity(),nodes=nodes,

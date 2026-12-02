@@ -15,11 +15,14 @@ assert Path(facade.__file__).resolve()==source/'server_modules/eve_state_store.p
 assert facade.get_active_store_root()==case/'data/modular-state'
 base=source/'js/modules/features/modular-state-sync'
 store_assets=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())
-names=['capture.codec','capture.full','capture.cache','shared','engine.sync','api.context.sync']
+names=['capture.codec','capture.full','capture.cache','shared','engine.sync','selection-owners','api.context.sync']
 files={f'/module/{x}.js':base/f'modular-state-sync.{x}.js' for x in names}
 files['/module/api.context.sync.js']=source/store_assets['selectionShared']['contextSync']
 files['/module/api.store.js']=base/'modular-state-sync.api.store.js'
 files['/idb.js']=source/store_assets['selectionShared']['idb']
+files['/idb-promotion.js']=source/store_assets['selectionShared']['idbPromotion']
+files['/module/selection-owners.js']=source/store_assets['selectionShared']['selectionOwners']
+idb_html='<script src="/idb-promotion.js"></script><script src="/idb.js"></script>'
 files['/probe.js']=Path(__file__).with_name('restore-probe.js' if lane=='restore' else ('backup-probe.js' if lane=='backup' else ('probe.js' if lane=='synthetic' else 'store-probe.js')))
 if lane=='selection-store': files['/probe.js']=Path(__file__).with_name('selection-store-probe.js')
 if lane=='selection': files['/probe.js']=Path(__file__).with_name('selection-browser-probe.js')
@@ -28,7 +31,7 @@ intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(
 if lane in ('backup','restore','settings','selection','selection-store'):
     intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
 if lane in ('core-persist','selection-store'):
-    core_html='<script src="/idb.js"></script>'
+    core_html=idb_html
     for name in ('storage.runtime.shared','storage.runtime.backend','storage.runtime.io','storage.delta','storage','storage.load'):
         key=f'/core/{name}.js';files[key]=source/'js/modules/core'/f'{name}.js';core_html+=f'<script src="{key}"></script>'
     for name in ('library-state.js','library-storage.js','library-connections-components/lc-state.js'):
@@ -55,7 +58,7 @@ if lane=='settings':
         key=f'/settings/{name}.js';files[key]=source/'js/modules/modals'/f'modal-settings.modular.{name}.js';settings+=f'<script src="{key}"></script>'
     files['/module/core.js']=base/'modular-state-sync.core.js'
     settings='<script>Object.assign(window.EveDataStore._modularSync,window.EveDataStore._modularSync.contextSyncApi,{apiReady:true,init:()=>{}});</script><script src="/module/core.js"></script>'+settings
-html=(intro+('' if lane=='selection-store' else '<script src="/idb.js"></script>')+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script>'+settings+'<script src="/probe.js"></script>').encode()
+html=(intro+('' if lane=='selection-store' else idb_html)+''.join(f'<script src="/module/{x}.js"></script>' for x in names)+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script>'+settings+'<script src="/probe.js"></script>').encode()
 if lane=='core-persist': html=('<!doctype html><meta charset="utf-8">'+core_html+'<script src="/probe.js"></script>').encode()
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass

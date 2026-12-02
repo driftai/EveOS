@@ -88,7 +88,8 @@
         const helper = ns._nativeAudio, db = window.IDBStore, request = sync.requestJson;
         const { readJournal, readAuthority, classify } = readers;
         const store = sync.getStore(), state = sync.state, epoch = state.localStateEpoch;
-        const archive = options.decision === 'archive-native-selection';
+        const promote = options.decision === 'promote-native-terminal';
+        const archive = promote || options.decision === 'archive-native-selection';
         const current = () => ns._modularSync === sync && sync.getStore() === store && sync.state === state
             && state.localStateEpoch === epoch && sync.requestJson === request && ns._nativeAudio === helper
             && window.IDBStore === db && sync.isReviewedSelectionLeaseCurrent(lease,options.id,options.generation)
@@ -106,7 +107,15 @@
                 && strictWire(pending) === strictWire(after.pending) && exact(a) && exact(b)
                 && await digestWire(pending.wire) === seal.sourceDigest && current();
         };
-        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper, archive, lease });
+        // After atomic promotion the pending journal no longer exists. Verify the
+        // same reviewed root against the immutable original journal instead.
+        const verifyTerminal = async (record,targetWire) => {
+            if (!current()) return false;
+            const a = await readAuthority(), b = await readAuthority();
+            return [a,b].every(observed => classify(record,observed)==='target-reviewed'
+                && observed.token===lease.generation && JSON.stringify(observed.state)===targetWire) && current();
+        };
+        return inspect(store.isReviewedSelectionShape, {}, { current, verify, verifyTerminal, audio:helper, archive, promote, archiveDigest:options.archiveDigest, lease });
     }
 
     function applyExactKnowledge(plan, storage, witness, current) {
@@ -265,5 +274,15 @@
         } catch { return held('reservation-unverified'); }
     }
 
-    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, captureReservationRecovery, captureAuthority, inspect, advanceAudio });
+    function dispatchReviewedNativeAction(options, decision) {
+        const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
+        if (options?.decision !== decision || options.confirmed !== true
+            || (['promote-native-terminal','inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.archiveDigest || ''))
+            || (['inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.hydrationDigest || ''))
+            || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
+            return Promise.resolve({ ok:false, writeAuthorized:false, settlementAuthorized:false });
+        return preview(Object.freeze({ ...options }), ['inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) ? 'native-terminal-inspect' : 'native-audio');
+    }
+
+    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, dispatchReviewedNativeAction });
 })();

@@ -14,6 +14,10 @@ def fixture():
 class ContextTests(unittest.TestCase):
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
+    def test_global_call_membership_and_invalidation(self):
+        g=fixture();g['edges'][2]['kind']='global-function-call-candidate'
+        v=build(g);self.assertEqual(context_index(v)[1]['s'],{'entry:a','entry:b','entry:c'})
+        self.assertEqual(set(context_review(v,v,{'s'})['reviewContexts']),{'entry:a','entry:b','entry:c'})
     def test_nested_dashboard(self):
         _,_,_,parents=context_index(build(fixture()));self.assertEqual(parents['entry:c'],{'entry:a','entry:b'})
     def test_no_duplicate_global_identity(self):

@@ -41,4 +41,45 @@ class Tests(unittest.TestCase):
         rows,_,report=self.run_fixture();self.assertEqual(report['scoresIssued'],0);self.assertTrue(all(r['qualification']=='NOT_QUALIFIED' for r in rows))
 
 
+
+import hashlib
+from assessment import scope_population
+
+def obj(raw):return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+RAW=b'def f(x):\n    y = x + 1\n    z = y * 2\n    q = z - 3\n    return q\n    print(q)\n'
+class Population(unittest.TestCase):
+    def setUp(self):
+        self.raw={'a.py':RAW,'b.py':RAW,'tests/c.py':RAW,'d.js':b'const a=1;'}
+        nodes=[];self.census=[]
+        for i,(path,raw) in enumerate(self.raw.items()):
+            cid=str(i);oid=obj(raw);category='test-candidate' if path.startswith('tests') else 'source-candidate'
+            nodes.append(dict(id=cid,path=path,oid=oid,mode='100644',category=category,subsystem='fixture',coverage='candidate-analysis',flags=[]))
+            self.census.append(dict(id=cid,path=path,revision=oid,mode='100644',state='TEXT_MEASURED',bytes=len(raw),physicalLines=len(raw.splitlines()),exactObjectPeers=2 if path.endswith('.py') else 0))
+        self.graph=dict(schema='eveos.dex.awareness.v1',commit='fixture',tree='fixture-tree',nodes=nodes,edges=[],groups=[])
+    def run_scope(self,reader=None):return scope_population(self.graph,self.census,reader or (lambda r:self.raw[r['path']]),analyzer='fixture')
+    def test_population(self):
+        rows,g,s=self.run_scope();self.assertEqual(s['activeCells'],4);self.assertEqual(s['clauseObligations'],40);self.assertEqual(s['wholeClauseScoresIssued'],0);self.assertTrue(all(r['admission']=='HELD' for r in rows))
+    def test_flow(self):
+        r=self.run_scope()[0][0];self.assertEqual(r['pythonFlow']['provenUnreachableSites'],1);self.assertEqual(r['pythonFlow']['provenReachableSites'],0)
+    def test_partition(self):
+        rows,g,s=self.run_scope();self.assertEqual(len(g),1);self.assertEqual(g[0]['partition'],'source');self.assertEqual(rows[2]['definitionOverlap']['matching'],0)
+    def test_no_semantic_score(self):self.assertFalse(self.run_scope()[0][0]['definitionOverlap']['semanticRedundancyConfirmed'])
+    def test_missing_bytes(self):self.assertEqual(self.run_scope(lambda r:None)[0][0]['scopeState'],'SOURCE_UNAVAILABLE_OR_EXCLUDED')
+    def test_wrong_bytes(self):
+        with self.assertRaisesRegex(ValueError,'Source object mismatch'):self.run_scope(lambda r:b'x'*r['bytes'])
+    def test_stale_revision(self):
+        self.census[0]['revision']='bad'
+        with self.assertRaisesRegex(ValueError,'Census object mismatch'):self.run_scope()
+    def test_incomplete_population(self):
+        self.census.pop()
+        with self.assertRaisesRegex(ValueError,'Census identity mismatch'):self.run_scope()
+    def test_duplicate(self):
+        self.census.append(copy.deepcopy(self.census[0]))
+        with self.assertRaisesRegex(ValueError,'Census identity mismatch'):self.run_scope()
+    def test_excluded_never_read(self):
+        self.census[0]['state']='SENSITIVE_NAME_METADATA_ONLY';called=[]
+        self.run_scope(lambda r:(called.append(r['path']) or self.raw[r['path']]));self.assertNotIn('a.py',called)
+    def test_non_python_unknown(self):self.assertIsNone(self.run_scope()[0][3]['pythonFlow'])
+    def test_deterministic(self):self.assertEqual(self.run_scope(),self.run_scope())
+
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -280,7 +280,26 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         } catch { return null; }
     }
 
+    // Read-only queue witness; never hydrate, cancel or flush connection work.
+    function captureTerminalConnectionQuiet() {
+        const revision = _connectionStateRevision, generation = _loadConnectionsGeneration;
+        const current = () => window.EveLibrary?.ConnectionsCore === Core && !_saveConnectionsTimer
+            && !_connectionsLoadPromise && revision === _connectionStateRevision && generation === _loadConnectionsGeneration;
+        return current() ? current : null;
+    }
+
     Object.assign(Core, {
+        captureTerminalConnectionQuiet,
+        installHeldTerminalConnections(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !captureTerminalConnectionQuiet() || !Array.isArray(next)) return null;
+            const old = Core.connections, alias = window.EveLibrary.Connections;
+            const hadAlias = Object.hasOwn(window.EveLibrary, 'Connections');
+            const copy = next.map(item => ({...item}));
+            Core.connections = next;
+            window.EveLibrary.Connections = copy;
+            invalidateConnectionIndex();
+            return () => { Core.connections = old; if (hadAlias) window.EveLibrary.Connections = alias; else delete window.EveLibrary.Connections; invalidateConnectionIndex(); };
+        },
         getLinks,
         getConfig,
         saveLinks,

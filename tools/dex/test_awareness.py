@@ -57,6 +57,20 @@ class AwarenessTests(unittest.TestCase):
         self.assertNotIn(('same','same','shared-browser-storage-candidate'),edges)
         self.assertFalse(unknown)
 
+    def test_classic_global_function_roles_and_ambiguity(self):
+        definitions,flags=literal_browser_roles('src/load.js','window.Admit = async function () {};')
+        calls,_=literal_browser_roles('src/io.js','await window.Admit(); globalThis.Admit?.();')
+        self.assertIn(('global-function','write','Admit'),definitions)
+        self.assertIn(('global-function','read','Admit'),calls)
+        self.assertIn('global-function-lexical-candidate',flags)
+        registry={('global-function','Admit'):{'read':{'io','mirror'},'write':{'load'}}}
+        edges,unknown=connected_browser_roles(registry)
+        self.assertEqual(edges,{('io','load','global-function-call-candidate'),('mirror','load','global-function-call-candidate')})
+        self.assertFalse(unknown)
+        registry[('global-function','Admit')]['write'].add('other')
+        edges,unknown=connected_browser_roles(registry)
+        self.assertFalse(edges);self.assertEqual(unknown,{'io','mirror','load','other'})
+
     def test_large_role_fanout_remains_unknown(self):
         users={str(index) for index in range(300)}
         edges,unknown=connected_browser_roles({('event','hash'):{'read':users, 'write':{'producer'}}})

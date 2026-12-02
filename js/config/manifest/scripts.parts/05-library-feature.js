@@ -4,7 +4,7 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 
 window.EveModuleManifestScriptChunks.push([
     // Library Feature (Category-based entry management)
-    "js/modules/features/library/library-state.js?v=ceb4a578f2e4",
+    "js/modules/features/library/library-state.js?v=39328439889a",
     "js/modules/features/library/ratings/engine-components/engine-foundation.base.js?v=5de2a629e340",
     "js/modules/features/library/ratings/engine-components/engine-foundation.sources.js?v=a5207136a286",
     "js/modules/features/library/ratings/engine-components/engine-foundation.js?v=ed30dc90d0e3",
@@ -13,11 +13,11 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/library/ratings/engine-components/engine-derived.js?v=afb085532c2c",
     "js/modules/features/library/ratings/engine-core.js?v=88b594a8948c",
     "js/modules/features/library/ratings/engine.js?v=4c8ccb6e11a9",
-    "js/modules/features/library/library-storage.js?v=c343f3eecf17",
+    "js/modules/features/library/library-storage.js?v=ae5ce5cc7c33",
     "js/modules/features/library/entry-manager.form.js?v=ef73f4e2ce97",
     "js/modules/features/library/entry-manager.crud.js?v=d7f0fd386d87",
     "js/modules/features/library/entry-manager.js?v=75d95b294076",
-    "js/modules/features/library/library-connections-components/lc-state.js?v=fd1cae49e2eb",
+    "js/modules/features/library/library-connections-components/lc-state.js?v=7a3e60540b98",
     "js/modules/features/library/library-connections-components/lc-entry-lookup.js?v=d2fc8f64e786",
     "js/modules/features/library/library-connections-components/lc-actions.promote.js?v=19dc6787a195",
     "js/modules/features/library/library-connections-components/lc-actions.sync.js?v=10db523fe789",

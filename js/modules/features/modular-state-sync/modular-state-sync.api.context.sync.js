@@ -41,7 +41,8 @@ window.EveDataStore = window.EveDataStore || {};
         if (!db?.get || !db?.setIf || !db?.isAvailable) return { ok: false };
         try {
             const value = await db.get(key);
-            if (!db.isAvailable() || (key === JOURNAL && value?.kind !== 'selection'
+            if (!db.isAvailable() || (key === JOURNAL && await db.hasKey?.('eve.modular.selection.terminal.v1') !== false)
+                || (key === JOURNAL && value?.kind !== 'selection'
                 && (await Promise.all(selectionStages.map(stage => db.hasKey?.(stage)))).some(present => present !== false))) return { ok: false };
             if (isClear(value)) return { ok: true, pending: null, value };
             return validPending(value) ? { ok: true, pending: value, value } : { ok: false };
@@ -240,6 +241,10 @@ window.EveDataStore = window.EveDataStore || {};
     }
     async function previewReviewedSelectionAudioflix(options = {}, requireSource = false) {
         return withSelectionResolution(options, async lease => {
+            if (requireSource === 'native-terminal-inspect') return window.EveDataStore._nativeAudio?.inspectTerminal(options,lease,async (journal,wire) => {
+                const a=await readSelectionAuthority(), b=await readSelectionAuthority();
+                return [a,b].every(v=>classifySelection(journal,v)==='target-reviewed'&&v.token===lease.generation&&JSON.stringify(v.state)===wire);
+            }) ?? selectionFail();
             if (requireSource === 'native-reconcile') return ns.getStore()?.reconcileReviewedNativeOwners?.(options, lease) ?? selectionFail();
             if (requireSource === 'native-audio') return window.EveDataStore._nativeReservation?.advanceAudio(ns,options,lease,
                 { readJournal, readAuthority:readSelectionAuthority, classify:classifySelection }) ?? selectionFail();
@@ -280,66 +285,12 @@ window.EveDataStore = window.EveDataStore || {};
                 generation: observed.token, targetFingerprint: record.targetFingerprint, audioflix: JSON.parse(encoded) };
         });
     }
-    // Explicit target application is a separate stage. Keep the old wire in
-    // the pending journal even after equality: a later explicit reconciliation
-    // must independently review local/remote state before archiving it.
-    async function applyReviewedSelection(options = {}) {
-        return withSelectionResolution(options, async () => {
-            const state = ns.state, review = await reviewedSelectionLocal(options);
-            if (!review) return selectionFail();
-            const { record, observed, after, epoch } = review;
-            if (window.EveAudioflixState) return selectionFail();
-            const local = JSON.parse(after.json);
-            state.transactionConflict = 'selection-application-pending';
-            if (ns.transactionEquivalent(local, observed.state))
-                return { ok: true, applied: false, requiresReconciliation: true, id: record.id, generation: observed.token };
-            // Never overwrite edits made after capturing the original source.
-            if (!ns.transactionEquivalent(local, JSON.parse(record.wire)) || epoch !== state.localStateEpoch) return selectionFail();
-            state.applyingRemoteState = true;
-            try {
-                if (ns.getStore()?.applyReviewedState?.(observed.state) !== true) return selectionFail();
-                ns.invalidateLocalStateHash?.();
-                ns.refreshUiAfterRemoteApply();
-                const appliedEpoch = state.localStateEpoch, applied = await selectionCapture();
-                const fresh = await readSelectionAuthority(), final = await selectionCapture(), witness = await readJournal();
-                if (appliedEpoch !== state.localStateEpoch || !selectionSame(applied, final)
-                    || classifySelection(record, fresh) !== 'target-reviewed' || fresh.token !== observed.token
-                    || !ns.transactionEquivalent(JSON.parse(final.json), fresh.state)
-                    || !witness.ok || !samePending(witness.pending, record)) return selectionFail();
-                return { ok: true, applied: true, requiresReconciliation: true, id: record.id, generation: fresh.token };
-            } finally { state.applyingRemoteState = false; }
-        });
-    }
-    async function persistReviewedSelectionOwners(options = {}) {
-        return withSelectionResolution(options, async () => {
-            const state = ns.state, review = await reviewedSelectionLocal(options);
-            if (!review) return selectionFail();
-            const { record, observed, after } = review, storage = window.EveCoreStorage;
-            if (!ns.transactionEquivalent(JSON.parse(after.json), observed.state)
-                || typeof storage?.captureOwnerPersistence !== 'function'
-                || typeof storage?.flushOwnerPersistence !== 'function') return selectionFail();
-            state.transactionConflict = 'selection-owner-persistence-pending';
-            const expected = storage.captureOwnerPersistence();
-            if (!expected) return selectionFail();
-            const acknowledged = await storage.flushOwnerPersistence(expected);
-            if (acknowledged?.ok !== true || acknowledged.keysVerified !== 7 || acknowledged.passes !== 2) return selectionFail();
-            // Owner save events may advance the local epoch. Reacquire the
-            // complete target and journal witness rather than accepting the old one.
-            const fresh = await reviewedSelectionLocal(options);
-            if (!fresh || !samePending(fresh.record, record) || !selectionSame(after, fresh.after)
-                || fresh.observed.token !== observed.token
-                || !ns.transactionEquivalent(JSON.parse(fresh.after.json), fresh.observed.state)) return selectionFail();
-            const persisted = await storage.verifyOwnerPersistence(expected);
-            const final = await reviewedSelectionLocal(options);
-            if (persisted?.ok !== true || persisted.keysVerified !== 7 || persisted.passes !== 2 || !final
-                || !samePending(final.record, record) || !selectionSame(fresh.after, final.after)
-                || final.epoch !== fresh.epoch
-                || JSON.stringify(storage.captureOwnerPersistence()) !== JSON.stringify(expected)) return selectionFail();
-            // Keep the original wire. This does not attest AudioFlix mirrors,
-            // nonparticipating tabs or complete dashboard boot hydration.
-            return { ok: true, ownersPersisted: true, requiresReconciliation: true, id: record.id, generation: observed.token };
-        });
-    }
+    const ownerActions = ns.createReviewedSelectionOwnerActions?.(ns, {
+        withSelectionResolution, reviewedSelectionLocal, selectionFail, selectionCapture, readSelectionAuthority,
+        readJournal, selectionSame, classifySelection, samePending
+    });
+    const applyReviewedSelection = ownerActions?.applyReviewedSelection ?? (async () => selectionFail());
+    const persistReviewedSelectionOwners = ownerActions?.persistReviewedSelectionOwners ?? (async () => selectionFail());
     async function resolveReviewedSelection(options = {}) {
         return withSelectionResolution(options, async () => {
             const state = ns.state, review = await reviewedSelectionLocal(options);

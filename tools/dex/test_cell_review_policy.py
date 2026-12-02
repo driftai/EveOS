@@ -50,14 +50,31 @@ class PinnedReviewContract(unittest.TestCase):
     def test_maintainable_scope_and_population_bounds(self):
         rows, report = self.assess()
         row = next(row for row in rows if row['path']=='a.js')
-        self.assertEqual(row['admission'],'REVIEWED_SCOPE_ELIGIBLE')
+        self.assertEqual(row['admission'],'HELD')
+        self.assertEqual(row['scopeDisposition'],'REVIEWED_SCOPE_ELIGIBLE')
+        self.assertIn('CLAUSE_DENOMINATOR_UNVERIFIED',row['holds'])
+        self.assertEqual(report['wholeClauseBounds']['dead-code'],[0,100])
         self.assertEqual(row['clauses']['dead-code']['disposition'],'MAINTAINABLE')
         self.assertEqual(row['clauses']['dup-code']['range'],[15,15])
         summary = next(r for r in report['aggregates'] if r['kind']=='dead-code')
         self.assertEqual(summary['equalCellBounds'],[42.5,92.5])
         self.assertEqual(summary['sizeWeightedBounds'],[8.5,98.5])
         self.assertEqual(summary['applicabilityUnknownCells'],1)
-        self.assertEqual(report['heldCells'],1)
+        self.assertEqual(report['heldCells'],2)
+
+    def test_token_pass_scope_cannot_issue_admission(self):
+        for scope in self.scope['scopes']:
+            scope['units']=['u0']
+            observation=self.witnesses['observations.json',scope['id'],scope['kind']]
+            observation['scopeFingerprint']=sha(canonical(scope))
+            observation['results']={'u0':'PASS'}
+            claim=next(r for r in self.review['cells'][0]['clauses'] if r['kind']==scope['kind'])
+            claim['claimSha256']=sha(canonical(observation))
+        rows,report=self.assess()
+        row=next(r for r in rows if r['path']=='a.js')
+        self.assertEqual(row['admission'],'HELD')
+        self.assertIn('CLAUSE_DENOMINATOR_UNVERIFIED',row['holds'])
+        self.assertEqual(report['wholeClauseBounds']['dead-code'],[0,100])
 
     def test_findings_and_unwitnessed_scopes_hold(self):
         claim = self.review['cells'][0]['clauses'].pop()
@@ -67,7 +84,7 @@ class PinnedReviewContract(unittest.TestCase):
         ref['claimSha256'] = sha(canonical(observation))
         rows,report = self.assess()
         reviewed = next(row for row in rows if row['path']=='a.js')
-        self.assertEqual(reviewed['holds'],['EVIDENCE_INCOMPLETE','DISQUALIFYING_FINDING'])
+        self.assertEqual(reviewed['holds'],['EVIDENCE_INCOMPLETE','DISQUALIFYING_FINDING','CLAUSE_DENOMINATOR_UNVERIFIED'])
         summary = next(r for r in report['aggregates'] if r['kind']==claim['kind'])
         self.assertEqual(summary['units'][0]['bounds'],[0,100])
         self.assertEqual(summary['units'][0]['eligible'],20)

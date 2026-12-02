@@ -9,7 +9,7 @@ from interconnectivity import build, context_index
 from ledger_genesis import canonical
 
 POLICY = 'eveos.dex.assessment-observations.v1'
-RELATION = {'js-module-candidate','python-import-candidate','literal-reference-candidate'}
+RELATION = {'js-module-candidate','python-import-candidate','literal-reference-candidate','global-function-call-candidate'}
 CODE = {'source-candidate','source-fragment','script-candidate','git-hook'}
 
 
@@ -67,6 +67,76 @@ def assess(graph, view, assets, *, analyzer):
             reviewFlags=flags,clauses={k:dict(state='UNASSESSED',score=None) for k in ('dead-file','dead-code','dup-code','outdated-code')},qualification='NOT_QUALIFIED'))
     report=dict(schema=POLICY,commit=graph['commit'],tree=graph['tree'],evidenceFingerprint=fingerprint,records=len(records),categories=dict(categories),reviewCounts=dict(counts),healthScore=None,qualification='NOT_QUALIFIED',scoresIssued=0,status='DEX04A_OBSERVATIONS_PASS')
     return records,dict(sorted(queues.items())),report
+
+
+# Independent source-derived subscopes. These observations cannot qualify a whole clause.
+def scope_population(graph, census, reader, *, analyzer):
+    from flow_evidence import python_sites, bounded
+    from structural_measurement import definitions, partition
+    from cell_review import CLAUSES
+    from pathlib import PurePosixPath
+    nodes = index(graph)
+    byid = {r['id']:r for r in census}
+    if len(byid)!=len(census) or set(byid)!=set(nodes):
+        raise ValueError('Census identity mismatch')
+    if len({r['path'] for r in census})!=len(census):
+        raise ValueError('Census path collision')
+    edge_keys = {(e['source'],e['target'],e['kind']) for e in graph['edges']}
+    if len(edge_keys)!=len(graph['edges']): raise ValueError('Duplicate relationship evidence')
+    inbound = defaultdict(set)
+    for e in graph['edges']:
+        if e['source']!=e['target']:
+            inbound[e['target']].add((e['source'],e['kind']))
+    rows=[]; groups=defaultdict(list); matched=defaultdict(set)
+    for cid,n in sorted(nodes.items()):
+        c=byid[cid]
+        if (c['path'],c['mode'],c['revision'])!=(n['path'],n['mode'],n['oid']):
+            raise ValueError('Census object mismatch')
+        lane=partition(n); refs=inbound[cid]
+        row=dict(id=cid,path=n['path'],revision=n['oid'],mode=n['mode'],category=n['category'],partition=lane,
+            censusState=c['state'],physicalLines=c['physicalLines'],exactObjectPeers=c['exactObjectPeers'],
+            incomingFunctionalCandidates=len({a for a,k in refs if k in RELATION and nodes[a]['category'] in CODE|{'configuration'}}),
+            incomingTestCandidates=len({a for a,k in refs if k=='test-reference-candidate' or nodes[a]['category']=='test-candidate'}),
+            incomingDocumentationCandidates=len({a for a,k in refs if k=='documentation-reference-candidate' or nodes[a]['category']=='documentation'}),
+            pythonFlow=None,pythonDefinitions=None,scopeState='OUTSIDE_PYTHON_SENSOR',
+            obligations={k:'INDEPENDENT_SEMANTIC_REVIEW_REQUIRED' for k in sorted(CLAUSES)},admission='HELD')
+        if lane and PurePosixPath(n['path']).suffix.lower()=='.py':
+            row['scopeState']='SOURCE_UNAVAILABLE_OR_EXCLUDED'
+            if c['state']=='TEXT_MEASURED' and n['coverage']=='candidate-analysis':
+                raw=reader(c)
+                if raw is not None:
+                    if len(raw)!=c['bytes'] or hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()!=n['oid']:
+                        raise ValueError('Source object mismatch')
+                    text=raw.decode('utf-8-sig')
+                    if len(text.splitlines())!=c['physicalLines'] or '\0' in text:
+                        raise ValueError('Census text mismatch')
+                    flow=bounded(python_sites(text));row['pythonFlow']=flow
+                    row['scopeState']=flow['state']
+                    if flow['state'] in ('MEASURED','NO_ELIGIBLE_SITES'):
+                        units=definitions(text);row['pythonDefinitions']=units
+                        for u in units:groups[lane,u['fingerprint']].append((cid,u['ordinal']))
+        rows.append(row)
+    clones=[]
+    for (lane,key),members in sorted(groups.items()):
+        if len({cid for cid,_ in members})<2:continue
+        clones.append(dict(partition=lane,fingerprint=key,members=[dict(id=cid,ordinal=o) for cid,o in sorted(members)]))
+        for cid,o in members:matched[cid].add(o)
+    totals=defaultdict(Counter)
+    for r in rows:
+        units=r['pythonDefinitions'];hits=len(matched[r['id']]);count=None if units is None else len(units)
+        r['definitionOverlap']=dict(eligible=count,matching=hits if count is not None else None,
+            percent=round(100*hits/count,4) if count else None,semanticRedundancyConfirmed=False)
+        flow=r['pythonFlow']
+        if r['partition'] and flow is not None:
+            t=totals[r['partition']];t['cellsWithFlow']+=1;t['sites']+=flow['sites'];t['unreachableSites']+=flow['provenUnreachableSites']
+            t['eligibleDefinitions']+=count or 0;t['matchingDefinitions']+=hits
+            t['cellsWithUnreachableWitnesses']+=bool(flow['witnesses'])
+            t['cellsWithStructuralPeers']+=bool(hits)
+        r['scopeEvidenceFingerprint']=sha(canonical(dict(analyzer=analyzer,tree=graph['tree'],measurement=r)))
+    summary=dict(schema='eveos.dex.source-scope-population.v1',commit=graph['commit'],tree=graph['tree'],activeCells=len(rows),
+        analyzer=analyzer,scopeStates=dict(Counter(r['scopeState'] for r in rows)),partitions={k:dict(v) for k,v in sorted(totals.items())},
+        structuralGroups=len(clones),clauseObligations=len(rows)*len(CLAUSES),wholeClauseScoresIssued=0,genesis='HELD',lifecycleAdmission='HELD')
+    return rows,clones,summary
 
 
 def run(graph_path,context_path,asset_path,out):

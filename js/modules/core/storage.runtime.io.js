@@ -102,33 +102,34 @@
                 }
 
                 if (window.__eveCoreStartupHold) return false;
-                if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
-                const wroteFallback = this._writeLocalJson(localFallbackKey, clonedValue, options.localPruneRatio || 0.5);
-                if (mirrorLocalKey && mirrorLocalKey !== localFallbackKey) {
-                    this._writeLocalJson(mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1);
-                }
+                return await runtime.withOrdinaryFallbackGuard(() => {
+                    const wroteFallback = this._writeLocalJson(localFallbackKey, clonedValue, options.localPruneRatio || 0.5);
+                    if (mirrorLocalKey && mirrorLocalKey !== localFallbackKey) {
+                        this._writeLocalJson(mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1);
+                    }
 
-                if (wroteFallback) {
+                    if (wroteFallback) {
+                        this._setStatus({
+                            backend: 'localstorage',
+                            indexeddbAvailable: false,
+                            degraded: true,
+                            reason: this._status.reason || 'IndexedDB unavailable'
+                        });
+                        this._warnFallback('localstorage', this._status.reason);
+                        return true;
+                    }
+
+                    if (window.__eveCoreStartupHold) return false;
+                    this._memoryFallback[storageKey] = clonedValue;
                     this._setStatus({
-                        backend: 'localstorage',
+                        backend: 'memory',
                         indexeddbAvailable: false,
                         degraded: true,
-                        reason: this._status.reason || 'IndexedDB unavailable'
+                        reason: 'Persistent storage unavailable'
                     });
-                    this._warnFallback('localstorage', this._status.reason);
-                    return true;
-                }
-
-                if (window.__eveCoreStartupHold) return false;
-                this._memoryFallback[storageKey] = clonedValue;
-                this._setStatus({
-                    backend: 'memory',
-                    indexeddbAvailable: false,
-                    degraded: true,
-                    reason: 'Persistent storage unavailable'
+                    this._warnFallback('memory', 'Persistent storage unavailable');
+                    return false;
                 });
-                this._warnFallback('memory', 'Persistent storage unavailable');
-                return false;
             });
         },
 
@@ -205,6 +206,13 @@
                     return { ok: true, keysVerified: 7, passes: 2, requiresSettlement: true };
                 } finally { this._ownerFlushBusy = false; }
             } catch { return held('owner-flush-unavailable'); }
+        },
+
+        // Read-only prospective hydration; never consult legacy or memory fallbacks.
+        previewReviewedTerminalCore: async function(expected) {
+            return typeof runtime.inspectTerminalCore === 'function'
+                ? runtime.inspectTerminalCore(expected, ownerWire)
+                : {ok:false,reason:'terminal-inspector-unavailable',writeAuthorized:false,settlementAuthorized:false};
         },
 
         loadJson: async function (key, defaultValue, options = {}) {
@@ -309,28 +317,29 @@
                 }
 
                 if (window.__eveCoreStartupHold) return false;
-                if (window.__eveCoreAdmissionObserved && !await window.EveCoreStartupAdmission()) return false;
-                if (this._writeLocalText(localFallbackKey, textValue, options.localPruneRatio || 0.1)) {
+                return await runtime.withOrdinaryFallbackGuard(() => {
+                    if (this._writeLocalText(localFallbackKey, textValue, options.localPruneRatio || 0.1)) {
+                        this._setStatus({
+                            backend: 'localstorage',
+                            indexeddbAvailable: false,
+                            degraded: true,
+                            reason: this._status.reason || 'IndexedDB unavailable'
+                        });
+                        this._warnFallback('localstorage', this._status.reason);
+                        return true;
+                    }
+
+                    if (window.__eveCoreStartupHold) return false;
+                    this._memoryFallback[storageKey] = textValue;
                     this._setStatus({
-                        backend: 'localstorage',
+                        backend: 'memory',
                         indexeddbAvailable: false,
                         degraded: true,
-                        reason: this._status.reason || 'IndexedDB unavailable'
+                        reason: 'Persistent storage unavailable'
                     });
-                    this._warnFallback('localstorage', this._status.reason);
-                    return true;
-                }
-
-                if (window.__eveCoreStartupHold) return false;
-                this._memoryFallback[storageKey] = textValue;
-                this._setStatus({
-                    backend: 'memory',
-                    indexeddbAvailable: false,
-                    degraded: true,
-                    reason: 'Persistent storage unavailable'
+                    this._warnFallback('memory', 'Persistent storage unavailable');
+                    return false;
                 });
-                this._warnFallback('memory', 'Persistent storage unavailable');
-                return false;
             });
         },
 

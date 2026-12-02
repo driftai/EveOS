@@ -364,6 +364,12 @@ window.EveLibrary = window.EveLibrary || {};
         pruneEmptyTransientLibraries,
         isEmptyTransientLibraryBucket,
         setAllLibraries,
+        installHeldTerminalLibraries(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !next || Array.isArray(next)) return null;
+            const old = categoryLibraries;
+            categoryLibraries = next;
+            return () => { categoryLibraries = old; };
+        },
         previewReviewedLibraryBuckets,
         getDataTypes,
         getDataType,

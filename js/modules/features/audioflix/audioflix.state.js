@@ -9,8 +9,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
     const MAX_SOUNDBOARD = 240;
     const MAX_SCOPE_BINDINGS = 20000;
     const MAX_RECENT = 60;
-    let cachedRoot = null;
-    let cachedState = null;
+    let cachedRoot = null, cachedState = null;
     let fallbackState = null;
     let revision = 0;
     let replacementIntent = null;
@@ -416,14 +415,14 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         flush: persistNow,
         replaceState,
         replaceDatapackState,
-        // Read-only: destination hotkeys use the real catalog cleaners, never the current recovery journal.
-        previewDatapackHotkeys(raw) {
-            const journal = window.EveAudioflixHotkeyJournal;
-            if (!journal?.projectDestination || !journal.hasDestinationShape(raw)) return null;
-            try {
-                const source = JSON.parse(JSON.stringify(raw));
-                return journal.projectDestination(source, boundedItems(source.soundboard, 'sound', MAX_SOUNDBOARD), boundedItems(source.music, 'music'));
-            } catch { return null; }
+        previewDatapackHotkeys: raw => window.EveAudioflixStateSchema.previewDatapackHotkeys(raw, boundedItems, MAX_SOUNDBOARD),
+        installHeldTerminalConfig(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !ns.capturePersistenceWitness('terminal-admission') || !next?.audioflix) return null;
+            const old = [window.eveState.config,cachedRoot,cachedState,fallbackState,revision];
+            window.eveState.config = next;
+            cachedRoot = next; cachedState = next.audioflix;
+            fallbackState = null; revision += 1;
+            return () => { window.eveState.config = old[0]; [cachedRoot,cachedState,fallbackState,revision] = old.slice(1); };
         },
         previewDatapackState: raw => window.EveAudioflixStateSchema.previewDestination(raw, normalize),
         addItem,
@@ -439,9 +438,10 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         // Serialize immediately; unlike durableSnapshot, this projection may retain live aliases.
         durableProjectionForSerialization: mutations.durableProjection,
         getRevision: function () { return revision; },
-        capturePersistenceWitness() {
-            const root = getConfigRoot(), state = cachedState, stamp = revision, volume = mutations.volumeWitness?.();
-            const current = () => window.EveAudioflixState === ns && !!root && root === getConfigRoot() && root === cachedRoot && !!state && state === cachedState && root.audioflix === state && stamp === revision && Number.isSafeInteger(volume) && mutations.volumeWitness?.() === volume;
+        capturePersistenceWitness(mode) {
+            const root = getConfigRoot(), state = cachedState, stamp = revision, volume = mutations.volumeWitness?.(), cold = mode === 'terminal-admission';
+            const hold = window.__eveCoreStartupHold, cache = cachedRoot, raw = root?.audioflix, fallback = fallbackState, intent = replacementIntent;
+            const current = () => window.EveAudioflixState === ns && !!root && root === getConfigRoot() && state === cachedState && stamp === revision && Number.isSafeInteger(volume) && mutations.volumeWitness?.() === volume && (cold ? !!hold && window.__eveCoreStartupHold === hold && cache === cachedRoot && raw === root.audioflix && fallback === fallbackState && !intent && !replacementIntent : root === cachedRoot && !!state && root.audioflix === state);
             return persistence.captureIdleWitness?.(current) || null;
         },
         isPersistenceWitnessCurrent: token => persistence.isIdleWitnessCurrent?.(token) === true,

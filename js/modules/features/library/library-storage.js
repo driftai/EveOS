@@ -17,6 +17,7 @@ window.EveLibrary = window.EveLibrary || {};
     let libraryLoadGeneration = 0;
     let libraryHydrated = false;
     let libraryLoadPromise = null;
+    let backupLoads = 0, backupLoadEpoch = 0;
 
     function getCoreStorage() {
         return window.EveCoreStorage || window.EveStorageRuntime?.coreStorage || null;
@@ -175,9 +176,10 @@ window.EveLibrary = window.EveLibrary || {};
     function loadBackups() {
         const legacyBackups = readLegacyJson(BACKUP_KEY, []);
         backups = Array.isArray(legacyBackups) ? legacyBackups : [];
+        backupLoads++; backupLoadEpoch++;
         return hydrateJson(BACKUP_KEY, backups, (persistedBackups) => {
             backups = Array.isArray(persistedBackups) ? persistedBackups : [];
-        });
+        }).finally(() => { backupLoads--; });
     }
 
     function saveBackups() {
@@ -298,7 +300,17 @@ window.EveLibrary = window.EveLibrary || {};
         reader.readAsText(file);
     }
 
+    // Observe pending loads and their generations without hydrating or cancelling.
+    function captureTerminalLibraryQuiet() {
+        const owner = window.EveLibrary.Storage, rev = libraryStateRevision, gen = libraryLoadGeneration, epoch = backupLoadEpoch;
+        const current = () => window.EveLibrary.Storage === owner && window.EveLibrary.State === State
+            && !libraryLoadPromise && backupLoads === 0 && libraryStateRevision === rev
+            && libraryLoadGeneration === gen && backupLoadEpoch === epoch;
+        return current() ? current : null;
+    }
+
     window.EveLibrary.Storage = {
+        captureTerminalLibraryQuiet,
         loadLibrary,
         saveLibrary,
         previewReviewedLibraryPersistence,

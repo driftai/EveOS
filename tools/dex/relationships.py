@@ -26,6 +26,12 @@ ROLE_CALLS = (
     ('browser-storage','read',re.compile(r'\b(?:window\.)?localStorage\.getItem\s*\(')),
 )
 ROLE_LITERAL = re.compile(r"""\s*(['"])([A-Za-z0-9_.:-]{1,160})\1\s*(?=[,)])""")
+# Explicit classic-script global function roles. Lexical candidates only;
+# comments, strings, dynamic dispatch and competing definitions remain uncertain.
+GLOBAL_DEF = re.compile(r'\b(?:window|globalThis)\.([A-Za-z_$][\w$]{0,159})\s*=\s*(?:async\s+)?function\b')
+GLOBAL_CALL = re.compile(r'\b(?:window|globalThis)\.([A-Za-z_$][\w$]{0,159})\s*(?:\?\.\s*)?\(')
+GLOBAL_NATIVE = {'dispatchEvent','addEventListener','removeEventListener','fetch','setTimeout',
+                 'clearTimeout','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame'}
 ROLE_LIMIT = 256
 ROLE_EDGE_BUDGET = 100000
 
@@ -41,6 +47,11 @@ def literal_browser_roles(path, text):
                 roles.add((family, action, literal[2]))
             else:
                 flags.add('computed-'+family+'-reference-candidate')
+    definitions = {m.group(1) for m in GLOBAL_DEF.finditer(text)}
+    calls = {m.group(1) for m in GLOBAL_CALL.finditer(text)} - GLOBAL_NATIVE
+    roles.update(('global-function','write',name) for name in definitions)
+    roles.update(('global-function','read',name) for name in calls)
+    if definitions or calls: flags.add('global-function-lexical-candidate')
     return roles,flags
 
 
@@ -53,7 +64,11 @@ def connected_browser_roles(registry):
                 len(readers)*len(writers)+len(edges)>ROLE_EDGE_BUDGET):
             unknown.update(readers | writers)
             continue
-        kind = 'script-event-candidate' if family=='event' else 'shared-browser-storage-candidate'
+        if family=='global-function' and len(writers)!=1:
+            unknown.update(readers | writers)
+            continue
+        kind = {'event':'script-event-candidate','browser-storage':'shared-browser-storage-candidate',
+                'global-function':'global-function-call-candidate'}[family]
         edges.update((reader,writer,kind) for reader in readers for writer in writers if reader!=writer)
     return edges,unknown
 

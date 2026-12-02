@@ -26,6 +26,71 @@
         }
     };
 
+    // A prospective terminal core snapshot is evidence, not startup permission.
+    // The caller must separately qualify owner and backend authority before activation.
+    runtime.inspectTerminalCore = async function(expected, wire) {
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        try {
+            const db = window.IDBStore, hex = /^[a-f0-9]{64}$/;
+            const id = expected?.id, epoch = expected?.epoch;
+            if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(epoch) || epoch < 1
+                || typeof expected.archiveDigest !== 'string' || !hex.test(expected.archiveDigest)
+                || typeof expected.coreDigest !== 'string' || !hex.test(expected.coreDigest)) return held('terminal-proof-invalid');
+            const marker = {schema:1,kind:'native-selection-terminal',id,epoch,archiveDigest:expected.archiveDigest,coreDigest:expected.coreDigest};
+            const keys = ['eveV22Data','eveV22BookmarkFolders','eveV22QuickPins','eveV22ConstellationDetached',
+                'eveV22Config','eveLibraryData','eveLibraryConnections'];
+            const journal = 'eve.modular.transaction.pending.v1', terminal = 'eve.modular.selection.terminal.v1';
+            const archiveKey = 'eve.modular.transaction.archive.v1.'+id;
+            const stages = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
+            const read = () => db.readSelectionCoreSnapshot({terminalId:id,includeKnowledge:true,includeAudio:true});
+            const digest = async value => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(wire(value)))), b => b.toString(16).padStart(2,'0')).join('');
+            const same = (a,b) => wire(a)===wire(b);
+            const view = await read();
+            if (!view || window.IDBStore!==db || !db.isAvailable() || view[terminal]?.present!==true
+                || !same(view[terminal].value,marker) || view[journal]?.present!==true
+                || !same(view[journal].value,{schema:1,kind:'clear',id}) || stages.some(k => view[k]?.present!==false)
+                || view[archiveKey]?.present!==true || keys.some(k => view['core_'+k]?.present!==true)) return held('terminal-core-witness-held');
+            const archive = view[archiveKey].value, {evidenceDigest,...body} = archive;
+            if (archive.schema!==1 || archive.kind!=='native-selection-archived' || archive.id!==id
+                || evidenceDigest!==marker.archiveDigest || await digest(body)!==evidenceDigest) return held('terminal-archive-mismatch');
+            const core = Object.fromEntries(keys.map(k => [k,view['core_'+k].value]));
+            if (await digest(core)!==marker.coreDigest) return held('terminal-core-digest-mismatch');
+            // Re-read the same complete IDB snapshot after async verification. No fallback,
+            // migration, localStorage writes, cache hydration or admission epoch acquisition.
+            const after = await read();
+            if (!after || window.IDBStore!==db || !db.isAvailable() || !same(after,view)) return held('terminal-snapshot-changed');
+            return {ok:true,core,epoch,id,requiresReconciliation:true,writeAuthorized:false,settlementAuthorized:false};
+        } catch { return held('terminal-core-unavailable'); }
+    };
+
+    // Fallback mutation must not race a participating selection promotion.
+    runtime.withOrdinaryFallbackGuard = async function(task) {
+        const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
+        const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+        const run = async () => {
+            if (window.__eveCoreStartupHold || coreStorage._wipeBusy) return false;
+            const db = window.IDBStore, seen = fence();
+            const legacyFile = !seen && location.protocol === 'file:' && typeof indexedDB === 'undefined';
+            if (!legacyFile && (window.__eveCoreAdmissionObserved || seen || db?.isAvailable?.())) {
+                if (typeof db?.inspectSelectionStartup !== 'function') return held('fallback-admission-unavailable');
+                let timer, result;
+                try { result = await Promise.race([db.inspectSelectionStartup(), new Promise(resolve => {
+                    timer = setTimeout(() => resolve({ok:false,reason:'fallback-admission-timeout'}),5000);
+                })]); } finally { clearTimeout(timer); }
+                if (db !== window.IDBStore || result?.ok !== true || ((seen || fence()) && result.reason === 'journal-absent'))
+                    return held(result?.ok ? 'fallback-admission-changed' : result?.reason || 'fallback-admission-unverified');
+            }
+            if (window.__eveCoreStartupHold || coreStorage._wipeBusy || (!seen && fence())) return false;
+            return task();
+        };
+        try {
+            if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function')
+                return await navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive',ifAvailable:true},lock=>lock ? run() : false);
+            if (fence()) return held('fallback-selection-lock-unavailable');
+            return await run();
+        } catch { return held('fallback-admission-unverified'); }
+    };
+
     Object.assign(coreStorage, {
         _idbKey: function (key) {
             return `${idbPrefix}${String(key || '').trim()}`;

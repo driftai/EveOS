@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from invalidation import index
 
 SCHEMA = 'eveos.dex.interconnectivity.v1'
-KINDS = {'js-module-candidate', 'python-import-candidate', 'literal-reference-candidate'}
+KINDS = {'js-module-candidate', 'python-import-candidate', 'literal-reference-candidate', 'global-function-call-candidate'}
 MAX_MEMBERSHIPS = 2_000_000
 MAX_VISITS = 10_000_000
 

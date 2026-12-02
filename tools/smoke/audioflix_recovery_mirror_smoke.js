@@ -28,10 +28,10 @@ async function transactionFixture() {
     const db = {
         objectStoreNames: { contains: () => true },
         transaction(storeName, mode, options) {
-            const req = {}, getReq = {}, keysReq = { result: [] };
+            const req = {}, getReq = {}, keysReq = { result: [] }, countReq = { result: 0 };
             const tx = { error: null, objectStore: () => ({ put: () => req, get: () => getReq,
-                delete: () => req, clear: () => req, getAllKeys: () => keysReq }) };
-            transactions.push({ tx, req, getReq, keysReq, storeName, mode, options });
+                delete: () => req, clear: () => req, getAllKeys: () => keysReq, count: () => countReq }) };
+            transactions.push({ tx, req, getReq, keysReq, countReq, storeName, mode, options });
             return tx;
         }
     };
@@ -133,7 +133,8 @@ function mirrorFixture(options = {}) {
             });
             await drain();
             assert.equal(f.transactions.length, 1);
-            const { req, tx, getReq, keysReq } = f.transactions[0];
+            const { req, tx, getReq, keysReq, countReq } = f.transactions[0];
+            countReq.onsuccess?.();
             if (operation === 'clear') { keysReq.onsuccess?.(); getReq.onsuccess?.(); }
             req.onsuccess?.({ target: { result: true } });
             await drain();
@@ -146,7 +147,8 @@ function mirrorFixture(options = {}) {
             const f = await transactionFixture();
             const pending = Promise.resolve(f.api[operation]('test-key', { value: 1 }));
             await drain();
-            const { req, tx, getReq, keysReq } = f.transactions[0];
+            const { req, tx, getReq, keysReq, countReq } = f.transactions[0];
+            countReq.onsuccess?.();
             if (operation === 'clear') { keysReq.onsuccess?.(); getReq.onsuccess?.(); }
             req.onsuccess?.();
             tx.error = new Error('synthetic transaction abort');
@@ -163,7 +165,8 @@ function mirrorFixture(options = {}) {
             previous = value; return value.revision < 2;
         }).then(result => { settled = true; return result; });
         await drain();
-        const { req, getReq, tx, mode } = f.transactions[0];
+        const { req, getReq, tx, mode, countReq } = f.transactions[0];
+        countReq.onsuccess?.();
         assert.equal(mode, 'readwrite', 'predicate read and replacement share one write transaction');
         getReq.result = { revision: 1 };
         getReq.onsuccess?.({ target: getReq });
@@ -177,7 +180,8 @@ function mirrorFixture(options = {}) {
         const f = await transactionFixture();
         const pending = f.api.setIf('conditional', { revision: 1 }, () => false);
         await drain();
-        const { getReq, tx } = f.transactions[0];
+        const { getReq, tx, countReq } = f.transactions[0];
+        countReq.onsuccess?.();
         getReq.result = { revision: 2 }; getReq.onsuccess?.({ target: getReq });
         tx.oncomplete(); assert.equal(await pending, false);
     });

@@ -390,6 +390,9 @@ window.EveDataStore = window.EveDataStore || {};
         return ns.applyState(state) === true;
     }
 
+    const reviewedNativeAudioAction = async (options, decision) => ns._nativeReservation?.dispatchReviewedNativeAction(options, decision)
+        ?? { ok:false, writeAuthorized:false, settlementAuthorized:false };
+
     window.EveDataStore.Store = {
         captureState: ns.captureState,
         captureStateSections: ns.captureStateSections,
@@ -412,6 +415,11 @@ window.EveDataStore = window.EveDataStore || {};
         isReviewedSelectionShape: reviewedShape,
         stageReviewedNativeAudio: options => reviewedNativeAudioAction(options,'stage-native-audio'),
         archiveReviewedNativeSelection: options => reviewedNativeAudioAction(options,'archive-native-selection'),
+        inspectReviewedNativeTerminal: options => reviewedNativeAudioAction(options,'inspect-native-terminal'),
+        prepareReviewedNativeTerminalHydration: options => reviewedNativeAudioAction(options,'prepare-native-terminal-hydration'),
+        inspectReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'inspect-native-terminal-admission'),
+        hydrateReviewedNativeTerminalHeld: options => reviewedNativeAudioAction(options,'hydrate-native-terminal-held'),
+        promoteReviewedNativeTerminal: options => reviewedNativeAudioAction(options,'promote-native-terminal'),
         reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
         captureReviewedAudioflixSource,
@@ -424,11 +432,4 @@ window.EveDataStore = window.EveDataStore || {};
         applyBookmarkState: ns.applyBookmarkState
     };
 
-    function reviewedNativeAudioAction(options, decision) {
-        const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
-        if (options?.decision !== decision || options.confirmed !== true
-            || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
-            return Promise.resolve({ ok:false, writeAuthorized:false, settlementAuthorized:false });
-        return preview(Object.freeze({ ...options }), 'native-audio');
-    }
 })();

@@ -331,5 +331,14 @@ window.EveAudioflixStateSchema = window.EveAudioflixStateSchema || {};
         } catch { return null; }
     };
 
+    // Detached hotkey projection uses the owner's existing catalog cleaners.
+    ns.previewDatapackHotkeys = (raw, boundedItems, soundLimit) => {
+        const journal = window.EveAudioflixHotkeyJournal;
+        if (!journal?.projectDestination || !journal.hasDestinationShape(raw)) return null;
+        try {
+            const source = JSON.parse(JSON.stringify(raw));
+            return journal.projectDestination(source, boundedItems(source.soundboard, 'sound', soundLimit), boundedItems(source.music, 'music'));
+        } catch { return null; }
+    };
     ns.ready = true;
 })();

@@ -1,6 +1,8 @@
 {
   "selectionShared": {
     "idb": "js/modules/core/indexeddb-store.js",
+    "idbPromotion": "js/modules/core/indexeddb-selection-promotion.js",
+    "selectionOwners": "js/modules/features/modular-state-sync/modular-state-sync.selection-owners.js",
     "contextSync": "js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js"
   },
   "storePaths": [
