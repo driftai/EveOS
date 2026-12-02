@@ -14,10 +14,12 @@ from server_modules import eve_state_store as facade
 assert Path(facade.__file__).resolve()==source/'server_modules/eve_state_store.py'
 assert facade.get_active_store_root()==case/'data/modular-state'
 base=source/'js/modules/features/modular-state-sync'
+store_assets=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())
 names=['capture.codec','capture.full','capture.cache','shared','engine.sync','api.context.sync']
 files={f'/module/{x}.js':base/f'modular-state-sync.{x}.js' for x in names}
+files['/module/api.context.sync.js']=source/store_assets['selectionShared']['contextSync']
 files['/module/api.store.js']=base/'modular-state-sync.api.store.js'
-files['/idb.js']=source/'js/modules/core/indexeddb-store.js'
+files['/idb.js']=source/store_assets['selectionShared']['idb']
 files['/probe.js']=Path(__file__).with_name('restore-probe.js' if lane=='restore' else ('backup-probe.js' if lane=='backup' else ('probe.js' if lane=='synthetic' else 'store-probe.js')))
 if lane=='selection-store': files['/probe.js']=Path(__file__).with_name('selection-store-probe.js')
 if lane=='selection': files['/probe.js']=Path(__file__).with_name('selection-browser-probe.js')
@@ -39,7 +41,7 @@ if lane in ('store','store-apply','selection-store'):
     if lane=='selection-store':
         files['/audio-mirror.js']=source/'js/modules/features/audioflix/audioflix.state.mirror.js'
         intro+='<script src="/audio-mirror.js"></script>'
-    store_paths=json.loads(Path(__file__).with_name('store-scripts.json').read_bytes())['storePaths']
+    store_paths=store_assets['storePaths']
     for i,name in enumerate(store_paths):
         key=f'/store/{i}.js';files[key]=source/name;intro+=f'<script src="{key}"></script>'
 if lane=='core-persist':

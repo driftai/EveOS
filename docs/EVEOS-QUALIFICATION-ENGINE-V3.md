@@ -48,6 +48,17 @@ release evidence is required.
 
 Preview the affected plan before launching checks.
 
+Changes to native Store sources served by the selection fixture also report
+`additionalFixtureEvidenceRequired`. The entry identifies the fixture and its
+matched paths using the same inventory consumed by the server. Structural
+dashboard manifest changes and these Store inputs retain the deep fallback.
+The timed report records the fixture requirement even though the browser run
+uses its separate explicit invocation and external evidence directory.
+
+```text
+python -B tools/fixtures/run.py run --fixture storage.browser.selection-store --browser-repo <isolated-checkout-with-pinned-playwright> --out <new-external-directory>
+```
+
 ```powershell
 npm run --silent qualify:affected:timed -- --plan
 npm run --silent qualify:affected:timed

@@ -1,4 +1,8 @@
 {
+  "selectionShared": {
+    "idb": "js/modules/core/indexeddb-store.js",
+    "contextSync": "js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js"
+  },
   "storePaths": [
     "js/modules/features/data-state/data-state.capture.clone.js",
     "js/modules/features/data-state/data-state.capture.scoped.filters.js",

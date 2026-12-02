@@ -18,6 +18,7 @@ WORLD_BOOK_CLIENT_INPUTS = (
     'js/modules/features/world-book/world-book.notes.client.js',
 )
 PROFILE_RUNNER = 'tools/smoke/eveos_profile_runner.mjs'
+STORE_SCRIPT_INVENTORY = 'tools/fixtures/storage/store-scripts.json'
 WATCHFUSION_SYNC = 'tools/qualification/scoped_watchfusion_sync.mjs'
 WATCHFUSION_SYNC_LAB = 'tools/WatchFusion/tests/smoke/node/sync-lab/'
 WATCHFUSION_SYNC_PATHS = frozenset('tools/watchfusion/' + path for path in (
@@ -189,10 +190,31 @@ def _without_nested_gates(specs, covered_by_profile=()):
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
 
 
+def storage_fixture_impact(files, root=ROOT):
+    """Trace directly served sources without treating the fixture as full closure."""
+    manifest = root/STORE_SCRIPT_INVENTORY
+    raw = manifest.read_bytes()
+    data = json.loads(raw)
+    declared = [*data['storePaths'],*data['selectionShared'].values()]
+    if len(set(declared)) != len(declared) or not all(
+            isinstance(path,str) and re.fullmatch(r'js/(?:[\w.-]+/)*[\w.-]+\.js', path)
+            and not {'..','.'}.intersection(path.split('/')) for path in declared):
+        raise ValueError('Storage fixture script ownership is malformed')
+    coverage_paths = {path.lower() for path in [*declared,STORE_SCRIPT_INVENTORY]}
+    matched = sorted(set(path for path in files if path.lower() in coverage_paths))
+    return dict(id='storage.browser.selection-store', inputs=matched,
+                inventorySha256=hashlib.sha256(raw).hexdigest(),closure='DIRECT_INPUTS_ONLY') if matched else None
+
+
 def build_affected_plan(files, base, gate, npm, *, synchronized=()):
     selected, classes, owned = [], set(), set()
     synchronized = set(synchronized)
+    storage_impact = storage_fixture_impact(files)
     lowered = [path.lower() for path in files if path not in synchronized and not _documentation(path.lower())]
+    structural_assets = {path for path in lowered if path == 'eveos.html' or ASSET_MANIFEST.fullmatch(path)}
+    if structural_assets:
+        owned.update(structural_assets)
+        classes.add('runtime-entrypoint-structure')
     dex = DEX_PATHS.intersection(lowered)
     if dex:
         owned.update(dex)
@@ -258,8 +280,11 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
              or 'machine_spaces' in path}
     owned.update(nexus)
     unclassified = {path for path in lowered if path not in owned and not _local_only(path)}
+    if storage_impact:
+        unclassified.difference_update(path.lower() for path in storage_impact['inputs'])
+        classes.add('native-store-fixture-input')
     shared_runtime = any(path.startswith(('server/', 'server_modules/', 'js/modules/core/', 'js/config/'))
-                         or 'state-sync' in path for path in unclassified)
+                         or 'state-sync' in path for path in unclassified) or bool(storage_impact or structural_assets)
     profile = 'deep' if shared_runtime else 'fast' if unclassified else 'ai-control' if nexus else None
     if profile:
         classes.add('shared-runtime' if shared_runtime else profile + '-fallback')
@@ -279,7 +304,9 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
     return [base_gate, *selected], {'base': base, 'changedFiles': files, 'affectedClasses': sorted(classes),
                                     'selectionPolicy': 'explicit owners and exact generated token witnesses with conservative fallback',
                                     'synchronizedAssetReferences': sorted(synchronized),
+                                    'structuralRuntimeEntrypoints': sorted(path for path in files if path.lower() in structural_assets),
                                     'dexContractInputs': sorted(dex),
+                                    'additionalFixtureEvidenceRequired': [storage_impact] if storage_impact else [],
                                     'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 

@@ -128,6 +128,23 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
 
+    def test_store_script_inventory_adds_exact_fixture_scope_and_preserves_deep(self):
+        paths = ['js/modules/core/indexeddb-store.js',
+                 'js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js',
+                 'js/modules/features/data-state/data-state.native-reservation.js',
+                 'js/modules/features/data-state/data-state.core.js',
+                 'tools/fixtures/storage/store-scripts.json',
+                 'js/config/manifest/scripts.parts/01-ui.js']
+        gates, metadata = runner.affected_plan_for_files(paths,'fixture')
+        self.assertEqual(gates[0]['label'],'deep')
+        self.assertEqual(metadata['unclassifiedFiles'],[])
+        self.assertEqual(metadata['structuralRuntimeEntrypoints'],paths[-1:])
+        [fixture] = metadata['additionalFixtureEvidenceRequired']
+        self.assertEqual(fixture['id'],'storage.browser.selection-store')
+        self.assertEqual(fixture['inputs'],sorted(paths[:-1]))
+        self.assertEqual(fixture['closure'],'DIRECT_INPUTS_ONLY')
+        self.assertEqual(fixture['inventorySha256'],hashlib.sha256((runner.ROOT/paths[-2]).read_bytes()).hexdigest())
+
     def test_graph_augmentation_requires_bound_clean_trees(self):
         with tempfile.TemporaryDirectory(prefix='eveos-dex-guided-') as folder:
             parent = pathlib.Path(folder)
