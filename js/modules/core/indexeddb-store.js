@@ -7,6 +7,7 @@
     const STORE_NAME = 'keyval';
     const AUDIO_STAGE = 'eve.modular.selection.audio.v1';
     const AUDIO_MIRROR = 'audioflix-recovery-v1:eveAudioflixFallbackState';
+    const selectionArchive = key => typeof key === 'string' && /^eve\.modular\.transaction\.archive\.v1\.[a-f0-9]{32}$/.test(key);
 
     // Both startup and an admitted ordinary core write use the same journal policy.
     // A guarded write issues its put synchronously inside the readwrite transaction.
@@ -180,6 +181,7 @@
         },
 
         set: async function(key, value, options = {}) {
+            if (selectionArchive(key)) return false;
             const guarded = options.requireSelectionAdmission === true;
             try {
                 const db = await this.init();
@@ -210,7 +212,7 @@
         // are immutable; extra synchronous witnesses share the write transaction.
         setIf: async function(key, value, accept, options = {}) {
             try {
-                const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false } = options;
+                const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false, retainSelectionArchive = false } = options;
                 // Multi-key writes require a new, insert-only primary checkpoint. The caller
                 // supplies authority witnesses; this primitive does not confer authority.
                 if (companions !== undefined && (companion !== undefined || insertOnly !== true || !Array.isArray(companions)
@@ -220,7 +222,10 @@
                 const witnesses = [...readWitnesses, ...writes];
                 const blobKeys = new Set([AUDIO_MIRROR,AUDIO_MIRROR+':structure']);
                 const blobWitnesses = witnesses.flatMap((w,i) => w?.acceptExactBlob === undefined ? [] : [{ witness:w,index:i }]);
-                if (blobWitnesses.length && (key !== AUDIO_STAGE || !insertOnly || blobWitnesses.length !== 2
+                if (selectionArchive(key) !== retainSelectionArchive || writes.some(w => selectionArchive(w.key))) return false;
+                if (retainSelectionArchive && (!insertOnly || backupKey || writes.length || value?.kind !== 'native-selection-archived'
+                    || key.split('.').at(-1) !== value.id || !/^[a-f0-9]{64}$/.test(value.evidenceDigest))) return false;
+                if (blobWitnesses.length && ((key !== AUDIO_STAGE && !retainSelectionArchive) || !insertOnly || blobWitnesses.length !== 2
                     || blobWitnesses.some(({witness}) => !blobKeys.has(witness.key) || typeof witness.acceptExactBlob !== 'function'))) return false;
                 if (!Array.isArray(absentKeys) || absentKeys.length > 32) return false;
                 const keys = [key, ...witnesses.map(w => w.key), ...absentKeys, ...(backupKey ? [backupKey] : [])];
@@ -233,7 +238,8 @@
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
                     const store = tx.objectStore(STORE_NAME);
-                    let written = false, remaining = 1 + witnesses.length + absentKeys.length + (backupPrefix !== undefined ? 1 : 0) + (requireSelectionAdmission ? 1 : 0), allowed = true;
+                    const checkArchiveLimit = backupPrefix !== undefined || retainSelectionArchive;
+                    let written = false, remaining = 1 + witnesses.length + absentKeys.length + Number(checkArchiveLimit) + Number(requireSelectionAdmission), allowed = true;
                     let previous;
                     const observed = [];
                     tx.oncomplete = () => resolve(written);
@@ -275,10 +281,11 @@
                         const req = store.count(k);
                         req.onsuccess = () => { allowed = allowed && req.result === 0; ready(); };
                     }
-                    if (backupPrefix !== undefined) {
+                    if (checkArchiveLimit) {
                         const req = store.getAllKeys();
                         req.onsuccess = () => {
-                            allowed = allowed && req.result.filter(k => typeof k === 'string' && k.startsWith(backupPrefix)).length < backupLimit;
+                            const counts = retainSelectionArchive ? selectionArchive : k => typeof k === 'string' && k.startsWith(backupPrefix);
+                            allowed = allowed && req.result.filter(counts).length < (retainSelectionArchive ? 8 : backupLimit);
                             ready();
                         };
                     }
@@ -294,7 +301,8 @@
         insertPairIfAbsent: async function(first, second, accept, blockers = []) {
             try {
                 const keys = [first.key, second.key, ...blockers];
-                if (keys.some(key => typeof key !== 'string' || !key) || new Set(keys).size !== keys.length
+                if (keys.some(key => typeof key !== 'string' || !key) || selectionArchive(first.key) || selectionArchive(second.key)
+                    || new Set(keys).size !== keys.length
                     || typeof accept !== 'function') return false;
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
@@ -325,6 +333,7 @@
         },
 
         remove: async function(key) {
+            if (selectionArchive(key)) return false;
             try {
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {

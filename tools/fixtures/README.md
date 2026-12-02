@@ -16,6 +16,29 @@ python -B tools/fixtures/run.py run --profile all --allow-heavy --browser-repo "
 
 The same entrypoints are registered as `npm run fixture:list`, `npm run fixture:plan -- ...`, `npm run fixture:run -- ...`, and `npm run test:fixture-catalog`. The lightweight catalog regression is part of the existing shared guardrail chain; expensive fixture runs remain explicit.
 
+### Held native selection recovery
+
+After core and knowledge are staged, `EveDataStore.Store.stageReviewedNativeAudio`
+accepts `confirmed: true`, `decision: 'stage-native-audio'`, the selected
+`id`, backend `generation`, and the schema-2 capsule's `recoveryDigest`.
+It rechecks the exact backend root and reviewed bytes, stages a deterministic
+local revision above the reviewed and source revisions, and compares both
+source Blob bodies in the same IndexedDB transaction that writes the pair,
+core config and adoption checkpoint. It resumes localStorage only from an
+exact source-to-destination prefix. The packed structural data and hotkey
+assignments preserve the reviewed destination, including empty catalogs and
+explicit tombstones. An unacknowledged or partially completed stage can be
+retried with the same decision and capsule digest.
+
+`EveDataStore.Store.archiveReviewedNativeSelection` takes the same binding with
+`decision: 'archive-native-selection'`. It requires completed exact AudioFlix
+and knowledge evidence, permits absent or matching known core aliases, and
+inserts immutable evidence under the existing eight-record archive limit.
+Archive acknowledgment can also be retried. Both operations keep the pending
+journal and report `settlementAuthorized: false`. Pending startup and ordinary
+write and wipe admission remain fenced. Production activation and hydration
+after the journal clears remain separate qualification obligations.
+
 Use a fresh output path for every run. Select one or more `--fixture` IDs or `--capability` tags, or combine them with a profile. `plan` is nonexecuting. The runner uses the checkout containing the runner; a separate clean candidate checkout can use `--browser-repo` solely for its existing Playwright installation. No package download, production server, real datapack, or chat history is needed. Transaction-v3 implementation and the declared existing smoke helpers must be present in that checkout; browser lanes require the existing pinned Playwright version (1.58.2) and Chromium. A missing dependency is a failure, never a skip or PASS.
 
 ## Profiles and outcomes

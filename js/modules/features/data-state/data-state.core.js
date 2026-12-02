@@ -410,8 +410,8 @@ window.EveDataStore = window.EveDataStore || {};
         reconcileReviewedNativeCore,
         stageReviewedNativeKnowledge,
         isReviewedSelectionShape: reviewedShape,
-        stageReviewedNativeAudio: options => ns._modularSync?.previewReviewedSelectionAudioflix?.(
-            Object.freeze({ ...options }), 'native-audio'),
+        stageReviewedNativeAudio: options => reviewedNativeAudioAction(options,'stage-native-audio'),
+        archiveReviewedNativeSelection: options => reviewedNativeAudioAction(options,'archive-native-selection'),
         reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
         captureReviewedAudioflixSource,
@@ -423,4 +423,12 @@ window.EveDataStore = window.EveDataStore || {};
         applyFolderState: ns.applyFolderState,
         applyBookmarkState: ns.applyBookmarkState
     };
+
+    function reviewedNativeAudioAction(options, decision) {
+        const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
+        if (options?.decision !== decision || options.confirmed !== true
+            || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
+            return Promise.resolve({ ok:false, writeAuthorized:false, settlementAuthorized:false });
+        return preview(Object.freeze({ ...options }), 'native-audio');
+    }
 })();

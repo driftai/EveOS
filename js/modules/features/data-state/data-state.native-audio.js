@@ -55,6 +55,43 @@
         return { prefix, complete:!seenSource };
     }
 
+    // Current startup still observes these core aliases before or during native
+    // hydration. Archive only if each is absent or agrees with the destination.
+    function captureCoreAliases(storage, projection, exact) {
+        const rows = Object.entries(projection).map(([key,value]) => [key,value,storage.getItem(key)]);
+        if (rows.some(([,value,raw]) => raw !== null && !exact(JSON.parse(raw),value))) return null;
+        return { rows:rows.map(([key,,raw]) => [key,raw]),
+            current:() => rows.every(([key,,raw]) => storage.getItem(key) === raw) };
+    }
+
+    async function archiveSelection({db,record,fixed,config,checkpoint,next,projection,storage,exact,legacyProgress,
+        stillCurrent,snapshot,readback,authorized,digestWire,describeMirror,wire,heldAudio}) {
+        if (!legacyProgress()?.complete) return heldAudio('archive-requires-exact-legacy');
+        const aliases = captureCoreAliases(storage,{...projection,eveV22Config:config},exact);
+        if (!aliases) return heldAudio('archive-core-alias-conflict');
+        const current = () => stillCurrent() && aliases.current() && legacyProgress()?.complete === true;
+        const slot = 'eve.modular.transaction.archive.v1.' + record.seal.id;
+        const values = { ...fixed,[configKey]:config,[audioSlot]:checkpoint };
+        const evidence = { schema:1, kind:'native-selection-archived', id:record.seal.id,
+            seal:record.seal, capsule:record, journal:fixed[journalSlot], core:fixed[coreSlot],
+            knowledge:fixed[knowledgeSlot], audio:checkpoint,
+            aliasesDigest:await digestWire(wire(aliases.rows)), pendingRetained:true };
+        evidence.evidenceDigest = await digestWire(wire(evidence));
+        const witnesses = Object.entries(values).map(([key,value]) => ({key,accept:actual => exact(actual,value)}));
+        for (const row of next.indexed) witnesses.push({ key:row.key,accept:() => true,
+            acceptExactBlob:async value => exact(await describeMirror(row.key,value),row) });
+        const present = await db.hasKey(slot);
+        if (!current() || present === null) return heldAudio('archive-owner-witness-held');
+        if (present) {
+            if (!exact(await db.get(slot),evidence)) return heldAudio('archive-foreign-evidence');
+        } else if (!await db.setIf(slot,evidence,() => current(),{insertOnly:true,witnesses,retainSelectionArchive:true}))
+            return heldAudio('archive-retention-or-acknowledgement-held');
+        if (!await authorized() || !await readback(await snapshot(),true)
+            || !exact(await db.get(slot),evidence) || !current()) return heldAudio('archive-readback-held');
+        return {ok:true,archived:true,recoveryDigest:record.recoveryDigest,adoptionDigest:checkpoint.adoptionDigest,
+            evidenceDigest:evidence.evidenceDigest,requiresReconciliation:true,writeAuthorized:false,settlementAuthorized:false};
+    }
+
     async function stage({db,record,payload,original,projection,plan,audio,journal,authority,describeMirror,digestWire,held}) {
         const { seal } = record, storage = window.localStorage, guard = window.EveAudioflixStateRecovery;
         const hotkeys = window.EveAudioflixHotkeyJournal, mirror = window.EveAudioflixRecoveryMirror;
@@ -102,6 +139,10 @@
         if (!await authorized() || !stillCurrent()) return heldAudio('audio-backend-held');
         const observed = await snapshot(), staged = observed?.[audioSlot]?.present === true;
         if (!await readback(observed,staged) || !legacyProgress()) return heldAudio('audio-owner-witness-held');
+        if (authority.archive) return staged ? await archiveSelection({
+            db,record,fixed,config,checkpoint,next,projection,storage,exact,legacyProgress,
+            stillCurrent,snapshot,readback,authorized,digestWire,describeMirror,wire,heldAudio
+        }) : heldAudio('archive-requires-staged-audio');
         if (!staged) {
             const witnesses = Object.entries(fixed).map(([key,value]) => ({key,accept:actual => exact(actual,value)}));
             const companions = next.indexed.map(({key,text,type,size,...meta}, i) => ({

@@ -88,10 +88,12 @@
         const helper = ns._nativeAudio, db = window.IDBStore, request = sync.requestJson;
         const { readJournal, readAuthority, classify } = readers;
         const store = sync.getStore(), state = sync.state, epoch = state.localStateEpoch;
+        const archive = options.decision === 'archive-native-selection';
         const current = () => ns._modularSync === sync && sync.getStore() === store && sync.state === state
             && state.localStateEpoch === epoch && sync.requestJson === request && ns._nativeAudio === helper
             && window.IDBStore === db && sync.isReviewedSelectionLeaseCurrent(lease,options.id,options.generation)
-            && lease.decision === 'stage-native-audio' && lease.recoveryDigest === options.recoveryDigest;
+            && (archive || options.decision === 'stage-native-audio')
+            && lease.decision === options.decision && lease.recoveryDigest === options.recoveryDigest;
         const verify = async (seal,digest,targetWire) => {
             if (!current() || lease.id !== seal.id || lease.generation !== seal.generation || lease.recoveryDigest !== digest) return false;
             const before = await readJournal(), pending = before.pending;
@@ -104,7 +106,7 @@
                 && strictWire(pending) === strictWire(after.pending) && exact(a) && exact(b)
                 && await digestWire(pending.wire) === seal.sourceDigest && current();
         };
-        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper });
+        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper, archive });
     }
 
     function applyExactKnowledge(plan, storage, witness, current) {
