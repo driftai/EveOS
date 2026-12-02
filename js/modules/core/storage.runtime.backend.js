@@ -63,15 +63,17 @@
         } catch { return held('terminal-core-unavailable'); }
     };
 
-    // Fallback mutation must not race a participating selection promotion.
-    runtime.withOrdinaryFallbackGuard = async function(task) {
+    // Local writes share the selection lock with terminal promotion. The
+    // acknowledged path must revalidate the same IndexedDB owner after its await.
+    async function withOrdinaryLocalGuard(task, acknowledgedDb) {
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
         const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
         const run = async () => {
             if (window.__eveCoreStartupHold || coreStorage._wipeBusy) return false;
             const db = window.IDBStore, seen = fence();
+            if (acknowledgedDb && acknowledgedDb !== db) return held('acknowledged-indexeddb-owner-changed');
             const legacyFile = !seen && location.protocol === 'file:' && typeof indexedDB === 'undefined';
-            if (!legacyFile && (window.__eveCoreAdmissionObserved || seen || db?.isAvailable?.())) {
+            if (acknowledgedDb || (!legacyFile && (window.__eveCoreAdmissionObserved || seen || db?.isAvailable?.()))) {
                 if (typeof db?.inspectSelectionStartup !== 'function') return held('fallback-admission-unavailable');
                 let timer, result;
                 try { result = await Promise.race([db.inspectSelectionStartup(), new Promise(resolve => {
@@ -85,13 +87,24 @@
         };
         try {
             if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function')
-                return await navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive',ifAvailable:true},lock=>lock ? run() : false);
-            if (fence()) return held('fallback-selection-lock-unavailable');
+                return await navigator.locks.request('eve.modular.selection-resolution.v1',
+                    {mode:acknowledgedDb ? 'shared' : 'exclusive',ifAvailable:true},lock=>lock ? run() : false);
+            if (fence() || acknowledgedDb) return held('fallback-selection-lock-unavailable');
             return await run();
         } catch { return held('fallback-admission-unverified'); }
-    };
+    }
+    runtime.withOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task);
+    runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task,db);
 
     Object.assign(coreStorage, {
+        _finishAcknowledgedJson: function (storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, pruneRatio) {
+            this._setStatus({ backend:'indexeddb', indexeddbAvailable:true, degraded:false, reason:'' });
+            delete this._memoryFallback[storageKey];
+            if (mirrorLocalKey) this._writeLocalJson(mirrorLocalKey, mirrorValue, pruneRatio);
+            this._removeLocalKeys(cleanupLocalKeys.filter(key => key && key !== mirrorLocalKey));
+            return true;
+        },
+
         _idbKey: function (key) {
             return `${idbPrefix}${String(key || '').trim()}`;
         },

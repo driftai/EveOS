@@ -127,7 +127,8 @@ async function loadData() {
         }
     }
     if (storage) {
-        storage.syncThemeBootConfig(config);
+        const themeMirrored = await storage.syncThemeBootConfig(config);
+        if (!themeMirrored && !await window.EveCoreStartupAdmission()) return finishCoreDataLoad(false);
     }
 
     if (!['grid', 'list', 'unidex'].includes(config.viewMode)) config.viewMode = 'grid';

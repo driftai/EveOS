@@ -237,7 +237,6 @@ function queueConfigWrite(signature, capturedConfig, write, getCapturedConfig) {
 
 function persistConfigCapture(storage, storageConfig, capturedConfig) {
     if (storage) {
-        storage.syncThemeBootConfig(storageConfig);
         return storage.saveJson(EVE_CONFIG_KEY, storageConfig, {
             skipClone: !!capturedConfig,
             localFallbackKey: EVE_CONFIG_KEY,

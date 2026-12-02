@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -226,6 +227,81 @@ async function runFallbackScenario(browser) {
     return { beforeReload, afterReload };
 }
 
+async function runLateAcknowledgementScenario(browser, kind) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const origin = 'http://127.0.0.1:49137';
+    try {
+        await context.route('**/*', route => route.request().url() === origin + '/'
+            ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Storage acknowledgement fixture</title>' })
+            : route.abort());
+        const setup = async () => {
+            const page = await context.newPage();
+            await page.goto(origin + '/');
+            for (const name of ['indexeddb-store.js','storage.runtime.shared.js','storage.runtime.backend.js','storage.runtime.io.js']) {
+                await page.addScriptTag({ path: path.join(REPO_ROOT, 'js/modules/core', name) });
+            }
+            await page.evaluate(() => window.IDBStore.init().then(() => null));
+            return page;
+        };
+        const writer = await setup(), peer = await setup();
+        await writer.evaluate(type => {
+            localStorage.setItem('fixture-legacy', 'retain original alias');
+            localStorage.setItem('fixture-mirror', 'retain original mirror');
+            const db = window.IDBStore, set = db.set;
+            const release = new Promise(resolve => { window.releaseAcknowledgement = resolve; });
+            db.set = async function (key, value, options) {
+                const result = await set.call(this, key, value, options);
+                if (key === 'core_fixture-write') {
+                    window.fixtureCommitted = result;
+                    await release;
+                }
+                return result;
+            };
+            const store = window.EveCoreStorage;
+            window.fixtureCompletion = type === 'json'
+                ? store.saveJson('fixture-write',{value:'accepted-before-hold'},
+                    { cleanupLocalKeys:['fixture-legacy'],mirrorLocalKey:'fixture-mirror',mirrorValue:{stale:true} })
+                : store.saveText('fixture-write','accepted-before-hold',{localFallbackKey:'fixture-legacy'});
+        },kind);
+        await writer.waitForFunction(() => window.fixtureCommitted === true);
+        await peer.evaluate(() => navigator.locks.request('eve.modular.selection-resolution.v1', {mode:'exclusive'}, async () => {
+            // Synthetic terminal marker in this disposable origin. The full
+            // selection fixture separately qualifies the real promotion path.
+            const db = await window.IDBStore.init();
+            await new Promise((resolve,reject) => {
+                const tx = db.transaction('keyval','readwrite');
+                tx.oncomplete = resolve;
+                tx.onabort = () => reject(tx.error);
+                tx.objectStore('keyval').add({ fixture:true },'eve.modular.selection.terminal.v1');
+            });
+        }));
+        const theme = await peer.evaluate(async () => {
+            localStorage.setItem('eveV22ThemeBoot','original theme mirror');
+            const result = await window.EveCoreStorage.syncThemeBootConfig({theme:'dark'});
+            return [result,localStorage.getItem('eveV22ThemeBoot')];
+        });
+        assert.deepEqual(theme,[false,'original theme mirror']);
+        const result = await writer.evaluate(async () => {
+            window.releaseAcknowledgement();
+            return {
+                acknowledgement: await window.fixtureCompletion,
+                value: await window.IDBStore.get('core_fixture-write'),
+                alias: localStorage.getItem('fixture-legacy'),
+                mirror: localStorage.getItem('fixture-mirror'),
+                reason: window.__eveCoreStartupHold?.reason
+            };
+        });
+        assert.deepEqual(result.value,kind === 'json' ? {value:'accepted-before-hold'} : 'accepted-before-hold');
+        assert.equal(result.acknowledgement,false);
+        assert.equal(result.alias,'retain original alias');
+        assert.equal(result.mirror,'retain original mirror');
+        assert.equal(result.reason,'terminal-epoch-requires-admission');
+        return { preserved:true, persistedBeforeHold:true };
+    } finally {
+        await context.close();
+    }
+}
+
 async function main() {
     const browser = await chromium.launch({ headless: true });
     try {
@@ -269,9 +345,13 @@ async function main() {
             throw new Error(`Expected localStorage fallback state to restore after reload: ${JSON.stringify(fallbackScenario.afterReload)}`);
         }
 
+        for (const kind of ['json','text']) {
+            evidence.phase = 'late-' + kind + '-acknowledgement';
+            evidence.scenarios[evidence.phase] = await runLateAcknowledgementScenario(browser, kind);
+        }
         evidence.ok = true;
         evidence.phase = 'complete';
-        console.log('CORE_STORAGE_BACKEND_SMOKE_OK 2/2');
+        console.log('CORE_STORAGE_BACKEND_SMOKE_OK 4/4');
     } finally {
         await browser.close();
     }
