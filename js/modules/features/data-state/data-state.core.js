@@ -189,85 +189,11 @@ window.EveDataStore = window.EveDataStore || {};
         } catch { return null; }
     }
 
-    const strictWire = value => {
-        if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return JSON.stringify(value);
-        if (Array.isArray(value) && Object.keys(value).length === value.length && Array.from(value.keys()).every(i => Object.hasOwn(value, i))) return '[' + value.map(strictWire).join(',') + ']';
-        if (value && Object.prototype.toString.call(value) === '[object Object]') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + strictWire(value[k])).join(',') + '}';
-        throw Error('unsupported witness');
-    };
-
-    // Recoverable source bytes, not just a digest. Only the reservation path uses these.
-    const recoverySlot = 'eve.modular.selection.prepare.v1';
-    const recoveryLimit = 32 * 1024 * 1024;
-    const digestWire = async v => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), n => n.toString(16).padStart(2, '0')).join('');
-    async function captureReservationRecovery(db) {
-        const storage = window.localStorage, guard = window.EveAudioflixStateRecovery;
-        const key = 'eveAudioflixFallbackState', base = 'audioflix-recovery-v1:' + key;
-        const slots = [key, key + guard.STRUCTURE_SUFFIX, 'eveAudioflixHotkeyAssignmentsV1'];
-        const local = () => slots.map(k => [k, storage.getItem(k)]);
-        const metadata = v => ({ format: v.format, revision: v.revision, updated: v.updated, count: v.count, type: v.body.type, size: v.body.size });
-        const read = async () => {
-            const rows = [];
-            for (const k of [base, base + ':structure']) {
-                const v = await db.get(k);
-                if (!v || v.format !== 1 || !v.body || v.body.size > recoveryLimit || Object.keys(v).sort().join(',') !== 'body,count,format,revision,updated') throw Error('mirror envelope');
-                const bytes = new Uint8Array(await v.body.arrayBuffer()), text = await v.body.text(), encoded = new TextEncoder().encode(text);
-                if (bytes.length !== encoded.length || !bytes.every((b, i) => b === encoded[i])) throw Error('mirror UTF-8');
-                rows.push({ key: k, ...metadata(v), text });
-            }
-            if (!db.isAvailable()) throw Error('mirror unavailable');
-            return rows;
-        };
-        const legacy = local(), legacyWire = strictWire(legacy), indexed = await read(), indexedWire = strictWire(indexed);
-        if (legacy.some(([,v]) => typeof v !== 'string')) return null;
-        const current = () => window.localStorage === storage && window.EveAudioflixStateRecovery === guard && strictWire(local()) === legacyWire;
-        const verify = async () => current() && strictWire(await read()) === indexedWire && current();
-        const witnesses = indexed.map(({ key, text, ...expected }) => ({ key, accept: v => {
-            try { return strictWire(metadata(v)) === strictWire(expected); } catch { return false; }
-        } }));
-        return { legacy, indexed, current, verify, witnesses };
-    }
-
-    // Inspection is deliberately not recovery or an authorization capability.
-    async function inspectReviewedNativeReservation(options = {}) {
-        const held = reason => ({ ok: false, reason, writeAuthorized: false, settlementAuthorized: false });
-        try {
-            const db = window.IDBStore, snapshot = options.includeCore === true ? await db.readSelectionCoreSnapshot() : null;
-            if (options.includeCore === true && !snapshot) return held('core-snapshot-unavailable');
-            const record = snapshot ? snapshot[recoverySlot]?.value : await db.get(recoverySlot);
-            if (!db.isAvailable() || !record || record.schema !== 2 || record.kind !== 'native-selection-prepared'
-                || typeof record.recoveryWire !== 'string' || new TextEncoder().encode(record.recoveryWire).length > recoveryLimit) return held('unsupported-reservation');
-            const sealed = strictWire(record), payload = JSON.parse(record.recoveryWire), seal = record.seal;
-            const journal = JSON.parse(payload.journalWire), original = JSON.parse(payload.coreWire), target = JSON.parse(payload.targetWire);
-            const projection = JSON.parse(payload.projectionWire), plan = JSON.parse(payload.knowledgeWire), audio = JSON.parse(payload.audioWire);
-            const base = 'audioflix-recovery-v1:eveAudioflixFallbackState', guard = window.EveAudioflixStateRecovery;
-            const keys = ['eveAudioflixFallbackState', 'eveAudioflixFallbackState' + guard.STRUCTURE_SUFFIX, 'eveAudioflixHotkeyAssignmentsV1'];
-            if (journal.schema !== 1 || journal.kind !== 'selection' || journal.id !== seal.id || journal.sourcePath !== seal.sourceRoot
-                || journal.targetPath !== seal.destinationRoot || journal.targetFingerprint !== seal.targetFingerprint || !reviewedShape(target)
-                || Object.keys(original).length !== 7 || strictWire(Object.keys(original).sort()) !== strictWire(Object.keys(projection).sort())
-                || strictWire(projection.eveV22Config.audioflix) !== strictWire(audio) || !Array.isArray(plan.before) || !Array.isArray(plan.after)
-                || record.sourceKeysVerified !== 12 + plan.before.length || !Array.isArray(payload.legacy) || payload.legacy.length !== 3
-                || !payload.legacy.every((row, i) => Array.isArray(row) && row.length === 2 && row[0] === keys[i] && typeof row[1] === 'string')
-                || !Array.isArray(payload.indexed) || payload.indexed.length !== 2 || !payload.indexed.every((row, i) => row.key === (i ? base + ':structure' : base)
-                    && row.format === 1 && typeof row.type === 'string' && typeof row.text === 'string' && new TextEncoder().encode(row.text).length === row.size)) return held('reservation-shape-mismatch');
-            if (strictWire(payload) !== record.recoveryWire || await digestWire(record.recoveryWire) !== record.recoveryDigest
-                || await digestWire(JSON.parse(payload.journalWire).wire) !== seal.sourceDigest || await digestWire(payload.targetWire) !== seal.targetDigest
-                || await digestWire(payload.coreWire) !== record.sourceCoreDigest || await digestWire(payload.projectionWire) !== record.projectionDigest
-                || await digestWire(payload.knowledgeWire) !== record.knowledgePlanDigest) return held('reservation-digest-mismatch');
-            if (strictWire(await db.get('eve.modular.transaction.pending.v1')) !== payload.journalWire
-                || !db.isAvailable() || window.IDBStore !== db || strictWire(await db.get(recoverySlot)) !== sealed) return held('reservation-journal-mismatch');
-            if (snapshot) {
-                const slot = 'eve.modular.selection.core.v1', marker = { schema: 1, kind: 'native-core-staged', id: seal.id, recoveryDigest: record.recoveryDigest, projectionDigest: record.projectionDigest };
-                const matches = (key, value) => snapshot[key]?.present === true && strictWire(snapshot[key].value) === strictWire(value);
-                const coreMatches = expected => Object.keys(expected).every(k => matches('core_' + k, expected[k]));
-                if (Object.keys(snapshot).length !== 10 || !matches(recoverySlot, record) || !matches('eve.modular.transaction.pending.v1', journal)) return held('core-snapshot-mismatch');
-                const coreState = snapshot[slot]?.present === false && coreMatches(original) ? 'source-prepared'
-                    : matches(slot, marker) && coreMatches(projection) ? 'destination-core-staged' : null;
-                if (!coreState || strictWire(await db.readSelectionCoreSnapshot()) !== strictWire(snapshot) || !db.isAvailable() || window.IDBStore !== db) return held('core-stage-conflict');
-                return { ok: true, evidenceOnly: true, coreState, coreKeysVerified: 7, requiresReconciliation: true, writeAuthorized: false, settlementAuthorized: false, recoveryDigest: record.recoveryDigest };
-            }
-            return { ok: true, evidenceOnly: true, requiresReconciliation: true, writeAuthorized: false, settlementAuthorized: false, recoveryDigest: record.recoveryDigest };
-        } catch { return held('reservation-unverified'); }
+    function inspectReviewedNativeReservation(options) {
+        const recovery = ns._nativeReservation;
+        return recovery ? recovery.inspect(reviewedShape, options) : Promise.resolve({
+            ok: false, reason: 'reservation-helper-unavailable', writeAuthorized: false, settlementAuthorized: false
+        });
     }
 
     // Read-only full Store proposal under the existing reviewed-selection lock.
@@ -317,7 +243,8 @@ window.EveDataStore = window.EveDataStore || {};
             if (!(await verifyReviewedStorePersistence(original, source.knowledge)).ok || !current()) return held();
             if (reserve) {
                 // Reserve only this transition. No owner writes, journal clear, or general write token.
-                const key = recoverySlot, journal = 'eve.modular.transaction.pending.v1';
+                const { recoverySlot: key, recoveryLimit, strictWire, captureReservationRecovery } = ns._nativeReservation;
+                const journal = 'eve.modular.transaction.pending.v1';
                 const recovery = await captureReservationRecovery(db);
                 if (!recovery || !current() || !await recovery.verify()) return held();
                 const recoveryWire = strictWire({ journalWire: strictWire(record), targetWire, coreWire: originalWire,
@@ -391,6 +318,40 @@ window.EveDataStore = window.EveDataStore || {};
             ? preview(options, 'native-stage') : Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
     }
 
+    function reconcileReviewedNativeCore(options) {
+        const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
+        return options?.decision === 'reconcile-native-core' && options.confirmed === true
+            && /^[a-f0-9]{64}$/.test(options.recoveryDigest || '') && typeof preview === 'function'
+            ? preview(options, 'native-reconcile') : Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
+    }
+
+    // Compare the held capsule against two complete durable snapshots around
+    // fresh root-bound authority, while the existing selection lease is active.
+    async function reconcileReviewedNativeOwners(options, lease) {
+        const held = { ok: false, reason: 'reconciliation-lease-unavailable', writeAuthorized: false, settlementAuthorized: false };
+        const sync = ns._modularSync, state = sync?.state, recovery = ns._nativeReservation;
+        const store = ns.Store, owner = window.EveAudioflixState, storage = window.EveCoreStorage;
+        if (options?.decision !== 'reconcile-native-core' || options.confirmed !== true || !state || !recovery || !storage
+            || !lease || lease.reserve || options.recoveryDigest !== lease.recoveryDigest) return held;
+        const nativeLease = sync.isReviewedSelectionLeaseCurrent, verify = sync.verifyReviewedAudioflixAuthority;
+        const epoch = state.localStateEpoch, ownerEpoch = storage._writeEpoch, source = captureReviewedAudioflixSource();
+        const current = () => ns._modularSync === sync && sync.state === state && ns.Store === store
+            && ns._nativeReservation === recovery && sync.verifyReviewedAudioflixAuthority === verify
+            && sync.isReviewedSelectionLeaseCurrent === nativeLease && nativeLease?.(lease, options.id, options.generation)
+            && state.localStateEpoch === epoch && window.EveAudioflixState === owner && source?.current()
+            && window.EveCoreStorage === storage && storage._writeEpoch === ownerEpoch;
+        if (typeof verify !== 'function' || !current()) return held;
+        return recovery.inspect(reviewedShape, { includeOwners: true }, {
+            current,
+            verify: async (seal, recoveryDigest, target, audioWire) => {
+                if (!current() || seal.id !== lease.id || seal.generation !== lease.generation
+                    || recoveryDigest !== lease.recoveryDigest) return false;
+                const proposal = previewReviewedAudioflix(target);
+                return !!proposal && recovery.strictWire(proposal) === audioWire && await verify(seal, proposal) && current();
+            }
+        });
+    }
+
     function applyReviewedState(state) {
         // Its production replacement owner merges hotkeys and can revive older
         // recovery data. Refuse BEFORE touching any other live Store section.
@@ -434,6 +395,8 @@ window.EveDataStore = window.EveDataStore || {};
         reserveReviewedNativeSelection,
         stageReviewedNativeCore,
         inspectReviewedNativeReservation,
+        reconcileReviewedNativeCore,
+        reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
         captureReviewedAudioflixSource,
         captureReviewedAudioflixAuthority,

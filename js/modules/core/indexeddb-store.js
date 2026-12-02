@@ -135,10 +135,14 @@
         },
 
         // One readonly transaction distinguishes an absent key from a stored undefined value.
-        readSelectionCoreSnapshot: async function() {
+        readSelectionCoreSnapshot: async function(options = {}) {
             const keys = ['eve.modular.transaction.pending.v1', 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
                 ...['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
                     'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(k => 'core_' + k)];
+            if (options.includeMirrors === true) {
+                const mirror = 'audioflix-recovery-v1:eveAudioflixFallbackState';
+                keys.push(mirror, mirror + ':structure');
+            }
             try {
                 const db = await this.init();
                 return await new Promise(resolve => {

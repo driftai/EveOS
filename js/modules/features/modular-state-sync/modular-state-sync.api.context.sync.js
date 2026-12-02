@@ -241,6 +241,7 @@ window.EveDataStore = window.EveDataStore || {};
     // a capability token: all witnesses must be reacquired by a future writer.
     async function previewReviewedSelectionAudioflix(options = {}, requireSource = false) {
         return withSelectionResolution(options, async lease => {
+            if (requireSource === 'native-reconcile') return ns.getStore()?.reconcileReviewedNativeOwners?.(options, lease) ?? selectionFail();
             const store = ns.getStore(), source = requireSource ? store?.captureReviewedAudioflixSource?.() : null;
             if (requireSource && (!source || !await source.verify())) return selectionFail();
             const review = await reviewedSelectionLocal(options);
@@ -349,12 +350,8 @@ window.EveDataStore = window.EveDataStore || {};
             return selectionFail();
         });
     }
-    async function captureReviewedAudioflixAuthority(binding, proposal) {
-        const store = ns.getStore(), owner = window.EveAudioflixState, epoch = ns.state.localStateEpoch, db = window.IDBStore, request = ns.requestJson;
-        if (!ns.isHttpContext() || !owner || !store?.captureReviewedAudioflixAuthority) return null;
-        return store.captureReviewedAudioflixAuthority(binding, proposal, { readJournal, readAuthority: readSelectionAuthority, samePending, classify: classifySelection,
-            current: () => ns.getStore() === store && window.EveAudioflixState === owner && ns.state.localStateEpoch === epoch && window.IDBStore === db && ns.requestJson === request });
-    }
+    const captureReviewedAudioflixAuthority = async (binding, proposal) => window.EveDataStore._nativeReservation?.captureAuthority(
+        ns, binding, proposal, { readJournal, readAuthority: readSelectionAuthority, samePending, classify: classifySelection });
     const verifyReviewedAudioflixAuthority = async (binding, proposal) => !!binding?.sourceDigest && !!binding?.targetDigest && !!await captureReviewedAudioflixAuthority(binding, proposal);
     const preflightReviewedSelectionAudioflix = options => previewReviewedSelectionAudioflix(options, true);
     Object.assign(ns, { isReviewedSelectionLeaseCurrent: selectionLease.current, captureReviewedAudioflixAuthority, verifyReviewedAudioflixAuthority, preflightReviewedSelectionAudioflix, reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, previewReviewedSelectionAudioflix, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });

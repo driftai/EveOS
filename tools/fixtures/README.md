@@ -117,3 +117,23 @@ Storage v16 adds the AudioFlix IndexedDB mirror witness and fail-closed selectio
 Storage v17 extends the integrated lane to 117 observations (417 browser total). The raw legacy full and packed structural slots are read twice without quarantine or cache preference; mismatch, missing and corrupt bytes hold. Coexisting IndexedDB and legacy copies are independently checked, including fresh mirror restoration. A present AudioFlix runtime (even not ready) blocks reviewed commit and application before mutation; this is a fail-closed prerequisite, not full AudioFlix replacement or settlement. Fixture keys are isolated.
 
 Storage v18 extends the integrated lane to 140 observations (440 browser total). A combined read-only witness brackets two independent IndexedDB verifications with raw legacy checks and local write-epoch checks. Explicit isolated owner writes exercise empty-target transition, split copies, stale topology, drift during verification, full-source backup and fresh recovery. Production AudioFlix selection and settlement remain fenced; this is not atomic cross-tab exclusion, a large-library quota migration or an authorized live replacement.
+
+
+### Held native reservation reconciliation
+
+The Store facade loads its native reservation helper before the public Store.
+The same script order is required by the standalone Store fixture. Existing
+reservation inspection retains its core-only behavior. With
+`includeOwners: true`, the inspector compares the original capsule against
+two native snapshots of the journal, marker, seven core values and the
+AudioFlix mirror pair. It also verifies exact source legacy strings, hotkey
+journal and knowledge-plan bytes. The result is read-only evidence.
+
+`Store.reconcileReviewedNativeCore` accepts an explicitly confirmed
+`reconcile-native-core` decision with the pending selection ID, destination
+generation and recovery digest. It uses the existing exclusive selection lock
+while checking fresh root-bound backend authority between the two snapshots,
+and refuses owner epoch or local witness drift. It reports source-prepared
+or destination-core-staged only while the noncore owners still match source.
+Browser storage and HTTP remain separate samples. Startup, adoption, replay,
+owner hydration and settlement have their own admission boundaries.
