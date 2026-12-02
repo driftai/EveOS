@@ -37,7 +37,8 @@
                 let state = null, structure = null, damaged = false;
                 try { state = await decode(full); } catch { damaged = true; }
                 try { structure = await decode(journal); } catch { damaged = true; }
-                const value = { state, structure, damaged, present: full != null || journal != null };
+                const value = { state, structure, damaged, present: full != null || journal != null,
+                    fullPresent: full !== undefined };
                 caches.set(key, value);
                 return value;
             } catch (error) {
@@ -115,19 +116,24 @@
             const envelope = body => ({ format: 1, revision: revision(state), updated: updated(state),
                 count: guard.countEntries(state), body });
             const full = envelope(captured.body), structural = envelope(journal.body);
+            const admissionObserved = window.__eveCoreAdmissionObserved === true;
+            // A first authoritative write has no prior full mirror to archive.
+            // Use an atomic insertion so a racing first writer cannot be lost.
+            const backup = options.allowDestructive !== true ? {} : old.fullPresent
+                ? { backupKey:`${keyFor(key)}:previous` } : { insertOnly:true };
             let savedStructure = false;
-            if (window.__eveCoreAdmissionObserved === true) {
+            if (admissionObserved || options.allowDestructive === true) {
                 // One transaction checks both generations and the selection journal;
                 // neither recovery copy can commit without the other.
                 const saved = await store.setIf(keyFor(key), full,
                     previous => current(options) && accepts(previous, full, options), {
                         companion: { key: structureKey(key), value: structural,
                             accept: previous => current(options) && accepts(previous, structural, options) },
-                        ...(options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {}),
-                        requireSelectionAdmission: true
+                        ...backup,
+                        requireSelectionAdmission: admissionObserved
                     });
-                if (!saved || !current(options) || typeof window.EveCoreStartupAdmission !== 'function'
-                    || !await window.EveCoreStartupAdmission() || !current(options)) {
+                if (!saved || !current(options) || (admissionObserved && (typeof window.EveCoreStartupAdmission !== 'function'
+                    || !await window.EveCoreStartupAdmission())) || !current(options)) {
                     caches.delete(key);
                     return failure(current(options) ? 'guard' : 'superseded', 'Recovery pair acknowledgment held');
                 }
@@ -143,8 +149,7 @@
             let accepted = true;
             const saved = await store.setIf(keyFor(key), full,
                 previous => { accepted = current(options) && accepts(previous, full, options); return accepted; },
-                { ...(options.allowDestructive === true ? { backupKey: `${keyFor(key)}:previous` } : {}),
-                    requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
+                { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
             if (!saved || !current(options)) {
                 caches.delete(key);
                 return failure(!current(options) ? 'superseded' : accepted ? 'storage' : 'guard',
@@ -153,7 +158,7 @@
             }
             // Owned decoded values, never the mutable state supplied by the caller.
             caches.set(key, { state: captured.value, structure: savedStructure ? journal.value : old.structure,
-                damaged: false, present: true });
+                damaged: false, present: true, fullPresent: true });
             return { written: true, kind: 'indexeddb', reason: '', structureWritten: savedStructure };
         } catch (error) {
             caches.delete(key);

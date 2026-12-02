@@ -152,7 +152,7 @@ async function proveStateIntegration(page) {
         if (window.EveAudioflixRecoveryMirror.needs(key, raw)) throw new Error('Fixture must initially take the below-2000-track path');
         api.replaceDatapackState(raw, 'state-quota-migration');
         const first = await api.flush('state-quota-migration');
-        if (!first.written || !first.mirrorWritten) throw new Error('Full State did not await its IndexedDB recovery commit');
+        if (!first.written || !first.mirrorWritten) throw new Error(`Full State did not await its IndexedDB recovery commit (${first.reason || 'no mirror ack'})`);
         const stored = await window.EveAudioflixRecoveryMirror.load(key);
         if (stored.state.music.length !== 16 || stored.state.music[15].caption !== caption) throw new Error('Small-count oversize mirror lost metadata');
         if (JSON.parse(localStorage.getItem(key)).music[0].id !== 'stale-legacy') throw new Error('Large recovery must not erase legacy fallback during migration');
@@ -183,15 +183,27 @@ async function proveStateIntegration(page) {
         if (previous.music.length !== 16 || previous.music[15].caption !== caption || previous.outputVolume !== 0.37) {
             throw new Error('Atomic replacement backup did not preserve the complete preceding generation');
         }
+        const firstKey = key + '-first-writer', fullKey = 'audioflix-recovery-v1:' + firstKey;
+        const mirror = window.EveAudioflixRecoveryMirror;
+        await mirror.load(firstKey); // Cache absence before another writer wins.
+        const winner = { format: 1, revision: 80, updated: 0, count: 0, body: new Blob(['{"durabilityRevision":80}']) };
+        if (!await IDBStore.set(fullKey, winner)) throw new Error('Could not plant the first-writer control');
+        const lost = await mirror.write(firstKey, { durabilityRevision: 81 }, { allowDestructive: true, allowEmpty: true });
+        const retained = await IDBStore.get(fullKey);
+        if (lost.written || retained?.revision !== winner.revision || await IDBStore.hasKey(fullKey + ':structure')) {
+            throw new Error('A racing first-owner mirror was overwritten or lost pair atomicity');
+        }
         return { tracks: 16, captionBytes: caption.length, quotaFailures: window.__quotaFailures,
             durableCommitted: first.mirrorWritten, staleLegacyPreserved: true, cachedRecovery: true,
-            closeBlockedWhileDirty, closeAllowedAfterCommit, authoritativeClear: true, previousGenerationPreserved: true };
+            closeBlockedWhileDirty, closeAllowedAfterCommit, authoritativeClear: true, previousGenerationPreserved: true,
+            firstWriterPreserved: true };
     });
 }
 
 (async () => {
     writeFixture();
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+    console.log(`AUDIOFLIX_MIRROR_FIXTURE | PID ${process.pid} | 127.0.0.1:${server.address().port}`);
     const { browser } = await launchChromiumOrConnect({ headless: true });
     try {
         const relative = path.relative(ROOT, HTML).replace(/\\/g, '/');
