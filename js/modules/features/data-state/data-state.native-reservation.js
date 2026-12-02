@@ -106,7 +106,7 @@
                 && strictWire(pending) === strictWire(after.pending) && exact(a) && exact(b)
                 && await digestWire(pending.wire) === seal.sourceDigest && current();
         };
-        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper, archive });
+        return inspect(store.isReviewedSelectionShape, {}, { current, verify, audio:helper, archive, lease });
     }
 
     function applyExactKnowledge(plan, storage, witness, current) {

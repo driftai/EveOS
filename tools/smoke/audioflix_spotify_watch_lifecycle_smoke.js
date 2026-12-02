@@ -281,7 +281,14 @@ async function qualify(browser, url, entry, observed) {
             assert.equal(current.advances, 1, 'playing snapshots cannot replay consumed completion');
         }
 
-        await page.click('#stop'); observed.update('stopped');
+        await page.click('#stop');
+        // Wait for the pointer handler to invalidate the active watch before
+        // releasing its backend packet. CDP mouse dispatch can return first.
+        await page.wait(() => {
+            const state = window.__fixture.snapshot();
+            return !state.active && state.mode === 'stopped';
+        });
+        observed.update('stopped');
         await page.wait(() => window.__fixture.snapshot().observer.watchJobs === 0);
         const stoppedCalls = observed.data.calls.length;
         const stopped = await freeze('stop');
@@ -340,6 +347,7 @@ async function qualify(browser, url, entry, observed) {
     try {
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
         const origin = `http://127.0.0.1:${server.address().port}`;
+        console.log(`AUDIOFLIX_WATCH_FIXTURE | PID ${process.pid} | ${origin}`);
         document = html(origin + '/read'); fs.writeFileSync(fixture, document);
         browser = await launch(temp, { forceBundledWs });
         evidence.browser = browser.version;

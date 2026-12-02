@@ -94,10 +94,15 @@
 
     async function stage({db,record,payload,original,projection,plan,audio,journal,authority,describeMirror,digestWire,held}) {
         const { seal } = record, storage = window.localStorage, guard = window.EveAudioflixStateRecovery;
+        const sync = ns._modularSync, lease = authority.lease, leaseCurrent = sync?.isReviewedSelectionLeaseCurrent;
+        const decision = authority.archive ? 'archive-native-selection' : 'stage-native-audio';
         const hotkeys = window.EveAudioflixHotkeyJournal, mirror = window.EveAudioflixRecoveryMirror;
         const inspectKnowledge = ns.inspectReviewedKnowledgeProgress, { strictWire:wire, recoveryLimit, recoverySlot } = ns._nativeReservation;
         const heldAudio = reason => ({ ...held(reason),requiresReconciliation:true });
-        const current = () => authority.current() && window.IDBStore === db && db.isAvailable()
+        const current = () => lease?.decision === decision && lease.recoveryDigest === record.recoveryDigest
+            && ns._modularSync === sync && sync?.isReviewedSelectionLeaseCurrent === leaseCurrent
+            && leaseCurrent?.(lease,seal.id,seal.generation) === true
+            && authority.current() && window.IDBStore === db && db.isAvailable()
             && storage === window.localStorage && guard === window.EveAudioflixStateRecovery
             && hotkeys === window.EveAudioflixHotkeyJournal && mirror === window.EveAudioflixRecoveryMirror
             && inspectKnowledge === ns.inspectReviewedKnowledgeProgress && !!window.__eveCoreStartupHold;
