@@ -16,8 +16,8 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     // A stale monolithic config snapshot must not outrank the newer Audioflix mirror merely
     // because Soundboard/recent-play data keeps the stale snapshot technically non-empty.
-    const staleConfigRecoveryOk = await page.evaluate(() => {
-        window.EveAudioflixState.flush('durability-stale-config-seed');
+    const staleConfigRecoveryOk = await page.evaluate(async () => {
+        if (!(await window.EveAudioflixState.flush('durability-stale-config-seed')).written) return false;
         const rich = JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
         const stale = {
             durabilityRevision: Math.max(0, Number(rich.durabilityRevision || 0) - 1),
@@ -37,11 +37,11 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
     // Autoclick-style play telemetry must stay a bounded in-memory mutation burst. The debounce
     // may collapse hundreds of plays into one write, but that write must retain the full music graph
     // and refresh the URL-free structural journal rather than rolling either store backward.
-    const playStormDurabilityOk = await page.evaluate(() => {
+    const playStormDurabilityOk = await page.evaluate(async () => {
         const api = window.EveAudioflixState;
         const sound = api.ensure().soundboard.find((item) => item.id === 'rt-sound');
         for (let index = 0; index < 300; index += 1) api.recordPlay(sound);
-        api.flush('durability-autoclick-storm');
+        if (!(await api.flush('durability-autoclick-storm')).written) return false;
         const fallback = JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
         const structure = window.EveAudioflixStateRecovery?.readStructure?.('eveAudioflixFallbackState');
         return (fallback.music || []).some((item) => item.id === 'rt-music')
@@ -360,14 +360,18 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
             && a.routeMode === 'manual';
     });
 
-    // 7. An immediate page exit must flush the pending debounce so a quick reload cannot
-    // discard the last Audioflix edit.
-    const pagehideFlushOk = await page.evaluate(() => {
+    // 7. Warn before leaving an uncommitted edit and attempt a guarded flush on pagehide.
+    const closeWarned = await page.evaluate(() => {
         window.EveAudioflixState.addItem('music', { id: 'exit-save', title: 'Exit Save', url: 'media/exit-save.mp3' });
+        const closing = new Event('beforeunload',{cancelable:true});
+        window.dispatchEvent(closing);
         window.dispatchEvent(new Event('pagehide'));
+        return closing.defaultPrevented;
+    });
+    const pagehideFlushOk = closeWarned && await page.waitForFunction(() => {
         const fallback = JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
         return (fallback.music || []).some((item) => item.id === 'exit-save');
-    });
+    },null,{timeout:10000}).then(()=>true,()=>false);
 
     await browser.close();
     const fails = [];

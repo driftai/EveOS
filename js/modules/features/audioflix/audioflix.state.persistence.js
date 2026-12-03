@@ -167,7 +167,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
                 const state = ensure();
                 const mirrorStarted = traceThis ? traceClock() : 0;
                 let persisted = typeof fallbackWriteAsync === 'function'
-                    ? fallbackWriteAsync(state, { isCurrent: () => capturedGeneration === generation })
+                    ? fallbackWriteAsync(state, { waitForLegacyLease:true, isCurrent: () => capturedGeneration === generation })
                     : fallbackWrite(state);
                 if (typeof persisted?.then === 'function') persisted = await persisted;
                 if (window.__eveCoreStartupHold) return { state, written: false, reason: 'Recovery held' };

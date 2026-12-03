@@ -87,17 +87,25 @@
             return task();
         };
         try {
-            if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function')
-                return await navigator.locks.request('eve.modular.selection-resolution.v1',
-                    {mode,ifAvailable:!wait},lock=>lock ? run() : false);
+            if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
+                const controller = wait && typeof AbortController === 'function' ? new AbortController() : null;
+                const timeout = controller ? setTimeout(() => controller.abort(),5000) : null;
+                const options = wait ? {mode,...(controller ? {signal:controller.signal} : {})} : {mode,ifAvailable:true};
+                try {
+                    return await navigator.locks.request('eve.modular.selection-resolution.v1',options,lock=>{
+                        clearTimeout(timeout);
+                        return lock ? run() : false;
+                    });
+                } finally { clearTimeout(timeout); }
+            }
             if (fence() || acknowledgedDb) return held('fallback-selection-lock-unavailable');
             return await run();
-        } catch { return held('fallback-admission-unverified'); }
+        } catch (error) { return error?.name === 'AbortError' ? false : held('fallback-admission-unverified'); }
     }
     runtime.withOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task);
     runtime.withQueuedOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task, { wait:true });
     runtime.withOrdinaryLocalMirrorGuard = task => withOrdinaryLocalGuard(task, { mode:'shared' });
-    runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared' });
+    runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared', wait:true });
 
     Object.assign(coreStorage, {
         // The legacy selection facade has no AudioFlix owner. Publish all seven

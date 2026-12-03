@@ -318,7 +318,7 @@
 
     function protectPendingClose(state, hasUnmirrored, key = 'eveAudioflixFallbackState') {
         window.addEventListener('beforeunload', event => {
-            if (needs(key, state()) && hasUnmirrored()) {
+            if (hasUnmirrored() && (window.EveStorageRuntime?.withOrdinaryFallbackGuard || needs(key, state()))) {
                 event.preventDefault();
                 event.returnValue = '';
             }
@@ -357,7 +357,7 @@
                 const result = deps.fallbackWrite(state, intent?.options);
                 if (result.written) deps.accepted(state, intent);
                 return result;
-            }, options);
+            }, options, options?.waitForLegacyLease === true);
             if (!needs(deps.key, state)) {
                 const local = await localWrite();
                 if (local.written || local.kind !== 'storage') return local;

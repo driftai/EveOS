@@ -202,7 +202,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
             }
             return fallbackState;
         }
-        if (root === cachedRoot && root.audioflix === cachedState && cachedState) return cachedState;
+        if (cachedState && root.audioflix === cachedState) return root === cachedRoot ? cachedState : syncRootOrFallback(cachedState);
         const hasDatapackState = Object.prototype.hasOwnProperty.call(root, 'audioflix'), fallback = fallbackState || fallbackRead();
         cachedRoot = root;
         cachedState = normalize(hasDatapackState ? (window.EveAudioflixStateRecovery?.prefer?.(root.audioflix, fallback, STORAGE_KEY) || root.audioflix) : fallback);
