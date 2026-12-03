@@ -10,6 +10,26 @@ from eveos_storage_fixture_inputs import INVENTORY, bind_browser_inputs, input_p
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
+    def test_storage_fixture_refuses_conflicting_and_noncanonical_routes(self):
+        for route in ('/probe.js', '/store-seed.js', '/store/42.js', '/audio-unowned.js',
+                      '/api/eve-state/modular/synthetic.js', '/module/../unsafe.js',
+                      '/module/./unsafe.js', '/module//unsafe.js', '/module/%2E%2E/unsafe.js'):
+            with self.subTest(route=route):
+                data = read_inventory(r.ROOT)
+                data['browserRoutes']['idb'][route] = 'js/synthetic.js'
+                with self.assertRaisesRegex(ValueError, 'reserved route|ownership is malformed'):
+                    read_inventory(r.ROOT, lambda _: json.dumps(data))
+        for group, route in (('modules', '/module/api.store.js'), ('settings', '/module/core.js'),
+                             ('audio', '/audio-recovery.js'), ('audio', '/audio-mirror.js')):
+            with self.subTest(group=group, route=route):
+                data = read_inventory(r.ROOT)
+                del data['browserRoutes'][group][route]
+                with self.assertRaisesRegex(ValueError, 'required routes'):
+                    read_inventory(r.ROOT, lambda _: json.dumps(data))
+        raw = (r.ROOT / INVENTORY).read_text('utf-8').replace('"browserRoutes": {', '"browserRoutes": null, "browserRoutes": {')
+        with self.assertRaisesRegex(ValueError, 'Duplicate storage fixture inventory key'):
+            read_inventory(r.ROOT, lambda _: raw)
+
     def test_browser_obligation_binds_committed_routes_and_runner(self):
         lane = 'selection-store'
         manifest = r.ROOT/INVENTORY

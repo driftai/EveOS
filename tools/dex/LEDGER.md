@@ -1,6 +1,6 @@
 # DEX-2 — draft identity ledger
 
-The draft ledger preserves existing identities and explicit lineage. Its canonical JSON binds the active inventory to a committed Git tree. Profiles are JSONL evidence for future indexed import. The baseline inventory is the published Git tree, not the seven untracked DEX-1 files or these five new DEX-2 files; all must be captured in staged-snapshot admission before publication.
+The draft ledger preserves existing identities and explicit lineage. Its canonical JSON binds the active inventory to a committed Git tree. Profiles are JSONL evidence for future indexed import. The original DEX-2 checkpoint was based on the then-published tree. Seven DEX-1 files and five DEX-2 files were untracked at that checkpoint and required staged-snapshot admission. Current inventories use the explicit Git revision passed to the command.
 
 `python -B tools/dex/ledger_genesis.py --repo . --ref HEAD --registry <genesis registry.sqlite3> --out <new evidence dir>` checks snapshot metadata and recomputes every provisional ID. Taxonomy refinements are coarse; they are not health assessment or proof of semantic classification. Security-looking entries are metadata only. Exact duplicate shims are not deletion candidates without reachability evidence.
 

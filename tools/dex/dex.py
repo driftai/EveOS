@@ -6,7 +6,7 @@ from pathlib import Path
 from collections import Counter
 from snapshot import snapshot, blob_prefixes
 from classification import classify
-from identity import identity
+from identity import MARKER_PREFIX_LINES, identity
 from registry import build, report, query
 
 
@@ -16,7 +16,7 @@ def inventory(root, ref, out):
         raise ValueError('Empty inventory is not qualification')
     classes = {e.path: classify(e) for e in entries}
     eligible = [e for e in entries if classes[e.path][2] == 'inline-candidate']
-    prefixes = blob_prefixes(root, eligible)
+    prefixes = blob_prefixes(root, eligible, prefix_lines=MARKER_PREFIX_LINES)
     rows = []
     for e in entries:
         subsystem, category, placement, basis = classes[e.path]
@@ -80,6 +80,9 @@ def main():
     scorecard.add_argument('--fixture-receipt-sha256')
     scorecard.add_argument('--ref',default='HEAD')
     scorecard.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
+    scorecard.add_argument('--admitted-cohort',nargs=8,action='append',default=[],
+                           metavar=('PACKET','PACKET_PIN','REVIEW','REVIEW_PIN','AUTHORITY','AUTHORITY_PIN',
+                                    'RECEIPT','RECEIPT_PIN'))
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -118,7 +121,9 @@ def main():
         run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
             fixture_binding=fixture if all(fixture) else None,
-            cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort])
+            cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
+            admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
+                                for binding in args.admitted_cohort])
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))

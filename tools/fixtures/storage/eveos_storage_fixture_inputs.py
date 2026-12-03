@@ -14,24 +14,54 @@ COMMON = (
 LANES = ('synthetic', 'store', 'store-apply', 'backup', 'restore', 'settings',
          'selection', 'selection-store', 'core-persist')
 PATH = re.compile(r'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+[.]js')
+ROUTE_GROUPS = {'modules', 'idb', 'core', 'library', 'audio', 'settings'}
+REQUIRED_ROUTES = {
+    'modules': {'/module/api.store.js'},
+    'settings': {'/module/core.js'},
+    'audio': {'/audio-recovery.js', '/audio-mirror.js'},
+}
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate storage fixture inventory key: ' + key)
+        result[key] = value
+    return result
+
+
+def script_path(path, prefix):
+    return (isinstance(path, str) and path.startswith(prefix) and PATH.fullmatch(path)
+            and not (set(path.split('/')) & {'.', '..'}))
 
 
 def read_inventory(source, read=None):
     raw = (source / INVENTORY).read_bytes() if read is None else read(INVENTORY)
-    data = json.loads(raw)
-    routes = data['browserRoutes']
-    if set(routes) != {'modules', 'idb', 'core', 'library', 'audio', 'settings'} or set(data['probes']) != set(LANES):
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(data, dict):
+        raise ValueError('Storage fixture inventory must be an object')
+    routes, probes, store = (data.get(key) for key in ('browserRoutes', 'probes', 'storePaths'))
+    if (not isinstance(routes, dict) or set(routes) != ROUTE_GROUPS
+            or not all(isinstance(value, dict) and value for value in routes.values())
+            or not isinstance(probes, dict) or set(probes) != set(LANES)
+            or not isinstance(store, list) or not store):
         raise ValueError('Storage fixture ownership groups do not match the browser lanes')
-    pairs = [pair for group in routes.values() for pair in group.items()]
-    paths = [path for _, path in pairs] + data['storePaths']
-    if (len(set(paths)) != len(paths) or len({key for key, _ in pairs}) != len(pairs)
-            or not all(isinstance(key, str) and key.startswith('/') and PATH.fullmatch(key[1:]) for key, _ in pairs)
-            or not all(isinstance(path, str) and path.startswith('js/') and PATH.fullmatch(path)
-                       and not (set(path.split('/')) & {'.', '..'}) for path in paths)):
+    if (any(not required <= routes[group].keys() for group, required in REQUIRED_ROUTES.items())
+            or routes['audio'].keys() != REQUIRED_ROUTES['audio']):
+        raise ValueError('Storage fixture required routes do not match their owners')
+    pairs = [(key, path) for group in routes.values() for key, path in group.items()]
+    paths = [path for _, path in pairs] + store
+    keys = [key for key, _ in pairs]
+    if (not all(script_path(path, 'js/') for path in paths) or len(set(paths)) != len(paths)
+            or len(set(keys)) != len(keys)
+            or not all(key.startswith('/') and script_path(key[1:], '') for key in keys)):
         raise ValueError('Storage fixture script ownership is malformed')
-    fixture = [*data['probes'].values(), data['storeSeed']]
-    if not all(isinstance(path, str) and path.startswith('tools/fixtures/storage/')
-               and PATH.fullmatch(path) and not (set(path.split('/')) & {'.', '..'}) for path in fixture):
+    if any(key in {'/probe.js', '/store-seed.js'} or key.startswith(('/store/', '/api/eve-state/modular/'))
+           or (key.startswith('/audio-') and key not in routes['audio']) for key in keys):
+        raise ValueError('Storage fixture route conflicts with a reserved route')
+    fixture = [*probes.values(), data.get('storeSeed')]
+    if not all(script_path(path, 'tools/fixtures/storage/') for path in fixture):
         raise ValueError('Storage fixture probe ownership is malformed')
     return data
 

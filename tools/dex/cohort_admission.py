@@ -1,7 +1,12 @@
 """Verify a distinct reviewer and authority for exact cohort admission."""
+import os
+import tempfile
+
 from cell_review import canonical, require, sha, ARTIFACT_NAME
-from cell_review_policy import assess, load_review
-from cohort_packet import verified_packet, external
+from cell_review_policy import assess, load_review, read_json
+from cohort_packet import ROLE_PACKET, verified_packet, external
+from cohort_populations import DOC_LINKS, FIXTURE_ROUTES, STRUCTURE
+from review_pack_measurement import measure_review_scopes
 from scorecard import exact_ledger
 
 AUTHORITY = 'eveos.dex.cohort-admission-authority.v1'
@@ -54,43 +59,101 @@ def authorize(packet, scope, reviewed, results, authority, packet_hash, review_h
                 genesis='HELD',identityIssuance='DRAFT_NOT_ISSUED',publication='HELD')
 
 
-def admit(repo, ref, ledger_path, packet_dir, packet_hash, review_dir, review_hash, authority_file, authority_hash):
-    from cell_review_policy import read_json
-    packet,scope = verified_packet(repo,ref,ledger_path,packet_dir,packet_hash)
-    review_scope,review,witnesses = load_review(review_dir.resolve(),review_hash,authority_file,authority_hash)
+def admit(repo, ref, ledger_path, packet_dir, packet_hash, review_dir, review_hash, authority_file, authority_hash,
+          *, flow_parser=None):
+    packet,scope = verified_packet(repo,ref,ledger_path,packet_dir,packet_hash,flow_parser=flow_parser)
+    require(packet['schema']==ROLE_PACKET,'Legacy criterion-only cohorts require a source-based reassessment before admission')
+    require(packet['readyForReviewCells']==len(packet['cells']),'Producer shortages must be resolved before exact admission')
+    review_dir = review_dir.absolute()
+    require(review_dir.resolve()==review_dir,'Review evidence directory must not redirect')
+    review_scope,review,witnesses = load_review(review_dir,review_hash,authority_file,authority_hash)
     require(review_scope==scope,'Independent review defines a different denominator')
     authority = read_json(authority_file.absolute(),authority_hash)
     ledger, entries, _ = exact_ledger(repo,ref,ledger_path)
-    rows,_ = assess(entries,ledger,scope,review,witnesses)
+    measured = measure_review_scopes(repo,entries,ledger,scope,flow_parser)
+    rows,_ = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
+    cells = {item['id']:item for item in packet['cells']}
+    for claim in review['cells']:
+        for ref in claim['clauses']:
+            clause = cells[claim['id']]['clauses'][ref['kind']]
+            if clause['populationMethod'] in (DOC_LINKS,FIXTURE_ROUTES,STRUCTURE):
+                results = witnesses[ref['witness'],claim['id'],ref['kind']]['results']
+                require(results=={key:entry['result'] for key,entry in clause['observations'].items()},
+                        'Independent claim contradicts native deterministic evidence')
     report = authorize(packet,scope,review,rows,authority,packet_hash,review_hash)
     return dict(report,authoritySha256=authority_hash)
+
+
+def inspect(packet, scope, digest):
+    indexed = {(item['id'],item['kind']):item for item in scope['scopes']}
+    return dict(schema='eveos.dex.cohort-review-queue.v1',commit=packet['commit'],tree=packet['tree'],
+                packetSha256=digest,scopeSha256=packet['scopeSha256'],releaseSha256=packet['releaseSha256'],
+                producer=packet['producer'],authority='EXTERNAL_AUTHORIZATION_REQUIRED',
+                cells=[dict(id=cell['id'],path=cell['path'],revision=cell['revision'],role=cell['role'],
+                            decisions=[dict(kind=kind,assessment=clause,scope=indexed.get((cell['id'],kind)),
+                                options=['REVIEW_DENOMINATOR','REJECT','REQUEST_EVIDENCE','OBJECT']
+                                if (cell['id'],kind) in indexed else ['REQUEST_EVIDENCE','OBJECT'])
+                                for kind,clause in sorted(cell['clauses'].items())]) for cell in packet['cells']])
+
+
+def replay(repo, ref, ledger, packet, packet_hash, review, review_hash, authority, authority_hash,
+           receipt, receipt_hash, *, flow_parser=None):
+    sealed = read_json(receipt.absolute(),receipt_hash)
+    actual = admit(repo,ref,ledger,packet,packet_hash,review,review_hash,authority,authority_hash,flow_parser=flow_parser)
+    require(sealed==actual,'Replayed admission differs from the exact sealed record')
+    return actual
+
+
+def write_result(target, content):
+    # A complete record becomes visible at once and an earlier record cannot be replaced.
+    with tempfile.TemporaryDirectory(prefix='.dex-cohort-',dir=target.parent) as directory:
+        candidate = target.__class__(directory)/'result'
+        with candidate.open('xb') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(candidate,target)
+        except FileExistsError:
+            require(target.resolve()==target and target.is_file() and target.read_bytes()==content,
+                    'Existing cohort record differs')
 
 
 def cli(args):
     from cohort_packet import prepare, change_report
     if args.command=='prepare-cohort':
-        packet = prepare(args.repo,args.ref,args.ledger,args.plan,args.out,args.release)
+        packet = prepare(args.repo,args.ref,args.ledger,args.plan,args.out,args.release,flow_parser=args.flow_parser)
         print('DEX_COHORT_PREPARED',len(packet['cells']),packet['readyForReviewCells'],sha(canonical(packet)))
         return
     bundle = (args.repo,args.ref,args.ledger,args.packet,args.packet_sha256)
     if args.command=='admit-cohort':
-        result = admit(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)
+        result = admit(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256,
+                       flow_parser=args.flow_parser)
+    elif args.command=='replay-admission-cohort':
+        result = replay(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256,
+                        args.receipt,args.receipt_sha256,flow_parser=args.flow_parser)
     else:
-        packet,scope = verified_packet(*bundle)
-        result = change_report(args.repo,args.target,packet,scope) if args.command=='compare-cohort' else packet
+        packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
+        if args.command=='compare-cohort':
+            result = change_report(args.repo,args.target,packet,scope)
+        elif args.command=='inspect-cohort':
+            result = inspect(packet,scope,args.packet_sha256)
+        else:
+            result = packet
     target = external(args.out,args.repo)
-    with target.open('xb') as stream:
-        stream.write(canonical(result))
-    print('DEX_COHORT_'+args.command.split('-')[0].upper(),sha(canonical(result)))
+    content = canonical(result)
+    write_result(target,content)
+    print('DEX_COHORT_'+args.command.split('-')[0].upper(),sha(content))
 
 
 def add_arguments(sub):
     from pathlib import Path
-    for name in ('prepare-cohort','verify-cohort','admit-cohort','compare-cohort'):
+    for name in ('prepare-cohort','verify-cohort','inspect-cohort','admit-cohort','replay-admission-cohort','compare-cohort'):
         cmd = sub.add_parser(name)
         for key in ('repo','ledger','out'):
             cmd.add_argument('--'+key,type=Path,required=True)
         cmd.add_argument('--ref',default='HEAD')
+        cmd.add_argument('--flow-parser',type=Path,help='Pinned Acorn input for source-derived scopes')
         if name=='prepare-cohort':
             cmd.add_argument('--plan',type=Path,required=True)
             cmd.add_argument('--release',type=Path)
@@ -99,8 +162,11 @@ def add_arguments(sub):
         cmd.add_argument('--packet-sha256',required=True)
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
-        if name=='admit-cohort':
+        if name in ('admit-cohort','replay-admission-cohort'):
             for key in ('review-evidence','authority'):
                 cmd.add_argument('--'+key,type=Path,required=True)
             for key in ('review-sha256','authority-sha256'):
                 cmd.add_argument('--'+key,required=True)
+        if name=='replay-admission-cohort':
+            cmd.add_argument('--receipt',type=Path,required=True)
+            cmd.add_argument('--receipt-sha256',required=True)

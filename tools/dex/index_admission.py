@@ -3,7 +3,7 @@ from collections import defaultdict, Counter
 import hashlib
 import uuid
 from snapshot import git, Entry
-from identity import NAMESPACE, identity
+from identity import MARKER_PREFIX_LINES, NAMESPACE, identity
 from classification import classify
 from taxonomy import refine
 from awareness import read_reason
@@ -89,7 +89,7 @@ def plan_delta(w, delta, read_blob, size_blob):
         except UnicodeDecodeError:text=None
         if text is None:n['coverage']='nontext-metadata-only';continue
         # Detect supported inline markers; never adopt an unreviewed ID automatically.
-        proposal,state=identity(e,'index-draft',text.splitlines()[:32],'inline-candidate')
+        proposal,state=identity(e,'index-draft',text.splitlines()[:MARKER_PREFIX_LINES],'inline-candidate')
         if state=='observed-unqualified' and proposal!=i:
             blocked.append(('duplicate or conflicting' if proposal in marker_ids else 'unregistered')+' inline identity: '+path)
             marker_ids[proposal]=i

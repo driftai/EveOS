@@ -95,6 +95,51 @@ async function open(context,url) {
     return page;
 }
 
+async function examineVersionBoundary(legacy,current) {
+    const name=DB+'-version-boundary';
+    await legacy.evaluate(name=>new Promise((resolve,reject)=>{
+        const request=indexedDB.open(name,1);
+        request.onupgradeneeded=()=>request.result.createObjectStore('probe');
+        request.onerror=()=>reject(request.error);
+        request.onsuccess=()=>{
+            window.fixtureV1=request.result;
+            window.fixtureV1.onversionchange=event=>{window.fixtureNextVersion=event.newVersion;};
+            resolve();
+        };
+    }),name);
+    const upgrading=current.evaluate(name=>new Promise((resolve,reject)=>{
+        const request=indexedDB.open(name,2);
+        request.onblocked=()=>{window.fixtureUpgradeBlocked=true;};
+        request.onupgradeneeded=()=>{window.fixtureUpgradeStarted=true;};
+        request.onerror=()=>reject(request.error);
+        request.onsuccess=()=>{
+            const version=request.result.version;
+            request.result.close();
+            resolve(version);
+        };
+    }),name);
+    void upgrading.catch(()=>{});
+    try {
+        await current.waitForFunction(()=>window.fixtureUpgradeBlocked,{},{timeout:5000});
+        assert.equal(await current.evaluate(()=>window.fixtureUpgradeStarted),undefined);
+        assert.equal(await legacy.evaluate(()=>window.fixtureNextVersion),2);
+    } finally {
+        await legacy.evaluate(()=>window.fixtureV1.close());
+    }
+    assert.equal(await upgrading,2);
+    const retry = async version=>legacy.evaluate(({name,version})=>new Promise(resolve=>{
+        const request=version===null?indexedDB.open(name):indexedDB.open(name,version);
+        request.onerror=()=>resolve(request.error.name);
+        request.onsuccess=()=>{
+            const opened=request.result.version;
+            request.result.close();
+            resolve(opened);
+        };
+    }),{name,version});
+    assert.equal(await retry(1),'VersionError');
+    assert.equal(await retry(null),2);
+}
+
 async function examine(browser,url,label) {
     const context = await browser.newContext({serviceWorkers:'block'});
     const call = (page,method,...args) => page.evaluate(({method,args})=>activeFixture[method](...args),{method,args});
@@ -103,41 +148,59 @@ async function examine(browser,url,label) {
             : label==='file' ? route.continue() : route.fulfill({contentType:'text/html',body:'<!doctype html><title>Owned active generation fixture</title>'}));
         const a=await open(context,url), b=await open(context,url), cases=[];
         assert.equal(await call(a,'init'),true);
-        const first=(await call(a,'read'))[ENTRY], token=await call(a,'enroll',PROTOCOL,first);
+        const initialized=await call(a,'read'), first=initialized[ENTRY];
+        const token=await call(a,'enroll',PROTOCOL,first);
         assert.equal(await call(a,'enroll','legacy-fixture',first),null);
         assert.equal(await call(b,'write',token,'direct','wrong-context'),false);
         assert.equal(await call(b,'write','forged','remove'),false);
+        assert.deepEqual(await call(b,'read'),initialized);
+        assert.equal(await call(b,'predecessor',1),undefined);
         cases.push('protocol-context-and-forgery');
         assert.equal(await call(a,'write',token,'direct','durable'),true);
+        const beforeConditional=await call(b,'read');
         assert.equal(await call(a,'write',token,'conditional','unexpected','different'),false);
+        assert.deepEqual(await call(b,'read'),beforeConditional);
         assert.equal(await call(a,'write',token,'conditional','checked','durable'),true);
         assert.equal(await call(a,'write',token,'pair','paired'),true);
         assert.equal((await call(b,'read')).companion,'paired-companion');
         assert.equal(await call(a,'write',token,'remove'),true);
+        const beforeAbort=await call(b,'read');
+        assert.deepEqual(beforeAbort,{[ENTRY]:first,owner:'paired',companion:undefined});
         cases.push('active-direct-conditional-paired-removal');
         assert.equal(await call(a,'advance',first,'partial',true),false);
-        assert.deepEqual((await call(b,'read'))[ENTRY],first);
+        assert.deepEqual(await call(b,'read'),beforeAbort);
         assert.equal(await call(b,'predecessor',1),undefined);
         cases.push('interrupted-transition-atomic');
         const winners=await Promise.all([call(a,'advance',first,'a-winner'),call(b,'advance',first,'b-winner')]);
         assert.equal(winners.filter(Boolean).length,1);
         const second=await call(b,'read');
         assert.equal(second[ENTRY].epoch,2);
-        assert.deepEqual((await call(a,'predecessor',1)).head,first);
+        assert.equal(second.owner,winners[0]?'a-winner':'b-winner');
+        assert.equal(second.companion,undefined);
+        const previous={head:first,owner:beforeAbort.owner};
+        assert.deepEqual(await call(a,'predecessor',1),previous);
         for (const operation of ['direct','conditional','pair','remove']) {
             assert.equal(await call(a,'write',token,operation,'stale',second.owner),false);
+            assert.deepEqual(await call(b,'read'),second);
         }
         assert.equal(await call(a,'enroll',PROTOCOL,first),null);
+        assert.deepEqual(await call(b,'predecessor',1),previous);
+        assert.equal(await call(b,'predecessor',2),undefined);
         cases.push('competing-successor-and-delayed-old-writer');
         assert.equal(await call(b,'advance',second[ENTRY],'paired',false,true),false);
         const cold=await open(context,url);
         const recovered=await call(cold,'read');
         assert.equal(recovered[ENTRY].epoch,3);
         assert.equal(recovered.owner,'paired');
+        assert.equal(recovered.companion,undefined);
+        assert.deepEqual(await call(cold,'predecessor',1),previous);
         assert.deepEqual(await call(cold,'predecessor',2),{head:second[ENTRY],owner:second.owner});
         const enrolled=await call(cold,'enroll',PROTOCOL,recovered[ENTRY]);
         assert.equal(await call(cold,'write',enrolled,'direct','after-cold-hydration'),true);
+        assert.deepEqual(await call(b,'read'),{...recovered,owner:'after-cold-hydration'});
         cases.push('lost-ack-cold-hydration-and-rollback-as-successor');
+        await examineVersionBoundary(a,b);
+        cases.push('version-upgrade-quiescence-and-unversioned-open');
         return {origin:label,cases};
     } finally { await context.close(); }
 }

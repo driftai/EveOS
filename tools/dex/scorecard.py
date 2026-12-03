@@ -237,7 +237,41 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
 
 
-def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, fixture_binding=None, cohort_bindings=()):
+def admitted_cohorts(repo, commit, ledger, parser, bindings):
+    from cohort_admission import replay
+    recorded, receipts = {}, []
+    for binding in bindings:
+        result = replay(repo,commit,ledger,*binding,flow_parser=parser)
+        digest = binding[-1]
+        for cell in result['cells']:
+            require(cell['id'] not in recorded, 'Cell occurs in more than one admitted cohort')
+            recorded[cell['id']] = (cell,digest)
+        receipts.append(digest)
+    return recorded,receipts
+
+
+def apply_admissions(rows, summary, admitted, receipts):
+    summary['admissionReceipts'] = receipts
+    for row in rows:
+        if row['id'] not in admitted:
+            continue
+        cell,digest = admitted[row['id']]
+        require((cell['path'],cell['revision'],cell['mode'])==(row['path'],row['revision'],row['mode'])
+                 and cell['wholeClauses'].keys()==CLAUSES, 'Admission covers a different revision or clause inventory')
+        row.update(qualification=cell['status'], admissionSha256=digest)
+        summary['completeCells'] += 1
+        subsystem = summary['subsystems'][row['subsystem']]
+        subsystem['independentlyAdmittedCells'] = subsystem.get('independentlyAdmittedCells',0)+1
+        for kind,coverage in cell['wholeClauses'].items():
+            row['clauses'][kind]['wholeClause'] = coverage
+            summary['completeWholeClauses'] += 1
+            for counts in (summary['clauses'][kind],subsystem['clauses'][kind]):
+                counts['wholeClauseUnknown'] -= 1
+                counts['independentlyAdmittedWholeClauses'] += 1
+
+
+def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
+        fixture_binding=None, cohort_bindings=(), admission_bindings=()):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
@@ -260,12 +294,15 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     fixture_links, fixture_report = fixture_observations(repo,ledger,fixture_binding)
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
                            fixture_links,proposed,reviewed,candidates,roles,prior,impacts)
+    if admission_bindings:
+        admitted,receipts = admitted_cohorts(repo,ledger['commit'],ledger_path,parser,admission_bindings)
+        apply_admissions(rows,summary,admitted,receipts)
     if cohort_bindings:
         from cohort_packet import verified_packet
         recorded = {}
         cohort_summaries = {}
         for directory,digest in cohort_bindings:
-            packet,_ = verified_packet(repo,ledger['commit'],ledger_path,directory,digest)
+            packet,_ = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,flow_parser=parser)
             require(packet['cohort'] not in cohort_summaries,'Duplicate producer cohort')
             cohort_summaries[packet['cohort']] = digest
             for item in packet['cells']:
@@ -280,6 +317,10 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                 state = clause['disposition']
                 row['clauses'][kind]['producerCohort'] = dict(assessmentId=clause['assessmentId'],
                     applicability=clause['applicability'],eligible=len(clause['units']),disposition=state)
+                if 'populationMethod' in clause:
+                    row['clauses'][kind]['producerCohort'].update(method=clause['populationMethod'],
+                        populationEstablished='populationHold' not in clause and clause['applicability']!='undetermined',
+                        observedUnits=sum(obs['result']!='UNKNOWN' for obs in clause['observations'].values()))
                 measures[kind][state] += 1
                 counters = summary['subsystems'][row['subsystem']]['clauses'][kind]
                 counters['producerCohort'+state] += 1
@@ -302,5 +343,5 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     for name,data in artifacts.items():
         (out/name).write_bytes(data)
     (out/'summary.json').write_bytes(canonical(summary))
-    print(f"DEX_SCORECARD cells={len(rows)} obligations={summary['clauseObligations']} completeCells=0")
+    print(f"DEX_SCORECARD cells={len(rows)} obligations={summary['clauseObligations']} completeCells={summary['completeCells']}")
     return summary

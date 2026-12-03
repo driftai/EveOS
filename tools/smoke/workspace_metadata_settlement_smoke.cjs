@@ -24,6 +24,33 @@ async function init(page, address) {
     });
 }
 
+async function refuseChangedWitness(page, probe) {
+    return page.evaluate(async approval => {
+        const runtime=EveStorageRuntime, originalGuard=runtime.withAcknowledgedLocalGuard;
+        const localKey=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
+        const before=localStorage.getItem(localKey);
+        let captured, replaced=false, restored=false;
+        runtime.withAcknowledgedLocalGuard=async (db,task,intent,key)=>{
+            const receiptKey=key+':settlement-v1';
+            const receipt=await db.get(receiptKey);
+            captured=[db,receiptKey,receipt];
+            replaced=await db.set(receiptKey,{...receipt,acknowledged:'0'.repeat(64)});
+            return originalGuard(db,task,intent,key);
+        };
+        let refused;
+        try {
+            refused=await EveWorkspaceMetadataGuard.reconcileSettlement({...approval,confirmed:true})===false;
+        } finally {
+            runtime.withAcknowledgedLocalGuard=originalGuard;
+            if (captured) {
+                const [db,key,original]=captured;
+                restored=await db.set(key,original);
+            }
+        }
+        return {refused,replaced,restored,localPreserved:localStorage.getItem(localKey)===before};
+    },probe);
+}
+
 async function run(browser,label,address) {
     const context = await browser.newContext();
     const failures = [];
@@ -71,6 +98,8 @@ async function run(browser,label,address) {
             } finally { IDBStore.isAvailable = native; }
         });
         assert.deepEqual(offline,{saved:false,status:'unavailable',preserved:true});
+        assert.deepEqual(await refuseChangedWitness(writer,authored.probe),
+            {refused:true,replaced:true,restored:true,localPreserved:true});
         const copies = await Promise.all([writer,peer].map(page =>
             page.evaluate(() => EveWorkspaceMetadataGuard.inspectSettlement())));
         assert.deepEqual(copies,[authored.probe,authored.probe]);
@@ -90,7 +119,7 @@ async function run(browser,label,address) {
         },authored.probe);
         assert.deepEqual(verified,{stale:false,status:'current',latest:'Acknowledged',previous:'Original',next:true});
         assert.deepEqual(failures,[]);
-        return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,
+        return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true};
     } finally { await context.close(); }
 }

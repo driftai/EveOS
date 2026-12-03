@@ -20,6 +20,20 @@ All five required evidence receipts are pinned by full SHA-256. This genesis wor
 
 ## Binding lifecycle contract
 
+### Source-bound cohort review
+
+Use `dex.py prepare-cohort --repo . --ref <commit> --ledger <ledger> --plan <plan.json> --flow-parser <pinned Acorn> --release <fresh receipt> --out <external directory>`. A plan with schema `eveos.dex.cohort-plan.v2` names its producer, cohort and 1–48 cells. Each cell supplies an exact path, criticality, role, and all ten clauses. Each clause supplies applicability, denominator rationale, counterevidence, and exact tracked evidence paths.
+
+- Supported Python and JavaScript Dead Code populations enumerate statement sites from Git. A native unreachable control remains a finding. The other sites require evidence of reachability.
+- `literal-relative-markdown-file-destination`, `storage-fixture-route-bindings`, `registered-storage-browser-cases`, and `first-party-physical-line-limit` construct bounded populations from their owning analyzers or registries. The packet records source hashes, observed units and remaining semantic questions. Registered tests alone provide no outcome evidence.
+- `artifact-contract-subjects` takes concrete unit IDs mapped to a tracked `path` and a specific `contract`. A separate `observations` map can supply producer results for those units. Unknown units and an absent population remain held. A reviewer must substantiate whole-clause closure and resolve objections before any admission.
+
+`inspect-cohort` takes the same repository, ref, ledger and parser plus `--packet <directory> --packet-sha256 <pin> --out <external JSON>`. It verifies the packet and shows each clause's exact proposed scope, evidence, and remaining decisions. A current v2 evaluator requires reassessment of v1 criterion-only cohorts before admission. Sealed historical packets can be checked with their corresponding committed evaluator.
+
+The independent reviewer authors the existing scope, review, and observation artifacts. The distinct admission authority supplies the exact authorized review and release pins. Actor eligibility and digest provenance must be established outside the CLI. `admit-cohort` additionally takes `--review-evidence`, `--review-sha256`, `--authority`, and `--authority-sha256`. It publishes a complete receipt to a new external file on a filesystem that supports hard links. Exact retries preserve the existing receipt. `replay-admission-cohort` additionally takes `--receipt` and `--receipt-sha256` and recomputes the entire decision. The scorecard's repeatable `--admitted-cohort` option accepts the packet directory, review directory, authority file and receipt file as path-and-pin pairs. It counts only exact replayed admissions and refuses duplicate cells.
+
+The identity proposal scanner considers the first 32 physical source lines in committed and staged entry points. Supported block markers close with their matching delimiter on the same line. Python candidates must be standalone comment tokens. The other supported marker grammars are lexical, so proposed markers still need contextual review before issuance.
+
 - Codebase Life Clause: Dead File, Dead Code, documentation vitality, structural hygiene and test vitality. Freshness 100% means verified useful within scope; 55–<100% maintainable, 50–<55% deeper review, <50% priority, <=20% near-dead. Unknown is not dead; dormant recovery, migration and safety functions are protected.
 - Probabilistic Test Clause: Dup Code, Outdated Code, categorization, fragmentation and contract divergence. Redundancy/obsolescence above 55% triggers investigation; separate estimated extent from evidence confidence. Supersession is not age. Criticality sets priority, not the score.
 - Eventually every tracked cell must have a unique durable identity, valid classification and current required assessment before commit/push. Every file type must be represented; unsupported/comment-unsafe/generated/external files need explicit external registration. A missing score or disqualifying finding is not a pass. Advisory genesis is a bootstrap, not a permanent bypass.

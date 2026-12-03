@@ -40,7 +40,13 @@ async function load(context,url) {
                 window.__eveCoreStartupHold = {reason:'fixture-held'};
                 active = lease;
                 const original = IDBObjectStore.prototype.put;
-                if (flags.abort) IDBObjectStore.prototype.put = function(value,key) {
+                window.heldRequestError=null;
+                if (flags.abort || flags.requestError) IDBObjectStore.prototype.put = function(value,key) {
+                    if (flags.requestError && key===head) {
+                        const request=this.add(value,key);
+                        request.addEventListener('error',()=>{window.heldRequestError=request.error?.name;});
+                        return request;
+                    }
                     const result=original.call(this,value,key);
                     if (key===head) this.transaction.abort();
                     return result;
@@ -54,7 +60,7 @@ async function load(context,url) {
                     const result = await window.EveIndexedDbSelectionPromotion.reserveHeldAdmission(record,lease,verify,()=>true);
                     return !flags.loseAck && result;
                 } finally {
-                    if (flags.abort) IDBObjectStore.prototype.put=original;
+                    if (flags.abort || flags.requestError) IDBObjectStore.prototype.put=original;
                     active=null;
                 }
             });
@@ -116,6 +122,11 @@ async function exercise(browser,url,label) {
         assert.deepEqual(await raw(b,head),identity);
         assert.equal(await raw(b,past+2),undefined);
         cases.push('transaction-abort-restores-head-and-history');
+        assert.equal(await submit(a,third,undefined,{requestError:true}),false);
+        assert.equal(await a.evaluate(()=>window.heldRequestError),'ConstraintError');
+        assert.deepEqual(await raw(b,head),identity);
+        assert.equal(await raw(b,past+2),undefined);
+        cases.push('native-request-error-rolls-back-head-and-history');
         const writing=submit(a,third,undefined,{delay:true});
         try {
             await a.waitForFunction(()=>typeof window.releaseHeldFixture==='function');

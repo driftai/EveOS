@@ -3,13 +3,15 @@ import json
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
-from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, canonical, read_bounded, require, sha, unique_fields
+from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import DOC_FORMATS, HARD_FINDINGS
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
 SCHEMA = 'eveos.dex.cohort-packet.v1'
 PLAN = 'eveos.dex.cohort-plan.v1'
+ROLE_PLAN = 'eveos.dex.cohort-plan.v2'
+ROLE_PACKET = 'eveos.dex.cohort-packet.v2'
 RELEASE_MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
 POLICY = ('tools/dex/cohort_packet.py','tools/dex/cohort_admission.py',
           'tools/dex/cell_review.py','tools/dex/cell_review_policy.py')
@@ -55,12 +57,13 @@ def qualified_release(raw, commit, tree, manifest):
     return names
 
 
-def packet_for(repo, ref, ledger_path, plan, release_raw=None):
+def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None):
     ledger, entries, ledger_digest = exact_ledger(repo,ref,ledger_path)
     commit, tree = ledger['commit'], ledger['tree']
     by_path = {row['path']:row for row in ledger['records'] if row['state']=='active'}
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
-    require(plan.get('schema')==PLAN and ARTIFACT_NAME.fullmatch(plan.get('producer',''))
+    version = plan.get('schema')
+    require(version in (PLAN,ROLE_PLAN) and ARTIFACT_NAME.fullmatch(plan.get('producer',''))
             and ARTIFACT_NAME.fullmatch(plan.get('cohort','')), 'Invalid cohort plan identity')
     require(all(path in exact for path in POLICY), 'Cohort policy missing from the exact tree')
     for name in POLICY[:2]:
@@ -71,6 +74,13 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None):
     source_plan = plan['cells']
     require(isinstance(source_plan,list) and 0<len(source_plan)<=48, 'Cohort must contain 1 to 48 cells')
     require(len({row['path'] for row in source_plan})==len(source_plan), 'Duplicate cohort path')
+    require(all(row['path'] in by_path and set(row['clauses'])==CLAUSES for row in source_plan),
+            'Every cell needs an active path and all ten clauses')
+    populations, policy_paths = None, POLICY
+    if version == ROLE_PLAN:
+        from cohort_populations import POLICY as POPULATION_POLICY, Populations
+        populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser)
+        policy_paths += (POPULATION_POLICY,)
     gate_names = []
     if release_raw is not None:
         committed_manifest = json.loads(git(repo,'show',f'{commit}:{RELEASE_MANIFEST}'),object_pairs_hook=unique_fields)
@@ -85,15 +95,22 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None):
         cell = by_path[path]
         clauses = {}
         for kind, proposed in sorted(declared.items()):
+            population = populations.build(path,cell['id'],kind,proposed,PURPOSES[kind]) if populations else None
             units, observed = proposed.get('units'), proposed.get('observations')
             applicable = proposed.get('applicability')
-            require(isinstance(units,list) and len(units)<=256 and len(set(units))==len(units)
-                    and all(ARTIFACT_NAME.fullmatch(unit) for unit in units) and text(proposed.get('denominator'))
+            if population is not None:
+                proposed = bind_population(proposed,population)
+                units, observed = proposed['units'], proposed['observations']
+                require(applicable in ('eligible','not-applicable','undetermined'), 'Invalid producer applicability')
+            require(isinstance(units,list) and len(units)<=(4096 if populations else 256)
+                    and all(isinstance(unit,str) and ARTIFACT_NAME.fullmatch(unit) for unit in units)
+                    and len(set(units))==len(units) and text(proposed.get('denominator'))
                     and text(proposed.get('counterevidence')) and isinstance(observed,dict)
                     and observed.keys()==set(units), 'Incomplete producer denominator or rationale')
             if applicable=='eligible':
-                require(set(PURPOSES[kind])<=set(units),'Required clause criteria omitted')
-            else:
+                if populations is None:
+                    require(set(PURPOSES[kind])<=set(units),'Required clause criteria omitted')
+            elif applicable=='not-applicable' or populations is None:
                 require(applicable=='not-applicable' and kind=='dead-code' and not units
                         and PurePosixPath(path).suffix.lower() in DOC_FORMATS
                         and proposed.get('reason')=='documentation-excluded-from-executable-scope',
@@ -111,30 +128,61 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None):
             require(isinstance(hard,dict) and set(hard.values())<=HARD_FINDINGS
                     and all(observed.get(unit,{}).get('result')=='FAIL' for unit in hard),
                     'Invalid producer disqualifying finding')
+            method = population['unit'] if population else 'cohort-criteria'
+            extra = (population['dependencies'] if population else ())
             scope = dict(id=cell['id'],kind=kind,applicability=applicable,units=units,
-                         unit='cohort-criteria',analyzer=POLICY[0],
-                         dependencies={anchor:exact[anchor] for anchor in sorted({*POLICY,path,*sources})})
+                         unit=method,analyzer=POLICY[0],
+                         dependencies={anchor:exact[anchor] for anchor in sorted({*policy_paths,path,*sources,*extra})})
             if applicable=='not-applicable':
                 scope['reason'] = proposed['reason']
-            scope_rows.append(scope)
+            held = bool(population and ('populationHold' in population or applicable=='undetermined'))
+            if population:
+                scope['populationMethod'] = method
+                for field in ('basis','absentPaths','semantics'):
+                    if field in population:
+                        scope[field] = population[field]
+                if 'measurement' in population:
+                    scope['populationEvidenceSha256'] = sha(canonical(population['measurement']))
+            if not held:
+                scope_rows.append(scope)
             missing = sorted(set(gates)-set(gate_names))
-            result = ('UNRESOLVED' if any(v['result']=='UNKNOWN' for v in observed.values()) or missing else
+            result = ('UNRESOLVED' if held or any(v['result']=='UNKNOWN' for v in observed.values()) or missing else
                       'FINDING' if hard or any(v['result']=='FAIL' for v in observed.values()) else 'READY_FOR_REVIEW')
             identity = sha(canonical(dict(scope=scope,assessment=proposed,commit=commit,ledgerSha256=ledger_digest)))
             clauses[kind] = dict(**proposed,assessmentId=identity,scopeFingerprint=sha(canonical(scope)),
                                  disposition=result,missingReleaseGates=missing)
+            if population:
+                assessment = clauses[kind]
+                assessment.update(populationMethod=method, reviewCriteria=list(PURPOSES[kind]))
+                for field in ('populationHold','semantics','measurement'):
+                    if field in population:
+                        assessment[field] = population[field]
         cells.append(dict(id=cell['id'],path=path,revision=cell['oid'],mode=cell['mode'],criticality=criticality,
                           role=item['role'],parents=cell.get('parents',[]),clauses=clauses))
     scope = dict(schema='eveos.dex.review-scope.v1',commit=commit,tree=tree,ledgerSha256=ledger_digest,scopes=scope_rows)
     totals = {kind:dict(Counter(cell['clauses'][kind]['disposition'] for cell in cells)) for kind in sorted(CLAUSES)}
-    packet = dict(schema=SCHEMA,cohort=plan['cohort'],producer=plan['producer'],commit=commit,tree=tree,
+    packet = dict(schema=ROLE_PACKET if populations else SCHEMA,cohort=plan['cohort'],producer=plan['producer'],commit=commit,tree=tree,
                   ledgerSha256=ledger_digest,scopeSha256=sha(canonical(scope)),planSha256=sha(canonical(plan)),
-                  releaseSha256=sha(release_raw) if release_raw is not None else None,policy={p:exact[p] for p in POLICY},
+                  releaseSha256=sha(release_raw) if release_raw is not None else None,policy={p:exact[p] for p in policy_paths},
                   cells=cells,clauseCounts=totals,applicabilityCells=len(cells),
                   readyForReviewCells=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells),
                   admission='AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY',
                   cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
     return packet,scope
+
+
+def bind_population(proposed, population):
+    units = population['units']
+    require('units' not in proposed or proposed['units']==units, 'Proposed units differ from the constructed population')
+    observations = proposed.get('observations',{})
+    require(isinstance(observations,dict) and observations.keys()<=set(units)
+            and all(isinstance(row,dict) for row in observations.values()), 'Observation is outside the constructed population')
+    defaults = population['observations']
+    findings = {key:row for key,row in defaults.items() if row['result']!='UNKNOWN'}
+    require(all(key not in observations or observations[key].get('result')==row['result']
+                for key,row in findings.items()), 'Producer contradicts native deterministic evidence')
+    baseline = dict(result='UNKNOWN',reason='Contract subject requires an evidence-backed observation.')
+    return dict(proposed,units=units, observations={key:observations.get(key,defaults.get(key,baseline)) for key in units})
 
 
 def external(out, repo):
@@ -143,20 +191,22 @@ def external(out, repo):
     return out
 
 
-def prepare(repo, ref, ledger, plan, out, release):
+def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None):
     plan_data = load(plan)
     raw = read_bounded(release.absolute()) if release is not None else None
-    packet,scope = packet_for(repo,ref,ledger,plan_data,raw)
+    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser)
+    artifacts = {name:canonical(data) for name,data in [('packet.json',packet),('scope.json',scope),('plan.json',plan_data)]}
+    require(all(len(value)<=MAX_REVIEW_BYTES for value in artifacts.values()), 'Split cohort to fit the verified evidence budget')
     dest = external(out,repo)
     dest.mkdir(parents=True,exist_ok=False)
-    for name,data in [('packet.json',canonical(packet)),('scope.json',canonical(scope)),('plan.json',canonical(plan_data))]:
+    for name,data in artifacts.items():
         (dest/name).write_bytes(data)
     if raw is not None:
         (dest/'release-report.json').write_bytes(raw)
     return packet
 
 
-def verified_packet(repo, ref, ledger, directory, digest):
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None):
     from cell_review_policy import read_json
     directory = directory.absolute()
     require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
@@ -166,7 +216,8 @@ def verified_packet(repo, ref, ledger, directory, digest):
     raw = read_bounded(release_path) if packet['releaseSha256'] is not None else None
     require(raw is None or sha(raw)==packet['releaseSha256'],'Cohort release evidence digest mismatch')
     scope = read_json(directory/'scope.json',packet['scopeSha256'])
-    require(packet_for(repo,ref,ledger,plan,raw)==(packet,scope),'Cohort source, evidence or assessment differs')
+    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser)==(packet,scope),
+            'Cohort source, evidence or assessment differs')
     return packet,scope
 
 
@@ -177,7 +228,8 @@ def change_report(repo, target, packet, scope):
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
     rows = []
     for row in scope['scopes']:
-        changed = sorted(path for path,obj in row['dependencies'].items() if exact.get(path)!=obj)
+        changed = sorted({path for path,obj in row['dependencies'].items() if exact.get(path)!=obj}
+                         | {path for path in row.get('absentPaths',[]) if path in exact})
         rows.append(dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
                          gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
                          semanticAssessment='STALE_CLOSURE_UNPROVEN'))

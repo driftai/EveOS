@@ -95,13 +95,21 @@ class ReviewPackTest(unittest.TestCase):
 
 
     def test_reviewer_resolves_same_units_from_exact_analyzer_tree(self):
+        from cell_review_policy import index_scopes
+        from cohort_packet import POLICY, ROLE_PLAN, prepare, verified_packet
+        from cohort_populations import POLICY as POPULATION_POLICY, STATEMENTS
+
         with TemporaryDirectory() as directory:
-            repo = Path(directory).resolve()
+            root = Path(directory).resolve()
+            repo = root/'source'
+            repo.mkdir()
             git(repo,'init','--quiet')
             tool_folder = repo/'tools'/'dex'
             tool_folder.mkdir(parents=True)
             for name in ANALYZER_FILES:
                 (tool_folder/name).write_bytes(Path(__file__).with_name(name).read_bytes())
+            for name in (*POLICY,POPULATION_POLICY):
+                (repo/name).write_bytes((Path(__file__).resolve().parents[2]/name).read_bytes())
             (repo/'owner.py').write_text('def owner():\n    raise ValueError()\n    report()\n',encoding='utf-8')
             git(repo,'add','.')
             git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
@@ -120,6 +128,29 @@ class ReviewPackTest(unittest.TestCase):
             missing_analyzer = [entry for entry in entries if not entry.path.endswith('/flow_sensor.cjs')]
             with self.assertRaisesRegex(ValueError,'does not match reviewed tree'):
                 measure_review_scopes(repo,missing_analyzer,ledger,scope,parser)
+            clauses = {kind:dict(applicability='eligible' if kind=='dead-code' else 'undetermined',
+                evidence=['owner.py'],denominator='Native statement units or unresolved population.',
+                counterevidence='Only the fixture statement footprint is established.') for kind in CLAUSES}
+            plan = dict(schema=ROLE_PLAN,cohort='statement-cohort',producer='fixture-producer',
+                        cells=[dict(path='owner.py',role='Synthetic Python owner.',criticality='normal',clauses=clauses)])
+            plan_path, ledger_path, packet_dir = root/'plan.json',root/'ledger.json',root/'packet'
+            plan_path.write_bytes(canonical(plan))
+            ledger_path.write_bytes(canonical(ledger))
+            packet = prepare(repo,commit,ledger_path,plan_path,packet_dir,None,flow_parser=parser)
+            dead_code = packet['cells'][0]['clauses']['dead-code']
+            self.assertEqual(dead_code['populationMethod'],STATEMENTS)
+            self.assertEqual([row['result'] for row in dead_code['observations'].values()],['UNKNOWN','FAIL'])
+            self.assertEqual(packet['readyForReviewCells'],0)
+            _, scopes = verified_packet(repo,commit,ledger_path,packet_dir,sha(canonical(packet)),flow_parser=parser)
+            records = {row['id']:row for row in ledger['records']}
+            objects = {row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+            verified = index_scopes(scopes,records,objects,exact)[cid,'dead-code']
+            self.assertEqual(verified['units'],['statement-1','statement-2'])
+            self.assertEqual(len(scopes['scopes']),1)
+            clauses['dead-code']['observations'] = {'statement-2':dict(result='PASS',reason='Contradicts the fixture witness.')}
+            plan_path.write_bytes(canonical(plan))
+            with self.assertRaisesRegex(ValueError,'contradicts native'):
+                prepare(repo,commit,ledger_path,plan_path,root/'false-producer',None,flow_parser=parser)
 
 
 if __name__=='__main__':

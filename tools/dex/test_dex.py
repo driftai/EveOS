@@ -54,13 +54,15 @@ class GenesisContract(unittest.TestCase):
     def test_reviewed_cohort_admits_only_exact_independent_denominators(self):
         from cell_review import canonical, sha
         from cell_review_policy import AUTHORITY, SCHEMA, WITNESS
-        from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit
-        from cohort_packet import PLAN, POLICY, PURPOSES, RELEASE_MANIFEST, prepare, verified_packet, change_report
+        from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit, inspect, replay, write_result
+        from cohort_packet import ROLE_PLAN, POLICY, PURPOSES, RELEASE_MANIFEST, prepare, verified_packet, change_report
+        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC
         from ledger import seed
+        from scorecard import SIZE_POLICY, run
         from snapshot import snapshot
 
         source = Path(__file__).resolve().parents[2]
-        for name in POLICY:
+        for name in (*POLICY,POPULATION_POLICY,SIZE_POLICY):
             self.write(name,(source/name).read_bytes())
         manifest = {'schema':'eveos.qualification-manifest.v3','gates':[{'id':'fixture-check'}]}
         self.write(RELEASE_MANIFEST,canonical(manifest))
@@ -71,12 +73,16 @@ class GenesisContract(unittest.TestCase):
         ledger = seed(commit,tree,entries,active)
         ledger_path,plan_path = self.base/'ledger.json',self.base/'plan.json'
         ledger_path.write_bytes(canonical(ledger))
-        cell = 'tools/demo/a.js'
-        clauses = {kind:dict(applicability='eligible',units=list(units),evidence=[cell],
+        cell = 'docs/README.md'
+        clauses = {kind:dict(applicability='eligible',method=SEMANTIC,evidence=[cell],
             denominator='Synthetic complete contract under test.',counterevidence='Synthetic negative controls evaluated.',
-            observations={unit:dict(result='PASS',reason='Synthetic fixture witness.') for unit in units})
-            for kind,units in PURPOSES.items()}
-        plan=dict(schema=PLAN,cohort='cohort-test',producer='fixture-producer',
+            subjects={'fixture-subject':dict(path=cell,contract=f'Synthetic {kind} subject backed by a fixture.')},
+            observations={'fixture-subject':dict(result='PASS',reason='Synthetic fixture witness.')})
+            for kind in PURPOSES}
+        clauses['dead-code'] = dict(applicability='not-applicable',evidence=[cell],
+            denominator='Fixture has a documentation role.',counterevidence='Synthetic negative controls evaluated.',
+            reason='documentation-excluded-from-executable-scope')
+        plan=dict(schema=ROLE_PLAN,cohort='cohort-test',producer='fixture-producer',
                   cells=[dict(path=cell,role='Synthetic example program.',criticality='normal',clauses=clauses)])
         plan_path.write_bytes(canonical(plan))
         scope_dir, review_dir, release = self.base/'packet', self.base/'review', self.base/'release.json'
@@ -91,11 +97,15 @@ class GenesisContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
             verified_packet(self.root,commit,ledger_path,scope_dir,'0'*64)
         packet,scope=verified_packet(self.root,commit,ledger_path,scope_dir,packet_pin)
+        self.assertEqual(len(inspect(packet,scope,packet_pin)['cells'][0]['decisions']),10)
         scope_digest=packet['scopeSha256']
         review_dir.mkdir()
         (review_dir/'scope.json').write_bytes(canonical(scope))
         rows=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=sha(canonical(row)),
               disqualifying={},results={unit:'PASS' for unit in row['units']}) for row in scope['scopes']]
+        for row in rows:
+            if row['kind']=='dead-code':
+                row['reason']='documentation-excluded-from-executable-scope'
         witness=dict(schema=WITNESS,scopeSha256=scope_digest,observations=rows)
         (review_dir/'units.json').write_bytes(canonical(witness))
         refs=[dict(kind=row['kind'],witness='units.json',claimSha256=sha(canonical(row))) for row in rows]
@@ -118,6 +128,24 @@ class GenesisContract(unittest.TestCase):
                          authority_file,sha(canonical(authority)))
         result=exercise(review,'fixture-admitter')
         self.assertEqual((result['independentlyQualifiedCells'],result['independentlyQualifiedClauses'],result['genesis']),(1,10,'HELD'))
+        receipt = self.base/'admission.json'
+        content = canonical(result)
+        write_result(receipt,content)
+        write_result(receipt,content)
+        with self.assertRaisesRegex(ValueError,'Existing cohort record differs'):
+            write_result(receipt,canonical(dict(result,tree='0'*40)))
+        self.assertEqual(replay(self.root,commit,ledger_path,scope_dir,packet_pin,review_dir,sha(canonical(review)),
+                                authority_file,sha(authority_file.read_bytes()),receipt,sha(content)),result)
+        binding = (scope_dir,packet_pin,review_dir,sha(canonical(review)),authority_file,
+                   sha(authority_file.read_bytes()),receipt,sha(content))
+        report = run(self.root,commit,ledger_path,self.base/'admission-scorecard',admission_bindings=[binding])
+        self.assertEqual((report['completeCells'],report['completeWholeClauses']),(1,10))
+        self.assertEqual(report['clauses']['dead-code']['independentlyAdmittedWholeClauses'],1)
+        with self.assertRaisesRegex(ValueError,'more than one admitted cohort'):
+            run(self.root,commit,ledger_path,self.base/'duplicate-scorecard',admission_bindings=[binding,binding])
+        with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
+            replay(self.root,commit,ledger_path,scope_dir,packet_pin,review_dir,sha(canonical(review)),
+                   authority_file,sha(authority_file.read_bytes()),receipt,'0'*64)
         with self.assertRaisesRegex(ValueError,'Three distinct'):
             exercise(review,'fixture-REVIEWER')
         with self.assertRaisesRegex(ValueError,'denominator approval'):
@@ -125,12 +153,12 @@ class GenesisContract(unittest.TestCase):
         changed=dict(approvals[0],openObjections=['unverified consumer'])
         with self.assertRaisesRegex(ValueError,'objections'):
             exercise(dict(review,denominatorApprovals=[changed,*approvals[1:]]),'fixture-admitter')
-        self.write('docs/README.md',b'An unrelated doc change.')
-        self.git('add','docs/README.md')
+        self.write('ignored.txt',b'An unrelated doc change.')
+        self.git('add','ignored.txt')
         self.git('commit','-qm','Unrelated source edit')
         result=change_report(self.root,'HEAD',packet,scope)
         self.assertEqual((result['gitEvidenceReused'],result['assessmentsReused']),(10,0))
-        self.write(cell,b'export const renamed = 1;')
+        self.write(cell,b'# Changed documentation')
         self.git('add',cell)
         self.git('commit','-qm','Changed reviewed source')
         result=change_report(self.root,'HEAD',packet,scope)
@@ -174,6 +202,20 @@ class GenesisContract(unittest.TestCase):
         self.git('add','tools/demo/a.js'); self.git('commit','-qm','bad marker')
         with self.assertRaisesRegex(ValueError,'Malformed identity'): self.scan()
 
+    def test_identity_marker_comment_and_prefix_contract(self):
+        from identity import MARKER_PREFIX_LINES, identity
+        from snapshot import Entry
+        marker = str(uuid.uuid4())
+        def parse(path, lines):
+            return identity(Entry(path,'100644','blob','0'*40,None),'test',lines,'inline-candidate')
+        self.assertEqual(parse('owner.py',['"""',f'# @dex-id: {marker}','"""'])[1],'genesis-proposed')
+        self.assertEqual(parse('owner.py',[f'# @dex-id: {marker}','value = """unfinished'])[0],marker)
+        self.assertEqual(parse('owner.js',['']*(MARKER_PREFIX_LINES-1)+[f'/* @dex-id: {marker} */'])[0],marker)
+        self.assertEqual(parse('owner.js',['']*MARKER_PREFIX_LINES+[f'// @dex-id: {marker}'])[1],'genesis-proposed')
+        for invalid in (f'/* @dex-id: {marker}',f'/* @dex-id: {marker} -->',f'// @dex-id: {marker} */'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,'Malformed identity marker'):
+                parse('owner.js',[invalid])
+
     def test_no_overwrite(self):
         self.scan()
         before=(self.base/'result/summary.json').read_bytes()
@@ -201,16 +243,27 @@ class GenesisContract(unittest.TestCase):
     [indented](sample.md)
 <!-- [comment](example.md) -->
 [anchor](missing.md#heading)
+~~~html
+<!--
+[fenced](example.md)
+~~~
+[after fence](../tools/demo/a.js)
+<!--
+~~~
+[comment fence](example.md)
+-->
+[after comment](../tools/demo/a.js)
 ''')
         self.git('add','docs/check.md')
         self.git('commit','-qm','Documentation destination controls')
         _,_,entries = snapshot(self.root)
         self.write('docs/missing.md',b'Untracked file must not satisfy the Git destination\n')
         per_document,counts = observations(self.root,entries)
-        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(2,1,1))
+        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(4,3,1))
         links = per_document['docs/check.md']['links']
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
-                         [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL')])
+                         [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),
+                          (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS')])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json

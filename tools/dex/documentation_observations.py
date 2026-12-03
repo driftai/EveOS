@@ -17,16 +17,21 @@ def link_destinations(lines):
     fence = None
     comment = False
     for number,line in enumerate(lines,1):
-        if comment or '<!--' in line:
-            comment = line.rfind('<!--') > line.rfind('-->') if '<!--' in line else '-->' not in line
-            continue
         match = FENCE.match(line)
         if fence:
             if match and match[1][0]==fence[0] and len(match[1])>=len(fence) and not line[match.end():].strip():
                 fence = None
             continue
+        if comment:
+            comment = line.rfind('<!--') > line.rfind('-->')
+            if '<!--' not in line and '-->' not in line:
+                comment = True
+            continue
         if match:
             fence = match[1]
+            continue
+        if '<!--' in line and BACKTICK not in line and not line.startswith(('    ',chr(9))):
+            comment = line.rfind('<!--') > line.rfind('-->')
             continue
         if line.startswith(('    ',chr(9))) or BACKTICK in line or '<' in line or '>' in line:
             continue
@@ -35,9 +40,10 @@ def link_destinations(lines):
                 yield number,link[2]
 
 
-def observations(repo, entries):
+def observations(repo, entries, selected=None):
     paths = {entry.path:entry for entry in entries}
-    docs = [entry for entry in entries if entry.kind=='blob' and entry.mode in ('100644','100755')
+    docs = [entry for entry in entries if (selected is None or entry.path in selected)
+            and entry.kind=='blob' and entry.mode in ('100644','100755')
             and PurePosixPath(entry.path).suffix.lower()=='.md']
     text = blob_prefixes(repo,docs,limit=CAP,prefix_lines=None)
     report = {}
