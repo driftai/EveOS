@@ -248,7 +248,7 @@
     "mirror-raw-two-pass",
     "mirror-structure-refusal-held",
     "mirror-full-refusal-held",
-    "mirror-partial-structure-preserved",
+    "mirror-refusal-kept-pair-atomic",
     "mirror-retry-qualified",
     "mirror-stale-expected-refused",
     "mirror-fixture-drift-written",

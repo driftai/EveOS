@@ -47,6 +47,8 @@ window.runProbe = async function () {
   check('replacement-source-exclusive-knowledge',source.state.knowledge.scopedStorage.sourceonly?.wikiEntries[0]?.id==='source-exclusive-knowledge');
   check('integrated-source-owner-flush',(await storage.flushOwnerPersistence(storage.captureOwnerPersistence())).ok===true);
   check('integrated-source-durable', (await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true);
+  // Exercise ordinary AudioFlix durability before placing the selection journal.
+  const mirrorStart=rows.length;
   const mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery, db=window.IDBStore;
   const v1=mirrorState(1),v2=mirrorState(2),v3=mirrorState(3);
   check('mirror-native-owner-ready',typeof mirror?.verifyIndexedPersistence==='function'&&typeof guard?.captureStructure==='function');
@@ -132,6 +134,7 @@ window.runProbe = async function () {
   try {check('combined-mid-read-legacy-drift-held',!(await mirror.verifyCombinedPersistence(transitionKey,next)).ok&&changed);}finally{db.get=get;localStorage.setItem(transitionKey,JSON.stringify(next));}
   check('combined-retry-proven',(await mirror.verifyCombinedPersistence(transitionKey,next)).ok);
   check('combined-source-full-backup-retained',same(JSON.parse(await (await db.get('audioflix-recovery-v1:'+transitionKey+':previous')).body.text()),prior));
+  const ordinaryMirrorRows=rows.splice(mirrorStart);
   const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
   check('real-selection-reviewed-target',review.ok&&review.expected===source.status.generation&&review.targetFingerprint===snapshot.sourceFingerprint);
   // Presence of the production namespace alone is a blocker, including a
@@ -177,7 +180,13 @@ window.runProbe = async function () {
   try {check('integrated-owner-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);} finally {ownerDb.setIf=originalSetIf;}
   check('integrated-owner-refusal-wire-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire
    &&(await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true&&!await ownerDb.hasKey(ownerArchive));
-  const flushed=await ns.persistReviewedSelectionOwners(choice);
+  const flushOwners=storage.flushReviewedLegacyOwners;
+  let ownerQualification,flushed;
+  storage.flushReviewedLegacyOwners=async function(...args){
+   ownerQualification=await flushOwners.apply(this,args);return ownerQualification;
+  };
+  try {flushed=await ns.persistReviewedSelectionOwners(choice);} finally {storage.flushReviewedLegacyOwners=flushOwners;}
+  if(!flushed.ok)findings.push({name:'reviewed-owner-failure',reason:ownerQualification?.reason||flushed.error});
   check('integrated-owner-acknowledged',flushed.ok===true&&flushed.ownersPersisted===true&&flushed.requiresReconciliation===true);
   check('integrated-owner-target-raw',(await storage.verifyOwnerPersistence(expected)).ok===true
    &&same((await ownerDb.get(ownerArchive)).source,ownerTarget(source.state))
@@ -190,6 +199,7 @@ window.runProbe = async function () {
   check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
   check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
   check('integrated-settlement-fails-closed',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
+  rows.push(...ordinaryMirrorRows);
   check('mirror-no-settlement-authority',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
   // Leave the journal pending even after owner persistence.

@@ -223,7 +223,7 @@
                         absentKeys, witnesses, blobWitnesses, blobKeys, stages: STAGES });
                 const legacyCurrent = legacyOwnerArchive(key) && window.EveIndexedDbSelectionPromotion?.prepareLegacyOwners(
                     key,value,legacyOwnerLease,{insertOnly,backupKey,writes,requireSelectionAdmission,absentKeys,witnesses,stages:STAGES});
-                if ((key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE || protectedArchive(backupKey)
+                if ((key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE || legacyOwnerArchive(backupKey)
                     || (legacyOwnerArchive(key) && !legacyCurrent)
                     || selectionArchive(key) !== retainSelectionArchive
                     || writes.some(w => w.key === TERMINAL_STAGE || protectedArchive(w.key))) return false;

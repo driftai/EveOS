@@ -15,7 +15,8 @@
         if (lease?.decision !== 'persist-legacy-reviewed-owners' || !current() || !insertOnly
             || backupKey || requireSelectionAdmission || value?.schema !== 1 || !/^[a-f0-9]{32}$/.test(value.id)
             || key !== 'eve.modular.selection.legacy-owner-archive.v1.'+value.id
-            || typeof value.targetFingerprint !== 'string' || !digest.test(value.targetFingerprint)
+            || typeof value.targetFingerprint !== 'string' || !/^[1-9][0-9]{0,17}:[a-f0-9]{64}$/.test(value.targetFingerprint)
+            || lease.generation.slice(68) !== value.targetFingerprint
             || writes.length !== coreKeys.length || !coreKeys.every(name => writes.some(write => write.key === name))
             || witnesses.length !== writes.length+1 || !witnesses.some(witness => witness.key === journal)
             || ![...stages,'eve.modular.selection.terminal.v1'].every(name => absentKeys.includes(name))) return null;
