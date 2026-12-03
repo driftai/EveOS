@@ -20,7 +20,7 @@ LANES = {'source-candidate','source-fragment','script-candidate','git-hook','tes
 MAX_NODES = 100000
 
 
-def python_sites(source):
+def python_sites(source, *, include_units=False):
     try:
         tree = ast.parse(source, type_comments=True)
         if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
@@ -30,7 +30,7 @@ def python_sites(source):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', SyntaxWarning)
             compile(tree, '<dex-static>', 'exec', dont_inherit=True)
-        witnesses = []; sites = 0
+        witnesses = []; sites = 0; units = []
         for node in ast.walk(tree):
             for _, suite in ast.iter_fields(node):
                 if not isinstance(suite, list) or not suite or not all(isinstance(s, ast.stmt) for s in suite):
@@ -40,14 +40,22 @@ def python_sites(source):
                     if isinstance(stmt, EXCLUDED) or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)):
                         continue
                     sites += 1
+                    if include_units or terminator is not None:
+                        position = dict(line=stmt.lineno, column=stmt.col_offset, endLine=stmt.end_lineno,
+                                        endColumn=stmt.end_col_offset, kind=type(stmt).__name__)
+                        if include_units:
+                            units.append(position)
                     if terminator is not None:
-                        witnesses.append(dict(line=stmt.lineno, column=stmt.col_offset, endLine=stmt.end_lineno,
-                            endColumn=stmt.end_col_offset, kind=type(stmt).__name__,
-                            terminatorLine=terminator.lineno, terminatorKind=type(terminator).__name__))
+                        witnesses.append(dict(**position, terminatorLine=terminator.lineno,
+                                              terminatorKind=type(terminator).__name__))
                     elif isinstance(stmt, TERMINATORS):
                         terminator = stmt
-        witnesses.sort(key=lambda w:(w['line'],w['column'],w['endLine'],w['endColumn']))
-        return dict(state='MEASURED' if sites else 'NO_ELIGIBLE_SITES',sites=sites,witnesses=witnesses)
+        def source_order(unit):
+            return unit['line'],unit['column'],unit['endLine'],unit['endColumn']
+        result = dict(state='MEASURED' if sites else 'NO_ELIGIBLE_SITES',sites=sites,witnesses=sorted(witnesses,key=source_order))
+        if include_units:
+            result['units'] = sorted(units,key=source_order)
+        return result
     except (SyntaxError, ValueError, TypeError, RecursionError, OverflowError, UnicodeError):
         return dict(state='PARSE_OR_BUDGET_UNAVAILABLE',sites=0,witnesses=[])
 

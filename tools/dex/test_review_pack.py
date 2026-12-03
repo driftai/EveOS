@@ -1,5 +1,6 @@
 """Review pack closure, queue stamps, and no self-issued scores."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -45,6 +46,51 @@ class ReviewPackTest(unittest.TestCase):
                 run(repo,commit,ledger,selected[::-1],first['nextCursor'],1,root/'wrong')
             with self.assertRaisesRegex(ValueError,'unknown path'):
                 run(repo,commit,ledger,['missing.js'],None,1,root/'missing')
+
+    def test_statement_units_cover_exact_python_and_js_subscopes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repo = root/'repo'
+            repo.mkdir()
+            git(repo,'init','--quiet')
+            paths = ['owner.py','owner.mjs','secret.mjs','style.css']
+            for path, source in zip(paths, (
+                'def run():\n    return 1\n    print("committed")\n',
+                'export function run() { return 1; report("committed"); }\n',
+                'function run() { return 1; report("private"); }\n',
+                'body { color: white }\n'
+            )):
+                (repo/path).write_text(source, encoding='utf-8')
+            git(repo,'add','.')
+            git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                'commit','--quiet','-m','Statement scopes')
+            commit,tree,entries = snapshot(repo)
+            ledger = root/'ledger.json'
+            ledger.write_bytes(canonical(seed(commit,tree,entries,{e.path:str(uuid.uuid4()) for e in entries})))
+            (repo/'owner.py').write_text('print("unstaged")',encoding='utf-8')
+            parser = Path(os.environ['DEX_TEST_PARSER'])
+            first = run(repo,commit,ledger,paths,None,2,root/'first',flow_parser=parser)
+            evidence = (root/'first'/'observations.jsonl').read_bytes()
+            self.assertNotIn(b'committed',evidence)
+            for ordinal, raw in enumerate(evidence.splitlines()):
+                row = json.loads(raw)
+                measured = row['statementUnits']
+                self.assertEqual(row['path'],paths[ordinal])
+                self.assertEqual((measured['sites'],measured['provenUnreachableSites'],measured['unknownSites']),(2,1,1))
+                self.assertEqual([unit['observation'] for unit in measured['units']],['UNRESOLVED','DIRECTLY_UNREACHABLE'])
+                self.assertFalse(measured['wholeClauseDenominatorVerified'])
+                self.assertEqual(row.pop('rowSha256'),sha(canonical(row)))
+            with self.assertRaisesRegex(ValueError,'Stale or invalid'):
+                run(repo,commit,ledger,paths,first['nextCursor'],2,root/'stale')
+            second = run(repo,commit,ledger,paths,first['nextCursor'],2,root/'second',flow_parser=parser)
+            rows = [json.loads(line) for line in (root/'second'/'observations.jsonl').read_bytes().splitlines()]
+            self.assertEqual(rows[0]['statementUnits']['limitation'],'sensitive-name-metadata-only')
+            self.assertEqual(rows[1]['statementUnits']['state'],'NOT_APPLICABLE')
+            self.assertEqual(second['healthScoresIssued'],0)
+            bad_parser = root/'bad.js'
+            bad_parser.write_text('untrusted',encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'Parser hash mismatch'):
+                run(repo,commit,ledger,paths,None,1,root/'wrong-parser',flow_parser=bad_parser)
 
 
 if __name__=='__main__':

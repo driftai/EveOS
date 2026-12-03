@@ -56,3 +56,15 @@ same-object matches, bounded Git literal reference candidates and their
 exact revisions. Use those leads to define review scopes, check dynamic
 consumers and corroborate tests with runtime receipts before assigning
 observations or approving a denominator.
+
+Add `--flow-parser <pinned-acorn.js>` to enumerate direct-suite statement
+units for selected Python and JavaScript cells. The cursor then also binds
+the parser, analyzer files and runtime versions. Each row records the
+positions and ordinals of eligible sites, with an exact statement witness
+where the sensor finds a preceding unconditional terminator in the same
+suite. Python columns count UTF-8 bytes, and JavaScript offsets count UTF-16
+code units in source decoded with `utf-8-sig`. Review the recorded source
+revision. Eligible sites without a witness remain unresolved, and unsupported,
+excluded, oversized or unparseable source keeps its explicit measurement
+state. These units cover only the direct-suite statement scope. Whole-clause
+eligibility and scores still require independent semantic review.

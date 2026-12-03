@@ -8,7 +8,7 @@ const MAX = 100000;
 const TERMINATORS = new Set(['ReturnStatement','ThrowStatement','BreakStatement','ContinueStatement']);
 const EXCLUDED = new Set(['BlockStatement','EmptyStatement','FunctionDeclaration','ClassDeclaration','VariableDeclaration','ImportDeclaration','ExportNamedDeclaration','ExportDefaultDeclaration','ExportAllDeclaration']);
 const digest = b => crypto.createHash('sha256').update(b).digest('hex');
-function measure(parser, source, extension) {
+function measure(parser, source, extension, includeUnits = false) {
     let tree;
     try {
         const modes = extension === '.mjs' ? ['module'] : extension === '.cjs' ? ['script'] : ['script','module'];
@@ -17,7 +17,7 @@ function measure(parser, source, extension) {
             catch (_) { /* no raw source/error messages in diagnostics */ }
         }
         if (!tree) throw new Error('parse');
-        const stack = [tree], witnesses = []; let nodes = 0, sites = 0;
+        const stack = [tree], witnesses = [], units = []; let nodes = 0, sites = 0;
         while (stack.length) {
             const node = stack.pop();
             if (++nodes > MAX) throw new Error('budget');
@@ -27,9 +27,13 @@ function measure(parser, source, extension) {
                 for (const stmt of suite) {
                     if (EXCLUDED.has(stmt.type) || stmt.directive) continue;
                     sites++;
-                    if (terminator) witnesses.push({start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type,
-                        terminatorLine:terminator.loc.start.line,terminatorKind:terminator.type});
-                    else if (TERMINATORS.has(stmt.type)) terminator = stmt;
+                    if (includeUnits || terminator) {
+                        const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
+                        if (includeUnits) units.push(position);
+                        if (terminator) witnesses.push({...position,
+                            terminatorLine:terminator.loc.start.line,terminatorKind:terminator.type});
+                    }
+                    if (!terminator && TERMINATORS.has(stmt.type)) terminator = stmt;
                 }
             }
             for (const val of Object.values(node)) {
@@ -37,8 +41,10 @@ function measure(parser, source, extension) {
                 else if (val && typeof val.type === 'string') stack.push(val);
             }
         }
-        witnesses.sort((a,b)=>a.start-b.start || a.end-b.end);
-        return {state:sites?'MEASURED':'NO_ELIGIBLE_SITES',sites,witnesses};
+        const sourceOrder = (a,b) => a.start-b.start || a.end-b.end;
+        const result = {state:sites?'MEASURED':'NO_ELIGIBLE_SITES',sites,witnesses:witnesses.sort(sourceOrder)};
+        if (includeUnits) result.units = units.sort(sourceOrder);
+        return result;
     } catch (_) { return {state:'PARSE_OR_BUDGET_UNAVAILABLE',sites:0,witnesses:[]}; }
 }
 function main() {
@@ -48,7 +54,7 @@ function main() {
     if (parser.version !== '8.15.0') throw new Error('Parser version mismatch');
     const rl = readline.createInterface({input:process.stdin,crlfDelay:Infinity});
     rl.on('line', line=>{
-        try { const row=JSON.parse(line); process.stdout.write(JSON.stringify(measure(parser,row.source,row.extension))+'\n'); }
+        try { const row=JSON.parse(line); process.stdout.write(JSON.stringify(measure(parser,row.source,row.extension,row.includeUnits === true))+'\n'); }
         catch (_) { process.exitCode=1; rl.close(); }
     });
 }

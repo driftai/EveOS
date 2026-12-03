@@ -32,12 +32,14 @@ def references(repo, commit, needle):
     return sorted(set(paths))
 
 
-def row_for(repo,commit,entry,identity,aliases,by_path):
+def row_for(repo,commit,entry,identity,aliases,by_path,statement_units=None):
     needle = PurePosixPath(entry.path).name
     matches = [path for path in references(repo,commit,needle) if path!=entry.path]
     limited = matches[:REFERENCE_LIMIT]
     raw = git(repo,'cat-file','blob',entry.oid) if entry.kind=='blob' and entry.size<=BLOB_LIMIT else None
     require(raw is None or len(raw)==entry.size, 'Git object size mismatch')
+    if statement_units is not None:
+        statement_units.add(entry, raw)
     source = None if raw is None else dict(sha256=sha(raw),
         physicalLines=None if b'\0' in raw else len(raw.splitlines()))
     deps = {path:dict(mode=by_path[path].mode,oid=by_path[path].oid) for path in [entry.path,*limited,*aliases]}
@@ -50,10 +52,10 @@ def row_for(repo,commit,entry,identity,aliases,by_path):
                                           tests=[p for p in limited if p.startswith('test') or '/test' in p or 'smoke' in p or 'fixture' in p]),
         'sameObjectPaths':aliases,'clauses':{kind:'AWAITING_INDEPENDENT_SCOPE' for kind in sorted(CLAUSES)},
     }
-    return {**result,'rowSha256':sha(canonical(result))}
+    return result
 
 
-def run(repo, ref, ledger_path, selected, cursor, batch_size, out):
+def run(repo, ref, ledger_path, selected, cursor, batch_size, out, *, flow_parser=None):
     require(1<=batch_size<=64 and 0<len(selected)<=4096 and len(selected)==len(set(selected)),
             'Provide 1–4096 distinct paths and a batch size of 1–64')
     commit,tree,entries = snapshot(repo,ref)
@@ -67,6 +69,11 @@ def run(repo, ref, ledger_path, selected, cursor, batch_size, out):
             {entry.path:(entry.mode,entry.oid) for entry in entries}, 'Draft ledger inventory mismatch')
     require(set(selected)<=by_path.keys(), 'Review queue includes unknown path')
     manifest = dict(commit=commit,tree=tree,ledgerSha256=sha(raw),queue=selected)
+    statement_units = None
+    if flow_parser is not None:
+        from review_pack_measurement import StatementUnits
+        statement_units = StatementUnits(flow_parser)
+        manifest['statementAnalyzer'] = statement_units.identity
     queue_digest = sha(canonical(manifest))
     offset = 0
     if cursor is not None:
@@ -78,8 +85,14 @@ def run(repo, ref, ledger_path, selected, cursor, batch_size, out):
     for entry in entries:
         aliases[entry.oid].append(entry.path)
     rows = [row_for(repo,commit,by_path[path],active[path]['id'],
-                    [p for p in aliases[by_path[path].oid] if p!=path],by_path)
+                    [p for p in aliases[by_path[path].oid] if p!=path],by_path,statement_units)
             for path in selected[offset:end]]
+    if statement_units is not None:
+        measured = statement_units.finish()
+        for row in rows:
+            row['statementUnits'] = measured[row['path']]
+    for row in rows:
+        row['rowSha256'] = sha(canonical(row))
     batches = b''.join(canonical(row) for row in rows)
     summary = dict(schema=SCHEMA,status='PROPOSED_FOR_INDEPENDENT_REVIEW',**manifest,
                    queueSha256=queue_digest,index=offset,count=len(rows),remaining=len(selected)-end,
@@ -90,6 +103,8 @@ def run(repo, ref, ledger_path, selected, cursor, batch_size, out):
                            'Identical blobs do not establish interchangeable ownership',
                            'Analyzer or dependency completeness requires reviewer verification',
                            'No reviewed denominator or admission authority is supplied'])
+    if statement_units is not None:
+        summary['limits'].append('Direct-suite statement populations are narrower than the Dead Code Clause')
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Review pack output must be outside the checkout')
     out.mkdir(parents=True,exist_ok=False)
