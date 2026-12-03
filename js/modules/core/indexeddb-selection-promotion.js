@@ -10,7 +10,11 @@
     const backendPattern = /^v3:[a-f0-9]{64}:[1-9][0-9]{0,17}:[a-f0-9]{64}$/;
     const noncePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
     const reservationFields = ['schema','kind','id','epoch','backendGeneration','archiveDigest','coreDigest','hydrationDigest','recoveryDigest','nonce'];
+    const successorFields = [...reservationFields,'predecessorDigest'];
     const markerFields = ['schema','kind','id','epoch','archiveDigest','coreDigest'];
+    const admissionSlot = 'eve.modular.selection.admission.v1';
+    const admissionHistory = 'eve.modular.selection.admission-history.v1.';
+    const maxHeldEpoch = 64;
     const matches = (pattern,value) => typeof value==='string' && pattern.test(value);
     // Capture only own, enumerable data properties; never re-read caller-owned
     // identity across an asynchronous transaction or a reconciliation attempt.
@@ -25,18 +29,55 @@
         return Object.freeze(result);
     }
     function heldIdentity(value) {
-        const r=exactRecord(value,reservationFields);
-        return r?.schema===1 && r.kind==='native-terminal-admission-reserved' && r.epoch===2
+        const r=exactRecord(value,reservationFields) || exactRecord(value,successorFields);
+        const initial=r?.schema===1 && r.epoch===2 && !Object.hasOwn(r,'predecessorDigest');
+        const successor=r?.schema===2 && Number.isSafeInteger(r.epoch) && r.epoch>=3 && r.epoch<=maxHeldEpoch
+            && matches(digest,r.predecessorDigest);
+        return (initial || successor) && r.kind==='native-terminal-admission-reserved'
             && matches(idPattern,r.id) && matches(backendPattern,r.backendGeneration) && matches(noncePattern,r.nonce)
             && [r.archiveDigest,r.coreDigest,r.hydrationDigest,r.recoveryDigest].every(v=>matches(digest,v)) ? r : null;
     }
     function exactPredecessor(value,archive,record) {
         const m=exactRecord(value,markerFields);
-        return m?.schema===1 && m.kind==='native-selection-terminal' && m.epoch===1 && m.epoch+1===record.epoch
+        return m?.schema===1 && m.kind==='native-selection-terminal' && m.epoch===1
             && m.id===record.id && m.archiveDigest===record.archiveDigest && m.coreDigest===record.coreDigest
             && archive?.schema===1 && archive.kind==='native-selection-archived' && archive.id===record.id
             && archive.evidenceDigest===record.archiveDigest && archive.seal?.id===record.id
             && archive.seal.generation===record.backendGeneration && archive.capsule?.recoveryDigest===record.recoveryDigest;
+    }
+
+    async function heldAdmissionDigest(record) {
+        const sealed=heldIdentity(record);
+        if (!sealed) return null;
+        const bytes=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(sealed)));
+        return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+    }
+
+    function admissionHistoryRange() {
+        if (typeof IDBKeyRange==='undefined') return null;
+        return IDBKeyRange.bound(admissionHistory,admissionHistory.slice(0,-1)+'/',false,true);
+    }
+
+    function countAdmissionHistory(store) {
+        const range=admissionHistoryRange();
+        return range && store.count(range);
+    }
+
+    const sameHeldScope = (left,right) => ['id','backendGeneration','archiveDigest','coreDigest','hydrationDigest','recoveryDigest']
+        .every(key=>left[key]===right[key]);
+
+    async function verifiedHistory(history, head, successor) {
+        const seen=new Set();
+        let previous=null;
+        for (const [index,raw] of [...history,head].entries()) {
+            const record=heldIdentity(raw);
+            if (!record || record.epoch!==index+2 || !sameHeldScope(record,head) || seen.has(record.nonce)
+                || (previous && record.predecessorDigest!==await heldAdmissionDigest(previous))) return false;
+            seen.add(record.nonce);
+            previous=record;
+        }
+        return !successor || (successor.epoch===head.epoch+1 && sameHeldScope(head,successor) && !seen.has(successor.nonce)
+            && successor.predecessorDigest===await heldAdmissionDigest(head));
     }
 
     function prepareLegacyOwners(key, value, lease, options) {
@@ -103,9 +144,11 @@
             if (!sealed || typeof verify!=='function' || typeof stillCurrent!=='function') return false;
             const owner=window.IDBStore, sync=window.EveDataStore?._modularSync;
             const decision=lease?.decision, reconciling=decision==='reconcile-native-terminal-admission';
-            if ((!reconciling && decision!=='reserve-native-terminal-admission')
+            const advancing=decision==='advance-native-held-admission', needsHead=reconciling || advancing;
+            if ((!needsHead && decision!=='reserve-native-terminal-admission')
+                || (!reconciling && sealed.schema!==(advancing?2:1))
                 || lease.id!==sealed.id || lease.generation!==sealed.backendGeneration) return false;
-            const slot='eve.modular.selection.admission.v1', terminal='eve.modular.selection.terminal.v1';
+            const terminal='eve.modular.selection.terminal.v1';
             const stages=['prepare','core','knowledge','audio'].map(k=>'eve.modular.selection.'+k+'.v1');
             const archive='eve.modular.transaction.archive.v1.'+sealed.id;
             const mirror='audioflix-recovery-v1:eveAudioflixFallbackState';
@@ -124,24 +167,42 @@
                 tx.oncomplete=()=>resolve(written);
                 tx.onabort=tx.onerror=()=>resolve(false);
                 const rows=keys.map(key=>({key,count:store.count(key),read:store.get(key)}));
-                const count=store.count(slot), read=store.get(slot);
+                const allKeys=store.getAllKeys(), count=store.count(admissionSlot), read=store.get(admissionSlot);
                 read.onsuccess=()=>{
                     try {
-                        if (count.result!==(reconciling?1:0) || !current() || rows.some(r=>![0,1].includes(r.count.result))) return;
-                        const existing=reconciling ? heldIdentity(read.result) : null;
-                        if (reconciling && (!existing || !reservationFields.every(k=>existing[k]===sealed[k]))) return;
+                        if (count.result!==(needsHead?1:0) || !current() || rows.some(r=>![0,1].includes(r.count.result))) return;
+                        const existing=needsHead ? heldIdentity(read.result) : null;
+                        if ((needsHead && !existing) || (reconciling && JSON.stringify(existing)!==JSON.stringify(sealed))) return;
                         const view=Object.fromEntries(rows.map(r=>[r.key,r.count.result===1?{present:true,value:r.read.result}:{present:false}]));
                         if (!exactPredecessor(view[terminal].value,view[archive].value,sealed)) return;
-                        // Revalidate the exact core, archive and mirror bodies from this transaction.
-                        compareAudioBlobs(store,[()=>verify(view)],()=>{
-                            try { if (current()) { if (!reconciling) store.add(sealed,slot); written=true; } }
-                            catch { tx.abort(); }
-                        });
+                        const historical=allKeys.result.filter(key=>typeof key==='string' && key.startsWith(admissionHistory));
+                        if (historical.length!==(existing?existing.epoch-2:0)) return;
+                        const ordered=Array.from({length:historical.length},(_,index)=>admissionHistory+(index+2));
+                        if (!ordered.every(key=>historical.includes(key))) return;
+                        const reads=ordered.map(key=>store.get(key));
+                        const finish=()=>{
+                            // Keep all body, provenance and authority checks in the same transaction.
+                            const checks=[()=>verify(view)];
+                            if (existing) checks.push(()=>verifiedHistory(reads.map(req=>req.result),existing,advancing?sealed:null));
+                            compareAudioBlobs(store,checks,()=>{
+                                try {
+                                    if (!current()) return;
+                                    if (advancing) {
+                                        store.add(existing,admissionHistory+existing.epoch);
+                                        store.put(sealed,admissionSlot);
+                                    } else if (!reconciling) store.add(sealed,admissionSlot);
+                                    written=true;
+                                } catch { tx.abort(); }
+                            });
+                        };
+                        if (reads.length) reads.at(-1).onsuccess=finish;
+                        else finish();
                     } catch { tx.abort(); }
                 };
             });
         } catch { return false; }
     }
 
-    window.EveIndexedDbSelectionPromotion = Object.freeze({ prepare, prepareLegacyOwners, compareAudioBlobs, reserveHeldAdmission });
+    window.EveIndexedDbSelectionPromotion = Object.freeze({prepare,prepareLegacyOwners,compareAudioBlobs,
+        reserveHeldAdmission,heldAdmissionDigest,admissionHistoryRange,countAdmissionHistory});
 })();

@@ -420,6 +420,7 @@ window.EveDataStore = window.EveDataStore || {};
         inspectReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'inspect-native-terminal-admission'),
         hydrateReviewedNativeTerminalHeld: options => reviewedNativeAudioAction(options,'hydrate-native-terminal-held'),
         reserveReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'reserve-native-terminal-admission'),
+        advanceReviewedNativeHeldAdmission: options => reviewedNativeAudioAction(options,'advance-native-held-admission'),
         reconcileReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'reconcile-native-terminal-admission'),
         promoteReviewedNativeTerminal: options => reviewedNativeAudioAction(options,'promote-native-terminal'),
         reconcileReviewedNativeOwners,

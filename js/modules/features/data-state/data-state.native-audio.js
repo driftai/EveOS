@@ -292,7 +292,8 @@
             const hydrating=options.decision==='hydrate-native-terminal-held';
             const reserving=options.decision==='reserve-native-terminal-admission';
             const reconciling=options.decision==='reconcile-native-terminal-admission';
-            const admission=hydrating || reserving || reconciling || options.decision==='inspect-native-terminal-admission';
+            const advancing=options.decision==='advance-native-held-admission';
+            const admission=hydrating || reserving || reconciling || advancing || options.decision==='inspect-native-terminal-admission';
             const preparing=admission || options.decision==='prepare-native-terminal-hydration';
             const guard=window.EveAudioflixStateRecovery, hotkeys=window.EveAudioflixHotkeyJournal;
             const recovery=ns._nativeReservation, wire=recovery.strictWire, limit=recovery.recoveryLimit;
@@ -383,20 +384,28 @@
             if (!await authority(journal,payload.targetWire) || !local()) return held('terminal-backend-held');
             if (!await verify(await snapshot())) return held('terminal-owner-readback-held');
             if (admission && !live()) return held('terminal-live-owner-drift-held');
-            if (reserving || reconciling) {
+            if (reserving || reconciling || advancing) {
                 const helper=window.EveIndexedDbSelectionPromotion;
                 const admissionSlot='eve.modular.selection.admission.v1';
-                const existing=reconciling ? await db.get(admissionSlot) : null;
-                const record=Object.freeze({schema:1,kind:'native-terminal-admission-reserved',id:seal.id,epoch:marker.epoch+1,
+                const existing=(reconciling || advancing) ? await db.get(admissionSlot) : null;
+                const predecessor=advancing ? await helper?.heldAdmissionDigest(existing) : existing?.predecessorDigest;
+                if (advancing && (!predecessor || predecessor!==options.admissionPredecessorDigest))
+                    return held('terminal-admission-predecessor-held');
+                const schema=advancing ? 2 : reconciling ? existing?.schema : 1;
+                const record=Object.freeze({schema,kind:'native-terminal-admission-reserved',id:seal.id,
+                    epoch:advancing ? existing.epoch+1 : reconciling ? existing?.epoch : marker.epoch+1,
                     backendGeneration:seal.generation,archiveDigest:evidenceDigest,coreDigest:marker.coreDigest,
-                    hydrationDigest,recoveryDigest:rec.recoveryDigest,nonce:reconciling?existing?.nonce:window.crypto.randomUUID()});
+                    hydrationDigest,recoveryDigest:rec.recoveryDigest,nonce:reconciling?existing?.nonce:window.crypto.randomUUID(),
+                    ...(schema===2?{predecessorDigest:predecessor}:{})});
                 if (reconciling && (!existing || !exact(existing,record))) return held('terminal-admission-reconciliation-identity-held');
+                const admissionDigest=await helper?.heldAdmissionDigest(record);
                 const stillCurrent=()=>local() && live() && window.EveIndexedDbSelectionPromotion===helper;
-                if (!stillCurrent() || !await helper?.reserveHeldAdmission(record,lease,verify,stillCurrent)
+                if (!admissionDigest || !stillCurrent() || !await helper?.reserveHeldAdmission(record,lease,verify,stillCurrent)
                     || !stillCurrent() || !exact(await db.get(admissionSlot),record)
                     || !await authority(journal,payload.targetWire) || !await verify(await snapshot())
                     || !exact(await db.get(admissionSlot),record) || !stillCurrent()) return held('terminal-admission-reservation-held');
-                return {ok:true,admissionReserved:true,admissionReconciled:reconciling,evidenceOnly:reconciling,id:seal.id,epoch:record.epoch,hydrationDigest,
+                return {ok:true,admissionReserved:true,admissionReconciled:reconciling,admissionAdvanced:advancing,
+                    evidenceOnly:reconciling,id:seal.id,epoch:record.epoch,hydrationDigest,admissionDigest,
                     startupAuthorized:false,writeAuthorized:false,settlementAuthorized:false,requiresReconciliation:true};
             }
             if (hydrating) {
