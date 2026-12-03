@@ -1,11 +1,44 @@
 """Deterministic catalog admission tests, independent of app or browser."""
-import importlib.util,json,tempfile,unittest
+import importlib.util,json,sys,tempfile,unittest
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('fixture_runner',HERE/'run.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
+sys.path.insert(0,str(HERE/'storage'))
+from eveos_storage_fixture_inputs import INVENTORY, bind_browser_inputs, input_paths, read_inventory
+
+
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
+    def test_browser_obligation_binds_committed_routes_and_runner(self):
+        lane = 'selection-store'
+        manifest = r.ROOT/INVENTORY
+        paths = input_paths(read_inventory(r.ROOT),lane)
+        changed = 'js/modules/core/storage.load.js'
+        self.assertIn(changed,paths)
+        self.assertNotIn('tools/fixtures/storage/settings-probe.js',paths)
+        with tempfile.TemporaryDirectory(prefix='fixture-input-test-') as tmp:
+            repo = Path(tmp).resolve()
+            r.git(repo,'init','-q')
+            for filename in paths:
+                target = repo/filename
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(manifest.read_bytes() if filename==INVENTORY else b'initial\n')
+            def commit():
+                r.git(repo,'add','.')
+                r.git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                      'commit','-qm','fixture inputs')
+                return r.git(repo,'rev-parse','HEAD').decode().strip()
+            first = commit()
+            first_binding = bind_browser_inputs(repo,first,lane,r.git)
+            (repo/changed).write_bytes(b'different\n')
+            self.assertEqual(first_binding,bind_browser_inputs(repo,first,lane,r.git))
+            second = commit()
+            self.assertNotEqual(first_binding['sha256'],bind_browser_inputs(repo,second,lane,r.git)['sha256'])
+            (repo/changed).unlink()
+            with self.assertRaisesRegex(ValueError,'absent from the source snapshot'):
+                bind_browser_inputs(repo,commit(),lane,r.git)
+
     def test_unique(self):self.assertEqual(len(self.ids),18)
     def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),454)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),17)

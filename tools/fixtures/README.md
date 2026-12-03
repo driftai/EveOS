@@ -187,3 +187,10 @@ selection. The lost-acknowledgement return operation runs from a second
 disposable browser profile bound to the same synthetic backend. The original
 profile retains the exact pending wire and receives no settlement operation.
 The selection lane now requires 49 observations including reload and second tab.
+
+Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
+runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,
+inventory and sorted object identities. It changes when any listed dependency changes. The receipt
+also records the Python, Node, Playwright and Chromium versions. Dynamic imports and backend
+transitive dependencies still require semantic review, and this digest alone cannot authorize test
+reuse or replace a required fresh gate.

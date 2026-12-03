@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 from pathlib import Path
 import subprocess
@@ -106,11 +107,15 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity):
     if adapter=='browser':
         need(browser_repo is not None,'BROWSER_DEPENDENCIES_REQUIRED')
         from drive import run_lane
+        from eveos_storage_fixture_inputs import bind_browser_inputs
+        binding = bind_browser_inputs(source,identity['commit'],row['lane'],git)
         result=run_lane(browser_repo,source,case,out,row['lane'])
         count=len(result['rows'])+sum(len(result[k]['rows']) for k in ('reload','secondTab') if result.get(k))
         count+=sum(len(report['rows']) for report in result.get('hydration',{}).values())
         need(count==row['expected'],'BROWSER_COVERAGE_DRIFT')
-        return {'status':'PASS','observations':count}
+        return {'status':'PASS','observations':count,'directInputs':binding,
+                'environment':{'python':sys.version.split()[0],'platform':platform.platform(),
+                               'node':result['node'],'playwright':result['playwright'],'chromium':result['chromium']}}
     if adapter=='context-inventory':
         from context_inventory import inventory_from_tree
         value=inventory_from_tree(git(source,'ls-tree','-r','-z',identity['commit'],'--','docs','tools','tests','AGENTS.md','README.md'),identity['commit'])

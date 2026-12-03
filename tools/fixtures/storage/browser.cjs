@@ -52,7 +52,7 @@ const path=require('node:path'), fs=require('node:fs');
    }
    if(lane==='selection-store'){delete reload.hydrationInput;delete secondTab.hydrationInput;}
   }
-  const evidence={...result,reload,secondTab,...(hydration?{hydration}:{}),pageErrors:errors,playwright:version,chromium:browser.version(),lane};
+  const evidence={...result,reload,secondTab,...(hydration?{hydration}:{}),pageErrors:errors,node:process.version,playwright:version,chromium:browser.version(),lane};
   fs.writeFileSync(out,JSON.stringify(evidence,null,2)+'\n',{flag:'wx'});
   if((lane==='selection-store'&&(hydration?.reload?.status!=='QUALIFIED'||hydration?.secondTab?.status!=='QUALIFIED'))||result.status!=='QUALIFIED'||errors.length||result.rows.some(x=>!x.pass)||(['store','selection','selection-store','core-persist'].includes(lane)&&(reload?.status!=='QUALIFIED'||secondTab?.status!=='QUALIFIED')))process.exitCode=1;
  }finally{clearTimeout(timer);try{await returnContext?.close();await context?.close();}finally{await browser?.close();}}

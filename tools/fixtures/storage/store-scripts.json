@@ -1,10 +1,4 @@
 {
-  "selectionShared": {
-    "idb": "js/modules/core/indexeddb-store.js",
-    "idbPromotion": "js/modules/core/indexeddb-selection-promotion.js",
-    "selectionOwners": "js/modules/features/modular-state-sync/modular-state-sync.selection-owners.js",
-    "contextSync": "js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js"
-  },
   "storePaths": [
     "js/modules/features/data-state/data-state.capture.clone.js",
     "js/modules/features/data-state/data-state.capture.scoped.filters.js",
@@ -23,5 +17,56 @@
     "js/modules/features/data-state/data-state.native-reservation.js",
     "js/modules/features/data-state/data-state.native-audio.js",
     "js/modules/features/data-state/data-state.core.js"
-  ]
+  ],
+  "browserRoutes": {
+    "modules": {
+      "/module/capture.codec.js": "js/modules/features/modular-state-sync/modular-state-sync.capture.codec.js",
+      "/module/capture.full.js": "js/modules/features/modular-state-sync/modular-state-sync.capture.full.js",
+      "/module/capture.cache.js": "js/modules/features/modular-state-sync/modular-state-sync.capture.cache.js",
+      "/module/shared.js": "js/modules/features/modular-state-sync/modular-state-sync.shared.js",
+      "/module/engine.sync.js": "js/modules/features/modular-state-sync/modular-state-sync.engine.sync.js",
+      "/module/selection-owners.js": "js/modules/features/modular-state-sync/modular-state-sync.selection-owners.js",
+      "/module/api.context.sync.js": "js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js",
+      "/module/api.store.js": "js/modules/features/modular-state-sync/modular-state-sync.api.store.js"
+    },
+    "core": {
+      "/core/storage.runtime.shared.js": "js/modules/core/storage.runtime.shared.js",
+      "/core/storage.runtime.backend.js": "js/modules/core/storage.runtime.backend.js",
+      "/core/storage.runtime.io.js": "js/modules/core/storage.runtime.io.js",
+      "/core/storage.delta.js": "js/modules/core/storage.delta.js",
+      "/core/storage.js": "js/modules/core/storage.js",
+      "/core/storage.load.js": "js/modules/core/storage.load.js"
+    },
+    "library": {
+      "/library/library-state.js": "js/modules/features/library/library-state.js",
+      "/library/library-storage.js": "js/modules/features/library/library-storage.js",
+      "/library/library-connections-components/lc-state.js": "js/modules/features/library/library-connections-components/lc-state.js"
+    },
+    "settings": {
+      "/settings/store.path.js": "js/modules/modals/modal-settings.modular.store.path.js",
+      "/settings/ui.js": "js/modules/modals/modal-settings.modular.ui.js",
+      "/settings/store.actions.js": "js/modules/modals/modal-settings.modular.store.actions.js",
+      "/module/core.js": "js/modules/features/modular-state-sync/modular-state-sync.core.js"
+    },
+    "audio": {
+      "/audio-recovery.js": "js/modules/features/audioflix/audioflix.state.recovery.js",
+      "/audio-mirror.js": "js/modules/features/audioflix/audioflix.state.mirror.js"
+    },
+    "idb": {
+      "/idb-promotion.js": "js/modules/core/indexeddb-selection-promotion.js",
+      "/idb.js": "js/modules/core/indexeddb-store.js"
+    }
+  },
+  "probes": {
+    "synthetic": "tools/fixtures/storage/probe.js",
+    "store": "tools/fixtures/storage/store-probe.js",
+    "store-apply": "tools/fixtures/storage/store-probe.js",
+    "backup": "tools/fixtures/storage/backup-probe.js",
+    "restore": "tools/fixtures/storage/restore-probe.js",
+    "settings": "tools/fixtures/storage/settings-probe.js",
+    "selection": "tools/fixtures/storage/selection-browser-probe.js",
+    "selection-store": "tools/fixtures/storage/selection-store-probe.js",
+    "core-persist": "tools/fixtures/storage/core-persist-probe.js"
+  },
+  "storeSeed": "tools/fixtures/storage/store-seed.js"
 }

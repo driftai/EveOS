@@ -139,11 +139,21 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(gates[0]['label'],'deep')
         self.assertEqual(metadata['unclassifiedFiles'],[])
         self.assertEqual(metadata['structuralRuntimeEntrypoints'],paths[-1:])
-        [fixture] = metadata['additionalFixtureEvidenceRequired']
+        by_id = {row['id']:row for row in metadata['additionalFixtureEvidenceRequired']}
+        fixture = by_id['storage.browser.selection-store']
         self.assertEqual(fixture['id'],'storage.browser.selection-store')
         self.assertEqual(fixture['inputs'],sorted(paths[:-1]))
         self.assertEqual(fixture['closure'],'DIRECT_INPUTS_ONLY')
         self.assertEqual(fixture['inventorySha256'],hashlib.sha256((runner.ROOT/paths[-2]).read_bytes()).hexdigest())
+
+    def test_storage_fixture_tracks_script_routes_and_probe_ownership(self):
+        audio = 'js/modules/features/audioflix/audioflix.state.mirror.js'
+        loader = 'js/modules/core/storage.load.js'
+        settings = 'tools/fixtures/storage/settings-probe.js'
+        _, metadata = runner.affected_plan_for_files([audio, loader, settings], 'fixture')
+        scope = {row['id']:row['inputs'] for row in metadata['additionalFixtureEvidenceRequired']}
+        self.assertEqual(scope, {'storage.browser.selection-store':sorted([audio,loader]),
+                                 'storage.browser.core-persist':[loader], 'storage.browser.settings':[settings]})
 
     def test_graph_augmentation_requires_bound_clean_trees(self):
         with tempfile.TemporaryDirectory(prefix='eveos-dex-guided-') as folder:
