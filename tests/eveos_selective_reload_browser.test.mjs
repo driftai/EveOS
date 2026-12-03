@@ -142,7 +142,17 @@ try {
                 document.querySelector('[data-eveos-control-toggle]').disabled = false;
                 document.querySelector('[data-eveos-control-open]').hidden = !state.open;
             }, state);
-            await page.waitForTimeout(450); // The production panel's width transition lasts 400ms.
+            // Chromium may start the compact-to-workspace transition after the first frame.
+            // Wait for the real end geometry, not a wall-clock delay from the mutation.
+            await page.waitForFunction(expectedWidth => {
+                const panel = document.querySelector('#loadingIndicator');
+                const bounds = panel.getBoundingClientRect();
+                const resizing = panel.getAnimations().some(animation =>
+                    ['width', 'height', 'max-width', 'max-height'].includes(animation.transitionProperty)
+                    && (animation.pending || animation.playState === 'running'));
+                return !resizing && Math.abs(bounds.width - expectedWidth) <= 1
+                    && Math.abs(bounds.height - (window.innerHeight - 24)) <= 1;
+            }, width, { timeout: 5000 });
             await assertToolbarLayout(page, `${width}px ${state.status}`);
             if (state.action === 'Enable') await page.locator('#loadingIndicator').screenshot({ path: path.join(artifacts, `toolbar-${width}.png`) });
         }

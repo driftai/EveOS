@@ -42,9 +42,40 @@ function markConfigClean(nextConfig) {
     _lastConfigMutationSnapshot = _lastConfigSnapshot;
 }
 
-function persistCoreStateAsync(coreSnapshot) {
+// Capture the original runtime and keyed credentials before debounce or owner queuing.
+const coreSaveKeys = [EVE_LINKS_KEY, EVE_BOOKMARK_FOLDERS_KEY, EVE_QUICK_PINS_KEY, EVE_CONSTELLATION_DETACHED_KEY];
+function resolveOwnerCoreStorage() {
+    return typeof getCoreStorage === 'function' ? getCoreStorage() : window.EveCoreStorage || window.EveStorageRuntime?.coreStorage || null;
+}
+function captureOwnerSave(keys) {
+    const runtime = window.EveStorageRuntime, storage = resolveOwnerCoreStorage();
+    if (window.__eveCoreStartupHold) return null;
+    const credentials = new Map();
+    const fallbackGuard = !storage ? runtime?.withOrdinaryFallbackGuard : undefined;
+    if (typeof runtime?.captureOrdinaryWriteIntent === 'function') {
+        if (!storage) return keys.length === 1 && keys[0] === EVE_CONFIG_KEY && typeof fallbackGuard === 'function'
+            ? { runtime, storage, credentials, fallbackGuard } : null;
+        if (typeof storage._idbKey !== 'function') return null;
+        for (const key of keys) {
+            const id = storage._idbKey(key), token = runtime.captureOrdinaryWriteIntent(id);
+            if (!token) return null;
+            credentials.set(key, { id, token });
+        }
+    }
+    return { runtime, storage, credentials, fallbackGuard };
+}
+function ownerSaveCurrent(owner) {
+    return !!owner && !window.__eveCoreStartupHold && owner.runtime === window.EveStorageRuntime &&
+        owner.storage === resolveOwnerCoreStorage() && (owner.storage || owner.fallbackGuard === owner.runtime?.withOrdinaryFallbackGuard) && [...owner.credentials.values()].every(({id, token}) =>
+            owner.runtime.isOrdinaryWriteIntentCurrent(token, id));
+}
+function ownerSaveOptions(owner, key) {
+    return owner.credentials.has(key) ? {ordinaryIntent: owner.credentials.get(key).token} : {};
+}
+
+function persistCoreStateAsync(coreSnapshot, owner = captureOwnerSave(coreSaveKeys)) {
     const storage = getCoreStorage();
-    if (!storage) return Promise.resolve(false);
+    if (!storage || !ownerSaveCurrent(owner)) return Promise.resolve(false);
     const snapshot = coreSnapshot && typeof coreSnapshot === 'object'
         ? coreSnapshot
         : buildCoreStateSnapshot();
@@ -58,29 +89,31 @@ function persistCoreStateAsync(coreSnapshot) {
         [EVE_CONSTELLATION_DETACHED_KEY, snapshot.constellationDetachedChains || {}]
     ];
     return Promise.allSettled(entries.map(async ([key, value]) => storage.saveJson(key, value, {
-        localFallbackKey: key, cleanupLocalKeys: [key], skipClone: key === EVE_LINKS_KEY
+        localFallbackKey: key, cleanupLocalKeys: [key], skipClone: key === EVE_LINKS_KEY, ...ownerSaveOptions(owner, key)
     }))).then(results => results.every(result => result.status === 'fulfilled' && result.value === true));
 }
 
 // Mutation observation and persistence acknowledgement have separate baselines.
 // A partial write invalidates the accepted signature, even on a later revert.
-function queueCoreStateWrite(snapshot, signature) {
-    if (_pendingCoreSave?.signature === signature) return _pendingCoreSave.promise;
+function queueCoreStateWrite(snapshot, signature, owner) {
+    if (!ownerSaveCurrent(owner)) return Promise.resolve(false);
+    if (_pendingCoreSave?.signature === signature && ownerSaveCurrent(_pendingCoreSave.owner)) return _pendingCoreSave.promise;
     const previous = _pendingCoreSave;
     if (!previous && signature === _lastCorePersistedSignature) return Promise.resolve(true);
     const detached = cloneCoreStateForDelta(snapshot, signature);
     if (!detached) return Promise.resolve(false);
     let settle;
-    const pending = { signature, promise: new Promise(resolve => { settle = resolve; }) };
+    const pending = { signature, owner, promise: new Promise(resolve => { settle = resolve; }) };
     _pendingCoreSave = pending;
     const complete = accepted => {
-        _lastCorePersistedSignature = accepted === true ? signature : '';
+        accepted = accepted === true && ownerSaveCurrent(owner);
+        _lastCorePersistedSignature = accepted ? signature : '';
         if (_pendingCoreSave === pending) _pendingCoreSave = null;
         settle(accepted === true);
     };
     const start = () => {
         _lastCorePersistedSignature = '';
-        try { Promise.resolve(persistCoreStateAsync(detached)).then(complete, () => complete(false)); }
+        try { Promise.resolve(persistCoreStateAsync(detached, owner)).then(complete, () => complete(false)); }
         catch { complete(false); }
     };
     if (previous) previous.promise.then(start);
@@ -90,7 +123,8 @@ function queueCoreStateWrite(snapshot, signature) {
 
 var _saveDataTimer = 0;
 
-function _saveDataImmediate(options = {}) {
+function _saveDataImmediate(options = {}, owner = captureOwnerSave(coreSaveKeys)) {
+    if (!ownerSaveCurrent(owner)) return Promise.resolve(false);
     const skipRender = !!options.skipRender;
     const skipSuggestions = !!options.skipSuggestions;
     const forceRender = !!options.forceRender;
@@ -109,7 +143,7 @@ function _saveDataImmediate(options = {}) {
         _lastCoreStateSnapshot = cloneCoreStateForDelta(snapshot, signature);
     }
     // Queue the captured revision before dispatching synchronous listeners.
-    const persistPromise = queueCoreStateWrite(snapshot, signature);
+    const persistPromise = queueCoreStateWrite(snapshot, signature, owner);
     if (dirty) {
         const delta = (options.meta && options.meta.dataDelta && typeof options.meta.dataDelta === 'object')
             ? options.meta.dataDelta
@@ -155,17 +189,18 @@ function saveData(options = {}) {
     const mutationSource = normalizeMutationSource(options.source || options.reason, 'saveData');
     const mutationMeta = options.meta && typeof options.meta === 'object' ? options.meta : null;
 
+    const owner = captureOwnerSave(coreSaveKeys);
     if (_saveDataTimer) clearTimeout(_saveDataTimer);
     if (immediate) {
         _saveDataTimer = 0;
-        return _saveDataImmediate({ skipRender, skipSuggestions, forceRender, immediate, source: mutationSource, meta: mutationMeta });
+        return _saveDataImmediate({ skipRender, skipSuggestions, forceRender, immediate, source: mutationSource, meta: mutationMeta }, owner);
     }
 
     // The delayed and immediate lanes share the same acknowledgement contract.
     _saveDataTimer = setTimeout(function () {
         _saveDataTimer = 0;
         _saveDataImmediate({ skipRender, skipSuggestions, forceRender, immediate: false,
-            source: mutationSource, meta: mutationMeta });
+            source: mutationSource, meta: mutationMeta }, owner);
     }, 100);
 }
 
@@ -173,16 +208,17 @@ var _saveConfigTimer = 0;
 
 function saveConfig(options) {
     var opts = options && typeof options === 'object' ? options : {};
+    const owner = captureOwnerSave([EVE_CONFIG_KEY]);
     if (_saveConfigTimer) {
         clearTimeout(_saveConfigTimer);
         _saveConfigTimer = 0;
     }
     if (opts.immediate) {
-        return _saveConfigImmediate(opts);
+        return _saveConfigImmediate(opts, owner);
     }
     _saveConfigTimer = setTimeout(function () {
         _saveConfigTimer = 0;
-        _saveConfigImmediate(opts);
+        _saveConfigImmediate(opts, owner);
     }, 150);
     return null;
 }
@@ -204,13 +240,14 @@ function detachConfigForWrite(value) {
     return copy(value);
 }
 
-function queueConfigWrite(signature, capturedConfig, write, getCapturedConfig) {
+function queueConfigWrite(signature, capturedConfig, write, getCapturedConfig, owner) {
     var previous = _pendingConfigSave;
     var resolveSave;
-    var pending = { signature, promise: new Promise(function (resolve) { resolveSave = resolve; }) };
+    var pending = { signature, owner, promise: new Promise(function (resolve) { resolveSave = resolve; }) };
     _pendingConfigSave = pending;
     function complete(accepted, error) {
         if (error) console.error('Core Storage: Failed to persist config', error);
+        accepted = accepted === true && ownerSaveCurrent(owner);
         if (accepted) {
             _lastConfigSignature = signature;
             _lastConfigSnapshot = getCapturedConfig ? getCapturedConfig() : capturedConfig;
@@ -223,6 +260,7 @@ function queueConfigWrite(signature, capturedConfig, write, getCapturedConfig) {
     }
     function start() {
         try {
+            if (!ownerSaveCurrent(owner)) return complete(false);
             Promise.resolve(write()).then(function (accepted) {
                 complete(accepted === true);
             }, function (error) { complete(false, error); });
@@ -235,7 +273,10 @@ function queueConfigWrite(signature, capturedConfig, write, getCapturedConfig) {
     return pending.promise;
 }
 
-function persistConfigCapture(storage, storageConfig, capturedConfig) {
+function persistConfigCapture(storage, storageConfig, capturedConfig, owner) {
+    // Legacy direct callers omit the envelope; explicit invalid envelopes never reissue.
+    if (arguments.length < 4) owner = captureOwnerSave([EVE_CONFIG_KEY]);
+    if (!ownerSaveCurrent(owner) || owner.storage !== storage) return false;
     if (storage) {
         return storage.saveJson(EVE_CONFIG_KEY, storageConfig, {
             skipClone: !!capturedConfig,
@@ -243,7 +284,7 @@ function persistConfigCapture(storage, storageConfig, capturedConfig) {
             cleanupLocalKeys: [EVE_CONFIG_KEY],
             mirrorLocalKey: EVE_THEME_BOOT_KEY,
             mirrorValue: storage.getThemeBootConfig(storageConfig),
-            mirrorPruneRatio: 0.05
+            mirrorPruneRatio: 0.05, ...ownerSaveOptions(owner, EVE_CONFIG_KEY)
         });
     }
     const write = () => {
@@ -257,17 +298,17 @@ function persistConfigCapture(storage, storageConfig, capturedConfig) {
         }
         return true;
     };
-    if (window.EveStorageRuntime?.withOrdinaryFallbackGuard) return window.EveStorageRuntime.withOrdinaryFallbackGuard(write);
+    if (window.EveStorageRuntime?.withOrdinaryFallbackGuard) return window.EveStorageRuntime.withOrdinaryFallbackGuard(() => ownerSaveCurrent(owner) && write());
     if (window.__eveCoreStartupHold || window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()
         || localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return false;
     return write();
 }
 
-function saveConfigCooperatively(options, source, finishPerf, signature, sequence, fallbackConfig) {
+function saveConfigCooperatively(options, source, finishPerf, signature, sequence, fallbackConfig, owner) {
     var capturedConfig = null;
     var conflictingPending = !!_pendingConfigSave;
     var current = function () {
-        return sequence === _configRequestSequence
+        return ownerSaveCurrent(owner) && sequence === _configRequestSequence
             && (typeof options.isCurrent !== 'function' || options.isCurrent());
     };
     var yieldTask = function () { return window.EveCooperativeWork?.yieldTask?.() || Promise.resolve(); };
@@ -302,12 +343,13 @@ function saveConfigCooperatively(options, source, finishPerf, signature, sequenc
             await yieldTask();
             if (!current()) return false;
             if (!conflictingPending && signature === _lastConfigSignature) return true;
-            return await persistConfigCapture(getCoreStorage(), storageConfig, capturedConfig);
+            return await persistConfigCapture(getCoreStorage(), storageConfig, capturedConfig, owner);
         } finally { finishPerf?.({ dirty: true, cooperative: true, retired: !current() }); }
-    }, function () { return capturedConfig; });
+    }, function () { return capturedConfig; }, owner);
 }
 
-function _saveConfigImmediate(options = {}) {
+function _saveConfigImmediate(options = {}, owner = captureOwnerSave([EVE_CONFIG_KEY])) {
+    if (!ownerSaveCurrent(owner)) return Promise.resolve(false);
     var mutationSource = normalizeMutationSource(options.source || options.reason, 'saveConfig');
     var finishPerf = window.EvePerformanceMonitor?.startOperation?.('saveConfig', {
         source: mutationSource
@@ -318,7 +360,7 @@ function _saveConfigImmediate(options = {}) {
     var persistedConfig = options.cooperative && config?.audioflix && typeof projection === 'function'
         ? { ...config, audioflix: projection(config.audioflix) } : durableConfigSnapshot(config || {});
     var signature = buildStateSignature(persistedConfig);
-    if (_pendingConfigSave?.signature === signature) {
+    if (_pendingConfigSave?.signature === signature && ownerSaveCurrent(_pendingConfigSave.owner)) {
         finishPerf?.({ dirty: true, pending: true });
         return _pendingConfigSave.promise;
     }
@@ -333,7 +375,7 @@ function _saveConfigImmediate(options = {}) {
     if (options.cooperative) {
         var fallbackConfig = typeof signature !== 'string' || signature.startsWith('unstable:')
             ? detachConfigForWrite(persistedConfig) : null;
-        return saveConfigCooperatively(options, mutationSource, finishPerf, signature, requestSequence, fallbackConfig);
+        return saveConfigCooperatively(options, mutationSource, finishPerf, signature, requestSequence, fallbackConfig, owner);
     }
     var configDelta = buildConfigDelta(_lastConfigMutationSnapshot, persistedConfig);
     if (mutationDirty && !options.meta?.skipEditHistory && window.EveEditHistory && typeof window.EveEditHistory.recordConfigMutation === 'function') {
@@ -353,8 +395,8 @@ function _saveConfigImmediate(options = {}) {
     var persistPromise = !conflictingPending && signature === _lastConfigSignature
         ? Promise.resolve(true)
         : queueConfigWrite(signature, capturedConfig, function () {
-            return persistConfigCapture(storage, storageConfig, capturedConfig);
-        });
+            return persistConfigCapture(storage, storageConfig, capturedConfig, owner);
+        }, null, owner);
     if (mutationDirty) {
         _lastConfigMutationSignature = signature;
         _lastConfigMutationSnapshot = capturedConfig;

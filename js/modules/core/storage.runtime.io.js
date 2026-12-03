@@ -60,8 +60,9 @@
             const mirrorValue = cloneStoredValue(options.mirrorValue);
             const localFallbackKey = String(options.localFallbackKey || storageKey).trim();
 
-            const intentKey = this._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(intentKey);
-            if (!intent) return false;
+            const intentKey = this._idbKey(storageKey), intent = Object.prototype.hasOwnProperty.call(options, 'ordinaryIntent')
+                ? options.ordinaryIntent : runtime.captureOrdinaryWriteIntent(intentKey);
+            if (!runtime.isOrdinaryWriteIntentCurrent(intent, intentKey)) return false;
             // skipClone is the existing detached-owner contract; other callers snapshot at enqueue.
             const clonedValue = options.skipClone ? value : cloneStoredValue(value);
             return await this._enqueueWrite(storageKey, async () => {
