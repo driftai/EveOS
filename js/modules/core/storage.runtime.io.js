@@ -57,11 +57,15 @@
                 ? options.cleanupLocalKeys.slice()
                 : [options.localFallbackKey || storageKey];
             const mirrorLocalKey = String(options.mirrorLocalKey || '').trim() || null;
-            const mirrorValue = options.mirrorValue;
+            const mirrorValue = cloneStoredValue(options.mirrorValue);
             const localFallbackKey = String(options.localFallbackKey || storageKey).trim();
 
+            const intentKey = this._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(intentKey);
+            if (!intent) return false;
+            // skipClone is the existing detached-owner contract; other callers snapshot at enqueue.
+            const clonedValue = options.skipClone ? value : cloneStoredValue(value);
             return await this._enqueueWrite(storageKey, async () => {
-                const clonedValue = options.skipClone ? value : cloneStoredValue(value);
+                if (!runtime.isOrdinaryWriteIntentCurrent(intent, intentKey)) return false;
                 // Critical scripts may request migration before the loader reaches admission.
                 if (window.__eveCoreStartupAdmissionRequired && !window.__eveCoreDataLoaded
                     && (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission())) return false;
@@ -71,10 +75,10 @@
                 if (canUseIdb) {
                     try {
                         const db = window.IDBStore;
-                        const saved = await db.set(this._idbKey(storageKey), clonedValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true });
+                        const saved = await db.set(intentKey, clonedValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true, ordinaryIntent:intent });
                         if (saved !== false) {
                             return await runtime.withAcknowledgedLocalGuard(db, () => this._finishAcknowledgedJson(
-                                storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1));
+                                storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1), intent, intentKey);
                         }
                     } catch (error) {
                         this._setStatus({
@@ -115,7 +119,7 @@
                     });
                     this._warnFallback('memory', 'Persistent storage unavailable');
                     return false;
-                });
+                }, intent, intentKey);
             });
         },
 
@@ -272,9 +276,11 @@
             const storageKey = String(key || '').trim();
             if (!storageKey || window.__eveCoreStartupHold || this._wipeBusy) return false;
 
+            const intentKey = this._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(intentKey);
+            if (!intent) return false;
+            const textValue = String(value || ''), localFallbackKey = String(options.localFallbackKey || storageKey).trim();
             return await this._enqueueWrite(storageKey, async () => {
-                const textValue = String(value || '');
-                const localFallbackKey = String(options.localFallbackKey || storageKey).trim();
+                if (!runtime.isOrdinaryWriteIntentCurrent(intent, intentKey)) return false;
                 // Critical scripts may request migration before the loader reaches admission.
                 if (window.__eveCoreStartupAdmissionRequired && !window.__eveCoreDataLoaded
                     && (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission())) return false;
@@ -284,13 +290,13 @@
                 if (canUseIdb) {
                     try {
                         const db = window.IDBStore;
-                        const saved = await db.set(this._idbKey(storageKey), textValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true });
+                        const saved = await db.set(intentKey, textValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true, ordinaryIntent:intent });
                         if (saved !== false) {
                             return await runtime.withAcknowledgedLocalGuard(db, () => {
                                 delete this._memoryFallback[storageKey];
                                 this._removeLocalKeys([localFallbackKey]);
                                 return true;
-                            });
+                            }, intent, intentKey);
                         }
                     } catch (error) {
                         this._setStatus({
@@ -326,7 +332,7 @@
                     });
                     this._warnFallback('memory', 'Persistent storage unavailable');
                     return false;
-                });
+                }, intent, intentKey);
             });
         },
 

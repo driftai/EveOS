@@ -183,7 +183,7 @@
 
         set: async function(key, value, options = {}) {
             if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
-            const guarded = options.requireSelectionAdmission === true;
+            const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined;
             try {
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
@@ -197,7 +197,7 @@
                     if (!guarded) { inspectHeldBoundary(store, ok => { try { if (ok) put(); } catch (e) { tx.abort(); reject(e); } }); return; }
                     inspectSelectionJournal(store, result => {
                         try {
-                            if (admitOrdinaryWrite(result)) put();
+                            if (admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined || window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true)) put();
                         } catch (error) { tx.abort(); reject(error); }
                     });
                 });

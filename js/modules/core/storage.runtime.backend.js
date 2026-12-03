@@ -64,13 +64,29 @@
         } catch { return held('terminal-core-unavailable'); }
     };
 
+    // A legacy intent is a context-bound envelope, not an active generation credential.
+    // No production path can issue an active credential until explicit admission exists.
+    const ordinaryIntents = new WeakMap();
+    runtime.captureOrdinaryWriteIntent = function (key) {
+        if (typeof key !== 'string' || !key || window.EveStorageRuntime !== runtime ||
+            window.EveCoreStorage !== coreStorage || window.__eveCoreStartupHold || coreStorage._wipeBusy) return null;
+        const intent = Object.freeze({});
+        ordinaryIntents.set(intent, key);
+        return intent;
+    };
+    runtime.isOrdinaryWriteIntentCurrent = function (intent, key) {
+        return typeof key === 'string' && ordinaryIntents.get(intent) === key && window.EveStorageRuntime === runtime &&
+            window.EveCoreStorage === coreStorage && !window.__eveCoreStartupHold && !coreStorage._wipeBusy;
+    };
+
     // Local writes share the selection lock with terminal promotion. The
     // acknowledged path must revalidate the same IndexedDB owner after its await.
-    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false } = {}) {
+    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, intent, intentKey } = {}) {
+        const intentCurrent = () => intent === undefined || runtime.isOrdinaryWriteIntentCurrent(intent, intentKey);
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
         const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
         const run = async () => {
-            if (window.__eveCoreStartupHold || coreStorage._wipeBusy) return false;
+            if (window.__eveCoreStartupHold || coreStorage._wipeBusy || !intentCurrent()) return false;
             const db = window.IDBStore, seen = fence();
             if (acknowledgedDb && acknowledgedDb !== db) return held('acknowledged-indexeddb-owner-changed');
             const legacyFile = !seen && location.protocol === 'file:' && typeof indexedDB === 'undefined';
@@ -83,7 +99,7 @@
                 if (db !== window.IDBStore || result?.ok !== true || ((seen || fence()) && result.reason === 'journal-absent'))
                     return held(result?.ok ? 'fallback-admission-changed' : result?.reason || 'fallback-admission-unverified');
             }
-            if (window.__eveCoreStartupHold || coreStorage._wipeBusy || (!seen && fence())) return false;
+            if (window.__eveCoreStartupHold || coreStorage._wipeBusy || !intentCurrent() || (!seen && fence())) return false;
             return task();
         };
         try {
@@ -102,10 +118,10 @@
             return await run();
         } catch (error) { return error?.name === 'AbortError' ? false : held('fallback-admission-unverified'); }
     }
-    runtime.withOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task);
+    runtime.withOrdinaryFallbackGuard = (task, intent, intentKey) => withOrdinaryLocalGuard(task, { intent, intentKey });
     runtime.withQueuedOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task, { wait:true });
     runtime.withOrdinaryLocalMirrorGuard = task => withOrdinaryLocalGuard(task, { mode:'shared' });
-    runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared', wait:true });
+    runtime.withAcknowledgedLocalGuard = (db, task, intent, intentKey) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared', wait:true, intent, intentKey });
 
     Object.assign(coreStorage, {
         // The legacy selection facade has no AudioFlix owner. Publish all seven
