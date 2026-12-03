@@ -20,6 +20,7 @@ These are shared, public, repository-wide development and verification rules for
 - Never force-push or delete `main`, a currently deployed revision, a diverged branch, or another agent's unexplained work. Do not rewrite production deployment history to create the appearance of a two-branch repository.
 - Cross-agent handoffs record exact source branch/SHA, completed work, protected live sessions and user data, do-not-redo scope, required tests, authorized local steps, deployment restrictions and the next safe cleanup step. A submitted receipt is not proof another agent consumed it.
 - Public source of truth: [docs index](../README.md), [repository layout](../REPOSITORY-LAYOUT.md), and the current branch's tests. Private ChatGPT Library or local agent instructions are supplementary and never copied into this public repository.
+- Before substantial implementation, consult the [native DEX advisory workflow](../../tools/dex/README.md#advisory-discovery-before-and-after-development) for the exact source snapshot. Review existing capabilities, consumers, tests, shared state and competing owners before editing. After changes, compare exact advisory snapshots when available and refresh affected evidence. Candidate relationships and hypothetical impacts require source review before consequential changes.
 
 ## Smoke-test output and quota policy
 

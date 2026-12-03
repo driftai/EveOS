@@ -1,0 +1,134 @@
+"""Read-only capability and direct-statement evidence from the native Git scan."""
+import ast
+import json
+import os
+from pathlib import PurePosixPath
+import re
+import subprocess
+import sys
+
+from cell_review import canonical, require, sha
+from flow_evidence import python_sites
+from js_measurement import EXTENSIONS, PARSER_SHA, SENSOR
+from review_pack_measurement import StatementUnits
+
+SYMBOL = re.compile(r'[A-Za-z_$][\w$.]{0,139}',re.ASCII)
+API_ROUTE = re.compile(r"""(["'])(/api/[a-zA-Z0-9][a-zA-Z0-9_./-]{0,150})\1""")
+HEADING = re.compile(r'^ {0,3}#{1,6}\s+([^\r\n]{1,150})$')
+SECRET_PATTERN = re.compile(r'AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|[0-9a-f]{40,}',re.I)
+MAX_SYMBOLS = 256
+MAX_LITERALS = 96
+DEPRECATION = re.compile(r'^\s*(?:(?:/\*+|\*|//)\s*@deprecated\b|@(?:warnings\.)?deprecated\b)',re.I)
+
+
+def python_symbols(text):
+    try:
+        tree = ast.parse(text,type_comments=True)
+    except (SyntaxError, ValueError, RecursionError):
+        return [],0
+    symbols = []
+    for node in ast.walk(tree):
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
+            symbols.append(dict(name=node.name,line=node.lineno,kind=type(node).__name__))
+    return symbols[:MAX_SYMBOLS],max(0,len(symbols)-MAX_SYMBOLS)
+
+
+def textual_facets(text, suffix):
+    routes = []
+    for match in API_ROUTE.finditer(text):
+        value = match[2]
+        if not SECRET_PATTERN.search(value):
+            routes.append(value)
+    routes = sorted(set(routes))
+    headings = []
+    if suffix=='.md':
+        # Headings are lexical lookup hints, including examples. The document
+        # link analyzer separately checks its narrower destination population.
+        headings = [match[1].strip() for line in text.splitlines() if (match:=HEADING.fullmatch(line))
+                    and not SECRET_PATTERN.search(match[1])]
+    return routes[:MAX_LITERALS],headings[:MAX_LITERALS],max(0,len(routes)-MAX_LITERALS)+max(0,len(headings)-MAX_LITERALS)
+
+
+def summary_flow(measured):
+    return dict(state=measured['state'],language=measured['language'],eligible=measured['sites'],
+                directlyUnreachable=measured['provenUnreachableSites'],limitation=measured['limitation'])
+
+
+class SourceInventory:
+    def __init__(self, parser, retained_ids=()):
+        self.parser = parser
+        self.retained_ids = frozenset(retained_ids)
+        self.cells = {}
+        self.measurements = {}
+        self.worker = None
+        self.instrument = dict(python=list(sys.version_info[:3]),acornSha256=None,node=None)
+
+    def __enter__(self):
+        if self.parser is not None:
+            require(sha(self.parser.read_bytes())==PARSER_SHA,'Advisory parser hash mismatch')
+            env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_PATH')}
+            self.instrument.update(acornSha256=PARSER_SHA,node=subprocess.check_output(
+                ['node','--version'],env=env,timeout=10).decode('ascii').strip())
+            self.worker = subprocess.Popen(['node',str(SENSOR),str(self.parser.resolve()),PARSER_SHA],
+                                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,env=env)
+        return self
+
+    def __exit__(self, exc_type, *_):
+        if self.worker is not None:
+            try:
+                if exc_type is not None:
+                    self.worker.kill()
+                else:
+                    self.worker.stdin.close()
+                code = self.worker.wait(timeout=15)
+                if exc_type is None:
+                    require(code==0,'Advisory JavaScript parser failed')
+            finally:
+                if self.worker.poll() is None:
+                    self.worker.kill()
+                    self.worker.wait()
+                self.worker.stdin.close()
+                self.worker.stdout.close()
+
+    def javascript(self,text,suffix):
+        if self.worker is None:
+            return dict(state='PARSE_NOT_REQUESTED',units=[])
+        self.worker.stdin.write(canonical(dict(source=text,extension=suffix,inventory=True)))
+        self.worker.stdin.flush()
+        raw = self.worker.stdout.readline()
+        require(bool(raw),'Missing advisory JavaScript parser response')
+        return json.loads(raw)
+
+    def observe(self,cid,entry,_profile,text,roles):
+        suffix=PurePosixPath(entry.path).suffix.lower()
+        routes,headings,omitted=textual_facets(text,suffix)
+        facts=dict(symbols=[],apiLiterals=routes,headings=headings,literalsOmitted=omitted,
+                   deprecationLines=[index for index,line in enumerate(text.splitlines(),1) if DEPRECATION.match(line)][:32],
+                   roles=[dict(family=family,operation=operation,key=sha(key.encode('utf-8')))
+                          for family,operation,key in sorted(roles)],
+                   statements=None,definitions=[])
+        if suffix in EXTENSIONS:
+            response=self.javascript(text,suffix)
+            facts.update(symbols=response.get('symbols',[]),
+                         symbolsOmitted=response.get('symbolsOmitted',0),
+                         definitionState=response['state'])
+            facts['definitions']=response['units']
+            flow=response.get('flow')
+            if flow is not None:
+                self.record_flow(cid,'javascript',flow,facts)
+        elif suffix=='.py':
+            facts['symbols'],facts['symbolsOmitted']=python_symbols(text)
+            self.record_flow(cid,'python',python_sites(text,include_units=True),facts)
+        facts['symbols']=[row for row in facts['symbols'] if SYMBOL.fullmatch(row['name'])
+                          and not SECRET_PATTERN.search(row['name'])]
+        for definition in facts['definitions']:
+            if definition.get('symbol') and (not SYMBOL.fullmatch(definition['symbol'])
+                                             or SECRET_PATTERN.search(definition['symbol'])):
+                del definition['symbol']
+        self.cells[cid]=facts
+
+    def record_flow(self,cid,language,report,facts):
+        measured=StatementUnits._report(language,report)
+        facts['statements']=summary_flow(measured)
+        if cid in self.retained_ids:
+            self.measurements[cid]=dict(measurement=measured)

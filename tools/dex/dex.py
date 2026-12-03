@@ -88,11 +88,30 @@ def main():
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
+    scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
+    scorecard.add_argument('--runtime-receipt',type=Path,action='append',default=[])
     scorecard.add_argument('--ref',default='HEAD')
     scorecard.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
     scorecard.add_argument('--admitted-cohort',nargs=8,action='append',default=[],
                            metavar=('PACKET','PACKET_PIN','REVIEW','REVIEW_PIN','AUTHORITY','AUTHORITY_PIN',
                                     'RECEIPT','RECEIPT_PIN'))
+    for name in ('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory'):
+        command=sub.add_parser(name)
+        for key in ('repo','scorecard'):
+            command.add_argument('--'+key,type=Path,required=True)
+        command.add_argument('--ref',default='HEAD')
+        command.add_argument('--scorecard-sha256')
+        command.add_argument('--limit',type=int,default=12)
+        if name=='find-capability':
+            command.add_argument('--term',required=True)
+            command.add_argument('--prefix')
+            command.add_argument('--context')
+        elif name=='compare-advisory':
+            command.add_argument('--prior-scorecard',type=Path,required=True)
+            command.add_argument('--prior-ref',required=True)
+            command.add_argument('--prior-sha256')
+        else:
+            command.add_argument('--key',required=True)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -139,7 +158,24 @@ def main():
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
-                                for binding in args.admitted_cohort])
+                                for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt)
+    elif args.command in ('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory'):
+        if not 1<=args.limit<=100:
+            p.error('Advisory output limit must be 1..100')
+        from advisory_query import View, compare
+        view=View(args.repo,args.ref,args.scorecard,args.scorecard_sha256)
+        if args.command=='find-capability':
+            result=view.search(args.term,prefix=args.prefix,context=args.context,limit=args.limit)
+        elif args.command=='compare-advisory':
+            earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
+            result=compare(args.repo,earlier,view)
+            result['advisoryPeerCount']=len(result['advisoryPeers'])
+            for key in ('advisoryPeers','candidateImpacts'):
+                result[key]=result[key][:args.limit]
+        else:
+            method={'advisory-cell':view.profile,'advisory-context':view.context,'advisory-impact':view.retirement}
+            result=method[args.command](args.key,args.limit)
+        print(json.dumps(result,indent=2,ensure_ascii=True))
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))

@@ -271,7 +271,7 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
-        fixture_binding=None, cohort_bindings=(), admission_bindings=()):
+        fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=()):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
@@ -281,7 +281,21 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         prior, _, _ = exact_ledger(repo,prior_hint['commit'],prior_path)
         require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
         git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
-    graph, assets = enrich(repo,build_graph(repo,ledger['commit'],ledger,None))
+    require(advisory or not runtime_paths,'Runtime receipts for the scorecard require advisory populations')
+    if advisory:
+        from advisory import METHODS, receipt_ids
+        from advisory_source import SourceInventory
+        from cohort_populations import require_evaluator
+        from runtime_statement_evidence import read_receipts
+        receipts=read_receipts(runtime_paths)
+        exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
+        for name in METHODS:
+            require_evaluator(repo,exact,'tools/dex/'+name)
+        with SourceInventory(parser,receipt_ids(receipts)) as source:
+            raw_graph=build_graph(repo,ledger['commit'],ledger,None,observe=source.observe)
+    else:
+        raw_graph=build_graph(repo,ledger['commit'],ledger,None)
+    graph,assets=enrich(repo,raw_graph)
     context = build_contexts(graph)
     impacts = plan(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph) if prior else None
     proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
@@ -330,10 +344,15 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                 for clause in item['clauses'].values() for obs in clause['observations'].values()),
             cellsReadyForReview=sum(all(clause['disposition']!='UNRESOLVED' for clause in item['clauses'].values())
                                     for item in recorded.values()))
+    extra_artifacts={}
+    if advisory:
+        from advisory import attach
+        summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts)
+        extra_artifacts['advisory-candidates.json']=canonical(candidate_data)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
-                 'documentation-file-links.json':canonical(documents),'cell-scorecard.jsonl':raw}
+                 'documentation-file-links.json':canonical(documents),'cell-scorecard.jsonl':raw,**extra_artifacts}
     if impacts is not None:
         artifacts['impact.json'] = canonical(impacts)
     summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,

@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 const fs = require('node:fs');
 const path = require('node:path');
+const flow = require('./flow_sensor.cjs');
 const MIN = 30, MAX = 100000;
 const digest = x => crypto.createHash('sha256').update(x).digest('hex');
 const strip = new Set(['start', 'end', 'loc', 'range']);
@@ -29,20 +30,26 @@ function size(node) {
     }
     return count;
 }
-function analyze(parser, source, extension) {
+function nameOf(node) {
+    if (!node) return '';
+    if (node.type === 'Identifier') return node.name;
+    if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+    if (node.type === 'MemberExpression' && !node.computed) {
+        const owner = nameOf(node.object), member = nameOf(node.property);
+        return owner && member ? owner+'.'+member : '';
+    }
+    return '';
+}
+function analyze(parser, source, extension, inventory = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
-    let tree;
     try {
-        const opts = { ecmaVersion: 'latest', locations: true, allowHashBang: true };
-        const modes = extension === '.mjs' ? ['module'] : extension === '.cjs' ? ['script'] : ['script', 'module'];
-        for (const mode of modes) {
-            try { tree = parser.parse(source, { ...opts, sourceType: mode }); break; } catch (_) { /* no source output */ }
-        }
+        const tree = flow.parse(parser,source,extension);
         if (!tree) throw new Error('parse');
         size(tree);
-        const units = [], stack = [{ node: tree, parent: null, key: '' }];
+        const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
+        let symbolsOmitted = 0;
         while (stack.length) {
-            const { node, parent, key } = stack.pop();
+            const { node, parent, key, enclosingDefinition } = stack.pop();
             const functionType = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type);
             let binding = null;
             if (functionType && parent) {
@@ -54,18 +61,37 @@ function analyze(parser, source, extension) {
                 }
             }
             // Do not treat IIFE containers or anonymous callbacks as independent definitions.
-            if (binding) {
+            const name = nameOf(binding?.key || binding || node.id);
+            if (inventory && name && (binding || node.type === 'ClassDeclaration')) {
+                if (symbols.length < 256) symbols.push({name,kind:node.type,line:node.loc.start.line});
+                else symbolsOmitted++;
+            }
+            let measured = enclosingDefinition;
+            if (binding && !measured) {
                 const count = size(node);
                 if (count >= MIN) {
-                    units.push({ ordinal: units.length, kind: node.type, startLine: node.loc.start.line,
-                        endLine: node.loc.end.line, astNodes: count, fingerprint: digest(stable({ binding, node })) });
-                    continue; // no nested double counting
+                    const unit = { ordinal: units.length, kind: node.type, startLine: node.loc.start.line,
+                        endLine: node.loc.end.line, astNodes: count, fingerprint: digest(stable({ binding, node })) };
+                    if (inventory && name) {
+                        // Ignore only the outer declaration/binding name. Retain inner
+                        // identifiers, member accesses, literals and parameter names.
+                        const {id,...body} = node;
+                        unit.bindingIndependentFingerprint = digest(stable({body,flavor:
+                            parent.type==='Property'||parent.type==='MethodDefinition' ? parent.kind : parent.type}));
+                        unit.symbol = name;
+                    }
+                    units.push(unit);
+                    measured = true;
+                    if (!inventory) continue;
                 }
             }
             const links = children(node);
-            for (let i = links.length - 1; i >= 0; i--) stack.push({ node: links[i][1], parent: node, key: links[i][0] });
+            for (let i = links.length - 1; i >= 0; i--) stack.push({
+                node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured});
         }
-        return { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
+        const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
+        if (inventory) Object.assign(result,{symbols,symbolsOmitted,flow:flow.measure(parser,source,extension,true,tree)});
+        return result;
     } catch (_) { return { state: 'PARSE_OR_BUDGET_UNAVAILABLE', units: [] }; }
 }
 function main() {
@@ -78,7 +104,7 @@ function main() {
     rl.on('line', line => {
         try {
             const row = JSON.parse(line);
-            const result = analyze(parser, row.source, row.extension);
+            const result = analyze(parser, row.source, row.extension, row.inventory === true);
             process.stdout.write(JSON.stringify(result) + '\n');
         } catch (_) { process.exitCode = 1; rl.close(); }
     });

@@ -1,0 +1,91 @@
+"""Evidence bounds for separately defined unit populations."""
+from collections import Counter, defaultdict
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+
+from cell_review import require
+
+OUTCOMES = ('beneficial','adverse','unknown','dormant','complementary','excluded')
+MEASURES = {
+    'tracked-markdown-destinations':dict(clause='documentation-vitality',unit='literal tracked link destination',
+        contract='Destination resolves to a tracked regular file.',healthThresholds=True),
+    'first-party-line-policy':dict(clause='structural-hygiene',unit='cell subject to native line policy',
+        contract='Source passes the owning first-party physical line policy.',healthThresholds=True),
+    'direct-suite-reachability':dict(clause='dead-code',unit='enumerated direct-suite statement site',
+        contract='Exact entry observed or static direct-suite unreachable witness.',healthThresholds=False),
+    'direct-fixture-results':dict(clause='test-vitality',unit='cell and registered passing fixture pair',
+        contract='Exact direct input participates in the pinned fixture result.',healthThresholds=False),
+}
+
+
+def band(value,total):
+    if value==total:
+        return 'fully-fresh'
+    percentage=value*100
+    if percentage>=total*55:
+        return 'maintainable'
+    if percentage>=total*50:
+        return 'critical-maintenance-boundary'
+    return 'near-dead-review' if percentage<=total*20 else 'at-risk'
+
+
+def percent(value,total,rounding):
+    return float((Decimal(value)*100/total).quantize(Decimal('0.01'),rounding=rounding))
+
+
+def bounds(outcomes, *, thresholds):
+    require(outcomes.keys()<=set(OUTCOMES) and all(type(value) is int and value>=0 for value in outcomes.values()),
+            'Invalid advisory unit outcomes')
+    counts={key:outcomes.get(key,0) for key in OUTCOMES}
+    denominator=sum(counts.values())-counts['excluded']
+    result=dict(eligible=denominator,**counts)
+    if denominator==0:
+        return dict(result,boundsPercent=None,evidenceCoveragePercent=None,thresholdBand=None)
+    favorable=counts['beneficial']
+    best=denominator-counts['adverse']
+    low,high=band(favorable,denominator),band(best,denominator)
+    return dict(result,boundsPercent=[percent(favorable,denominator,ROUND_FLOOR),
+                                      percent(best,denominator,ROUND_CEILING)],
+                evidenceCoveragePercent=percent(favorable+counts['adverse'],denominator,ROUND_FLOOR),
+                thresholdBand=(low if low==high else 'crosses-thresholds') if thresholds else None)
+
+
+def cell_outcomes(row, statements, execution):
+    clauses=row['clauses']
+    result={}
+    doc=clauses['documentation-vitality'].get('reproducibleObservation')
+    size=clauses['structural-hygiene'].get('reproducibleObservation')
+    if doc:
+        result['tracked-markdown-destinations']={'beneficial':doc['eligible']-doc['failed'],'adverse':doc['failed']}
+    if size:
+        result['first-party-line-policy']={dict(PASS='beneficial',FAIL='adverse',UNRESOLVED='unknown')[size['result']]:1}
+    fixtures=clauses['test-vitality'].get('producerFixtureObservations',[])
+    if fixtures:
+        result['direct-fixture-results']={'beneficial':len(fixtures)}
+    if statements and statements['state']=='MEASURED':
+        total,adverse=statements['eligible'],statements['directlyUnreachable']
+        positive=len(execution)
+        require(positive+adverse<=total,'Statement outcomes exceed the enumerated denominator')
+        result['direct-suite-reachability']={'beneficial':positive,'adverse':adverse,'unknown':total-adverse-positive}
+    return result
+
+
+def aggregate(rows, memberships):
+    repository=defaultdict(Counter)
+    subsystems=defaultdict(lambda:defaultdict(Counter))
+    contexts=defaultdict(lambda:defaultdict(Counter))
+    cell_counts=Counter()
+    for row in rows:
+        for key,outcomes in row['advisory']['populations'].items():
+            repository[key].update(outcomes)
+            cell_counts[key]+=1
+            subsystems[row['subsystem']][key].update(outcomes)
+            for cid in memberships[row['id']]:
+                contexts[cid][key].update(outcomes)
+
+    def summarize(source):
+        return {key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds']) for key,outcomes in sorted(source.items())}
+
+    return dict(methods=MEASURES,cellCoverage=cell_counts,repository=summarize(repository),
+                subsystems={key:summarize(value) for key,value in sorted(subsystems.items())},
+                contexts={key:summarize(value) for key,value in sorted(contexts.items())},
+                wholeHealthScore=None,semanticRedundancyBurden=None,obsolescenceBurden=None)

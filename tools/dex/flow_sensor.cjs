@@ -8,14 +8,18 @@ const MAX = 100000;
 const TERMINATORS = new Set(['ReturnStatement','ThrowStatement','BreakStatement','ContinueStatement']);
 const EXCLUDED = new Set(['BlockStatement','EmptyStatement','FunctionDeclaration','ClassDeclaration','VariableDeclaration','ImportDeclaration','ExportNamedDeclaration','ExportDefaultDeclaration','ExportAllDeclaration']);
 const digest = b => crypto.createHash('sha256').update(b).digest('hex');
-function measure(parser, source, extension, includeUnits = false) {
-    let tree;
+function parse(parser, source, extension) {
+    const modes = extension === '.mjs' ? ['module'] : extension === '.cjs' ? ['script'] : ['script','module'];
+    for (const mode of modes) {
+        try {
+            return parser.parse(source, {ecmaVersion:'latest',sourceType:mode,locations:true,allowHashBang:true});
+        } catch (_) { /* unsupported code stays unmeasured */ }
+    }
+    return null;
+}
+function measure(parser, source, extension, includeUnits = false, parsed = null) {
     try {
-        const modes = extension === '.mjs' ? ['module'] : extension === '.cjs' ? ['script'] : ['script','module'];
-        for (const mode of modes) {
-            try { tree = parser.parse(source, {ecmaVersion:'latest',sourceType:mode,locations:true,allowHashBang:true}); break; }
-            catch (_) { /* no raw source/error messages in diagnostics */ }
-        }
+        const tree = parsed || parse(parser,source,extension);
         if (!tree) throw new Error('parse');
         const stack = [tree], witnesses = [], units = [], entries = new Map(); let nodes = 0, sites = 0;
         while (stack.length) {
@@ -66,4 +70,4 @@ function main() {
     });
 }
 if (require.main===module) main();
-module.exports={measure};
+module.exports={measure,parse};

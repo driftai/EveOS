@@ -37,7 +37,7 @@ def read_reason(entry, profile):
     return None
 
 
-def build_graph(root, ref, draft, profiles):
+def build_graph(root, ref, draft, profiles, *, observe=None):
     commit, tree, entries = snapshot(root,ref)
     validate(draft)
     if (draft['commit'],draft['tree']) != (commit,tree): raise ValueError('Ledger snapshot mismatch')
@@ -71,6 +71,7 @@ def build_graph(root, ref, draft, profiles):
                     if text is None: reason='nontext-metadata-only'
                     else:
                         links,names,flags=inspect(e.path,text,paths,p['category'])
+                        roles = set()
                         if p['category']=='source-candidate':
                             roles, role_flags = literal_browser_roles(e.path,text)
                             flags = sorted(set(flags) | role_flags)
@@ -81,6 +82,8 @@ def build_graph(root, ref, draft, profiles):
                         if p['category']=='source-candidate':
                             for name in names: keys[hashlib.sha256(name.encode()).hexdigest()].add(r['id'])
                             if e.size: duplicate[e.oid].append(r['id'])
+                        if observe is not None:
+                            observe(r['id'],e,p,text,roles)
                         reason='candidate-analysis'
                 nodes.append(dict(id=r['id'],path=e.path,oid=e.oid,mode=e.mode,category=p['category'],
                                   subsystem=p['subsystem'],coverage=reason,flags=flags))

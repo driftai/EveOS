@@ -1,0 +1,176 @@
+"""Join advisory profiles to the native scorecard without issuing admission."""
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+
+from advisory_health import aggregate, cell_outcomes
+from cell_review import canonical, require, sha
+from interconnectivity import context_index
+from relationships import GENERIC
+from runtime_statement_evidence import verify_receipts
+
+SCHEMA='eveos.dex.advisory.v1'
+METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
+         'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py',
+         'scorecard.py','advisory_query.py','invalidation.py','interconnectivity.py')
+GROUP_LIMIT=96
+ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
+       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'same-symbol':6}
+
+
+def receipt_ids(receipts):
+    ids=set()
+    for _,raw in receipts:
+        cells=json.loads(raw)['cells']
+        require(isinstance(cells,list) and 0<len(cells)<=48,'Invalid advisory runtime receipt population')
+        ids.update(cell['id'] for cell in cells)
+    return ids
+
+
+def candidates(rows, source, graph):
+    groups=defaultdict(set)
+    writers=defaultdict(set)
+    shapes=defaultdict(list)
+    omitted=Counter()
+    for item in graph['groups']:
+        if item['kind']=='exact-blob-candidate' and len(item['ids'])>1:
+            groups['exact-blob',item['key']].update(item['ids'])
+    for cid,facts in source.items():
+        for symbol in facts['symbols']:
+            name=symbol['name'].casefold()
+            if len(name)>=5 and name not in GENERIC:
+                groups['same-symbol',name].add(cid)
+        for route in facts['apiLiterals']:
+            groups['shared-api-literal',route].add(cid)
+        for role in facts['roles']:
+            if role['operation']=='write' and role['family'] in ('browser-storage','global-function'):
+                kind='multiple-state-writers' if role['family']=='browser-storage' else 'competing-global-owners'
+                writers[kind,role['key']].add(cid)
+        for unit in facts['definitions']:
+            # Test peers and production peers are separate eligible populations.
+            category='test' if rows[cid]['category']=='test-candidate' else 'source'
+            key=category+':'+unit['fingerprint']
+            shapes['exact-definition',key].append((cid,unit))
+            if 'bindingIndependentFingerprint' in unit:
+                key=category+':'+unit['bindingIndependentFingerprint']
+                shapes['binding-name-independent-definition',key].append((cid,unit))
+    groups.update(writers)
+    for key,units in shapes.items():
+        members={cid for cid,_ in units}
+        if len(members)<2:
+            continue
+        if key[0]=='binding-name-independent-definition' and len({u.get('symbol') for _,u in units})<2:
+            continue
+        groups[key]=members
+    result=[]
+    for (kind,key),cells in groups.items():
+        if len(cells)<2:
+            continue
+        if len(cells)>GROUP_LIMIT:
+            omitted[kind]+=1
+            continue
+        domains=sorted({rows[cid]['subsystem'] for cid in cells})
+        members=sorted(cells,key=lambda cid:rows[cid]['path'])
+        group=dict(id=sha(canonical([kind,key,members])),kind=kind,key=key,members=members,
+                   subsystems=domains,status='INVESTIGATE')
+        if (kind,key) in shapes:
+            group['definitions']=[dict(cell=cid,line=unit['startLine'],endLine=unit['endLine'],
+                                      symbol=unit.get('symbol'))
+                                  for cid,unit in sorted(shapes[kind,key],key=lambda item:(item[0],item[1]['ordinal']))]
+        result.append(group)
+    result.sort(key=lambda group:(ORDER[group['kind']],-len(group['subsystems']),len(group['members']),group['key']))
+    peers=Counter()
+    for (kind,_),units in shapes.items():
+        if kind=='exact-definition' and len({cid for cid,_ in units})>1:
+            peers.update(cid for cid,_ in units)
+    return result,dict(omitted),peers
+
+
+def clause_coverage(rows, groups):
+    def grouped(*kinds):
+        return len({cid for group in groups if group['kind'] in kinds for cid in group['members']})
+
+    def supporting(field):
+        return sum(bool(row['advisory'].get(field)) for row in rows)
+
+    def population(name):
+        return sum(name in row['advisory']['populations'] for row in rows)
+
+    return {
+        'dead-file':dict(cells=supporting('commands'),method='registered direct command target',limit='Other callers may be indirect'),
+        'dead-code':dict(cells=population('direct-suite-reachability'),method='parsed direct-suite statement sites',limit='Dynamic control flow and unexecuted sites remain open'),
+        'documentation-vitality':dict(cells=population('tracked-markdown-destinations'),method='literal link destination census',limit='Meaning and documentation coverage require review'),
+        'structural-hygiene':dict(cells=population('first-party-line-policy'),method='native first-party line policy',limit='Responsibility splits require review'),
+        'test-vitality':dict(cells=population('direct-fixture-results'),method='exact fixture and direct input pairs',limit='Behavior coverage requires exact assertions and interfaces'),
+        'code-duplication':dict(cells=supporting('definitionOverlap'),method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
+        'outdated-code':dict(cells=supporting('deprecationLines'),method='source deprecation annotations',limit='Successor, compatibility and retirement are unverified'),
+        'categorization':dict(cells=len(rows),method='native physical classifier and effective context membership',limit='Logical ownership requires review'),
+        'fragmentation':dict(cells=grouped('multiple-state-writers','competing-global-owners'),method='shared lexical state writers and global owners',limit='Overlap may be intentional and uses lexical reachability'),
+        'contract-divergence':dict(cells=grouped('shared-api-literal'),method='shared literal route fingerprints by cell',limit='Review method, payload, owner and error behavior to adjudicate each claim'),
+    }
+
+
+def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts):
+    by_id={row['id']:row for row in rows}
+    context_by_id,memberships,_,_=context_index(contexts)
+    commands=defaultdict(set)
+    for role in roles:
+        commands[role['targetId']].add(role['script'])
+    require(receipt_ids(receipts)<=source.measurements.keys(),'Runtime receipt cell was outside the source scan')
+    execution=verify_receipts(repo,entries,ledger,ledger_hash,source.measurements,receipts)
+    groups,oversized,definition_peers=candidates(by_id,source.cells,graph)
+    group_counts=Counter(group['kind'] for group in groups)
+    availability=Counter()
+    deprecations=[]
+    for row in rows:
+        cid=row['id']
+        facts=source.cells.get(cid,{})
+        symbols=facts.get('symbols',[])
+        contract_paths=facts.get('apiLiterals',[])
+        statement=facts.get('statements')
+        found=execution.get(cid,{})
+        counts=cell_outcomes(row,statement,found)
+        profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
+        if facts:
+            profile.update({field:facts[field] for field in ('symbols','apiLiterals','headings','roles','deprecationLines')
+                            if facts[field]})
+        if commands[cid]:
+            profile['commands']=sorted(commands[cid])
+        if found:
+            profile['executionReceipts']=sorted({item['receiptSha256'] for observations in found.values() for item in observations})
+        if facts.get('symbolsOmitted') or facts.get('literalsOmitted'):
+            profile['facetBudgetLimited']=True
+        if facts.get('definitionState'):
+            profile['definitionState']=facts['definitionState']
+            total=len(facts['definitions'])
+            if total:
+                profile['definitionOverlap']=dict(eligible=total,withExactPeer=definition_peers[cid],
+                    evidence='EXACT_PARSED_SHAPE',peerScope='same test/source partition; compared across cells')
+        if facts.get('deprecationLines'):
+            deprecations.append(dict(cell=cid,lines=facts['deprecationLines'],
+                                     currentCandidateConsumers=row['relationshipObservations']['incomingFunctionalCandidates'],
+                                     status='SUCCESSOR_UNVERIFIED'))
+        row['advisory']=profile
+        availability.update({
+            'scannedSourceCells':int(bool(facts)),
+            'discoverableCells':int(bool(symbols or commands[cid] or contract_paths or facts.get('headings'))),
+            'symbolCells':int(bool(symbols)),
+            'apiLiteralCells':int(bool(contract_paths)),
+            'functionalContextCells':int(bool(memberships[cid])),
+            'statementCells':int(bool(statement and statement['state']=='MEASURED')),
+            'statementEntryWitnesses':len(found),
+            'cellsWithBoundedPopulations':int(bool(counts)),
+        })
+    health=aggregate(rows,memberships)
+    availability['identityProfiles']=len(rows)
+    context_kinds=Counter(item['kind'] for item in context_by_id.values())
+    cross=sum(by_id[edge['source']]['subsystem']!=by_id[edge['target']]['subsystem'] for edge in graph['edges'])
+    instrument=dict(source.instrument,sourceHashes={name:sha(Path(__file__).with_name(name).read_bytes().replace(b'\r\n',b'\n'))
+                                                   for name in METHODS})
+    report=dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],instrument=instrument,
+                completeness=dict(availability),contextKinds=dict(context_kinds),crossSubsystemCandidateEdges=cross,
+                contextsWithoutProvenClosure=len(context_by_id),contextClosure='UNPROVEN',
+                groups=dict(group_counts),omittedOversizedGroups=oversized,deprecationCandidates=len(deprecations),
+                runtimeReceiptDigests=[digest for digest,_ in receipts],publication='HELD',health=health,
+                clauseCoverage=clause_coverage(rows,groups))
+    return report,dict(groups=groups,deprecations=deprecations)
