@@ -65,7 +65,7 @@
 
     // Local writes share the selection lock with terminal promotion. The
     // acknowledged path must revalidate the same IndexedDB owner after its await.
-    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive' } = {}) {
+    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false } = {}) {
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
         const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
         const run = async () => {
@@ -88,12 +88,13 @@
         try {
             if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function')
                 return await navigator.locks.request('eve.modular.selection-resolution.v1',
-                    {mode,ifAvailable:true},lock=>lock ? run() : false);
+                    {mode,ifAvailable:!wait},lock=>lock ? run() : false);
             if (fence() || acknowledgedDb) return held('fallback-selection-lock-unavailable');
             return await run();
         } catch { return held('fallback-admission-unverified'); }
     }
     runtime.withOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task);
+    runtime.withQueuedOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task, { wait:true });
     runtime.withOrdinaryLocalMirrorGuard = task => withOrdinaryLocalGuard(task, { mode:'shared' });
     runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared' });
 

@@ -357,7 +357,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     function nextRevision(key, state) {
         let floor = Number(revisionFloors.get(key) || 0);
         if (!revisionFloors.has(key)) {
-            const fallback = read(key).state || {};
+            const fallback = read(key, { quarantineDamaged: false }).state || {};
             const structure = readStructure(key) || {};
             floor = Math.max(
                 floor,

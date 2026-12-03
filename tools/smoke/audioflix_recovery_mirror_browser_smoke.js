@@ -16,6 +16,9 @@ let phase = 'startup';
 function writeFixture() {
     const scripts = [
         'js/modules/core/indexeddb-store.js',
+        'js/modules/core/storage.runtime.shared.js',
+        'js/modules/core/storage.runtime.backend.js',
+        'js/modules/features/audioflix/audioflix.state.hotkey-journal.js',
         'js/modules/features/audioflix/audioflix.state.recovery.js',
         'js/modules/features/audioflix/audioflix.state.mirror.js',
         'js/modules/features/audioflix/audioflix.state.persistence.js',
@@ -229,6 +232,50 @@ async function provePendingSelection(slot, writer, peer) {
     return {pendingSelectionPreserved:true,unobservedWriterHeld:true,legacyInspectionReadOnly:true};
 }
 
+async function proveLegacyWriters(writer, peer) {
+    const slots = ['fixture-ordinary-audio','fixture-ordinary-audio.structure-v2','eveAudioflixHotkeyAssignmentsV1'];
+    const snapshot = () => writer.evaluate(keys => keys.map(key => localStorage.getItem(key)),slots);
+    await writer.evaluate(async ([key]) => {
+        const recovery = window.EveAudioflixStateRecovery, mirror = window.EveAudioflixRecoveryMirror;
+        window.legacyFixtureWrite = mirror.createWriter({key, fallbackWrite:(state,options) => recovery.write(key,state,options),
+            intent:() => null, accepted() {}, span() {}, project:value => value});
+        const result = await window.legacyFixtureWrite({durabilityRevision:1,music:[{id:'retained'}]});
+        if (!result.written) throw new Error('Healthy legacy write failed: '+result.reason);
+        window.EveAudioflixHotkeyJournal.record('retained','ctrl+a');
+    },slots);
+    await writer.waitForFunction(() => window.EveAudioflixHotkeyJournal.read().retained === 'ctrl+a');
+    const before = await snapshot();
+    await peer.evaluate(() => new Promise(resolve => {
+        window.selectionLock = navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive'}, async () => {
+            await new Promise(release => {window.releaseSelection = release; resolve();});
+            if (!await IDBStore.set('eve.modular.transaction.pending.v1',{kind:'selection',fixture:true})) {
+                throw new Error('Selection fixture journal could not be written');
+            }
+        });
+    }));
+    try {
+        const blocked = await writer.evaluate(async ([key]) => {
+            const stale = {durabilityRevision:2,music:[{id:'stale'}]};
+            const result = await window.legacyFixtureWrite(stale);
+            window.EveAudioflixHotkeyJournal.record('stale','ctrl+b');
+            window.staleStructure = window.EveAudioflixRecoveryMirror.writeLegacyStructure(key,stale);
+            return result.written;
+        },slots);
+        assert.equal(blocked,false);
+        assert.deepEqual(await snapshot(),before);
+    } finally {
+        await peer.evaluate(async () => {window.releaseSelection(); await window.selectionLock;});
+    }
+    const received = await writer.evaluate(async () => {
+        const structure = await window.staleStructure;
+        await navigator.locks.request('eve.modular.selection-resolution.v1',()=>{});
+        return [structure.written,window.__eveCoreStartupHold?.reason];
+    });
+    assert.deepEqual(received,[false,'selection-pending']);
+    assert.deepEqual(await snapshot(),before);
+    return {exclusiveLeaseFenced:true,queuedWritesRevalidated:true,originalLocalBytesRetained:true};
+}
+
 (async () => {
     writeFixture();
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
@@ -265,8 +312,14 @@ async function provePendingSelection(slot, writer, peer) {
                 const peer = await context.newPage();
                 await peer.goto(entry.url, { waitUntil: 'load' });
                 await ready(peer);
-                const selection = await provePendingSelection(KEY + '-selection-fence', page, peer);
-                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, selection });
+                const legacyFence = await proveLegacyWriters(page,peer);
+                // Remove only the fixture's synthetic journal between isolated trials.
+                assert.equal(await peer.evaluate(() => IDBStore.remove('eve.modular.transaction.pending.v1')),true);
+                const freshWriter = await context.newPage();
+                await freshWriter.goto(entry.url, { waitUntil:'load' });
+                await ready(freshWriter);
+                const selection = await provePendingSelection(KEY + '-selection-fence', freshWriter, peer);
+                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, legacyFence, selection });
             } finally { await context.close(); }
         }
         assert.deepEqual(evidence.errors, []);

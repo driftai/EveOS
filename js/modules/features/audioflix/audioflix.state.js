@@ -21,18 +21,16 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         return null;
     }
 
-    // Delegated to the recovery guard. Reading here used to swallow a parse failure and return {},
-    // so damaged data read as an empty library and the next save wrote that emptiness over the only
-    // copy. If the guard is somehow absent we refuse to persist at all rather than risk repeating
-    // that: not saving is recoverable, overwriting the library is not.
     function fallbackRead() {
-        const guard = window.EveAudioflixStateRecovery, legacy = guard?.read(STORAGE_KEY)?.state || {};
-        const mirror = window.EveAudioflixRecoveryMirror?.peek(STORAGE_KEY)?.state;
-        return mirror ? guard.prefer(legacy, mirror, STORAGE_KEY) : legacy;
+        const guard = window.EveAudioflixStateRecovery, recovery = window.EveAudioflixRecoveryMirror;
+        const legacy = (recovery?.readLegacy?.(STORAGE_KEY, guard) || guard?.read(STORAGE_KEY))?.state || {};
+        const mirror = recovery?.peek(STORAGE_KEY)?.state;
+        return mirror && guard ? guard.prefer(legacy, mirror, STORAGE_KEY) : legacy;
     }
 
-    function fallbackWrite(state, options) {
-        if (options?.allowDestructive === true) replacementIntent = { state, options };
+    function fallbackWrite(state, options, eager = false) {
+        if (eager && options?.allowDestructive === true) replacementIntent = { state, options };
+        if (eager && fallbackWriteAsync && window.EveStorageRuntime?.withOrdinaryFallbackGuard) return;
         const guard = window.EveAudioflixStateRecovery;
         if (!guard) {
             console.warn('[Audioflix] recovery guard missing — not persisting, to avoid data loss.');
@@ -245,7 +243,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
             cachedState = state;
         } else {
             fallbackState = state;
-            fallbackWrite(state);
+            fallbackWrite(state, undefined, true);
         }
         return state;
     }
@@ -254,7 +252,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         const state = ensure();
         Object.assign(state, patch || {});
         if (['music', 'soundboard', 'musicGroupMap', 'soundGroupMap'].some(key => Object.prototype.hasOwnProperty.call(patch || {}, key))) window.EveAudioflixLibraryIndex.invalidate(state);
-        const next = syncRootOrFallback(state); if (Object.prototype.hasOwnProperty.call(patch || {}, 'lastAudioflixTab')) window.EveAudioflixStateRecovery?.writeStructure?.(STORAGE_KEY, next);
+        const next = syncRootOrFallback(state); if (Object.prototype.hasOwnProperty.call(patch || {}, 'lastAudioflixTab')) writeLegacyStructure(next);
         scheduleSave(reason);
         return next;
     }
@@ -264,7 +262,7 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         if (options.authoritative === true) { next.durabilityRevision = guard?.nextRevision?.(STORAGE_KEY, next) || (Number(next.durabilityRevision || 0) + 1); next.durabilityUpdatedAt = Date.now(); }
         const root = getConfigRoot();
         if (window.config && typeof window.config === 'object' && window.config !== root) window.config.audioflix = next;
-        fallbackWrite(next, options.authoritative === true ? { allowEmpty: true, allowDestructive: true } : undefined);
+        fallbackWrite(next, options.authoritative === true ? { allowEmpty: true, allowDestructive: true } : undefined, true);
         scheduleSave(reason || 'audioflix-replace');
         return next;
     }
@@ -393,11 +391,13 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         if (entry) entry.hotkey = combo;
         state.portHotkeys = state.portHotkeys || {}; state.portHotkeys[itemId] = combo || null;
         window.EveAudioflixHotkeyJournal?.record?.(itemId, combo || null);
-        window.EveAudioflixStateRecovery?.writeStructure?.(STORAGE_KEY, state); scheduleSave('audioflix-hotkey');
+        writeLegacyStructure(state); scheduleSave('audioflix-hotkey');
         return ensure();
     }
-    // Group + folder organization editors live in a sibling module (audioflix.state.groups.js)
-    // so this store stays under the line cap; they run against the same live-state primitives.
+    function writeLegacyStructure(state) {
+        const write = window.EveAudioflixRecoveryMirror?.writeLegacyStructure || window.EveAudioflixStateRecovery?.writeStructure;
+        return write?.(STORAGE_KEY, state, () => state === cachedState || state === fallbackState);
+    }
     const groupOps = window.EveAudioflixStateGroups.create({ ensure, text, scheduleSave, syncRootOrFallback,
         getItem: (type, id) => window.EveAudioflixLibraryIndex.get(ensure(), type).getById(id),
         noteItem: (type, item) => window.EveAudioflixLibraryIndex.upsert(ensure(), type, item),

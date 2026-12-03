@@ -4,6 +4,7 @@
     if (ns.ready) return;
     const SLOT = 'eveAudioflixHotkeyAssignmentsV1';
     const LIMIT = 10000;
+    let mutations = Promise.resolve();
     const cleanId = value => String(value || '').trim().slice(0, 180);
     const cleanCombo = value => value === null ? null : String(value || '').trim().toLowerCase().slice(0, 80);
     function sanitize(value) {
@@ -29,16 +30,31 @@
             return clean;
         } catch (_) { return clean; }
     }
+    function persistMutation(update, preview) {
+        if (window.__eveCoreStartupHold) return read();
+        const runtime = window.EveStorageRuntime;
+        const guard = runtime?.withQueuedOrdinaryFallbackGuard || runtime?.withOrdinaryFallbackGuard;
+        if (!guard) {
+            if (window.__eveCoreAdmissionObserved || localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return read();
+            return write(preview);
+        }
+        const next = mutations.then(() => guard(() => write(update(read()))));
+        mutations = next.catch(() => {});
+        return preview;
+    }
     function reconcile(assignments) {
         const saved = read(), incoming = sanitize(assignments), merged = { ...incoming, ...saved };
-        if (JSON.stringify(saved) !== JSON.stringify(merged)) write(merged);
+        if (JSON.stringify(saved) !== JSON.stringify(merged)) return persistMutation(current => ({ ...incoming, ...current }), merged);
         return merged;
     }
     function record(id, combo) {
         const key = cleanId(id); if (!key) return read();
-        const next = read(), value = cleanCombo(combo);
-        if (value === null || value) next[key] = value;
-        return write(next);
+        const value = cleanCombo(combo);
+        const update = current => {
+            if (value === null || value) current[key] = value;
+            return current;
+        };
+        return persistMutation(update, update(read()));
     }
     // Strict destination projection is distinct from forgiving ordinary recovery.
     const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);

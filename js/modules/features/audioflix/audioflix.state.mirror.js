@@ -134,15 +134,19 @@
                         requireSelectionAdmission: nativeAdmission || admissionObserved
                     });
                 const admitted = async () => {
-                    if (nativeAdmission && window.EveStorageRuntime?.withAcknowledgedLocalGuard) {
-                        return window.EveStorageRuntime.withAcknowledgedLocalGuard(store, () => current(options));
+                    if (nativeAdmission) {
+                        const result = await store.inspectSelectionStartup();
+                        const missingFence = result?.reason === 'journal-absent'
+                            && localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+                        return result?.ok === true && !missingFence;
                     }
                     return !admissionObserved || (typeof window.EveCoreStartupAdmission === 'function'
                         && await window.EveCoreStartupAdmission());
                 };
                 if (!saved || !current(options) || !await admitted() || store !== window.IDBStore || !current(options)) {
                     caches.delete(key);
-                    return failure(current(options) ? 'guard' : 'superseded', 'Recovery pair acknowledgment held');
+                    return failure(current(options) ? 'guard' : 'superseded',
+                        saved ? 'Recovery pair acknowledgment held' : 'Recovery pair transaction declined');
                 }
                 savedStructure = true;
             } else {
@@ -321,14 +325,44 @@
         });
     }
 
+    async function withLegacyWrite(work, options = {}, wait = false) {
+        if (!current(options)) return failure('superseded', 'Recovery generation changed');
+        const guarded = () => current(options) ? work() : failure('superseded', 'Recovery generation changed');
+        const runtime = window.EveStorageRuntime;
+        const guard = (wait && runtime?.withQueuedOrdinaryFallbackGuard) || runtime?.withOrdinaryFallbackGuard;
+        if (guard) return await guard(guarded) || failure('guard', 'Recovery selection lock held');
+        if (window.__eveCoreAdmissionObserved || localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return failure('guard', 'Recovery admission unavailable');
+        return guarded();
+    }
+
+    function readLegacy(key, recovery) {
+        if (!recovery) return null;
+        const guard = window.EveStorageRuntime?.withOrdinaryFallbackGuard;
+        if (!guard) return recovery.read(key, { quarantineDamaged: !window.__eveCoreAdmissionObserved
+            && localStorage.getItem('eve.modular.transaction.v3-seen') !== '1' });
+        const result = recovery.read(key, { quarantineDamaged: false });
+        if (result.damaged) void guard(() => recovery.read(key));
+        return result;
+    }
+
+    function writeLegacyStructure(key, state, isCurrent) {
+        return withLegacyWrite(() => window.EveAudioflixStateRecovery?.writeStructure(key, state), { isCurrent }, true);
+    }
+
     function createWriter(deps) {
-        return (state, options) => {
+        return async (state, options) => {
             if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
+            const intent = deps.intent(state);
+            const localWrite = () => withLegacyWrite(() => {
+                const result = deps.fallbackWrite(state, intent?.options);
+                if (result.written) deps.accepted(state, intent);
+                return result;
+            }, options);
             if (!needs(deps.key, state)) {
-                const local = deps.fallbackWrite(state);
+                const local = await localWrite();
                 if (local.written || local.kind !== 'storage') return local;
             }
-            const intent = deps.intent(state), projectionDone = deps.span('state:persist:projection');
+            const projectionDone = deps.span('state:persist:projection');
             const durable = deps.project(state);
             projectionDone?.(false);
             const done = deps.span('state:persist:mirror');
@@ -336,11 +370,11 @@
                 done?.(result?.written !== true);
                 if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
                 if (result.written) deps.accepted(state, intent);
-                if (!result.written && result.kind === 'storage') return deps.fallbackWrite(state, intent?.options);
+                if (!result.written && result.kind === 'storage') return localWrite();
                 return result;
             });
         };
     }
 
-    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, seedLegacyIfAbsent, restoreConfig, protectPendingClose, createWriter });
+    window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, seedLegacyIfAbsent, restoreConfig, protectPendingClose, createWriter, readLegacy, writeLegacyStructure });
 })();
