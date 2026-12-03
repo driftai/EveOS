@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 
+from assessment import assess as assess_candidates
 from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
 from discovery import enrich
 from interconnectivity import build as build_contexts, context_index
 from invalidation import plan
 from ledger import validate
+from role_obligations import registrations
 from snapshot import blob_prefixes, git, snapshot
 
 SCHEMA = 'eveos.dex.cellular-scorecard.v1'
@@ -70,9 +72,17 @@ def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
     indexed = {}
     for offset in range(0,len(proposal['scopes']),64):
         chunk = dict(proposal,scopes=proposal['scopes'][offset:offset+64])
-        checked = index_scopes(chunk,records,exact,measure_review_scopes(repo,entries,ledger,chunk,parser))
+        measured = measure_review_scopes(repo,entries,ledger,chunk,parser)
+        checked = index_scopes(chunk,records,exact,measured)
         require(not checked.keys() & indexed.keys(), 'Duplicate scope across scorecard batches')
-        indexed.update(checked)
+        for key, row in checked.items():
+            population = dict(unit=row['unit'],eligible=len(row['units']))
+            if row.get('basis') is not None:
+                measurement = measured[key[0]]['measurement']
+                unreachable = len(measurement['witnesses'])
+                population.update(directUnreachabilityWitnesses=unreachable,
+                                  unresolvedReachability=len(row['units'])-unreachable)
+            indexed[key] = population
     return indexed
 
 
@@ -91,16 +101,33 @@ def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
             declaredScopeAggregates=report['aggregates'])
 
 
-def render(ledger, graph, contexts, structure, proposed, reviewed, prior=None, impacts=None):
+def command_roles(repo, entries, graph):
+    manifest = next((entry for entry in entries if entry.path=='package.json'),None)
+    if manifest is None:
+        return [], None
+    require(manifest.kind=='blob' and manifest.mode in ('100644','100755')
+            and 0 < manifest.size <= 1024*1024, 'Scorecard command manifest is unavailable')
+    raw = git(repo,'cat-file','blob',manifest.oid)
+    require(len(raw)==manifest.size, 'Truncated scorecard command manifest')
+    paths = {node['path']:dict(node,revision=node['oid']) for node in graph['nodes']}
+    return registrations(raw,paths[manifest.path],paths)
+
+
+def render(ledger, graph, contexts, structure, proposed, reviewed, candidates, roles, prior=None, impacts=None):
     incoming = {row['id']:row for row in prior['records']} if prior else {}
     impacted = {row['id']:row['reasons'] for row in impacts['candidates']} if impacts else {}
     _, memberships, _, _ = context_index(contexts)
     nodes = {row['id']:row for row in graph['nodes']}
+    by_id = {row['id']:row for row in candidates}
+    registered = defaultdict(list)
+    for role in roles:
+        registered[role['targetId']].append(role['fingerprint'])
     systems = defaultdict(lambda:dict(activeCells=0,revisedCells=0,clauses=defaultdict(Counter),criticality=Counter()))
     rows = []
     for cell in sorted((r for r in ledger['records'] if r['state']=='active'), key=lambda row:row['id']):
         identity, path = cell['id'], cell['path']
         node, previous = nodes[identity], incoming.get(identity)
+        candidate, role_ids = by_id[identity], registered.get(identity,[])
         independent = reviewed.get(identity)
         system = systems[node['subsystem']]
         system['activeCells'] += 1
@@ -118,8 +145,10 @@ def render(ledger, graph, contexts, structure, proposed, reviewed, prior=None, i
             clause = dict(wholeClause='UNKNOWN',denominator=None,score=None)
             measured = proposed.get((identity,kind))
             if measured:
-                clause['proposedScope'] = dict(unit=measured['unit'],eligible=len(measured['units']))
+                clause['proposedScope'] = measured
                 status['proposedScopes'] += 1
+            if kind=='dead-file' and role_ids:
+                clause['registeredCommandRoles'] = role_ids
             if kind=='structural-hygiene' and path in structure:
                 observation = structure[path]
                 clause['reproducibleObservation'] = observation
@@ -141,6 +170,7 @@ def render(ledger, graph, contexts, structure, proposed, reviewed, prior=None, i
             parents=cell.get('parents',[]),previous=prior_revision,revisionChanged=changed,category=node['category'],
             subsystem=node['subsystem'],criticality=criticality,coverage=node['coverage'],
             functionalMemberships=len(memberships[identity]),candidateImpactReasons=impacted.get(identity,[]),
+            relationshipObservations=candidate['observations'],relationshipReviewFlags=candidate['reviewFlags'],
             historicalEvidence='STALE_SNAPSHOT_BOUND' if prior else 'NOT_SUPPLIED',clauses=clauses,qualification='HELD'))
 
     aggregate = defaultdict(Counter)
@@ -166,17 +196,32 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         prior, _, _ = exact_ledger(repo,prior_hint['commit'],prior_path)
         require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
         git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
-    graph, _ = enrich(repo,build_graph(repo,ledger['commit'],ledger,None))
+    graph, assets = enrich(repo,build_graph(repo,ledger['commit'],ledger,None))
     context = build_contexts(graph)
     impacts = plan(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph) if prior else None
     proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
     reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser)
-    rows, summary = render(ledger,graph,context,structural_observations(repo,entries),proposed,reviewed,prior,impacts)
+    candidates, queues, _ = assess_candidates(graph,context,assets,analyzer=graph['analyzerIdentity'])
+    roles, role_stats = command_roles(repo,entries,graph)
+    retained = {role['targetId'] for role in roles}
+    missing = set(queues.get('no-detected-functional-connection',[]))
+    rows, summary = render(ledger,graph,context,structural_observations(repo,entries),proposed,reviewed,
+                           candidates,roles,prior,impacts)
     raw = b''.join(canonical(row) for row in rows)
+    artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
+                 'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
+                 'cell-scorecard.jsonl':raw}
+    if impacts is not None:
+        artifacts['impact.json'] = canonical(impacts)
     summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,
-                   graphSha256=sha(canonical(graph)),cellRowsSha256=sha(raw))
+                   graphSha256=sha(artifacts['graph.json']),cellRowsSha256=sha(raw),
+                   artifactHashes={name:sha(data) for name,data in artifacts.items()},
+                   commandRoleStats=role_stats,registeredTargetCells=len(retained),
+                   cellsWithMissingGraphConnectionsAndRegisteredCommands=len(missing & retained),
+                   relationshipReviewCounts={name:len(ids) for name,ids in queues.items()})
     out.mkdir(parents=True,exist_ok=False)
-    (out/'cell-scorecard.jsonl').write_bytes(raw)
+    for name,data in artifacts.items():
+        (out/name).write_bytes(data)
     (out/'summary.json').write_bytes(canonical(summary))
     print(f"DEX_SCORECARD cells={len(rows)} obligations={summary['clauseObligations']} completeCells=0")
     return summary

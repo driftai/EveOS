@@ -97,3 +97,9 @@ analyzer against the reviewed tree using LF-normalized analyzer text.
 It rejects omitted units and PASS
 claims that conflict with a direct unreachable witness. This certifies the
 declared statement inventory only. Whole-clause applicability stays held.
+
+Scorecards retain the exact candidate graph, contexts, role registrations and review queues as
+hashed artifacts. A literal npm entry point provides evidence of a declared role for the exact
+target revision. It neither proves execution nor resolves an otherwise missing graph connection.
+Source-derived statement scopes report directly witnessed unreachability and unresolved sites
+without treating other statements as proven reachable.

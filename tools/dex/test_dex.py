@@ -114,8 +114,9 @@ class GenesisContract(unittest.TestCase):
 
         policy = Path(__file__).resolve().parents[2]/SIZE_POLICY
         self.write(SIZE_POLICY,policy.read_bytes())
-        self.git('add',SIZE_POLICY)
-        self.git('commit','-qm','Fixture size policy')
+        self.write('package.json',b'{"scripts":{"run-demo":"node tools/demo/a.js"}}\n')
+        self.git('add',SIZE_POLICY,'package.json')
+        self.git('commit','-qm','Fixture size policy and command role')
         commit,tree,entries = snapshot(self.root)
         prior = seed(commit,tree,entries,{entry.path:str(uuid.uuid4()) for entry in entries})
         prior_path = self.base/'prior.json'
@@ -130,6 +131,7 @@ class GenesisContract(unittest.TestCase):
         self.write('tools/demo/a.js',b'// dirty file must not influence the scorecard\n')
         report = run(self.root,'HEAD',ledger_path,result,prior_path=prior_path)
         self.assertEqual(report['clauses']['structural-hygiene']['policyFail'],1)
+        self.assertEqual(report['registeredTargetCells'],1)
         self.assertEqual(report['clauses']['structural-hygiene']['independentlyReviewedScopes'],0)
         self.assertEqual((report['completeWholeClauses'],report['completeCells']),(0,0))
         rows = [json.loads(line) for line in (result/'cell-scorecard.jsonl').read_bytes().splitlines()]
@@ -138,6 +140,10 @@ class GenesisContract(unittest.TestCase):
         self.assertTrue(row['revisionChanged'])
         self.assertEqual(row['clauses']['structural-hygiene']['reproducibleObservation']['lines'],451)
         self.assertEqual(row['clauses']['structural-hygiene']['wholeClause'],'UNKNOWN')
+        roles = json.loads((result/'registered-roles.json').read_bytes())
+        self.assertEqual(roles[0]['targetRevision'],row['revision'])
+        self.assertEqual(row['clauses']['dead-file']['registeredCommandRoles'],[roles[0]['fingerprint']])
+        self.assertEqual(row['clauses']['dead-file']['wholeClause'],'UNKNOWN')
 
 
 if __name__=='__main__': unittest.main(verbosity=2)
