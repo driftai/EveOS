@@ -200,6 +200,35 @@ async function proveStateIntegration(page) {
     });
 }
 
+async function provePendingSelection(slot, writer, peer) {
+    const initial = await writer.evaluate(async key => {
+        const api = window.EveAudioflixRecoveryMirror;
+        const seed = {durabilityRevision:1,music:[{id:'retained'}]};
+        const result = await api.write(key,seed);
+        localStorage.setItem(key,'{unreadable legacy bytes');
+        await api.load(key);
+        return [result.written,window.__eveCoreAdmissionObserved === true];
+    },slot);
+    assert.deepEqual(initial,[true,false]);
+    await peer.evaluate(async () => {
+        const marker = {schema:1,kind:'selection',id:'1'.repeat(32),fixture:true};
+        if (!await IDBStore.set('eve.modular.transaction.pending.v1',marker)) throw new Error('Fixture could not place pending selection');
+    });
+    const attempt = await writer.evaluate(async key => {
+        const prefix = 'audioflix-recovery-v1:' + key;
+        const result = await window.EveAudioflixRecoveryMirror.write(key,{
+            durabilityRevision:2,music:[{id:'stale writer'}]
+        });
+        const [full,structure] = await Promise.all([IDBStore.get(prefix),IDBStore.get(prefix+':structure')]);
+        return { written:result.written, revisions:[full.revision,structure.revision],
+            hold:window.__eveCoreStartupHold?.reason, legacy:localStorage.getItem(key),
+            quarantine:localStorage.getItem(key+'.corrupt') };
+    },slot);
+    assert.deepEqual(attempt,{written:false,revisions:[1,1],hold:'selection-pending',
+        legacy:'{unreadable legacy bytes',quarantine:null});
+    return {pendingSelectionPreserved:true,unobservedWriterHeld:true,legacyInspectionReadOnly:true};
+}
+
 (async () => {
     writeFixture();
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
@@ -232,12 +261,17 @@ async function proveStateIntegration(page) {
                 const coldPage = await inspect(page); requireRecovered(coldPage, `${entry.label} new page`);
                 phase = `${entry.label}:full-state-integration`;
                 const stateIntegration = await proveStateIntegration(page);
-                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration });
+                phase = `${entry.label}:pending-selection`;
+                const peer = await context.newPage();
+                await peer.goto(entry.url, { waitUntil: 'load' });
+                await ready(peer);
+                const selection = await provePendingSelection(KEY + '-selection-fence', page, peer);
+                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, selection });
             } finally { await context.close(); }
         }
         assert.deepEqual(evidence.errors, []);
         evidence.ok = true;
-        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true');
+        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true pendingSelection=true');
     } finally { await browser.close(); }
 })().catch(error => {
     evidence.failed = phase; evidence.error = String(error.stack || error);

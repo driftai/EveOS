@@ -106,7 +106,7 @@
         if (old.damaged && options.allowDestructive !== true) return failure('guard', 'Unreadable recovery data preserved; explicit repair is required');
         const rejected = guard.validateWrite(state, { state: old.state || {}, damaged: old.damaged }, options);
         if (rejected) return rejected;
-        const legacy = guard.read(key);
+        const legacy = guard.read(key, { quarantineDamaged: false });
         const legacyRejected = guard.validateWrite(state, legacy, options);
         if (legacyRejected) return legacyRejected;
         try {
@@ -116,13 +116,14 @@
             const envelope = body => ({ format: 1, revision: revision(state), updated: updated(state),
                 count: guard.countEntries(state), body });
             const full = envelope(captured.body), structural = envelope(journal.body);
+            const nativeAdmission = typeof store.inspectSelectionStartup === 'function';
             const admissionObserved = window.__eveCoreAdmissionObserved === true;
             // A first authoritative write has no prior full mirror to archive.
             // Use an atomic insertion so a racing first writer cannot be lost.
             const backup = options.allowDestructive !== true ? {} : old.fullPresent
                 ? { backupKey:`${keyFor(key)}:previous` } : { insertOnly:true };
             let savedStructure = false;
-            if (admissionObserved || options.allowDestructive === true) {
+            if (nativeAdmission || admissionObserved || options.allowDestructive === true) {
                 // One transaction checks both generations and the selection journal;
                 // neither recovery copy can commit without the other.
                 const saved = await store.setIf(keyFor(key), full,
@@ -130,10 +131,16 @@
                         companion: { key: structureKey(key), value: structural,
                             accept: previous => current(options) && accepts(previous, structural, options) },
                         ...backup,
-                        requireSelectionAdmission: admissionObserved
+                        requireSelectionAdmission: nativeAdmission || admissionObserved
                     });
-                if (!saved || !current(options) || (admissionObserved && (typeof window.EveCoreStartupAdmission !== 'function'
-                    || !await window.EveCoreStartupAdmission())) || !current(options)) {
+                const admitted = async () => {
+                    if (nativeAdmission && window.EveStorageRuntime?.withAcknowledgedLocalGuard) {
+                        return window.EveStorageRuntime.withAcknowledgedLocalGuard(store, () => current(options));
+                    }
+                    return !admissionObserved || (typeof window.EveCoreStartupAdmission === 'function'
+                        && await window.EveCoreStartupAdmission());
+                };
+                if (!saved || !current(options) || !await admitted() || store !== window.IDBStore || !current(options)) {
                     caches.delete(key);
                     return failure(current(options) ? 'guard' : 'superseded', 'Recovery pair acknowledgment held');
                 }

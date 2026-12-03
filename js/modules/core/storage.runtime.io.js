@@ -72,7 +72,7 @@
                 if (canUseIdb) {
                     try {
                         const db = window.IDBStore;
-                        const saved = await db.set(this._idbKey(storageKey), clonedValue, { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
+                        const saved = await db.set(this._idbKey(storageKey), clonedValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true });
                         if (saved !== false) {
                             return await runtime.withAcknowledgedLocalGuard(db, () => this._finishAcknowledgedJson(
                                 storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, options.mirrorPruneRatio || 0.1));
@@ -285,7 +285,7 @@
                 if (canUseIdb) {
                     try {
                         const db = window.IDBStore;
-                        const saved = await db.set(this._idbKey(storageKey), textValue, { requireSelectionAdmission: window.__eveCoreAdmissionObserved === true });
+                        const saved = await db.set(this._idbKey(storageKey), textValue, { requireSelectionAdmission: typeof db.inspectSelectionStartup === 'function' || window.__eveCoreAdmissionObserved === true });
                         if (saved !== false) {
                             return await runtime.withAcknowledgedLocalGuard(db, () => {
                                 delete this._memoryFallback[storageKey];

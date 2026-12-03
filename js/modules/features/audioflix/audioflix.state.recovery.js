@@ -51,7 +51,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
         }
     }
 
-    function read(key) {
+    function read(key, { quarantineDamaged = true } = {}) {
         let raw = null;
         try { raw = localStorage.getItem(key); }
         catch { return { state: {}, damaged: true, quarantinedAt: null }; }
@@ -60,7 +60,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') return { state: parsed, damaged: false, quarantinedAt: null };
         } catch {}
-        return { state: {}, damaged: true, quarantinedAt: quarantine(key, raw) };
+        return { state: {}, damaged: true, quarantinedAt: quarantineDamaged ? quarantine(key, raw) : null };
     }
 
     function musicRef(item, state) {
