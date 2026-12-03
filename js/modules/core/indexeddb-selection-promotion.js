@@ -6,6 +6,38 @@
     const coreKeys = ['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
         'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(key => 'core_' + key);
     const digest = /^[a-f0-9]{64}$/;
+    const idPattern = /^[a-f0-9]{32}$/;
+    const backendPattern = /^v3:[a-f0-9]{64}:[1-9][0-9]{0,17}:[a-f0-9]{64}$/;
+    const noncePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+    const reservationFields = ['schema','kind','id','epoch','backendGeneration','archiveDigest','coreDigest','hydrationDigest','recoveryDigest','nonce'];
+    const markerFields = ['schema','kind','id','epoch','archiveDigest','coreDigest'];
+    const matches = (pattern,value) => typeof value==='string' && pattern.test(value);
+    // Capture only own, enumerable data properties; never re-read caller-owned
+    // identity across an asynchronous transaction or a reconciliation attempt.
+    function exactRecord(value, fields) {
+        if (!value || typeof value!=='object' || Reflect.ownKeys(value).length!==fields.length) return null;
+        const result = {};
+        for (const key of fields) {
+            const d = Object.getOwnPropertyDescriptor(value,key);
+            if (!d?.enumerable || !Object.hasOwn(d,'value')) return null;
+            result[key]=d.value;
+        }
+        return Object.freeze(result);
+    }
+    function heldIdentity(value) {
+        const r=exactRecord(value,reservationFields);
+        return r?.schema===1 && r.kind==='native-terminal-admission-reserved' && r.epoch===2
+            && matches(idPattern,r.id) && matches(backendPattern,r.backendGeneration) && matches(noncePattern,r.nonce)
+            && [r.archiveDigest,r.coreDigest,r.hydrationDigest,r.recoveryDigest].every(v=>matches(digest,v)) ? r : null;
+    }
+    function exactPredecessor(value,archive,record) {
+        const m=exactRecord(value,markerFields);
+        return m?.schema===1 && m.kind==='native-selection-terminal' && m.epoch===1 && m.epoch+1===record.epoch
+            && m.id===record.id && m.archiveDigest===record.archiveDigest && m.coreDigest===record.coreDigest
+            && archive?.schema===1 && archive.kind==='native-selection-archived' && archive.id===record.id
+            && archive.evidenceDigest===record.archiveDigest && archive.seal?.id===record.id
+            && archive.seal.generation===record.backendGeneration && archive.capsule?.recoveryDigest===record.recoveryDigest;
+    }
 
     function prepareLegacyOwners(key, value, lease, options) {
         const {insertOnly, backupKey, writes, requireSelectionAdmission, absentKeys, witnesses, stages} = options;
@@ -66,23 +98,25 @@
     // Reserve the next generation without granting it. The terminal and archive
     // remain untouched. A held reservation is insert-only, never a writer token.
     async function reserveHeldAdmission(record, lease, verify, stillCurrent) {
-        const owner = window.IDBStore, sync = window.EveDataStore?._modularSync;
-        const reconciling = lease?.decision==='reconcile-native-terminal-admission';
-        const slot = 'eve.modular.selection.admission.v1', terminal = 'eve.modular.selection.terminal.v1';
-        const stages = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
-        const archive = 'eve.modular.transaction.archive.v1.'+record?.id;
-        const mirror = 'audioflix-recovery-v1:eveAudioflixFallbackState';
-        const keys = [terminal,archive,journal,...stages,...coreKeys,mirror,mirror+':structure'];
-        const current = () => window.IDBStore===owner && window.EveDataStore?._modularSync===sync
-            && !!window.__eveCoreStartupHold && sync?.isReviewedSelectionLeaseCurrent?.(lease,record.id,record.backendGeneration)===true
-            && stillCurrent()===true;
         try {
-            if ((!reconciling && lease?.decision!=='reserve-native-terminal-admission') || typeof verify!=='function' || typeof stillCurrent!=='function'
-                || record?.schema!==1 || record.kind!=='native-terminal-admission-reserved' || Object.keys(record).length!==10
-                || record.epoch!==2 || !/^[a-f0-9]{32}$/.test(record.id) || typeof record.nonce!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(record.nonce)
-                || ![record.archiveDigest,record.coreDigest,record.hydrationDigest,record.recoveryDigest].every(v=>typeof v==='string'&&digest.test(v))
-                || !current()) return false;
-            const sealed = Object.freeze({...record}), db = await owner.init();
+            const sealed=heldIdentity(record);
+            if (!sealed || typeof verify!=='function' || typeof stillCurrent!=='function') return false;
+            const owner=window.IDBStore, sync=window.EveDataStore?._modularSync;
+            const decision=lease?.decision, reconciling=decision==='reconcile-native-terminal-admission';
+            if ((!reconciling && decision!=='reserve-native-terminal-admission')
+                || lease.id!==sealed.id || lease.generation!==sealed.backendGeneration) return false;
+            const slot='eve.modular.selection.admission.v1', terminal='eve.modular.selection.terminal.v1';
+            const stages=['prepare','core','knowledge','audio'].map(k=>'eve.modular.selection.'+k+'.v1');
+            const archive='eve.modular.transaction.archive.v1.'+sealed.id;
+            const mirror='audioflix-recovery-v1:eveAudioflixFallbackState';
+            const keys=[terminal,archive,journal,...stages,...coreKeys,mirror,mirror+':structure'];
+            const hold=window.__eveCoreStartupHold;
+            const current=()=>window.IDBStore===owner && window.EveDataStore?._modularSync===sync
+                && !!hold && window.__eveCoreStartupHold===hold && lease.decision===decision
+                && lease.id===sealed.id && lease.generation===sealed.backendGeneration
+                && sync?.isReviewedSelectionLeaseCurrent?.(lease,sealed.id,sealed.backendGeneration)===true && stillCurrent()===true;
+            if (!current()) return false;
+            const db=await owner.init();
             if (!current()) return false;
             return await new Promise(resolve => {
                 const tx = db.transaction('keyval','readwrite',{durability:'strict'}), store = tx.objectStore('keyval');
@@ -94,13 +128,10 @@
                 read.onsuccess=()=>{
                     try {
                         if (count.result!==(reconciling?1:0) || !current() || rows.some(r=>![0,1].includes(r.count.result))) return;
-                        if (reconciling && (!read.result || Object.keys(read.result).length!==10
-                            || !Object.keys(sealed).every(k=>Object.hasOwn(read.result,k)&&read.result[k]===sealed[k]))) return;
+                        const existing=reconciling ? heldIdentity(read.result) : null;
+                        if (reconciling && (!existing || !reservationFields.every(k=>existing[k]===sealed[k]))) return;
                         const view=Object.fromEntries(rows.map(r=>[r.key,r.count.result===1?{present:true,value:r.read.result}:{present:false}]));
-                        const marker=view[terminal].value;
-                        if (marker?.schema!==1 || marker.kind!=='native-selection-terminal' || marker.id!==sealed.id
-                            || marker.epoch+1!==sealed.epoch || marker.archiveDigest!==sealed.archiveDigest
-                            || marker.coreDigest!==sealed.coreDigest || view[archive].value?.evidenceDigest!==sealed.archiveDigest) return;
+                        if (!exactPredecessor(view[terminal].value,view[archive].value,sealed)) return;
                         // Revalidate the exact core, archive and mirror bodies from this transaction.
                         compareAudioBlobs(store,[()=>verify(view)],()=>{
                             try { if (current()) { if (!reconciling) store.add(sealed,slot); written=true; } }
