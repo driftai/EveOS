@@ -417,6 +417,7 @@
                 if (location.protocol === 'file:' && typeof indexedDB === 'undefined') {
                     // Admission already verified the unfenced legacy-only case.
                 } else if (typeof window.IDBStore?.clear !== 'function' || !await window.IDBStore.clear()) return false;
+                runtime.retireOrdinaryWriteIntents();
                 if (window.__eveCoreStartupHold) return false;
                 this._writeEpoch += 1;
                 this._memoryFallback = Object.create(null);

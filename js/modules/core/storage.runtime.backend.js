@@ -66,7 +66,8 @@
 
     // A legacy intent is a context-bound envelope, not an active generation credential.
     // No production path can issue an active credential until explicit admission exists.
-    const ordinaryIntents = new WeakMap();
+    let ordinaryIntents = new WeakMap();
+    runtime.retireOrdinaryWriteIntents = () => { ordinaryIntents = new WeakMap(); };
     runtime.captureOrdinaryWriteIntent = function (key) {
         if (typeof key !== 'string' || !key || window.EveStorageRuntime !== runtime ||
             window.EveCoreStorage !== coreStorage || window.__eveCoreStartupHold || coreStorage._wipeBusy) return null;

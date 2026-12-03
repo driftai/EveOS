@@ -203,6 +203,42 @@ async function proveStateIntegration(page) {
     });
 }
 
+async function proveRetiredWriteAuthority(slot, writer) {
+    const result = await writer.evaluate(async key => {
+        const mirror = window.EveAudioflixRecoveryMirror, runtime = window.EveStorageRuntime;
+        const seed = rev => ({durabilityRevision:rev,music:[{id:'durable-'+rev}]});
+        const prefix = 'audioflix-recovery-v1:'+key;
+        const read = async () => await Promise.all([prefix,prefix+':structure'].map(async name => {
+            const value = await IDBStore.get(name);
+            return [value.revision,await value.body.text()];
+        }));
+        if (!(await mirror.write(key,seed(1))).written) throw Error('Could not seed durable pair');
+        const before = await read(), original = window.EveCooperativeWork;
+        let enter, resume;
+        const entered = new Promise(resolve => { enter = resolve; });
+        const gate = new Promise(resolve => { resume = resolve; });
+        window.EveCooperativeWork = { jsonBody: async text => { enter(); await gate; return new Blob([text]); } };
+        try {
+            const inFlight = mirror.write(key,seed(2));
+            await Promise.race([entered,inFlight.then(() => { throw Error('Write did not reach staged preparation'); })]);
+            const queued = mirror.write(key,seed(3));
+            runtime.retireOrdinaryWriteIntents();
+            resume();
+            const refused = await Promise.all([inFlight,queued]);
+            const after = await read();
+            const fresh = await mirror.write(key,seed(4));
+            return { refused:refused.every(value => !value.written && value.kind==='superseded'),
+                pairPreserved:JSON.stringify(before)===JSON.stringify(after),
+                freshPair:fresh.written && (await read()).every(([revision]) => revision===4) };
+        } finally {
+            resume();
+            window.EveCooperativeWork = original;
+        }
+    },slot);
+    assert.deepEqual(result,{refused:true,pairPreserved:true,freshPair:true});
+    return result;
+}
+
 async function provePendingSelection(slot, writer, peer) {
     const initial = await writer.evaluate(async key => {
         const api = window.EveAudioflixRecoveryMirror;
@@ -308,6 +344,8 @@ async function proveLegacyWriters(writer, peer) {
                 const coldPage = await inspect(page); requireRecovered(coldPage, `${entry.label} new page`);
                 phase = `${entry.label}:full-state-integration`;
                 const stateIntegration = await proveStateIntegration(page);
+                phase = entry.label+':retired-authority';
+                const retiredAuthority = await proveRetiredWriteAuthority(KEY+'-retired-authority',page);
                 phase = `${entry.label}:pending-selection`;
                 const peer = await context.newPage();
                 await peer.goto(entry.url, { waitUntil: 'load' });
@@ -319,12 +357,12 @@ async function proveLegacyWriters(writer, peer) {
                 await freshWriter.goto(entry.url, { waitUntil:'load' });
                 await ready(freshWriter);
                 const selection = await provePendingSelection(KEY + '-selection-fence', freshWriter, peer);
-                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, legacyFence, selection });
+                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, legacyFence, selection, retiredAuthority });
             } finally { await context.close(); }
         }
         assert.deepEqual(evidence.errors, []);
         evidence.ok = true;
-        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true pendingSelection=true');
+        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true pendingSelection=true retiredAuthority=true');
     } finally { await browser.close(); }
 })().catch(error => {
     evidence.failed = phase; evidence.error = String(error.stack || error);

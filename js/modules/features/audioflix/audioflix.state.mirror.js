@@ -97,7 +97,7 @@
     }
 
     async function performWrite(key, state, options) {
-        if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
+        if (!current(options)) return failure('superseded', 'Recovery authority changed');
         const store = window.IDBStore, guard = window.EveAudioflixStateRecovery;
         if (!store?.setIf || !guard) return failure('storage', 'IndexedDB recovery backend unavailable');
         const old = await load(key);
@@ -177,10 +177,26 @@
         }
     }
 
+    function captureWriteAuthority(key) {
+        const runtime = window.EveStorageRuntime, store = window.IDBStore, ownerKey = keyFor(key);
+        const capture = runtime?.captureOrdinaryWriteIntent;
+        const intent = typeof capture === 'function' ? capture.call(runtime, ownerKey) : undefined;
+        return () => runtime === window.EveStorageRuntime && store === window.IDBStore &&
+            (intent === undefined ? typeof capture !== 'function'
+                : runtime.isOrdinaryWriteIntentCurrent?.(intent, ownerKey) === true);
+    }
+
     function write(key, state, options = {}) {
         if (window.__eveCoreStartupHold) return Promise.resolve(failure('guard', 'Recovery held'));
-        // Public callers without an owner fence must detach before the first await.
-        const input = typeof options.isCurrent === 'function' ? state : JSON.parse(JSON.stringify(state));
+        const authority = captureWriteAuthority(key), ownerCurrent = options.isCurrent;
+        // Public callers without an owner fence detach before the first await.
+        const input = typeof ownerCurrent === 'function' ? state : JSON.parse(JSON.stringify(state));
+        return enqueueWrite(key, input, { ...options,
+            isCurrent: () => authority() && (typeof ownerCurrent !== 'function' || ownerCurrent()) });
+    }
+
+    function enqueueWrite(key, input, options) {
+        if (!current(options)) return Promise.resolve(failure('superseded', 'Recovery authority changed'));
         writeEpoch += 1;
         const previous = writes.get(key) || Promise.resolve();
         const next = previous.catch(() => {}).then(() => performWrite(key, input, options));
@@ -346,18 +362,23 @@
     }
 
     function writeLegacyStructure(key, state, isCurrent) {
-        return withLegacyWrite(() => window.EveAudioflixStateRecovery?.writeStructure(key, state), { isCurrent }, true);
+        const authority = captureWriteAuthority(key);
+        return withLegacyWrite(() => window.EveAudioflixStateRecovery?.writeStructure(key, state),
+            { isCurrent: () => authority() && (typeof isCurrent !== 'function' || isCurrent()) }, true);
     }
 
     function createWriter(deps) {
-        return async (state, options) => {
+        const persist = async (state, options) => {
             if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
+            const authority = captureWriteAuthority(deps.key), ownerCurrent = options?.isCurrent;
+            const writeOptions = { ...options, isCurrent: () => authority() &&
+                (typeof ownerCurrent !== 'function' || ownerCurrent()) };
             const intent = deps.intent(state);
             const localWrite = () => withLegacyWrite(() => {
                 const result = deps.fallbackWrite(state, intent?.options);
                 if (result.written) deps.accepted(state, intent);
                 return result;
-            }, options, options?.waitForLegacyLease === true);
+            }, writeOptions, options?.waitForLegacyLease === true);
             if (!needs(deps.key, state)) {
                 const local = await localWrite();
                 if (local.written || local.kind !== 'storage') return local;
@@ -366,14 +387,17 @@
             const durable = deps.project(state);
             projectionDone?.(false);
             const done = deps.span('state:persist:mirror');
-            return write(deps.key, durable, { ...intent?.options, ...options }).then(result => {
+            const captured = typeof ownerCurrent === 'function' ? durable : JSON.parse(JSON.stringify(durable));
+            return enqueueWrite(deps.key, captured, { ...intent?.options, ...writeOptions }).then(result => {
                 done?.(result?.written !== true);
-                if (window.__eveCoreStartupHold) return failure('guard', 'Recovery held');
+                if (!current(writeOptions)) return failure('superseded', 'Recovery authority changed');
                 if (result.written) deps.accepted(state, intent);
                 if (!result.written && result.kind === 'storage') return localWrite();
                 return result;
             });
         };
+        Object.defineProperty(persist,'captureWriteAuthority',{ value:() => captureWriteAuthority(deps.key) });
+        return persist;
     }
 
     window.EveAudioflixRecoveryMirror = Object.freeze({ load, peek, needs, write, verifyIndexedPersistence, verifyLegacyPersistence, verifyCombinedPersistence, seedLegacyIfAbsent, restoreConfig, protectPendingClose, createWriter, readLegacy, writeLegacyStructure });
