@@ -231,10 +231,19 @@ def restore_narration_documents(archive, prefix: str, manifest: dict) -> tuple[i
             if sha256_file(target) != str(record.get("sha256") or ""):
                 raise ValueError(f"Reader document failed verification: {relative}")
             restored += 1
-        rollback = archive_current_narration_documents()
-        if NARRATION_DOCUMENTS_DIR.exists():
-            shutil.rmtree(NARRATION_DOCUMENTS_DIR)
-        staging.replace(NARRATION_DOCUMENTS_DIR)
+        with LOCK:
+            rollback = archive_current_narration_documents()
+            previous = staging.with_name(staging.name + "-previous")
+            if NARRATION_DOCUMENTS_DIR.exists():
+                NARRATION_DOCUMENTS_DIR.replace(previous)
+            try:
+                staging.replace(NARRATION_DOCUMENTS_DIR)
+            except OSError:
+                if previous.exists():
+                    previous.replace(NARRATION_DOCUMENTS_DIR)
+                raise
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
         return restored, rollback
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
