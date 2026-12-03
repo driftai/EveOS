@@ -51,6 +51,91 @@ class GenesisContract(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return inventory(self.root,'HEAD',self.base/name)
 
+    def test_reviewed_cohort_admits_only_exact_independent_denominators(self):
+        from cell_review import canonical, sha
+        from cell_review_policy import AUTHORITY, SCHEMA, WITNESS
+        from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit
+        from cohort_packet import PLAN, POLICY, PURPOSES, RELEASE_MANIFEST, prepare, verified_packet, change_report
+        from ledger import seed
+        from snapshot import snapshot
+
+        source = Path(__file__).resolve().parents[2]
+        for name in POLICY:
+            self.write(name,(source/name).read_bytes())
+        manifest = {'schema':'eveos.qualification-manifest.v3','gates':[{'id':'fixture-check'}]}
+        self.write(RELEASE_MANIFEST,canonical(manifest))
+        self.git('add','tools')
+        self.git('commit','-qm','Example cohort policy and gate')
+        commit,tree,entries=snapshot(self.root)
+        active = {e.path:str(uuid.uuid4()) for e in entries}
+        ledger = seed(commit,tree,entries,active)
+        ledger_path,plan_path = self.base/'ledger.json',self.base/'plan.json'
+        ledger_path.write_bytes(canonical(ledger))
+        cell = 'tools/demo/a.js'
+        clauses = {kind:dict(applicability='eligible',units=list(units),evidence=[cell],
+            denominator='Synthetic complete contract under test.',counterevidence='Synthetic negative controls evaluated.',
+            observations={unit:dict(result='PASS',reason='Synthetic fixture witness.') for unit in units})
+            for kind,units in PURPOSES.items()}
+        plan=dict(schema=PLAN,cohort='cohort-test',producer='fixture-producer',
+                  cells=[dict(path=cell,role='Synthetic example program.',criticality='normal',clauses=clauses)])
+        plan_path.write_bytes(canonical(plan))
+        scope_dir, review_dir, release = self.base/'packet', self.base/'review', self.base/'release.json'
+        release.write_bytes(canonical(dict(schema='eveos.timed-qualification.v3',profile='release',
+            status='PASS',releaseEligible=True,reusedChecks=0,skippedChecks=[],expectedGates=1,executedChecks=1,
+            coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
+            inputSourceMaterial=dict(head=commit,tree=tree,workingChanges=[]),
+            gates=[dict(gate='fixture-check',status='PASS',execution='fresh')])))
+        packet=prepare(self.root,commit,ledger_path,plan_path,scope_dir,release)
+        self.assertEqual(packet['readyForReviewCells'],1)
+        packet_pin=sha((scope_dir/'packet.json').read_bytes())
+        with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
+            verified_packet(self.root,commit,ledger_path,scope_dir,'0'*64)
+        packet,scope=verified_packet(self.root,commit,ledger_path,scope_dir,packet_pin)
+        scope_digest=packet['scopeSha256']
+        review_dir.mkdir()
+        (review_dir/'scope.json').write_bytes(canonical(scope))
+        rows=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=sha(canonical(row)),
+              disqualifying={},results={unit:'PASS' for unit in row['units']}) for row in scope['scopes']]
+        witness=dict(schema=WITNESS,scopeSha256=scope_digest,observations=rows)
+        (review_dir/'units.json').write_bytes(canonical(witness))
+        refs=[dict(kind=row['kind'],witness='units.json',claimSha256=sha(canonical(row))) for row in rows]
+        approvals=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=row['scopeFingerprint'],
+                    closureRationale='Complete synthetic object and fixture control scope.',
+                    disposition='WHOLE_CLAUSE_DENOMINATOR',openObjections=[]) for row in rows]
+        shared=dict(commit=commit,tree=tree,ledgerSha256=packet['ledgerSha256'],scopeSha256=scope_digest,
+                    producer='fixture-producer',reviewer='fixture-reviewer')
+        review=dict(schema=SCHEMA,**shared,witnesses={'units.json':sha(canonical(witness))},
+                    cells=[dict(id=active[cell],criticality='normal',clauses=refs)],denominatorApprovals=approvals)
+        authority_file=self.base/'authority.json'
+        def exercise(reviewed,admitter):
+            body=canonical(reviewed)
+            (review_dir/'review.json').write_bytes(body)
+            authority=dict(schema=AUTHORITY,cohortAuthoritySchema=COHORT_AUTHORITY,**shared,
+                           reviewSha256=sha(body),packetSha256=packet_pin,releaseSha256=packet['releaseSha256'],
+                           admitter=admitter,decision='ADMIT_EXACT_COHORT_ONLY')
+            authority_file.write_bytes(canonical(authority))
+            return admit(self.root,commit,ledger_path,scope_dir,packet_pin,review_dir,sha(body),
+                         authority_file,sha(canonical(authority)))
+        result=exercise(review,'fixture-admitter')
+        self.assertEqual((result['independentlyQualifiedCells'],result['independentlyQualifiedClauses'],result['genesis']),(1,10,'HELD'))
+        with self.assertRaisesRegex(ValueError,'Three distinct'):
+            exercise(review,'fixture-REVIEWER')
+        with self.assertRaisesRegex(ValueError,'denominator approval'):
+            exercise(dict(review,denominatorApprovals=approvals[:-1]),'fixture-admitter')
+        changed=dict(approvals[0],openObjections=['unverified consumer'])
+        with self.assertRaisesRegex(ValueError,'objections'):
+            exercise(dict(review,denominatorApprovals=[changed,*approvals[1:]]),'fixture-admitter')
+        self.write('docs/README.md',b'An unrelated doc change.')
+        self.git('add','docs/README.md')
+        self.git('commit','-qm','Unrelated source edit')
+        result=change_report(self.root,'HEAD',packet,scope)
+        self.assertEqual((result['gitEvidenceReused'],result['assessmentsReused']),(10,0))
+        self.write(cell,b'export const renamed = 1;')
+        self.git('add',cell)
+        self.git('commit','-qm','Changed reviewed source')
+        result=change_report(self.root,'HEAD',packet,scope)
+        self.assertEqual((result['gitEvidenceReused'],result['assessmentsReused']),(0,0))
+
     def test_complete_snapshot(self):
         r=self.scan(); self.assertEqual(r['inventoryCount'],10); self.assertTrue(r['inventoryComplete'])
         self.assertEqual(r['commit'],self.git('rev-parse','HEAD').decode().strip())

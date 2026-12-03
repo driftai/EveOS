@@ -1,0 +1,185 @@
+"""Prepare and verify exact DEX cohort evidence without issuing authority."""
+import json
+from collections import Counter
+from pathlib import Path, PurePosixPath
+
+from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, canonical, read_bounded, require, sha, unique_fields
+from cell_review_policy import DOC_FORMATS, HARD_FINDINGS
+from scorecard import exact_ledger
+from snapshot import git, snapshot
+
+SCHEMA = 'eveos.dex.cohort-packet.v1'
+PLAN = 'eveos.dex.cohort-plan.v1'
+RELEASE_MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
+POLICY = ('tools/dex/cohort_packet.py','tools/dex/cohort_admission.py',
+          'tools/dex/cell_review.py','tools/dex/cell_review_policy.py')
+PURPOSES = {
+    'dead-file': ('role','consumers'),
+    'dead-code': ('execution','unreachable-paths'),
+    'documentation-vitality': ('discovery','accuracy'),
+    'structural-hygiene': ('size-policy','responsibility'),
+    'test-vitality': ('positive-controls','negative-controls'),
+    'dup-code': ('same-role-peers','extraction-impact'),
+    'outdated-code': ('current-contract','superseded-paths'),
+    'categorization': ('artifact-kind','owner-and-contexts'),
+    'fragmentation': ('responsibility-boundary','indirection-cost'),
+    'contract-divergence': ('public-boundary','dependent-behavior'),
+}
+assert PURPOSES.keys() == CLAUSES
+
+
+def load(path):
+    return json.loads(read_bounded(path.absolute()),object_pairs_hook=unique_fields)
+
+
+def text(value):
+    return isinstance(value,str) and 8<=len(value.strip())<=2400
+
+
+def qualified_release(raw, commit, tree, manifest):
+    receipt = json.loads(raw,object_pairs_hook=unique_fields)
+    source = receipt.get('inputSourceMaterial',{})
+    gates = receipt.get('gates',[])
+    names = [row['gate'] for row in gates]
+    required = {row['id'] for row in manifest['gates']}
+    require(manifest.get('schema')=='eveos.qualification-manifest.v3'
+            and set(names)==required and len(required)==len(manifest['gates'])
+            and receipt.get('coverageManifestIdentity')==sha(canonical(manifest).rstrip(b'\n'))
+            and receipt.get('schema')=='eveos.timed-qualification.v3'
+            and receipt.get('profile') in ('verify','release') and receipt.get('releaseEligible') is True
+            and receipt.get('status')=='PASS' and receipt.get('reusedChecks')==0 and not receipt.get('skippedChecks')
+            and len(set(names))==len(gates)==receipt.get('expectedGates')==receipt.get('executedChecks')>0
+            and all(row['status']=='PASS' and row.get('execution')!='reused' for row in gates)
+            and (source.get('head'),source.get('tree'))==(commit,tree) and not source.get('workingChanges'),
+            'Release evidence is not fresh, complete and bound to the cohort source')
+    return names
+
+
+def packet_for(repo, ref, ledger_path, plan, release_raw=None):
+    ledger, entries, ledger_digest = exact_ledger(repo,ref,ledger_path)
+    commit, tree = ledger['commit'], ledger['tree']
+    by_path = {row['path']:row for row in ledger['records'] if row['state']=='active'}
+    exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    require(plan.get('schema')==PLAN and ARTIFACT_NAME.fullmatch(plan.get('producer',''))
+            and ARTIFACT_NAME.fullmatch(plan.get('cohort','')), 'Invalid cohort plan identity')
+    require(all(path in exact for path in POLICY), 'Cohort policy missing from the exact tree')
+    for name in POLICY[:2]:
+        evaluator = Path(__file__).with_name(PurePosixPath(name).name)
+        as_lf = lambda raw: raw.replace(b'\r\n',b'\n')
+        require(as_lf(evaluator.read_bytes())==as_lf(git(repo,'cat-file','blob',exact[name]['oid'])),
+                'Running cohort policy differs from the committed tree')
+    source_plan = plan['cells']
+    require(isinstance(source_plan,list) and 0<len(source_plan)<=48, 'Cohort must contain 1 to 48 cells')
+    require(len({row['path'] for row in source_plan})==len(source_plan), 'Duplicate cohort path')
+    gate_names = []
+    if release_raw is not None:
+        committed_manifest = json.loads(git(repo,'show',f'{commit}:{RELEASE_MANIFEST}'),object_pairs_hook=unique_fields)
+        gate_names = qualified_release(release_raw,commit,tree,committed_manifest)
+    scope_rows, cells = [], []
+    for item in sorted(source_plan,key=lambda row:row['path']):
+        path, criticality, declared = item['path'], item['criticality'], item['clauses']
+        require(path in by_path and exact[path]['mode'] in ('100644','100755')
+                and criticality in CRITICALITY-{'unreviewed'} and text(item.get('role')),
+                'Cohort cell lacks a supported tracked object, role or criticality')
+        require(set(declared)==CLAUSES,'Every cell must address all ten clauses')
+        cell = by_path[path]
+        clauses = {}
+        for kind, proposed in sorted(declared.items()):
+            units, observed = proposed.get('units'), proposed.get('observations')
+            applicable = proposed.get('applicability')
+            require(isinstance(units,list) and len(units)<=256 and len(set(units))==len(units)
+                    and all(ARTIFACT_NAME.fullmatch(unit) for unit in units) and text(proposed.get('denominator'))
+                    and text(proposed.get('counterevidence')) and isinstance(observed,dict)
+                    and observed.keys()==set(units), 'Incomplete producer denominator or rationale')
+            if applicable=='eligible':
+                require(set(PURPOSES[kind])<=set(units),'Required clause criteria omitted')
+            else:
+                require(applicable=='not-applicable' and kind=='dead-code' and not units
+                        and PurePosixPath(path).suffix.lower() in DOC_FORMATS
+                        and proposed.get('reason')=='documentation-excluded-from-executable-scope',
+                        'Unsupported cohort exclusion')
+            sources = proposed.get('evidence')
+            require(isinstance(sources,list) and 0<len(sources)<=32 and len(set(sources))==len(sources)
+                    and all(anchor in exact and exact[anchor]['mode'] in ('100644','100755') for anchor in sources),
+                    'Cohort evidence must reference exact tracked regular files')
+            gates = proposed.get('releaseGates',[])
+            require(isinstance(gates,list) and len(set(gates))==len(gates),'Invalid test evidence references')
+            for unit, observation in observed.items():
+                require(observation.get('result') in ('PASS','FAIL','UNKNOWN') and text(observation.get('reason')),
+                        'Missing unit finding or rationale')
+            hard = proposed.get('disqualifying',{})
+            require(isinstance(hard,dict) and set(hard.values())<=HARD_FINDINGS
+                    and all(observed.get(unit,{}).get('result')=='FAIL' for unit in hard),
+                    'Invalid producer disqualifying finding')
+            scope = dict(id=cell['id'],kind=kind,applicability=applicable,units=units,
+                         unit='cohort-criteria',analyzer=POLICY[0],
+                         dependencies={anchor:exact[anchor] for anchor in sorted({*POLICY,path,*sources})})
+            if applicable=='not-applicable':
+                scope['reason'] = proposed['reason']
+            scope_rows.append(scope)
+            missing = sorted(set(gates)-set(gate_names))
+            result = ('UNRESOLVED' if any(v['result']=='UNKNOWN' for v in observed.values()) or missing else
+                      'FINDING' if hard or any(v['result']=='FAIL' for v in observed.values()) else 'READY_FOR_REVIEW')
+            identity = sha(canonical(dict(scope=scope,assessment=proposed,commit=commit,ledgerSha256=ledger_digest)))
+            clauses[kind] = dict(**proposed,assessmentId=identity,scopeFingerprint=sha(canonical(scope)),
+                                 disposition=result,missingReleaseGates=missing)
+        cells.append(dict(id=cell['id'],path=path,revision=cell['oid'],mode=cell['mode'],criticality=criticality,
+                          role=item['role'],parents=cell.get('parents',[]),clauses=clauses))
+    scope = dict(schema='eveos.dex.review-scope.v1',commit=commit,tree=tree,ledgerSha256=ledger_digest,scopes=scope_rows)
+    totals = {kind:dict(Counter(cell['clauses'][kind]['disposition'] for cell in cells)) for kind in sorted(CLAUSES)}
+    packet = dict(schema=SCHEMA,cohort=plan['cohort'],producer=plan['producer'],commit=commit,tree=tree,
+                  ledgerSha256=ledger_digest,scopeSha256=sha(canonical(scope)),planSha256=sha(canonical(plan)),
+                  releaseSha256=sha(release_raw) if release_raw is not None else None,policy={p:exact[p] for p in POLICY},
+                  cells=cells,clauseCounts=totals,applicabilityCells=len(cells),
+                  readyForReviewCells=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells),
+                  admission='AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY',
+                  cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
+    return packet,scope
+
+
+def external(out, repo):
+    out = out.resolve()
+    require(not out.is_relative_to(repo.resolve()),'Cohort output must be outside the checkout')
+    return out
+
+
+def prepare(repo, ref, ledger, plan, out, release):
+    plan_data = load(plan)
+    raw = read_bounded(release.absolute()) if release is not None else None
+    packet,scope = packet_for(repo,ref,ledger,plan_data,raw)
+    dest = external(out,repo)
+    dest.mkdir(parents=True,exist_ok=False)
+    for name,data in [('packet.json',canonical(packet)),('scope.json',canonical(scope)),('plan.json',canonical(plan_data))]:
+        (dest/name).write_bytes(data)
+    if raw is not None:
+        (dest/'release-report.json').write_bytes(raw)
+    return packet
+
+
+def verified_packet(repo, ref, ledger, directory, digest):
+    from cell_review_policy import read_json
+    directory = directory.absolute()
+    require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
+    packet = read_json(directory/'packet.json',digest)
+    plan = read_json(directory/'plan.json',packet['planSha256'])
+    release_path = directory/'release-report.json'
+    raw = read_bounded(release_path) if packet['releaseSha256'] is not None else None
+    require(raw is None or sha(raw)==packet['releaseSha256'],'Cohort release evidence digest mismatch')
+    scope = read_json(directory/'scope.json',packet['scopeSha256'])
+    require(packet_for(repo,ref,ledger,plan,raw)==(packet,scope),'Cohort source, evidence or assessment differs')
+    return packet,scope
+
+
+def change_report(repo, target, packet, scope):
+    commit,tree,entries = snapshot(repo,target)
+    require(commit!=packet['commit'],'Compare evidence against a different revision')
+    git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
+    exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    rows = []
+    for row in scope['scopes']:
+        changed = sorted(path for path,obj in row['dependencies'].items() if exact.get(path)!=obj)
+        rows.append(dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
+                         gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
+                         semanticAssessment='STALE_CLOSURE_UNPROVEN'))
+    return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
+                gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)

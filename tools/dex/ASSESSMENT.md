@@ -114,3 +114,39 @@ To link browser fixture results to Test Vitality, supply the fixture runner's fi
 catalog, fixture counts and exact direct input objects. The result is producer evidence associated
 with those input cells. Test execution for every input, complete dependency coverage and
 independent qualification require separate evidence.
+
+## Cohort review and admission
+
+Use the native prepare-cohort command with a tracked snapshot, its exact ledger, a
+producer plan, the fresh release report and a new external directory. A plan uses
+schema eveos.dex.cohort-plan.v1, a cohort label, producer identity, and per-cell
+role, criticality and all ten clauses. The cohort policy lists required criteria.
+Each criterion has one result and rationale. Each clause binds its denominator
+rationale, counterevidence, tracked source objects, and any required release gates.
+A missing gate or unknown outcome keeps that clause unresolved.
+
+Use verify-cohort with the independently obtained packet SHA-256. The validator
+rebuilds the packet and scope from the exact committed source and included plan
+and release materials. The scorecard takes repeated pairs of cohort directory and
+packet SHA-256 through the cohort option. Producer assessment is tracked separately
+from whole-clause admission.
+
+An authorized reviewer prepares the existing v2 review, scope and witness files.
+The scope must match the producer packet. The review adds one denominatorApprovals
+row per clause with id, kind, scopeFingerprint, closureRationale, disposition
+WHOLE_CLAUSE_DENOMINATOR and an empty openObjections list. If a producer recorded
+a finding, also provide findingDisposition RESOLVED_ACCEPTABLE and findingResolution
+after evaluating the underlying observations. The reviewer can return objections
+instead. The operator obtains the review and authority pins through separate trusted
+channels and verifies the actors. Distinct strings alone confer no authority.
+
+A distinct admission authority extends the existing authority record with
+cohortAuthoritySchema eveos.dex.cohort-admission-authority.v1, admitter, packetSha256,
+releaseSha256 and decision ADMIT_EXACT_COHORT_ONLY. The admit-cohort command checks
+all pins, denominators, exact outcomes, actor separation and fresh release gates.
+Admission qualifies only those cells at that exact tree. Identity issuance, Genesis
+and publication require their own decisions.
+
+Compare-cohort traces the listed exact Git dependencies against a subsequent commit.
+Unchanged object observations can be reused within those explicit inputs. Whole
+semantic assessments become stale until dependency closure is independently established.

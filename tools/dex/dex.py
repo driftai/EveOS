@@ -79,6 +79,7 @@ def main():
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
     scorecard.add_argument('--ref',default='HEAD')
+    scorecard.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -89,8 +90,12 @@ def main():
         if name == 'search':
             command.add_argument('--term', required=True)
             command.add_argument('--limit', type=int, default=30)
+    from cohort_admission import add_arguments, cli
+    add_arguments(sub)
     args=p.parse_args()
-    if args.command=='inventory':
+    if args.command.endswith('-cohort'):
+        cli(args)
+    elif args.command=='inventory':
         inventory(args.repo,args.ref,args.out)
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches
@@ -112,7 +117,8 @@ def main():
             p.error('Scorecard fixture evidence requires its receipt and digest')
         run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
-            fixture_binding=fixture if all(fixture) else None)
+            fixture_binding=fixture if all(fixture) else None,
+            cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort])
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))

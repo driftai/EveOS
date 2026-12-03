@@ -237,7 +237,7 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
 
 
-def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, fixture_binding=None):
+def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, fixture_binding=None, cohort_bindings=()):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
@@ -260,6 +260,32 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     fixture_links, fixture_report = fixture_observations(repo,ledger,fixture_binding)
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
                            fixture_links,proposed,reviewed,candidates,roles,prior,impacts)
+    if cohort_bindings:
+        from cohort_packet import verified_packet
+        recorded = {}
+        cohort_summaries = {}
+        for directory,digest in cohort_bindings:
+            packet,_ = verified_packet(repo,ledger['commit'],ledger_path,directory,digest)
+            require(packet['cohort'] not in cohort_summaries,'Duplicate producer cohort')
+            cohort_summaries[packet['cohort']] = digest
+            for item in packet['cells']:
+                require(item['id'] not in recorded,'Cell occurs in more than one producer cohort')
+                recorded[item['id']] = item
+        measures = defaultdict(Counter)
+        for row in rows:
+            if row['id'] not in recorded:
+                continue
+            item = recorded[row['id']]
+            for kind,clause in item['clauses'].items():
+                state = clause['disposition']
+                row['clauses'][kind]['producerCohort'] = dict(assessmentId=clause['assessmentId'],
+                    applicability=clause['applicability'],eligible=len(clause['units']),disposition=state)
+                measures[kind][state] += 1
+                counters = summary['subsystems'][row['subsystem']]['clauses'][kind]
+                counters['producerCohort'+state] += 1
+        summary['producerCohorts'] = dict(packets=cohort_summaries,cells=len(recorded),clauses=measures,
+            cellsReadyForReview=sum(all(clause['disposition']!='UNRESOLVED' for clause in item['clauses'].values())
+                                    for item in recorded.values()))
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
