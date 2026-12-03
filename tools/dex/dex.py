@@ -70,6 +70,12 @@ def main():
     pack.add_argument('--cursor')
     pack.add_argument('--batch-size',type=int,default=16)
     pack.add_argument('--flow-parser',type=Path,help='Pinned Acorn input for exact Python and JavaScript statement units')
+    from runtime_statement_evidence import NODE_FIXTURES, PYTHON_FIXTURES
+    execution = sub.add_parser('capture-statement-execution')
+    for name in ('repo','ledger','flow-parser','out'):
+        execution.add_argument('--'+name,type=Path,required=True)
+    execution.add_argument('--fixture',required=True,choices=sorted(NODE_FIXTURES.keys()|PYTHON_FIXTURES.keys()))
+    execution.add_argument('--path',action='append',required=True)
     scorecard = sub.add_parser('scorecard')
     for name in ('repo','ledger','out'):
         scorecard.add_argument('--'+name,type=Path,required=True)
@@ -110,6 +116,9 @@ def main():
     elif args.command=='prepare-review-pack':
         from review_pack import run
         run(args.repo,args.ref,args.ledger,args.path,args.cursor,args.batch_size,args.out,flow_parser=args.flow_parser)
+    elif args.command=='capture-statement-execution':
+        from runtime_statement_evidence import acquire
+        acquire(args.repo,args.ledger,args.flow_parser,args.fixture,args.path,args.out)
     elif args.command=='scorecard':
         from scorecard import run
         review = (args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)

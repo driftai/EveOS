@@ -320,11 +320,14 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                 if 'populationMethod' in clause:
                     row['clauses'][kind]['producerCohort'].update(method=clause['populationMethod'],
                         populationEstablished='populationHold' not in clause and clause['applicability']!='undetermined',
-                        observedUnits=sum(obs['result']!='UNKNOWN' for obs in clause['observations'].values()))
+                        observedUnits=sum(obs['result']!='UNKNOWN' for obs in clause['observations'].values()),
+                        runtimeObservedUnits=sum(bool(obs.get('runtimeWitnesses')) for obs in clause['observations'].values()))
                 measures[kind][state] += 1
                 counters = summary['subsystems'][row['subsystem']]['clauses'][kind]
                 counters['producerCohort'+state] += 1
         summary['producerCohorts'] = dict(packets=cohort_summaries,cells=len(recorded),clauses=measures,
+            runtimeObservedUnits=sum(bool(obs.get('runtimeWitnesses')) for item in recorded.values()
+                for clause in item['clauses'].values() for obs in clause['observations'].values()),
             cellsReadyForReview=sum(all(clause['disposition']!='UNRESOLVED' for clause in item['clauses'].values())
                                     for item in recorded.values()))
     raw = b''.join(canonical(row) for row in rows)

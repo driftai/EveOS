@@ -27,10 +27,16 @@ def authorize(packet, scope, reviewed, results, authority, packet_hash, review_h
     require(len(approvals)==len(approval_rows) and approvals.keys()==scope_keys.keys(),
             'Every cohort clause requires one independent denominator approval')
     for key,row in approvals.items():
-        require(row.get('scopeFingerprint')==sha(canonical(scope_keys[key]))
+        observed_scope = scope_keys[key]
+        require(row.get('scopeFingerprint')==sha(canonical(observed_scope))
                 and isinstance(row.get('closureRationale'),str) and len(row['closureRationale'].strip())>=24
                 and row.get('disposition')=='WHOLE_CLAUSE_DENOMINATOR'
                 and row.get('openObjections')==[], 'Whole-clause closure or objections require review')
+        if observed_scope.get('semantics'):
+            closure = row.get('closureEvidence')
+            require(isinstance(closure,list) and closure and all(isinstance(path,str) for path in closure)
+                    and len(set(closure))==len(closure) and set(closure)<=observed_scope['dependencies'].keys(),
+                    'Whole-clause approval needs exact evidence beyond the measured population')
     claimed = {row['id']:row for row in reviewed['cells']}
     require(claimed.keys()=={row['id'] for row in packet['cells']}, 'Review covers a different cohort')
     indexed = {row['id']:row for row in results}
@@ -122,13 +128,18 @@ def write_result(target, content):
 def cli(args):
     from cohort_packet import prepare, change_report
     if args.command=='prepare-cohort':
-        packet = prepare(args.repo,args.ref,args.ledger,args.plan,args.out,args.release,flow_parser=args.flow_parser)
+        packet = prepare(args.repo,args.ref,args.ledger,args.plan,args.out,args.release,flow_parser=args.flow_parser,
+                         runtime_receipts=args.runtime_receipt)
         print('DEX_COHORT_PREPARED',len(packet['cells']),packet['readyForReviewCells'],sha(canonical(packet)))
         return
     bundle = (args.repo,args.ref,args.ledger,args.packet,args.packet_sha256)
-    if args.command=='admit-cohort':
+    if args.command in ('admit-cohort','register-admission-cohort'):
         result = admit(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256,
                        flow_parser=args.flow_parser)
+        if args.command=='register-admission-cohort':
+            from admission_registry import register
+            print('DEX_COHORT_REGISTERED',register(args,result))
+            return
     elif args.command=='replay-admission-cohort':
         result = replay(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256,
                         args.receipt,args.receipt_sha256,flow_parser=args.flow_parser)
@@ -148,7 +159,8 @@ def cli(args):
 
 def add_arguments(sub):
     from pathlib import Path
-    for name in ('prepare-cohort','verify-cohort','inspect-cohort','admit-cohort','replay-admission-cohort','compare-cohort'):
+    for name in ('prepare-cohort','verify-cohort','inspect-cohort','admit-cohort','register-admission-cohort',
+                 'replay-admission-cohort','compare-cohort'):
         cmd = sub.add_parser(name)
         for key in ('repo','ledger','out'):
             cmd.add_argument('--'+key,type=Path,required=True)
@@ -157,16 +169,21 @@ def add_arguments(sub):
         if name=='prepare-cohort':
             cmd.add_argument('--plan',type=Path,required=True)
             cmd.add_argument('--release',type=Path)
+            cmd.add_argument('--runtime-receipt',type=Path,action='append',default=[])
             continue
         cmd.add_argument('--packet',type=Path,required=True)
         cmd.add_argument('--packet-sha256',required=True)
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
-        if name in ('admit-cohort','replay-admission-cohort'):
+        if name in ('admit-cohort','register-admission-cohort','replay-admission-cohort'):
             for key in ('review-evidence','authority'):
                 cmd.add_argument('--'+key,type=Path,required=True)
             for key in ('review-sha256','authority-sha256'):
                 cmd.add_argument('--'+key,required=True)
+        if name=='register-admission-cohort':
+            for key in ('registry','allowed-signers','producer-signature','reviewer-signature','admitter-signature'):
+                cmd.add_argument('--'+key,type=Path,required=True)
+            cmd.add_argument('--allowed-signers-sha256',required=True)
         if name=='replay-admission-cohort':
             cmd.add_argument('--receipt',type=Path,required=True)
             cmd.add_argument('--receipt-sha256',required=True)

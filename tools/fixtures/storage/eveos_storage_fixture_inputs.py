@@ -15,6 +15,15 @@ LANES = ('synthetic', 'store', 'store-apply', 'backup', 'restore', 'settings',
          'selection', 'selection-store', 'core-persist')
 PATH = re.compile(r'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+[.]js')
 ROUTE_GROUPS = {'modules', 'idb', 'core', 'library', 'audio', 'settings'}
+FIELDS = {'storePaths', 'browserRoutes', 'probes', 'storeSeed'}
+IDB_ROUTES = {
+    '/idb-promotion.js': 'js/modules/core/indexeddb-selection-promotion.js',
+    '/idb.js': 'js/modules/core/indexeddb-store.js',
+}
+PROBE_NAMES = dict(zip(LANES, (
+    'probe.js', 'store-probe.js', 'store-probe.js', 'backup-probe.js', 'restore-probe.js',
+    'settings-probe.js', 'selection-browser-probe.js', 'selection-store-probe.js', 'core-persist-probe.js',
+)))
 REQUIRED_ROUTES = {
     'modules': {'/module/api.store.js'},
     'settings': {'/module/core.js'},
@@ -41,6 +50,8 @@ def read_inventory(source, read=None):
     data = json.loads(raw, object_pairs_hook=unique_fields)
     if not isinstance(data, dict):
         raise ValueError('Storage fixture inventory must be an object')
+    if data.keys() != FIELDS:
+        raise ValueError('Storage fixture inventory fields do not match the owning schema')
     routes, probes, store = (data.get(key) for key in ('browserRoutes', 'probes', 'storePaths'))
     if (not isinstance(routes, dict) or set(routes) != ROUTE_GROUPS
             or not all(isinstance(value, dict) and value for value in routes.values())
@@ -60,8 +71,10 @@ def read_inventory(source, read=None):
     if any(key in {'/probe.js', '/store-seed.js'} or key.startswith(('/store/', '/api/eve-state/modular/'))
            or (key.startswith('/audio-') and key not in routes['audio']) for key in keys):
         raise ValueError('Storage fixture route conflicts with a reserved route')
-    fixture = [*probes.values(), data.get('storeSeed')]
-    if not all(script_path(path, 'tools/fixtures/storage/') for path in fixture):
+    if list(routes['idb'].items()) != list(IDB_ROUTES.items()):
+        raise ValueError('Storage fixture IndexedDB entry and promotion routes must have exact owners and order')
+    directory = 'tools/fixtures/storage/'
+    if data['storeSeed'] != directory+'store-seed.js' or any(probes[lane] != directory+name for lane,name in PROBE_NAMES.items()):
         raise ValueError('Storage fixture probe ownership is malformed')
     return data
 

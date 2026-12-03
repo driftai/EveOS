@@ -64,19 +64,20 @@
         } catch { return held('terminal-core-unavailable'); }
     };
 
-    // A legacy intent is a context-bound envelope, not an active generation credential.
-    // No production path can issue an active credential until explicit admission exists.
+    // Bind queued work to the owner present when the operation starts.
+    // Active generation credentials require explicit admission.
     let ordinaryIntents = new WeakMap();
     runtime.retireOrdinaryWriteIntents = () => { ordinaryIntents = new WeakMap(); };
     runtime.captureOrdinaryWriteIntent = function (key) {
         if (typeof key !== 'string' || !key || window.EveStorageRuntime !== runtime ||
             window.EveCoreStorage !== coreStorage || window.__eveCoreStartupHold || coreStorage._wipeBusy) return null;
         const intent = Object.freeze({});
-        ordinaryIntents.set(intent, key);
+        ordinaryIntents.set(intent,{key,db:window.IDBStore});
         return intent;
     };
     runtime.isOrdinaryWriteIntentCurrent = function (intent, key) {
-        return typeof key === 'string' && ordinaryIntents.get(intent) === key && window.EveStorageRuntime === runtime &&
+        const captured = ordinaryIntents.get(intent);
+        return typeof key === 'string' && captured?.key === key && captured.db === window.IDBStore && window.EveStorageRuntime === runtime &&
             window.EveCoreStorage === coreStorage && !window.__eveCoreStartupHold && !coreStorage._wipeBusy;
     };
 

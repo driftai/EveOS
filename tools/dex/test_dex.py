@@ -111,6 +111,7 @@ class GenesisContract(unittest.TestCase):
         refs=[dict(kind=row['kind'],witness='units.json',claimSha256=sha(canonical(row))) for row in rows]
         approvals=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=row['scopeFingerprint'],
                     closureRationale='Complete synthetic object and fixture control scope.',
+                    closureEvidence=[cell],
                     disposition='WHOLE_CLAUSE_DENOMINATOR',openObjections=[]) for row in rows]
         shared=dict(commit=commit,tree=tree,ledgerSha256=packet['ledgerSha256'],scopeSha256=scope_digest,
                     producer='fixture-producer',reviewer='fixture-reviewer')
@@ -150,6 +151,10 @@ class GenesisContract(unittest.TestCase):
             exercise(review,'fixture-REVIEWER')
         with self.assertRaisesRegex(ValueError,'denominator approval'):
             exercise(dict(review,denominatorApprovals=approvals[:-1]),'fixture-admitter')
+        missing_closure = next(index for index,row in enumerate(approvals) if row['kind']!='dead-code')
+        revised = [dict(row,closureEvidence=[]) if index==missing_closure else row for index,row in enumerate(approvals)]
+        with self.assertRaisesRegex(ValueError,'needs exact evidence beyond'):
+            exercise(dict(review,denominatorApprovals=revised),'fixture-admitter')
         changed=dict(approvals[0],openObjections=['unverified consumer'])
         with self.assertRaisesRegex(ValueError,'objections'):
             exercise(dict(review,denominatorApprovals=[changed,*approvals[1:]]),'fixture-admitter')
@@ -212,6 +217,10 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual(parse('owner.py',[f'# @dex-id: {marker}','value = """unfinished'])[0],marker)
         self.assertEqual(parse('owner.js',['']*(MARKER_PREFIX_LINES-1)+[f'/* @dex-id: {marker} */'])[0],marker)
         self.assertEqual(parse('owner.js',['']*MARKER_PREFIX_LINES+[f'// @dex-id: {marker}'])[1],'genesis-proposed')
+        self.assertEqual(parse('owner.js',['const s = '+chr(96),f'// @dex-id: {marker}',chr(96)+';'])[1],'genesis-proposed')
+        self.assertEqual(parse('owner.js',['/* License',f'// @dex-id: {marker}','*/'])[1],'genesis-proposed')
+        self.assertEqual(parse('owner.mjs',['#!/usr/bin/env node','// License',f'// @dex-id: {marker}'])[0],marker)
+        self.assertEqual(parse('owner.rs',[f'// @dex-id: {marker}'])[1],'genesis-proposed')
         for invalid in (f'/* @dex-id: {marker}',f'/* @dex-id: {marker} -->',f'// @dex-id: {marker} */'):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,'Malformed identity marker'):
                 parse('owner.js',[invalid])

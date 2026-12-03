@@ -53,6 +53,23 @@ Exit 0 = PASS, 1 = failed/blocked, 3 = characterized with unresolved findings. I
 
 ## Extending fixtures
 
+### Storage browser inventory
+
+[store-scripts.json](storage/store-scripts.json) owns the script files and URL bindings for the nine synthetic Storage browser lanes. The [inventory reader](storage/eveos_storage_fixture_inputs.py) validates the declaration and supplies the same route map to the HTTP fixture and its Git input evidence recorder. The [case registry](storage/browser-contracts.json) declares primary case names. Reload, second-tab and hydration observations have separate ordered checks in the [fixture driver](storage/drive.py).
+
+The inventory has four required fields.
+
+| Field | Contract |
+| --- | --- |
+| storePaths | Ordered application files mounted as /store/0.js, /store/1.js and so on. Keep dependent files after their prerequisites. |
+| browserRoutes | Six script maps named modules, idb, core, library, audio and settings. Registry order is part of initialization. Each declared source path and URL must be canonical and unique. |
+| probes | One owned entry script per lane. Store and Store Apply intentionally share store-probe.js, which dispatches on the lane. Core persistence has its own probe and requires the durable loader and readback checks. |
+| storeSeed | The owned Store fixture initialization script served at /store-seed.js. |
+
+The generated /probe.js, /store-seed.js and /store/ routes are reserved. The idb group loads /idb-promotion.js followed by /idb.js. Module lanes load their declared implementation scripts in order, set the fixture engine-ready flag, then load /module/api.store.js. Core persistence loads the IndexedDB, core and Library groups before the probe. Selection Store loads those groups before the seed, AudioFlix scripts and ordered Store assets, then initializes its module lane. Store and Store Apply load their seed and assets before module initialization. Settings loads /module/core.js before the Settings scripts. The lane probe always runs last.
+
+When changing a lane owner or mandatory script, update the reader, manifest and contract controls together. The catalog suite rejects unknown fields, missing or reordered IndexedDB entries, swapped lane probes and reserved collisions. The browser profile verifies initialization and observable outcomes against the exact checked-in scripts.
+
 Maintain a stable capability ID, explicit version, adapter, cost, expected observations and prerequisite description. Prefer extending existing fixture helpers and smoke contracts over cloning an old runner. Preserve synthetic seeds and scenario meaning when making comparisons; if meaning changes, increment the family version and document the difference. Add negative/positive tests and independent evidence validators. No hidden execution on app startup, no live or personal data, no arbitrary command/URL catalog entries. All fixtures use external temporary data and loopback; use a clean candidate and preserve unrelated work. A held-source consumer must first use native continuity admission with the exact reconstructed source; the catalog cannot reconstruct a held tree or authorize publication. Publish only generic reviewed source and synthetic fixtures after existing qualification gates. Prior fixture evidence is reusable only when source, fixture and environment match; a new agent should discover the catalog directly from the repository.
 
 ## Continuous fixture evolution and workload comparability

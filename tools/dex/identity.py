@@ -10,7 +10,7 @@ MARKER_PREFIX_LINES = 32
 MARKER = re.compile(r'^\s*(//|#|/\*|<!--|REM\s+)\s*@dex-id:\s*(.*?)\s*$', re.I)
 MARKER_VALUE = re.compile(r'[0-9a-fA-F-]+')
 CLOSERS = {'/*':'*/', '<!--':'-->'}
-SLASH_LANGUAGES = {'.js','.mjs','.cjs','.ts','.tsx','.jsx','.cs','.cpp','.c','.h','.rs','.go','.java'}
+SLASH_LANGUAGES = {'.js','.mjs','.cjs','.ts','.tsx','.jsx','.cs','.cpp','.c','.h','.go','.java'}
 CONVENTIONS = {'.py':{'#'}, '.sh':{'#'}, '.ps1':{'#'}, '.bat':{'rem'}, '.css':{'/*'}, '.html':{'<!--'}}
 
 
@@ -25,11 +25,44 @@ def python_comments(lines):
         return
 
 
+def header_comments(lines, openings, suffix):
+    """Expose only standalone comment lines before the first source token."""
+    closer = None
+    for index,line in enumerate(lines):
+        content = line.lstrip()
+        if closer:
+            if closer in content:
+                _, rest = content.split(closer,1)
+                closer = None
+                if rest.strip():
+                    return
+            continue
+        if not content or (index==0 and line.startswith('#!') and suffix in SLASH_LANGUAGES|{'.sh'}):
+            continue
+        block = next((open_ for open_ in ('/*','<!--','<#')
+                      if content.startswith(open_) and (open_ in openings or (open_=='<#' and suffix=='.ps1'))),None)
+        if block:
+            yield line
+            end = CLOSERS.get(block,'#>').strip()
+            _, delimiter, rest = content[len(block):].partition(end)
+            if not delimiter:
+                closer = end
+            elif rest.strip():
+                return
+            continue
+        if (('//' in openings and content.startswith('//')) or ('#' in openings and content.startswith('#'))
+                or ('rem' in openings and re.match(r'REM\s',content,re.I))):
+            yield line
+            continue
+        return
+
+
 def markers(path, prefix):
     suffix = PurePosixPath(path).suffix.lower()
     openings = {'//','/*'} if suffix in SLASH_LANGUAGES else CONVENTIONS.get(suffix, set())
     lines = prefix[:MARKER_PREFIX_LINES]
-    for line in python_comments(lines) if suffix == '.py' else lines:
+    comments = python_comments(lines) if suffix=='.py' else header_comments(lines,openings,suffix)
+    for line in comments:
         match = MARKER.fullmatch(line)
         if match and match[1].strip().lower() in openings:
             yield match

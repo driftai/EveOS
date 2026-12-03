@@ -1,0 +1,113 @@
+"""Collect CPython opcode positions from code objects compiled from exact source bytes."""
+from collections import defaultdict
+import dis
+import os
+import sys
+import threading
+from types import CodeType
+
+from cell_review import require
+
+OPTIMIZATION = {'CACHE','COPY_FREE_VARS','EXTENDED_ARG','NOP','RESUME','RETURN_GENERATOR'}
+
+
+def code_objects(root):
+    yield root
+    for child in root.co_consts:
+        if isinstance(child,CodeType):
+            yield from code_objects(child)
+
+
+def code_key(code):
+    return code,code.co_linetable,code.co_exceptiontable
+
+
+def positions(code):
+    result = {}
+    for instruction in dis.get_instructions(code):
+        if instruction.opname in OPTIMIZATION:
+            continue
+        position = instruction.positions
+        if None not in (position.lineno,position.col_offset,position.end_lineno,position.end_col_offset):
+            start = (position.lineno,position.col_offset)
+            end = (position.end_lineno,position.end_col_offset)
+            if start < end:
+                result[instruction.offset] = (*start,*end,instruction.opname)
+    return result
+
+
+class Trace:
+    def __init__(self, sources):
+        require(sys.implementation.name=='cpython' and sys.version_info[:2]>=(3,11),
+                'Exact Python opcode positions require CPython 3.11 or later')
+        self.allowed = {}
+        self.events = defaultdict(set)
+        for path,absolute,source in sources:
+            filename = str(absolute)
+            normal = os.path.normcase(filename)
+            codes = code_objects(compile(source,filename,'exec',dont_inherit=True))
+            self.allowed[normal] = path,{code_key(code):positions(code) for code in codes}
+
+    def tracer(self, frame, event, _):
+        if event!='call':
+            return None
+        key = os.path.normcase(frame.f_code.co_filename)
+        if key not in self.allowed:
+            return None
+        path,exact = self.allowed[key]
+        candidates = exact.get(code_key(frame.f_code))
+        if candidates is None:
+            return None
+        frame.f_trace_lines = False
+        frame.f_trace_opcodes = True
+        observed = self.events[path]
+
+        def local(inner, kind, _):
+            if kind=='opcode':
+                position = candidates.get(inner.f_lasti)
+                if position is not None:
+                    observed.add(position)
+            return local
+
+        return local
+
+    def run(self, fixture):
+        previous, previous_thread = sys.gettrace(),threading.gettrace()
+        require(all(value is None or isinstance(getattr(value,'__self__',None),Trace)
+                    for value in (previous,previous_thread)),
+                'An existing trace session would interfere with the acquisition')
+        # CPython 3.12 enables opcode delivery only if a frame requests it before settrace.
+        frame = sys._getframe()
+        old_opcodes = frame.f_trace_opcodes
+        frame.f_trace_opcodes = True
+        threading.settrace(self.tracer)
+        sys.settrace(self.tracer)
+        try:
+            return fixture()
+        finally:
+            sys.settrace(previous)
+            threading.settrace(previous_thread)
+            frame.f_trace_opcodes = old_opcodes
+
+
+def match(units, events):
+    at_start = defaultdict(list)
+    returns = []
+    for event in events:
+        require(isinstance(event,list) and len(event)==5 and all(type(value) is int and value>=0 for value in event[:4])
+                and isinstance(event[4],str) and event[4] not in OPTIMIZATION
+                and tuple(event[:2])<tuple(event[2:4]), 'Invalid Python opcode position')
+        at_start[tuple(event[:2])].append(event)
+        if event[4] in ('RETURN_VALUE','RETURN_CONST'):
+            returns.append(event)
+    result = {}
+    for unit in units:
+        start = (unit['line'],unit['column'])
+        end = (unit['endLine'],unit['endColumn'])
+        candidates = [event for event in at_start[start] if tuple(event[2:4])<=end
+                      and (event[4] not in ('RETURN_VALUE','RETURN_CONST') or unit['kind']=='Return')]
+        if unit['kind']=='Return':
+            candidates.extend(event for event in returns if start<=tuple(event[:2]) and tuple(event[2:4])<=end)
+        if candidates:
+            result[unit['ordinal']] = min(candidates)
+    return result

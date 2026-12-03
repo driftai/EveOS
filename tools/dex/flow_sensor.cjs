@@ -17,10 +17,16 @@ function measure(parser, source, extension, includeUnits = false) {
             catch (_) { /* no raw source/error messages in diagnostics */ }
         }
         if (!tree) throw new Error('parse');
-        const stack = [tree], witnesses = [], units = []; let nodes = 0, sites = 0;
+        const stack = [tree], witnesses = [], units = [], entries = new Map(); let nodes = 0, sites = 0;
         while (stack.length) {
             const node = stack.pop();
             if (++nodes > MAX) throw new Error('budget');
+            if (includeUnits && ['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)
+                && !node.generator && node.body.type==='BlockStatement'
+                && node.params.every(param=>param.type==='Identifier')) {
+                const first = node.body.body.find(statement=>!statement.directive);
+                if (first) entries.set(first,[node.start,node.end]);
+            }
             const suite = ['Program','BlockStatement','StaticBlock'].includes(node.type) ? node.body : node.type === 'SwitchCase' ? node.consequent : null;
             if (suite) {
                 let terminator = null;
@@ -29,6 +35,7 @@ function measure(parser, source, extension, includeUnits = false) {
                     sites++;
                     if (includeUnits || terminator) {
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
+                        if (entries.has(stmt)) position.entryFunction = entries.get(stmt);
                         if (includeUnits) units.push(position);
                         if (terminator) witnesses.push({...position,
                             terminatorLine:terminator.loc.start.line,terminatorKind:terminator.type});

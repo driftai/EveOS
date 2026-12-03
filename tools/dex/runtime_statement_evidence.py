@@ -1,0 +1,240 @@
+"""Capture and verify fixture-bound producer evidence for native statement units."""
+from bisect import bisect_left
+from collections import defaultdict
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
+from runtime_python_trace import Trace, match as match_python
+from snapshot import git
+
+SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
+COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
+PYTHON = 'tools/dex/runtime_python_trace.py'
+NODE = 'tools/dex/runtime_js_runner.cjs'
+PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures'}
+NODE_FIXTURES = {
+    'held-store-generation':'tools/smoke/held_store_generation_smoke.cjs',
+    'active-store-generation':'tools/smoke/active_store_generation_smoke.cjs',
+    'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
+}
+NODE_INPUTS = (
+    'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
+    'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',
+    'js/modules/core/storage.runtime.backend.js','js/modules/core/workspace-metadata-guard.js',
+)
+
+
+def regular(entries):
+    return {e.path:e for e in entries if e.mode in ('100644','100755') and e.kind=='blob'}
+
+
+def fixture_files(fixture, exact):
+    if fixture in PYTHON_FIXTURES:
+        prefix = PYTHON_FIXTURES[fixture]+'/'
+        paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
+        return paths|{COLLECTOR,PYTHON}
+    require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
+    return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS}
+
+
+def working_source(repo, entry):
+    local = repo/entry.path
+    require(local.resolve()==local and local.is_file(),'Runtime source is redirected: '+entry.path)
+    committed = git(repo,'cat-file','blob',entry.oid)
+    raw = local.read_bytes()
+    require(raw.replace(b'\r\n',b'\n')==committed.replace(b'\r\n',b'\n'),
+            'Runtime source differs from the exact committed object: '+entry.path)
+    return local,raw,committed
+
+
+def utf16_size(text):
+    return len(text.encode('utf-16-le'))//2
+
+
+def convert_ranges(ranges, executed, committed):
+    """Translate only exact source or a CRLF checkout of the same source."""
+    require(executed.replace('\r\n','\n')==committed.replace('\r\n','\n'),
+            'Instrumented source text differs from the statement source')
+    if executed==committed:
+        return sorted({tuple(pair) for pair in ranges})
+    require('\r\n' not in committed,'Unsupported line-ending conversion in runtime mapping')
+    offsets, start, offset = [],0,0
+    while (index:=executed.find('\r\n',start))!=-1:
+        offset += utf16_size(executed[start:index])
+        offsets.append(offset)
+        offset += 2
+        start = index+2
+    return sorted({(kind,start-bisect_left(offsets,start),end-bisect_left(offsets,end))
+                   for kind,start,end in ranges if start not in offsets and end not in offsets})
+
+
+def match_javascript(units, events):
+    require(all(isinstance(event,list) and len(event)==3 and event[0] in ('BLOCK','ENTRY')
+                and all(type(n) is int for n in event[1:]) and 0<=event[1]<event[2] for event in events),
+            'Invalid V8 execution range')
+    ranges = {tuple(event) for event in events}
+    observed = {}
+    for unit in units:
+        block = ('BLOCK',unit['start'],unit['end'])
+        entry = ('ENTRY',*unit.get('entryFunction',[]))
+        if block in ranges:
+            observed[unit['ordinal']] = list(block)
+        elif entry in ranges:
+            observed[unit['ordinal']] = list(entry)
+    return observed
+
+
+def mapped(measurement, events):
+    units = measurement['units']
+    match = match_python if measurement['language']=='python' else match_javascript
+    observed = match(units,events)
+    require(not any(unit['observation']=='DIRECTLY_UNREACHABLE' and unit['ordinal'] in observed for unit in units),
+            'Runtime statement evidence contradicts a native unreachable witness')
+    return {f'statement-{key}':value for key,value in sorted(observed.items())}
+
+
+def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
+    exact = regular(entries)
+    by_id = {row['id']:row for row in ledger['records'] if row['state']=='active'}
+    witnesses = defaultdict(dict)
+    for digest,raw in receipts:
+        require(sha(raw)==digest,'Runtime evidence pin mismatch')
+        doc = json.loads(raw,object_pairs_hook=unique_fields)
+        require(doc['schema']==SCHEMA and doc['status']=='PASS'
+                and (doc['commit'],doc['tree'],doc['ledgerSha256'])==(ledger['commit'],ledger['tree'],ledger_hash)
+                and isinstance(doc['environment'],dict) and doc['environment'],'Runtime evidence is stale or malformed')
+        fixture = doc['fixture']
+        rows = doc['cells']
+        require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
+                'Invalid runtime cell population')
+        paths = fixture_files(fixture,exact)|{row['path'] for row in rows}
+        require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
+                'Runtime fixture dependencies differ from the exact tree')
+        expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'
+        for row in rows:
+            cid,path = row['id'],row['path']
+            cell = by_id.get(cid,{})
+            require((cell.get('path'),cell.get('oid'))==(path,row['revision'])
+                    and row['sourceSha256']==sha(git(repo,'cat-file','blob',exact[path].oid)),
+                    'Runtime evidence covers a different revision')
+            if cid not in measured:
+                continue
+            current = measured[cid]['measurement']
+            require(row['measurementSha256']==sha(canonical(current)) and current['language']==expected_language
+                    and len(row['events'])<=50000,'Runtime evidence uses a different statement population')
+            matches = mapped(current,row['events'])
+            require(row['observed']==matches,'Runtime statement coordinates differ from the captured events')
+            for unit,value in matches.items():
+                witnesses[cid].setdefault(unit,[]).append(dict(receiptSha256=digest,fixture=fixture,position=value))
+    return witnesses
+
+
+def read_receipts(paths, pins=None):
+    require(len(paths)<=12 and (pins is None or len(paths)==len(pins)),'Invalid runtime receipt inventory')
+    raw = [read_bounded(path.absolute()) for path in paths]
+    receipts = sorted((sha(content),content) for content in raw)
+    require(len({digest for digest,_ in receipts})==len(receipts),'Duplicate runtime receipt')
+    if pins is not None:
+        require(all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins)
+                and [digest for digest,_ in receipts]==pins,'Runtime receipt digest mismatch')
+    return receipts
+
+
+def python_fixture(repo, fixture, sources, flow_parser, log):
+    require(Path.cwd()==repo,'Python fixture capture requires the exact checkout as working directory')
+    trace = Trace((path,local,live) for path,(local,live,_) in sources.items())
+    start = repo/PYTHON_FIXTURES[fixture]
+    parser = os.environ.get('DEX_TEST_PARSER')
+    os.environ['DEX_TEST_PARSER'] = str(flow_parser)
+    def run():
+        import contextlib
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            loader = unittest.TestLoader()
+            suite = loader.discover(str(start))
+            return unittest.TextTestRunner(stream=log,verbosity=0).run(suite)
+
+    try:
+        result = trace.run(run)
+    finally:
+        if parser is None:
+            del os.environ['DEX_TEST_PARSER']
+        else:
+            os.environ['DEX_TEST_PARSER'] = parser
+    require(result.wasSuccessful() and not result.skipped and result.testsRun>0,'Instrumented Python fixture did not pass completely')
+    return {path:[list(row) for row in sorted(events)] for path,events in trace.events.items()},dict(tests=result.testsRun)
+
+
+def node_fixture(repo, fixture, sources, log):
+    with TemporaryDirectory(prefix='dex-runtime-inspector-') as directory:
+        tmp = Path(directory)
+        output, spec = tmp/'result.json',tmp/'request.json'
+        spec.write_bytes(canonical(dict(fixture=str(repo/NODE_FIXTURES[fixture]),out=str(output),
+            sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')))
+                     for path,(local,live,_) in sources.items()])))
+        env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_V8_COVERAGE')}
+        raw = subprocess.run(['node',str(repo/NODE),str(spec)],cwd=repo,env=env,
+                             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300,check=False)
+        log.write(raw.stdout.decode('utf-8',errors='replace'))
+        require(raw.returncode==0 and output.is_file(),'Instrumented Node fixture or Inspector failed')
+        data = json.loads(read_bounded(output))
+    ranges = defaultdict(list)
+    for row in data['rows']:
+        _,live,committed = sources[row['path']]
+        translated = convert_ranges(row['ranges'],live.decode('utf-8-sig'),committed.decode('utf-8-sig'))
+        ranges[row['path']].extend(translated)
+    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},dict(node=data['node'],v8=data['v8'])
+
+
+def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
+    from cohort_packet import external
+    from review_pack_measurement import measure_review_scopes
+    from scorecard import exact_ledger
+    repo, flow_parser = repo.resolve(),flow_parser.resolve()
+    ledger,entries,digest = exact_ledger(repo,'HEAD',ledger_path)
+    require(not git(repo,'status','--porcelain'),'Capture requires an exact clean checkout')
+    exact = regular(entries)
+    selected = sorted(set(paths))
+    require(0<len(selected)<=48 and set(selected)<=exact.keys(),'Unrecognized or unbounded runtime source population')
+    dependencies = fixture_files(fixture,exact)|set(selected)
+    require(dependencies<=exact.keys(),'Registered fixture inputs are absent')
+    sources = {path:working_source(repo,exact[path]) for path in selected}
+    for path in dependencies-set(selected):
+        working_source(repo,exact[path])
+    by_path = {row['path']:row for row in ledger['records'] if row['state']=='active'}
+    selected_cells = [dict(id=by_path[path]['id'],basis=True) for path in selected]
+    measured = measure_review_scopes(repo,entries,ledger,dict(scopes=selected_cells),flow_parser)
+    is_python = fixture in PYTHON_FIXTURES
+    lang = 'python' if is_python else 'javascript'
+    require(all(value['measurement']['language']==lang and value['measurement']['state']=='MEASURED'
+                for value in measured.values()),'Runtime capture paths must have an exact supported statement population')
+    target = external(out,repo)
+    target.mkdir(parents=True,exist_ok=False)
+    with (target/'fixture.log').open('x',encoding='utf-8') as log:
+        events,runtime = (python_fixture(repo,fixture,sources,flow_parser,log) if is_python
+                          else node_fixture(repo,fixture,sources,log))
+    require(not git(repo,'status','--porcelain') and git(repo,'rev-parse','HEAD').decode().strip()==ledger['commit'],
+            'Runtime source changed during collection')
+    rows = []
+    for path in selected:
+        _,_,raw = sources[path]
+        require(working_source(repo,exact[path])==sources[path],'Runtime source bytes changed during collection')
+        cid = by_path[path]['id']
+        data = measured[cid]['measurement']
+        observed = events.get(path,[])
+        rows.append(dict(id=cid,path=path,revision=exact[path].oid,sourceSha256=sha(raw),events=observed,
+                         measurementSha256=sha(canonical(data)),observed=mapped(data,observed)))
+    doc = dict(schema=SCHEMA,status='PASS',commit=ledger['commit'],tree=ledger['tree'],ledgerSha256=digest,fixture=fixture,
+               environment=dict(platform=platform.platform(),python=platform.python_version(),**runtime),
+               dependencies={path:exact[path].oid for path in dependencies},cells=rows,
+               limitation='Observed statement entry within the fixture. Unobserved sites remain unresolved.')
+    raw = canonical(doc)
+    verify_receipts(repo,entries,ledger,digest,measured,[(sha(raw),raw)])
+    (target/'execution.json').write_bytes(raw)
+    print('DEX_RUNTIME_STATEMENT_CAPTURE_PASS',sum(len(row['observed']) for row in rows),sha(raw))

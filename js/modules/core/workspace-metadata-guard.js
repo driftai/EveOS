@@ -96,7 +96,10 @@
                     companion:{key:receiptKey(owner),value:receipt,accept:value => value===undefined || isReceipt(value)}
                 });
                 if (ok !== true) return blocked('Workspace metadata durable write refused');
-                return await settle(owner,serialized,async () => JSON.stringify(await owner.db.get(owner.key))===serialized)
+                return await settle(owner,serialized,async () => {
+                    const [durable,observed] = await Promise.all([owner.db.get(owner.key),owner.db.get(receiptKey(owner))]);
+                    return JSON.stringify(durable)===serialized && JSON.stringify(observed)===JSON.stringify(receipt);
+                })
                     || blocked('Workspace metadata durable write acknowledged; local settlement held');
             },() => blocked('Workspace metadata authority or predecessor unavailable'));
         } catch (e) { return blocked('Workspace metadata write or settlement failed: '+String(e?.message || e)); }

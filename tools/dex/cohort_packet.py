@@ -57,7 +57,7 @@ def qualified_release(raw, commit, tree, manifest):
     return names
 
 
-def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None):
+def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=()):
     ledger, entries, ledger_digest = exact_ledger(repo,ref,ledger_path)
     commit, tree = ledger['commit'], ledger['tree']
     by_path = {row['path']:row for row in ledger['records'] if row['state']=='active'}
@@ -77,10 +77,19 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
     require(all(row['path'] in by_path and set(row['clauses'])==CLAUSES for row in source_plan),
             'Every cell needs an active path and all ten clauses')
     populations, policy_paths = None, POLICY
+    runtime = {}
     if version == ROLE_PLAN:
         from cohort_populations import POLICY as POPULATION_POLICY, Populations
         populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser)
         policy_paths += (POPULATION_POLICY,)
+        if execution:
+            from runtime_statement_evidence import COLLECTOR, verify_receipts
+            from cohort_populations import require_evaluator
+            require_evaluator(repo,exact,COLLECTOR)
+            runtime = verify_receipts(repo,entries,ledger,ledger_digest,populations.measured,execution)
+            policy_paths += (COLLECTOR,)
+    else:
+        require(not execution,'Runtime observations need a role-specific cohort plan')
     gate_names = []
     if release_raw is not None:
         committed_manifest = json.loads(git(repo,'show',f'{commit}:{RELEASE_MANIFEST}'),object_pairs_hook=unique_fields)
@@ -96,6 +105,12 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
         clauses = {}
         for kind, proposed in sorted(declared.items()):
             population = populations.build(path,cell['id'],kind,proposed,PURPOSES[kind]) if populations else None
+            executed = runtime.get(cell['id']) if population and population.get('basis') else None
+            if executed:
+                for key,witnesses in executed.items():
+                    population['observations'][key] = dict(result='PASS',
+                        reason='Exact fixture execution reached the statement site.',
+                        runtimeWitnesses=witnesses)
             units, observed = proposed.get('units'), proposed.get('observations')
             applicable = proposed.get('applicability')
             if population is not None:
@@ -143,6 +158,8 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                         scope[field] = population[field]
                 if 'measurement' in population:
                     scope['populationEvidenceSha256'] = sha(canonical(population['measurement']))
+                if executed:
+                    scope['runtimeEvidenceSha256'] = sha(canonical(executed))
             if not held:
                 scope_rows.append(scope)
             missing = sorted(set(gates)-set(gate_names))
@@ -168,6 +185,8 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                   readyForReviewCells=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells),
                   admission='AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY',
                   cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
+    if execution:
+        packet['executionReceipts'] = [digest for digest,_ in execution]
     return packet,scope
 
 
@@ -176,13 +195,18 @@ def bind_population(proposed, population):
     require('units' not in proposed or proposed['units']==units, 'Proposed units differ from the constructed population')
     observations = proposed.get('observations',{})
     require(isinstance(observations,dict) and observations.keys()<=set(units)
-            and all(isinstance(row,dict) for row in observations.values()), 'Observation is outside the constructed population')
+            and all(isinstance(row,dict) and 'runtimeWitnesses' not in row for row in observations.values()),
+            'Observation is outside the constructed population or claims unverified runtime evidence')
     defaults = population['observations']
     findings = {key:row for key,row in defaults.items() if row['result']!='UNKNOWN'}
     require(all(key not in observations or observations[key].get('result')==row['result']
                 for key,row in findings.items()), 'Producer contradicts native deterministic evidence')
     baseline = dict(result='UNKNOWN',reason='Contract subject requires an evidence-backed observation.')
-    return dict(proposed,units=units, observations={key:observations.get(key,defaults.get(key,baseline)) for key in units})
+    results = {key:observations.get(key,defaults.get(key,baseline)) for key in units}
+    for key,row in defaults.items():
+        if 'runtimeWitnesses' in row:
+            results[key] = dict(results[key],runtimeWitnesses=row['runtimeWitnesses'])
+    return dict(proposed,units=units,observations=results)
 
 
 def external(out, repo):
@@ -191,10 +215,12 @@ def external(out, repo):
     return out
 
 
-def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None):
+def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=()):
+    from runtime_statement_evidence import read_receipts
     plan_data = load(plan)
     raw = read_bounded(release.absolute()) if release is not None else None
-    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser)
+    execution = read_receipts(runtime_receipts)
+    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution)
     artifacts = {name:canonical(data) for name,data in [('packet.json',packet),('scope.json',scope),('plan.json',plan_data)]}
     require(all(len(value)<=MAX_REVIEW_BYTES for value in artifacts.values()), 'Split cohort to fit the verified evidence budget')
     dest = external(out,repo)
@@ -203,11 +229,18 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None):
         (dest/name).write_bytes(data)
     if raw is not None:
         (dest/'release-report.json').write_bytes(raw)
+    if execution:
+        folder = dest/'execution'
+        folder.mkdir()
+        for digest,data in execution:
+            (folder/(digest+'.json')).write_bytes(data)
     return packet
 
 
 def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None):
     from cell_review_policy import read_json
+    from cell_review import HEX
+    from runtime_statement_evidence import read_receipts
     directory = directory.absolute()
     require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
     packet = read_json(directory/'packet.json',digest)
@@ -216,7 +249,11 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None):
     raw = read_bounded(release_path) if packet['releaseSha256'] is not None else None
     require(raw is None or sha(raw)==packet['releaseSha256'],'Cohort release evidence digest mismatch')
     scope = read_json(directory/'scope.json',packet['scopeSha256'])
-    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser)==(packet,scope),
+    pins = packet.get('executionReceipts',[])
+    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
+            'Invalid execution receipt digest')
+    execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution)==(packet,scope),
             'Cohort source, evidence or assessment differs')
     return packet,scope
 

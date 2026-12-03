@@ -30,6 +30,22 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate storage fixture inventory key'):
             read_inventory(r.ROOT, lambda _: raw)
 
+    def test_storage_indexeddb_order_schema_and_probe_ownership(self):
+        for mutate, error in (
+            (lambda data: data['browserRoutes']['idb'].pop('/idb.js'), 'IndexedDB entry'),
+            (lambda data: data['browserRoutes']['idb'].update({'/idb.js':'js/wrong.js'}), 'IndexedDB entry'),
+            (lambda data: data['browserRoutes'].update(idb=dict(reversed(list(data['browserRoutes']['idb'].items())))),
+             'IndexedDB entry'),
+            (lambda data: data.update(unknown=True), 'owning schema'),
+            (lambda data: data['probes'].update({'core-persist':data['probes']['synthetic']}), 'probe ownership'),
+        ):
+            data = read_inventory(r.ROOT)
+            mutate(data)
+            with self.subTest(error=error,data=data['probes']), self.assertRaisesRegex(ValueError,error):
+                read_inventory(r.ROOT,lambda _:json.dumps(data))
+        data = read_inventory(r.ROOT)
+        self.assertEqual(data['probes']['store'],data['probes']['store-apply'])
+
     def test_browser_obligation_binds_committed_routes_and_runner(self):
         lane = 'selection-store'
         manifest = r.ROOT/INVENTORY

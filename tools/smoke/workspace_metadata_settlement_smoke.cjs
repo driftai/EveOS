@@ -39,7 +39,11 @@ async function refuseChangedWitness(page, probe) {
         };
         let refused;
         try {
-            refused=await EveWorkspaceMetadataGuard.reconcileSettlement({...approval,confirmed:true})===false;
+            const api=EveWorkspaceMetadataGuard;
+            const action=approval===null
+                ? api.capture({workspaces:[{id:'main',name:'Paired',subTabs:[]}]},'fixture-paired-receipt')
+                : api.reconcileSettlement({...approval,confirmed:true});
+            refused=await action===false;
         } finally {
             runtime.withAcknowledgedLocalGuard=originalGuard;
             if (captured) {
@@ -118,9 +122,30 @@ async function run(browser,label,address) {
             return { stale,status,latest,previous,next };
         },authored.probe);
         assert.deepEqual(verified,{stale:false,status:'current',latest:'Acknowledged',previous:'Original',next:true});
+        assert.deepEqual(await refuseChangedWitness(writer,null),
+            {refused:true,replaced:true,restored:true,localPreserved:true});
+        const ownership = await peer.evaluate(async ()=>{
+            const api=EveWorkspaceMetadataGuard, runtime=EveStorageRuntime, original=window.IDBStore;
+            const witness=await api.inspectSettlement();
+            const recovered=await api.reconcileSettlement({...witness,confirmed:true});
+            const latest=api.currentSnapshot().workspaces[0].name;
+            const key='core_fixture-owner-intent', old=runtime.captureOrdinaryWriteIntent(key);
+            try {
+                window.IDBStore=Object.create(original);
+                const fresh=runtime.captureOrdinaryWriteIntent(key);
+                const staleCurrent=runtime.isOrdinaryWriteIntentCurrent(old,key);
+                const freshCurrent=runtime.isOrdinaryWriteIntentCurrent(fresh,key);
+                const staleWrite=await window.IDBStore.set(key,'stale',{ordinaryIntent:old});
+                const durable=await original.get(key);
+                return {recovered,latest,staleCurrent,freshCurrent,staleWrite,durable};
+            } finally { window.IDBStore=original; }
+        });
+        assert.deepEqual(ownership,{recovered:true,latest:'Paired',staleCurrent:false,freshCurrent:true,
+            staleWrite:false,durable:undefined});
         assert.deepEqual(failures,[]);
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
-            competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true};
+            competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
+            changedWriteReceiptRefused:true,replacementOwnerRefused:true};
     } finally { await context.close(); }
 }
 
