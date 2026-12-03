@@ -20,7 +20,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/storage.runtime.backend.js?v=1e449392208e",
     "js/modules/core/storage.runtime.io.js?v=6ad1dbf847bc",
     "js/modules/core/storage.delta.js?v=e84da1a3101d",
-    "js/modules/core/workspace-metadata-guard.js?v=5d0170368c91",
+    "js/modules/core/workspace-metadata-guard.js?v=3b278870342c",
     "js/modules/core/storage.js?v=2ce7c7a68340",
     "js/modules/core/storage.load.js?v=d9a67191eb78",
     "js/modules/features/edit-history/edit-history.capture.js?v=13e1a9d5e433",

@@ -5,7 +5,7 @@
  * No automatic restore or modification of bookmarks, folder data, or config.
  */
 (function () {
-    if (window.EveWorkspaceMetadataGuard?.revision === 'multi-datapack-2') return;
+    if (window.EveWorkspaceMetadataGuard?.mutationContract === 'acknowledged-v1') return;
     const LEGACY_KEY = 'eveWorkspaceMetadataGuardV1'; // Remains intact, read-only.
     const PREFIX = 'eveWorkspaceMetadataGuardV2:';
     const FIELDS = [
@@ -28,7 +28,7 @@
     let hash = 2166136261;
     for (let i = 0; i < scope.length; i++) { hash ^= scope.charCodeAt(i); hash = Math.imul(hash, 16777619); }
     const idbKey = 'eveWorkspaceMetadataGuardV2_' + (hash >>> 0).toString(16);
-    let accepted = 0, skipped = 0, lastBlocked = '', signature = '';
+    let accepted = 0, skipped = 0, lastBlocked = '';
     const copy = value => JSON.parse(JSON.stringify(value));
     const log = (...args) => console.warn('[EveWorkspaceMetadataGuard]', ...args);
     function empty() {
@@ -42,18 +42,53 @@
                 raw.slots && typeof raw.slots === 'object' && raw.slots[raw.active] ? raw : empty();
         } catch (_) { return empty(); }
     }
-    function save(record) {
+    // Capture the exact local predecessor and keyed authorization before awaiting.
+    // Never overwrite malformed local evidence, or fall back after an IDB refusal.
+    function begin() {
+        const raw = localStorage.getItem(storageKey);
+        const record = raw === null ? empty() : JSON.parse(raw);
+        if (record?.schema !== 'eveos.workspace-metadata.guard.v2' || record.scope !== scope ||
+            !record.slots || !Object.prototype.hasOwnProperty.call(record.slots, record.active) ||
+            !record.slots[record.active]) throw Error('Invalid local predecessor');
+        const storage = window.EveCoreStorage, runtime = window.EveStorageRuntime, db = window.IDBStore;
+        const key = storage?._idbKey?.(idbKey), intent = runtime?.captureOrdinaryWriteIntent?.(key);
+        return {raw,record,storage,runtime,db,key,intent};
+    }
+    function current(owner) {
+        return !!owner.intent && window.EveCoreStorage === owner.storage && window.EveStorageRuntime === owner.runtime &&
+            window.IDBStore === owner.db && owner.runtime.isOrdinaryWriteIntentCurrent(owner.intent,owner.key) &&
+            !window.__eveCoreStartupHold && localStorage.getItem(storageKey) === owner.raw;
+    }
+    function blocked(reason) { skipped++; lastBlocked = reason; log(reason); return false; }
+    async function save(owner, record) {
         const serialized = JSON.stringify(record);
-        try { localStorage.setItem(storageKey, serialized); }
-        catch (e) { skipped++; lastBlocked = 'Snapshot storage failed (quota or unavailable)'; log(lastBlocked, e); return false; }
         try {
-            const storage = typeof getCoreStorage === 'function' ? getCoreStorage() : null;
-            if (storage?.saveJson) Promise.resolve(storage.saveJson(idbKey, record, {
-                skipClone:true, localFallbackKey: storageKey + ':idbFallback'
-            })).then(ok => { if (!ok) log('IndexedDB mirror unacknowledged'); })
-                .catch(e => log('IndexedDB mirror failed',e));
-        } catch (e) { log('IndexedDB mirror failed',e); }
-        return true;
+            if (!current(owner) || !owner.db?.isAvailable?.() || typeof owner.db.setIf !== 'function' || typeof owner.db.get !== 'function' ||
+                typeof owner.runtime.withAcknowledgedLocalGuard !== 'function' ||
+                typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function')
+                return blocked('Workspace metadata authority unavailable');
+            // Serialize cooperating workspace writers; the native conditional transaction
+            // also compares the durable predecessor. No selection lease is held here.
+            return await navigator.locks.request('eve.workspace.metadata.' + owner.key,{mode:'exclusive',ifAvailable:true},async lock => {
+                if (!lock || !current(owner)) return blocked('Workspace metadata predecessor changed');
+                const ok = await owner.db.setIf(owner.key,record,previous => current(owner) &&
+                    (previous === undefined || (owner.raw !== null && JSON.stringify(previous) === owner.raw)),
+                    {requireSelectionAdmission:true});
+                if (ok !== true) return blocked('Workspace metadata durable write refused');
+                const settled = await owner.runtime.withAcknowledgedLocalGuard(owner.db,async () => {
+                    if (!current(owner) || JSON.stringify(await owner.db.get(owner.key)) !== serialized || !current(owner)) return false;
+                    localStorage.setItem(storageKey,serialized);
+                    return true;
+                },owner.intent,owner.key);
+                return settled === true || blocked('Workspace metadata durable write acknowledged; local settlement held');
+            });
+        } catch (e) { return blocked('Workspace metadata write or settlement failed: '+String(e?.message || e)); }
+    }
+    function snapshot(payload,stats,slotId,source) {
+        return Object.assign({schema:'eveos.workspace-metadata.snapshot.v1',
+            recordedAt:new Date().toISOString(),source:String(source || 'config-save'),
+            scope,slotId,workspaceCount:stats.nodes,groupCount:stats.groups,
+            bookmarkCount:stats.bookmarkCount},payload);
     }
     function build(configValue) {
         if (!configValue || !Array.isArray(configValue.workspaces)) return null;
@@ -109,14 +144,13 @@
         result.delete('main');
         return result;
     }
-    function capture(configValue, source) {
+    async function capture(configValue, source) {
+        try {
         if (window.__eveCoreDataLoaded !== true || window.__eveCoreDataLoading === true) return false;
         const payload = build(configValue);
         const stats = validate(payload);
         if (!stats) { skipped++; lastBlocked = 'Invalid or incomplete workspace/bookmark coverage'; log(lastBlocked,source); return false; }
-        const record = read(), slot = record.slots[record.active];
-        const nextSignature = record.active + ':' + stats.bookmarkCount + ':' + JSON.stringify(payload);
-        if (nextSignature === signature) return true;
+        const owner = begin(), record = owner.record, slot = record.slots[record.active];
         const previous = slot.latest || null;
         // This is a RELATIVE guard within this exact scoped slot, not a fixed
         // 303-tab threshold. Preserve recoverable metadata on suspicious resets.
@@ -132,18 +166,18 @@
                 oldBookmarks:previous.bookmarkCount,newBookmarks:stats.bookmarkCount});
             return false;
         }
-        const latest = Object.assign({schema:'eveos.workspace-metadata.snapshot.v1',
-            recordedAt:new Date().toISOString(),source:String(source || 'config-save'),
-            scope,slotId:record.active,workspaceCount:stats.nodes,groupCount:stats.groups,
-            bookmarkCount:stats.bookmarkCount}, payload);
-        // At most two generations per dataset; previous is never replaced by
-        // a failed or incomplete capture. The old v1 key is never overwritten.
-        slot.previous = previous && JSON.stringify(FIELDS.map(k=>previous[k])) !==
-            JSON.stringify(FIELDS.map(k=>payload[k])) ? previous : slot.previous || null;
-        slot.latest = latest;
-        if (!save(record)) return false;
-        signature = nextSignature; accepted++; lastBlocked = '';
+        const samePayload = previous && previous.bookmarkCount === stats.bookmarkCount &&
+            JSON.stringify(FIELDS.map(k=>previous[k])) === JSON.stringify(FIELDS.map(k=>payload[k]));
+        if (!samePayload) {
+            slot.previous = previous && JSON.stringify(FIELDS.map(k=>previous[k])) !==
+                JSON.stringify(FIELDS.map(k=>payload[k])) ? previous : slot.previous || null;
+            slot.latest = snapshot(payload,stats,record.active,source);
+        }
+        if (!await save(owner,record)) return false;
+        if (!samePayload) accepted++;
+        lastBlocked = '';
         return true;
+        } catch (e) { return blocked('Workspace metadata capture failed: '+String(e?.message || e)); }
     }
     function status() {
         const record = read(), slot = record.slots[record.active];
@@ -175,34 +209,27 @@
         const record = read(), slot = record.slots[record.active];
         return slot.latest ? copy(slot.latest) : null;
     }
-    function adoptCurrent(label) {
+    async function adoptCurrent(label) {
         if (window.__eveCoreDataLoaded !== true || window.__eveCoreDataLoading === true)
             throw Error('Core data not loaded; cannot adopt an incomplete datapack');
         const candidate = build(window.eveState?.config), stats = validate(candidate);
         if (!stats) throw Error('Incomplete datapack cannot become a baseline');
-        const record = read(), oldActive = record.active;
+        const owner = begin(), record = owner.record;
         const name = typeof label === 'string' && label.trim() ? label.trim().slice(0,80) : 'Datapack ' + new Date().toISOString();
         const id = 'dataset-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,7);
-        record.slots[id] = {label:name,latest:null,previous:null};
+        if (Object.prototype.hasOwnProperty.call(record.slots,id)) return blocked('Dataset slot collision');
+        record.slots[id] = {label:name,latest:snapshot(candidate,stats,id,'explicit-adopt'),previous:null};
         record.active = id;
-        if (!save(record)) throw Error('Could not save new datapack slot');
-        signature = '';
-        if (!capture(window.eveState.config,'explicit-adopt')) {
-            // Fail closed: restore previous slot selection if adoption failed.
-            record.active = oldActive; delete record.slots[id]; save(record);
-            throw Error('Cannot capture this datapack safely');
-        }
+        if (!await save(owner,record)) return false;
+        accepted++; lastBlocked = '';
         return {id,label:name,workspaceNodes:stats.nodes,bookmarks:stats.bookmarkCount};
     }
-    function selectSlot(id) {
-        const record=read();
+    async function selectSlot(id) {
+        const owner=begin(), record=owner.record;
         if (!Object.prototype.hasOwnProperty.call(record.slots,id)) throw Error('Unknown datapack slot');
-        if (id === record.active) return status();
         record.active = id;
-        if (!save(record)) throw Error('Could not switch metadata slot');
-        signature = '';
-        // Switching only selects metadata slot; never imports or changes EveOS data.
-        // Do not automatically capture a different loaded datapack into it.
+        if (!await save(owner,record)) return false;
+        lastBlocked = '';
         return status();
     }
     function download() {
@@ -215,6 +242,6 @@
         setTimeout(()=>URL.revokeObjectURL(u),10000);
         return a.download;
     }
-    window.EveWorkspaceMetadataGuard = Object.freeze({version:1,revision:'multi-datapack-2',
+    window.EveWorkspaceMetadataGuard = Object.freeze({version:1,revision:'multi-datapack-2',mutationContract:'acknowledged-v1',
         capture,status,slots,currentSnapshot,legacySnapshot,adoptCurrent,selectSlot,download});
 })();
