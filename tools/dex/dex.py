@@ -76,6 +76,10 @@ def main():
         execution.add_argument('--'+name,type=Path,required=True)
     execution.add_argument('--fixture',required=True,choices=sorted(NODE_FIXTURES.keys()|PYTHON_FIXTURES.keys()))
     execution.add_argument('--path',action='append',required=True)
+    browser = sub.add_parser('bind-browser-execution')
+    for name in ('repo','ledger','flow-parser','fixtures','out'):
+        browser.add_argument('--'+name,type=Path,required=True)
+    browser.add_argument('--path',action='append',default=[])
     scorecard = sub.add_parser('scorecard')
     for name in ('repo','ledger','out'):
         scorecard.add_argument('--'+name,type=Path,required=True)
@@ -119,6 +123,9 @@ def main():
     elif args.command=='capture-statement-execution':
         from runtime_statement_evidence import acquire
         acquire(args.repo,args.ledger,args.flow_parser,args.fixture,args.path,args.out)
+    elif args.command=='bind-browser-execution':
+        from browser_execution_evidence import build
+        build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)
     elif args.command=='scorecard':
         from scorecard import run
         review = (args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)

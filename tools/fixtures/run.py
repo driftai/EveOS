@@ -100,7 +100,7 @@ def child(script, args, case, log, timeout):
     need(result.returncode==0, 'FIXTURE_CHILD_FAILED')
 
 
-def run_fixture(row, source, browser_repo, scratch, evidence, identity):
+def run_fixture(row, source, browser_repo, scratch, evidence, identity, *, statement_execution=False):
     adapter=row['adapter']; name=row['id']; case=scratch/name; case.mkdir()
     out=evidence/name; out.mkdir()
     sys.path.insert(0,str(STORAGE)) if str(STORAGE) not in sys.path else None
@@ -109,13 +109,17 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity):
         from drive import run_lane
         from eveos_storage_fixture_inputs import bind_browser_inputs
         binding = bind_browser_inputs(source,identity['commit'],row['lane'],git)
-        result=run_lane(browser_repo,source,case,out,row['lane'])
+        result=run_lane(browser_repo,source,case,out,row['lane'],statement_execution=statement_execution)
         count=len(result['rows'])+sum(len(result[k]['rows']) for k in ('reload','secondTab') if result.get(k))
         count+=sum(len(report['rows']) for report in result.get('hydration',{}).values())
         need(count==row['expected'],'BROWSER_COVERAGE_DRIFT')
-        return {'status':'PASS','observations':count,'directInputs':binding,
+        recorded={'status':'PASS','observations':count,'directInputs':binding,
                 'environment':{'python':sys.version.split()[0],'platform':platform.platform(),
                                'node':result['node'],'playwright':result['playwright'],'chromium':result['chromium']}}
+        if statement_execution:
+            need(result.get('statementExecution',{}).get('schema')==1,'BROWSER_EXECUTION_WITNESS_MISSING')
+            recorded['executionReportSha256']=hashlib.sha256((out/(row['lane']+'-browser.json')).read_bytes()).hexdigest()
+        return recorded
     if adapter=='context-inventory':
         from context_inventory import inventory_from_tree
         value=inventory_from_tree(git(source,'ls-tree','-r','-z',identity['commit'],'--','docs','tools','tests','AGENTS.md','README.md'),identity['commit'])
@@ -148,7 +152,7 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity):
     raise ValueError('UNKNOWN_ADAPTER')
 
 
-def execute(rows, output, browser_repo, allow_heavy, source=ROOT):
+def execute(rows, output, browser_repo, allow_heavy, source=ROOT, *, statement_execution=False):
     need(not any(r['cost']=='heavy' for r in rows) or allow_heavy,'HEAVY_OPT_IN_REQUIRED')
     source=source.resolve();identity=witness(source)
     if browser_repo:
@@ -162,7 +166,8 @@ def execute(rows, output, browser_repo, allow_heavy, source=ROOT):
             name=row['id'];start=time.monotonic()
             print('RUN '+name,flush=True)
             try:
-                results[name]=run_fixture(row,source,browser_repo,scratch,output,identity)
+                results[name]=run_fixture(row,source,browser_repo,scratch,output,identity,
+                                          statement_execution=statement_execution)
             except Exception as exc:
                 results[name]={'status':'FAILED','reason':type(exc).__name__,'detail':str(exc)[:500]}
             results[name]['elapsedSeconds']=round(time.monotonic()-start,3)
@@ -185,6 +190,7 @@ def main():
     parser.add_argument('--capability',action='append',default=[])
     parser.add_argument('--out',type=Path);parser.add_argument('--browser-repo',type=Path)
     parser.add_argument('--allow-heavy',action='store_true')
+    parser.add_argument('--statement-execution',action='store_true',help='Collect exact Chromium statement ranges in browser fixtures')
     args=parser.parse_args();data,ids=catalog()
     if args.command=='list':
         print(json.dumps(data,indent=2));return 0
@@ -192,7 +198,7 @@ def main():
     if args.command=='plan':
         print(json.dumps({'fixtures':rows,'heavyOptInRequired':any(r['cost']=='heavy' for r in rows)},indent=2));return 0
     need(args.out is not None,'EXPLICIT_EXTERNAL_OUTPUT_REQUIRED')
-    return execute(rows,args.out,args.browser_repo,args.allow_heavy)
+    return execute(rows,args.out,args.browser_repo,args.allow_heavy,statement_execution=args.statement_execution)
 
 if __name__=='__main__':
     try:sys.exit(main())

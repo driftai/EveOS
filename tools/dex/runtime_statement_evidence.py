@@ -114,7 +114,18 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         rows = doc['cells']
         require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
                 'Invalid runtime cell population')
-        paths = fixture_files(fixture,exact)|{row['path'] for row in rows}
+        if fixture=='storage-browser':
+            from browser_execution_evidence import inventory
+            scripts,bindings,paths = inventory(repo,ledger['commit'],doc['browserLanes'])
+            require(doc['environment'].keys()==bindings.keys()
+                    and all(doc['environment'][lane]['directInputsSha256']==binding['sha256']
+                            for lane,binding in bindings.items())
+                    and {row['path'] for row in rows}<={path for group in scripts.values() for path in group.values()},
+                    'Browser execution receipt covers different fixtures')
+            paths |= {COLLECTOR}
+        else:
+            paths = fixture_files(fixture,exact)
+        paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
                 'Runtime fixture dependencies differ from the exact tree')
         expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'

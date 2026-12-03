@@ -65,6 +65,22 @@ class AdmissionRegistryTest(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM admissions').fetchone(),(1,))
                 self.assertEqual(db.execute('SELECT count(*) FROM cells').fetchone(),(1,))
 
+    def test_anchored_replay_retention_and_replacement(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            path=root/'canonical.sqlite'
+            row=dict(id='fixture-cell',revision='a'*40)
+            result=dict(commit='b'*40,cells=[row])
+            retained={str(index):f'synthetic signed payload {index}'.encode() for index in range(7)}
+            kwargs=dict(anchor=b'synthetic test trust root',expected_head='EMPTY',retained=retained)
+            first=persist(path,result,{'synthetic':True},**kwargs)
+            self.assertEqual(first,persist(path,result,{'synthetic':True},**kwargs))
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(dict(db.execute('SELECT name,body FROM signed_artifacts')),retained)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError,'missing, rolled back or unanchored'):
+                persist(path,result,{'synthetic':True},**dict(kwargs,expected_head=first['registryReceiptSha256']))
+
 
 if __name__=='__main__':
     unittest.main()

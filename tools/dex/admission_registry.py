@@ -7,8 +7,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
-from cell_review import canonical, read_bounded, require, sha
+from cell_review import ARTIFACT_NAME, HEX, canonical, read_bounded, require, sha, unique_fields
 from cohort_packet import external
+import json
 
 NAMESPACES = {
     'producer':'eveos-dex-packet-v1',
@@ -34,7 +35,7 @@ def key_identity(signature):
     return sha(key)
 
 
-def verify_signatures(result, contents, signer_list, signer_sha256, signatures):
+def verify_signatures(result, contents, signer_list, signer_sha256, signatures, *, retained=None):
     allowed = read_bounded(signer_list.absolute())
     require(sha(allowed)==signer_sha256,'Authorized signer source digest mismatch')
     pins = dict(producer='packetSha256',reviewer='reviewSha256',admitter='authoritySha256')
@@ -57,14 +58,53 @@ def verify_signatures(result, contents, signer_list, signer_sha256, signatures):
                                  capture_output=True,timeout=15,check=False)
             require(run.returncode==0,'Detached signature was not authorized for role: '+role)
             verified[role] = dict(principal=principal,keySha256=key,signatureSha256=sha(signature))
+            if retained is not None:
+                retained[role+'.json'] = contents[role]
+                retained[role+'.sig'] = signature
     require(len({row['keySha256'] for row in verified.values()})==3,
             'Producer, reviewer and admission authority must use distinct signing keys')
+    if retained is not None:
+        retained['allowed_signers'] = allowed
     return dict(allowedSignersSha256=signer_sha256,signatures=verified)
 
 
-def persist(path, result, verification):
+def pinned_registry(path, anchor_file, digest, signer_digest):
+    raw=read_bounded(anchor_file.absolute())
+    require(sha(raw)==digest,'Operator registry anchor digest mismatch')
+    anchor=json.loads(raw,object_pairs_hook=unique_fields)
+    require(anchor.get('schema')=='eveos.dex.registry-anchor.v1'
+            and ARTIFACT_NAME.fullmatch(anchor.get('registryId',''))
+            and Path(anchor['registryPath'])==path
+            and anchor.get('allowedSignersSha256')==signer_digest,'Registry path or signer policy differs from operator anchor')
+    return raw
+
+
+def anchor_state(db, anchor, expected, receipt):
+    require(expected=='EMPTY' or isinstance(expected,str) and HEX.fullmatch(expected),
+            'An external expected registry head is required')
+    db.execute('CREATE TABLE IF NOT EXISTS trust (singleton INTEGER PRIMARY KEY CHECK(singleton=1), anchor BLOB, head TEXT)')
+    db.execute('CREATE TABLE IF NOT EXISTS ancestry (receipt TEXT PRIMARY KEY REFERENCES admissions(digest), predecessor TEXT)')
+    current=db.execute('SELECT anchor,head FROM trust WHERE singleton=1').fetchone()
+    if current is None:
+        require(expected=='EMPTY' and db.execute('SELECT count(*) FROM admissions').fetchone()[0]==0,
+                'Registry is missing, rolled back or unanchored')
+        db.execute('INSERT INTO trust(singleton,anchor,head) VALUES(1,?,?)',(anchor,'EMPTY'))
+        return 'EMPTY'
+    require(current[0]==anchor,'Registry trust identity differs from the external anchor')
+    prev=db.execute('SELECT predecessor FROM ancestry WHERE receipt=?',(receipt,)).fetchone()
+    require(current[1]==expected or current[1]==receipt and prev==(expected,),
+            'Registry head differs from the externally expected head')
+    return current[1]
+
+
+def persist(path, result, verification, *, anchor=None, expected_head=None, retained=None):
     require(path.is_absolute() and path.resolve()==path,'Admission registry must use its canonical path')
-    record = canonical(dict(admission=result,authorityVerification=verification))
+    artifact_pins={name:sha(data) for name,data in sorted((retained or {}).items())}
+    wrapper=dict(admission=result,authorityVerification=verification)
+    if anchor is not None:
+        require(retained and len(retained)==7,'Anchored admission requires the exact signed artifacts')
+        wrapper.update(registryAnchorSha256=sha(anchor),artifactHashes=artifact_pins)
+    record = canonical(wrapper)
     receipt = sha(record)
     with closing(sqlite3.connect(path,timeout=15,isolation_level=None)) as db:
         db.execute('PRAGMA foreign_keys=ON')
@@ -81,6 +121,11 @@ def persist(path, result, verification):
                 db.execute(f'PRAGMA user_version={REGISTRY_VERSION}')
             else:
                 require(version==REGISTRY_VERSION,'Unsupported admission registry schema')
+            head=anchor_state(db,anchor,expected_head,receipt) if anchor is not None else None
+            if anchor is not None:
+                db.execute('''CREATE TABLE IF NOT EXISTS signed_artifacts (
+                           receipt TEXT REFERENCES admissions(digest), name TEXT NOT NULL, body BLOB NOT NULL,
+                           PRIMARY KEY(receipt,name))''')
             existing = db.execute('SELECT body FROM admissions WHERE digest=?',(receipt,)).fetchone()
             cells = [(row['id'],result['commit'],row['revision'],receipt) for row in result['cells']]
             if existing is None:
@@ -89,9 +134,17 @@ def persist(path, result, verification):
                     conflict = db.execute('SELECT receipt FROM cells WHERE cell=? AND snapshot=?',row[:2]).fetchone()
                     require(conflict is None,'A different receipt already covers this cell and snapshot')
                     db.execute('INSERT INTO cells(cell,snapshot,revision,receipt) VALUES (?,?,?,?)',row)
+                if anchor is not None:
+                    db.execute('INSERT INTO ancestry(receipt,predecessor) VALUES (?,?)',(receipt,head))
+                    db.execute('UPDATE trust SET head=? WHERE singleton=1',(receipt,))
+                    db.executemany('INSERT INTO signed_artifacts(receipt,name,body) VALUES (?,?,?)',
+                                   [(receipt,name,data) for name,data in retained.items()])
             else:
                 stored = db.execute('SELECT cell,snapshot,revision,receipt FROM cells WHERE receipt=?',(receipt,)).fetchall()
                 require(existing==(record,) and sorted(stored)==sorted(cells),'Stored admission replay differs')
+                if anchor is not None:
+                    evidence=dict(db.execute('SELECT name,body FROM signed_artifacts WHERE receipt=?',(receipt,)))
+                    require(evidence==retained,'Retained signed evidence differs')
             db.commit()
         except BaseException:
             db.rollback()
@@ -107,10 +160,13 @@ def register(args, result):
         'admitter':read_bounded(args.authority.absolute()),
     }
     signatures = {role:getattr(args,role+'_signature') for role in NAMESPACES}
-    verified = verify_signatures(result,contents,args.allowed_signers,args.allowed_signers_sha256,signatures)
     registry = external(args.registry,args.repo)
     target = external(args.out,args.repo)
     require(target!=registry,'Registry and export must have distinct paths')
-    output = canonical(dict(result,**persist(registry,result,verified)))
+    retained = {}
+    anchor=pinned_registry(registry,args.registry_anchor,args.registry_anchor_sha256,args.allowed_signers_sha256)
+    verified=verify_signatures(result,contents,args.allowed_signers,args.allowed_signers_sha256,signatures,retained=retained)
+    output=canonical(dict(result,**persist(registry,result,verified,anchor=anchor,
+                                         expected_head=args.expected_registry_head,retained=retained)))
     write_result(target,output)
     return sha(output)

@@ -17,6 +17,25 @@ from runtime_statement_evidence import convert_ranges, mapped
 
 
 class RuntimeStatementEvidenceTest(unittest.TestCase):
+    def test_browser_coverage_rejects_aliases_and_out_of_bounds_ranges(self):
+        collector = Path(__file__).resolve().parents[1]/'fixtures/storage/statement_coverage.cjs'
+        program = """
+          const assert = require('node:assert/strict');
+          const {eligibleScript,rangesFor}=require(process.argv[1]);
+          const url='http://127.0.0.1:1234/test.js';
+          const event={url,startLine:0,startColumn:0,executionContextAuxData:{isDefault:true}};
+          const bound={path:'test.js'}, served=new Set([url]);
+          assert.equal(eligibleScript(event,bound,served),true);
+          for (const mutation of [{hasSourceURL:true},{sourceMapURL:'generated.map'},{startLine:2},
+            {executionContextAuxData:{isDefault:false}},{url:'http://127.0.0.1:1234/impostor.js'}]){
+              assert.equal(!!eligibleScript({...event,...mutation},bound,served),false);
+          }
+          const r=(startOffset,endOffset,count)=>({startOffset,endOffset,count});
+          const functions=[{functionName:'f',isBlockCoverage:true,ranges:[r(0,15,1),r(4,7,0),r(5,6,1),r(9,20,1)]}];
+          assert.deepEqual(rangesFor(functions,15),[['ENTRY',0,15]]);
+        """
+        subprocess.run(['node','-e',program,str(collector)],check=True,capture_output=True,timeout=15)
+
     @unittest.skipUnless(sys.version_info[:2]>=(3,11),'Requires exact CPython opcode positions')
     def test_python_same_line_async_and_transformed_code(self):
         source = b'''async def run(flag):

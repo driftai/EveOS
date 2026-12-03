@@ -181,9 +181,10 @@ def add_arguments(sub):
             for key in ('review-sha256','authority-sha256'):
                 cmd.add_argument('--'+key,required=True)
         if name=='register-admission-cohort':
-            for key in ('registry','allowed-signers','producer-signature','reviewer-signature','admitter-signature'):
+            for key in ('registry','registry-anchor','allowed-signers','producer-signature','reviewer-signature','admitter-signature'):
                 cmd.add_argument('--'+key,type=Path,required=True)
-            cmd.add_argument('--allowed-signers-sha256',required=True)
+            for key in ('allowed-signers-sha256','registry-anchor-sha256','expected-registry-head'):
+                cmd.add_argument('--'+key,required=True)
         if name=='replay-admission-cohort':
             cmd.add_argument('--receipt',type=Path,required=True)
             cmd.add_argument('--receipt-sha256',required=True)

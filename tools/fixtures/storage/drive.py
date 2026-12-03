@@ -10,7 +10,7 @@ def check_browser_rows(report, names, error):
         raise RuntimeError(error)
 
 
-def run_lane(repo,clone,t,out,lane):
+def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
     case=t/('http-case-'+lane);case.mkdir();ready=t/('server-ready-'+lane+'.json')
     env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}}
     env.update(PYTHONDONTWRITEBYTECODE='1')
@@ -23,10 +23,24 @@ def run_lane(repo,clone,t,out,lane):
                 time.sleep(.1)
             port=json.loads(ready.read_bytes())['port'];assert isinstance(port,int) and 0<port<65536
             print(f'FIXTURE_SERVER {lane} | PID {child.pid} | 127.0.0.1:{port}',flush=True)
+            options=[]
+            if statement_execution:
+                from eveos_storage_fixture_inputs import browser_scripts, read_inventory
+                bindings=browser_scripts(read_inventory(clone),lane)
+                spec=case/'statement-sources.json'
+                spec.write_text(json.dumps({route:dict(path=path,sha256=hashlib.sha256((clone/path).read_bytes()).hexdigest())
+                                            for route,path in bindings.items()}),encoding='utf-8')
+                options.append(str(spec))
             with (out/(lane+'-browser.log')).open('wb') as b:
-                result=subprocess.run(['node',str(H/'browser.cjs'),str(repo),f'http://127.0.0.1:{port}/',str(out/(lane+'-browser.json')),lane],cwd=case,env=env,stdout=b,stderr=subprocess.STDOUT,timeout=200)
+                result=subprocess.run(['node',str(H/'browser.cjs'),str(repo),f'http://127.0.0.1:{port}/',str(out/(lane+'-browser.json')),lane,*options],cwd=case,env=env,stdout=b,stderr=subprocess.STDOUT,timeout=200)
             if result.returncode:raise RuntimeError('Browser qualification exited '+str(result.returncode))
             data=json.loads((out/(lane+'-browser.json')).read_bytes())
+            from eveos_storage_fixture_inputs import browser_scripts, read_inventory
+            expected_routes=browser_scripts(read_inventory(clone),lane)
+            initialization=data['initialization']
+            order=initialization['scriptOrder']
+            if len(order)!=len(expected_routes) or set(order)!=set(expected_routes) or order[-1]!='/probe.js' or not all(initialization['dependencies'].values()):
+                raise RuntimeError('Browser initialization report differs from the mounted scripts: '+lane)
             expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
             if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
             if lane=='store':

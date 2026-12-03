@@ -46,6 +46,22 @@ class CatalogTests(unittest.TestCase):
         data = read_inventory(r.ROOT)
         self.assertEqual(data['probes']['store'],data['probes']['store-apply'])
 
+    def test_storage_minimum_initializers_and_store_order(self):
+        for mutate, message in (
+            (lambda data:data['browserRoutes']['core'].pop('/core/storage.runtime.io.js'),'required routes'),
+            (lambda data:data['browserRoutes']['modules'].pop('/module/shared.js'),'required routes'),
+            (lambda data:data['storePaths'].reverse(),'Store owner must follow'),
+        ):
+            data=read_inventory(r.ROOT)
+            mutate(data)
+            with self.assertRaisesRegex(ValueError,message):
+                read_inventory(r.ROOT,lambda _:json.dumps(data))
+        data=read_inventory(r.ROOT)
+        modules=data['browserRoutes']['modules']
+        codec,full='/module/capture.codec.js','/module/capture.full.js'
+        modules[codec],modules[full]=modules[full],modules[codec]
+        self.assertEqual(read_inventory(r.ROOT,lambda _:json.dumps(data)),data)
+
     def test_browser_obligation_binds_committed_routes_and_runner(self):
         lane = 'selection-store'
         manifest = r.ROOT/INVENTORY

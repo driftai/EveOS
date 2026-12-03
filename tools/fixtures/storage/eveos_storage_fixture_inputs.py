@@ -8,6 +8,7 @@ COMMON = (
     INVENTORY, 'tools/fixtures/catalog.json', 'tools/fixtures/run.py',
     'tools/fixtures/storage/eveos_storage_fixture_inputs.py', 'tools/fixtures/storage/drive.py',
     'tools/fixtures/storage/browser.cjs', 'tools/fixtures/storage/server.py',
+    'tools/fixtures/storage/statement_coverage.cjs',
     'tools/fixtures/storage/browser-contracts.json', 'tools/smoke/modular_storage_facade_smoke.py',
     'server_modules/eve_state_store.py',
 )
@@ -25,7 +26,8 @@ PROBE_NAMES = dict(zip(LANES, (
     'settings-probe.js', 'selection-browser-probe.js', 'selection-store-probe.js', 'core-persist-probe.js',
 )))
 REQUIRED_ROUTES = {
-    'modules': {'/module/api.store.js'},
+    'modules': {'/module/api.store.js','/module/shared.js'},
+    'core': {'/core/storage.runtime.io.js'},
     'settings': {'/module/core.js'},
     'audio': {'/audio-recovery.js', '/audio-mirror.js'},
 }
@@ -73,6 +75,8 @@ def read_inventory(source, read=None):
         raise ValueError('Storage fixture route conflicts with a reserved route')
     if list(routes['idb'].items()) != list(IDB_ROUTES.items()):
         raise ValueError('Storage fixture IndexedDB entry and promotion routes must have exact owners and order')
+    if store[-1]!='js/modules/features/data-state/data-state.core.js':
+        raise ValueError('Storage fixture Store owner must follow its declared helpers')
     directory = 'tools/fixtures/storage/'
     if data['storeSeed'] != directory+'store-seed.js' or any(probes[lane] != directory+name for lane,name in PROBE_NAMES.items()):
         raise ValueError('Storage fixture probe ownership is malformed')
