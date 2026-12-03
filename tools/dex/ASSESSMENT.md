@@ -103,3 +103,8 @@ hashed artifacts. A literal npm entry point provides evidence of a declared role
 target revision. It neither proves execution nor resolves an otherwise missing graph connection.
 Source-derived statement scopes report directly witnessed unreachability and unresolved sites
 without treating other statements as proven reachable.
+
+Documentation file-link evidence measures unambiguous literal relative destinations in readable
+Markdown files. It validates a regular tracked target at the exact snapshot. The measurement
+excludes examples, absolute and external references, fragments, directory links and unsupported
+Markdown constructs. It does not evaluate page usefulness, citation accuracy or anchor validity.

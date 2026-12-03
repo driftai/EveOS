@@ -105,6 +105,28 @@ class GenesisContract(unittest.TestCase):
         r=self.scan(); self.assertEqual(r['inventoryCount'],12)
         self.assertEqual(r['categories']['gitlink'],1); self.assertEqual(r['categories']['symlink'],1)
 
+    def test_documentation_destination_scope_is_exact_and_skips_examples(self):
+        from documentation_observations import observations
+        from snapshot import snapshot
+        self.write('docs/check.md', b'''[positive](../tools/demo/a.js)
+[broken](missing.md)
+~~~
+[ignored](example.md)
+~~~
+    [indented](sample.md)
+<!-- [comment](example.md) -->
+[anchor](missing.md#heading)
+''')
+        self.git('add','docs/check.md')
+        self.git('commit','-qm','Documentation destination controls')
+        _,_,entries = snapshot(self.root)
+        self.write('docs/missing.md',b'Untracked file must not satisfy the Git destination\n')
+        per_document,counts = observations(self.root,entries)
+        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(2,1,1))
+        links = per_document['docs/check.md']['links']
+        self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
+                         [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL')])
+
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json
         from cell_review import canonical

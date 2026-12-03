@@ -9,6 +9,7 @@ from assessment import assess as assess_candidates
 from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
 from discovery import enrich
+from documentation_observations import observations as documentation_observations
 from interconnectivity import build as build_contexts, context_index
 from invalidation import plan
 from ledger import validate
@@ -113,7 +114,7 @@ def command_roles(repo, entries, graph):
     return registrations(raw,paths[manifest.path],paths)
 
 
-def render(ledger, graph, contexts, structure, proposed, reviewed, candidates, roles, prior=None, impacts=None):
+def render(ledger, graph, contexts, structure, documents, proposed, reviewed, candidates, roles, prior=None, impacts=None):
     incoming = {row['id']:row for row in prior['records']} if prior else {}
     impacted = {row['id']:row['reasons'] for row in impacts['candidates']} if impacts else {}
     _, memberships, _, _ = context_index(contexts)
@@ -147,6 +148,10 @@ def render(ledger, graph, contexts, structure, proposed, reviewed, candidates, r
             if measured:
                 clause['proposedScope'] = measured
                 status['proposedScopes'] += 1
+            if kind=='documentation-vitality' and path in documents:
+                witness = documents[path]
+                clause['reproducibleObservation'] = dict(unit=witness['unit'],revision=witness['revision'],
+                    eligible=len(witness['links']),failed=sum(link['result']=='FAIL' for link in witness['links']))
             if kind=='dead-file' and role_ids:
                 clause['registeredCommandRoles'] = role_ids
             if kind=='structural-hygiene' and path in structure:
@@ -205,18 +210,19 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     roles, role_stats = command_roles(repo,entries,graph)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
-    rows, summary = render(ledger,graph,context,structural_observations(repo,entries),proposed,reviewed,
-                           candidates,roles,prior,impacts)
+    documents, document_counts = documentation_observations(repo,entries)
+    rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
+                           proposed,reviewed,candidates,roles,prior,impacts)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
-                 'cell-scorecard.jsonl':raw}
+                 'documentation-file-links.json':canonical(documents),'cell-scorecard.jsonl':raw}
     if impacts is not None:
         artifacts['impact.json'] = canonical(impacts)
     summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,
                    graphSha256=sha(artifacts['graph.json']),cellRowsSha256=sha(raw),
                    artifactHashes={name:sha(data) for name,data in artifacts.items()},
-                   commandRoleStats=role_stats,registeredTargetCells=len(retained),
+                   commandRoleStats=role_stats,registeredTargetCells=len(retained),documentationFileLinks=document_counts,
                    cellsWithMissingGraphConnectionsAndRegisteredCommands=len(missing & retained),
                    relationshipReviewCounts={name:len(ids) for name,ids in queues.items()})
     out.mkdir(parents=True,exist_ok=False)
