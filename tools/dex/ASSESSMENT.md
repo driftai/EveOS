@@ -108,3 +108,9 @@ Documentation file-link evidence measures unambiguous literal relative destinati
 Markdown files. It validates a regular tracked target at the exact snapshot. The measurement
 excludes examples, absolute and external references, fragments, directory links and unsupported
 Markdown constructs. It does not evaluate page usefulness, citation accuracy or anchor validity.
+
+To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
+`--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,
+catalog, fixture counts and exact direct input objects. The result is producer evidence associated
+with those input cells. Test execution for every input, complete dependency coverage and
+independent qualification require separate evidence.

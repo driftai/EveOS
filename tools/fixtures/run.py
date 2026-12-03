@@ -171,7 +171,9 @@ def execute(rows, output, browser_repo, allow_heavy, source=ROOT):
     unchanged=witness(source)==identity
     states={x['status'] for x in results.values()}
     status='FAILED' if 'FAILED' in states or not unchanged else 'CHARACTERIZED' if 'CHARACTERIZED' in states else 'PASS'
-    dump(output/'summary.json',{'schema':1,'status':status,'source':identity,'sourceUnchanged':unchanged,'catalogSha256':hashlib.sha256((HERE/'catalog.json').read_bytes()).hexdigest(),'results':results})
+    catalog_object = git(source,'show',identity['commit']+':tools/fixtures/catalog.json')
+    dump(output/'summary.json',{'schema':1,'status':status,'source':identity,'sourceUnchanged':unchanged,
+                               'catalogSha256':hashlib.sha256(catalog_object).hexdigest(),'results':results})
     print('FIXTURE_BATCH_'+status,flush=True)
     return 1 if status=='FAILED' else 3 if status=='CHARACTERIZED' else 0
 

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from assessment import assess as assess_candidates
 from awareness import build_graph
@@ -114,7 +115,50 @@ def command_roles(repo, entries, graph):
     return registrations(raw,paths[manifest.path],paths)
 
 
-def render(ledger, graph, contexts, structure, documents, proposed, reviewed, candidates, roles, prior=None, impacts=None):
+def fixture_observations(repo, ledger, binding):
+    if binding is None:
+        return {}, None
+    path, expected = binding
+    raw = read_bounded(path.absolute())
+    require(sha(raw)==expected, 'Fixture receipt pin mismatch')
+    receipt = json.loads(raw,object_pairs_hook=unique_fields)
+    commit, tree = ledger['commit'], ledger['tree']
+    require(receipt.get('schema')==1 and receipt.get('status')=='PASS' and receipt.get('sourceUnchanged') is True
+            and receipt.get('source')==dict(commit=commit,tree=tree), 'Fixture evidence is stale or not qualified')
+    catalog_raw = git(repo,'show',commit+':tools/fixtures/catalog.json')
+    require(sha(catalog_raw)==receipt.get('catalogSha256'), 'Fixture catalog identity mismatch')
+    catalog = json.loads(catalog_raw,object_pairs_hook=unique_fields)
+    definitions = {item['id']:item for item in catalog['fixtures']}
+    require(len(definitions)==len(catalog['fixtures']) and isinstance(receipt['results'],dict)
+            and receipt['results'].keys()<=definitions.keys(), 'Unknown fixture in scorecard receipt')
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'fixtures/storage'))
+    try:
+        from eveos_storage_fixture_inputs import bind_browser_inputs
+    finally:
+        sys.path.pop(0)
+    rows, findings = defaultdict(list), []
+    for name, result in sorted(receipt['results'].items()):
+        definition = definitions[name]
+        if definition['adapter']!='browser':
+            continue
+        binding = bind_browser_inputs(repo,commit,definition['lane'],git)
+        environment = result.get('environment')
+        require(result.get('status')=='PASS' and result.get('observations')==definition['expected']
+                and result.get('directInputs')==binding and isinstance(environment,dict)
+                and all(isinstance(environment.get(key),str) and environment[key] for key in
+                        ('python','platform','node','playwright','chromium')),
+                'Fixture direct inputs or observations differ: '+name)
+        observation = dict(fixture=name,observations=result['observations'],inputSha256=binding['sha256'],
+                           closure=binding['closure'],receiptSha256=expected)
+        findings.append(dict(observation,environment=environment,directInputCount=len(binding['entries'])))
+        for entry in binding['entries']:
+            rows[entry['path']].append(observation)
+    require(findings, 'Receipt has no measured browser fixture')
+    return rows,dict(receiptSha256=expected,fixturePassCount=len(findings),boundCells=len(rows),fixtures=findings)
+
+
+def render(ledger, graph, contexts, structure, documents, fixture_links,
+           proposed, reviewed, candidates, roles, prior=None, impacts=None):
     incoming = {row['id']:row for row in prior['records']} if prior else {}
     impacted = {row['id']:row['reasons'] for row in impacts['candidates']} if impacts else {}
     _, memberships, _, _ = context_index(contexts)
@@ -152,6 +196,8 @@ def render(ledger, graph, contexts, structure, documents, proposed, reviewed, ca
                 witness = documents[path]
                 clause['reproducibleObservation'] = dict(unit=witness['unit'],revision=witness['revision'],
                     eligible=len(witness['links']),failed=sum(link['result']=='FAIL' for link in witness['links']))
+            if kind=='test-vitality' and path in fixture_links:
+                clause['producerFixtureObservations'] = fixture_links[path]
             if kind=='dead-file' and role_ids:
                 clause['registeredCommandRoles'] = role_ids
             if kind=='structural-hygiene' and path in structure:
@@ -191,7 +237,7 @@ def render(ledger, graph, contexts, structure, documents, proposed, reviewed, ca
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
 
 
-def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None):
+def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, fixture_binding=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
@@ -211,8 +257,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
     documents, document_counts = documentation_observations(repo,entries)
+    fixture_links, fixture_report = fixture_observations(repo,ledger,fixture_binding)
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
-                           proposed,reviewed,candidates,roles,prior,impacts)
+                           fixture_links,proposed,reviewed,candidates,roles,prior,impacts)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
@@ -222,7 +269,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,
                    graphSha256=sha(artifacts['graph.json']),cellRowsSha256=sha(raw),
                    artifactHashes={name:sha(data) for name,data in artifacts.items()},
-                   commandRoleStats=role_stats,registeredTargetCells=len(retained),documentationFileLinks=document_counts,
+                   commandRoleStats=role_stats,registeredTargetCells=len(retained),documentationFileLinks=document_counts,producerFixtureEvidence=fixture_report,
                    cellsWithMissingGraphConnectionsAndRegisteredCommands=len(missing & retained),
                    relationshipReviewCounts={name:len(ids) for name,ids in queues.items()})
     out.mkdir(parents=True,exist_ok=False)
