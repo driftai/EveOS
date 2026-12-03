@@ -68,3 +68,16 @@ revision. Eligible sites without a witness remain unresolved, and unsupported,
 excluded, oversized or unparseable source keeps its explicit measurement
 state. These units cover only the direct-suite statement scope. Whole-clause
 eligibility and scores still require independent semantic review.
+
+An independent v2 scope can use `unit: "direct-suite-statement-sites"` for
+`dead-code` and a `basis` object with `kind: "direct-suite-statement-sites"`,
+`analyzerSha256` over the canonical `summary.statementAnalyzer` object, and
+`measurementSha256` over the row's canonical `statementUnits` object. List
+all unit IDs in source order as `statement-1`, `statement-2`, and so on. Use
+the existing canonical JSON encoding and pinned scope, review, witness and
+authority files. Invoke `review-cells` with the same `--flow-parser`. The
+gate rebuilds the inventory from the committed source and checks the
+analyzer against the reviewed tree using LF-normalized analyzer text.
+It rejects omitted units and PASS
+claims that conflict with a direct unreachable witness. This certifies the
+declared statement inventory only. Whole-clause applicability stays held.

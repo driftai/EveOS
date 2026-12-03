@@ -10,13 +10,19 @@ from cell_review import canonical, require, sha
 from classification import classify
 from flow_evidence import bounded, empty, python_sites
 from js_measurement import EXTENSIONS, PARSER_SHA
+from snapshot import git
 
 
 SCHEMA = 'eveos.dex.review-statement-units.v1'
 MAX_UNITS = 4096
 SENSOR = Path(__file__).with_name('flow_sensor.cjs')
 ANALYZER_FILES = ('review_pack.py', 'review_pack_measurement.py', 'flow_evidence.py',
-                  'flow_sensor.cjs', 'js_measurement.py', 'awareness.py', 'classification.py')
+                  'flow_sensor.cjs', 'js_measurement.py', 'awareness.py', 'classification.py',
+                  'cell_review.py', 'snapshot.py')
+
+
+def analyzer_hash(data):
+    return sha(data.replace(b'\r\n', b'\n'))
 
 
 class StatementUnits:
@@ -26,9 +32,10 @@ class StatementUnits:
         self.env = {key: value for key, value in os.environ.items()
                     if key.upper() not in ('NODE_OPTIONS', 'NODE_PATH')}
         self.identity = dict(schema=SCHEMA, parserSha256=PARSER_SHA, maxUnitsPerCell=MAX_UNITS,
+                             analyzerLineEndings='LF',
                              python=list(sys.version_info[:3]),
                              node=subprocess.check_output(['node', '--version'], env=self.env, timeout=10).decode('ascii').strip(),
-                             analyzers={name: sha(SENSOR.with_name(name).read_bytes()) for name in ANALYZER_FILES})
+                             analyzers={name: analyzer_hash(SENSOR.with_name(name).read_bytes()) for name in ANALYZER_FILES})
         self.jobs = []
         self.results = {}
 
@@ -88,3 +95,30 @@ class StatementUnits:
                            for ordinal, unit in enumerate(units, 1)],
                     provenUnreachableSites=flow['provenUnreachableSites'], unknownSites=flow['unknownSites'],
                     witnesses=flow['witnesses'])
+
+
+def measure_review_scopes(repo, entries, ledger, scope, parser):
+    """Recompute requested units from the pinned Git tree, never from the working copy."""
+    scoped = {row['id'] for row in scope['scopes'] if row.get('basis') is not None}
+    if not scoped:
+        return {}
+    require(parser is not None, 'A pinned flow parser is required for source-derived scope')
+    analyzer = StatementUnits(parser)
+    by_path = {entry.path: entry for entry in entries}
+    for name, digest in analyzer.identity['analyzers'].items():
+        entry = by_path.get('tools/dex/'+name)
+        require(entry is not None and entry.mode == '100644' and entry.kind == 'blob'
+                and analyzer_hash(git(repo, 'cat-file', 'blob', entry.oid)) == digest,
+                'Statement analyzer does not match reviewed tree: '+name)
+    paths = {record['id']: record['path'] for record in ledger['records'] if record['state'] == 'active'}
+    require(scoped <= paths.keys(), 'Source-derived scope includes foreign identity')
+    require(len(scoped) <= 64, 'Source-derived scope verification is bounded to 64 cells per review')
+    for cid in sorted(scoped):
+        entry = by_path[paths[cid]]
+        reason = read_reason(entry, {'category': classify(entry)[1]})
+        raw = None if reason else git(repo, 'cat-file', 'blob', entry.oid)
+        require(raw is None or len(raw) == entry.size, 'Scope source object size mismatch')
+        analyzer.add(entry, raw)
+    results = analyzer.finish()
+    fingerprint = sha(canonical(analyzer.identity))
+    return {cid: dict(analyzerSha256=fingerprint, measurement=results[paths[cid]]) for cid in scoped}

@@ -9,6 +9,7 @@ import uuid
 from cell_review import CLAUSES, canonical, sha
 from ledger import seed
 from review_pack import run
+from review_pack_measurement import ANALYZER_FILES, measure_review_scopes
 from snapshot import git, snapshot
 
 
@@ -91,6 +92,34 @@ class ReviewPackTest(unittest.TestCase):
             bad_parser.write_text('untrusted',encoding='utf-8')
             with self.assertRaisesRegex(ValueError,'Parser hash mismatch'):
                 run(repo,commit,ledger,paths,None,1,root/'wrong-parser',flow_parser=bad_parser)
+
+
+    def test_reviewer_resolves_same_units_from_exact_analyzer_tree(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            git(repo,'init','--quiet')
+            tool_folder = repo/'tools'/'dex'
+            tool_folder.mkdir(parents=True)
+            for name in ANALYZER_FILES:
+                (tool_folder/name).write_bytes(Path(__file__).with_name(name).read_bytes())
+            (repo/'owner.py').write_text('def owner():\n    raise ValueError()\n    report()\n',encoding='utf-8')
+            git(repo,'add','.')
+            git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                'commit','--quiet','-m','Pinned analyzer')
+            commit,tree,entries = snapshot(repo)
+            ledger = seed(commit,tree,entries,{e.path:str(uuid.uuid4()) for e in entries})
+            cid = next(row['id'] for row in ledger['records'] if row['path']=='owner.py')
+            scope = {'scopes':[{'id':cid,'basis':{}}]}
+            parser = Path(os.environ['DEX_TEST_PARSER'])
+            with self.assertRaisesRegex(ValueError,'pinned flow parser'):
+                measure_review_scopes(repo,entries,ledger,scope,None)
+            exact = measure_review_scopes(repo,entries,ledger,scope,parser)
+            self.assertEqual(exact[cid]['measurement']['provenUnreachableSites'],1)
+            (repo/'owner.py').write_text('report()',encoding='utf-8')
+            self.assertEqual(measure_review_scopes(repo,entries,ledger,scope,parser),exact)
+            missing_analyzer = [entry for entry in entries if not entry.path.endswith('/flow_sensor.cjs')]
+            with self.assertRaisesRegex(ValueError,'does not match reviewed tree'):
+                measure_review_scopes(repo,missing_analyzer,ledger,scope,parser)
 
 
 if __name__=='__main__':

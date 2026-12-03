@@ -151,13 +151,14 @@ def assess(entries, ledger, review, review_hash):
     return rows,report
 
 
-def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=None, authority_digest=None):
+def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=None, authority_digest=None, *, flow_parser=None):
     commit,tree,entries = snapshot(repo, ref)
     ledger_raw = read_bounded(ledger_path)
     ledger = json.loads(ledger_raw, object_pairs_hook=unique_fields)
     require((ledger['commit'],ledger['tree']) == (commit,tree), 'Ledger references a different snapshot')
     require((authority_file is None) == (authority_digest is None), 'Authority file and exact digest are required together')
     if authority_file is None:
+        require(flow_parser is None, 'Source-derived scope requires independent review authority')
         review = trusted_review(review_dir, expected_hash)
         require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
         rows,report = assess(entries,ledger,review,expected_hash)
@@ -165,7 +166,9 @@ def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=N
         from cell_review_policy import assess as assess_pinned, load_review
         scope,review,witnesses = load_review(review_dir.resolve(),expected_hash,authority_file,authority_digest)
         require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
-        rows,report = assess_pinned(entries,ledger,scope,review,witnesses)
+        from review_pack_measurement import measure_review_scopes
+        measured_scopes = measure_review_scopes(repo,entries,ledger,scope,flow_parser)
+        rows,report = assess_pinned(entries,ledger,scope,review,witnesses,measured_scopes=measured_scopes)
         report.update(reviewSha256=expected_hash,scopeSha256=review['scopeSha256'],
                       authoritySha256=authority_digest,reviewer=review['reviewer'],producer=review['producer'])
     out = out.resolve()

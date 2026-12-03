@@ -76,6 +76,32 @@ class PinnedReviewContract(unittest.TestCase):
         self.assertIn('CLAUSE_DENOMINATOR_UNVERIFIED',row['holds'])
         self.assertEqual(report['wholeClauseBounds']['dead-code'],[0,100])
 
+    def test_source_derived_scope_rejects_cherry_picks_and_contradictions(self):
+        scoped = next(row for row in self.scope['scopes'] if row['kind']=='dead-code')
+        observation = self.witnesses['observations.json',scoped['id'],'dead-code']
+        ref = next(row for row in self.review['cells'][0]['clauses'] if row['kind']=='dead-code')
+        units = [dict(ordinal=1,observation='UNRESOLVED'),dict(ordinal=2,observation='DIRECTLY_UNREACHABLE')]
+        measurement = dict(state='MEASURED',units=units)
+        measured = {scoped['id']:dict(analyzerSha256='4'*64,measurement=measurement)}
+        scoped.update(unit='direct-suite-statement-sites',units=['statement-1','statement-2'],
+                      basis=dict(kind='direct-suite-statement-sites',analyzerSha256='4'*64,
+                                 measurementSha256=sha(canonical(measurement))))
+        def check(units, results):
+            scoped['units'] = units
+            observation.update(scopeFingerprint=sha(canonical(scoped)),results=results)
+            ref['claimSha256'] = sha(canonical(observation))
+            return assess(self.entries,self.ledger,self.scope,self.review,self.witnesses,measured_scopes=measured)
+        rows, report = check(['statement-1','statement-2'],{'statement-1':'PASS','statement-2':'FAIL'})
+        self.assertEqual(report['sourceDerivedScopes'],1)
+        self.assertEqual(report['wholeClauseBounds']['dead-code'],[0,100])
+        self.assertEqual(next(row for row in rows if row['path']=='a.js')['admission'],'HELD')
+        with self.assertRaisesRegex(ValueError,'omits, adds or reorders'):
+            check(['statement-1'],{'statement-1':'PASS'})
+        with self.assertRaisesRegex(ValueError,'contradicts'):
+            check(['statement-1','statement-2'],{'statement-1':'PASS','statement-2':'PASS'})
+        with self.assertRaisesRegex(ValueError,'scope unavailable'):
+            self.assess()
+
     def test_findings_and_unwitnessed_scopes_hold(self):
         claim = self.review['cells'][0]['clauses'].pop()
         ref = self.review['cells'][0]['clauses'][0]

@@ -60,7 +60,7 @@ def load_review(directory, review_digest, authority_file, authority_digest):
     return scope,review,witnesses
 
 
-def index_scopes(scope, records, exact):
+def index_scopes(scope, records, exact, measured_scopes):
     by_cell = {}
     for row in objects(scope['scopes'], 'scope'):
         cid,kind = row['id'],row['kind']
@@ -84,6 +84,18 @@ def index_scopes(scope, records, exact):
         else:
             require(mode=='eligible' and len(units)>0 and ARTIFACT_NAME.fullmatch(row['unit']),
                     'Eligible population needs explicit units')
+        basis = row.get('basis')
+        if basis is not None:
+            measured = measured_scopes.get(cid)
+            require(isinstance(basis,dict) and measured is not None and kind=='dead-code' and mode=='eligible',
+                    'Source-derived scope unavailable or unsupported')
+            measurement = measured['measurement']
+            require(basis == dict(kind='direct-suite-statement-sites', analyzerSha256=measured['analyzerSha256'],
+                                  measurementSha256=sha(canonical(measurement)))
+                    and measurement['state']=='MEASURED' and row['unit']=='direct-suite-statement-sites',
+                    'Source-derived scope fingerprint mismatch')
+            require(units==[f"statement-{value['ordinal']}" for value in measurement['units']],
+                    'Source-derived scope omits, adds or reorders statement units')
         by_cell[key]=row
     return by_cell
 
@@ -157,7 +169,7 @@ def population(rows, entries):
                    units=units)
 
 
-def assess(entries, ledger, scope, review, witnesses):
+def assess(entries, ledger, scope, review, witnesses, *, measured_scopes=None):
     validate(ledger)
     require(all((doc['commit'],doc['tree'])==(ledger['commit'],ledger['tree']) for doc in (scope,review)),
             'Snapshot mismatch')
@@ -165,7 +177,8 @@ def assess(entries, ledger, scope, review, witnesses):
     exact = {entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
     require({row['path']:dict(mode=row['mode'],oid=row['oid']) for row in records.values()}==exact,
             'Ledger does not cover exact snapshot')
-    scopes = index_scopes(scope,records,exact)
+    measured_scopes = measured_scopes or {}
+    scopes = index_scopes(scope,records,exact,measured_scopes)
     claims = {row['id']:row for row in objects(review['cells'], 'cell review')}
     require(len(claims)==len(review['cells']) and claims.keys()<=records.keys(), 'Duplicate or foreign review identity')
     rows = []
@@ -180,9 +193,17 @@ def assess(entries, ledger, scope, review, witnesses):
                 require((cid,kind) in scopes and kind not in refs, 'Unscoped or duplicate clause claim')
                 observation = witnesses.get((ref['witness'],cid,kind))
                 require(observation and sha(canonical(observation))==ref['claimSha256'], 'Claim-to-witness binding mismatch')
+                if scopes[cid,kind].get('basis') is not None:
+                    units = measured_scopes[cid]['measurement']['units']
+                    require(all(observation['results'].get(f"statement-{unit['ordinal']}") != 'PASS'
+                                for unit in units if unit['observation']=='DIRECTLY_UNREACHABLE'),
+                            'Review contradicts direct-suite statement witness')
                 refs[kind] = observation
         clauses = {kind:(score_scope(scopes[cid,kind],refs.get(kind)) if (cid,kind) in scopes else
                          {'coverage':'UNSCOPED','range':[0,100]}) for kind in sorted(CLAUSES)}
+        for kind, result in clauses.items():
+            if (cid,kind) in scopes and scopes[cid,kind].get('basis') is not None:
+                result['basis'] = scopes[cid,kind]['basis']
         holds = []
         if criticality=='unreviewed' or any(row['coverage'] not in ('COMPLETE','NOT_APPLICABLE') for row in clauses.values()):
             holds.append('EVIDENCE_INCOMPLETE')
@@ -199,6 +220,7 @@ def assess(entries, ledger, scope, review, witnesses):
                          clauses=clauses,holds=holds,scopeDisposition=scope_disposition,admission='HELD'))
     report = dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],activeCells=len(rows),
                   heldCells=sum(bool(row['holds']) for row in rows),aggregates=list(population(rows,entries)),
+                  sourceDerivedScopes=sum(row.get('basis') is not None for row in scopes.values()),
                   aggregateScope='DECLARED_REVIEWED_UNITS_NOT_WHOLE_CLAUSES',
                   wholeClauseBounds={kind:[0,100] for kind in sorted(CLAUSES)},
                   identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD_FOR_INDEPENDENT_ADMISSION')
