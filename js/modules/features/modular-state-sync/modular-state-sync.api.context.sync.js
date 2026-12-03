@@ -41,7 +41,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!db?.get || !db?.setIf || !db?.isAvailable) return { ok: false };
         try {
             const value = await db.get(key);
-            if (!db.isAvailable() || (key === JOURNAL && await db.hasKey?.('eve.modular.selection.terminal.v1') !== false)
+            if (!db.isAvailable() || (key === JOURNAL && (await Promise.all(['terminal','admission'].map(stage => db.hasKey?.('eve.modular.selection.'+stage+'.v1')))).some(present => present !== false))
                 || (key === JOURNAL && value?.kind !== 'selection'
                 && (await Promise.all(selectionStages.map(stage => db.hasKey?.(stage)))).some(present => present !== false))) return { ok: false };
             if (isClear(value)) return { ok: true, pending: null, value };

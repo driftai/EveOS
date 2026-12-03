@@ -290,7 +290,9 @@
             const db=window.IDBStore, storage=window.localStorage, sync=ns._modularSync, state=sync.state;
             const epoch=state.localStateEpoch, request=sync.requestJson, leaseCurrent=sync.isReviewedSelectionLeaseCurrent;
             const hydrating=options.decision==='hydrate-native-terminal-held';
-            const admission=hydrating || options.decision==='inspect-native-terminal-admission';
+            const reserving=options.decision==='reserve-native-terminal-admission';
+            const reconciling=options.decision==='reconcile-native-terminal-admission';
+            const admission=hydrating || reserving || reconciling || options.decision==='inspect-native-terminal-admission';
             const preparing=admission || options.decision==='prepare-native-terminal-hydration';
             const guard=window.EveAudioflixStateRecovery, hotkeys=window.EveAudioflixHotkeyJournal;
             const recovery=ns._nativeReservation, wire=recovery.strictWire, limit=recovery.recoveryLimit;
@@ -381,6 +383,22 @@
             if (!await authority(journal,payload.targetWire) || !local()) return held('terminal-backend-held');
             if (!await verify(await snapshot())) return held('terminal-owner-readback-held');
             if (admission && !live()) return held('terminal-live-owner-drift-held');
+            if (reserving || reconciling) {
+                const helper=window.EveIndexedDbSelectionPromotion;
+                const admissionSlot='eve.modular.selection.admission.v1';
+                const existing=reconciling ? await db.get(admissionSlot) : null;
+                const record=Object.freeze({schema:1,kind:'native-terminal-admission-reserved',id:seal.id,epoch:marker.epoch+1,
+                    backendGeneration:seal.generation,archiveDigest:evidenceDigest,coreDigest:marker.coreDigest,
+                    hydrationDigest,recoveryDigest:rec.recoveryDigest,nonce:reconciling?existing?.nonce:window.crypto.randomUUID()});
+                if (reconciling && (!existing || !exact(existing,record))) return held('terminal-admission-reconciliation-identity-held');
+                const stillCurrent=()=>local() && live() && window.EveIndexedDbSelectionPromotion===helper;
+                if (!stillCurrent() || !await helper?.reserveHeldAdmission(record,lease,verify,stillCurrent)
+                    || !stillCurrent() || !exact(await db.get(admissionSlot),record)
+                    || !await authority(journal,payload.targetWire) || !await verify(await snapshot())
+                    || !exact(await db.get(admissionSlot),record) || !stillCurrent()) return held('terminal-admission-reservation-held');
+                return {ok:true,admissionReserved:true,admissionReconciled:reconciling,evidenceOnly:reconciling,id:seal.id,epoch:record.epoch,hydrationDigest,
+                    startupAuthorized:false,writeAuthorized:false,settlementAuthorized:false,requiresReconciliation:true};
+            }
             if (hydrating) {
                 if (!local() || !live()) return held('terminal-hydration-witness-held');
                 const installed = installHeldOwners(JSON.parse(wire(core)),lease,wire,sync);

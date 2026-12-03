@@ -277,11 +277,11 @@
     function dispatchReviewedNativeAction(options, decision) {
         const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
         if (options?.decision !== decision || options.confirmed !== true
-            || (['promote-native-terminal','inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.archiveDigest || ''))
-            || (['inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.hydrationDigest || ''))
+            || (['promote-native-terminal','inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held','reserve-native-terminal-admission','reconcile-native-terminal-admission'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.archiveDigest || ''))
+            || (['inspect-native-terminal-admission','hydrate-native-terminal-held','reserve-native-terminal-admission','reconcile-native-terminal-admission'].includes(decision) && !/^[a-f0-9]{64}$/.test(options.hydrationDigest || ''))
             || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
             return Promise.resolve({ ok:false, writeAuthorized:false, settlementAuthorized:false });
-        return preview(Object.freeze({ ...options }), ['inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held'].includes(decision) ? 'native-terminal-inspect' : 'native-audio');
+        return preview(Object.freeze({ ...options }), ['inspect-native-terminal','prepare-native-terminal-hydration','inspect-native-terminal-admission','hydrate-native-terminal-held','reserve-native-terminal-admission','reconcile-native-terminal-admission'].includes(decision) ? 'native-terminal-inspect' : 'native-audio');
     }
 
     ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, dispatchReviewedNativeAction });

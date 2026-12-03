@@ -5,13 +5,13 @@
     const DB_NAME = 'EveOS_DataStore';
     const DB_VERSION = 1;
     const STORE_NAME = 'keyval';
-    const TERMINAL_STAGE = 'eve.modular.selection.terminal.v1';
+    const TERMINAL_STAGE = 'eve.modular.selection.terminal.v1', ADMISSION = 'eve.modular.selection.admission.v1';
     const AUDIO_STAGE = 'eve.modular.selection.audio.v1';
     const STAGES = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
     const AUDIO_MIRROR = 'audioflix-recovery-v1:eveAudioflixFallbackState';
     const selectionArchive = key => typeof key === 'string' && /^eve\.modular\.transaction\.archive\.v1\.[a-f0-9]{32}$/.test(key);
     const legacyOwnerArchive = key => typeof key === 'string' && key.startsWith('eve.modular.selection.legacy-owner-archive.');
-    const protectedArchive = key => selectionArchive(key) || legacyOwnerArchive(key);
+    const protectedArchive = key => selectionArchive(key) || legacyOwnerArchive(key) || key === ADMISSION;
 
     // Both startup and an admitted ordinary core write use the same journal policy.
     // A guarded write issues its put synchronously inside the readwrite transaction.
@@ -19,7 +19,7 @@
         const held = reason => finish({ ok: false, reason });
         const allowed = reason => finish({ ok: true, reason });
         const key = 'eve.modular.transaction.pending.v1';
-        const terminal = s.count(TERMINAL_STAGE);
+        const terminal = s.count(TERMINAL_STAGE), admission = s.count(ADMISSION);
         const prepared = s.count('eve.modular.selection.prepare.v1'), coreStage = s.count('eve.modular.selection.core.v1');
         const knowledgeStage = s.count('eve.modular.selection.knowledge.v1'), audioStage = s.count(AUDIO_STAGE);
         const validId = id => typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
@@ -34,7 +34,7 @@
         read.onsuccess = () => {
             try {
                 const v = read.result;
-                if (terminal.result !== 0) return held('terminal-epoch-requires-admission');
+                if (terminal.result !== 0 || admission.result !== 0) return held('terminal-epoch-requires-admission');
                 if (v?.kind !== 'selection' && [prepared,coreStage,knowledgeStage,audioStage].some(r => r.result !== 0)) return held('selection-preparation-retained');
                 if (count.result === 0) return allowed('journal-absent');
                 if (count.result !== 1 || v === undefined) return held('journal-unverified');
@@ -55,6 +55,11 @@
     function terminalAbsent(count) {
         if (count === 0) return true;
         window.__eveCoreStartupHold = {reason:'terminal-epoch-requires-admission'}; return false;
+    }
+
+    function inspectHeldBoundary(store, finish) {
+        const terminal = store.count(TERMINAL_STAGE), admission = store.count(ADMISSION);
+        admission.onsuccess = () => finish(terminalAbsent(terminal.result + admission.result));
     }
 
     function admitOrdinaryWrite(result) {
@@ -189,7 +194,7 @@
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
                     const put = () => { store.put(value, key); written = true; };
-                    if (!guarded) { const guard = store.count(TERMINAL_STAGE); guard.onsuccess = () => { try { if (terminalAbsent(guard.result)) put(); } catch (e) { tx.abort(); reject(e); } }; return; }
+                    if (!guarded) { inspectHeldBoundary(store, ok => { try { if (ok) put(); } catch (e) { tx.abort(); reject(e); } }); return; }
                     inspectSelectionJournal(store, result => {
                         try {
                             if (admitOrdinaryWrite(result)) put();
@@ -223,7 +228,7 @@
                         absentKeys, witnesses, blobWitnesses, blobKeys, stages: STAGES });
                 const legacyCurrent = legacyOwnerArchive(key) && window.EveIndexedDbSelectionPromotion?.prepareLegacyOwners(
                     key,value,legacyOwnerLease,{insertOnly,backupKey,writes,requireSelectionAdmission,absentKeys,witnesses,stages:STAGES});
-                if ((key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE || legacyOwnerArchive(backupKey)
+                if (key === ADMISSION || backupKey === ADMISSION || (key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE || legacyOwnerArchive(backupKey)
                     || (legacyOwnerArchive(key) && !legacyCurrent)
                     || selectionArchive(key) !== retainSelectionArchive
                     || writes.some(w => w.key === TERMINAL_STAGE || protectedArchive(w.key))) return false;
@@ -279,7 +284,7 @@
                         try { allowed = allowed && admitOrdinaryWrite(result); ready(); }
                         catch (error) { tx.abort(); reject(error); }
                     });
-                    else { const guard = store.count(TERMINAL_STAGE); guard.onsuccess = () => { allowed = terminalAbsent(guard.result) && allowed; ready(); }; }
+                    else inspectHeldBoundary(store, ok => { allowed = ok && allowed; ready(); });
                     const request = store.get(key);
                     request.onsuccess = () => { previous = request.result; ready(); };
                     witnesses.forEach((w, i) => {
@@ -309,7 +314,7 @@
         // Both recovery copies must be born together. Count detects even a stored null/undefined.
         insertPairIfAbsent: async function(first, second, accept, blockers = []) {
             try {
-                const keys = [first.key, second.key, ...blockers, TERMINAL_STAGE];
+                const keys = [first.key, second.key, ...blockers, TERMINAL_STAGE, ADMISSION];
                 if (keys.some(key => typeof key !== 'string' || !key) || protectedArchive(first.key) || protectedArchive(second.key)
                     || new Set(keys).size !== keys.length
                     || typeof accept !== 'function') return false;
@@ -324,7 +329,7 @@
                     for (const key of keys) {
                         const req = store.count(key);
                         req.onsuccess = () => {
-                            absent = (key === TERMINAL_STAGE ? terminalAbsent(req.result) : req.result === 0) && absent;
+                            absent = ((key === TERMINAL_STAGE || key === ADMISSION) ? terminalAbsent(req.result) : req.result === 0) && absent;
                             if (--remaining !== 0 || !absent) return;
                             try {
                                 if (accept() !== true) return;
@@ -348,8 +353,8 @@
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite');
                     const store = tx.objectStore(STORE_NAME);
-                    let removed = false; const guard = store.count(TERMINAL_STAGE);
-                    guard.onsuccess = () => { if (terminalAbsent(guard.result)) { store.delete(key); removed = true; } };
+                    let removed = false;
+                    inspectHeldBoundary(store, ok => { if (ok) { store.delete(key); removed = true; } });
                     tx.oncomplete = () => resolve(removed);
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB removal aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB removal failed'));
@@ -378,7 +383,7 @@
                     journal.onsuccess = () => {
                         try {
                             if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
-                                (k.startsWith('eve.modular.transaction.archive.') || legacyOwnerArchive(k) || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1' || k === AUDIO_STAGE || k === TERMINAL_STAGE))) return;
+                                (k.startsWith('eve.modular.transaction.archive.') || legacyOwnerArchive(k) || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1' || k === AUDIO_STAGE || k === TERMINAL_STAGE || k === ADMISSION))) return;
                             if (keys.result.includes(key)) {
                                 const v = journal.result;
                                 if (!v || v.schema !== 1 || v.kind !== 'clear' || Object.keys(v).length !== 3 ||

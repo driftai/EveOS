@@ -419,6 +419,8 @@ window.EveDataStore = window.EveDataStore || {};
         prepareReviewedNativeTerminalHydration: options => reviewedNativeAudioAction(options,'prepare-native-terminal-hydration'),
         inspectReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'inspect-native-terminal-admission'),
         hydrateReviewedNativeTerminalHeld: options => reviewedNativeAudioAction(options,'hydrate-native-terminal-held'),
+        reserveReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'reserve-native-terminal-admission'),
+        reconcileReviewedNativeTerminalAdmission: options => reviewedNativeAudioAction(options,'reconcile-native-terminal-admission'),
         promoteReviewedNativeTerminal: options => reviewedNativeAudioAction(options,'promote-native-terminal'),
         reconcileReviewedNativeOwners,
         preflightReviewedNativeStore,
