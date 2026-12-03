@@ -27,7 +27,8 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         }
     }
 
-    function persistConnections(nextConnections) {
+    async function persistConnections(nextConnections) {
+        if (window.__eveCoreStartupHold) return false;
         const payload = Array.isArray(nextConnections) ? nextConnections.map(item => ({ ...item })) : [];
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
@@ -41,11 +42,15 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         }
 
         try {
-            localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(payload));
-            return Promise.resolve(true);
+            const serialized = JSON.stringify(payload);
+            const write = () => { localStorage.setItem(Core.STORAGE_KEY, serialized); return true; };
+            const guard = window.EveStorageRuntime?.withOrdinaryLocalMirrorGuard;
+            if (guard) return await guard(write);
+            if (window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()) return false;
+            return localStorage.getItem('eve.modular.transaction.v3-seen') !== '1' && write();
         } catch (error) {
             console.error('Failed to persist library connections:', error);
-            return Promise.resolve(false);
+            return false;
         }
     }
 

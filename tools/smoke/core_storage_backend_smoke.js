@@ -244,6 +244,7 @@ async function runLateAcknowledgementScenario(browser, kind) {
             return page;
         };
         const writer = await setup(), peer = await setup();
+        const direct = kind === 'json' ? await exerciseDirectFallback(writer, peer) : null;
         await writer.evaluate(type => {
             localStorage.setItem('fixture-legacy', 'retain original alias');
             localStorage.setItem('fixture-mirror', 'retain original mirror');
@@ -296,10 +297,55 @@ async function runLateAcknowledgementScenario(browser, kind) {
         assert.equal(result.alias,'retain original alias');
         assert.equal(result.mirror,'retain original mirror');
         assert.equal(result.reason,'terminal-epoch-requires-admission');
-        return { preserved:true, persistedBeforeHold:true };
+        return { preserved:true, persistedBeforeHold:true, direct };
     } finally {
         await context.close();
     }
+}
+
+async function exerciseDirectFallback(page, peer) {
+    await page.evaluate(() => {
+        window.EveLibrary = { State: {
+            getAllLibraries: () => ({ Start: { entries: [] } }), setAllLibraries() {}
+        } };
+        // Reproduce a partial module load with the backend guard available.
+        window.fixtureCoreStorage = window.EveCoreStorage;
+        window.EveCoreStorage = null;
+        window.EveStorageRuntime.coreStorage = null;
+    });
+    for (const file of ['core/storage.js','features/library/library-storage.js',
+        'features/library/library-connections-components/lc-state.js']) {
+        await page.addScriptTag({path:path.join(REPO_ROOT,'js/modules',file)});
+    }
+    const save = name => page.evaluate(async name => {
+        const library = window.EveLibrary;
+        return [
+            await persistConfigCapture(null,{userName:name}),
+            await library.Storage.saveLibrary({skipBackup:true}),
+            await library.ConnectionsCore.setAll([{linkId:name}],{immediate:true})
+        ];
+    }, name);
+    const snapshot = () => page.evaluate(() => ['eveV22Config','eveLibraryData','eveLibraryConnections']
+        .map(key => localStorage.getItem(key)));
+    assert.deepEqual(await save('before selection'),[true,true,true]);
+    const before = await snapshot();
+    await peer.evaluate(() => new Promise(resolve => {
+        window.directLockDone = navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive'}, () => {
+            return new Promise(release => { window.releaseDirectLock = release; resolve(); });
+        });
+    }));
+    try {
+        assert.deepEqual(await save('while selection owns lock'),[false,false,false]);
+        assert.deepEqual(await snapshot(),before);
+    } finally {
+        await peer.evaluate(async () => { window.releaseDirectLock(); await window.directLockDone; });
+    }
+    assert.deepEqual(await save('after selection releases lock'),[true,true,true]);
+    await page.evaluate(() => {
+        window.EveCoreStorage = window.fixtureCoreStorage;
+        window.EveStorageRuntime.coreStorage = window.fixtureCoreStorage;
+    });
+    return { config:true, library:true, connections:true };
 }
 
 async function main() {

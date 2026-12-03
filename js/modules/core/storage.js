@@ -246,15 +246,21 @@ function persistConfigCapture(storage, storageConfig, capturedConfig) {
             mirrorPruneRatio: 0.05
         });
     }
-    try {
-        localStorage.setItem(EVE_CONFIG_KEY, smartCompress(storageConfig));
-    } catch (error) {
-        var quota = error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error.code === 22;
-        if (!quota || typeof window.CCMaintenance?.emergencyPrune !== 'function') throw error;
-        window.CCMaintenance.emergencyPrune(0.3);
-        localStorage.setItem(EVE_CONFIG_KEY, JSON.stringify(storageConfig));
-    }
-    return true;
+    const write = () => {
+        try {
+            localStorage.setItem(EVE_CONFIG_KEY, smartCompress(storageConfig));
+        } catch (error) {
+            const quota = error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error.code === 22;
+            if (!quota || typeof window.CCMaintenance?.emergencyPrune !== 'function') throw error;
+            window.CCMaintenance.emergencyPrune(0.3);
+            localStorage.setItem(EVE_CONFIG_KEY, JSON.stringify(storageConfig));
+        }
+        return true;
+    };
+    if (window.EveStorageRuntime?.withOrdinaryFallbackGuard) return window.EveStorageRuntime.withOrdinaryFallbackGuard(write);
+    if (window.__eveCoreStartupHold || window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()
+        || localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return false;
+    return write();
 }
 
 function saveConfigCooperatively(options, source, finishPerf, signature, sequence, fallbackConfig) {

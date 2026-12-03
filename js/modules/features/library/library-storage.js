@@ -33,8 +33,8 @@ window.EveLibrary = window.EveLibrary || {};
         }
     }
 
-    function persistJson(key, value, options = {}) {
-        if (window.__eveCoreStartupHold) return Promise.resolve(false);
+    async function persistJson(key, value, options = {}) {
+        if (window.__eveCoreStartupHold) return false;
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
             return storage.saveJson(key, value, {
@@ -48,11 +48,15 @@ window.EveLibrary = window.EveLibrary || {};
         }
 
         try {
-            localStorage.setItem(key, JSON.stringify(value));
-            return Promise.resolve(true);
+            const serialized = JSON.stringify(value);
+            const write = () => { localStorage.setItem(key, serialized); return true; };
+            const guard = window.EveStorageRuntime?.withOrdinaryLocalMirrorGuard;
+            if (guard) return await guard(write);
+            if (window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()) return false;
+            return localStorage.getItem('eve.modular.transaction.v3-seen') !== '1' && write();
         } catch (error) {
             console.error(`Failed to persist ${key}:`, error);
-            return Promise.resolve(false);
+            return false;
         }
     }
 
