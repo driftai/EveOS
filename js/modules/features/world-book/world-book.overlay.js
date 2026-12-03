@@ -57,13 +57,8 @@ window.EveWorldBook = window.EveWorldBook || {};
         const original = document.getElementById('notes-area');
         if (original && original.value !== value) original.value = value;
         window.clearTimeout(notesSaveTimer);
-        notesSaveTimer = window.setTimeout(function () {
-            if (window.EveCoreStorage?.saveText) {
-                void window.EveCoreStorage.saveText(NOTES_KEY, value, { localFallbackKey: NOTES_KEY });
-            } else {
-                writePreference(NOTES_KEY, value);
-            }
-        }, 220);
+        const write = window.EveNotesStorage?.captureWriter();
+        notesSaveTimer = window.setTimeout(() => { void write?.(value); }, 220);
     }
 
     async function hydrateNotes() {

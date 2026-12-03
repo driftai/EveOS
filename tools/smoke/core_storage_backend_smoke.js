@@ -114,6 +114,10 @@ async function runIndexedDbScenario(browser) {
     ]);
 
     const beforeReload = await page.evaluate(async () => {
+        const staleNote = window.EveNotesStorage.captureWriter();
+        EveStorageRuntime.retireOrdinaryWriteIntents();
+        if (await staleNote('Retired writer contents') || await IDBStore.get('core_eveV22Notes') !== 'IDB notes payload')
+            throw Error('A deferred Notes writer acquired a new token after retirement');
         const snapshotSaved = await window.EveChronosEngine.captureSnapshot();
         const idbKeys = await window.IDBStore.keys();
         const localSnapshotCount = Object.keys(localStorage).filter(key => key.startsWith('eveos_pulse_snapshot_')).length;

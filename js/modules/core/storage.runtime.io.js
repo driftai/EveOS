@@ -277,8 +277,9 @@
             const storageKey = String(key || '').trim();
             if (!storageKey || window.__eveCoreStartupHold || this._wipeBusy) return false;
 
-            const intentKey = this._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(intentKey);
-            if (!intent) return false;
+            const intentKey = this._idbKey(storageKey), intent = Object.hasOwn(options,'ordinaryIntent')
+                ? options.ordinaryIntent : runtime.captureOrdinaryWriteIntent(intentKey);
+            if (!runtime.isOrdinaryWriteIntentCurrent(intent,intentKey)) return false;
             const textValue = String(value || ''), localFallbackKey = String(options.localFallbackKey || storageKey).trim();
             return await this._enqueueWrite(storageKey, async () => {
                 if (!runtime.isOrdinaryWriteIntentCurrent(intent, intentKey)) return false;
