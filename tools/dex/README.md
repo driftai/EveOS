@@ -20,6 +20,8 @@ All five required evidence receipts are pinned by full SHA-256. This genesis wor
 
 ## Binding lifecycle contract
 
+See [the draft identity ledger](LEDGER.md) for the transition, reconciliation and lineage commands.
+
 ### Source-bound cohort review
 
 Use `dex.py prepare-cohort --repo . --ref <commit> --ledger <ledger> --plan <plan.json> --flow-parser <pinned Acorn> --release <fresh receipt> --out <external directory>`. A plan with schema `eveos.dex.cohort-plan.v2` names its producer, cohort and 1–48 cells. Each cell supplies an exact path, criticality, role, and all ten clauses. Each clause supplies applicability, denominator rationale, counterevidence, and exact tracked evidence paths.
