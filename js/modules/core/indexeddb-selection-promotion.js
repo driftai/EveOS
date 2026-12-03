@@ -7,6 +7,21 @@
         'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(key => 'core_' + key);
     const digest = /^[a-f0-9]{64}$/;
 
+    function prepareLegacyOwners(key, value, lease, options) {
+        const {insertOnly, backupKey, writes, requireSelectionAdmission, absentKeys, witnesses, stages} = options;
+        const sync = window.EveDataStore?._modularSync;
+        const current = () => !window.EveAudioflixState && window.EveDataStore?._modularSync === sync
+            && sync?.isReviewedSelectionLeaseCurrent?.(lease,value?.id,value?.generation) === true;
+        if (lease?.decision !== 'persist-legacy-reviewed-owners' || !current() || !insertOnly
+            || backupKey || requireSelectionAdmission || value?.schema !== 1 || !/^[a-f0-9]{32}$/.test(value.id)
+            || key !== 'eve.modular.selection.legacy-owner-archive.v1.'+value.id
+            || typeof value.targetFingerprint !== 'string' || !digest.test(value.targetFingerprint)
+            || writes.length !== coreKeys.length || !coreKeys.every(name => writes.some(write => write.key === name))
+            || witnesses.length !== writes.length+1 || !witnesses.some(witness => witness.key === journal)
+            || ![...stages,'eve.modular.selection.terminal.v1'].every(name => absentKeys.includes(name))) return null;
+        return current;
+    }
+
     function prepare(value, lease, options) {
         const { insertOnly, backupKey, writes, requireSelectionAdmission, absentKeys,
             witnesses, blobWitnesses, blobKeys, stages } = options;
@@ -47,5 +62,5 @@
         check();
     }
 
-    window.EveIndexedDbSelectionPromotion = Object.freeze({ prepare, compareAudioBlobs });
+    window.EveIndexedDbSelectionPromotion = Object.freeze({ prepare, prepareLegacyOwners, compareAudioBlobs });
 })();

@@ -47,57 +47,6 @@ window.runProbe = async function () {
   check('replacement-source-exclusive-knowledge',source.state.knowledge.scopedStorage.sourceonly?.wikiEntries[0]?.id==='source-exclusive-knowledge');
   check('integrated-source-owner-flush',(await storage.flushOwnerPersistence(storage.captureOwnerPersistence())).ok===true);
   check('integrated-source-durable', (await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true);
-  const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
-  check('real-selection-reviewed-target',review.ok&&review.expected===source.status.generation&&review.targetFingerprint===snapshot.sourceFingerprint);
-  // Presence of the production namespace alone is a blocker, including a
-  // partially initialized runtime. No server selection or local writes occur.
-  window.EveAudioflixState={ready:true};
-  try {
-   check('audio-owner-commit-preflight-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
-   check('audio-owner-direct-replacement-held',store.applyReviewedState(original.state)===false&&ns.transactionEquivalent(await capture(),local));
-  }finally{delete window.EveAudioflixState;}
-  const selected=await ns.commitReviewedStoreSelection(review,true);
-  const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
-  check('real-selection-commit-preserves-local',selected.ok&&commits()===1&&ns.transactionEquivalent(await capture(),local));
-  check('real-selection-pending-source-wire',pending?.kind==='selection'&&pending.id===selected.id&&ns.transactionEquivalent(JSON.parse(pending.wire),local));
-  const observed=await ns.inspectReviewedSelection(),choice={confirmed:true,id:pending.id,generation:observed.generation};
-  check('real-selection-target-observed',observed.ok&&observed.outcome==='target-reviewed'&&observed.generation===selected.generation);
-  check('replacement-owner-explicit',typeof store.applyReviewedState==='function'&&store.applyReviewedState!==store.applyState);
-  const incomplete={...original.state,library:null};
-  check('replacement-incomplete-refused',store.applyReviewedState(incomplete)===false&&ns.transactionEquivalent(await capture(),local));
-  check('replacement-scoped-refused',store.applyReviewedState({...original.state,metadata:{...original.state.metadata,type:'card'}})===false&&ns.transactionEquivalent(await capture(),local));
-  window.EveAudioflixState={ready:false};
-  try {check('audio-owner-late-application-held',!(await ns.applyReviewedSelection(choice)).ok&&ns.transactionEquivalent(await capture(),local)&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);}finally{delete window.EveAudioflixState;}
-  const applied=await ns.applyReviewedSelection(choice);
-  const after=await capture(),target=(await load()).payload;
-  findings.push({name:'real-store-application-observation',applied:applied?.ok===true,equivalent:ns.transactionEquivalent(after,target.state),conflict:ns.state.transactionConflict||'',sourceOnlyPresent:after.bookmarks.links.some(x=>x.id==='selection-source-only')});
-  check('real-selection-actual-apply',applied.ok&&applied.applied===true&&applied.requiresReconciliation===true);
-  check('real-selection-all-owned-sections-equal',ns.transactionEquivalent(after,target.state)&&target.status.generation===choice.generation&&target.state.bookmarks.config.marker==='initial');
-  check('real-selection-source-only-bookmark-removed',!after.bookmarks.links.some(x=>x.id==='selection-source-only')&&after.audioflix.music[0].id==='m1');
-  check('replacement-source-config-absent',!Object.prototype.hasOwnProperty.call(after.bookmarks.config,'selectionSourceOnly'));
-  check('replacement-source-library-absent',!Object.prototype.hasOwnProperty.call(after.library.categories,'main::SourceOnly'));
-  check('replacement-source-knowledge-absent',!Object.prototype.hasOwnProperty.call(after.knowledge.scopedStorage,'sourceonly')&&localStorage.getItem('sourceonly_wikiEntries')===null);
-  check('replacement-unrelated-local-key-retained',localStorage.getItem('unrelated-fixture-key')==='keep');
-  check('replacement-source-journal-complete',JSON.parse(pending.wire).bookmarks.config.selectionSourceOnly?.value==='old-root'&&JSON.parse(pending.wire).library.categories['main::SourceOnly']?.entries[0]?.id==='source-exclusive-entry');
-  check('real-selection-original-wire-still-pending',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
-  const before=requests.filter(x=>x.method==='POST').length;
-  check('real-selection-no-ordinary-pull-save',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.filter(x=>x.method==='POST').length===before);
-  check('real-selection-already-applied-no-replay',(await ns.applyReviewedSelection(choice)).applied===false&&commits()===1);
-  const expected=ownerTarget(target.state),originalSave=storage.saveJson;
-  storage.saveJson=function(k,...args){return k==='eveLibraryData'?Promise.resolve(false):originalSave.call(this,k,...args);};
-  try {check('integrated-owner-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);} finally {storage.saveJson=originalSave;}
-  check('integrated-owner-refusal-wire-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
-  const flushed=await ns.persistReviewedSelectionOwners(choice);
-  check('integrated-owner-acknowledged',flushed.ok===true&&flushed.ownersPersisted===true&&flushed.requiresReconciliation===true);
-  check('integrated-owner-target-raw',(await storage.verifyOwnerPersistence(expected)).ok===true);
-  check('integrated-library-target-restored',lib.State.getAllLibraries()['main::Fixture'].entries[0].title===original.state.library.categories['main::Fixture'].entries[0].title);
-  check('integrated-knowledge-target-raw',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
-  check('replacement-owner-config-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveV22Config,'selectionSourceOnly'));
-  check('replacement-owner-library-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveLibraryData,'main::SourceOnly'));
-  check('integrated-final-store-equality',ns.transactionEquivalent(await capture(),target.state));
-  check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
-  check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
-  check('integrated-settlement-fails-closed',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   const mirror=window.EveAudioflixRecoveryMirror, guard=window.EveAudioflixStateRecovery, db=window.IDBStore;
   const v1=mirrorState(1),v2=mirrorState(2),v3=mirrorState(3);
   check('mirror-native-owner-ready',typeof mirror?.verifyIndexedPersistence==='function'&&typeof guard?.captureStructure==='function');
@@ -105,15 +54,20 @@ window.runProbe = async function () {
   check('mirror-initial-write',(await mirror.write(mirrorKey,v1)).written===true);
   const initial=await mirror.verifyIndexedPersistence(mirrorKey,v1);
   check('mirror-raw-two-pass',initial.ok&&initial.indexedOnly&&initial.keysVerified===2&&initial.passes===2);
-  const setIf=db.setIf;let fullAttempts=0;
-  db.setIf=function(k,...args){if(k===mirrorFull)fullAttempts++;return k===mirrorStructure?Promise.resolve(false):setIf.call(this,k,...args);};
+  const setIf=db.setIf;let companionRefusals=0;
+  db.setIf=function(k,v,accept,options){
+   if(k===mirrorFull&&options?.companion?.key===mirrorStructure){
+    companionRefusals++;options={...options,companion:{...options.companion,accept:()=>false}};
+   }
+   return setIf.call(this,k,v,accept,options);
+  };
   let rejected;try{rejected=await mirror.write(mirrorKey,v2);}finally{db.setIf=setIf;}
-  check('mirror-structure-refusal-held',rejected.written===false&&fullAttempts===0&&(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
-  db.setIf=function(k,...args){return k===mirrorFull?Promise.resolve(false):setIf.call(this,k,...args);};
+  check('mirror-structure-refusal-held',rejected.written===false&&companionRefusals===1&&(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
+  db.setIf=function(k,v,accept,options){return setIf.call(this,k,v,k===mirrorFull?()=>false:accept,options);};
   try{rejected=await mirror.write(mirrorKey,v2);}finally{db.setIf=setIf;}
-  check('mirror-full-refusal-held',rejected.written===false&&!(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok&&!(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
+  check('mirror-full-refusal-held',rejected.written===false&&(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok&&!(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
   const full=await db.get(mirrorFull),structure=await db.get(mirrorStructure);
-  check('mirror-partial-structure-preserved',full.revision===1&&structure.revision===2&&JSON.parse(await structure.body.text()).musicGroups.includes('Group 2'));
+  check('mirror-refusal-kept-pair-atomic',full.revision===1&&structure.revision===1&&JSON.parse(await structure.body.text()).musicGroups.includes('Group 1'));
   check('mirror-retry-qualified',(await mirror.write(mirrorKey,v2)).written===true&&(await mirror.verifyIndexedPersistence(mirrorKey,v2)).ok);
   check('mirror-stale-expected-refused',!(await mirror.verifyIndexedPersistence(mirrorKey,v1)).ok);
   // A raw mutation invalidates verification even when the owner's cache still looks good.
@@ -178,6 +132,64 @@ window.runProbe = async function () {
   try {check('combined-mid-read-legacy-drift-held',!(await mirror.verifyCombinedPersistence(transitionKey,next)).ok&&changed);}finally{db.get=get;localStorage.setItem(transitionKey,JSON.stringify(next));}
   check('combined-retry-proven',(await mirror.verifyCombinedPersistence(transitionKey,next)).ok);
   check('combined-source-full-backup-retained',same(JSON.parse(await (await db.get('audioflix-recovery-v1:'+transitionKey+':previous')).body.text()),prior));
+  const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
+  check('real-selection-reviewed-target',review.ok&&review.expected===source.status.generation&&review.targetFingerprint===snapshot.sourceFingerprint);
+  // Presence of the production namespace alone is a blocker, including a
+  // partially initialized runtime. No server selection or local writes occur.
+  window.EveAudioflixState={ready:true};
+  try {
+   check('audio-owner-commit-preflight-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
+   check('audio-owner-direct-replacement-held',store.applyReviewedState(original.state)===false&&ns.transactionEquivalent(await capture(),local));
+  }finally{delete window.EveAudioflixState;}
+  const selected=await ns.commitReviewedStoreSelection(review,true);
+  const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
+  check('real-selection-commit-preserves-local',selected.ok&&commits()===1&&ns.transactionEquivalent(await capture(),local));
+  check('real-selection-pending-source-wire',pending?.kind==='selection'&&pending.id===selected.id&&ns.transactionEquivalent(JSON.parse(pending.wire),local));
+  const observed=await ns.inspectReviewedSelection(),choice={confirmed:true,id:pending.id,generation:observed.generation};
+  check('real-selection-target-observed',observed.ok&&observed.outcome==='target-reviewed'&&observed.generation===selected.generation);
+  check('replacement-owner-explicit',typeof store.applyReviewedState==='function'&&store.applyReviewedState!==store.applyState);
+  const incomplete={...original.state,library:null};
+  check('replacement-incomplete-refused',store.applyReviewedState(incomplete)===false&&ns.transactionEquivalent(await capture(),local));
+  check('replacement-scoped-refused',store.applyReviewedState({...original.state,metadata:{...original.state.metadata,type:'card'}})===false&&ns.transactionEquivalent(await capture(),local));
+  window.EveAudioflixState={ready:false};
+  try {check('audio-owner-late-application-held',!(await ns.applyReviewedSelection(choice)).ok&&ns.transactionEquivalent(await capture(),local)&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);}finally{delete window.EveAudioflixState;}
+  const applied=await ns.applyReviewedSelection(choice);
+  const after=await capture(),target=(await load()).payload;
+  findings.push({name:'real-store-application-observation',applied:applied?.ok===true,equivalent:ns.transactionEquivalent(after,target.state),conflict:ns.state.transactionConflict||'',sourceOnlyPresent:after.bookmarks.links.some(x=>x.id==='selection-source-only')});
+  check('real-selection-actual-apply',applied.ok&&applied.applied===true&&applied.requiresReconciliation===true);
+  check('real-selection-all-owned-sections-equal',ns.transactionEquivalent(after,target.state)&&target.status.generation===choice.generation&&target.state.bookmarks.config.marker==='initial');
+  check('real-selection-source-only-bookmark-removed',!after.bookmarks.links.some(x=>x.id==='selection-source-only')&&after.audioflix.music[0].id==='m1');
+  check('replacement-source-config-absent',!Object.prototype.hasOwnProperty.call(after.bookmarks.config,'selectionSourceOnly'));
+  check('replacement-source-library-absent',!Object.prototype.hasOwnProperty.call(after.library.categories,'main::SourceOnly'));
+  check('replacement-source-knowledge-absent',!Object.prototype.hasOwnProperty.call(after.knowledge.scopedStorage,'sourceonly')&&localStorage.getItem('sourceonly_wikiEntries')===null);
+  check('replacement-unrelated-local-key-retained',localStorage.getItem('unrelated-fixture-key')==='keep');
+  check('replacement-source-journal-complete',JSON.parse(pending.wire).bookmarks.config.selectionSourceOnly?.value==='old-root'&&JSON.parse(pending.wire).library.categories['main::SourceOnly']?.entries[0]?.id==='source-exclusive-entry');
+  check('real-selection-original-wire-still-pending',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
+  const before=requests.filter(x=>x.method==='POST').length;
+  check('real-selection-no-ordinary-pull-save',!(await ns.contextSyncApi.pullNow())&&!(await ns.contextSyncApi.syncNow()).ok&&requests.filter(x=>x.method==='POST').length===before);
+  check('real-selection-already-applied-no-replay',(await ns.applyReviewedSelection(choice)).applied===false&&commits()===1);
+  const expected=ownerTarget(target.state), ownerDb=window.IDBStore, originalSetIf=ownerDb.setIf;
+  const ownerArchive='eve.modular.selection.legacy-owner-archive.v1.'+pending.id;
+  ownerDb.setIf=function(k,v,accept,options){
+   const refuse=k===ownerArchive?{...options,companions:options.companions.map(c=>c.key==='core_eveLibraryData'?{...c,accept:()=>false}:c)}:options;
+   return originalSetIf.call(this,k,v,accept,refuse);
+  };
+  try {check('integrated-owner-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);} finally {ownerDb.setIf=originalSetIf;}
+  check('integrated-owner-refusal-wire-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire
+   &&(await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true&&!await ownerDb.hasKey(ownerArchive));
+  const flushed=await ns.persistReviewedSelectionOwners(choice);
+  check('integrated-owner-acknowledged',flushed.ok===true&&flushed.ownersPersisted===true&&flushed.requiresReconciliation===true);
+  check('integrated-owner-target-raw',(await storage.verifyOwnerPersistence(expected)).ok===true
+   &&same((await ownerDb.get(ownerArchive)).source,ownerTarget(source.state))
+   &&!await ownerDb.set(ownerArchive,{})&&!await ownerDb.remove(ownerArchive));
+  check('integrated-library-target-restored',lib.State.getAllLibraries()['main::Fixture'].entries[0].title===original.state.library.categories['main::Fixture'].entries[0].title);
+  check('integrated-knowledge-target-raw',same(JSON.parse(localStorage.getItem('test_wikiEntries')),target.state.knowledge.scopedStorage.test.wikiEntries));
+  check('replacement-owner-config-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveV22Config,'selectionSourceOnly'));
+  check('replacement-owner-library-absent',!Object.prototype.hasOwnProperty.call(storage.captureOwnerPersistence().eveLibraryData,'main::SourceOnly'));
+  check('integrated-final-store-equality',ns.transactionEquivalent(await capture(),target.state));
+  check('integrated-no-extra-server-mutation',requests.filter(x=>x.method==='POST').length===before);
+  check('integrated-original-wire-retained',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire);
+  check('integrated-settlement-fails-closed',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   check('mirror-no-settlement-authority',!(await ns.resolveReviewedSelection(choice)).ok&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===pending.wire);
   findings.push({name:'selection-root-witness',sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint});
   // Leave the journal pending even after owner persistence.

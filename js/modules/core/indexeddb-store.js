@@ -10,6 +10,8 @@
     const STAGES = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
     const AUDIO_MIRROR = 'audioflix-recovery-v1:eveAudioflixFallbackState';
     const selectionArchive = key => typeof key === 'string' && /^eve\.modular\.transaction\.archive\.v1\.[a-f0-9]{32}$/.test(key);
+    const legacyOwnerArchive = key => typeof key === 'string' && key.startsWith('eve.modular.selection.legacy-owner-archive.');
+    const protectedArchive = key => selectionArchive(key) || legacyOwnerArchive(key);
 
     // Both startup and an admitted ordinary core write use the same journal policy.
     // A guarded write issues its put synchronously inside the readwrite transaction.
@@ -175,7 +177,7 @@
         },
 
         set: async function(key, value, options = {}) {
-            if (selectionArchive(key) || key === TERMINAL_STAGE) return false;
+            if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
             const guarded = options.requireSelectionAdmission === true;
             try {
                 const db = await this.init();
@@ -206,7 +208,7 @@
         // are immutable; extra synchronous witnesses share the write transaction.
         setIf: async function(key, value, accept, options = {}) {
             try {
-                const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false, retainSelectionArchive = false, terminalLease } = options;
+                const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false, retainSelectionArchive = false, terminalLease, legacyOwnerLease } = options;
                 // Multi-key writes require a new, insert-only primary checkpoint. The caller
                 // supplies authority witnesses; this primitive does not confer authority.
                 if (companions !== undefined && (companion !== undefined || insertOnly !== true || !Array.isArray(companions)
@@ -219,9 +221,12 @@
                 const promotion = key === TERMINAL_STAGE && window.EveIndexedDbSelectionPromotion?.prepare(
                     value, terminalLease, { insertOnly, backupKey, writes, requireSelectionAdmission,
                         absentKeys, witnesses, blobWitnesses, blobKeys, stages: STAGES });
-                if ((key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE
+                const legacyCurrent = legacyOwnerArchive(key) && window.EveIndexedDbSelectionPromotion?.prepareLegacyOwners(
+                    key,value,legacyOwnerLease,{insertOnly,backupKey,writes,requireSelectionAdmission,absentKeys,witnesses,stages:STAGES});
+                if ((key === TERMINAL_STAGE && !promotion) || backupKey === TERMINAL_STAGE || protectedArchive(backupKey)
+                    || (legacyOwnerArchive(key) && !legacyCurrent)
                     || selectionArchive(key) !== retainSelectionArchive
-                    || writes.some(w => w.key === TERMINAL_STAGE || selectionArchive(w.key))) return false;
+                    || writes.some(w => w.key === TERMINAL_STAGE || protectedArchive(w.key))) return false;
                 if (retainSelectionArchive && (!insertOnly || backupKey || writes.length || value?.kind !== 'native-selection-archived'
                     || key.split('.').at(-1) !== value.id || !/^[a-f0-9]{64}$/.test(value.evidenceDigest))) return false;
                 if (blobWitnesses.length && ((key !== AUDIO_STAGE && !retainSelectionArchive && !promotion) || !insertOnly || blobWitnesses.length !== 2
@@ -245,7 +250,8 @@
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB conditional write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB conditional write failed'));
                     const accepted = () => (!requireSelectionAdmission || !window.__eveCoreStartupHold)
-                        && (!promotion || promotion.current()) && accept(previous) === true && witnesses.every((w,i) => w.accept(observed[i]) === true);
+                        && (!promotion || promotion.current()) && (!legacyCurrent || legacyCurrent())
+                        && accept(previous) === true && witnesses.every((w,i) => w.accept(observed[i]) === true);
                     const commit = () => {
                         try {
                             if (!accepted()) return;
@@ -304,7 +310,7 @@
         insertPairIfAbsent: async function(first, second, accept, blockers = []) {
             try {
                 const keys = [first.key, second.key, ...blockers, TERMINAL_STAGE];
-                if (keys.some(key => typeof key !== 'string' || !key) || selectionArchive(first.key) || selectionArchive(second.key)
+                if (keys.some(key => typeof key !== 'string' || !key) || protectedArchive(first.key) || protectedArchive(second.key)
                     || new Set(keys).size !== keys.length
                     || typeof accept !== 'function') return false;
                 const db = await this.init();
@@ -336,7 +342,7 @@
         },
 
         remove: async function(key) {
-            if (selectionArchive(key) || key === TERMINAL_STAGE) return false;
+            if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
             try {
                 const db = await this.init();
                 return await new Promise((resolve, reject) => {
@@ -372,7 +378,7 @@
                     journal.onsuccess = () => {
                         try {
                             if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
-                                (k.startsWith('eve.modular.transaction.archive.') || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1' || k === AUDIO_STAGE || k === TERMINAL_STAGE))) return;
+                                (k.startsWith('eve.modular.transaction.archive.') || legacyOwnerArchive(k) || k.startsWith('dex-fixture:') || k === 'eve.modular.selection.prepare.v1' || k === 'eve.modular.selection.core.v1' || k === 'eve.modular.selection.knowledge.v1' || k === AUDIO_STAGE || k === TERMINAL_STAGE))) return;
                             if (keys.result.includes(key)) {
                                 const v = journal.result;
                                 if (!v || v.schema !== 1 || v.kind !== 'clear' || Object.keys(v).length !== 3 ||

@@ -11,6 +11,8 @@
         return value == null ? fallback : value;
     };
     const idbPrefix = String(runtime.EVE_CORE_IDB_PREFIX || 'core_');
+    const ownerKeys = runtime.reviewedOwnerKeys = Object.freeze(['eveV22Data','eveV22BookmarkFolders',
+        'eveV22QuickPins','eveV22ConstellationDetached','eveV22Config','eveLibraryData','eveLibraryConnections']);
 
     const coreStorage = runtime.coreStorage || {
         _memoryFallback: Object.create(null),
@@ -37,8 +39,7 @@
                 || typeof expected.archiveDigest !== 'string' || !hex.test(expected.archiveDigest)
                 || typeof expected.coreDigest !== 'string' || !hex.test(expected.coreDigest)) return held('terminal-proof-invalid');
             const marker = {schema:1,kind:'native-selection-terminal',id,epoch,archiveDigest:expected.archiveDigest,coreDigest:expected.coreDigest};
-            const keys = ['eveV22Data','eveV22BookmarkFolders','eveV22QuickPins','eveV22ConstellationDetached',
-                'eveV22Config','eveLibraryData','eveLibraryConnections'];
+            const keys = ownerKeys;
             const journal = 'eve.modular.transaction.pending.v1', terminal = 'eve.modular.selection.terminal.v1';
             const archiveKey = 'eve.modular.transaction.archive.v1.'+id;
             const stages = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
@@ -99,6 +100,59 @@
     runtime.withAcknowledgedLocalGuard = (db,task) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared' });
 
     Object.assign(coreStorage, {
+        // The legacy selection facade has no AudioFlix owner. Publish all seven
+        // keys together after capturing their exact predecessor, under its private lease.
+        flushReviewedLegacyOwners: async function (expected, pending, lease, stillCurrent) {
+            const held = reason => ({ok:false,reason});
+            const sync = window.EveDataStore?._modularSync, db = window.IDBStore;
+            const wire = JSON.stringify(expected), journal = 'eve.modular.transaction.pending.v1';
+            const pendingWire = JSON.stringify(pending), epoch = this._writeEpoch;
+            const current = () => !window.EveAudioflixState && !this._wipeBusy
+                && sync === window.EveDataStore?._modularSync && db === window.IDBStore && db?.isAvailable?.() === true
+                && sync?.isReviewedSelectionLeaseCurrent?.(lease,pending.id,lease.generation) === true
+                && this._writeEpoch === epoch && stillCurrent() === true
+                && JSON.stringify(this.captureOwnerPersistence()) === wire
+                && ownerKeys.every(key => !this._writeQueue[key] && !Object.hasOwn(this._memoryFallback,key)
+                    && localStorage.getItem(key) === null);
+            try {
+                if (lease?.decision !== 'persist-legacy-reviewed-owners' || pending?.kind !== 'selection'
+                    || typeof stillCurrent !== 'function' || !expected || Object.keys(expected).length !== ownerKeys.length
+                    || !ownerKeys.every(key => Object.hasOwn(expected,key)) || !current()) return held('legacy-owner-lease-held');
+                const prefix = 'eve.modular.selection.legacy-owner-archive.v1.', archiveKey = prefix+pending.id;
+                const stages = ['prepare','core','knowledge','audio','terminal'].map(k => 'eve.modular.selection.'+k+'.v1');
+                const keys = ownerKeys.map(key => this._idbKey(key));
+                const [previous, archive, allKeys] = await Promise.all([
+                    Promise.all(keys.map(key => db.get(key))), db.get(archiveKey), db.keys()
+                ]);
+                if (!current() || previous.some(value => value === undefined) || stages.some(key => allKeys.includes(key))) {
+                    return held('legacy-owner-source-held');
+                }
+                const target = JSON.parse(wire);
+                if (archive !== undefined) {
+                    if (archive?.schema !== 1 || archive.id !== pending.id || archive.generation !== lease.generation
+                        || archive.targetFingerprint !== pending.targetFingerprint) return held('legacy-owner-archive-held');
+                } else {
+                    if (allKeys.includes(archiveKey) || allKeys.filter(key => String(key).startsWith(prefix)).length >= 8) {
+                        return held('legacy-owner-archive-capacity');
+                    }
+                    const copies = keys.map((key,index) => {
+                        const original = JSON.stringify(previous[index]);
+                        return { key, value:target[ownerKeys[index]], accept:value => JSON.stringify(value) === original };
+                    });
+                    const saved = await db.setIf(archiveKey, {schema:1,id:pending.id,generation:lease.generation,
+                        targetFingerprint:pending.targetFingerprint,source:Object.fromEntries(ownerKeys.map((key,index) => [key,previous[index]]))},
+                    value => value === undefined && current(), {
+                        insertOnly:true, absentKeys:stages, companions:copies, legacyOwnerLease:lease,
+                        witnesses:[{key:journal,accept:value => JSON.stringify(value) === pendingWire}]
+                    });
+                    if (!saved) return held('legacy-owner-transaction-held');
+                }
+                if (!current() || JSON.stringify(await db.get(journal)) !== pendingWire) return held('legacy-owner-journal-changed');
+                const verified = await this.verifyOwnerPersistence(target);
+                return verified.ok && current() ? verified : held('legacy-owner-readback-held');
+            } catch { return held('legacy-owner-unavailable'); }
+        },
+
         _finishAcknowledgedJson: function (storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, pruneRatio) {
             this._setStatus({ backend:'indexeddb', indexeddbAvailable:true, degraded:false, reason:'' });
             delete this._memoryFallback[storageKey];

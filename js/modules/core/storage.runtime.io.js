@@ -46,8 +46,7 @@
         }
         throw Error('invalid-value');
     }
-    const ownerKeys = Object.freeze(['eveV22Data','eveV22BookmarkFolders','eveV22QuickPins',
-        'eveV22ConstellationDetached','eveV22Config','eveLibraryData','eveLibraryConnections']);
+    const ownerKeys = runtime.reviewedOwnerKeys;
 
     Object.assign(coreStorage, {
         saveJson: async function (key, value, options = {}) {

@@ -34,6 +34,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     async function persistRestoredState(options = {}) {
         const skipRender = options.skipRender !== false;
         const skipSuggestions = options.skipSuggestions !== false;
+        const audio = await window.EveAudioflixState?.flush?.('data-transfer-restore');
+        if (audio?.written === false) return { ok:false, error:audio.reason || 'Failed to persist restored AudioFlix data.' };
         if (typeof window.saveData === 'function') {
             await Promise.resolve(window.saveData({
                 immediate: true,

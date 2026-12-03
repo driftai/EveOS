@@ -155,14 +155,15 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     // 3. Wipe Audioflix, then restore straight from the exported JSON text via the same
     //    applyState the importer calls after the "Restore Unified Backup?" confirm.
-    const restore = await page.evaluate((jsonText) => {
+    const restore = await page.evaluate(async (jsonText) => {
         window.EveAudioflixState.replaceState({ soundboard: [], music: [], ports: [], soundboardGroups: [] }, 'json-smoke-wipe');
         const state = JSON.parse(jsonText);
         const applied = window.EveDataStore.Store.applyState(state);
+        const persisted = applied && (await window.EveDataTransfer.persistRestoredState({syncModular:false})).ok;
         const live = window.eveState.config.audioflix || {};
         const fallback = JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
         return {
-            applied,
+            applied: applied && persisted,
             liveOk: (live.ports || []).some((p) => p.nickname === 'JsonPort')
                 && (live.soundboardGroups || []).includes('JsonGroup')
                 && (live.soundboard || []).some((item) => item.id === 'json-sound')
@@ -187,7 +188,7 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     // 4. A topology-only backup restores folders/groups/source provenance without manufacturing
     // playable song records. Reimports can later reclaim their labels by source/path identity.
-    const structuralOnly = await page.evaluate((jsonText) => {
+    const structuralOnly = await page.evaluate(async (jsonText) => {
         const state = JSON.parse(jsonText);
         delete state.audioflix;
         window.EveAudioflixState.replaceDatapackState({
@@ -197,10 +198,14 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
             musicPlaylists: [], musicPortConnections: [], musicClassifiers: [],
             localizeScopeDirs: {}, scopeBindings: []
         }, 'json-structure-only-wipe');
+        if (!(await window.EveAudioflixState.flush('json-structure-only-wipe')).written) {
+            throw new Error('Could not establish the empty AudioFlix source for topology restore');
+        }
         const applied = window.EveDataStore.Store.applyState(state);
+        const persisted = applied && (await window.EveDataTransfer.persistRestoredState({syncModular:false})).ok;
         const live = window.EveAudioflixState.ensure();
         return {
-            applied,
+            applied: applied && persisted,
             noSongCopies: live.music.length === 0 && live.soundboard.length === 0,
             folders: live.musicFolders || [],
             groups: live.musicGroups || [],

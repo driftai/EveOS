@@ -60,7 +60,7 @@ window.runProbe = async function () {
   check('selection-owner-flush-missing-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);
   // This lane tests the orchestration, not the owner implementation (core-persist owns that proof).
   const ownerExpected={fixture:true};let mode='refuse';window.EveCoreStorage={captureOwnerPersistence:()=>ownerExpected,
-   flushOwnerPersistence:async()=>{if(mode==='drift')edit('during-owner-flush');return {ok:mode!=='refuse',keysVerified:7,passes:2};},
+   flushReviewedLegacyOwners:async()=>{if(mode==='drift')edit('during-owner-flush');return {ok:mode!=='refuse',keysVerified:7,passes:2};},
    verifyOwnerPersistence:async()=>({ok:mode!=='readback',keysVerified:7,passes:2})};
   check('selection-owner-flush-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
   mode='readback';check('selection-owner-flush-readback-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);

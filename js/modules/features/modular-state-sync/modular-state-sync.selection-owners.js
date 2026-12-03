@@ -35,17 +35,18 @@
             });
         }
         async function persistReviewedSelectionOwners(options = {}) {
-            return withSelectionResolution(options, async () => {
+            return withSelectionResolution({...options,decision:'persist-legacy-reviewed-owners'}, async lease => {
                 const state = sync.state, review = await reviewedSelectionLocal(options);
                 if (!review) return selectionFail();
                 const { record, observed, after } = review, storage = window.EveCoreStorage;
-                if (!sync.transactionEquivalent(JSON.parse(after.json), observed.state)
+                if (window.EveAudioflixState || !sync.transactionEquivalent(JSON.parse(after.json), observed.state)
                     || typeof storage?.captureOwnerPersistence !== 'function'
-                    || typeof storage?.flushOwnerPersistence !== 'function') return selectionFail();
+                    || typeof storage?.flushReviewedLegacyOwners !== 'function') return selectionFail();
                 state.transactionConflict = 'selection-owner-persistence-pending';
                 const expected = storage.captureOwnerPersistence();
                 if (!expected) return selectionFail();
-                const acknowledged = await storage.flushOwnerPersistence(expected);
+                const acknowledged = await storage.flushReviewedLegacyOwners(expected,record,lease,
+                    () => window.EveCoreStorage === storage && sync.state === state && state.localStateEpoch === review.epoch);
                 if (acknowledged?.ok !== true || acknowledged.keysVerified !== 7 || acknowledged.passes !== 2) return selectionFail();
                 // Owner save events may advance the local epoch. Reacquire the
                 // complete target and journal witness rather than accepting the old one.
