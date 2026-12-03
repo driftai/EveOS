@@ -105,5 +105,39 @@ class GenesisContract(unittest.TestCase):
         r=self.scan(); self.assertEqual(r['inventoryCount'],12)
         self.assertEqual(r['categories']['gitlink'],1); self.assertEqual(r['categories']['symlink'],1)
 
+    def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
+        import json
+        from cell_review import canonical
+        from ledger import seed, transition
+        from scorecard import SIZE_POLICY, run
+        from snapshot import snapshot
+
+        policy = Path(__file__).resolve().parents[2]/SIZE_POLICY
+        self.write(SIZE_POLICY,policy.read_bytes())
+        self.git('add',SIZE_POLICY)
+        self.git('commit','-qm','Fixture size policy')
+        commit,tree,entries = snapshot(self.root)
+        prior = seed(commit,tree,entries,{entry.path:str(uuid.uuid4()) for entry in entries})
+        prior_path = self.base/'prior.json'
+        prior_path.write_bytes(canonical(prior))
+        self.write('tools/demo/a.js',b'// line\r\n'*451)
+        self.git('add','tools/demo/a.js')
+        self.git('commit','-qm','Fixture line-limit finding')
+        commit,tree,entries = snapshot(self.root)
+        ledger,_ = transition(prior,commit,tree,entries)
+        ledger_path, result = self.base/'ledger.json', self.base/'card'
+        ledger_path.write_bytes(canonical(ledger))
+        self.write('tools/demo/a.js',b'// dirty file must not influence the scorecard\n')
+        report = run(self.root,'HEAD',ledger_path,result,prior_path=prior_path)
+        self.assertEqual(report['clauses']['structural-hygiene']['policyFail'],1)
+        self.assertEqual(report['clauses']['structural-hygiene']['independentlyReviewedScopes'],0)
+        self.assertEqual((report['completeWholeClauses'],report['completeCells']),(0,0))
+        rows = [json.loads(line) for line in (result/'cell-scorecard.jsonl').read_bytes().splitlines()]
+        row = next(record for record in rows if record['path']=='tools/demo/a.js')
+        self.assertEqual(row['historicalEvidence'],'STALE_SNAPSHOT_BOUND')
+        self.assertTrue(row['revisionChanged'])
+        self.assertEqual(row['clauses']['structural-hygiene']['reproducibleObservation']['lines'],451)
+        self.assertEqual(row['clauses']['structural-hygiene']['wholeClause'],'UNKNOWN')
+
 
 if __name__=='__main__': unittest.main(verbosity=2)

@@ -69,6 +69,22 @@ excluded, oversized or unparseable source keeps its explicit measurement
 state. These units cover only the direct-suite statement scope. Whole-clause
 eligibility and scores still require independent semantic review.
 
+Run `dex.py scorecard --repo <checkout> --ledger <exact-ledger> --out <external-directory>`
+to regenerate the population and subsystem views from committed source.
+Add `--prior-ledger <ancestor-ledger>` for revision and impact comparisons.
+Historical snapshot evidence is stale on a different tree. Use
+`--scope-proposals <proposal.json> --flow-parser <acorn.js>` to recompute
+proposed statement denominators. Use `--review-evidence`, `--review-sha256`,
+`--authority`, and `--authority-sha256` together when an independent review is available.
+
+The scorecard measures the existing first-party line-limit rule by querying
+the owning size guard and reading committed Git blobs. A measured result
+applies to that rule. Tool-limited or nontext inputs remain unresolved.
+Each output cell keeps its source revision, lineage, candidate context
+memberships and clause evidence. Independent scope counts and comparable
+unit bounds come from the native review gate. Whole-clause and lifecycle
+admission stay held until their own denominators and gates are established.
+
 An independent v2 scope can use `unit: "direct-suite-statement-sites"` for
 `dead-code` and a `basis` object with `kind: "direct-suite-statement-sites"`,
 `analyzerSha256` over the canonical `summary.statementAnalyzer` object, and

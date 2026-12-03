@@ -41,7 +41,7 @@ def snapshot(root, ref='HEAD'):
     return commit, tree, sorted(rows, key=lambda e: e.path)
 
 
-def blob_prefixes(root, entries, limit=1024*1024):
+def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False):
     """Stream each eligible object once, never execute it; retain only prefix/line count."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
@@ -68,7 +68,9 @@ def blob_prefixes(root, entries, limit=1024*1024):
                 except UnicodeDecodeError:
                     result[entry.oid] = (None, None)
                     continue
-                result[entry.oid] = (text.splitlines()[:32], len(text.splitlines()))
+                lines = text.splitlines()
+                count = data.count(b'\n') + int(bool(data) and not data.endswith(b'\n')) if physical_lines else len(lines)
+                result[entry.oid] = (lines[:32], count)
             proc.stdin.close()
             if proc.wait() != 0:
                 raise ValueError('git cat-file failed')

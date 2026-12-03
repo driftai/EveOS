@@ -70,6 +70,14 @@ def main():
     pack.add_argument('--cursor')
     pack.add_argument('--batch-size',type=int,default=16)
     pack.add_argument('--flow-parser',type=Path,help='Pinned Acorn input for exact Python and JavaScript statement units')
+    scorecard = sub.add_parser('scorecard')
+    for name in ('repo','ledger','out'):
+        scorecard.add_argument('--'+name,type=Path,required=True)
+    for name in ('prior-ledger','scope-proposals','flow-parser','review-evidence','authority'):
+        scorecard.add_argument('--'+name,type=Path)
+    scorecard.add_argument('--review-sha256')
+    scorecard.add_argument('--authority-sha256')
+    scorecard.add_argument('--ref',default='HEAD')
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -93,6 +101,13 @@ def main():
     elif args.command=='prepare-review-pack':
         from review_pack import run
         run(args.repo,args.ref,args.ledger,args.path,args.cursor,args.batch_size,args.out,flow_parser=args.flow_parser)
+    elif args.command=='scorecard':
+        from scorecard import run
+        review = (args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)
+        if any(review) and not all(review):
+            p.error('Scorecard independent review requires its evidence, authority and both digests')
+        run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
+            parser=args.flow_parser,review_binding=review if all(review) else None)
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))

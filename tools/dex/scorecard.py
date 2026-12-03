@@ -1,0 +1,182 @@
+"""Exact population scorecard over native DEX lineage, graph and review evidence."""
+from collections import Counter, defaultdict
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from awareness import build_graph
+from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
+from discovery import enrich
+from interconnectivity import build as build_contexts, context_index
+from invalidation import plan
+from ledger import validate
+from snapshot import blob_prefixes, git, snapshot
+
+SCHEMA = 'eveos.dex.cellular-scorecard.v1'
+SIZE_POLICY = 'tools/smoke/first_party_file_size_smoke.js'
+SCOPE_COUNTERS = ('wholeClauseUnknown','proposedScopes','declaredApplicability','independentlyReviewedScopes',
+                  'declaredScopeComplete','declaredScopeIncomplete','declaredScopeNotApplicable',
+                  'passUnits','failUnits','unresolvedUnits','policyPass','policyFail','policyUnresolved')
+
+
+def exact_ledger(repo, ref, path):
+    commit, tree, entries = snapshot(repo, ref)
+    raw = read_bounded(path.absolute())
+    ledger = validate(json.loads(raw, object_pairs_hook=unique_fields))
+    require((ledger['commit'], ledger['tree']) == (commit, tree), 'Scorecard ledger snapshot mismatch')
+    active = {r['path']:(r['oid'],r['mode']) for r in ledger['records'] if r['state']=='active'}
+    require(active=={entry.path:(entry.oid,entry.mode) for entry in entries}, 'Scorecard ledger differs from Git inventory')
+    return ledger, entries, sha(raw)
+
+
+def structural_observations(repo, entries):
+    policy = next((entry for entry in entries if entry.path == SIZE_POLICY),None)
+    require(policy and policy.mode=='100644' and policy.kind=='blob', 'Owning size policy unavailable')
+    evaluator = (Path(__file__).resolve().parents[2]/SIZE_POLICY)
+    committed = git(repo,'cat-file','blob',policy.oid)
+    require(evaluator.read_bytes().replace(b'\r\n',b'\n')==committed.replace(b'\r\n',b'\n'),
+            'Running size policy differs from the scored Git snapshot')
+    regular = {entry.path:entry for entry in entries if entry.mode in ('100644','100755') and entry.kind=='blob'}
+    env = {k:v for k,v in os.environ.items() if k.upper() not in ('NODE_OPTIONS','NODE_PATH')}
+    result = subprocess.run(['node',str(evaluator),'--classify-snapshot-paths'], input=canonical(sorted(regular)),
+                            capture_output=True, check=True, env=env, timeout=30)
+    policy_result = json.loads(result.stdout)
+    eligible = policy_result['eligible']
+    require(len(set(eligible))==len(eligible) and set(eligible)<=regular.keys(), 'Invalid size policy coverage')
+    counts = blob_prefixes(repo,[regular[name] for name in eligible],physical_lines=True)
+    evidence = {}
+    for name in eligible:
+        entry = regular[name]
+        lines = counts.get(entry.oid,(None,None))[1]
+        result = 'UNRESOLVED' if lines is None else 'FAIL' if lines>policy_result['limit'] else 'PASS'
+        evidence[name] = dict(unit='first-party-physical-line-limit',result=result,lines=lines,
+                              limit=policy_result['limit'],headroom=policy_result['headroom'],
+                              policyPath=SIZE_POLICY,policyRevision=policy.oid,revision=entry.oid)
+    return evidence
+
+
+def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
+    if proposal_path is None:
+        return {}
+    from cell_review_policy import index_scopes
+    from review_pack_measurement import measure_review_scopes
+    proposal = json.loads(read_bounded(proposal_path.absolute()), object_pairs_hook=unique_fields)
+    require(proposal['schema']=='eveos.dex.review-scope-proposal.v1' and
+            (proposal['commit'],proposal['tree'],proposal['ledgerSha256'])==(ledger['commit'],ledger['tree'],ledger_hash),
+            'Scorecard proposal is stale or for a different ledger')
+    records = {row['id']:row for row in ledger['records'] if row['state']=='active'}
+    exact = {entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
+    indexed = {}
+    for offset in range(0,len(proposal['scopes']),64):
+        chunk = dict(proposal,scopes=proposal['scopes'][offset:offset+64])
+        checked = index_scopes(chunk,records,exact,measure_review_scopes(repo,entries,ledger,chunk,parser))
+        require(not checked.keys() & indexed.keys(), 'Duplicate scope across scorecard batches')
+        indexed.update(checked)
+    return indexed
+
+
+def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
+    if binding is None:
+        return {}, None
+    from cell_review_policy import assess, load_review
+    from review_pack_measurement import measure_review_scopes
+    directory, review_hash, authority, authority_hash = binding
+    scope, review, witnesses = load_review(directory.resolve(),review_hash,authority,authority_hash)
+    require(review['ledgerSha256']==ledger_hash, 'Independent review refers to a different scorecard ledger')
+    measured = measure_review_scopes(repo,entries,ledger,scope,parser)
+    rows, report = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
+    return {row['id']:row for row in rows}, dict(producer=review['producer'],reviewer=review['reviewer'],
+            reviewSha256=review_hash,authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],
+            declaredScopeAggregates=report['aggregates'])
+
+
+def render(ledger, graph, contexts, structure, proposed, reviewed, prior=None, impacts=None):
+    incoming = {row['id']:row for row in prior['records']} if prior else {}
+    impacted = {row['id']:row['reasons'] for row in impacts['candidates']} if impacts else {}
+    _, memberships, _, _ = context_index(contexts)
+    nodes = {row['id']:row for row in graph['nodes']}
+    systems = defaultdict(lambda:dict(activeCells=0,revisedCells=0,clauses=defaultdict(Counter),criticality=Counter()))
+    rows = []
+    for cell in sorted((r for r in ledger['records'] if r['state']=='active'), key=lambda row:row['id']):
+        identity, path = cell['id'], cell['path']
+        node, previous = nodes[identity], incoming.get(identity)
+        independent = reviewed.get(identity)
+        system = systems[node['subsystem']]
+        system['activeCells'] += 1
+        prior_revision = {key:previous[key] for key in ('path','oid','mode','state')} if previous else None
+        changed = previous is not None and (previous['oid'],previous['mode'],previous['path'])!=(cell['oid'],cell['mode'],path)
+        system['revisedCells'] += changed
+        criticality = independent['criticality'] if independent else 'unreviewed'
+        system['criticality'][criticality] += 1
+        clauses = {}
+        for kind in sorted(CLAUSES):
+            status = system['clauses'][kind]
+            if not status:
+                status.update({key:0 for key in SCOPE_COUNTERS})
+            status['wholeClauseUnknown'] += 1
+            clause = dict(wholeClause='UNKNOWN',denominator=None,score=None)
+            measured = proposed.get((identity,kind))
+            if measured:
+                clause['proposedScope'] = dict(unit=measured['unit'],eligible=len(measured['units']))
+                status['proposedScopes'] += 1
+            if kind=='structural-hygiene' and path in structure:
+                observation = structure[path]
+                clause['reproducibleObservation'] = observation
+                status['policy'+observation['result'].capitalize()] += 1
+            if independent:
+                assessment = independent['clauses'][kind]
+                if assessment['coverage']!='UNSCOPED':
+                    clause['independentScope'] = assessment
+                    status['declaredApplicability'] += 1
+                    if assessment['coverage']!='UNREVIEWED':
+                        status['independentlyReviewedScopes'] += 1
+                        status['declaredScope'+assessment['coverage'].title().replace('_','')] += 1
+                        observed=assessment.get('observed',0)
+                        numerator=assessment.get('numerator',0)
+                        passed=observed-numerator if assessment.get('metric')=='burden' else numerator
+                        status.update(passUnits=passed,failUnits=observed-passed,unresolvedUnits=assessment.get('unknown',0))
+            clauses[kind] = clause
+        rows.append(dict(id=identity,path=path,revision=cell['oid'],mode=cell['mode'],born=cell['born'],
+            parents=cell.get('parents',[]),previous=prior_revision,revisionChanged=changed,category=node['category'],
+            subsystem=node['subsystem'],criticality=criticality,coverage=node['coverage'],
+            functionalMemberships=len(memberships[identity]),candidateImpactReasons=impacted.get(identity,[]),
+            historicalEvidence='STALE_SNAPSHOT_BOUND' if prior else 'NOT_SUPPLIED',clauses=clauses,qualification='HELD'))
+
+    aggregate = defaultdict(Counter)
+    for system in systems.values():
+        for clause, counts in system['clauses'].items():
+            aggregate[clause].update(counts)
+    return rows, dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],activeCells=len(rows),
+        draftIdentities=len(ledger['records']),clauseObligations=len(rows)*len(CLAUSES),clauses=aggregate,
+        subsystems=dict(systems),historicalSnapshotEvidence='STALE_ALL' if prior else 'NOT_SUPPLIED',
+        completeWholeClauses=0,completeCells=0,genesis='HELD',lifecycle='HELD',
+        graph=dict(candidateEdges=len(graph['edges']),contexts=len(contexts['contexts']),
+                   multiContextCells=sum(len(values)>1 for values in memberships.values()),
+                   candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
+
+
+def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None):
+    out = out.resolve()
+    require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
+    ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
+    prior = None
+    if prior_path is not None:
+        prior_hint = json.loads(read_bounded(prior_path.absolute()), object_pairs_hook=unique_fields)
+        prior, _, _ = exact_ledger(repo,prior_hint['commit'],prior_path)
+        require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
+        git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
+    graph, _ = enrich(repo,build_graph(repo,ledger['commit'],ledger,None))
+    context = build_contexts(graph)
+    impacts = plan(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph) if prior else None
+    proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
+    reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser)
+    rows, summary = render(ledger,graph,context,structural_observations(repo,entries),proposed,reviewed,prior,impacts)
+    raw = b''.join(canonical(row) for row in rows)
+    summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,
+                   graphSha256=sha(canonical(graph)),cellRowsSha256=sha(raw))
+    out.mkdir(parents=True,exist_ok=False)
+    (out/'cell-scorecard.jsonl').write_bytes(raw)
+    (out/'summary.json').write_bytes(canonical(summary))
+    print(f"DEX_SCORECARD cells={len(rows)} obligations={summary['clauseObligations']} completeCells=0")
+    return summary
