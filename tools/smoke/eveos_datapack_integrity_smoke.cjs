@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { webcrypto } = require('node:crypto');
 const { audit } = require('../audit/eveos_datapack_backup_audit.cjs');
 const root = path.resolve(__dirname, '..', '..');
 const guardOverride = process.argv.includes('--guard') ? process.argv[process.argv.indexOf('--guard') + 1] : null;
@@ -107,7 +108,7 @@ const createProfile = (configValue, linksValue, href, memory) => {
   const address=new URL(href);
   const storage={getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,v)};
   const idb=new Map();
-  const win={location:address,__eveCoreDataLoaded:true,__eveCoreDataLoading:false,
+  const win={location:address,crypto:webcrypto,__eveCoreDataLoaded:true,__eveCoreDataLoading:false,
     eveState:{config:copy(configValue),links:copy(linksValue)}};
   const tokens=new WeakMap();
   const core={_idbKey:k=>k};
@@ -116,13 +117,17 @@ const createProfile = (configValue, linksValue, href, memory) => {
     withAcknowledgedLocalGuard:async(d,task,i,k)=>d===db&&tokens.get(i)===k?task():false};
   const db={isAvailable:()=>true,get:async k=>idb.has(k)?copy(idb.get(k)):undefined,
     setIf:async(k,v,accept,opts)=>{assert.equal(opts.requireSelectionAdmission,true);
-      if(!accept(idb.get(k)))return false;idb.set(k,copy(v));return true;}};
+      const companion = opts.companion;
+      if (!accept(idb.get(k)) || (companion && !companion.accept(idb.get(companion.key)))) return false;
+      idb.set(k,copy(v));
+      if (companion) idb.set(companion.key,copy(companion.value));
+      return true;}};
   Object.assign(win,{EveCoreStorage:core,EveStorageRuntime:runtime,IDBStore:db});
   const context={window:win,location:address,localStorage:storage,
     navigator:{locks:{request:async(n,o,f)=>f({name:n})}},
     console:{warn:(...x)=>warnings.push(x)},
     getCoreStorage:()=>core,
-    JSON,Set,Date,Object,Promise,String,Blob,URL,Math,Map,Number,Array};
+    JSON,Set,Date,Object,Promise,String,Blob,URL,Math,Map,Number,Array,TextEncoder};
   vm.runInNewContext(guardCode,context,{timeout:10000});
   return {window:win, guard:win.EveWorkspaceMetadataGuard, memory,idb,localStorage:storage,location:address};
 };

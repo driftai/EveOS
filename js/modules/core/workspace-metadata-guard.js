@@ -5,7 +5,7 @@
  * No automatic restore or modification of bookmarks, folder data, or config.
  */
 (function () {
-    if (window.EveWorkspaceMetadataGuard?.mutationContract === 'acknowledged-v1') return;
+    if (window.EveWorkspaceMetadataGuard?.mutationContract === 'acknowledged-v2') return;
     const LEGACY_KEY = 'eveWorkspaceMetadataGuardV1'; // Remains intact, read-only.
     const PREFIX = 'eveWorkspaceMetadataGuardV2:';
     const FIELDS = [
@@ -35,21 +35,23 @@
         return {schema:'eveos.workspace-metadata.guard.v2',scope,active:'default',
             slots:{default:{label:'Default datapack',latest:null,previous:null}}};
     }
+    function validRecord(record) {
+        return record?.schema === 'eveos.workspace-metadata.guard.v2' && record.scope === scope &&
+            record.slots && typeof record.slots === 'object' && !Array.isArray(record.slots) &&
+            Object.hasOwn(record.slots,record.active) && !!record.slots[record.active];
+    }
     function read() {
         try {
             const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
-            return raw && raw.schema === 'eveos.workspace-metadata.guard.v2' && raw.scope === scope &&
-                raw.slots && typeof raw.slots === 'object' && raw.slots[raw.active] ? raw : empty();
+            return validRecord(raw) ? raw : empty();
         } catch (_) { return empty(); }
     }
     // Capture the exact local predecessor and keyed authorization before awaiting.
-    // Never overwrite malformed local evidence, or fall back after an IDB refusal.
+    // Preserve malformed local evidence and refuse fallback after an IDB failure.
     function begin() {
         const raw = localStorage.getItem(storageKey);
         const record = raw === null ? empty() : JSON.parse(raw);
-        if (record?.schema !== 'eveos.workspace-metadata.guard.v2' || record.scope !== scope ||
-            !record.slots || !Object.prototype.hasOwnProperty.call(record.slots, record.active) ||
-            !record.slots[record.active]) throw Error('Invalid local predecessor');
+        if (!validRecord(record)) throw Error('Invalid local predecessor');
         const storage = window.EveCoreStorage, runtime = window.EveStorageRuntime, db = window.IDBStore;
         const key = storage?._idbKey?.(idbKey), intent = runtime?.captureOrdinaryWriteIntent?.(key);
         return {raw,record,storage,runtime,db,key,intent};
@@ -60,29 +62,83 @@
             !window.__eveCoreStartupHold && localStorage.getItem(storageKey) === owner.raw;
     }
     function blocked(reason) { skipped++; lastBlocked = reason; log(reason); return false; }
+    const receiptKey = owner => owner.key + ':settlement-v1';
+    const HEX = /^[a-f0-9]{64}$/;
+    const digest = async raw => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(raw ?? ''))), octet => octet.toString(16).padStart(2,'0')).join('');
+    const isReceipt = value => value?.schema==='eveos.workspace-metadata.settlement.v1' &&
+        value.scope===scope && typeof value.predecessor==='string' && HEX.test(value.predecessor) &&
+        typeof value.acknowledged==='string' && HEX.test(value.acknowledged);
+    function lockOwner(owner, task, onHold = () => false) {
+        if (!current(owner) || !owner.db?.isAvailable?.() || typeof owner.db.get !== 'function' ||
+            typeof owner.runtime.withAcknowledgedLocalGuard !== 'function' ||
+            typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') return onHold();
+        return navigator.locks.request('eve.workspace.metadata.' + owner.key,{mode:'exclusive',ifAvailable:true},
+            lock => lock && current(owner) ? task() : onHold());
+    }
+    function settle(owner, serialized, verified) {
+        return owner.runtime.withAcknowledgedLocalGuard(owner.db, async () => {
+            if (!current(owner) || !await verified() || !current(owner)) return false;
+            try { localStorage.setItem(storageKey,serialized); }
+            catch (e) { log('Local metadata mirror write refused:',e?.name || 'storage error'); return false; }
+            return true;
+        },owner.intent,owner.key);
+    }
     async function save(owner, record) {
         const serialized = JSON.stringify(record);
         try {
-            if (!current(owner) || !owner.db?.isAvailable?.() || typeof owner.db.setIf !== 'function' || typeof owner.db.get !== 'function' ||
-                typeof owner.runtime.withAcknowledgedLocalGuard !== 'function' ||
-                typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function')
-                return blocked('Workspace metadata authority unavailable');
-            // Serialize cooperating workspace writers; the native conditional transaction
-            // also compares the durable predecessor. No selection lease is held here.
-            return await navigator.locks.request('eve.workspace.metadata.' + owner.key,{mode:'exclusive',ifAvailable:true},async lock => {
-                if (!lock || !current(owner)) return blocked('Workspace metadata predecessor changed');
+            return await lockOwner(owner,async () => {
+                const [predecessor,acknowledged] = await Promise.all([digest(owner.raw),digest(serialized)]);
+                const receipt = {schema:'eveos.workspace-metadata.settlement.v1',scope,predecessor,acknowledged};
                 const ok = await owner.db.setIf(owner.key,record,previous => current(owner) &&
-                    (previous === undefined || (owner.raw !== null && JSON.stringify(previous) === owner.raw)),
-                    {requireSelectionAdmission:true});
+                    (previous === undefined || (owner.raw !== null && JSON.stringify(previous) === owner.raw)), {
+                    requireSelectionAdmission:true,
+                    companion:{key:receiptKey(owner),value:receipt,accept:value => value===undefined || isReceipt(value)}
+                });
                 if (ok !== true) return blocked('Workspace metadata durable write refused');
-                const settled = await owner.runtime.withAcknowledgedLocalGuard(owner.db,async () => {
-                    if (!current(owner) || JSON.stringify(await owner.db.get(owner.key)) !== serialized || !current(owner)) return false;
-                    localStorage.setItem(storageKey,serialized);
-                    return true;
-                },owner.intent,owner.key);
-                return settled === true || blocked('Workspace metadata durable write acknowledged; local settlement held');
-            });
+                return await settle(owner,serialized,async () => JSON.stringify(await owner.db.get(owner.key))===serialized)
+                    || blocked('Workspace metadata durable write acknowledged; local settlement held');
+            },() => blocked('Workspace metadata authority or predecessor unavailable'));
         } catch (e) { return blocked('Workspace metadata write or settlement failed: '+String(e?.message || e)); }
+    }
+    async function readSettlement(owner) {
+        if (!current(owner) || !owner.db?.isAvailable?.()) return {status:'unavailable'};
+        const [durable,receipt] = await Promise.all([owner.db.get(owner.key),owner.db.get(receiptKey(owner))]);
+        if (!current(owner) || !owner.db.isAvailable()) return {status:'unavailable'};
+        if (durable===undefined) return {status:receipt===undefined ? 'no-durable-copy' : 'conflict'};
+        if (!validRecord(durable)) return {status:'conflict'};
+        const serialized = JSON.stringify(durable);
+        if (serialized===owner.raw) return {status:'current'};
+        const [predecessor,acknowledged] = await Promise.all([digest(owner.raw),digest(serialized)]);
+        if (!current(owner)) return {status:'unavailable'};
+        if (!isReceipt(receipt) || predecessor!==receipt.predecessor || acknowledged!==receipt.acknowledged)
+            return {status:'conflict'};
+        return {status:'recoverable',predecessor,acknowledged,serialized};
+    }
+    async function inspectSettlement() {
+        try {
+            const {serialized,...witness} = await readSettlement(begin());
+            return witness;
+        } catch (_) { return {status:'unavailable'}; }
+    }
+    async function reconcileSettlement(approval) {
+        if (approval?.confirmed!==true || typeof approval.predecessor!=='string' || !HEX.test(approval.predecessor) ||
+            typeof approval.acknowledged!=='string' || !HEX.test(approval.acknowledged)) return false;
+        // Capture scalar approval before crossing a lock or a durable read.
+        const {predecessor,acknowledged} = approval;
+        try {
+            const owner = begin();
+            return await lockOwner(owner,async () => {
+                const expected = await readSettlement(owner);
+                if (expected.status!=='recoverable' || expected.predecessor!==predecessor ||
+                    expected.acknowledged!==acknowledged) return false;
+                return await settle(owner,expected.serialized,async () => {
+                    const fresh = await readSettlement(owner);
+                    return fresh.status==='recoverable' && fresh.predecessor===predecessor &&
+                        fresh.acknowledged===acknowledged && fresh.serialized===expected.serialized;
+                });
+            }) === true;
+        } catch (_) { return false; }
     }
     function snapshot(payload,stats,slotId,source) {
         return Object.assign({schema:'eveos.workspace-metadata.snapshot.v1',
@@ -242,6 +298,7 @@
         setTimeout(()=>URL.revokeObjectURL(u),10000);
         return a.download;
     }
-    window.EveWorkspaceMetadataGuard = Object.freeze({version:1,revision:'multi-datapack-2',mutationContract:'acknowledged-v1',
-        capture,status,slots,currentSnapshot,legacySnapshot,adoptCurrent,selectSlot,download});
+    window.EveWorkspaceMetadataGuard = Object.freeze({version:1,revision:'multi-datapack-2',mutationContract:'acknowledged-v2',
+        capture,status,slots,currentSnapshot,legacySnapshot,adoptCurrent,selectSlot,download,
+        inspectSettlement,reconcileSettlement});
 })();

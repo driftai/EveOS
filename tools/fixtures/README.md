@@ -194,3 +194,12 @@ inventory and sorted object identities. It changes when any listed dependency ch
 also records the Python, Node, Playwright and Chromium versions. Dynamic imports and backend
 transitive dependencies still require semantic review, and this digest alone cannot authorize test
 reuse or replace a required fresh gate.
+
+The Workspace metadata settlement smoke runs in fresh file and loopback-origin browser profiles.
+It injects a local mirror write refusal after the durable write, checks that offline capture
+preserves the original mirror, and proves that only one cooperating context can reconcile
+the exact acknowledged bytes. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
+returns a status and, for a recoverable transition, the predecessor and acknowledged fingerprints.
+After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
+Recovery settles the local recovery mirror only. Data edits and a mismatched or missing
+settlement record require separate review.
