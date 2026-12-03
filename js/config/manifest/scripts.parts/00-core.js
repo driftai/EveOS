@@ -178,7 +178,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/constellation-map/constellation-map.core.debug.js?v=e7b8c38c9200",
     "js/modules/features/constellation-map/constellation-map.core.js?v=6ea75b4b5a29",
     "js/modules/features/constellation-map/constellation-map-init.js?v=b384fb5d34b8",
-    "js/modules/features/chronos-engine.js?v=df11afbb4250",
+    "js/modules/features/chronos-engine.js?v=732d70afa83b",
     "js/modules/features/bookmark-click-behavior.js?v=65979d229b9f",
     "js/modules/features/bookmark-covers.js?v=08aab4f97769",
     "js/modules/features/quick-pins/quick-pins.core.base.js?v=981dc0f82f4e",

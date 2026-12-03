@@ -116,14 +116,32 @@ async function runIndexedDbScenario(browser) {
     const beforeReload = await page.evaluate(async () => {
         const snapshotSaved = await window.EveChronosEngine.captureSnapshot();
         const idbKeys = await window.IDBStore.keys();
+        const localSnapshotCount = Object.keys(localStorage).filter(key => key.startsWith('eveos_pulse_snapshot_')).length;
+        const dbPrefix = 'core_eveos_pulse_snapshot_', localPrefix = 'eveos_pulse_snapshot_';
+        const durable = { timestamp:101, links:[{id:'durable'}] }, incoming = { timestamp:101, links:[{id:'legacy'}] };
+        const identical = { timestamp:102, links:[{id:'identical'}] };
+        if (!await IDBStore.set(dbPrefix+101,durable) || !await IDBStore.set(dbPrefix+102,identical))
+            throw Error('Could not seed Chronos conflict controls');
+        localStorage.setItem(localPrefix+101,JSON.stringify(incoming));
+        localStorage.setItem(localPrefix+102,JSON.stringify(identical));
+        const snapshots = await EveChronosEngine.getSnapshots(), collision = snapshots.find(row => row.time===101);
+        const conflictPreserved = collision?.retainedLegacyKey===localPrefix+101 &&
+            JSON.stringify(await IDBStore.get(dbPrefix+101))===JSON.stringify(durable) &&
+            localStorage.getItem(localPrefix+101)===JSON.stringify(incoming);
+        const equalCopySettled = localStorage.getItem(localPrefix+102)===null &&
+            JSON.stringify(await IDBStore.get(dbPrefix+102))===JSON.stringify(identical);
+        const ambiguousRestoreRefused = !await EveChronosEngine.restoreSnapshot(101);
+        if (!conflictPreserved || !equalCopySettled || !ambiguousRestoreRefused)
+            throw Error('Chronos did not preserve differing inputs and settle the exact matching copy');
         return {
+            chronos: { conflictPreserved, equalCopySettled, ambiguousRestoreRefused },
             storageStatus: window.EveCoreStorage.getStatus(),
             idbKeys: idbKeys.filter((key) => String(key || '').startsWith('core_')).sort(),
             legacyLinksPresent: localStorage.getItem('eveV22Data') !== null,
             legacyConfigPresent: localStorage.getItem('eveV22Config') !== null,
             themeBootPresent: localStorage.getItem('eveV22ThemeBoot') !== null,
             snapshotSaved,
-            localSnapshotCount: Object.keys(localStorage).filter((key) => key.startsWith('eveos_pulse_snapshot_')).length
+            localSnapshotCount
         };
     });
 
