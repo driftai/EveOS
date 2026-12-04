@@ -9,8 +9,6 @@ import sys
 import tempfile
 import textwrap
 import time
-from unittest.mock import patch
-from zipfile import ZipFile
 from pathlib import Path
 
 
@@ -304,30 +302,6 @@ def assert_narration_document_contract() -> None:
         )
         assert "forebears" in normalized and "question" in normalized
 
-        runtime["RECOVERY_TEMP_DIR"] = Path(temporary) / "recovery_temp"
-        runtime["RECOVERY_ROLLBACKS_DIR"] = Path(temporary) / "rollback"
-        payload = b"Replacement Reader document"
-        path = "data/narration_documents/replacement.txt"
-        manifest = {"narrationDocuments": {"files": [dict(path=path, relativePath="replacement.txt",
-                                                        sha256=runtime["sha256_bytes"](payload))]}}
-        original_replace = Path.replace
-
-        def fail_new_publication(source, target):
-            if target == narration_root and not source.name.endswith("-previous"):
-                raise OSError("synthetic Reader publication failure")
-            return original_replace(source, target)
-
-        with ZipFile(Path(temporary) / "incoming.zip", "w") as archive:
-            archive.writestr(f"recovery/{path}", payload)
-        with ZipFile(Path(temporary) / "incoming.zip") as archive, patch.object(Path, "replace", fail_new_publication):
-            try:
-                runtime["restore_narration_documents"](archive, "recovery", manifest)
-            except OSError as error:
-                assert str(error) == "synthetic Reader publication failure"
-            else:
-                raise AssertionError("Reader publication failure was swallowed")
-        assert runtime["get_narration_document"](imported["id"])["title"] == "HTML smoke"
-        assert len(list(runtime["RECOVERY_ROLLBACKS_DIR"].glob("narration-*.zip"))) == 1
         assert "FROM APE TO ALEXANDER" in normalized
 
         lines = [
@@ -370,6 +344,7 @@ def assert_lifecycle_contract() -> None:
                 """
                 import argparse
                 import json
+                import os
                 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
                 parser = argparse.ArgumentParser()
@@ -391,7 +366,9 @@ def assert_lifecycle_contract() -> None:
                     def log_message(self, *_args):
                         return
 
-                ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+                server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+                print(f"World Book lifecycle fixture | PID {os.getpid()} | 127.0.0.1:{args.port}", flush=True)
+                server.serve_forever()
                 """
             ).strip()
             + "\n",
@@ -406,12 +383,11 @@ def assert_lifecycle_contract() -> None:
             world_book_control.WORLD_BOOK_PORT = port
             world_book_control._entry_point = lambda: fake_server
             world_book_control._preference_path = lambda: preference
-            # The lifecycle smoke uses a throwaway fake server. Keep that helper
-            # hidden while production remains explicitly headed by default.
-            world_book_control.eveos_console_prefs.headless_for = lambda _service=None: True
+            world_book_control.eveos_console_prefs.headless_for = lambda _service=None: False
 
             started = world_book_control.start_server()
             assert started["ok"] and wait_until(lambda: world_book_control.get_status()["running"])
+            first_pid = world_book_control._PROCESS.pid
             assert json.loads(preference.read_text(encoding="utf-8"))["desiredRunning"] is True
 
             stopped = world_book_control.stop_server()
@@ -421,7 +397,10 @@ def assert_lifecycle_contract() -> None:
             world_book_control._write_desired_state(True)
             world_book_control.restore_desired_state()
             assert wait_until(lambda: world_book_control.get_status()["running"])
+            second_pid = world_book_control._PROCESS.pid
             world_book_control.stop_server(persist=False)
+            assert wait_until(lambda: not world_book_control.get_status()["running"])
+            print(f"WORLD_BOOK_FIXTURE_CLOSED pids={first_pid},{second_pid} port={port}")
         finally:
             if world_book_control._PROCESS and world_book_control._PROCESS.poll() is None:
                 world_book_control.stop_server(persist=False)
@@ -432,8 +411,11 @@ def assert_lifecycle_contract() -> None:
 
 
 if __name__ == "__main__":
+    from world_book_reader_recovery_checks import run as qualify_reader_publication
+
     assert_static_contract()
     assert_private_data_contract()
     assert_narration_document_contract()
+    qualify_reader_publication()
     assert_lifecycle_contract()
     print("WORLD_BOOK_INTEGRATION_SMOKE_OK")

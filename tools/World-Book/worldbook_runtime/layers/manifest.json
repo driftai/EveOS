@@ -9,6 +9,7 @@
   "40_transfer.py",
   "50_copy_scope.py",
   "60_snapshot_import.py",
+  "64_reader_recovery.py",
   "65_recovery_backup.py",
   "66_recovery_restore.py",
   "67_recovery_routes.py",

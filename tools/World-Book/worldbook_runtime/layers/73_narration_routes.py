@@ -11,8 +11,8 @@ def receive_narration_upload(handler) -> dict:
     suffix = Path(safe_name).suffix.casefold()
     if suffix not in NARRATION_EXTENSIONS:
         raise ValueError("Reader documents must be PDF, DOCX, TXT, Markdown, or HTML.")
-    NARRATION_DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
-    temp_path = NARRATION_DOCUMENTS_DIR / f".{new_id('upload')}{suffix}"
+    RECOVERY_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    temp_path = RECOVERY_TEMP_DIR / f".{new_id('upload')}{suffix}"
     remaining = length
     try:
         with temp_path.open("wb") as output:
@@ -24,12 +24,12 @@ def receive_narration_upload(handler) -> dict:
                 remaining -= len(chunk)
         text, format_name = extract_narration_text(temp_path)
         return save_narration_document(Path(safe_name).stem, text, temp_path, format_name)
-    except Exception:
+    finally:
         temp_path.unlink(missing_ok=True)
-        raise
 
 
-def send_narration_source(handler, document_id: str) -> None:
+@reader_library_access
+def narration_source_download(document_id: str) -> tuple[str, bytes]:
     record = get_narration_document(document_id, include_text=False)
     source_name = Path(str(record.get("sourceFile") or "")).name
     if not source_name:
@@ -39,7 +39,11 @@ def send_narration_source(handler, document_id: str) -> None:
         raise FileNotFoundError("Reader document source file was not found.")
     filename = re.sub(r"[^A-Za-z0-9._-]+", "-", str(record.get("title") or "document"))
     filename = f"{filename}{source.suffix}"
-    body = source.read_bytes()
+    return filename, source.read_bytes()
+
+
+def send_narration_source(handler, document_id: str) -> None:
+    filename, body = narration_source_download(document_id)
     handler.send_response(HTTPStatus.OK)
     handler.send_header("Content-Type", mimetypes.guess_type(filename)[0] or "application/octet-stream")
     handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
