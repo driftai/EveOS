@@ -109,6 +109,8 @@ def main():
     scorecard.add_argument('--admitted-cohort',nargs=8,action='append',default=[],
                            metavar=('PACKET','PACKET_PIN','REVIEW','REVIEW_PIN','AUTHORITY','AUTHORITY_PIN',
                                     'RECEIPT','RECEIPT_PIN'))
+    scorecard.add_argument('--admission-trust',nargs=6,
+                           metavar=('REGISTRY','ANCHOR','ANCHOR_PIN','ALLOWED_SIGNERS','SIGNERS_PIN','EXPECTED_HEAD'))
     advisory_commands=('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory',
                        'benchmark-advisory','review-advisory')
     for name in advisory_commands:
@@ -137,7 +139,14 @@ def main():
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
         command.add_argument('--repo', type=Path, required=True)
-        command.add_argument('--diagnostics', type=Path, required=True)
+        if name=='plan-index':
+            evidence=command.add_mutually_exclusive_group(required=True)
+            evidence.add_argument('--diagnostics',type=Path)
+            evidence.add_argument('--scorecard',type=Path)
+            command.add_argument('--scorecard-sha256')
+            command.add_argument('--ledger',type=Path)
+        else:
+            command.add_argument('--diagnostics', type=Path, required=True)
         if name == 'cell':
             command.add_argument('--key', required=True)
         if name == 'search':
@@ -185,6 +194,10 @@ def main():
             p.error('Scorecard fixture evidence requires its receipt and digest')
         if any(qualification) and not all(qualification):
             p.error('Scorecard qualification evidence requires its receipt and digest')
+        if args.admitted_cohort and not args.admission_trust:
+            p.error('Scorecard admitted cohorts require --admission-trust')
+        trust=tuple(Path(value) if index in (0,1,3) else value
+                    for index,value in enumerate(args.admission_trust)) if args.admission_trust else None
         run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
             fixture_binding=fixture if all(fixture) else None,
@@ -192,6 +205,7 @@ def main():
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
                                 for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt,
             qualification=qualification if all(qualification) else None,
+            admission_trust=trust,
             qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run])
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
@@ -221,6 +235,11 @@ def main():
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')
         print(json.dumps(query(args.registry,args.term,args.limit),indent=2))
+    elif args.command=='plan-index' and args.scorecard:
+        from index_admission import preview_current
+        if not args.scorecard_sha256 or args.ledger is None:
+            p.error('Current staged preview requires --scorecard-sha256 and --ledger')
+        print(json.dumps(preview_current(args.repo,args.scorecard,args.scorecard_sha256,args.ledger),indent=2))
     else:
         from workbench import Workbench
         from index_admission import preview

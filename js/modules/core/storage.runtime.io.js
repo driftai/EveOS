@@ -405,21 +405,23 @@
         },
 
         syncThemeBootConfig: function (nextConfig) {
-            const mirror = this.getThemeBootConfig(nextConfig);
-            return runtime.withOrdinaryFallbackGuard(() => this._writeLocalJson(themeBootKey, mirror, 0.05));
+            const mirror = this.getThemeBootConfig(nextConfig), intent = runtime.captureOrdinaryWriteIntent(themeBootKey);
+            return runtime.withOrdinaryFallbackGuard(() => this._writeLocalJson(themeBootKey, mirror, 0.05), intent, themeBootKey);
         },
 
         clearAll: async function () {
             if (window.__eveCoreStartupHold || this._wipeBusy || Object.keys(this._writeQueue).length) return false;
+            const db = window.IDBStore;
+            const current = () => window.IDBStore === db && window.EveCoreStorage === this && window.EveStorageRuntime === runtime && !window.__eveCoreStartupHold;
             this._wipeBusy = true;
             try {
                 if (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission()
-                    || Object.keys(this._writeQueue).length) return false;
+                    || !current() || Object.keys(this._writeQueue).length) return false;
                 if (location.protocol === 'file:' && typeof indexedDB === 'undefined') {
                     // Admission already verified the unfenced legacy-only case.
-                } else if (typeof window.IDBStore?.clear !== 'function' || !await window.IDBStore.clear()) return false;
+                } else if (typeof db?.clear !== 'function' || !await db.clear()) return false;
                 runtime.retireOrdinaryWriteIntents();
-                if (window.__eveCoreStartupHold) return false;
+                if (!current()) return false;
                 this._writeEpoch += 1;
                 this._memoryFallback = Object.create(null);
                 return true;

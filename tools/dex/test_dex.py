@@ -153,11 +153,28 @@ class GenesisContract(unittest.TestCase):
                                 authority_file,sha(authority_file.read_bytes()),receipt,sha(content)),result)
         binding = (scope_dir,packet_pin,review_dir,sha(canonical(review)),authority_file,
                    sha(authority_file.read_bytes()),receipt,sha(content))
-        report = run(self.root,commit,ledger_path,self.base/'admission-scorecard',admission_bindings=[binding])
+        with self.assertRaisesRegex(ValueError,'externally pinned signed registry'):
+            run(self.root,commit,ledger_path,self.base/'unregistered-scorecard',admission_bindings=[binding])
+        from test_admission_registry import signed_registry_fixture
+        signed=self.base.resolve()/'signed-fixture'
+        signed.mkdir()
+        exported,trust=signed_registry_fixture(signed,result,dict(producer=(scope_dir/'packet.json').read_bytes(),
+            reviewer=(review_dir/'review.json').read_bytes(),admitter=authority_file.read_bytes()))
+        registered=signed/'registered.json'
+        registered.write_bytes(canonical(exported))
+        signed_binding=(*binding[:6],registered,sha(registered.read_bytes()))
+        with self.assertRaisesRegex(ValueError,'externally pinned head differs'):
+            run(self.root,commit,ledger_path,self.base/'stale-scorecard',admission_bindings=[signed_binding],
+                admission_trust=(*trust[:-1],'0'*64))
+        with self.assertRaisesRegex(ValueError,'signed registry export'):
+            run(self.root,commit,ledger_path,self.base/'unsigned-scorecard',admission_bindings=[binding],admission_trust=trust)
+        report = run(self.root,commit,ledger_path,self.base/'admission-scorecard',admission_bindings=[signed_binding],
+                     admission_trust=trust)
         self.assertEqual((report['completeCells'],report['completeWholeClauses']),(1,10))
         self.assertEqual(report['clauses']['dead-code']['independentlyAdmittedWholeClauses'],1)
         with self.assertRaisesRegex(ValueError,'more than one admitted cohort'):
-            run(self.root,commit,ledger_path,self.base/'duplicate-scorecard',admission_bindings=[binding,binding])
+            run(self.root,commit,ledger_path,self.base/'duplicate-scorecard',admission_bindings=[signed_binding,signed_binding],
+                admission_trust=trust)
         with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
             replay(self.root,commit,ledger_path,scope_dir,packet_pin,review_dir,sha(canonical(review)),
                    authority_file,sha(authority_file.read_bytes()),receipt,'0'*64)
@@ -172,6 +189,12 @@ class GenesisContract(unittest.TestCase):
         changed=dict(approvals[0],openObjections=['unverified consumer'])
         with self.assertRaisesRegex(ValueError,'objections'):
             exercise(dict(review,denominatorApprovals=[changed,*approvals[1:]]),'fixture-admitter')
+        finding=clauses['test-vitality']
+        finding['observations']['fixture-subject']=dict(result='FAIL',reason='Synthetic known test deficiency.')
+        plan_path.write_bytes(canonical(plan))
+        found=prepare(self.root,commit,ledger_path,plan_path,self.base/'finding-packet',release)
+        self.assertEqual(found['cellsWithCompleteProducerAssessments'],1)
+        self.assertEqual(found['readyForReviewCells'],0)
         self.write('ignored.txt',b'An unrelated doc change.')
         self.git('add','ignored.txt')
         self.git('commit','-qm','Unrelated source edit')
@@ -317,14 +340,20 @@ class GenesisContract(unittest.TestCase):
         from documentation_observations import CAP, observations
         from snapshot import snapshot
         self.write('docs/large.md',b'x'*(CAP+1))
-        self.write('docs/links.md',b'[outside](../../outside.md)\n[inside](README.md)\n')
+        self.write('docs/Document appendix.md',b'# Appendix\n')
+        self.write('docs/links.md',b'[outside](../../outside.md)\n[inside](README.md)\n'
+                   b'[appendix](<Document appendix.md>)\n[missing](<Missing appendix.md>)\n'
+                   b'<div>[example](<Ignored appendix.md>)</div>\n'
+                   b'![image](<Ignored image.png>)\n[quoted](<Document appendix.md> "title")\n'
+                   b'[absolute](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n')
         self.git('add','docs')
         self.git('commit','-qm','Markdown population boundaries')
         _,_,entries=snapshot(self.root)
         report,counts=observations(self.root,entries,{'docs/large.md','docs/links.md'})
         self.assertEqual(counts['unresolvedDocuments'],1)
         self.assertNotIn('docs/large.md',report)
-        self.assertEqual([link['destination'] for link in report['docs/links.md']['links']],['docs/README.md'])
+        self.assertEqual([(link['destination'],link['result']) for link in report['docs/links.md']['links']],
+                         [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL')])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json

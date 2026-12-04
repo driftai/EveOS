@@ -69,7 +69,8 @@ def admit(repo, ref, ledger_path, packet_dir, packet_hash, review_dir, review_ha
           *, flow_parser=None):
     packet,scope = verified_packet(repo,ref,ledger_path,packet_dir,packet_hash,flow_parser=flow_parser)
     require(packet['schema']==ROLE_PACKET,'Legacy criterion-only cohorts require a source-based reassessment before admission')
-    require(packet['readyForReviewCells']==len(packet['cells']),'Producer shortages must be resolved before exact admission')
+    require(packet['cellsWithCompleteProducerAssessments']==len(packet['cells']),
+            'Producer shortages must be resolved before exact admission')
     review_dir = review_dir.absolute()
     require(review_dir.resolve()==review_dir,'Review evidence directory must not redirect')
     review_scope,review,witnesses = load_review(review_dir,review_hash,authority_file,authority_hash)

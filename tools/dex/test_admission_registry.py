@@ -8,7 +8,34 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from admission_registry import NAMESPACES, persist, verify_signatures
-from cell_review import sha
+from cell_review import canonical, sha
+
+
+def signed_registry_fixture(root, result, contents):
+    """Run the production signature and persistence paths with ephemeral test keys."""
+    signatures, rules = {}, []
+    for role,namespace in NAMESPACES.items():
+        key, artifact = root/role,root/(role+'.json')
+        subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True,capture_output=True)
+        public = ' '.join(key.with_suffix('.pub').read_text('ascii').split()[:2])
+        rules.append(f'{result[role]} namespaces="{namespace}" {public}\n')
+        artifact.write_bytes(contents[role])
+        subprocess.run(['ssh-keygen','-Y','sign','-f',str(key),'-n',namespace,str(artifact)],
+                       check=True,capture_output=True)
+        signatures[role]=artifact.with_suffix('.json.sig')
+    allowed=root/'allowed_signers'
+    allowed.write_text(''.join(rules),encoding='ascii')
+    signer_pin=sha(allowed.read_bytes())
+    registry=root/'registered.sqlite'
+    anchor=root/'anchor.json'
+    identity=canonical(dict(schema='eveos.dex.registry-anchor.v1',registryId='fixture-registry',
+                            registryPath=str(registry),allowedSignersSha256=signer_pin))
+    anchor.write_bytes(identity)
+    retained={}
+    proof=verify_signatures(result,contents,allowed,signer_pin,signatures,retained=retained)
+    registered=persist(registry,result,proof,anchor=identity,expected_head='EMPTY',retained=retained)
+    trust=(registry,anchor,sha(identity),allowed,signer_pin,registered['registryReceiptSha256'])
+    return dict(result,**registered),trust
 
 
 class AdmissionRegistryTest(unittest.TestCase):

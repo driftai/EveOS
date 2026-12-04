@@ -31,22 +31,43 @@ def index_delta(repo, base=BASE):
 
 def preview(repo, w):
     w.verify_repo(repo)
-    delta=index_delta(repo)
-    out=plan_delta(w,delta,lambda oid: git(repo,'cat-file','blob',oid),
-                   lambda oid:int(git(repo,'cat-file','-s',oid)))
-    require(index_delta(repo)==delta and git(repo,'rev-parse','HEAD').decode().strip()==BASE,
+    return preview_index(repo,w,BASE,TREE)
+
+
+def preview_current(repo, scorecard, scorecard_pin, ledger_path):
+    from advisory_query import View
+    from scorecard import exact_ledger
+    require(scorecard_pin,'Current staged preview requires a pinned advisory scorecard')
+    view=View(repo,'HEAD',scorecard,scorecard_pin)
+    ledger,_,pin=exact_ledger(repo,view.commit,ledger_path)
+    active={(row['id'],row['path'],row['oid'],row['mode']) for row in ledger['records'] if row['state']=='active'}
+    graph=view.graph['nodes']
+    require(view.summary['ledgerSha256']==pin and len(graph)==len(active)==len(view.rows)
+            and active=={tuple(row[key] for key in ('id','path','oid','mode')) for row in graph},
+            'Staged preview graph and exact draft ledger differ')
+    reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
+    return dict(preview_index(repo,view,view.commit,view.tree,reserved=reserved),ledgerSha256=pin,
+                scorecardSha256=view.scorecard_sha256)
+
+
+def preview_index(repo, view, base, tree, *, reserved=()):
+    delta=index_delta(repo,base)
+    out=plan_delta(view,delta,lambda oid: git(repo,'cat-file','blob',oid),
+                   lambda oid:int(git(repo,'cat-file','-s',oid)),base=base,tree=tree,reserved=reserved)
+    require(index_delta(repo,base)==delta and git(repo,'rev-parse','HEAD').decode().strip()==base,
             'Index or HEAD changed during preview')
     return out
 
 
-def plan_delta(w, delta, read_blob, size_blob):
+def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved=()):
     old={n['id']:n for n in w.graph['nodes']}; paths={n['path']:dict(n) for n in old.values()}
-    ids=set(old); events=[]; changed=set(); blocked=[]; retired=set(); new_paths=set()
+    ids=set(old)|set(reserved); events=[]; changed=set(); blocked=[]; retired=set(); new_paths=set()
     # A removed and added path is ambiguous until lineage is authorized. No retirement is issued.
     removed={p for p,d in delta.items() if d['status']=='D'}
     added={p for p,d in delta.items() if d['status']=='A'}
     if removed and added: blocked.append('possible move/split/merge: explicit lineage review required')
     fingerprint=sha(canonical(delta))
+    birth_basis=fingerprint if base==BASE else base+'\0'+fingerprint
     for path,d in sorted(delta.items()):
         prior=paths.get(path);status=d['status']
         require((prior is None)==(status=='A'),'Staged path/base mismatch')
@@ -60,7 +81,7 @@ def plan_delta(w, delta, read_blob, size_blob):
             uid=prior['id'];kind='revision-proposal'
             if prior['mode']!=mode:blocked.append('mode change requires review: '+path)
         else:
-            uid=str(uuid.uuid5(NAMESPACE,'index-draft\0'+fingerprint+'\0'+path));kind='birth-proposal'
+            uid=str(uuid.uuid5(NAMESPACE,'index-draft\0'+birth_basis+'\0'+path));kind='birth-proposal'
             require(uid not in ids,'Proposed identity collision');ids.add(uid);new_paths.add(path)
         e=Entry(path,mode,'commit' if mode=='160000' else 'blob',oid,None)
         subsystem,category,placement,basis=classify(e);category,placement,basis=refine(path,category,placement,basis)
@@ -103,7 +124,7 @@ def plan_delta(w, delta, read_blob, size_blob):
                groups=[dict(kind=k,key=v,ids=sorted(m)) for (k,v),m in sorted(groups.items()) if m],tree='index-draft:'+fingerprint)
     # Reuse existing adaptive invalidation engine, not a second propagation algorithm.
     impact=plan(w.graph,graph)
-    return dict(schema='eveos.dex.index-admission-preview.v1',base=BASE,baseTree=TREE,indexDeltaFingerprint=fingerprint,
+    return dict(schema='eveos.dex.index-admission-preview.v1',base=base,baseTree=tree,indexDeltaFingerprint=fingerprint,
                 stagedChanges=len(delta),candidateCells=len(nodes),events=events,eventCounts=dict(Counter(e['kind'] for e in events)),
                 affectedCandidates=impact['candidates'],affectedCandidateCount=len(impact['candidates']),reviewSubsystems=impact['reviewSubsystems'],
                 bytesRead=read,additionalBlockers=sorted(set(blocked)),

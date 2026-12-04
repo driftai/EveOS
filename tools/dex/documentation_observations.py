@@ -10,7 +10,9 @@ UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
 BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
-LINK = re.compile(r'(?<![!\\])\[([^\[\]\\]{1,120})\]\(([A-Za-z0-9._/-]+[.][A-Za-z0-9]{1,12})\)')
+LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('
+                  r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}\.[A-Za-z0-9]{1,12})'
+                  r'|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}\.[A-Za-z0-9]{1,12})>)\)')
 
 
 def link_destinations(lines):
@@ -33,11 +35,16 @@ def link_destinations(lines):
         if '<!--' in line and BACKTICK not in line and not line.startswith(('    ',chr(9))):
             comment = line.rfind('<!--') > line.rfind('-->')
             continue
-        if line.startswith(('    ',chr(9))) or BACKTICK in line or '<' in line or '>' in line:
+        if line.startswith(('    ',chr(9))) or BACKTICK in line:
             continue
+        if '<' in line or '>' in line:
+            remaining = LINK.sub('',line)
+            if '<' in remaining or '>' in remaining:
+                continue
         for link in LINK.finditer(line):
-            if not link[2].startswith('/'):
-                yield number,link[2]
+            target = link['plain'] or link['wrapped']
+            if not target.startswith('/'):
+                yield number,target
 
 
 def observations(repo, entries, selected=None):

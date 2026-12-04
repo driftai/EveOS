@@ -375,8 +375,9 @@
         // retained archives in the SAME readwrite transaction as the clear.
         clear: async function() {
             try {
-                if (window.__eveCoreStartupHold) return false;
+                if (this !== window.IDBStore || window.__eveCoreStartupHold) return false;
                 const db = await this.init();
+                if (this !== window.IDBStore) return false;
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
                     const store = tx.objectStore(STORE_NAME), key = 'eve.modular.transaction.pending.v1';
@@ -386,7 +387,7 @@
                     const keys = store.getAllKeys(), journal = store.get(key);
                     journal.onsuccess = () => {
                         try {
-                            if (window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
+                            if (this !== window.IDBStore || window.__eveCoreStartupHold || keys.result.some(k => typeof k === 'string' &&
                                 (k.startsWith('eve.modular.transaction.archive.') || ownerArchive(k) || k.startsWith('dex-fixture:') || STAGES.includes(k) || k === TERMINAL_STAGE || k === ADMISSION))) return;
                             if (keys.result.includes(key)) {
                                 const v = journal.result;

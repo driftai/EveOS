@@ -37,6 +37,11 @@ def key_identity(signature):
 
 def verify_signatures(result, contents, signer_list, signer_sha256, signatures, *, retained=None):
     allowed = read_bounded(signer_list.absolute())
+    payloads = {role:read_bounded(path.absolute()) for role,path in signatures.items()}
+    return verify_signature_bytes(result,contents,allowed,signer_sha256,payloads,retained=retained)
+
+
+def verify_signature_bytes(result, contents, allowed, signer_sha256, signatures, *, retained=None):
     require(sha(allowed)==signer_sha256,'Authorized signer source digest mismatch')
     pins = dict(producer='packetSha256',reviewer='reviewSha256',admitter='authoritySha256')
     require(contents.keys()==signatures.keys()==NAMESPACES.keys()
@@ -48,7 +53,7 @@ def verify_signatures(result, contents, signer_list, signer_sha256, signatures, 
         trusted = stage/'allowed_signers'
         trusted.write_bytes(allowed)
         for role,namespace in NAMESPACES.items():
-            signature = read_bounded(signatures[role].absolute())
+            signature = signatures[role]
             key = key_identity(signature)
             path = stage/(role+'.sig')
             path.write_bytes(signature)
@@ -99,12 +104,7 @@ def anchor_state(db, anchor, expected, receipt):
 
 def persist(path, result, verification, *, anchor=None, expected_head=None, retained=None):
     require(path.is_absolute() and path.resolve()==path,'Admission registry must use its canonical path')
-    artifact_pins={name:sha(data) for name,data in sorted((retained or {}).items())}
-    wrapper=dict(admission=result,authorityVerification=verification)
-    if anchor is not None:
-        require(retained and len(retained)==7,'Anchored admission requires the exact signed artifacts')
-        wrapper.update(registryAnchorSha256=sha(anchor),artifactHashes=artifact_pins)
-    record = canonical(wrapper)
+    record = registry_record(result,verification,anchor,retained)
     receipt = sha(record)
     with closing(sqlite3.connect(path,timeout=15,isolation_level=None)) as db:
         db.execute('PRAGMA foreign_keys=ON')
@@ -150,6 +150,52 @@ def persist(path, result, verification, *, anchor=None, expected_head=None, reta
             db.rollback()
             raise
     return dict(registryReceiptSha256=receipt,registeredCells=len(cells),authorityVerification=verification)
+
+
+def registry_record(result, verification, anchor, retained):
+    wrapper=dict(admission=result,authorityVerification=verification)
+    if anchor is not None:
+        require(retained and len(retained)==7,'Anchored admission requires the exact signed artifacts')
+        wrapper.update(registryAnchorSha256=sha(anchor),artifactHashes={name:sha(data) for name,data in retained.items()})
+    return canonical(wrapper)
+
+
+def verify_registration(result, exported, trust):
+    """Read and verify signed admission evidence at a separately pinned registry head."""
+    path,anchor_file,anchor_pin,signer_list,signer_pin,expected_head = trust
+    require(path.is_absolute() and path.resolve()==path and path.is_file()
+            and isinstance(expected_head,str) and HEX.fullmatch(expected_head),
+            'A canonical admission registry and its externally pinned head are required')
+    anchor=pinned_registry(path,anchor_file,anchor_pin,signer_pin)
+    digest=exported.get('registryReceiptSha256')
+    require(isinstance(digest,str) and HEX.fullmatch(digest),'A signed registry export is required')
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        db.execute('BEGIN')
+        require(db.execute('PRAGMA user_version').fetchone()==(REGISTRY_VERSION,)
+                and db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='trust'").fetchone()==(1,),
+                'An anchored admission registry is required')
+        require(db.execute('SELECT anchor,head FROM trust WHERE singleton=1').fetchone()==(anchor,expected_head),
+                'Admission registry anchor or externally pinned head differs')
+        ancestry=db.execute('''WITH RECURSIVE chain(receipt) AS (
+                SELECT ? UNION SELECT ancestry.predecessor FROM ancestry JOIN chain USING (receipt))
+            SELECT EXISTS(SELECT 1 FROM chain WHERE receipt='EMPTY'),
+                   EXISTS(SELECT 1 FROM chain WHERE receipt=?)''',(expected_head,digest)).fetchone()
+        require(ancestry==(1,1),'Admission is outside the pinned registry history')
+        stored=db.execute('SELECT body FROM admissions WHERE digest=?',(digest,)).fetchone()
+        retained=dict(db.execute('SELECT name,body FROM signed_artifacts WHERE receipt=?',(digest,)))
+        cells=db.execute('SELECT cell,snapshot,revision,receipt FROM cells WHERE receipt=?',(digest,)).fetchall()
+    allowed=read_bounded(signer_list.absolute())
+    names={'allowed_signers',*(role+suffix for role in NAMESPACES for suffix in ('.json','.sig'))}
+    require(retained.keys()==names and retained['allowed_signers']==allowed,
+            'Registry signed artifacts or allowed signers differ')
+    contents={role:retained[role+'.json'] for role in NAMESPACES}
+    signatures={role:retained[role+'.sig'] for role in NAMESPACES}
+    proof=verify_signature_bytes(result,contents,allowed,signer_pin,signatures)
+    record=registry_record(result,proof,anchor,retained)
+    expected_cells=sorted((row['id'],result['commit'],row['revision'],digest) for row in result['cells'])
+    require(sha(record)==digest and stored==(record,) and sorted(cells)==expected_cells
+            and exported==dict(result,registryReceiptSha256=digest,registeredCells=len(cells),authorityVerification=proof),
+            'Signed admission export differs from the verified registry record')
 
 
 def register(args, result):

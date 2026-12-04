@@ -193,7 +193,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                   ledgerSha256=ledger_digest,scopeSha256=sha(canonical(scope)),planSha256=sha(canonical(plan)),
                   releaseSha256=sha(release_raw) if release_raw is not None else None,policy={p:exact[p] for p in policy_paths},
                   cells=cells,clauseCounts=totals,applicabilityCells=len(cells),
-                  readyForReviewCells=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells),
+                  readyForReviewCells=sum(all(c['disposition']=='READY_FOR_REVIEW' for c in row['clauses'].values()) for row in cells),
                   admission='AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY',
                   cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
     if execution:

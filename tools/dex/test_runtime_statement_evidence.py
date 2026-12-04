@@ -161,6 +161,20 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'text differs'):
             convert_ranges([['BLOCK',0,3]],'wrong','right')
 
+    def test_js_branch_witness_requires_exact_immediate_statement(self):
+        source = 'if (ready) { run(); function declared() { nested(); } } else { other(); }'
+        parser=Path(os.environ['DEX_TEST_PARSER']).resolve()
+        request=canonical(dict(source=source,extension='.cjs',includeUnits=True))
+        sensor=subprocess.run(['node',str(SENSOR),str(parser),PARSER_SHA],check=True,capture_output=True,input=request)
+        measurement=StatementUnits._report('javascript',json.loads(sensor.stdout))
+        branch=next(row for row in measurement['units'] if row['kind']=='IfStatement')
+        target=f"statement-{branch['ordinal']}"
+        start=source.index('run();')
+        self.assertIn(target,mapped(measurement,[['BLOCK',start,start+len('run();')]]))
+        self.assertNotIn(target,mapped(measurement,[['BLOCK',start,start+len('run()')]]))
+        nested=source.index('nested();')
+        self.assertNotIn(target,mapped(measurement,[['BLOCK',nested,nested+len('nested();')]]))
+
 
 if __name__=='__main__':
     unittest.main()

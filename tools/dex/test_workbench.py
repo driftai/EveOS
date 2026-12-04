@@ -1,16 +1,18 @@
 """Focused offline admission-preview contracts, using real isolated Git indexes."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import uuid
 from unittest.mock import patch
 from collections import defaultdict
 from workbench import bundle, indexed, sha, RECEIPTS
-from index_admission import index_delta, plan_delta
+from index_admission import index_delta, plan_delta, preview_current
 from identity import NAMESPACE
 
 A='00000000-0000-4000-8000-000000000001'
@@ -107,6 +109,47 @@ class Contracts(unittest.TestCase):
             (p/'a.py').write_bytes(b'a=3\n');(p/'new.py').write_bytes(b'b=1\n');run('add','-N','new.py')
             r=index_delta(p,base);self.assertEqual(set(r),{'a.py'});self.assertEqual(r['a.py']['newOid'],oid)
             self.assertEqual(run('show',':a.py'),b'a=2\n')
+
+    def test_staged_preview_uses_current_pinned_advisory_view(self):
+        from advisory import METHODS
+        from cell_review import canonical
+        from ledger import seed
+        from scorecard import SIZE_POLICY, run
+        from snapshot import git, snapshot
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            repo=root/'fixture'
+            repo.mkdir()
+            for command in [('init','--template='),('config','user.name','Fixture'),
+                            ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
+                git(repo,*command)
+            source=Path(__file__).resolve().parents[2]
+            for name in (SIZE_POLICY,*('tools/dex/'+name for name in METHODS)):
+                path=repo/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes((source/name).read_bytes())
+            cell=repo/'example.py'
+            cell.write_bytes(b'x=1\n')
+            git(repo,'add','.')
+            git(repo,'commit','-qm','Pinned exact inventory')
+            commit,tree,entries=snapshot(repo)
+            ids={row.path:str(uuid.uuid4()) for row in entries}
+            ledger=root/'ledger.json'
+            ledger.write_bytes(canonical(seed(commit,tree,entries,ids)))
+            scorecard=root/'card'
+            run(repo,commit,ledger,scorecard,advisory=True,parser=Path(os.environ['DEX_TEST_PARSER']))
+            pin=sha((scorecard/'summary.json').read_bytes())
+            cell.write_bytes(b'x=2\n')
+            git(repo,'add','example.py')
+            cell.write_bytes(b'x=3\n')
+            report=preview_current(repo,scorecard,pin,ledger)
+            self.assertEqual((report['base'],report['baseTree'],report['stagedChanges']),(commit,tree,1))
+            self.assertEqual(report['events'],[dict(path='example.py',id=ids['example.py'],kind='revision-proposal')])
+            with self.assertRaisesRegex(ValueError,'summary digest differs'):
+                preview_current(repo,scorecard,'0'*64,ledger)
+            git(repo,'commit','-qm','New baseline')
+            with self.assertRaisesRegex(ValueError,'stale for this ref'):
+                preview_current(repo,scorecard,pin,ledger)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

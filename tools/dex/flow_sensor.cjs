@@ -17,6 +17,14 @@ function parse(parser, source, extension) {
     }
     return null;
 }
+function immediateBranches(stmt) {
+    const regions = stmt.type==='IfStatement' ? [stmt.consequent,stmt.alternate]
+        : stmt.type==='TryStatement' ? [stmt.block,stmt.handler?.body,stmt.finalizer] : [];
+    return regions.filter(Boolean).flatMap(region => region.type==='BlockStatement' ? region.body : [region])
+        .filter(child => !EXCLUDED.has(child.type) && !child.directive)
+        .map(child => [child.start,child.end]);
+}
+
 function measure(parser, source, extension, includeUnits = false, parsed = null) {
     try {
         const tree = parsed || parse(parser,source,extension);
@@ -40,6 +48,8 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
                     if (includeUnits || terminator) {
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
                         if (entries.has(stmt)) position.entryFunction = entries.get(stmt);
+                        const branches = includeUnits ? immediateBranches(stmt) : [];
+                        if (branches.length) position.immediateBranches = branches;
                         if (includeUnits) units.push(position);
                         if (terminator) witnesses.push({...position,
                             terminatorLine:terminator.loc.start.line,terminatorKind:terminator.type});

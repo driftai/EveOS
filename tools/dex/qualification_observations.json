@@ -75,6 +75,15 @@
       "sources": ["js/modules/features/scraper/storage/storage-manager.js"],
       "dependencies": []
     },
+    "workspace-metadata-settlement": {
+      "gate": "regressions",
+      "entry": "tools/smoke/workspace_metadata_settlement_smoke.cjs",
+      "marker": "WORKSPACE_METADATA_SETTLEMENT_PASS",
+      "collector": "browser",
+      "scope": "Exact file-origin execution for paired metadata settlement, interruption recovery, and rejection of retired storage owners",
+      "sources": ["js/modules/core/indexeddb-store.js", "js/modules/core/storage.load.js", "js/modules/core/storage.runtime.io.js", "js/modules/core/workspace-metadata-guard.js"],
+      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "package-lock.json"]
+    },
     "dashboard-card-links": {
       "gate": "regressions",
       "entry": "tools/smoke/dashboard_datapack_card_link_resolver_smoke.js",

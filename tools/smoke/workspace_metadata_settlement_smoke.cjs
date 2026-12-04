@@ -5,18 +5,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
+const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
 const fixture = path.join(output,'workspace-metadata-settlement.html');
 const evidence = path.join(output,'workspace-metadata-settlement.json');
 const origin = 'http://127.0.0.1:65432/workspace-metadata-settlement';
-const modules = ['indexeddb-store','storage.runtime.shared','storage.runtime.backend',
-    'workspace-metadata-guard'].map(name => fs.readFileSync(path.join(root,'js/modules/core',name+'.js'),'utf8'));
+const fixturePage = '<!doctype html><meta charset="utf-8"><title>Workspace metadata fixture</title>';
+const modules = ['indexeddb-store','storage.runtime.shared','storage.runtime.backend','storage.runtime.io',
+    'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
 
 async function init(page, address) {
     await page.goto(address);
-    for (const content of modules) await page.addScriptTag({content});
+    for (const file of modules) {
+        await page.addScriptTag(address.startsWith('file:') ? {url:pathToFileURL(file).href} : {path:file});
+    }
     await page.evaluate(async () => {
         await IDBStore.init();
         window.__eveCoreDataLoaded = true;
@@ -55,15 +59,110 @@ async function refuseChangedWitness(page, probe) {
     },probe);
 }
 
+async function exerciseRetiredOwner(page) {
+    return page.evaluate(async () => {
+        const db=window.IDBStore, store=window.EveCoreStorage, runtime=window.EveStorageRuntime;
+        const key='core_fixture-wipe-preserve', mirror='eveV22ThemeBoot';
+        if (!await db.set(key,'fixture-durable')) throw Error('Fixture setup failed');
+        localStorage.setItem(mirror,'fixture-local');
+        const inspect=db.inspectSelectionStartup, init=db.init, startup=window.EveCoreStartupAdmission;
+        const confirm=window.showConfirm, getStore=window.getCoreStorage;
+        let release, entered;
+        const barrier=() => {
+            const reached=new Promise(resolve => { entered=resolve; });
+            const pending=new Promise(resolve => { release=resolve; });
+            return {reached,pause:() => { entered(); return pending; }};
+        };
+        try {
+            const theme=barrier();
+            db.inspectSelectionStartup=theme.pause;
+            const mirroring=store.syncThemeBootConfig({theme:'light'});
+            await theme.reached;
+            runtime.retireOrdinaryWriteIntents();
+            release({ok:true,reason:'journal-absent'});
+            const mirrorRefused=await mirroring===false && localStorage.getItem(mirror)==='fixture-local';
+            db.inspectSelectionStartup=inspect;
+
+            const wipe=barrier();
+            window.EveCoreStartupAdmission=wipe.pause;
+            let replacementCalls=0;
+            const clearing=store.clearAll();
+            await wipe.reached;
+            window.IDBStore={clear:async () => { replacementCalls++; return true; }};
+            release(true);
+            const replacedWipeRefused=await clearing===false && replacementCalls===0;
+            window.IDBStore=db;
+
+            const rawWipe=barrier();
+            db.init=rawWipe.pause;
+            const connection=await init.call(db);
+            const clearingRaw=db.clear();
+            await rawWipe.reached;
+            window.IDBStore={};
+            release(connection);
+            const delayedDirectWipeRefused=await clearingRaw===false;
+            window.IDBStore=db;
+            db.init=init;
+
+            const confirmation=barrier();
+            window.showConfirm=confirmation.pause;
+            window.getCoreStorage=()=>store;
+            const confirmedWipe=clearAllData();
+            await confirmation.reached;
+            window.IDBStore={clear:async () => { replacementCalls++; return true; }};
+            release(true);
+            const changedConfirmationTargetRefused=await confirmedWipe===false && replacementCalls===0;
+            window.IDBStore=db;
+            const durablePreserved=await db.get(key)==='fixture-durable';
+            return {mirrorRefused,replacedWipeRefused,delayedDirectWipeRefused,changedConfirmationTargetRefused,durablePreserved};
+        } finally {
+            window.IDBStore=db;
+            db.init=init;
+            db.inspectSelectionStartup=inspect;
+            window.EveCoreStartupAdmission=startup;
+            window.showConfirm=confirm;
+            window.getCoreStorage=getStore;
+        }
+    });
+}
+
+async function openAfterInterruptedSettlement(context, writer, address, failures) {
+    const pending=await writer.evaluate(async () => {
+        const api=EveWorkspaceMetadataGuard, set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function (key,value) {
+            if (key.startsWith('eveWorkspaceMetadataGuardV2:')) throw new DOMException('Fixture mirror held','QuotaExceededError');
+            return set.call(this,key,value);
+        };
+        try {
+            const saved=await api.capture({workspaces:[{id:'main',name:'After restart',subTabs:[]}]},'fixture-interrupted');
+            return {saved,witness:await api.inspectSettlement()};
+        } finally { Storage.prototype.setItem=set; }
+    });
+    assert.equal(pending.saved,false);
+    assert.equal(pending.witness.status,'recoverable');
+    await writer.close();
+    const reopened=await context.newPage();
+    reopened.on('pageerror',error=>failures.push(error.message));
+    await init(reopened,address);
+    return reopened.evaluate(async approval => {
+        const api=EveWorkspaceMetadataGuard, before=api.currentSnapshot().workspaces[0].name;
+        const sameWitness=JSON.stringify(await api.inspectSettlement())===JSON.stringify(approval);
+        const settled=await api.reconcileSettlement({...approval,confirmed:true});
+        const current=api.currentSnapshot().workspaces[0].name;
+        return {before,sameWitness,settled,current};
+    },pending.witness);
+}
+
 async function run(browser,label,address) {
     const context = await browser.newContext();
     const failures = [];
     try {
         if (label === 'http') await context.route('**/*',route => route.request().url()===origin
-            ? route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Workspace metadata fixture</title>'})
+            ? route.fulfill({status:200,contentType:'text/html',body:fixturePage})
             : route.abort());
         const writer = await context.newPage(), peer = await context.newPage();
         for (const page of [writer,peer]) page.on('pageerror',error => failures.push(error.message));
+        const capture=label==='file' && await attachFileFixture(peer,root,'workspace-metadata-settlement');
         await Promise.all([init(writer,address),init(peer,address)]);
         const authored = await writer.evaluate(async () => {
             const api = EveWorkspaceMetadataGuard;
@@ -142,16 +241,22 @@ async function run(browser,label,address) {
         });
         assert.deepEqual(ownership,{recovered:true,latest:'Paired',staleCurrent:false,freshCurrent:true,
             staleWrite:false,durable:undefined});
+        const retired=await exerciseRetiredOwner(peer);
+        assert.deepEqual(retired,{mirrorRefused:true,replacedWipeRefused:true,delayedDirectWipeRefused:true,
+            changedConfirmationTargetRefused:true,durablePreserved:true});
+        const cold=await openAfterInterruptedSettlement(context,writer,address,failures);
+        assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart'});
         assert.deepEqual(failures,[]);
+        if (capture) await capture('paired-metadata-and-retired-owners');
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
-            changedWriteReceiptRefused:true,replacementOwnerRefused:true};
+            changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold};
     } finally { await context.close(); }
 }
 
 (async () => {
     fs.mkdirSync(output,{recursive:true});
-    fs.writeFileSync(fixture,'<!doctype html><title>Workspace metadata fixture</title>');
+    fs.writeFileSync(fixture,fixturePage);
     const browser = await chromium.launch({headless:true});
     try {
         const rows = [];

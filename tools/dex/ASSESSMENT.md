@@ -106,6 +106,7 @@ without treating other statements as proven reachable.
 
 Documentation file-link evidence measures unambiguous literal relative destinations in readable
 Markdown files. It validates a regular tracked target at the exact snapshot. The measurement
+includes angle-delimited literal destinations with spaces. The measurement
 excludes examples, absolute and external references, fragments, directory links and unsupported
 Markdown constructs. It does not evaluate page usefulness, citation accuracy or anchor validity.
 

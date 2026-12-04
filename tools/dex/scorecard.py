@@ -237,12 +237,15 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
 
 
-def admitted_cohorts(repo, commit, ledger, parser, bindings):
-    from cohort_admission import replay
+def admitted_cohorts(repo, commit, ledger, parser, bindings, trust):
+    from admission_registry import verify_registration
+    from cohort_admission import admit, read_json
     recorded, receipts = {}, []
     for binding in bindings:
-        result = replay(repo,commit,ledger,*binding,flow_parser=parser)
-        digest = binding[-1]
+        *inputs, receipt, digest = binding
+        exported=read_json(receipt.absolute(),digest)
+        result=admit(repo,commit,ledger,*inputs,flow_parser=parser)
+        verify_registration(result,exported,trust)
         for cell in result['cells']:
             require(cell['id'] not in recorded, 'Cell occurs in more than one admitted cohort')
             recorded[cell['id']] = (cell,digest)
@@ -272,9 +275,11 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
-        qualification_runs=()):
+        qualification_runs=(), admission_trust=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
+    require(not admission_bindings or admission_trust is not None,
+            'Scorecard admission requires an externally pinned signed registry')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
     prior = None
     if prior_path is not None:
@@ -311,7 +316,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
                            fixture_links,proposed,reviewed,candidates,roles,prior,impacts)
     if admission_bindings:
-        admitted,receipts = admitted_cohorts(repo,ledger['commit'],ledger_path,parser,admission_bindings)
+        admitted,receipts = admitted_cohorts(repo,ledger['commit'],ledger_path,parser,admission_bindings,admission_trust)
         apply_admissions(rows,summary,admitted,receipts)
     if cohort_bindings:
         from cohort_packet import verified_packet
@@ -344,7 +349,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         summary['producerCohorts'] = dict(packets=cohort_summaries,cells=len(recorded),clauses=measures,
             runtimeObservedUnits=sum(bool(obs.get('runtimeWitnesses')) for item in recorded.values()
                 for clause in item['clauses'].values() for obs in clause['observations'].values()),
-            cellsReadyForReview=sum(all(clause['disposition']!='UNRESOLVED' for clause in item['clauses'].values())
+            cellsWithCompleteProducerAssessments=sum(all(clause['disposition']!='UNRESOLVED' for clause in item['clauses'].values())
+                                    for item in recorded.values()),
+            cellsReadyForReview=sum(all(clause['disposition']=='READY_FOR_REVIEW' for clause in item['clauses'].values())
                                     for item in recorded.values()))
     extra_artifacts={}
     if advisory:

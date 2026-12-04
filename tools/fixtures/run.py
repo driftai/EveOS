@@ -94,9 +94,10 @@ def external_output(source, output, browser_repo=None):
     return output
 
 
-def child(script, args, case, log, timeout):
+def child(script, args, case, log, timeout, *, announce=False):
     with log.open('xb') as fp:
-        result=subprocess.run([sys.executable,'-I','-B',str(STORAGE/script),*map(str,args)],cwd=case,env=ENV,stdout=fp,stderr=subprocess.STDOUT,timeout=timeout)
+        result=subprocess.run([sys.executable,'-I','-B',str(STORAGE/script),*map(str,args)],cwd=case,env=ENV,
+                              stdout=fp,stderr=None if announce else subprocess.STDOUT,timeout=timeout)
     need(result.returncode==0, 'FIXTURE_CHILD_FAILED')
 
 
@@ -132,7 +133,7 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity, *, state
         return {'status':'PASS','literalHits':value['literalHits'],'apiSymbolHits':value['apiSymbolHits']}
     result_path=out/'result.json';args=['--source',source,'--out',result_path]
     if adapter=='selection':
-        child('selection_probe.py',args+['--case',case,'--policy',row['policy']],case,out/'child.log',120)
+        child('selection_probe.py',args+['--case',case,'--policy',row['policy']],case,out/'child.log',120,announce=True)
         result=read(result_path); expected='CHARACTERIZED' if row['policy']=='observed-gap' else 'PASS'
         need(result['status']==expected and len(result['rows'])==row['expected'] and all(r['pass'] is True for r in result['rows']), 'SELECTION_EVIDENCE_INCOMPLETE')
         need(len(result['findings'])==(2 if expected=='CHARACTERIZED' else 0),'SELECTION_FINDING_DRIFT')

@@ -1,5 +1,5 @@
 """Characterize real selection HTTP boundaries on an empty disposable fixture."""
-import argparse, json, os, sys, threading, copy
+import argparse, json, os, sys, threading, copy, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +28,8 @@ def run(source,case,out,policy):
     try:
         with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            print(f'SELECTION_FIXTURE_SERVER {policy} | PID {os.getpid()} | 127.0.0.1:{server.server_port}',
+                  file=sys.stderr,flush=True)
             def req(path,body=None,token=None):return request_json(server.server_port,path,body,token)
             def expect(code,path,body=None,token=None):
                 actual,value=req(path,body,token);assert actual==code,(path,actual,code);return value
@@ -186,4 +188,9 @@ def commit_cases(case,api,root,tx,req,expect,load,check,server,token,payload,req
     facade.startup();check('restart-readback-target-no-replay',load()['state']['bookmarks']['config']['marker']=='destination' and tx.snapshot(root)==before and target_tx.snapshot(target)==changed)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional','review','commit'),required=True);a=p.parse_args();run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)
+    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--case',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--policy',choices=('observed-gap','conditional','review','commit'),required=True);a=p.parse_args()
+    try:
+        run(a.source.resolve(),a.case.resolve(),a.out.resolve(),a.policy)
+    except Exception:
+        traceback.print_exc(file=sys.stdout)
+        raise SystemExit('SELECTION_FIXTURE_FAILED '+a.policy)

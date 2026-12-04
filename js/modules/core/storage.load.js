@@ -303,13 +303,14 @@ async function loadData() {
 }
 
 async function clearAllData() {
-    if (!await showConfirm('WIPE ALL?')) return false;
-    if (window.__eveCoreStartupHold || !await window.EveCoreStartupAdmission()) return false;
-    const storage = getCoreStorage();
+    const storage = getCoreStorage(), db = window.IDBStore;
+    const current = () => storage === getCoreStorage() && db === window.IDBStore && !window.__eveCoreStartupHold;
+    if (!await showConfirm('Wipe EveOS data stored in this browser context?') || !current()) return false;
+    if (!await window.EveCoreStartupAdmission() || !current()) return false;
     try {
         const cleared = storage ? await storage.clearAll() :
-            (typeof window.IDBStore?.clear === 'function' ? await window.IDBStore.clear() : false);
-        if (cleared !== true || window.__eveCoreStartupHold) return false;
+            (typeof db?.clear === 'function' ? await db.clear() : false);
+        if (cleared !== true || !current()) return false;
         localStorage.clear();
     } catch (error) {
         console.warn('Core Storage: Wipe held', error);

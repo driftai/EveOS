@@ -26,7 +26,8 @@ NODE_FIXTURES = {
 NODE_INPUTS = (
     'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
     'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',
-    'js/modules/core/storage.runtime.backend.js','js/modules/core/workspace-metadata-guard.js',
+    'js/modules/core/storage.runtime.backend.js','js/modules/core/storage.runtime.io.js',
+    'js/modules/core/workspace-metadata-guard.js','js/modules/core/storage.load.js',
 )
 
 
@@ -87,6 +88,13 @@ def match_javascript(units, events):
             observed[unit['ordinal']] = list(block)
         elif entry in ranges:
             observed[unit['ordinal']] = list(entry)
+        else:
+            # An exact immediate branch statement can run only after its enclosing if/try starts.
+            for start,end in unit.get('immediateBranches',()):
+                event = ('BLOCK',start,end)
+                if event in ranges:
+                    observed[unit['ordinal']] = list(event)
+                    break
     return observed
 
 
