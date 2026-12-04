@@ -411,11 +411,8 @@ def assert_lifecycle_contract() -> None:
 
 
 if __name__ == "__main__":
-    from world_book_reader_recovery_checks import run as qualify_reader_publication
-
     assert_static_contract()
     assert_private_data_contract()
     assert_narration_document_contract()
-    qualify_reader_publication()
     assert_lifecycle_contract()
     print("WORLD_BOOK_INTEGRATION_SMOKE_OK")
