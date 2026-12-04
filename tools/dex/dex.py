@@ -94,6 +94,7 @@ def main():
     scorecard.add_argument('--fixture-receipt-sha256')
     scorecard.add_argument('--qualification-receipt',type=Path)
     scorecard.add_argument('--qualification-receipt-sha256')
+    scorecard.add_argument('--qualification-run',action='append',nargs=2,default=[],metavar=('REPORT','SHA256'))
     scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
     scorecard.add_argument('--runtime-receipt',type=Path,action='append',default=[])
     scorecard.add_argument('--ref',default='HEAD')
@@ -178,7 +179,8 @@ def main():
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
                                 for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt,
-            qualification=qualification if all(qualification) else None)
+            qualification=qualification if all(qualification) else None,
+            qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run])
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')

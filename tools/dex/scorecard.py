@@ -271,7 +271,8 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
-        fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None):
+        fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
+        qualification_runs=()):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
@@ -281,7 +282,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         prior, _, _ = exact_ledger(repo,prior_hint['commit'],prior_path)
         require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
         git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
-    require(advisory or not (runtime_paths or qualification),'Qualification receipts for the scorecard require advisory populations')
+    require(advisory or not (runtime_paths or qualification or qualification_runs),
+            'Qualification receipts for the scorecard require advisory populations')
     if advisory:
         from advisory import METHODS, receipt_ids
         from advisory_source import SourceInventory
@@ -347,7 +349,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     extra_artifacts={}
     if advisory:
         from advisory import attach
-        summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualification)
+        qualifications=(*([qualification] if qualification else []),*qualification_runs)
+        summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualifications)
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),

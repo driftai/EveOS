@@ -10,6 +10,7 @@ SCHEMA='eveos.dex.advisory-review-plan.v1'
 DISPOSITIONS={'intentional-redundancy','complementary','compatibility-preservation','avoidable-duplication',
               'confirmed-supersession','fragmented-ownership','contract-divergence','unresolved'}
 CONFIDENCE={'bounded-static','observed-fixture','unknown'}
+SUPPORTED_FINDINGS={'avoidable-duplication','confirmed-supersession','fragmented-ownership','contract-divergence'}
 
 
 def evidence(root, binding):
@@ -28,6 +29,21 @@ def verified_cell(view, binding):
     row=view.locate(cid)
     require(row['revision']==binding['revision'],'Advisory assessment source revision changed')
     return row
+
+
+def qualified_remediation(repo, view, root, repair, tests):
+    from qualification_evidence import catalog, parse_report
+    supplied=repair['qualification']
+    claim=evidence(root,supplied['report'])
+    raw=read_bounded(root/claim['path'])
+    require(sha(raw)==claim['sha256'],'Remediation qualification report changed')
+    gates,_,profile=parse_report(repo,dict(commit=view.commit,tree=view.tree),raw)
+    name=supplied['fixture']
+    policy=catalog(repo,view.commit)[name]
+    require(repair['path'] in policy['sources'] and policy['entry'] in {row['path'] for row in tests}
+            and policy['marker'] in gates.get(policy['gate'],set()),
+            'Remediation qualification must exercise the changed cell through its exact fixture')
+    return dict(fixture=name,gate=policy['gate'],profile=profile,report=claim,scope=policy['scope'])
 
 
 def build(repo, view, plan, evidence_root):
@@ -63,6 +79,9 @@ def build(repo, view, plan, evidence_root):
         require(proofs and len(proofs)<=16 and len(tests)<=24,'Invalid advisory finding evidence bounds')
         require(item['confidence']!='observed-fixture' or tests,'Fixture claims require exact tracked test sources')
         repair=item.get('remediation')
+        disposition=item['disposition']
+        state=('REMEDIATION_REQUIRED' if disposition in SUPPORTED_FINDINGS else
+               'INVESTIGATED_UNRESOLVED' if disposition=='unresolved' else 'SUPPORTED_FINDING')
         if repair:
             require(re.fullmatch(r'[0-9a-f]{40}',repair['beforeCommit']) and repair['beforeCommit']!=view.commit
                     and repair['before'] and repair['after'] and tests,
@@ -74,13 +93,17 @@ def build(repo, view, plan, evidence_root):
             require(previous==repair['beforeRevision'] and previous!=revisions[repair['path']],
                     'Remediation must bind the prior and changed source revisions')
             repair=dict(repair,before=evidence(root,repair['before']),after=evidence(root,repair['after']))
+            state='REMEDIATION_RECORDED'
+            if 'qualification' in repair:
+                repair['qualification']=qualified_remediation(repo,view,root,repair,tests)
+                state='REMEDIATION_QUALIFIED'
         stable=sha(canonical([clause,label,sorted(row['id'] for row in cells)]))
         ids={row['id'] for row in cells}
         consumers={edge['source'] for cid in ids for edge in view.incoming[cid]}-ids
         contexts={context for cid in ids for context in view.memberships[cid]}
         output.append(dict(id=stable,key=label,clause=clause,cells=cells,candidateGroup=group,proofs=proofs,
             tests=tests,disposition=item['disposition'],confidence=item['confidence'],criticality=item['criticality'],
-            remediation=repair,consumerCandidates=[view.locate(cid) for cid in sorted(consumers)],
+            state=state,remediation=repair,consumerCandidates=[view.locate(cid) for cid in sorted(consumers)],
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')

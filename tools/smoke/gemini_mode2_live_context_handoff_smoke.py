@@ -198,7 +198,7 @@ async def main():
     )
     assert len(session.system_sends) == 1, "non-Mode2 modular context should keep the existing system-context path"
 
-    print("gemini_mode2_live_context_handoff_smoke: OK")
+    print("GEMINI_MODE2_LIVE_CONTEXT_HANDOFF_PASS")
 
 
 if __name__ == "__main__":

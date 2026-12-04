@@ -1,5 +1,7 @@
 const path = require('path');
+const { chromium } = require('playwright');
 const { launchChromiumOrConnect } = require('./playwright-browser');
+const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -14,10 +16,13 @@ async function waitForApp(page) {
 }
 
 async function main() {
-    const { browser } = await launchChromiumOrConnect({ headless: true });
+    const { browser } = process.env.EVEOS_DEX_CAPTURE_DIR
+        ? {browser:await chromium.launch({headless:true})}
+        : await launchChromiumOrConnect({headless:true});
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 
     try {
+        const settle=await attachFileFixture(page,REPO_ROOT,'dashboard-card-links');
         await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
         await waitForApp(page);
         await page.waitForTimeout(800);
@@ -97,6 +102,7 @@ async function main() {
         if (!result.renderedVisible || !result.renderedIndexOnly) {
             throw new Error(`Expected dashboard card renderer to resolve index-only bookmark: ${JSON.stringify(result)}`);
         }
+        await settle('dashboard-exact-scope-card-resolution');
 
         console.log('DASHBOARD_DATAPACK_CARD_LINK_RESOLVER_SMOKE_OK ' + JSON.stringify({
             exactIds: result.exactIds,

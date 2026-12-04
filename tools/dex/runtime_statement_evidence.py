@@ -115,12 +115,17 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
                 'Invalid runtime cell population')
         expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'
+        capture_sources=None
         if fixture.startswith('qualification:'):
-            from qualification_evidence import catalog, registered_dependencies
-            policy=catalog(repo,ledger['commit'])[fixture.removeprefix('qualification:')]
+            from qualification_evidence import capture_rows, catalog, registered_dependencies, replay_events
+            name=fixture.removeprefix('qualification:')
+            policy=catalog(repo,ledger['commit'])[name]
             require({row['path'] for row in rows}==set(policy['sources'])
-                    and all(HEX.fullmatch(doc[key]) for key in ('qualificationCaptureSha256','qualificationReleaseSha256')),
+                    and all(HEX.fullmatch(doc[key]) for key in ('qualificationCaptureSha256','qualificationReportSha256')),
                     'Qualification statement receipt does not match its registered population')
+            raw_capture=doc['qualificationCaptureUtf8'].encode('utf-8')
+            environment,capture_sources=capture_rows(raw_capture,name,policy,doc['qualificationCaptureSha256'])
+            require(doc['environment']==environment,'Qualification capture environment changed')
             expected_language='python' if policy['collector']=='python' else 'javascript'
             paths=registered_dependencies(policy,exact)|{COLLECTOR}
         elif fixture=='storage-browser':
@@ -140,9 +145,13 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         for row in rows:
             cid,path = row['id'],row['path']
             cell = by_id.get(cid,{})
+            raw_source=git(repo,'cat-file','blob',exact[path].oid)
             require((cell.get('path'),cell.get('oid'))==(path,row['revision'])
-                    and row['sourceSha256']==sha(git(repo,'cat-file','blob',exact[path].oid)),
+                    and row['sourceSha256']==sha(raw_source),
                     'Runtime evidence covers a different revision')
+            if capture_sources is not None:
+                require(row['events']==replay_events(capture_sources[path],raw_source,policy['collector']),
+                        'Runtime events differ from the pinned qualification capture')
             if cid not in measured:
                 continue
             current = measured[cid]['measurement']

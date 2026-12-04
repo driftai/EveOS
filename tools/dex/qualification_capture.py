@@ -22,7 +22,7 @@ NODE_TOOL='tools/dex/runtime_js_runner.cjs'
 def run_python(entry, sources, policy):
     sys.path.insert(0,str(entry.parent))
     sys.argv=[str(entry)]
-    flags=__future__.annotations.compiler_flag if policy.get('generatedPythonLayers') else 0
+    flags=__future__.annotations.compiler_flag if policy.get('compilerAnnotations') else 0
     trace=Trace(((path,ROOT/path,raw) for path,raw in sources.items()),flags)
     trace.run(lambda:runpy.run_path(str(entry),run_name='__main__'))
     return dict(python=platform.python_version()),{path:[list(row) for row in sorted(events)]

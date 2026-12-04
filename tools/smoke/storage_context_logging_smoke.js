@@ -21,7 +21,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SOURCE = path.join(ROOT, 'js', 'modules', 'features', 'scraper', 'storage', 'storage-manager.js');
+const SOURCE = 'js/modules/features/scraper/storage/storage-manager.js';
 
 function assert(condition, message) {
     if (!condition) throw new Error('ASSERT FAILED: ' + message);
@@ -37,11 +37,11 @@ function loadManager() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(SOURCE, 'utf8') + '\n;globalThis.__SM = StorageManager;', sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT,SOURCE),'utf8'),sandbox,{filename:SOURCE});
     // The module prints its own init line on load; only context lines are under test here.
     const contextLines = () => logs.filter((line) => line.includes('Context set to'));
     return {
-        manager: sandbox.__SM,
+        manager: sandbox.StorageManager,
         logs: { get length() { return contextLines().length; }, at: (i) => contextLines()[i] }
     };
 }

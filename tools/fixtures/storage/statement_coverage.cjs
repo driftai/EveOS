@@ -24,15 +24,27 @@ function rangesFor(functions,length) {
     return rows;
 }
 
-async function attach(context,page,origin,bindings) {
-    const allowed=new Map(Object.entries(bindings).map(([route,row])=>[new URL(route,origin).href,row]));
+function scriptIdentity(value, versionedFile) {
+    let url;
+    try { url=new URL(value); } catch (_) { return null; }
+    if (versionedFile && url.protocol==='file:') {
+        url.search='';
+        url.hash='';
+    }
+    return url.href;
+}
+
+async function attach(context,page,origin,bindings,{versionedFile=false}={}) {
+    const allowed=new Map(Object.entries(bindings).map(([route,row])=>[scriptIdentity(new URL(route,origin),versionedFile),row]));
     const responses=new Set(),parsed=new Map();
     const visit=response=>{
-        if (response.ok() && response.request().resourceType()==='script' && allowed.has(response.url())) responses.add(response.url());
+        if (response.ok() && response.request().resourceType()==='script' && allowed.has(scriptIdentity(response.url(),versionedFile))) responses.add(response.url());
     };
     page.on('response',visit);
     const cdp=await context.newCDPSession(page);
-    cdp.on('Debugger.scriptParsed',event=>parsed.set(event.scriptId,event));
+    cdp.on('Debugger.scriptParsed',event=>{
+        if (event.url && allowed.has(scriptIdentity(event.url,versionedFile))) parsed.set(event.scriptId,event);
+    });
     await cdp.send('Debugger.enable');
     await cdp.send('Profiler.enable');
     await cdp.send('Profiler.startPreciseCoverage',{callCount:true,detailed:true});
@@ -41,7 +53,7 @@ async function attach(context,page,origin,bindings) {
         const rows=[];
         let unmatched=0;
         for (const script of result) {
-            const event=parsed.get(script.scriptId), binding=event && allowed.get(event.url);
+            const event=parsed.get(script.scriptId), binding=event && allowed.get(scriptIdentity(event.url,versionedFile));
             if (!event || !eligibleScript(event,binding,responses)) { unmatched++; continue; }
             const {scriptSource}=await cdp.send('Debugger.getScriptSource',{scriptId:script.scriptId});
             if (digest(scriptSource)!==binding.sha256) { unmatched++; continue; }

@@ -85,6 +85,27 @@ def nested_reports(started_epoch):
 
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
+    observation_policy = ROOT/'tools/dex/qualification_observations.json'
+    fixtures = json.loads(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
+    registered = {name:row for name,row in fixtures.items() if row['gate']==label}
+    expected_markers = {row['marker'] for row in registered.values()}
+    expected_captures = {name for name,row in registered.items() if row.get('collector')}
+    npm_script = None
+    if Path(argv[0]).stem.casefold()=='npm' and 'run' in argv:
+        npm_script = next((argument for argument in argv[argv.index('run')+1:] if not argument.startswith('-')),None)
+    environment = os.environ.copy()
+    if fresh_nested:
+        environment['EVEOS_REQUIRE_FRESH_SMOKES']='1'
+    root = environment.pop('EVEOS_DEX_CAPTURE_DIR',None)
+    if root and expected_captures:
+        capture_root=Path(root).resolve(strict=True)
+        if not capture_root.is_dir() or ROOT==capture_root or ROOT in capture_root.parents:
+            raise ValueError('Use an external qualification capture directory')
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]*',label):
+            raise ValueError('Invalid qualification capture gate name')
+        capture_path=capture_root/label
+        capture_path.mkdir(exist_ok=False)
+        environment['EVEOS_DEX_CAPTURE_DIR']=str(capture_path)
     started, started_epoch = time.monotonic(), time.time()
     dest = evidence / f'{label}.log'; last_notice, warned = started, False
     if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
@@ -92,7 +113,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         try:
             process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                        shell=False, stdin=subprocess.DEVNULL,
-                                       env={**os.environ, 'EVEOS_REQUIRE_FRESH_SMOKES': '1'} if fresh_nested else None)
+                                       env=environment)
         except OSError as error:
             log.write((str(error)+'\n').encode('utf-8', 'replace'))
             return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
@@ -126,10 +147,10 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
             timeouts += len(TIMEOUT.findall(line))
             tail.append(line.rstrip())
             marker = re.match(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)',line)
-            if marker:
+            if marker and marker[0] in expected_markers:
                 qualification_observations.add(marker[0])
             captured = re.fullmatch(r'DEX_QUALIFICATION_CAPTURE ([a-z0-9-]{2,64}) ([0-9a-f]{64})',line.rstrip('\r\n'))
-            if captured:
+            if captured and captured[1] in expected_captures:
                 captures.add(captured.groups())
     status = 'PASS' if exit_code == 0 else 'FAIL'
     result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
@@ -141,6 +162,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'retryMentions': retries, 'timeoutMentions': timeouts,
               'nestedReports': nested_reports(started_epoch),
               'qualificationObservationMarkers': sorted(qualification_observations),
+              'qualificationNpmScript': npm_script,
               'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])

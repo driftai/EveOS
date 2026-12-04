@@ -9,6 +9,7 @@ from snapshot import git
 CATALOG='tools/dex/qualification_observations.json'
 ADAPTER='tools/dex/qualification_evidence.py'
 RUNNER='tools/qualification/eveos_timed_qualification_execution.py'
+CAPTURE_LIMIT=2*1024*1024
 
 
 def catalog(repo, commit):
@@ -28,18 +29,31 @@ def registered_dependencies(policy, exact):
     return paths
 
 
-def gate_results(repo, ledger, binding):
+def parse_report(repo, ledger, raw, *, release_only=False):
     from cohort_packet import RELEASE_MANIFEST, qualified_release
-    path,pin=binding
-    raw=read_bounded(path.absolute())
-    require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
     head,tree=ledger['commit'],ledger['tree']
     manifest=json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'))
-    qualified_release(raw,head,tree,manifest)
     report=json.loads(raw,object_pairs_hook=unique_fields)
+    source=report.get('inputSourceMaterial',{})
+    require(report.get('schema')=='eveos.timed-qualification.v3'
+            and report.get('inputSourceStable') is True
+            and (source.get('head'),source.get('tree'))==(head,tree) and not source.get('workingChanges'),
+            'Qualification evidence source is incomplete or stale')
+    if release_only or report.get('profile') in ('release','verify'):
+        qualified_release(raw,head,tree,manifest)
+    else:
+        require(report.get('profile')=='affected' and report.get('releaseEligible') is False
+                and report.get('status') in ('PASS','FAIL'),
+                'Native advisory evidence requires a fresh release or completed affected run')
+    scripts={row['id']:{row['script'],row['legacyScript']} for row in manifest['gates']}
     observed, captures={},{}
     for row in report['gates']:
         gate=row['gate']
+        if gate not in scripts or row.get('qualificationNpmScript') not in scripts[gate]:
+            continue
+        if row['status']!='PASS' or row.get('execution')!='executed' or row.get('exitCode')!=0:
+            continue
+        require(gate not in observed,'Repeated native qualification gate')
         markers=row.get('qualificationObservationMarkers',[])
         require(isinstance(markers,list) and all(isinstance(item,str) and len(item)<=100 for item in markers),
                 'Invalid qualification observation markers')
@@ -48,32 +62,74 @@ def gate_results(repo, ledger, binding):
             name,digest=entry['fixture'],entry['sha256']
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
-    return observed,captures
+    return observed,captures,report['profile']
 
 
-def contract_observations(repo, entries, ledger, binding):
-    if not binding:
+def gate_results(repo, ledger, binding):
+    path,pin=binding
+    raw=read_bounded(path.absolute())
+    require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
+    return parse_report(repo,ledger,raw)
+
+
+def verify_origin(doc, gate_data, policies):
+    name=doc['fixture'].removeprefix('qualification:')
+    policy=policies[name]
+    gates,captures,_=gate_data
+    require(captures.get(name)==(policy['gate'],doc['qualificationCaptureSha256'])
+            and policy['marker'] in gates.get(policy['gate'],set()),
+            'Qualification statements lack the exact passing gate and capture pins')
+    return name
+
+
+def capture_rows(raw, name, policy, pin):
+    require(len(raw)<=CAPTURE_LIMIT and sha(raw)==pin,'Qualification capture digest or size differs')
+    data=json.loads(raw,object_pairs_hook=unique_fields)
+    cells={row['path']:row for row in data['cells']}
+    require(data['schema']=='eveos.dex.qualification-capture.v1' and data['fixture']==name
+            and data['collector']==policy['collector'] and isinstance(data['environment'],dict)
+            and len(cells)==len(data['cells']) and cells.keys()==set(policy['sources']),
+            'Qualification capture population differs from the registered fixture')
+    return data['environment'],cells
+
+
+def replay_events(capture, source, collector):
+    from runtime_statement_evidence import convert_ranges
+    lf=source.replace(b'\r\n',b'\n')
+    run=next((raw for raw in (source,lf,lf.replace(b'\n',b'\r\n')) if sha(raw)==capture['sha256']),None)
+    require(run is not None,'Execution capture bytes differ from the source snapshot')
+    events=capture['events']
+    require(isinstance(events,list) and len(events)<=50000,'Invalid qualification capture events')
+    if collector=='python':
+        return events
+    return [list(row) for row in convert_ranges(events,run.decode('utf-8-sig'),source.decode('utf-8-sig'))]
+
+
+def contract_observations(repo, entries, ledger, bindings):
+    if not bindings:
         return {},{}
     exact={row.path:row for row in entries}
     policies=catalog(repo,ledger['commit'])
-    gates,captures=gate_results(repo,ledger,binding)
+    require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),'Repeated qualification report')
+    reports={binding[1]:gate_results(repo,ledger,binding) for binding in bindings}
     observations=defaultdict(list)
     for name,policy in sorted(policies.items()):
-        if policy['marker'] not in gates.get(policy['gate'],set()):
-            continue
-        dependencies=registered_dependencies(policy,exact)
-        require(dependencies<=exact.keys(),'Native qualification contract inputs are absent')
-        record=dict(fixture=name,gate=policy['gate'],entry=policy['entry'],marker=policy['marker'],scope=policy['scope'],
-            evidenceKind='VALIDATED_FIXTURE_CONTRACT',releaseSha256=binding[1],dependenciesSha256=sha(canonical(
-                {path:exact[path].oid for path in dependencies})))
-        for path in policy['sources']:
-            observations[path].append(dict(record,revision=exact[path].oid))
-    return observations,captures
+        matching=[dict(sha256=pin,profile=profile) for pin,(gates,_,profile) in sorted(reports.items())
+                  if policy['marker'] in gates.get(policy['gate'],set())]
+        if matching:
+            dependencies=registered_dependencies(policy,exact)
+            require(dependencies<=exact.keys(),'Native qualification contract inputs are absent')
+            record=dict(fixture=name,gate=policy['gate'],entry=policy['entry'],marker=policy['marker'],scope=policy['scope'],
+                evidenceKind='VALIDATED_FIXTURE_CONTRACT',qualificationReports=matching,dependenciesSha256=sha(canonical(
+                    {path:exact[path].oid for path in dependencies})))
+            for path in policy['sources']:
+                observations[path].append(dict(record,revision=exact[path].oid))
+    return observations,reports
 
 
 def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     from cohort_packet import external
-    from runtime_statement_evidence import COLLECTOR, SCHEMA, convert_ranges, mapped, regular, verify_receipts, working_source
+    from runtime_statement_evidence import COLLECTOR, SCHEMA, mapped, regular, verify_receipts
     from review_pack_measurement import measure_review_scopes
     from scorecard import exact_ledger
     repo=repo.resolve()
@@ -81,7 +137,7 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     require(not git(repo,'status','--porcelain'),'Qualification binding requires a clean source checkout')
     exact=regular(entries)
     cells={row['path']:row for row in ledger['records'] if row['state']=='active'}
-    gates,captures=gate_results(repo,ledger,(report,report_sha256))
+    gates,captures,_=gate_results(repo,ledger,(report,report_sha256))
     policies=catalog(repo,ledger['commit'])
     require(captures and captures.keys()<=policies.keys(),'No registered qualification captures')
     root=capture_root.resolve(strict=True)
@@ -92,28 +148,16 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
         policy=policies[name]
         require(gate==policy['gate'] and policy['marker'] in gates[gate] and policy.get('collector'),
                 'Qualification capture did not pass its registered fixture')
-        source_path=root/f'{name}.json'
+        source_path=root/gate/f'{name}.json'
         raw=read_bounded(source_path)
-        require(sha(raw)==digest,'Qualification capture changed after the gate completed')
-        data=json.loads(raw,object_pairs_hook=unique_fields)
-        source_rows={row['path']:row for row in data['cells']}
+        environment,source_rows=capture_rows(raw,name,policy,digest)
         paths=set(policy['sources'])
-        require(data['schema']=='eveos.dex.qualification-capture.v1' and data['fixture']==name
-                and data['collector']==policy['collector'] and isinstance(data['environment'],dict)
-                and len(source_rows)==len(data['cells']) and source_rows.keys()==paths,
-                'Qualification capture population differs from the registered fixture')
         namespace=dict(scopes=[dict(id=cells[path]['id'],basis=True) for path in sorted(paths)])
         measured=measure_review_scopes(repo,entries,ledger,namespace,parser)
         rows=[]
         for path in sorted(paths):
-            _,run,source=working_source(repo,exact[path])
-            capture=source_rows[path]
-            require(sha(run)==capture['sha256'] or (policy['collector']=='browser' and sha(source)==capture['sha256']),
-                    'Execution capture bytes differ from the source snapshot')
-            events=capture['events']
-            if policy['collector']!='python':
-                observed_source=source if sha(source)==capture['sha256'] else run
-                events=[list(row) for row in convert_ranges(events,observed_source.decode('utf-8-sig'),source.decode('utf-8-sig'))]
+            source=git(repo,'cat-file','blob',exact[path].oid)
+            events=replay_events(source_rows[path],source,policy['collector'])
             cid=cells[path]['id']
             measurement=measured[cid]['measurement']
             observed=mapped(measurement,events)
@@ -122,8 +166,8 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
             total+=len(observed)
         dependencies=registered_dependencies(policy,exact)|{COLLECTOR}
         doc=canonical(dict(schema=SCHEMA,status='PASS',commit=ledger['commit'],tree=ledger['tree'],ledgerSha256=ledger_digest,
-            fixture='qualification:'+name,environment=data['environment'],dependencies={path:exact[path].oid for path in dependencies},
-            qualificationCaptureSha256=digest,qualificationReleaseSha256=report_sha256,cells=rows,
+            fixture='qualification:'+name,environment=environment,dependencies={path:exact[path].oid for path in dependencies},
+            qualificationCaptureSha256=digest,qualificationReportSha256=report_sha256,qualificationCaptureUtf8=raw.decode('utf-8'),cells=rows,
             limitation='Exact execution coordinates witnessed in the named fixture. Unobserved sites remain unresolved.'))
         verify_receipts(repo,entries,ledger,ledger_digest,measured,[(sha(doc),doc)])
         (output/f'{name}.json').write_bytes(doc)

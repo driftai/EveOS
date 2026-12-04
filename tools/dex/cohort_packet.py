@@ -86,6 +86,17 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             from runtime_statement_evidence import COLLECTOR, verify_receipts
             from cohort_populations import require_evaluator
             require_evaluator(repo,exact,COLLECTOR)
+            qualified=[doc for _,raw in execution if (doc:=json.loads(raw))['fixture'].startswith('qualification:')]
+            if qualified:
+                from qualification_evidence import ADAPTER, catalog, parse_report, verify_origin
+                require_evaluator(repo,exact,ADAPTER)
+                require(release_raw is not None,'Qualification execution requires the cohort release report')
+                gate_data=parse_report(repo,ledger,release_raw,release_only=True)
+                evidence_policies=catalog(repo,commit)
+                for doc in qualified:
+                    require(doc['qualificationReportSha256']==sha(release_raw),'Cohort statement capture belongs to another run')
+                    verify_origin(doc,gate_data,evidence_policies)
+                policy_paths += (ADAPTER,)
             runtime = verify_receipts(repo,entries,ledger,ledger_digest,populations.measured,execution)
             policy_paths += (COLLECTOR,)
     else:

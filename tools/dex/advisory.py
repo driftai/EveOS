@@ -112,19 +112,19 @@ def clause_coverage(rows, groups):
     }
 
 
-def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualification=None):
-    from qualification_evidence import contract_observations
-    native_contracts,captures=contract_observations(repo,entries,ledger,qualification)
+def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
+    from qualification_evidence import catalog, contract_observations, verify_origin
+    native_contracts,reports=contract_observations(repo,entries,ledger,qualifications)
+    policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
         document=json.loads(raw)
         fixture=document['fixture']
         if fixture.startswith('qualification:'):
-            key=fixture.removeprefix('qualification:')
-            require(qualification and key not in used and key in captures
-                    and document['qualificationReleaseSha256']==qualification[1]
-                    and document['qualificationCaptureSha256']==captures[key][1],
-                    'Qualification runtime receipt requires its exact release and capture pins')
+            pin=document['qualificationReportSha256']
+            require(pin in reports,'Qualification runtime receipt requires its exact gate report')
+            key=(pin,verify_origin(document,reports[pin],policies))
+            require(key not in used,'Qualification execution was bound more than once for the same report')
             used.add(key)
     by_id={row['id']:row for row in rows}
     context_by_id,memberships,effective,_=context_index(contexts)
@@ -197,5 +197,6 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 clauseCoverage=clause_coverage(rows,groups),
                 nativeQualification=dict(boundCells=len(native_contracts),validatedPairs=sum(map(len,native_contracts.values())),
                     fixtures=sorted({row['fixture'] for contracts in native_contracts.values() for row in contracts}),
-                    executionCaptures=sorted(used),releaseSha256=qualification[1] if qualification else None))
+                    executionCaptures=sorted({name for _,name in used}),
+                    reports=[dict(sha256=pin,profile=data[2]) for pin,data in sorted(reports.items())]))
     return report,dict(groups=groups,deprecations=deprecations)
