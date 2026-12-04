@@ -79,7 +79,8 @@ class StatementUnits:
         require(len(units) == flow['sites'], 'Statement inventory count mismatch')
         if len(units) > MAX_UNITS:
             return StatementUnits._report(language, empty('NOT_MEASURED'), 'statement-unit-budget')
-        index = {canonical(unit): ordinal for ordinal, unit in enumerate(units, 1)}
+        index = {canonical({key:value for key,value in unit.items() if key!='entryExpression'}): ordinal
+                 for ordinal, unit in enumerate(units, 1)}
         require(len(index) == len(units), 'Duplicate statement coordinates')
         unreachable = set()
         for witness in flow['witnesses']:

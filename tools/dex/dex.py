@@ -198,6 +198,8 @@ def main():
             earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
             result=compare(args.repo,earlier,view)
             result['advisoryPeerCount']=len(result['advisoryPeers'])
+            continuity=result['nativeContractContinuity']
+            continuity['observations']=continuity['observations'][:args.limit]
             for key in ('advisoryPeers','candidateImpacts'):
                 result[key]=result[key][:args.limit]
         else:

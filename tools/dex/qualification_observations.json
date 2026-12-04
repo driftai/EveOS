@@ -154,6 +154,24 @@
       "scope": "World Portal recovers its absent route through the controlled restart path",
       "sources": ["tools/World-Book/app/assets/js/world-portal-view.js"],
       "dependencies": []
+    },
+    "backup-mismatch-report": {
+      "gate": "capability-behavior",
+      "entry": "tools/smoke/backup_mismatch_report_smoke.js",
+      "marker": "BACKUP_MISMATCH_REPORT_SMOKE_OK",
+      "scope": "Backup mismatch inspection classifies missing parents, duplicates and recoverable stale links and renders the report in a synthetic DOM",
+      "sources": ["js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js", "js/modules/features/data-transfer/data-transfer.backup-mismatch-report.scan.js", "js/modules/features/data-transfer/data-transfer.backup-mismatch-report.ui.js"],
+      "dependencies": ["js/modules/features/search-advanced/sa-nebula-json-link.shared.js", "js/modules/features/search-advanced/sa-nebula-json-link.runtime.js", "js/modules/features/search-advanced/sa-nebula-json-link.js", "js/modules/features/data-transfer/data-transfer.shared.core.js", "js/modules/features/data-transfer/data-transfer.shared.restore.js", "js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js", "js/modules/features/data-transfer/data-transfer.shared.remap.js", "js/modules/features/data-transfer/data-transfer.shared.js", "js/modules/features/data-transfer/data-transfer.folder-import.fs.js"],
+      "collector": "node"
+    },
+    "json-only-export": {
+      "gate": "capability-behavior",
+      "entry": "tools/smoke/data_transfer_json_only_routes.js",
+      "marker": "DATA_TRANSFER_JSON_ONLY_ROUTES_OK",
+      "scope": "JSON-only backup exports across full, workspace, group, folder and card paths use the asserted fixtures and exclude native payload transfer",
+      "sources": ["js/modules/features/data-transfer/data-transfer.shared.core.js", "js/modules/features/data-transfer/data-transfer.export.js", "js/modules/features/data-transfer/data-transfer.core.js"],
+      "dependencies": [],
+      "collector": "node"
     }
   }
 }

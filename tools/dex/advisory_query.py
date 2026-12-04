@@ -1,5 +1,5 @@
 """Query the exact native scorecard and its advisory observations."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
@@ -134,6 +134,36 @@ class View:
                            closure='UNPROVEN')
 
 
+def native_contract_changes(earlier, current):
+    def fixture_rows(view):
+        return {(cell['id'],contract['fixture']): (cell,contract)
+                for cell in view.rows.values() for contract in cell['advisory'].get('nativeContracts', ())}
+
+    before, after = fixture_rows(earlier), fixture_rows(current)
+    changes = []
+    for key in sorted(before.keys() | after.keys()):
+        prior_cell, prior = before.get(key, ({},{}))
+        cell, observed = after.get(key, (current.rows.get(key[0],{}),{}))
+        if not prior:
+            state = 'FIRST_OBSERVATION'
+        elif not observed:
+            if not cell:
+                state = 'CELL_RETIRED'
+            elif (prior_cell['path'],prior_cell['revision']) != (cell['path'],cell['revision']):
+                state = 'HISTORICAL_ONLY_CHANGED_SUBJECT'
+            else:
+                state = 'HISTORICAL_ONLY'
+        elif (prior_cell['path'],prior_cell['revision'],prior['dependenciesSha256']) == (
+              cell['path'],cell['revision'],observed['dependenciesSha256']):
+            state = 'FRESH_OBSERVATION_SAME_INPUTS'
+        else:
+            state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
+        changes.append(dict(id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
+                            priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
+                            priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))
+    return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
+
+
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
@@ -151,4 +181,4 @@ def compare(repo, earlier, current):
                           candidateImpacts=impact['candidates'],changedAdvisoryGroups=len(lost)+len(gained),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
-                          semanticReuseApproved=0)
+                          nativeContractContinuity=native_contract_changes(earlier,current),semanticReuseApproved=0)

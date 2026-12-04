@@ -103,6 +103,11 @@ def rank(view, query, subset, prefix, limit):
                  'context':terms(' '.join(view.contexts[key]['label'] for key in view.memberships[cid])),
                  'file':terms(path.rsplit('/',1)[-1].rsplit('.',1)[0]), 'location':terms(path)}
         matched={key:found for key,words in lexical.items() if (found:=words&query_terms)}
+        contracts = [(contract, terms(contract['fixture']) & capability_words)
+                     for contract in facts.get('nativeContracts', ())]
+        related = [(contract, words) for contract, words in contracts if len(words) >= 2]
+        if related:
+            matched['fixture'] = set().union(*(words for _,words in related))
         if not matched and not peers[cid]:
             continue
         hits=set().union(*matched.values())
@@ -112,10 +117,10 @@ def rank(view, query, subset, prefix, limit):
         symbols=[symbol for symbol,words in tokenized if words&capability_words]
         relation,why=role(row,facts,symbols,set(content),incoming=bool(view.incoming[cid]),outgoing=bool(view.outgoing[cid]))
         specific=bool(row_domains[cid]&anchored or any(aliases[domain]<=lexical['location'] for domain in anchored))
-        collected.append((cid,matched,hits,content,direct,relation,why,symbols,specific))
+        collected.append((cid,matched,hits,content,direct,relation,why,symbols,specific,related))
 
     def order(item):
-        cid,_,hits,content,direct,relation,_,_,specific=item
+        cid,_,hits,content,direct,relation,_,_,specific,related=item
         points=sum(max(WEIGHTS[key] for key,matches in content.items() if word in matches)
                    *(1+Fraction(1,prevalence[word])) for word in direct)
         points+=11*len(content.get('file',()))
@@ -124,10 +129,12 @@ def rank(view, query, subset, prefix, limit):
         if relation==intent:
             role_bonus=20
         points+=min(30,6*len(peers[cid]))
+        if intent=='capability':
+            points+=max((8*len(words) for _,words in related),default=0)
         return (-(points+role_bonus+(12 if specific else 0)),-len(direct),-len(hits),view.rows[cid]['path'])
 
     output=[]
-    for cid,matched,hits,_,direct,relation,why,symbols,specific in sorted(collected,key=order)[:limit]:
+    for cid,matched,hits,_,direct,relation,why,symbols,specific,related in sorted(collected,key=order)[:limit]:
         facts=view.rows[cid]['advisory']
         output.append(dict(**view.locate(cid),matched={key:sorted(value) for key,value in matched.items()},
             missingTerms=sorted(query_terms-hits),directCapabilityTerms=sorted(direct),responsibility=relation,
@@ -135,6 +142,8 @@ def rank(view, query, subset, prefix, limit):
             protocolTags=[tag for tag in facts.get('protocolTags',[])
                           if tags[cid][tag['name']] & capability_words][:limit],
             sharedProtocolTags=sorted(peers[cid])[:limit],
+            fixtureContracts=[dict(fixture=contract['fixture'],gate=contract['gate'],scope=contract['scope'],
+                                   matched=sorted(words)) for contract,words in related[:limit]],
             commands=[command for command in facts.get('commands',[]) if terms(command)&capability_words][:limit],
             apiLiterals=[route for route in facts.get('apiLiterals',[]) if terms(route)&capability_words][:limit],
             candidateConsumers=len(view.incoming[cid]),relatedCandidateGroups=len(view.group_membership[cid])))

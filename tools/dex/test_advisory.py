@@ -6,7 +6,7 @@ import unittest
 
 from advisory import SCHEMA, candidates
 from advisory_health import aggregate, bounds, scope_bounds
-from advisory_query import View, compare, terms
+from advisory_query import View, compare, native_contract_changes, terms
 from advisory_search import protocol_candidates
 from advisory_reviews import SCHEMA as INVESTIGATION_SCHEMA, build as review
 from advisory_source import SourceInventory
@@ -80,6 +80,22 @@ class AdvisoryTests(unittest.TestCase):
         self.assertNotIn('workspace_host_ready', tags['decoy.js'])
         self.assertNotIn('decoy.js', peers)
         self.assertIn('WORKSPACE_HOST_REPLACED', tags['owner.js'])
+
+    def test_contract_continuity_requires_observation_in_current_snapshot(self):
+        def row(name, revision, digest=None):
+            fixture = [] if digest is None else [dict(fixture='fixture', dependenciesSha256=digest)]
+            return dict(id=name,path=f'{name}.js',revision=revision,advisory=dict(nativeContracts=fixture))
+        before=SimpleNamespace(rows={item['id']:item for item in (
+            row('same','a','inputs-a'),row('reobserved','a','inputs-a'),
+            row('changed','a','inputs-a'),row('missing','a','inputs-a'),row('retired','a','inputs-a'))})
+        after=SimpleNamespace(rows={item['id']:item for item in (
+            row('same','a','inputs-a'),row('reobserved','a','inputs-b'),
+            row('changed','b'),row('missing','a'),row('new','a','inputs-a'))})
+        result=native_contract_changes(before,after)
+        self.assertEqual(result['counts'],dict(FIRST_OBSERVATION=1,FRESH_OBSERVATION_SAME_INPUTS=1,
+            FRESH_OBSERVATION_CHANGED_INPUTS=1,HISTORICAL_ONLY_CHANGED_SUBJECT=1,HISTORICAL_ONLY=1,CELL_RETIRED=1))
+        changed=next(item for item in result['observations'] if item['id']=='changed')
+        self.assertEqual((changed['priorRevision'],changed['revision'],changed['inputs']),('a','b',None))
 
     def test_scope_populations_match_nested_overlapping_membership(self):
         def context(cid,kind='declared-context'):
@@ -162,6 +178,16 @@ class AdvisorySnapshotTests(unittest.TestCase):
         self.assertEqual(new.retirement('scheduler',6)['affected'][0]['id'],'consumer')
         self.assertEqual(new.retirement('scheduler',6)['relatedPeerCells'],1)
         self.assertEqual({row['id'] for row in compare(self.repo,old,new)['advisoryPeers']},{'scheduler','peer'})
+
+    def test_discovery_surfaces_exact_fixture_contract_without_claiming_ownership(self):
+        view=View(self.repo,self.old,*self.fixture(self.old,('scheduler','consumer')))
+        view.rows['scheduler']['advisory']['nativeContracts']=[dict(fixture='emergency-storage-fallback',gate='example',
+            scope='Fixture exercised a registered fallback')]
+        result=view.search('where is emergency storage fallback',limit=2)['results'][0]
+        self.assertEqual(result['id'],'scheduler')
+        self.assertEqual(result['matched']['fixture'],['emergency','fallback','storage'])
+        self.assertEqual(result['fixtureContracts'][0]['gate'],'example')
+        self.assertNotEqual(result['responsibility'],'owner-candidate')
 
     def test_attacks_on_hash_bound_snapshot_are_held(self):
         directory,pin=self.fixture(self.old,('scheduler','consumer'))

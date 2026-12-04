@@ -63,8 +63,30 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         trace.run(fixture)
         witnesses = mapped(measurements,[list(row) for row in trace.events['test-runtime-owned.py']])
         executed = [row for row in measurements['units'] if f"statement-{row['ordinal']}" in witnesses]
-        self.assertEqual([row['line'] for row in executed],[3,4])
+        self.assertEqual([(row['line'],row['kind']) for row in executed],[(2,'If'),(3,'Expr'),(4,'Return')])
         self.assertEqual(measurements['provenUnreachableSites'],1)
+
+    @unittest.skipUnless(sys.version_info[:2]>=(3,11),'Requires exact CPython opcode positions')
+    def test_python_entry_expression_does_not_credit_unentered_bodies(self):
+        source = b"""def entry(manager, values):
+    for value in values: forbidden()
+    with manager:
+        return values
+"""
+        file = Path.cwd()/'test-runtime-entry.py'
+        from contextlib import nullcontext
+        trace = Trace([('test-runtime-entry.py',file,source)])
+        def fixture():
+            scope = {}
+            exec(compile(source,str(file),'exec',dont_inherit=True),scope)
+            self.assertEqual(scope['entry'](nullcontext(),[]),[])
+        trace.run(fixture)
+        measurement=StatementUnits._report('python',python_sites(source,include_units=True))
+        matches=mapped(measurement,[list(row) for row in trace.events['test-runtime-entry.py']])
+        observed={(row['line'],row['kind']) for row in measurement['units'] if f"statement-{row['ordinal']}" in matches}
+        self.assertIn((2,'For'),observed)
+        self.assertNotIn((2,'Expr'),observed)
+        self.assertIn((4,'Return'),observed)
 
     def test_js_precise_entry_only_and_transformation_controls(self):
         source = ("const visited = [];\n"

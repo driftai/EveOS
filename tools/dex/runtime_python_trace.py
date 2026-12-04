@@ -108,6 +108,12 @@ def match(units, events):
                       and (event[4] not in ('RETURN_VALUE','RETURN_CONST') or unit['kind']=='Return')]
         if unit['kind']=='Return':
             candidates.extend(event for event in returns if start<=tuple(event[:2]) and tuple(event[2:4])<=end)
+        if entry := unit.get('entryExpression'):
+            # CPython can place instructions at the first expression token
+            # while emitting no instruction at the statement keyword.
+            candidates.extend(event for event in at_start[tuple(entry[:2])]
+                              if tuple(event[2:4])<=tuple(entry[2:4])
+                              and (event[4] not in ('RETURN_VALUE','RETURN_CONST') or unit['kind']=='Return'))
         if candidates:
             result[unit['ordinal']] = min(candidates)
     return result

@@ -20,6 +20,20 @@ LANES = {'source-candidate','source-fragment','script-candidate','git-hook','tes
 MAX_NODES = 100000
 
 
+def entry_expression(stmt):
+    # Source spans for evaluations that establish entry into their statement.
+    # Keep block bodies, exception ranges and incidental nested scopes out.
+    if isinstance(stmt, (ast.If, ast.While)):
+        return stmt.test
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        return stmt.iter
+    if isinstance(stmt, ast.Match):
+        return stmt.subject
+    if isinstance(stmt, ast.Return):
+        return stmt.value
+    return None
+
+
 def python_sites(source, *, include_units=False):
     try:
         tree = ast.parse(source, type_comments=True)
@@ -44,7 +58,9 @@ def python_sites(source, *, include_units=False):
                         position = dict(line=stmt.lineno, column=stmt.col_offset, endLine=stmt.end_lineno,
                                         endColumn=stmt.end_col_offset, kind=type(stmt).__name__)
                         if include_units:
-                            units.append(position)
+                            expr = entry_expression(stmt)
+                            span = [expr.lineno,expr.col_offset,expr.end_lineno,expr.end_col_offset] if expr is not None else None
+                            units.append(dict(position,entryExpression=span) if span else position)
                     if terminator is not None:
                         witnesses.append(dict(**position, terminatorLine=terminator.lineno,
                                               terminatorKind=type(terminator).__name__))
