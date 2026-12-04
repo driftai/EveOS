@@ -262,6 +262,13 @@ class GenesisContract(unittest.TestCase):
 [comment fence](example.md)
 -->
 [after comment](../tools/demo/a.js)
+[absolute](/other/a.js)
+[extensionless](target)
+[remote](https://example.invalid/file.md)
+[encoded](space%20name.md)
+[heading](../tools/demo/a.js#heading)
+[reference][elsewhere]
+[elsewhere]: ../tools/demo/a.js
 ''')
         self.git('add','docs/check.md')
         self.git('commit','-qm','Documentation destination controls')

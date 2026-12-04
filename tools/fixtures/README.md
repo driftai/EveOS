@@ -214,6 +214,15 @@ also records the Python, Node, Playwright and Chromium versions. Dynamic imports
 transitive dependencies still require semantic review, and this digest alone cannot authorize test
 reuse or replace a required fresh gate.
 
+The held and active Store generation smokes run together with
+`npm run --silent smoke:held-store-generation`. The held smoke exercises
+the source-backed IndexedDB and reservation owners. The active smoke runs a
+disposable authority model with direct, conditional, paired and removal
+operations, interrupted succession, delayed writers and a database version
+boundary on both HTTP and file origins. The model's versionless access check
+records a separate older-client limitation. Production Store activation
+requires its own verified authority and writer coverage.
+
 The Workspace metadata settlement smoke runs in fresh file and loopback-origin browser profiles.
 It injects a local mirror write refusal after the durable write, checks that offline capture
 preserves the original mirror, and proves that only one cooperating context can reconcile

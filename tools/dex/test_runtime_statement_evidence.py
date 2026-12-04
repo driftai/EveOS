@@ -40,7 +40,7 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
     @unittest.skipUnless(sys.version_info[:2]>=(3,11),'Requires exact CPython opcode positions')
     def test_python_same_line_async_and_transformed_code(self):
         source = b'''async def run(flag):
-    if not flag: forbidden()
+    if not flag and forbidden(): forbidden()
     await checkpoint()
     return 2
     forbidden()
@@ -97,9 +97,10 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             module=directory/'target.py'
             module.write_bytes(raw)
             (directory/'test_target.py').write_text(
-                'import unittest\nimport target\n'
+                'import unittest\nimport target\nfrom runtime_python_trace import Trace\n'
                 'class TestStart(unittest.TestCase):\n'
-                '    def test_import(self): self.assertEqual(target.answer, 5)\n',
+                '    def test_import(self):\n'
+                '        self.assertEqual(Trace([]).run(lambda: target.answer), 5)\n',
                 encoding='utf-8')
             repo=Path(__file__).resolve().parents[2]
             log=StringIO()

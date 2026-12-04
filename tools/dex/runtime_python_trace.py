@@ -144,6 +144,8 @@ def run_fixture(request):
 
 
 if __name__=='__main__':
+    # Test modules import the same class so nested collectors can restore this trace.
+    sys.modules['runtime_python_trace'] = sys.modules[__name__]
     request_path, result_path = (Path(arg) for arg in sys.argv[1:])
     data = run_fixture(json.loads(request_path.read_bytes()))
     with result_path.open('x',encoding='utf-8') as output:

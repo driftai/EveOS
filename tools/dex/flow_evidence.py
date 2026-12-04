@@ -25,10 +25,15 @@ def entry_expression(stmt):
     # Keep block bodies, exception ranges and incidental nested scopes out.
     if isinstance(stmt, (ast.If, ast.While)):
         test = stmt.test
-        # The compiler may branch directly on the operand of a negation.
-        while isinstance(test,ast.UnaryOp) and isinstance(test.op,ast.Not):
-            test = test.operand
-        return test
+        # Boolean evaluation starts in the first operand. The compiler can
+        # branch directly on that operand, without a range on the operator.
+        while True:
+            if isinstance(test,ast.BoolOp):
+                test = test.values[0]
+            elif isinstance(test,ast.UnaryOp) and isinstance(test.op,ast.Not):
+                test = test.operand
+            else:
+                return test
     if isinstance(stmt, (ast.For, ast.AsyncFor)):
         return stmt.iter
     if isinstance(stmt, (ast.With, ast.AsyncWith)):
