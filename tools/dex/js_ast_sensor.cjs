@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const flow = require('./flow_sensor.cjs');
 const MIN = 30, MAX = 100000;
+const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
 const digest = x => crypto.createHash('sha256').update(x).digest('hex');
 const strip = new Set(['start', 'end', 'loc', 'range']);
 function stable(node) {
@@ -58,9 +59,15 @@ function analyze(parser, source, extension, inventory = false) {
         if (!tree) throw new Error('parse');
         size(tree);
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
-        let symbolsOmitted = 0;
+        const protocolTags = new Map();
+        let symbolsOmitted = 0, protocolTagsOmitted = false;
         while (stack.length) {
             const { node, parent, key, enclosingDefinition } = stack.pop();
+            if (inventory && node.type === 'Literal' && typeof node.value === 'string' &&
+                node.value.length <= 72 && PROTOCOL_TAG.test(node.value) && !protocolTags.has(node.value)) {
+                if (protocolTags.size < 96) protocolTags.set(node.value, node.loc.start.line);
+                else protocolTagsOmitted = true;
+            }
             const functionType = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type);
             let binding = null;
             if (functionType && parent) {
@@ -102,7 +109,9 @@ function analyze(parser, source, extension, inventory = false) {
                 node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured});
         }
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
-        if (inventory) Object.assign(result,{symbols,symbolsOmitted,flow:flow.measure(parser,source,extension,true,tree)});
+        if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,
+            protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
+            flow:flow.measure(parser,source,extension,true,tree)});
         return result;
     } catch (_) { return { state: 'PARSE_OR_BUDGET_UNAVAILABLE', units: [] }; }
 }

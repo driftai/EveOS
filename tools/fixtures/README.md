@@ -53,6 +53,8 @@ Exit 0 = PASS, 1 = failed/blocked, 3 = characterized with unresolved findings. I
 
 ## Extending fixtures
 
+Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. Register reusable evidence through [the native DEX adapters](../dex/README.md#runtime-statement-evidence). Preserve the distinction between a pinned input, an entered statement and a passing fixture contract.
+
 ### Storage browser inventory
 
 [store-scripts.json](storage/store-scripts.json) owns the script files and URL bindings for the nine synthetic Storage browser lanes. The [inventory reader](storage/eveos_storage_fixture_inputs.py) validates the declaration and supplies the same route map to the HTTP fixture and its Git input evidence recorder. The [case registry](storage/browser-contracts.json) declares primary case names. Reload, second-tab and hydration observations have separate ordered checks in the [fixture driver](storage/drive.py).

@@ -37,7 +37,7 @@ def qualified_remediation(repo, view, root, repair, tests):
     claim=evidence(root,supplied['report'])
     raw=read_bounded(root/claim['path'])
     require(sha(raw)==claim['sha256'],'Remediation qualification report changed')
-    gates,_,profile=parse_report(repo,dict(commit=view.commit,tree=view.tree),raw)
+    gates,_,profile,_=parse_report(repo,dict(commit=view.commit,tree=view.tree),raw)
     name=supplied['fixture']
     policy=catalog(repo,view.commit)[name]
     require(repair['path'] in policy['sources'] and policy['entry'] in {row['path'] for row in tests}

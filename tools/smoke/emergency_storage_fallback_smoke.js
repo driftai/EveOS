@@ -38,7 +38,8 @@ function loadCore(preexisting, scriptsLoaded = true) {
     sandbox.window.__eveAllScriptsLoaded = scriptsLoaded;
     if (preexisting !== undefined) sandbox.window.StorageManager = preexisting;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(EF_CORE, 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(EF_CORE, 'utf8'), sandbox,
+        { filename: 'js/modules/features/scraper/core/emergency-fallbacks/components/ef-core.js' });
     return { sandbox, warnings, core: sandbox.window.EmergencyFallbacksCore };
 }
 

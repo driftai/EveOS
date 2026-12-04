@@ -26,6 +26,8 @@ These are shared, public, repository-wide development and verification rules for
 
 EveOS inherits WatchFusion's output-efficient verification discipline.
 
+Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. Extend the [existing DEX evidence adapters](../../tools/dex/README.md#runtime-statement-evidence) when the test has a reproducible source and observation boundary.
+
 - Use [affected qualification](../EVEOS-QUALIFICATION-ENGINE-V3.md#scoped-development) for routine code changes. Preview it with `npm run --silent qualify:affected:timed -- --plan`. The default base is `HEAD` for local edits. Supply the pre-change commit via `--base` to include already committed work.
 - Scoped qualification starts with shared structural guardrails. They check asset hashes, smoke registration, coverage, and file-size limits. The full `test:guardrails` command retains Audioflix-specific checks, and pre-push selects those checks when the exact push range calls for them.
 - The smoke registry is a zero-backlog invariant. `tools/audit/smoke-registry-baseline.json` must remain empty; credential-dependent or hardware/live probes still need explicit opt-in npm registration rather than baseline exemptions.

@@ -113,7 +113,7 @@ def clause_coverage(rows, groups):
 
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
-    from qualification_evidence import catalog, contract_observations, verify_origin
+    from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
@@ -148,7 +148,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
         if facts:
-            profile.update({field:facts[field] for field in ('symbols','apiLiterals','headings','roles','deprecationLines')
+            profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings','roles','deprecationLines')
                             if facts[field]})
         if commands[cid]:
             profile['commands']=sorted(commands[cid])
@@ -175,7 +175,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         row['advisory']=profile
         availability.update({
             'scannedSourceCells':int(bool(facts)),
-            'discoverableCells':int(bool(symbols or commands[cid] or contract_paths or facts.get('headings'))),
+            'discoverableCells':int(bool(symbols or commands[cid] or contract_paths or facts.get('headings') or facts.get('protocolTags'))),
             'symbolCells':int(bool(symbols)),
             'apiLiteralCells':int(bool(contract_paths)),
             'functionalContextCells':int(bool(memberships[cid])),
@@ -198,5 +198,6 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 nativeQualification=dict(boundCells=len(native_contracts),validatedPairs=sum(map(len,native_contracts.values())),
                     fixtures=sorted({row['fixture'] for contracts in native_contracts.values() for row in contracts}),
                     executionCaptures=sorted({name for _,name in used}),
+                    acquisition=acquisition(repo,ledger['commit'],policies,reports,native_contracts,execution,by_id),
                     reports=[dict(sha256=pin,profile=data[2]) for pin,data in sorted(reports.items())]))
     return report,dict(groups=groups,deprecations=deprecations)

@@ -102,7 +102,7 @@ class SourceInventory:
     def observe(self,cid,entry,_profile,text,roles):
         suffix=PurePosixPath(entry.path).suffix.lower()
         routes,headings,omitted=textual_facets(text,suffix)
-        facts=dict(symbols=[],apiLiterals=routes,headings=headings,literalsOmitted=omitted,
+        facts=dict(symbols=[],protocolTags=[],apiLiterals=routes,headings=headings,literalsOmitted=omitted,
                    deprecationLines=[index for index,line in enumerate(text.splitlines(),1) if DEPRECATION.match(line)][:32],
                    roles=[dict(family=family,operation=operation,key=sha(key.encode('utf-8')))
                           for family,operation,key in sorted(roles)],
@@ -113,6 +113,8 @@ class SourceInventory:
                          symbolsOmitted=response.get('symbolsOmitted',0),
                          definitionState=response['state'])
             facts['definitions']=response['units']
+            facts['protocolTags']=[tag for tag in response.get('protocolTags',[]) if not SECRET_PATTERN.search(tag['name'])]
+            facts['literalsOmitted']+=int(response.get('protocolTagsOmitted',False))
             flow=response.get('flow')
             if flow is not None:
                 self.record_flow(cid,'javascript',flow,facts)

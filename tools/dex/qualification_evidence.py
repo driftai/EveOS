@@ -1,6 +1,7 @@
 """Bind fresh qualification outcomes and selected instrumented fixtures to exact cells."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
+from math import isfinite
 from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
@@ -46,7 +47,7 @@ def parse_report(repo, ledger, raw, *, release_only=False):
                 and report.get('status') in ('PASS','FAIL'),
                 'Native advisory evidence requires a fresh release or completed affected run')
     scripts={row['id']:{row['script'],row['legacyScript']} for row in manifest['gates']}
-    observed, captures={},{}
+    observed, captures, seconds = {}, {}, {}
     for row in report['gates']:
         gate=row['gate']
         if gate not in scripts or row.get('qualificationNpmScript') not in scripts[gate]:
@@ -58,11 +59,14 @@ def parse_report(repo, ledger, raw, *, release_only=False):
         require(isinstance(markers,list) and all(isinstance(item,str) and len(item)<=100 for item in markers),
                 'Invalid qualification observation markers')
         observed[gate]=set(markers)
+        duration = row.get('seconds')
+        if type(duration) in (int, float) and isfinite(duration) and duration > 0:
+            seconds[gate] = duration
         for entry in row.get('qualificationCaptures',[]):
             name,digest=entry['fixture'],entry['sha256']
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
-    return observed,captures,report['profile']
+    return observed,captures,report['profile'],seconds
 
 
 def gate_results(repo, ledger, binding):
@@ -75,7 +79,7 @@ def gate_results(repo, ledger, binding):
 def verify_origin(doc, gate_data, policies):
     name=doc['fixture'].removeprefix('qualification:')
     policy=policies[name]
-    gates,captures,_=gate_data
+    gates,captures,_,_=gate_data
     require(captures.get(name)==(policy['gate'],doc['qualificationCaptureSha256'])
             and policy['marker'] in gates.get(policy['gate'],set()),
             'Qualification statements lack the exact passing gate and capture pins')
@@ -114,7 +118,7 @@ def contract_observations(repo, entries, ledger, bindings):
     reports={binding[1]:gate_results(repo,ledger,binding) for binding in bindings}
     observations=defaultdict(list)
     for name,policy in sorted(policies.items()):
-        matching=[dict(sha256=pin,profile=profile) for pin,(gates,_,profile) in sorted(reports.items())
+        matching=[dict(sha256=pin,profile=profile) for pin,(gates,_,profile,_) in sorted(reports.items())
                   if policy['marker'] in gates.get(policy['gate'],set())]
         if matching:
             dependencies=registered_dependencies(policy,exact)
@@ -127,6 +131,46 @@ def contract_observations(repo, entries, ledger, bindings):
     return observations,reports
 
 
+def acquisition(repo, commit, policies, reports, contracts, execution, rows):
+    """Rank existing gates by distinct evidence and recorded execution cost."""
+    from cohort_packet import RELEASE_MANIFEST
+    if not reports:
+        return []
+    gates = json.loads(git(repo, 'show', f'{commit}:{RELEASE_MANIFEST}'))['gates']
+    statements, statement_sources = defaultdict(set), defaultdict(set)
+    pairs, use_cells, registered = defaultdict(set), defaultdict(set), defaultdict(list)
+    for name, policy in policies.items():
+        registered[policy['gate']].append(name)
+    for cid, observed in execution.items():
+        for unit, receipts in observed.items():
+            for row in receipts:
+                name = row['fixture'].removeprefix('qualification:')
+                if row['fixture'] == 'qualification:' + name:
+                    gate = policies[name]['gate']
+                    statements[gate].add((cid, unit))
+                    statement_sources[cid, unit].add(gate)
+                    use_cells[gate].add(cid)
+    ids = {row['path']: cid for cid, row in rows.items()}
+    for path, observations in contracts.items():
+        for row in observations:
+            pairs[row['gate']].add((path, row['fixture']))
+            if 'registered-functional-use' in rows[ids[path]]['advisory']['populations']:
+                use_cells[row['gate']].add(ids[path])
+    inventory = []
+    for gate in gates:
+        key = gate['id']
+        durations = [timing.get(key) for passed, _, _, timing in reports.values() if key in passed]
+        seconds = round(sum(durations), 3) if durations and all(durations) else None
+        exclusive = sum(statement_sources[unit] == {key} for unit in statements[key])
+        inventory.append(dict(gate=key, npmScript=gate['script'], registeredFixtures=sorted(registered[key]),
+            passingRuns=len(durations), seconds=seconds, distinctStatements=len(statements[key]),
+            exclusiveStatements=exclusive, contractPairs=len(pairs[key]), functionalUseCells=len(use_cells[key]),
+            criticality=dict(sorted(Counter(rows[cid]['criticality'] for cid in use_cells[key]).items())),
+            exclusiveStatementsPerSecond=round(exclusive/seconds, 3) if seconds else None))
+    return sorted(inventory, key=lambda row: (-(row['exclusiveStatementsPerSecond'] or 0),
+                                               -row['contractPairs'], row['gate']))
+
+
 def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     from cohort_packet import external
     from runtime_statement_evidence import COLLECTOR, SCHEMA, mapped, regular, verify_receipts
@@ -137,7 +181,7 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     require(not git(repo,'status','--porcelain'),'Qualification binding requires a clean source checkout')
     exact=regular(entries)
     cells={row['path']:row for row in ledger['records'] if row['state']=='active'}
-    gates,captures,_=gate_results(repo,ledger,(report,report_sha256))
+    gates,captures,_,_=gate_results(repo,ledger,(report,report_sha256))
     policies=catalog(repo,ledger['commit'])
     require(captures and captures.keys()<=policies.keys(),'No registered qualification captures')
     root=capture_root.resolve(strict=True)

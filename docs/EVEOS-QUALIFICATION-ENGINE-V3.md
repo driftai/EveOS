@@ -84,6 +84,8 @@ The affected profile can reuse passing WatchFusion room-lab and World Book clien
 cache matches the command, input contents, Node executable, and environment, and requires the
 original log. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
+Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. See the [native DEX capture contract](../tools/dex/README.md#runtime-statement-evidence) for supported evidence and exact replay.
+
 Use an existing passing receipt when it already covers the task. Run a broader suite when its
 coverage is required and run release or publication gates through their normal entry points.
 

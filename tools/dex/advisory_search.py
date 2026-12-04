@@ -1,5 +1,5 @@
 """Rank capability evidence from the native scorecard without filtering weak candidates."""
-from collections import Counter
+from collections import Counter, defaultdict
 from fractions import Fraction
 import re
 
@@ -11,9 +11,10 @@ VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','
             'dependencies':'dependency','consumers':'consumer','superseded':'supersession',
             'restored':'restore','recover':'recovery','recovers':'recovery','workspaces':'workspace',
             'documents':'document','queues':'queue','tests':'test','routes':'route','loop':'repeat',
-            'bridge':'route','retention':'retain','recursive':'nested'}
-WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'context':1,'location':1}
-PRIMARY = frozenset({'symbol','command','api','documentation','file'})
+            'bridge':'route','retention':'retain','recursive':'nested',
+            'replacement':'replace','replaced':'replace','replaces':'replace','replacing':'replace'}
+WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal':5,'context':1,'location':1}
+PRIMARY = frozenset({'symbol','command','api','documentation','file','signal'})
 
 
 def terms(value):
@@ -52,6 +53,28 @@ def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
     return 'related-candidate', hints
 
 
+def protocol_candidates(rows, subset, query_terms, capability_words):
+    """Use rare exact protocol tags to surface a directly relevant cell's peers."""
+    by_tag, tags = defaultdict(set), {}
+    anchors = []
+    for cid in subset:
+        facts = rows[cid]['advisory']
+        tags[cid] = {tag['name']: terms(tag['name']) for tag in facts.get('protocolTags', [])}
+        for name in tags[cid]:
+            by_tag[name].add(cid)
+        if any(len(words & query_terms) >= 3 and len(words & capability_words) >= 2
+               for words in tags[cid].values()):
+            anchors.append(cid)
+    peers = defaultdict(set)
+    for cid in anchors:
+        for name in tags[cid]:
+            members = by_tag[name]
+            if 2 <= len(members) <= 8 and tags[cid][name] & capability_words:
+                for peer in members - {cid}:
+                    peers[peer].add(name)
+    return tags, peers
+
+
 def rank(view, query, subset, prefix, limit):
     query_terms=terms(query)
     require(1<=len(query_terms)<=24 and len(query)<=480,'Supply 1–24 meaningful capability query terms')
@@ -62,6 +85,7 @@ def rank(view, query, subset, prefix, limit):
     capability_words=query_terms-anchor_words or query_terms
     intent='test' if 'test' in query_terms else 'documentation' if query_terms & {'docs','documentation'} else 'capability'
     prefix=prefix.replace('\\','/').casefold().rstrip('/')+'/' if prefix else None
+    tags, peers = protocol_candidates(view.rows, subset, query_terms, capability_words)
     prevalence=Counter()
     collected=[]
     for cid in subset:
@@ -75,10 +99,11 @@ def rank(view, query, subset, prefix, limit):
                  'command':terms(' '.join(facts.get('commands',[]))),
                  'api':terms(' '.join(facts.get('apiLiterals',[]))),
                  'documentation':terms(' '.join(facts.get('headings',[]))),
+                 'signal':set().union(*tags[cid].values()),
                  'context':terms(' '.join(view.contexts[key]['label'] for key in view.memberships[cid])),
                  'file':terms(path.rsplit('/',1)[-1].rsplit('.',1)[0]), 'location':terms(path)}
         matched={key:found for key,words in lexical.items() if (found:=words&query_terms)}
-        if not matched:
+        if not matched and not peers[cid]:
             continue
         hits=set().union(*matched.values())
         content={key:matches&capability_words for key,matches in matched.items() if key in PRIMARY and matches&capability_words}
@@ -98,6 +123,7 @@ def rank(view, query, subset, prefix, limit):
                     'consumer-candidate':0,'test':-24,'documentation':-16}.get(relation,0)
         if relation==intent:
             role_bonus=20
+        points+=min(30,6*len(peers[cid]))
         return (-(points+role_bonus+(12 if specific else 0)),-len(direct),-len(hits),view.rows[cid]['path'])
 
     output=[]
@@ -106,6 +132,9 @@ def rank(view, query, subset, prefix, limit):
         output.append(dict(**view.locate(cid),matched={key:sorted(value) for key,value in matched.items()},
             missingTerms=sorted(query_terms-hits),directCapabilityTerms=sorted(direct),responsibility=relation,
             responsibilityEvidence=why,subsystemMatch=specific,symbols=symbols[:limit],
+            protocolTags=[tag for tag in facts.get('protocolTags',[])
+                          if tags[cid][tag['name']] & capability_words][:limit],
+            sharedProtocolTags=sorted(peers[cid])[:limit],
             commands=[command for command in facts.get('commands',[]) if terms(command)&capability_words][:limit],
             apiLiterals=[route for route in facts.get('apiLiterals',[]) if terms(route)&capability_words][:limit],
             candidateConsumers=len(view.incoming[cid]),relatedCandidateGroups=len(view.group_membership[cid])))

@@ -165,8 +165,13 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
 
 
 def read_receipts(paths, pins=None):
-    require(len(paths)<=12 and (pins is None or len(paths)==len(pins)),'Invalid runtime receipt inventory')
-    raw = [read_bounded(path.absolute()) for path in paths]
+    require(len(paths)<=64 and (pins is None or len(paths)==len(pins)),'Invalid runtime receipt inventory')
+    raw, remaining = [], 32 * 1024 * 1024
+    for path in paths:
+        data = read_bounded(path.absolute())
+        remaining -= len(data)
+        require(remaining >= 0, 'Runtime evidence exceeds the combined receipt size limit')
+        raw.append(data)
     receipts = sorted((sha(content),content) for content in raw)
     require(len({digest for digest,_ in receipts})==len(receipts),'Duplicate runtime receipt')
     if pins is not None:

@@ -41,7 +41,7 @@ function fixture(options = {}) {
         window,
         CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
         console: { error: (...args) => errors.push(args.map(value => String(value)).join(' ')) }
-    }, { filename: SOURCE });
+    }, { filename: 'js/modules/features/audioflix/audioflix.state.persistence.js' });
     const scheduler = window.EveAudioflixPersistenceScheduler.create({
         ensure: () => state,
         fallbackWrite() {

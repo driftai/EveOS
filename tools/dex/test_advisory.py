@@ -7,6 +7,7 @@ import unittest
 from advisory import SCHEMA, candidates
 from advisory_health import aggregate, bounds, scope_bounds
 from advisory_query import View, compare, terms
+from advisory_search import protocol_candidates
 from advisory_reviews import SCHEMA as INVESTIGATION_SCHEMA, build as review
 from advisory_source import SourceInventory
 from awareness import SCHEMA as GRAPH_SCHEMA
@@ -62,6 +63,23 @@ class AdvisoryTests(unittest.TestCase):
     def test_capability_terms_support_synchronization_alias(self):
         self.assertEqual(terms('Where does AudioFlix synchronization persist queued tracks?'),
                          {'audio','flix','sync','persistence','queue','tracks'})
+
+    def test_candidate_counterparts_require_exact_rare_parsed_tags(self):
+        samples = {
+            'owner.js': "const replaced = 'WORKSPACE_HOST_REPLACED'; const event = 'workspace_host_ready';",
+            'peer.js': "subscribe('workspace_host_ready');",
+            'decoy.js': "// subscribe('workspace_host_ready');\nsubscribe('worker_host_ready');",
+        }
+        with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+            for name, source in samples.items():
+                inventory.observe(name, SimpleNamespace(path=name), {}, source, ())
+        rows = {name: dict(advisory=facts) for name, facts in inventory.cells.items()}
+        query = terms('workspace host replacement')
+        tags, peers = protocol_candidates(rows, rows, query, query)
+        self.assertEqual(peers['peer.js'], {'workspace_host_ready'})
+        self.assertNotIn('workspace_host_ready', tags['decoy.js'])
+        self.assertNotIn('decoy.js', peers)
+        self.assertIn('WORKSPACE_HOST_REPLACED', tags['owner.js'])
 
     def test_scope_populations_match_nested_overlapping_membership(self):
         def context(cid,kind='declared-context'):

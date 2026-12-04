@@ -6,7 +6,7 @@
       "entry": "tools/smoke/world_book_reader_recovery_checks.py",
       "marker": "WORLD_BOOK_READER_RECOVERY_PASS",
       "collector": "python",
-      "scope": "Reader interruption, rollback retry, managed concurrency and repeated restore",
+      "scope": "Reader interruption, rollback retry, managed concurrency, repeated restore and refusal of ambiguous or unsafe recovery state",
       "sources": ["tools/World-Book/worldbook_runtime/layers/64_reader_recovery.py", "tools/World-Book/worldbook_runtime/layers/66_recovery_restore.py"],
       "dependencies": ["tools/World-Book/worldbook_runtime/bootstrap.py", "tools/World-Book/worldbook_runtime/layers/manifest.json"],
       "dependencyPrefix": "tools/World-Book/worldbook_runtime/layers/",
@@ -51,6 +51,7 @@
       "gate": "gemini-context",
       "entry": "tools/smoke/gemini_selective_context_smoke.js",
       "marker": "GEMINI_SELECTIVE_CONTEXT_SMOKE_OK",
+      "collector": "node",
       "scope": "Gemini selective context naming for bookmark sources",
       "sources": ["js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js", "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js"],
       "dependencies": []
@@ -91,6 +92,68 @@
       "scope": "File-origin Nexus uses a rebuilt index and opens synthetic search results in their owning workspace and folder",
       "sources": ["js/modules/features/search-advanced/sa-navigation.js"],
       "dependencies": ["EveOS.html", "js/config/manifest/scripts.parts/12-existing-features.js", "js/modules/features/search-advanced/sa-index.js", "js/modules/features/search-advanced/sa-index.search.js", "package-lock.json", "tools/fixtures/storage/statement_coverage.cjs", "tools/dex/qualification_browser_capture.cjs"]
+    },
+    "audioflix-persistence": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_persistence_scheduler_smoke.js",
+      "marker": "AUDIOFLIX_PERSISTENCE_SCHEDULER_SMOKE_OK",
+      "collector": "node",
+      "scope": "Acknowledgment, retry, scheduling and durable AudioFlix persistence in the synthetic scheduler",
+      "sources": ["js/modules/features/audioflix/audioflix.state.persistence.js"],
+      "dependencies": []
+    },
+    "audioflix-state-recovery": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_state_recovery_smoke.js",
+      "marker": "AUDIOFLIX_STATE_RECOVERY_SMOKE_OK",
+      "collector": "node",
+      "scope": "AudioFlix fallback recovery preserves valid structure and quarantines damaged state",
+      "sources": ["js/modules/features/audioflix/audioflix.state.recovery.js"],
+      "dependencies": []
+    },
+    "emergency-storage-fallback": {
+      "gate": "regressions",
+      "entry": "tools/smoke/emergency_storage_fallback_smoke.js",
+      "marker": "EMERGENCY_STORAGE_FALLBACK_SMOKE_OK",
+      "collector": "node",
+      "scope": "Missing real storage installs the fallback; hydrated or already installed storage is preserved",
+      "sources": ["js/modules/features/scraper/core/emergency-fallbacks/components/ef-core.js"],
+      "dependencies": ["js/modules/features/scraper/storage/storage-manager.js"]
+    },
+    "gemini-deep-context": {
+      "gate": "gemini-context",
+      "entry": "tools/smoke/gemini_deep_nesting_payload_smoke.js",
+      "marker": "GEMINI_DEEP_NESTING_PAYLOAD_SMOKE_JS_OK",
+      "collector": "node",
+      "scope": "Compact selective context and local relay fallback payloads across deep and linked bookmark hierarchies",
+      "sources": [
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.shared.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.scope.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.bookmarks.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.nexus.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.js"
+      ],
+      "dependencies": []
+    },
+    "world-book-client": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_book_client_smoke.js",
+      "marker": "WORLD_BOOK_CLIENT_SMOKE_OK",
+      "collector": "node",
+      "scope": "World Book and Notes service hydration and recovery behavior with synthetic local control",
+      "sources": ["js/modules/core/eveos-local-control.js", "js/modules/features/world-book/world-book.client.js", "js/modules/features/world-book/world-book.notes.client.js"],
+      "dependencies": []
+    },
+    "world-portal-refresh": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_portal_stale_runtime_smoke.js",
+      "marker": "WORLD_PORTAL_STALE_RUNTIME_SMOKE_OK",
+      "collector": "node",
+      "scope": "World Portal recovers its absent route through the controlled restart path",
+      "sources": ["tools/World-Book/app/assets/js/world-portal-view.js"],
+      "dependencies": []
     }
   }
 }

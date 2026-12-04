@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from cell_review import canonical, sha
 from advisory_reviews import qualified_remediation
-from qualification_evidence import capture_rows, contract_observations, parse_report, replay_events, verify_origin
+from qualification_evidence import acquisition, capture_rows, contract_observations, parse_report, replay_events, verify_origin
 from runtime_statement_evidence import COLLECTOR, SCHEMA, verify_receipts
 
 
@@ -61,6 +61,12 @@ class QualificationEvidenceTests(unittest.TestCase):
             edited['cells'][0]['events']=[]
             with self.assertRaisesRegex(ValueError,'events differ'):
                 verify(edited)
+            changed_source=deepcopy(doc)
+            changed_source['cells'][0]['sourceSha256']='0'*64
+            with self.assertRaisesRegex(ValueError,'different revision'):
+                verify(changed_source)
+            with self.assertRaisesRegex(ValueError,'stale'):
+                verify(dict(doc,tree='5'*40))
             substituted=dict(doc,qualificationCaptureUtf8=self.capture.decode().replace('STORE_NAME','LOAD_CONST'))
             with self.assertRaisesRegex(ValueError,'capture digest'):
                 verify(substituted)
@@ -71,11 +77,33 @@ class QualificationEvidenceTests(unittest.TestCase):
         entry=SimpleNamespace(path='subject.py',oid='3'*40)
         with patch('qualification_evidence.catalog',return_value={'sample':self.policy}), \
                 patch('qualification_evidence.registered_dependencies',return_value={entry.path}), \
-                patch('qualification_evidence.gate_results',side_effect=[(hint,{},'release'),(hint,{},'affected')]):
+                patch('qualification_evidence.gate_results',side_effect=[(hint,{},'release',{}),(hint,{},'affected',{})]):
             records,reports=contract_observations(Path('.'),[entry],self.ledger,bindings)
         self.assertEqual(len(records[entry.path]),1)
         self.assertEqual(len(records[entry.path][0]['qualificationReports']),2)
         self.assertEqual(len(reports),2)
+
+    def test_acquisition_accounts_for_shared_sites_and_full_gate_time(self):
+        manifest=canonical(dict(gates=[dict(id='example',script='smoke:example'),
+                                       dict(id='another',script='smoke:another'),
+                                       dict(id='unbound',script='smoke:unbound')]))
+        policies={'sample':self.policy,'peer':dict(self.policy,gate='another')}
+        reports={'a':({'example':set(),'another':set()},{},'release',{'example':2,'another':1}),
+                 'b':({'example':set()},{},'affected',{'example':3})}
+        contract={'subject.py':[dict(gate='example',fixture='sample')]}
+        source='qualification:sample'
+        execution={'row':{'overlap':[dict(fixture=source),dict(fixture='qualification:peer')],
+                          'sole':[dict(fixture=source),dict(fixture=source)]}}
+        rows={'row':dict(path='subject.py',criticality='critical',
+                         advisory=dict(populations={'registered-functional-use':{}}))}
+        with patch('qualification_evidence.git',return_value=manifest):
+            result=acquisition(Path('.'),self.ledger['commit'],policies,reports,contract,execution,rows)
+        first, other, unbound=result
+        self.assertEqual((first['gate'],first['seconds'],first['distinctStatements'],first['exclusiveStatements'],
+                          first['contractPairs'],first['functionalUseCells'],first['exclusiveStatementsPerSecond']),
+                         ('example',5,2,1,1,1,.2))
+        self.assertEqual((other['distinctStatements'],other['exclusiveStatements']),(1,0))
+        self.assertEqual((unbound['registeredFixtures'],unbound['passingRuns']),([],0))
 
     def test_remediation_gate_binds_the_changed_subject_and_fixture(self):
         view=SimpleNamespace(commit='1'*40,tree='2'*40)
@@ -84,7 +112,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             raw=canonical({'controlled':'gate input'})
             (root/'report.json').write_bytes(raw)
             repair=dict(path='subject.py',qualification=dict(fixture='sample',report=dict(path='report.json',sha256=sha(raw))))
-            with patch('qualification_evidence.parse_report',return_value=({'example':{'EXAMPLE_PASS'}},{},'release')), \
+            with patch('qualification_evidence.parse_report',return_value=({'example':{'EXAMPLE_PASS'}},{},'release',{})), \
                     patch('qualification_evidence.catalog',return_value={'sample':self.policy}):
                 proof=qualified_remediation(Path('.'),view,root,repair,[{'path':'fixture.py'}])
                 self.assertEqual(proof['gate'],'example')

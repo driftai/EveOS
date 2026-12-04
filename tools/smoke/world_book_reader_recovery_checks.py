@@ -75,6 +75,56 @@ def rollback_titles(root):
     return titles
 
 
+def assert_rejected(action, expected):
+    try:
+        action()
+    except ValueError as error:
+        assert expected in str(error), str(error)
+    else:
+        raise AssertionError('Reader accepted a recovery state that must be preserved')
+
+
+def protected_recovery_states(root):
+    for case, expected in (
+        ('unknown-owner', 'could not be authenticated'),
+        ('unexpected-object', 'unexpected object'),
+        ('competing-libraries', 'competing active data'),
+    ):
+        destination = root/case
+        destination.mkdir()
+        runtime = runtime_at(destination)
+        live = runtime['NARRATION_DOCUMENTS_DIR']
+        journal = runtime['reader_restore_journal']()
+        journal.mkdir()
+        marker = 'foreign owner' if case=='unknown-owner' else runtime['READER_RESTORE_MARKER']
+        (journal/'owner').write_text(marker, encoding='utf-8')
+        incoming = journal/'incoming'
+        if case=='unexpected-object':
+            incoming.write_text('retain object', encoding='utf-8')
+        elif case=='competing-libraries':
+            for directory in (incoming, journal/'previous', live):
+                directory.mkdir()
+                (directory/'preserve.txt').write_text(directory.name, encoding='utf-8')
+
+        def retained():
+            return {file.relative_to(destination):file.read_bytes()
+                    for file in destination.rglob('*') if file.is_file()}
+
+        before = retained()
+        assert_rejected(runtime['reconcile_reader_restore'], expected)
+        assert retained()==before
+
+    destination = root/'ordinary-file'
+    destination.mkdir()
+    runtime = runtime_at(destination)
+    live = runtime['NARRATION_DOCUMENTS_DIR']
+    live.write_text('leave this file intact', encoding='utf-8')
+    fixture(destination)
+    assert_rejected(lambda: publish(destination, runtime), 'ordinary directory')
+    assert live.read_text(encoding='utf-8')=='leave this file intact'
+    assert not runtime['reader_restore_journal']().exists()
+
+
 def run():
     with TemporaryDirectory(prefix='eveos-reader-recovery-') as temporary:
         sandbox=Path(temporary)
@@ -92,6 +142,8 @@ def run():
             assert read_title(recovered)==result
             assert not recovered['reader_restore_journal']().exists()
             assert rollback_titles(root)==['Prior']
+
+        protected_recovery_states(sandbox)
 
         root=sandbox/'recovery-concurrency'
         root.mkdir()
@@ -164,4 +216,4 @@ if __name__=='__main__':
         interruption(Path(sys.argv[2]),sys.argv[3])
     else:
         run()
-        print('WORLD_BOOK_READER_RECOVERY_PASS process_interruptions=2 handled_fault=1 rollback_retry=1 concurrent_read=1 repeated_restore=1')
+        print('WORLD_BOOK_READER_RECOVERY_PASS process_interruptions=2 handled_fault=1 rollback_retry=1 concurrent_read=1 repeated_restore=1 preserved_rejections=4')
