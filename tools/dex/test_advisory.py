@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import unittest
 
 from advisory import SCHEMA, candidates
-from advisory_health import bounds
+from advisory_health import aggregate, bounds, scope_bounds
 from advisory_query import View, compare, terms
+from advisory_reviews import SCHEMA as INVESTIGATION_SCHEMA, build as review
 from advisory_source import SourceInventory
 from awareness import SCHEMA as GRAPH_SCHEMA
 from cell_review import canonical, sha
-from interconnectivity import SCHEMA as CONTEXT_SCHEMA
+from interconnectivity import SCHEMA as CONTEXT_SCHEMA, context_index, scoped_memberships
 from snapshot import git
 
 
@@ -61,6 +62,36 @@ class AdvisoryTests(unittest.TestCase):
     def test_capability_terms_support_synchronization_alias(self):
         self.assertEqual(terms('Where does AudioFlix synchronization persist queued tracks?'),
                          {'audio','flix','sync','persistence','queue','tracks'})
+
+    def test_scope_populations_match_nested_overlapping_membership(self):
+        def context(cid,kind='declared-context'):
+            return dict(id=cid,label=cid,kind=kind)
+
+        def member(cid,cell,kind='declared-root'):
+            return dict(context=cid,cell=cell,kind=kind)
+
+        scope=dict(schema=CONTEXT_SCHEMA,contexts=[context('scope:tools','physical-scope'),
+            context('scope:tools/World-Book','physical-scope'),context('parent'),context('child'),context('empty')],
+            links=[dict(parent='parent',child='child',kind='declared-containment'),
+                   dict(parent='scope:tools',child='scope:tools/World-Book',kind='physical-containment')],
+            memberships=[member('scope:tools','shared','physical-location'),member('scope:tools','disconnected','physical-location'),
+                member('scope:tools/World-Book','shared','physical-location'),member('child','shared'),member('child','external'),
+                member('parent','shared'),member('parent','shared','reachable-candidate')])
+        contexts,functional,effective,_=context_index(scope)
+        scopes=scoped_memberships(scope,contexts,effective)
+        self.assertEqual(scopes['parent'],{'shared','external'})
+        self.assertEqual(scopes['scope:tools'],{'shared','disconnected'})
+        self.assertFalse(functional.get('disconnected'))
+        rows={cid:dict(id=cid,subsystem='fixture',advisory=dict(populations={
+            'first-party-line-policy':{'beneficial':1},'direct-suite-reachability':{'unknown':3}}))
+            for cid in ('shared','external','disconnected')}
+        result=aggregate(list(rows.values()),scopes)
+        counts=result['contexts']
+        self.assertEqual(counts['scope:tools/World-Book']['direct-suite-reachability']['unknown'],3)
+        self.assertEqual(counts['parent']['first-party-line-policy']['eligible'],2)
+        self.assertEqual(counts['parent'],scope_bounds(rows[cid] for cid in scopes['parent']))
+        self.assertEqual(counts['empty'],{})
+        self.assertEqual(result['repository']['first-party-line-policy']['eligible'],3)
 
 
 class AdvisorySnapshotTests(unittest.TestCase):
@@ -123,3 +154,29 @@ class AdvisorySnapshotTests(unittest.TestCase):
         (directory/'graph.json').write_bytes(b'{}')
         with self.assertRaisesRegex(ValueError,'artifact digest'):
             View(self.repo,self.old,directory,pin)
+
+    def test_replay_producer_finding_and_reject_changed_evidence(self):
+        view=View(self.repo,self.old,*self.fixture(self.old,('scheduler','consumer')))
+        evidence=self.root/'proof.json'
+        evidence.write_bytes(b'{}')
+        proof=dict(path=evidence.name,sha256=sha(b'{}'))
+        plan=self.root/'plan.json'
+        binding=dict(path='fixture/scheduler.js',revision='r-scheduler')
+        notes={key:'Scoped fixture observation requiring review.' for key in (
+            'population','responsibilities','contracts','sideEffects','platformLimits','uncertainty','nextAction')}
+        item=dict(key='fixture-overlap',clause='dup-code',cells=[binding],tests=[],
+                  disposition='unresolved',confidence='unknown',criticality='unreviewed',proofs=[proof],**notes)
+        scope=dict(schema=INVESTIGATION_SCHEMA,commit=view.commit,tree=view.tree,
+                   scorecardSha256=view.scorecard_sha256,items=[item])
+        plan.write_bytes(canonical(scope))
+        result=review(self.repo,view,plan,self.root)
+        self.assertEqual(result['authority'],'PRODUCER_ADVISORY')
+        self.assertEqual(result['findings'][0]['consumerCandidates'][0]['id'],'consumer')
+        self.assertEqual(result,review(self.repo,view,plan,self.root))
+        evidence.write_bytes(b'{"altered": true}')
+        with self.assertRaisesRegex(ValueError,'digest differs'):
+            review(self.repo,view,plan,self.root)
+        proof['path']='../proof.json'
+        plan.write_bytes(canonical(scope))
+        with self.assertRaisesRegex(ValueError,'path or digest'):
+            review(self.repo,view,plan,self.root)

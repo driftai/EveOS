@@ -5,14 +5,14 @@ from pathlib import Path
 
 from advisory_health import aggregate, cell_outcomes
 from cell_review import canonical, require, sha
-from interconnectivity import context_index
+from interconnectivity import context_index, scoped_memberships
 from relationships import GENERIC
 from runtime_statement_evidence import verify_receipts
 
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py',
-         'scorecard.py','advisory_query.py','invalidation.py','interconnectivity.py')
+         'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
        'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'same-symbol':6}
@@ -97,12 +97,13 @@ def clause_coverage(rows, groups):
         return sum(name in row['advisory']['populations'] for row in rows)
 
     return {
-        'dead-file':dict(cells=supporting('commands'),method='registered direct command target',limit='Other callers may be indirect'),
+        'dead-file':dict(cells=population('registered-functional-use'),method='registered commands, exact fixture inputs and runtime entry',
+                        limit='Unknown source cells may have indirect or dormant use'),
         'dead-code':dict(cells=population('direct-suite-reachability'),method='parsed direct-suite statement sites',limit='Dynamic control flow and unexecuted sites remain open'),
         'documentation-vitality':dict(cells=population('tracked-markdown-destinations'),method='literal link destination census',limit='Meaning and documentation coverage require review'),
         'structural-hygiene':dict(cells=population('first-party-line-policy'),method='native first-party line policy',limit='Responsibility splits require review'),
         'test-vitality':dict(cells=population('direct-fixture-results'),method='exact fixture and direct input pairs',limit='Behavior coverage requires exact assertions and interfaces'),
-        'code-duplication':dict(cells=supporting('definitionOverlap'),method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
+        'dup-code':dict(cells=supporting('definitionOverlap'),method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
         'outdated-code':dict(cells=supporting('deprecationLines'),method='source deprecation annotations',limit='Successor, compatibility and retirement are unverified'),
         'categorization':dict(cells=len(rows),method='native physical classifier and effective context membership',limit='Logical ownership requires review'),
         'fragmentation':dict(cells=grouped('multiple-state-writers','competing-global-owners'),method='shared lexical state writers and global owners',limit='Overlap may be intentional and uses lexical reachability'),
@@ -112,7 +113,7 @@ def clause_coverage(rows, groups):
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts):
     by_id={row['id']:row for row in rows}
-    context_by_id,memberships,_,_=context_index(contexts)
+    context_by_id,memberships,effective,_=context_index(contexts)
     commands=defaultdict(set)
     for role in roles:
         commands[role['targetId']].add(role['script'])
@@ -129,7 +130,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contract_paths=facts.get('apiLiterals',[])
         statement=facts.get('statements')
         found=execution.get(cid,{})
-        counts=cell_outcomes(row,statement,found)
+        counts=cell_outcomes(row,statement,found,bool(facts))
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
         if facts:
             profile.update({field:facts[field] for field in ('symbols','apiLiterals','headings','roles','deprecationLines')
@@ -138,6 +139,10 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             profile['commands']=sorted(commands[cid])
         if found:
             profile['executionReceipts']=sorted({item['receiptSha256'] for observations in found.values() for item in observations})
+        if 'registered-functional-use' in counts:
+            profile['useWitnesses']=[key for key,seen in (
+                ('registered-command',commands[cid]),('registered-fixture',row['clauses']['test-vitality'].get('producerFixtureObservations')),
+                ('exact-statement-entry',found)) if seen]
         if facts.get('symbolsOmitted') or facts.get('literalsOmitted'):
             profile['facetBudgetLimited']=True
         if facts.get('definitionState'):
@@ -161,7 +166,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             'statementEntryWitnesses':len(found),
             'cellsWithBoundedPopulations':int(bool(counts)),
         })
-    health=aggregate(rows,memberships)
+    health=aggregate(rows,scoped_memberships(contexts,context_by_id,effective))
     availability['identityProfiles']=len(rows)
     context_kinds=Counter(item['kind'] for item in context_by_id.values())
     cross=sum(by_id[edge['source']]['subsystem']!=by_id[edge['target']]['subsystem'] for edge in graph['edges'])

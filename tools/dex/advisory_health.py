@@ -14,6 +14,9 @@ MEASURES = {
         contract='Exact entry observed or static direct-suite unreachable witness.',healthThresholds=False),
     'direct-fixture-results':dict(clause='test-vitality',unit='cell and registered passing fixture pair',
         contract='Exact direct input participates in the pinned fixture result.',healthThresholds=False),
+    'registered-functional-use':dict(clause='dead-file',unit='scanned first-party source cell',
+        contract='Registered command, pinned direct fixture input, or exact statement entry establishes a bounded use witness.',
+        healthThresholds=False),
 }
 
 
@@ -49,7 +52,7 @@ def bounds(outcomes, *, thresholds):
                 thresholdBand=(low if low==high else 'crosses-thresholds') if thresholds else None)
 
 
-def cell_outcomes(row, statements, execution):
+def cell_outcomes(row, statements, execution, scanned):
     clauses=row['clauses']
     result={}
     doc=clauses['documentation-vitality'].get('reproducibleObservation')
@@ -61,6 +64,9 @@ def cell_outcomes(row, statements, execution):
     fixtures=clauses['test-vitality'].get('producerFixtureObservations',[])
     if fixtures:
         result['direct-fixture-results']={'beneficial':len(fixtures)}
+    if scanned and row['category']=='source-candidate':
+        witnessed=bool(clauses['dead-file'].get('registeredCommandRoles') or fixtures or execution)
+        result['registered-functional-use']={'beneficial' if witnessed else 'unknown':1}
     if statements and statements['state']=='MEASURED':
         total,adverse=statements['eligible'],statements['directlyUnreachable']
         positive=len(execution)
@@ -69,23 +75,31 @@ def cell_outcomes(row, statements, execution):
     return result
 
 
-def aggregate(rows, memberships):
+def summarize(populations):
+    return {key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
+            for key,outcomes in sorted(populations.items())}
+
+
+def scope_bounds(rows):
+    populations=defaultdict(Counter)
+    for row in rows:
+        for key,outcomes in row['advisory']['populations'].items():
+            populations[key].update(outcomes)
+    return summarize(populations)
+
+
+def aggregate(rows, scope_cells):
     repository=defaultdict(Counter)
     subsystems=defaultdict(lambda:defaultdict(Counter))
-    contexts=defaultdict(lambda:defaultdict(Counter))
+    by_id={row['id']:row for row in rows}
     cell_counts=Counter()
     for row in rows:
         for key,outcomes in row['advisory']['populations'].items():
             repository[key].update(outcomes)
             cell_counts[key]+=1
             subsystems[row['subsystem']][key].update(outcomes)
-            for cid in memberships[row['id']]:
-                contexts[cid][key].update(outcomes)
-
-    def summarize(source):
-        return {key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds']) for key,outcomes in sorted(source.items())}
 
     return dict(methods=MEASURES,cellCoverage=cell_counts,repository=summarize(repository),
                 subsystems={key:summarize(value) for key,value in sorted(subsystems.items())},
-                contexts={key:summarize(value) for key,value in sorted(contexts.items())},
+                contexts={key:scope_bounds(by_id[cell] for cell in members) for key,members in sorted(scope_cells.items())},
                 wholeHealthScore=None,semanticRedundancyBurden=None,obsolescenceBurden=None)

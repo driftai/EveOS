@@ -40,6 +40,17 @@ function nameOf(node) {
     }
     return '';
 }
+function forwardingBody(body) {
+    let value = body;
+    if (body.type==='BlockStatement') {
+        if (body.body.length!==1 || body.body[0].type!=='ReturnStatement') return false;
+        value = body.body[0].argument;
+    }
+    if (value?.type==='AwaitExpression') value=value.argument;
+    if (value?.type==='ChainExpression') value=value.expression;
+    return value?.type==='CallExpression';
+}
+
 function analyze(parser, source, extension, inventory = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
     try {
@@ -63,7 +74,8 @@ function analyze(parser, source, extension, inventory = false) {
             // Do not treat IIFE containers or anonymous callbacks as independent definitions.
             const name = nameOf(binding?.key || binding || node.id);
             if (inventory && name && (binding || node.type === 'ClassDeclaration')) {
-                if (symbols.length < 256) symbols.push({name,kind:node.type,line:node.loc.start.line});
+                if (symbols.length < 256) symbols.push({name,kind:node.type,line:node.loc.start.line,
+                    ...(functionType && forwardingBody(node.body) ? {forwarding:true} : {})});
                 else symbolsOmitted++;
             }
             let measured = enclosingDefinition;

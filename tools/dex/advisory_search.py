@@ -1,0 +1,114 @@
+"""Rank capability evidence from the native scorecard without filtering weak candidates."""
+from collections import Counter
+from fractions import Fraction
+import re
+
+from cell_review import require
+
+STOP = frozenset('a an and are before can code do does find for function functions how i in is it manage me module modules of or own owns should the there this to what where which who with would'.split())
+VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','synchronizing':'sync',
+            'persisted':'persistence','persist':'persistence','narrate':'narration','queued':'queue',
+            'dependencies':'dependency','consumers':'consumer','superseded':'supersession',
+            'restored':'restore','recover':'recovery','recovers':'recovery','workspaces':'workspace',
+            'documents':'document','queues':'queue','tests':'test','routes':'route','loop':'repeat',
+            'bridge':'route','retention':'retain','recursive':'nested'}
+WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'context':1,'location':1}
+PRIMARY = frozenset({'symbol','command','api','documentation','file'})
+
+
+def terms(value):
+    value = re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',value)
+    value = re.sub(r'([A-Z]+)([A-Z][a-z])',r'\1 \2',value)
+    value = value.casefold().replace('audioflix','audio flix').replace('watchfusion','watch fusion')
+    return {VARIANTS.get(token,token) for token in re.findall(r'[a-z0-9]+',value) if len(token)>=2 and token not in STOP}
+
+
+def domain_names(row):
+    parts=row['path'].split('/')
+    names={row['subsystem'].rsplit('/',1)[-1]}
+    if len(parts)>4 and parts[:3] in (['js','modules','features'],['js','modules','gemini']):
+        names.add(parts[3])
+    return names-{'js','tools','smoke','modules','gemini','core','vendor','tests','docs'}
+
+
+def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
+    if row['category']=='test-candidate':
+        return 'test', ['test-cell-category']
+    if row['category']=='documentation':
+        return 'documentation', ['documentation-cell-category']
+    hints=[]
+    if facts.get('deprecationLines'):
+        hints.append('deprecated-symbols-present')
+    if symbols and all(symbol.get('forwarding') for symbol in symbols):
+        return 'delegating-candidate', [*hints,'single-call-matching-definitions']
+    if facts.get('roles') and any(item['operation']=='write' for item in facts['roles']) and primary:
+        return 'owner-candidate', [*hints,'declared-state-write-and-matching-capability']
+    if ('symbol' in primary or 'command' in primary) and incoming:
+        return 'owner-candidate', [*hints,'matching-definition-or-command-with-candidate-consumers']
+    if primary & {'symbol','command','api'}:
+        return 'implementation-candidate', [*hints,'matching-definition-command-or-api']
+    if outgoing:
+        return 'consumer-candidate', [*hints,'outgoing-relationship-and-lexical-match']
+    return 'related-candidate', hints
+
+
+def rank(view, query, subset, prefix, limit):
+    query_terms=terms(query)
+    require(1<=len(query_terms)<=24 and len(query)<=480,'Supply 1–24 meaningful capability query terms')
+    row_domains={cid:domain_names(row) for cid,row in view.rows.items()}
+    aliases={name:terms(name) for name in set().union(*row_domains.values())}
+    anchored={domain for domain,tokens in aliases.items() if tokens and tokens <= query_terms}
+    anchor_words=set().union(*(aliases[domain] for domain in anchored)) if anchored else set()
+    capability_words=query_terms-anchor_words or query_terms
+    intent='test' if 'test' in query_terms else 'documentation' if query_terms & {'docs','documentation'} else 'capability'
+    prefix=prefix.replace('\\','/').casefold().rstrip('/')+'/' if prefix else None
+    prevalence=Counter()
+    collected=[]
+    for cid in subset:
+        row=view.rows[cid]
+        path=row['path']
+        if prefix and not path.casefold().startswith(prefix):
+            continue
+        facts=row['advisory']
+        tokenized=[(symbol,terms(symbol['name'])) for symbol in facts.get('symbols',[])]
+        lexical={'symbol':set().union(*(words for _,words in tokenized)),
+                 'command':terms(' '.join(facts.get('commands',[]))),
+                 'api':terms(' '.join(facts.get('apiLiterals',[]))),
+                 'documentation':terms(' '.join(facts.get('headings',[]))),
+                 'context':terms(' '.join(view.contexts[key]['label'] for key in view.memberships[cid])),
+                 'file':terms(path.rsplit('/',1)[-1].rsplit('.',1)[0]), 'location':terms(path)}
+        matched={key:found for key,words in lexical.items() if (found:=words&query_terms)}
+        if not matched:
+            continue
+        hits=set().union(*matched.values())
+        content={key:matches&capability_words for key,matches in matched.items() if key in PRIMARY and matches&capability_words}
+        direct=set().union(*content.values())
+        prevalence.update(direct)
+        symbols=[symbol for symbol,words in tokenized if words&capability_words]
+        relation,why=role(row,facts,symbols,set(content),incoming=bool(view.incoming[cid]),outgoing=bool(view.outgoing[cid]))
+        specific=bool(row_domains[cid]&anchored or any(aliases[domain]<=lexical['location'] for domain in anchored))
+        collected.append((cid,matched,hits,content,direct,relation,why,symbols,specific))
+
+    def order(item):
+        cid,_,hits,content,direct,relation,_,_,specific=item
+        points=sum(max(WEIGHTS[key] for key,matches in content.items() if word in matches)
+                   *(1+Fraction(1,prevalence[word])) for word in direct)
+        points+=11*len(content.get('file',()))
+        role_bonus={'owner-candidate':4,'implementation-candidate':2,'delegating-candidate':1,
+                    'consumer-candidate':0,'test':-24,'documentation':-16}.get(relation,0)
+        if relation==intent:
+            role_bonus=20
+        return (-(points+role_bonus+(12 if specific else 0)),-len(direct),-len(hits),view.rows[cid]['path'])
+
+    output=[]
+    for cid,matched,hits,_,direct,relation,why,symbols,specific in sorted(collected,key=order)[:limit]:
+        facts=view.rows[cid]['advisory']
+        output.append(dict(**view.locate(cid),matched={key:sorted(value) for key,value in matched.items()},
+            missingTerms=sorted(query_terms-hits),directCapabilityTerms=sorted(direct),responsibility=relation,
+            responsibilityEvidence=why,subsystemMatch=specific,symbols=symbols[:limit],
+            commands=[command for command in facts.get('commands',[]) if terms(command)&capability_words][:limit],
+            apiLiterals=[route for route in facts.get('apiLiterals',[]) if terms(route)&capability_words][:limit],
+            candidateConsumers=len(view.incoming[cid]),relatedCandidateGroups=len(view.group_membership[cid])))
+    return view.result(query=query,terms=sorted(query_terms),capabilityTerms=sorted(capability_words),
+        subsystemHints=sorted(anchored),intent=intent,matches=len(collected),
+        directCandidates=sum(bool(item[4]) for item in collected),results=output,closure='UNPROVEN')

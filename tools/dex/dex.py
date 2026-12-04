@@ -95,7 +95,9 @@ def main():
     scorecard.add_argument('--admitted-cohort',nargs=8,action='append',default=[],
                            metavar=('PACKET','PACKET_PIN','REVIEW','REVIEW_PIN','AUTHORITY','AUTHORITY_PIN',
                                     'RECEIPT','RECEIPT_PIN'))
-    for name in ('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory'):
+    advisory_commands=('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory',
+                       'benchmark-advisory','review-advisory')
+    for name in advisory_commands:
         command=sub.add_parser(name)
         for key in ('repo','scorecard'):
             command.add_argument('--'+key,type=Path,required=True)
@@ -110,6 +112,11 @@ def main():
             command.add_argument('--prior-scorecard',type=Path,required=True)
             command.add_argument('--prior-ref',required=True)
             command.add_argument('--prior-sha256')
+        elif name=='benchmark-advisory':
+            command.add_argument('--queries',type=Path,required=True)
+        elif name=='review-advisory':
+            command.add_argument('--plan',type=Path,required=True)
+            command.add_argument('--evidence-root',type=Path,required=True)
         else:
             command.add_argument('--key',required=True)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
@@ -159,13 +166,19 @@ def main():
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
                                 for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt)
-    elif args.command in ('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory'):
+    elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')
         from advisory_query import View, compare
         view=View(args.repo,args.ref,args.scorecard,args.scorecard_sha256)
         if args.command=='find-capability':
             result=view.search(args.term,prefix=args.prefix,context=args.context,limit=args.limit)
+        elif args.command=='benchmark-advisory':
+            from advisory_benchmark import evaluate
+            result=view.result(benchmark=evaluate(view.search,view.paths,args.queries,args.limit))
+        elif args.command=='review-advisory':
+            from advisory_reviews import build
+            result=build(args.repo,view,args.plan,args.evidence_root)
         elif args.command=='compare-advisory':
             earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
             result=compare(args.repo,earlier,view)

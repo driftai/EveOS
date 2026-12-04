@@ -1,28 +1,15 @@
 """Query the exact native scorecard and its advisory observations."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 import json
-import re
 
-from advisory_health import MEASURES, bounds
+from advisory_health import MEASURES, bounds, scope_bounds
+from advisory_search import rank, terms
 from cell_review import read_bounded, require, sha, unique_fields
-from interconnectivity import context_index
+from interconnectivity import context_index, scoped_memberships
 from invalidation import plan
 from snapshot import git
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
-STOP={'a','an','are','before','can','code','does','find','for','how','i','in','is','of',
-      'or','should','the','there','this','to','what','where','which','who','with','would'}
-VARIANTS={'synchronization':'sync','synchronise':'sync','synchronize':'sync','synchronizing':'sync',
-          'persisted':'persistence','persist':'persistence','narrate':'narration','queued':'queue',
-          'dependencies':'dependency','consumers':'consumer','superseded':'supersession','restored':'restore'}
-WEIGHTS={'symbol':6,'command':6,'api':5,'documentation':4,'context':2,'location':1}
-
-
-def terms(value):
-    value=re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',value)
-    value=re.sub(r'([A-Z]+)([A-Z][a-z])',r'\1 \2',value)
-    return {VARIANTS.get(token,token) for token in re.findall(r'[a-z0-9]+',value.casefold())
-            if len(token)>=2 and token not in STOP}
 
 
 class View:
@@ -42,7 +29,8 @@ class View:
         self.graph=json.loads(self.artifact('graph.json'))
         require((self.graph['commit'],self.graph['tree'])==(self.commit,self.tree),'Advisory graph snapshot differs')
         self.context_view=json.loads(self.artifact('contexts.json'))
-        self.contexts,self.memberships,self.context_cells,_=context_index(self.context_view)
+        self.contexts,self.memberships,effective,_=context_index(self.context_view)
+        self.context_cells=scoped_memberships(self.context_view,self.contexts,effective)
         self.candidates=json.loads(self.artifact('advisory-candidates.json'))
         self.incoming=defaultdict(list)
         self.outgoing=defaultdict(list)
@@ -84,49 +72,11 @@ class View:
         return found[0]
 
     def members(self,cid):
-        if self.contexts[cid]['kind']=='physical-scope':
-            return {row['cell'] for row in self.context_view['memberships'] if row['context']==cid}
         return self.context_cells[cid]
 
     def search(self, query, *, prefix=None, context=None, limit=12):
-        query_terms=terms(query)
-        require(1<=len(query_terms)<=24 and len(query)<=480,'Supply 1–24 meaningful capability query terms')
         subset=self.members(self.context_id(context)) if context else self.rows
-        provision=[]
-        prevalence=Counter()
-        for cid in subset:
-            row=self.rows[cid]
-            if prefix and not row['path'].casefold().startswith(prefix.replace('\\','/').casefold().rstrip('/')+'/'):
-                continue
-            facts=row['advisory']
-            lexical={
-                'symbol':' '.join(symbol['name'] for symbol in facts.get('symbols',[])),
-                'command':' '.join(facts.get('commands',[])),
-                'api':' '.join(facts.get('apiLiterals',[])),
-                'documentation':' '.join(facts.get('headings',[])),
-                'context':' '.join(self.contexts[key]['label'] for key in self.memberships[cid]),
-                'location':row['path'],
-            }
-            matches={source:matched for source,words in lexical.items() if (matched:=terms(words)&query_terms)}
-            if matches:
-                present=set().union(*matches.values())
-                prevalence.update(present)
-                provision.append((cid,matches,present))
-        ranked=[]
-        for cid,matches,present in provision:
-            points=sum(max(WEIGHTS[facet] for facet,hits in matches.items() if word in hits)
-                       *(1+1/prevalence[word]) for word in sorted(present))
-            ranked.append((-len(present),-points,self.rows[cid]['path'],cid,matches,present))
-        output=[]
-        for _,_,_,cid,matches,present in sorted(ranked)[:limit]:
-            facts=self.rows[cid]['advisory']
-            output.append(dict(**self.locate(cid),matched={key:sorted(value) for key,value in matches.items()},
-                missingTerms=sorted(query_terms-present),
-                symbols=[symbol for symbol in facts.get('symbols',[]) if terms(symbol['name'])&query_terms][:limit],
-                commands=[command for command in facts.get('commands',[]) if terms(command)&query_terms][:limit],
-                apiLiterals=[route for route in facts.get('apiLiterals',[]) if terms(route)&query_terms][:limit],
-                candidateConsumers=len(self.incoming[cid]),relatedCandidateGroups=len(self.group_membership[cid])))
-        return self.result(query=query,terms=sorted(query_terms),matches=len(ranked),results=output,closure='UNPROVEN')
+        return rank(self,query,subset,prefix,limit)
 
     def relationship_rows(self,cid,direction,limit):
         if direction=='consumer':
@@ -176,8 +126,10 @@ class View:
     def context(self,key,limit):
         cid=self.context_id(key)
         cells=sorted(self.members(cid),key=lambda cell:self.rows[cell]['path'])
-        return self.result(context=self.contexts[cid],members=len(cells),cells=[self.locate(cell) for cell in cells[:limit]],
-                           boundedPopulations=self.summary['advisory']['health']['contexts'].get(cid,{}),
+        scope=self.contexts[cid]
+        return self.result(context=scope,members=len(cells),cells=[self.locate(cell) for cell in cells[:limit]],
+                           membershipBasis='physical-containment' if scope['kind']=='physical-scope' else 'effective-functional-participation',
+                           boundedPopulations=scope_bounds(self.rows[cell] for cell in cells),
                            related=[link for link in self.context_view['links'] if cid in (link['parent'],link['child'])][:limit],
                            closure='UNPROVEN')
 

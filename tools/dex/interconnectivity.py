@@ -140,6 +140,19 @@ def context_review(old,new,changed_ids):
                 qualification='NOT_QUALIFIED')
 
 
+def scoped_memberships(view, contexts, effective):
+    """Use directory containment for physical scopes and effective participation for functional scopes."""
+    members = {cid:set(effective.get(cid, ())) if context['kind']!='physical-scope' else set()
+               for cid,context in contexts.items()}
+    for row in view['memberships']:
+        if row['kind']=='physical-location':
+            cid = row['context']
+            if contexts[cid]['kind']!='physical-scope':
+                raise ValueError('Physical location belongs to a functional context')
+            members[cid].add(row['cell'])
+    return members
+
+
 def summarize(view):
     contexts,bycell,_,_=context_index(view)
     _,direct,_,_=context_index(view,inherited=False)
