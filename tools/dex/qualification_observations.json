@@ -81,9 +81,9 @@
       "marker": "WORKSPACE_METADATA_SETTLEMENT_PASS",
       "collector": "browser",
       "statementPoints": true,
-      "scope": "Exact HTTP and file execution across the writer, peer and reopened contexts for paired metadata settlement, retired-owner rejection and pre-settlement schema succession",
+      "scope": "Exact HTTP and file execution across the writer, peer and reopened contexts for paired metadata settlement, retired-owner rejection and pre-settlement schema succession and isolated IndexedDB CRUD and recovery contracts",
       "sources": ["js/modules/core/indexeddb-store.js", "js/modules/core/storage.load.js", "js/modules/core/storage.runtime.io.js", "js/modules/core/workspace-metadata-guard.js"],
-      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "tools/fixtures/storage/statement_points.cjs", "tools/fixtures/storage/statement_callbacks.cjs", "package-lock.json"]
+      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "tools/fixtures/storage/statement_points.cjs", "tools/fixtures/storage/statement_callbacks.cjs", "tools/fixtures/storage/indexeddb_contracts.cjs", "package-lock.json"]
     },
     "dashboard-card-links": {
       "gate": "regressions",

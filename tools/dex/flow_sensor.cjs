@@ -33,6 +33,25 @@ const ENTRY_CHILD = new Map([
     ['ReturnStatement','argument'],['ThrowStatement','argument'],['ExpressionStatement','expression']
 ]);
 
+// Engines can stop on the callee or member token instead of the outer
+// await, return or assignment. Follow only explicitly evaluated children.
+const EXPRESSION_CHILDREN = new Map([
+    ['AwaitExpression',['argument']],['ChainExpression',['expression']],
+    ['CallExpression',['callee']],['NewExpression',['callee']],
+    ['MemberExpression',['object','property']],['AssignmentExpression',['left','right']]
+]);
+
+function expressionPoints(stmt) {
+    const points = new Map(), remaining = [stmt[ENTRY_CHILD.get(stmt.type)]];
+    while (remaining.length) {
+        const node = remaining.pop();
+        if (!node) continue;
+        if (node.start!==stmt.start) points.set(node.start,[node.start,node.loc.start.line,node.loc.start.column]);
+        for (const key of EXPRESSION_CHILDREN.get(node.type) || []) remaining.push(node[key]);
+    }
+    return [...points.values()].sort((a,b)=>a[0]-b[0]);
+}
+
 function measure(parser, source, extension, includeUnits = false, parsed = null) {
     try {
         const tree = parsed || parse(parser,source,extension);
@@ -57,9 +76,8 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
                         if (includeUnits) {
                             position.column = stmt.loc.start.column;
-                            const child = stmt[ENTRY_CHILD.get(stmt.type)];
-                            if (child && child.start!==stmt.start)
-                                position.entryExpression = [child.start,child.loc.start.line,child.loc.start.column];
+                            const expressions = expressionPoints(stmt);
+                            if (expressions.length) position.entryExpressions = expressions;
                         }
                         if (entries.has(stmt)) position.entryFunction = entries.get(stmt);
                         const branches = includeUnits ? immediateBranches(stmt) : [];

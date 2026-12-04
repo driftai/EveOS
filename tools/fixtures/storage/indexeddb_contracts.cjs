@@ -1,0 +1,104 @@
+'use strict';
+const assert = require('node:assert/strict');
+
+async function verifyIndexedDbContracts(page) {
+    return page.evaluate(async () => {
+        const db=window.IDBStore;
+        const connection=await db.init();
+        const key='core_eveV22Data', pending='eve.modular.transaction.pending.v1';
+        const id='a'.repeat(32), archive='eve.modular.transaction.archive.v1.'+id;
+        const expected='v3:'+'b'.repeat(64)+':absent';
+        const fence='eve.modular.transaction.v3-seen';
+        const record={schema:1,kind:'save',id,expected,wire:'{"fixture":true}'};
+        const cases=[];
+        const check=(name,outcome)=>{
+            if (!outcome) throw Error('IndexedDB fixture '+name);
+            cases.push(name);
+        };
+        const raw = (puts, deletes=[])=>new Promise((resolve,reject)=>{
+            const tx=connection.transaction('keyval','readwrite'), store=tx.objectStore('keyval');
+            tx.oncomplete=resolve;
+            tx.onabort=()=>reject(tx.error);
+            for (const [name,value] of Object.entries(puts)) store.put(value,name);
+            for (const name of deletes) store.delete(name);
+        });
+        try {
+            check('ready',db.getStatus().ready && db.isAvailable());
+            check('stored-undefined',await db.set(key,undefined) && await db.hasKey(key) &&
+                await db.get(key)===undefined && await db.hasKey('missing')===false);
+            const snapshot=await db.readSelectionCoreSnapshot({
+                terminalId:id,includeKnowledge:true,includeAudio:true,includeMirrors:true});
+            check('snapshot-presence',snapshot[key]?.present && Object.hasOwn(snapshot[key],'value') &&
+                snapshot[key].value===undefined && snapshot[archive]?.present===false &&
+                snapshot['eve.modular.selection.audio.v1']?.present===false &&
+                snapshot['eve.modular.selection.knowledge.v1']?.present===false &&
+                snapshot['audioflix-recovery-v1:eveAudioflixFallbackState:structure']?.present===false);
+            check('snapshot-invalid-id',await db.readSelectionCoreSnapshot({terminalId:'wrong'})===null);
+
+            check('prepare-conditional-backup',await db.set(key,'old') && await db.set('fixture-witness','token'));
+            const plan={backupKey:'fixture-backup:1',backupPrefix:'fixture-backup:',backupLimit:1,
+                absentKeys:['fixture-blocker'],witnesses:[{key:'fixture-witness',accept:value=>value==='token'}]};
+            check('conditional-backup',await db.setIf(key,'new',value=>value==='old',plan) &&
+                await db.get(key)==='new' && await db.get(plan.backupKey)==='old');
+            check('conditional-backup-limit',await db.setIf(key,'overflow',()=>true,
+                {...plan,backupKey:'fixture-backup:2'})===false &&
+                await db.get(key)==='new' && !await db.hasKey('fixture-backup:2'));
+
+            const first={key:'fixture-pair:a',value:undefined}, second={key:'fixture-pair:b',value:'other'};
+            check('pair-atomic',await db.insertPairIfAbsent(first,second,()=>true) &&
+                await db.hasKey(first.key) && await db.get(second.key)==='other');
+            check('pair-replay-preserves-undefined',await db.insertPairIfAbsent(first,{key:'fixture-pair:c',value:1},()=>true)===false &&
+                !await db.hasKey('fixture-pair:c') && await db.remove(second.key) && !await db.hasKey(second.key));
+            check('pair-error-rolls-back',await db.insertPairIfAbsent(second,{key:'fixture-pair:c',value:()=>{}},()=>true)===false &&
+                !await db.hasKey(second.key) && !await db.hasKey('fixture-pair:c'));
+
+            await raw({[pending]:record});
+            check('ordinary-recovery-journal',(await db.inspectSelectionStartup()).reason==='nonselection-recovery' &&
+                await db.set('fixture-recovery',true,{requireSelectionAdmission:true}));
+            const clear={schema:1,kind:'clear',id};
+            await raw({[pending]:clear});
+            check('clear-journal',(await db.inspectSelectionStartup()).reason==='journal-clear');
+            await raw({[archive]:record});
+            check('nonselection-archive',(await db.inspectSelectionStartup()).reason==='nonselection-archive' && await db.clear()===false);
+            await raw({[archive]:{...record,wire:'{' }});
+            check('malformed-archive-is-preserved',(await db.inspectSelectionStartup()).reason==='selection-or-invalid-archive' &&
+                await db.remove(archive)===false && (await db.get(archive)).wire==='{');
+            await raw({[pending]:undefined},[archive]);
+            check('unverified-journal',(await db.inspectSelectionStartup()).reason==='journal-unverified');
+            await raw({},[pending]);
+            localStorage.setItem(fence,'1');
+            check('missing-fenced-journal',await db.clear()===false &&
+                await db.set('fixture-blocked',true,{requireSelectionAdmission:true})===false &&
+                window.__eveCoreStartupHold?.reason==='missing-fenced-journal' &&
+                !await db.hasKey('fixture-blocked') && await db.hasKey(key));
+            await raw({[pending]:clear});
+            window.__eveCoreStartupHold=null;
+            check('confirmed-clear-empties-owned-fixture',await db.clear() && (await db.keys()).length===0);
+            return cases;
+        } finally {
+            localStorage.removeItem(fence);
+            connection.close();
+        }
+    });
+}
+
+async function verifyRetiredRevisionAfterReload(previous,page,reopen) {
+    const original=await previous.evaluate(()=>EveWorkspaceMetadataGuard.currentSnapshot());
+    assert.ok(original);
+    await reopen();
+    const status=await page.evaluate(async()=>{
+        const api=IDBStore, metadata=EveWorkspaceMetadataGuard;
+        let opened;
+        try {await api.init(); opened='opened';} catch(error) {opened=error.name;}
+        window.__eveCoreDataLoaded=true;
+        window.eveState={links:[]};
+        return {opened,available:api.isAvailable(),inspect:(await metadata.inspectSettlement()).status,
+            current:metadata.currentSnapshot(),snapshot:await api.readSelectionCoreSnapshot(),
+            written:await api.set('fixture-post-reload','refuse',{requireSelectionAdmission:true})};
+    });
+    assert.deepEqual(status,{opened:'VersionError',available:false,inspect:'unavailable',
+        current:original,snapshot:null,written:false});
+    return {schemaIncompatible:true,localPredecessorPreserved:true,durableWriteRefused:true};
+}
+
+module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload};

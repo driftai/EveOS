@@ -109,7 +109,9 @@ Markdown files. It validates regular tracked targets at the exact snapshot. The 
 includes angle-delimited literal destinations, simple one-line titles, unambiguous named and
 collapsed references, and the file portion of a simple fragment link. Reference definitions
 must follow a supported block boundary, such as a blank line or an ATX heading. Apparent
-definitions interrupting a paragraph receive no witness. Fragments, multiline titles, examples,
+definitions interrupting a paragraph receive no witness. Literal HTML blocks beginning with
+`pre`, `script`, `style` or `textarea` are skipped through their closing line.
+Fragments, multiline titles, examples,
 absolute and external paths, directory links, and other renderer constructs require separate evidence.
 
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with

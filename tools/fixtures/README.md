@@ -229,7 +229,10 @@ It injects a local mirror write refusal after the durable write, checks that off
 preserves the original mirror, and proves that only one cooperating context can reconcile
 the exact acknowledged bytes. It also verifies that a version change after the
 paired durable commit preserves those bytes and the local predecessor, while the
-retired page refuses delayed writes and settlement. Dataset adoption and shrinkage
+retired page refuses delayed writes and settlement. A reload of the incompatible
+revision preserves the local predecessor and refuses new writes. The separate owned
+IndexedDB context exercises readonly snapshots, guarded clear, conditional backups and
+pair rollback. Dataset adoption and shrinkage
 checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
 returns a status and, for a recoverable transition, the predecessor and acknowledged fingerprints.
 After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.

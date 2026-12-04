@@ -20,9 +20,14 @@ TARGET = re.compile(DESTINATION+TITLE)
 ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
 
 
+RAW_HTML_START = re.compile(r'^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
+RAW_HTML_END = re.compile(r'</(?:pre|script|style|textarea)>',re.IGNORECASE)
+
+
 def document_lines(lines):
     fence = None
     comment = False
+    raw_html = False
     for number,line in enumerate(lines,1):
         match = FENCE.match(line)
         if fence:
@@ -33,6 +38,9 @@ def document_lines(lines):
             comment = line.rfind('<!--') > line.rfind('-->')
             if '<!--' not in line and '-->' not in line:
                 comment = True
+            continue
+        if raw_html or RAW_HTML_START.match(line):
+            raw_html = not RAW_HTML_END.search(line)
             continue
         if match:
             fence = match[1]

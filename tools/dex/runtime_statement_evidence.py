@@ -31,6 +31,7 @@ NODE_INPUTS = (
     'tools/dex/qualification_browser_capture.cjs','tools/dex/qualification_observations.json',
     'tools/fixtures/storage/statement_coverage.cjs','tools/fixtures/storage/statement_points.cjs',
     'tools/fixtures/storage/statement_callbacks.cjs',
+    'tools/fixtures/storage/indexeddb_contracts.cjs',
 )
 
 
@@ -130,8 +131,9 @@ def match_javascript(units, events):
             observed[unit['ordinal']] = list(entry)
         elif (point:=('POINT',unit['start'],unit['start']+1)) in ranges:
             observed[unit['ordinal']] = list(point)
-        elif (child:=unit.get('entryExpression')) and ('POINT',child[0],child[0]+1) in ranges:
-            observed[unit['ordinal']] = ['POINT',child[0],child[0]+1]
+        elif support := next((('POINT',start,start+1) for start,_,_ in unit.get('entryExpressions',())
+                              if ('POINT',start,start+1) in ranges),None):
+            observed[unit['ordinal']] = list(support)
         else:
             # An exact immediate branch statement can run only after its enclosing if/try starts.
             for start,end in unit.get('immediateBranches',()):
@@ -267,7 +269,8 @@ def python_fixture(repo, start, sources, flow_parser, log):
 
 def statement_locations(units):
     locations = {(unit['line']-1,unit['column']) for unit in units}
-    locations.update((site[1]-1,site[2]) for unit in units if (site:=unit.get('entryExpression')))
+    locations.update((line-1,column) for unit in units
+                     for _,line,column in unit.get('entryExpressions',()))
     return sorted(locations)
 
 

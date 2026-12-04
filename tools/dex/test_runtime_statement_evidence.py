@@ -222,6 +222,18 @@ const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
         with self.assertRaisesRegex(ValueError,'uniquely match'):
             callback_events(verified,source.replace('n+2','n+3'))
 
+    def test_nested_await_call_points_do_not_credit_callback_bodies(self):
+        source="async function open(app) { return await app.get(() => { forbidden(); }); }"
+        parser=Path(os.environ['DEX_TEST_PARSER']).resolve()
+        process=subprocess.run(['node',str(SENSOR),str(parser),PARSER_SHA],check=True,capture_output=True,
+            input=canonical(dict(source=source,extension='.cjs',includeUnits=True)))
+        measurement=StatementUnits._report('javascript',json.loads(process.stdout))
+        owned=next(unit for unit in measurement['units'] if unit['kind']=='ReturnStatement')
+        callback=next(unit for unit in measurement['units'] if unit['kind']=='ExpressionStatement')
+        call,target=source.index('get('),source.index('forbidden')
+        self.assertEqual(set(mapped(measurement,[['POINT',call,call+1]])),{f"statement-{owned['ordinal']}"})
+        self.assertEqual(set(mapped(measurement,[['POINT',target,target+1]])),{f"statement-{callback['ordinal']}"})
+
     def test_utf16_checkout_offset_conversion(self):
         self.assertEqual(convert_ranges([['BLOCK',5,8]],'😀\r\nx();','😀\nx();'),[('BLOCK',4,7)])
         with self.assertRaisesRegex(ValueError,'text differs'):

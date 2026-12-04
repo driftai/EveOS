@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
+const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload} = require('../fixtures/storage/indexeddb_contracts.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
@@ -18,8 +19,8 @@ const modules = ['indexeddb-store','storage.runtime.shared','storage.runtime.bac
     'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
 const httpScripts=new Map(modules.map(file=>[new URL('/'+path.relative(root,file).split(path.sep).join('/'),origin).href,file]));
 
-async function loadScripts(page,address) {
-    await page.goto(address);
+async function loadScripts(page,address,reload=false) {
+    await (reload ? page.reload() : page.goto(address));
     const urls=address.startsWith('file:') ? modules.map(file=>pathToFileURL(file).href) : httpScripts.keys();
     for (const url of urls) await page.addScriptTag({url});
 }
@@ -391,11 +392,30 @@ async function run(browser,label,address,outcome) {
         assert.deepEqual(withoutDb,{saved:false,local:false,status:'unavailable'});
         assert.deepEqual(failures,[]);
         await captures[1](label+'-peer');
+        const reloadPage=await openFixturePage(context);
+        await reloadPage.goto(address);
+        const collectRetired=await outcome.attach(reloadPage,address);
+        const retiredReload=await verifyRetiredRevisionAfterReload(peer,reloadPage,()=>loadScripts(reloadPage,address,true));
+        await collectRetired(label+'-retired-reload');
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
             changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold,
-            versionChange,withoutDb,rejected,dataset};
+            versionChange,retiredReload,withoutDb,rejected,dataset};
     } finally { await context.close(); }
+}
+
+async function runWithIndexedDbContracts(browser,label,address,capture) {
+    const result=await run(browser,label,address,capture);
+    const context=await browser.newContext({serviceWorkers:'block'});
+    try {
+        if (label==='http') await routeOwnedFixture(context);
+        const page=await openFixturePage(context);
+        const collect=await capture.attach(page,address);
+        await init(page,address);
+        result.indexedDbContracts=await verifyIndexedDbContracts(page);
+        await collect(label+'-indexeddb-contracts');
+        return result;
+    } finally {await context.close();}
 }
 
 (async () => {
@@ -405,8 +425,8 @@ async function run(browser,label,address,outcome) {
     try {
         const rows = [];
         const capture=browserFixtureCapture(root,'workspace-metadata-settlement');
-        rows.push(await run(browser,'http',origin,capture));
-        rows.push(await run(browser,'file',pathToFileURL(fixture).href,capture));
+        rows.push(await runWithIndexedDbContracts(browser,'http',origin,capture));
+        rows.push(await runWithIndexedDbContracts(browser,'file',pathToFileURL(fixture).href,capture));
         capture.finish();
         fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows},null,2));
         console.log('WORKSPACE_METADATA_SETTLEMENT_PASS http=1 file=1');

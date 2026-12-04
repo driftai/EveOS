@@ -97,7 +97,10 @@ For the registered held, active and metadata Store smokes, use
 The direct runner captures Node entries and Chromium default-world entries from unique
 literal `page.evaluate` callbacks. Callback bytes, source spans and offsets remain in
 the receipt. Aliases, duplicate callback text, relocated points, unsupported dynamic
-code and unobserved branches receive no callback witness. The normal smoke still uses
+code and unobserved branches receive no callback witness. An exact callee or member position
+inside an evaluated expression can witness entry into its owning statement.
+Nested callable bodies and untaken branches require their own observations.
+The normal smoke still uses
 the same interaction path without the Inspector adapter. A condition's exact entry
 point establishes evaluation of the statement. Branch evidence remains separate.
 

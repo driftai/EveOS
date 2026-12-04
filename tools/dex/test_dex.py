@@ -370,7 +370,10 @@ A paragraph before an apparent definition
                    b'[appendix](<Document appendix.md>)\n[missing](<Missing appendix.md>)\n'
                    b'<div>[example](<Ignored appendix.md>)</div>\n'
                    b'![image](<Ignored image.png>)\n[quoted](<Document appendix.md> "title")\n'
-                   b'[absolute](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n')
+                   b'[absolute](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n'
+                   b'<PRE data-demo>\n[raw example](never.md)\n\n~~~\n[also raw](other.md)\n'
+                   b'</pre>[still raw](also.md)\n[after raw](README.md)\n'
+                   b'<textarea>[ignored](raw.md)</textarea>\n')
         self.git('add','docs')
         self.git('commit','-qm','Markdown population boundaries')
         _,_,entries=snapshot(self.root)
@@ -379,7 +382,7 @@ A paragraph before an apparent definition
         self.assertNotIn('docs/large.md',report)
         self.assertEqual([(link['destination'],link['result']) for link in report['docs/links.md']['links']],
                          [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL'),
-                          ('docs/Document appendix.md','PASS')])
+                          ('docs/Document appendix.md','PASS'),('docs/README.md','PASS')])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json
