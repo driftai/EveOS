@@ -13,8 +13,6 @@
     const ownerArchive = key => typeof key === 'string' && /^eve\.modular\.selection\.(?:legacy-owner-archive|admission-history)\./.test(key);
     const protectedArchive = key => selectionArchive(key) || ownerArchive(key) || key === ADMISSION;
 
-    // Both startup and an admitted ordinary core write use the same journal policy.
-    // A guarded write issues its put synchronously inside the readwrite transaction.
     function inspectSelectionJournal(s, finish) {
         const held = reason => finish({ ok: false, reason });
         const allowed = reason => finish({ ok: true, reason });
@@ -52,15 +50,14 @@
         };
     }
 
-    function terminalAbsent(count) {
-        if (count === 0) return true;
-        window.__eveCoreStartupHold = {reason:'terminal-epoch-requires-admission'}; return false;
-    }
-
     function inspectHeldBoundary(store, finish) {
         const terminal = store.count(TERMINAL_STAGE), admission = store.count(ADMISSION);
         const history = window.EveIndexedDbSelectionPromotion?.countAdmissionHistory?.(store);
-        (history || admission).onsuccess = () => finish(terminalAbsent(terminal.result + admission.result + (history?.result ?? 0)));
+        (history || admission).onsuccess = () => {
+            const allowed = terminal.result + admission.result + (history?.result ?? 0) === 0;
+            if (!allowed) window.__eveCoreStartupHold = {reason:'terminal-epoch-requires-admission'};
+            finish(allowed);
+        };
     }
 
     function admitOrdinaryWrite(result) {
@@ -83,17 +80,18 @@
     }
 
     const IDBStore = {
-        _db: null,
         _ready: null,
         _available: null,
         _lastError: null,
         init: function() {
+            if (this._reloadRequired) return Promise.reject(this._lastError);
             if (this._ready) return this._ready;
-            if (typeof indexedDB === 'undefined') {
+            const fail = error => {
                 this._available = false;
-                this._lastError = new Error('IndexedDB not supported');
-                return Promise.reject(new Error('IndexedDB not supported'));
-            }
+                this._lastError = error;
+                return error;
+            };
+            if (typeof indexedDB === 'undefined') return Promise.reject(fail(new Error('IndexedDB not supported')));
             this._ready = new Promise((resolve, reject) => {
                 const request = indexedDB.open(DB_NAME, DB_VERSION);
                 request.onupgradeneeded = (event) => {
@@ -103,16 +101,22 @@
                     }
                 };
                 request.onsuccess = (event) => {
-                    this._db = event.target.result;
+                    const db = event.target.result;
+                    db.onversionchange = () => {
+                        db.close();
+                        this._reloadRequired = true;
+                        fail(new Error('IndexedDB version changed; reload required'));
+                        window.__eveCoreStartupHold ||= {reason:'indexeddb-version-changed'};
+                        window.EveStorageRuntime?.retireOrdinaryWriteIntents?.();
+                    };
                     this._available = true;
                     this._lastError = null;
-                    resolve(this._db);
+                    resolve(db);
                 };
                 request.onerror = (event) => {
-                    this._available = false;
-                    this._lastError = event.target.error || new Error('IndexedDB init failed');
-                    console.error('IndexedDB init error:', event.target.error);
-                    reject(event.target.error);
+                    const error = fail(event.target.error || new Error('IndexedDB init failed'));
+                    console.error('IndexedDB init error:', error);
+                    reject(error);
                 };
             });
             return this._ready;
@@ -120,7 +124,7 @@
         get: async function(key) {
             try {
                 const db = await this.init();
-                return readValue(db,store=>store.get(key));
+                return await readValue(db,store=>store.get(key));
             } catch (error) {
                 this._available = false;
                 this._lastError = error;
@@ -425,15 +429,11 @@
         },
 
         getStatus: function() {
-            return {
-                available: this._available === true,
-                ready: !!this._ready,
-                lastError: this._lastError ? String(this._lastError.message || this._lastError) : ''
-            };
+            const lastError = String(this._lastError?.message || this._lastError || '');
+            return { available: this.isAvailable(), ready: !!this._ready, lastError };
         }
     };
 
-    // Auto-init to catch errors early
     IDBStore.init().catch(e => console.warn('IndexedDB early init skip:', e));
 
     window.IDBStore = IDBStore;

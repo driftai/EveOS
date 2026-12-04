@@ -171,7 +171,19 @@ class GenesisContract(unittest.TestCase):
         report = run(self.root,commit,ledger_path,self.base/'admission-scorecard',admission_bindings=[signed_binding],
                      admission_trust=trust)
         self.assertEqual((report['completeCells'],report['completeWholeClauses']),(1,10))
+        coverage=report['signedAdmissionCoverage']
+        self.assertEqual((coverage['signedCells'],coverage['missingSignedCells']),(1,report['activeCells']-1))
+        self.assertFalse(coverage['complete'])
         self.assertEqual(report['clauses']['dead-code']['independentlyAdmittedWholeClauses'],1)
+        proposal=self.base/'scope-proposal.json'
+        proposal.write_bytes(canonical(dict(scope,schema='eveos.dex.review-scope-proposal.v1')))
+        assessment=run(self.root,commit,ledger_path,self.base/'reviewed-scorecard',proposal_path=proposal,
+                       review_binding=(review_dir,sha(canonical(review)),authority_file,sha(authority_file.read_bytes())),
+                       cohort_bindings=[(scope_dir,packet_pin)])
+        self.assertEqual(assessment['producerCohorts']['cellsReadyForReview'],1)
+        self.assertEqual(assessment['clauses']['documentation-vitality']['independentlyReviewedScopes'],1)
+        self.assertEqual(assessment['clauses']['test-vitality']['proposedScopes'],1)
+        self.assertEqual(assessment['completeCells'],0)
         with self.assertRaisesRegex(ValueError,'more than one admitted cohort'):
             run(self.root,commit,ledger_path,self.base/'duplicate-scorecard',admission_bindings=[signed_binding,signed_binding],
                 admission_trust=trust)
@@ -324,17 +336,24 @@ class GenesisContract(unittest.TestCase):
 [heading](../tools/demo/a.js#heading)
 [reference][elsewhere]
 [elsewhere]: ../tools/demo/a.js
+[COLLAPSED][]
+[collapsed]: ../tools/demo/b.js
+[ambiguous][duplicate]
+[duplicate]: https://example.invalid/external.js
+[duplicate]: ../tools/demo/a.js
 ''')
         self.git('add','docs/check.md')
         self.git('commit','-qm','Documentation destination controls')
         _,_,entries = snapshot(self.root)
         self.write('docs/missing.md',b'Untracked file must not satisfy the Git destination\n')
         per_document,counts = observations(self.root,entries)
-        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(4,3,1))
+        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(8,6,2))
         links = per_document['docs/check.md']['links']
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
-                         [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),
-                          (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS')])
+                         [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),(8,'docs/missing.md','FAIL'),
+                          (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS'),(23,'tools/demo/a.js','PASS'),
+                          (24,'tools/demo/a.js','PASS'),(26,'tools/demo/b.js','PASS')])
+        self.assertEqual([link['fragmentStatus'] for link in links if 'fragment' in link],['UNASSESSED','UNASSESSED'])
 
     def test_documentation_reports_over_budget_blobs_and_ignores_out_of_tree_paths(self):
         from documentation_observations import CAP, observations

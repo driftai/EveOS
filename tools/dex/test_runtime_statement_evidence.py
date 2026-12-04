@@ -141,9 +141,10 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             fixture, request, result = path/'scope.cjs',path/'request.json',path/'capture.json'
             fixture.write_bytes(source.encode())
             command = ['node',str(SENSOR.with_name('runtime_js_runner.cjs')),str(request)]
-            def capture(digest):
-                request.write_bytes(canonical(dict(fixture=str(fixture),out=str(result),
-                    sources=[dict(path='scope.cjs',absolute=str(fixture),sha256=digest)])))
+            def capture(digest, points=False):
+                request.write_bytes(canonical(dict(fixture=str(fixture),out=str(result),statementPoints=points,
+                    sources=[dict(path='scope.cjs',absolute=str(fixture),sha256=digest,
+                                  pointLocations=[(unit['line']-1,unit['column']) for unit in measurement['units']])])))
                 subprocess.run(command,check=True,capture_output=True,timeout=20)
                 return json.loads(result.read_bytes())['rows']
 
@@ -155,6 +156,13 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             self.assertEqual(measurement['provenUnreachableSites'],1)
             result.unlink()
             self.assertEqual(capture(sha((source+'\n').encode())),[])
+            result.unlink()
+            rows=capture(sha(source.encode()),points=True)
+            exact=[row for row in rows if any(hit[0]=='POINT' for hit in row['ranges'])]
+            self.assertEqual(len(exact),1)
+            reached={event[1] for event in exact[0]['ranges']}
+            self.assertIn(source.index('live();'),reached)
+            self.assertNotIn(source.index("visited.push('never')"),reached)
 
     def test_utf16_checkout_offset_conversion(self):
         self.assertEqual(convert_ranges([['BLOCK',5,8]],'😀\r\nx();','😀\nx();'),[('BLOCK',4,7)])
@@ -171,6 +179,9 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         target=f"statement-{branch['ordinal']}"
         start=source.index('run();')
         self.assertIn(target,mapped(measurement,[['BLOCK',start,start+len('run();')]]))
+        self.assertIn(target,mapped(measurement,[['POINT',start,start+1]]))
+        with self.assertRaisesRegex(ValueError,'Invalid V8 execution range'):
+            mapped(measurement,[['POINT',start,start+2]])
         self.assertNotIn(target,mapped(measurement,[['BLOCK',start,start+len('run()')]]))
         nested=source.index('nested();')
         self.assertNotIn(target,mapped(measurement,[['BLOCK',nested,nested+len('nested();')]]))

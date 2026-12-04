@@ -146,6 +146,12 @@ class ReviewPackTest(unittest.TestCase):
             objects = {row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
             verified = index_scopes(scopes,records,objects,exact)[cid,'dead-code']
             self.assertEqual(verified['units'],['statement-1','statement-2'])
+            from scorecard import proposed_scopes
+            proposal=root/'scorecard-proposal.json'
+            proposal.write_bytes(canonical(dict(scopes,schema='eveos.dex.review-scope-proposal.v1')))
+            observed=proposed_scopes(repo,entries,ledger,sha(ledger_path.read_bytes()),proposal,parser)
+            self.assertEqual(observed[cid,'dead-code']['directUnreachabilityWitnesses'],1)
+            self.assertEqual(observed[cid,'dead-code']['unresolvedReachability'],1)
             self.assertEqual(len(scopes['scopes']),1)
             clauses['dead-code']['observations'] = {'statement-2':dict(result='PASS',reason='Contradicts the fixture witness.')}
             plan_path.write_bytes(canonical(plan))

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
+const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
@@ -15,12 +15,25 @@ const origin = 'http://127.0.0.1:65432/workspace-metadata-settlement';
 const fixturePage = '<!doctype html><meta charset="utf-8"><title>Workspace metadata fixture</title>';
 const modules = ['indexeddb-store','storage.runtime.shared','storage.runtime.backend','storage.runtime.io',
     'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
+const httpScripts=new Map(modules.map(file=>[new URL('/'+path.relative(root,file).split(path.sep).join('/'),origin).href,file]));
+
+async function loadScripts(page,address) {
+    await page.goto(address);
+    const urls=address.startsWith('file:') ? modules.map(file=>pathToFileURL(file).href) : httpScripts.keys();
+    for (const url of urls) await page.addScriptTag({url});
+}
+
+function routeOwnedFixture(context) {
+    return context.route('**/*',route=>{
+        const url=route.request().url();
+        if (url===origin) return route.fulfill({status:200,contentType:'text/html',body:fixturePage});
+        const file=httpScripts.get(url);
+        return file ? route.fulfill({path:file,contentType:'text/javascript; charset=utf-8'}) : route.abort();
+    });
+}
 
 async function init(page, address) {
-    await page.goto(address);
-    for (const file of modules) {
-        await page.addScriptTag(address.startsWith('file:') ? {url:pathToFileURL(file).href} : {path:file});
-    }
+    await loadScripts(page,address);
     await page.evaluate(async () => {
         await IDBStore.init();
         window.__eveCoreDataLoaded = true;
@@ -126,7 +139,7 @@ async function exerciseRetiredOwner(page) {
     });
 }
 
-async function openAfterInterruptedSettlement(context, writer, address, failures) {
+async function openAfterInterruptedSettlement(context, writer, address, failures, capture,label) {
     const pending=await writer.evaluate(async () => {
         const api=EveWorkspaceMetadataGuard, set=Storage.prototype.setItem;
         Storage.prototype.setItem=function (key,value) {
@@ -140,29 +153,102 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     });
     assert.equal(pending.saved,false);
     assert.equal(pending.witness.status,'recoverable');
+    await capture.writer(label+'-writer');
     await writer.close();
     const reopened=await context.newPage();
     reopened.on('pageerror',error=>failures.push(error.message));
+    const collect=await capture.outcome.attach(reopened,address);
     await init(reopened,address);
-    return reopened.evaluate(async approval => {
+    const settled=await reopened.evaluate(async approval => {
         const api=EveWorkspaceMetadataGuard, before=api.currentSnapshot().workspaces[0].name;
         const sameWitness=JSON.stringify(await api.inspectSettlement())===JSON.stringify(approval);
         const settled=await api.reconcileSettlement({...approval,confirmed:true});
         const current=api.currentSnapshot().workspaces[0].name;
         return {before,sameWitness,settled,current};
     },pending.witness);
+    await collect(label+'-reopened');
+    return settled;
 }
 
-async function run(browser,label,address) {
+async function exerciseVersionChange(page) {
+    return page.evaluate(async () => {
+        const api=window.IDBStore, runtime=window.EveStorageRuntime;
+        const original=await api.init(), key='core_fixture-wipe-preserve';
+        const intent=runtime.captureOrdinaryWriteIntent(key);
+        const replacement=await new Promise((resolve,reject)=>{
+            const upgrade=indexedDB.open(original.name,original.version+1);
+            upgrade.onerror=()=>reject(upgrade.error);
+            upgrade.onblocked=()=>reject(Error('Managed connection did not yield'));
+            upgrade.onsuccess=()=>resolve(upgrade.result);
+        });
+        try {
+            const retained=await new Promise((resolve,reject)=>{
+                const read=replacement.transaction('keyval','readonly').objectStore('keyval').get(key);
+                read.onerror=()=>reject(read.error);
+                read.onsuccess=()=>resolve(read.result);
+            });
+            return {held:window.__eveCoreStartupHold?.reason==='indexeddb-version-changed',
+                available:api.isAvailable(),intentCurrent:runtime.isOrdinaryWriteIntentCurrent(intent,key),
+                delayedWrite:await api.set(key,'retired',{ordinaryIntent:intent}),retained};
+        } finally {replacement.close();}
+    });
+}
+
+async function exerciseMissingIndexedDb(browser,label,address) {
+    const context=await browser.newContext();
+    try {
+        if (label==='http') await routeOwnedFixture(context);
+        await context.addInitScript(()=>Object.defineProperty(window,'indexedDB',{value:undefined,configurable:true}));
+        const page=await context.newPage();
+        await loadScripts(page,address);
+        return await page.evaluate(async()=>{
+            window.__eveCoreDataLoaded=true;
+            window.eveState={links:[]};
+            const api=window.EveWorkspaceMetadataGuard;
+            const saved=await api.capture({workspaces:[{id:'main',name:'No IDB',subTabs:[]}]},'fixture-no-indexeddb');
+            const local=Object.keys(localStorage).some(key=>key.startsWith('eveWorkspaceMetadataGuardV2:'));
+            return {saved,local,status:(await api.inspectSettlement()).status};
+        });
+    } finally {await context.close();}
+}
+
+async function exerciseRejectedSettlementInputs(page) {
+    return page.evaluate(async()=>{
+        const db=window.IDBStore, api=window.EveWorkspaceMetadataGuard, setIf=db.setIf;
+        const key=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
+        const raw=localStorage.getItem(key);
+        const payload={workspaces:[{id:'main',name:'Refused',subTabs:[]}]};
+        const durableKey=(await db.keys()).find(name=>name.startsWith('core_eveWorkspaceMetadataGuardV2_') &&
+            !name.endsWith(':settlement-v1'));
+        const before=JSON.stringify(await db.get(durableKey));
+        const deniedByLock=await navigator.locks.request('eve.workspace.metadata.'+durableKey,
+            {mode:'exclusive'},async()=>await api.capture(payload,'fixture-busy')===false);
+        let deniedByTransaction, deniedOnError;
+        try {
+            db.setIf=async()=>false;
+            deniedByTransaction=await api.capture(payload,'fixture-denied')===false;
+            db.setIf=async()=>{throw Error('Fixture transaction interrupted');};
+            deniedOnError=await api.capture(payload,'fixture-interrupted-before-ack')===false;
+        } finally {db.setIf=setIf;}
+        let malformedPreserved;
+        try {
+            localStorage.setItem(key,'fixture-malformed');
+            malformedPreserved=await api.capture(payload,'fixture-malformed')===false &&
+                localStorage.getItem(key)==='fixture-malformed';
+        } finally {localStorage.setItem(key,raw);}
+        return {deniedByLock,deniedByTransaction,deniedOnError,malformedPreserved,
+            durablePreserved:JSON.stringify(await db.get(durableKey))===before,localPreserved:localStorage.getItem(key)===raw};
+    });
+}
+
+async function run(browser,label,address,outcome) {
     const context = await browser.newContext();
     const failures = [];
     try {
-        if (label === 'http') await context.route('**/*',route => route.request().url()===origin
-            ? route.fulfill({status:200,contentType:'text/html',body:fixturePage})
-            : route.abort());
+        if (label === 'http') await routeOwnedFixture(context);
         const writer = await context.newPage(), peer = await context.newPage();
         for (const page of [writer,peer]) page.on('pageerror',error => failures.push(error.message));
-        const capture=label==='file' && await attachFileFixture(peer,root,'workspace-metadata-settlement');
+        const captures=await Promise.all([outcome.attach(writer,address),outcome.attach(peer,address)]);
         await Promise.all([init(writer,address),init(peer,address)]);
         const authored = await writer.evaluate(async () => {
             const api = EveWorkspaceMetadataGuard;
@@ -244,13 +330,21 @@ async function run(browser,label,address) {
         const retired=await exerciseRetiredOwner(peer);
         assert.deepEqual(retired,{mirrorRefused:true,replacedWipeRefused:true,delayedDirectWipeRefused:true,
             changedConfirmationTargetRefused:true,durablePreserved:true});
-        const cold=await openAfterInterruptedSettlement(context,writer,address,failures);
+        const cold=await openAfterInterruptedSettlement(context,writer,address,failures,{writer:captures[0],outcome},label);
         assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart'});
+        const rejected=await exerciseRejectedSettlementInputs(peer);
+        assert.deepEqual(rejected,{deniedByLock:true,deniedByTransaction:true,deniedOnError:true,malformedPreserved:true,
+            durablePreserved:true,localPreserved:true});
+        const versionChange=await exerciseVersionChange(peer);
+        assert.deepEqual(versionChange,{held:true,available:false,intentCurrent:false,delayedWrite:false,retained:'fixture-durable'});
+        const withoutDb=await exerciseMissingIndexedDb(browser,label,address);
+        assert.deepEqual(withoutDb,{saved:false,local:false,status:'unavailable'});
         assert.deepEqual(failures,[]);
-        if (capture) await capture('paired-metadata-and-retired-owners');
+        await captures[1](label+'-peer');
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
-            changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold};
+            changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold,
+            versionChange,withoutDb,rejected};
     } finally { await context.close(); }
 }
 
@@ -260,8 +354,10 @@ async function run(browser,label,address) {
     const browser = await chromium.launch({headless:true});
     try {
         const rows = [];
-        rows.push(await run(browser,'http',origin));
-        rows.push(await run(browser,'file',pathToFileURL(fixture).href));
+        const capture=browserFixtureCapture(root,'workspace-metadata-settlement');
+        rows.push(await run(browser,'http',origin,capture));
+        rows.push(await run(browser,'file',pathToFileURL(fixture).href,capture));
+        capture.finish();
         fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows},null,2));
         console.log('WORKSPACE_METADATA_SETTLEMENT_PASS http=1 file=1');
     } catch (error) {

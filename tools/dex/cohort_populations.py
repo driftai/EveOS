@@ -115,8 +115,8 @@ class Populations:
         absent = sorted({row['destination'] for row in rows}-present)
         return dict(unit=DOC_LINKS, units=keys, observations=observed,
                     dependencies=(DOC_POLICY,'tools/dex/snapshot.py',*sorted(present)), absentPaths=absent,
-                    measurement=rows, semantics='Literal relative destinations only. Document discoverability, '
-                    'semantic accuracy, references and excluded link syntax require separate evidence.')
+                    measurement=rows, semantics='Exact relative file destinations. Document discoverability, '
+                    'semantic accuracy, fragment validity and excluded syntax require separate evidence.')
 
     def read(self, path):
         return git(self.repo, 'cat-file', 'blob', self.exact[path]['oid'])

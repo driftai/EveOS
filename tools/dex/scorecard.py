@@ -318,6 +318,12 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if admission_bindings:
         admitted,receipts = admitted_cohorts(repo,ledger['commit'],ledger_path,parser,admission_bindings,admission_trust)
         apply_admissions(rows,summary,admitted,receipts)
+    missing_signed=summary['activeCells']-summary['completeCells']
+    missing_clauses=summary['clauseObligations']-summary['completeWholeClauses']
+    unclassified=sum(row['category']=='unclassified' for row in rows)
+    summary['signedAdmissionCoverage']=dict(complete=bool(rows) and not (missing_signed or missing_clauses or unclassified),
+        activeCells=summary['activeCells'],signedCells=summary['completeCells'],missingSignedCells=missing_signed,
+        missingWholeClauses=missing_clauses,unclassifiedCells=unclassified)
     if cohort_bindings:
         from cohort_packet import verified_packet
         recorded = {}

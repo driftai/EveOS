@@ -103,6 +103,8 @@ def main():
     scorecard.add_argument('--qualification-receipt-sha256')
     scorecard.add_argument('--qualification-run',action='append',nargs=2,default=[],metavar=('REPORT','SHA256'))
     scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
+    scorecard.add_argument('--require-complete-admission',action='store_true',
+                           help='Fail after reporting unless all cells have verified signed admissions')
     scorecard.add_argument('--runtime-receipt',type=Path,action='append',default=[])
     scorecard.add_argument('--ref',default='HEAD')
     scorecard.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
@@ -198,7 +200,7 @@ def main():
             p.error('Scorecard admitted cohorts require --admission-trust')
         trust=tuple(Path(value) if index in (0,1,3) else value
                     for index,value in enumerate(args.admission_trust)) if args.admission_trust else None
-        run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
+        report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
@@ -207,6 +209,8 @@ def main():
             qualification=qualification if all(qualification) else None,
             admission_trust=trust,
             qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run])
+        if args.require_complete_admission and not report['signedAdmissionCoverage']['complete']:
+            raise ValueError('Snapshot has incomplete signed admission coverage')
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')

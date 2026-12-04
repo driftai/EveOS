@@ -38,6 +38,8 @@ The independent reviewer authors the existing scope, review, and observation art
 
 Every cell with ten determinate producer assessments counts as producer-complete. Review readiness requires all ten assessments to be finding-free. Each finding needs a documented disposition before admission.
 
+Use `scorecard --require-complete-admission` to write the exact report and fail when cells lack current signed whole-cell admissions or classification. The report's `signedAdmissionCoverage` gives the missing cells and clause obligations. Genesis and lifecycle activation require their own owner-authorized decisions and gates.
+
 The identity proposal scanner considers the first 32 lines in committed and staged entry points. Python candidates must be standalone comment tokens. JavaScript, TypeScript, JSX, C-family, Go and Java candidates belong to the leading line or block comment header. CSS and HTML use their leading block-comment headers. Shell, PowerShell and batch use leading standalone line comments. For the leading-header languages, a code token ends the recognized header. Supported block markers close on the same line. Other formats, including Rust, receive external draft proposals. Marker approval and identity issuance require contextual review.
 
 ### Runtime statement evidence

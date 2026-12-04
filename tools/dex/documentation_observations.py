@@ -10,12 +10,15 @@ UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
 BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
-LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('
-                  r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}\.[A-Za-z0-9]{1,12})'
-                  r'|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}\.[A-Za-z0-9]{1,12})>)\)')
+SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:\#[A-Za-z0-9._:-]{1,120})?'
+DESTINATION = r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}'+SUFFIX+r')|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}'+SUFFIX+r')>)'
+LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+r'\)')
+REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$')
+REFERENCE_USE = re.compile(r'(?<![!\\])\[([^\[\]\\<>^]{1,120})\]\[([^\[\]\\<>^]{0,120})\]')
+TARGET = re.compile(DESTINATION)
 
 
-def link_destinations(lines):
+def document_lines(lines):
     fence = None
     comment = False
     for number,line in enumerate(lines,1):
@@ -37,13 +40,36 @@ def link_destinations(lines):
             continue
         if line.startswith(('    ',chr(9))) or BACKTICK in line:
             continue
+        yield number,line
+
+
+def reference_key(value):
+    return ' '.join(value.split()).casefold()
+
+
+def link_destinations(lines):
+    relevant=list(document_lines(lines))
+    references={}
+    definition_lines=set()
+    for number,line in relevant:
+        definition=REFERENCE_DEFINITION.fullmatch(line)
+        if definition:
+            definition_lines.add(number)
+            key=reference_key(definition[1])
+            match=TARGET.fullmatch(definition[2].rstrip())
+            references[key]=(match['plain'] or match['wrapped']) if key not in references and match else None
+    for number,line in relevant:
+        if number in definition_lines:
+            continue
         if '<' in line or '>' in line:
             remaining = LINK.sub('',line)
             if '<' in remaining or '>' in remaining:
                 continue
-        for link in LINK.finditer(line):
-            target = link['plain'] or link['wrapped']
-            if not target.startswith('/'):
+        targets=[(link.start(),link['plain'] or link['wrapped']) for link in LINK.finditer(line)]
+        targets.extend((link.start(),references.get(reference_key(link[2] or link[1])))
+                       for link in REFERENCE_USE.finditer(line))
+        for _,target in sorted(targets,key=lambda row:row[0]):
+            if target and not target.startswith('/'):
                 yield number,target
 
 
@@ -64,13 +90,17 @@ def observations(repo, entries, selected=None):
         counts['documentsRead'] += 1
         links = []
         for number,value in link_destinations(lines):
-            destination = posixpath.normpath(posixpath.join(posixpath.dirname(document.path),value))
+            literal,_,fragment=value.partition('#')
+            destination = posixpath.normpath(posixpath.join(posixpath.dirname(document.path),literal))
             if destination.startswith('../') or destination=='..':
                 continue
             target = paths.get(destination)
             result = 'PASS' if target is not None and target.mode in ('100644','100755') else 'FAIL'
-            links.append(dict(line=number,declared=value,destination=destination,result=result,
-                              targetRevision=target.oid if target else None))
+            observation=dict(line=number,declared=value,destination=destination,result=result,
+                             targetRevision=target.oid if target else None)
+            if fragment:
+                observation.update(fragment=fragment,fragmentStatus='UNASSESSED')
+            links.append(observation)
             counts['passedLinks' if result=='PASS' else 'failedLinks'] += 1
         if links:
             counts['documentsWithEligibleLinks'] += 1

@@ -130,6 +130,12 @@ class Contracts(unittest.TestCase):
                 path.write_bytes((source/name).read_bytes())
             cell=repo/'example.py'
             cell.write_bytes(b'x=1\n')
+            (repo/'guide.md').write_bytes(b'[source](example.py)\n')
+            catalog=canonical(dict(fixtures=[
+                dict(id='owned-browser',adapter='browser',lane='sample',expected=2),
+                dict(id='owned-crash',adapter='crash',expected=1)]))
+            (repo/'tools/fixtures').mkdir()
+            (repo/'tools/fixtures/catalog.json').write_bytes(catalog)
             git(repo,'add','.')
             git(repo,'commit','-qm','Pinned exact inventory')
             commit,tree,entries=snapshot(repo)
@@ -137,7 +143,23 @@ class Contracts(unittest.TestCase):
             ledger=root/'ledger.json'
             ledger.write_bytes(canonical(seed(commit,tree,entries,ids)))
             scorecard=root/'card'
-            run(repo,commit,ledger,scorecard,advisory=True,parser=Path(os.environ['DEX_TEST_PARSER']))
+            fixture=root/'fixture-receipt.json'
+            binding=dict(sha256='1'*64,closure='DIRECT_INPUTS_ONLY',entries=[dict(path='example.py')])
+            captured=canonical(dict(schema=1,status='PASS',sourceUnchanged=True,source=dict(commit=commit,tree=tree),
+                catalogSha256=sha(catalog),results={
+                    'owned-browser':dict(status='PASS',observations=2,directInputs=binding,environment={
+                        key:'synthetic runtime' for key in ('python','platform','node','playwright','chromium')}),
+                    'owned-crash':dict(status='PASS',observations=1)}))
+            fixture.write_bytes(captured)
+            sys.path.insert(0,str(source/'tools/fixtures/storage'))
+            try:
+                with patch('eveos_storage_fixture_inputs.bind_browser_inputs',return_value=binding):
+                    report=run(repo,commit,ledger,scorecard,advisory=True,parser=Path(os.environ['DEX_TEST_PARSER']),
+                               fixture_binding=(fixture,sha(captured)))
+            finally:
+                sys.path.pop(0)
+            self.assertEqual(report['producerFixtureEvidence']['fixturePassCount'],1)
+            self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
             pin=sha((scorecard/'summary.json').read_bytes())
             cell.write_bytes(b'x=2\n')
             git(repo,'add','example.py')

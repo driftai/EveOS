@@ -34,7 +34,7 @@ function scriptIdentity(value, versionedFile) {
     return url.href;
 }
 
-async function attach(context,page,origin,bindings,{versionedFile=false}={}) {
+async function attach(context,page,origin,bindings,{versionedFile=false,statementPoints=false}={}) {
     const allowed=new Map(Object.entries(bindings).map(([route,row])=>[scriptIdentity(new URL(route,origin),versionedFile),row]));
     const responses=new Set(),parsed=new Map();
     const visit=response=>{
@@ -48,6 +48,12 @@ async function attach(context,page,origin,bindings,{versionedFile=false}={}) {
     await cdp.send('Debugger.enable');
     await cdp.send('Profiler.enable');
     await cdp.send('Profiler.startPreciseCoverage',{callCount:true,detailed:true});
+    const points=statementPoints ? await require('./statement_points.cjs').exactStatementPoints(cdp,id=>{
+        const event=parsed.get(id);
+        return event && !event.hasSourceURL && !event.sourceMapURL && !event.isLiveEdit && !event.startLine &&
+            !event.startColumn && event.executionContextAuxData?.isDefault===true
+            ? allowed.get(scriptIdentity(event.url,versionedFile)) : undefined;
+    }) : null;
     return async label=>{
         const {result}=await cdp.send('Profiler.takePreciseCoverage');
         const rows=[];
@@ -57,8 +63,9 @@ async function attach(context,page,origin,bindings,{versionedFile=false}={}) {
             if (!event || !eligibleScript(event,binding,responses)) { unmatched++; continue; }
             const {scriptSource}=await cdp.send('Debugger.getScriptSource',{scriptId:script.scriptId});
             if (digest(scriptSource)!==binding.sha256) { unmatched++; continue; }
-            rows.push({path:binding.path,route:new URL(event.url).pathname,sha256:binding.sha256,
-                ranges:rangesFor(script.functions,scriptSource.length)});
+            const ranges=rangesFor(script.functions,scriptSource.length);
+            if (points) ranges.push(...await points(script.scriptId));
+            rows.push({path:binding.path,route:new URL(event.url).pathname,sha256:binding.sha256,ranges});
         }
         // Each phase owns its responses and counters. A reload must establish a new response.
         responses.clear();

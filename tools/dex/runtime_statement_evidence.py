@@ -28,6 +28,8 @@ NODE_INPUTS = (
     'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',
     'js/modules/core/storage.runtime.backend.js','js/modules/core/storage.runtime.io.js',
     'js/modules/core/workspace-metadata-guard.js','js/modules/core/storage.load.js',
+    'tools/dex/qualification_browser_capture.cjs','tools/dex/qualification_observations.json',
+    'tools/fixtures/storage/statement_coverage.cjs','tools/fixtures/storage/statement_points.cjs',
 )
 
 
@@ -76,8 +78,9 @@ def convert_ranges(ranges, executed, committed):
 
 
 def match_javascript(units, events):
-    require(all(isinstance(event,list) and len(event)==3 and event[0] in ('BLOCK','ENTRY')
-                and all(type(n) is int for n in event[1:]) and 0<=event[1]<event[2] for event in events),
+    require(all(isinstance(event,list) and len(event)==3 and event[0] in ('BLOCK','ENTRY','POINT')
+                and all(type(n) is int for n in event[1:]) and 0<=event[1]<event[2]
+                and (event[0]!='POINT' or event[2]==event[1]+1) for event in events),
             'Invalid V8 execution range')
     ranges = {tuple(event) for event in events}
     observed = {}
@@ -88,11 +91,13 @@ def match_javascript(units, events):
             observed[unit['ordinal']] = list(block)
         elif entry in ranges:
             observed[unit['ordinal']] = list(entry)
+        elif (point:=('POINT',unit['start'],unit['start']+1)) in ranges:
+            observed[unit['ordinal']] = list(point)
         else:
             # An exact immediate branch statement can run only after its enclosing if/try starts.
             for start,end in unit.get('immediateBranches',()):
-                event = ('BLOCK',start,end)
-                if event in ranges:
+                event = next((event for event in (('BLOCK',start,end),('POINT',start,start+1)) if event in ranges),None)
+                if event is not None:
                     observed[unit['ordinal']] = list(event)
                     break
     return observed
@@ -123,6 +128,7 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                 'Invalid runtime cell population')
         expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'
         capture_sources=None
+        point_evidence=False
         if fixture.startswith('qualification:'):
             from qualification_evidence import capture_rows, catalog, registered_dependencies, replay_events
             name=fixture.removeprefix('qualification:')
@@ -134,6 +140,9 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             environment,capture_sources=capture_rows(raw_capture,name,policy,doc['qualificationCaptureSha256'])
             require(doc['environment']==environment,'Qualification capture environment changed')
             expected_language='python' if policy['collector']=='python' else 'javascript'
+            point_evidence=policy['collector']=='browser' and policy.get('statementPoints') is True
+            require(not point_evidence or environment.get('statementPoints') is True,
+                    'Qualification receipt lacks its registered statement point provenance')
             paths=registered_dependencies(policy,exact)|{COLLECTOR}
         elif fixture=='storage-browser':
             from browser_execution_evidence import inventory
@@ -146,6 +155,7 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             paths |= {COLLECTOR}
         else:
             paths = fixture_files(fixture,exact)
+            point_evidence=fixture in NODE_FIXTURES and doc['environment'].get('statementPoints')=='node-main-thread'
         paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
                 'Runtime fixture dependencies differ from the exact tree')
@@ -159,6 +169,9 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             if capture_sources is not None:
                 require(row['events']==replay_events(capture_sources[path],raw_source,policy['collector']),
                         'Runtime events differ from the pinned qualification capture')
+            require(point_evidence or not any(isinstance(event,list) and event and event[0]=='POINT'
+                                              for event in row['events']),
+                    'Statement points require a registered fixture capture')
             if cid not in measured:
                 continue
             current = measured[cid]['measurement']
@@ -203,12 +216,13 @@ def python_fixture(repo, start, sources, flow_parser, log):
     return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter')
 
 
-def node_fixture(repo, fixture, sources, log):
+def node_fixture(repo, fixture, sources, measured, log):
     with TemporaryDirectory(prefix='dex-runtime-inspector-') as directory:
         tmp = Path(directory)
         output, spec = tmp/'result.json',tmp/'request.json'
-        spec.write_bytes(canonical(dict(fixture=str(repo/NODE_FIXTURES[fixture]),out=str(output),
-            sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')))
+        spec.write_bytes(canonical(dict(fixture=str(repo/NODE_FIXTURES[fixture]),out=str(output),statementPoints=True,
+            sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')),
+                          pointLocations=[(unit['line']-1,unit['column']) for unit in measured[path]['units']])
                      for path,(local,live,_) in sources.items()])))
         env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_V8_COVERAGE')}
         raw = subprocess.run(['node',str(repo/NODE),str(spec)],cwd=repo,env=env,
@@ -216,12 +230,14 @@ def node_fixture(repo, fixture, sources, log):
         log.write(raw.stdout.decode('utf-8',errors='replace'))
         require(raw.returncode==0 and output.is_file(),'Instrumented Node fixture or Inspector failed')
         data = json.loads(read_bounded(output))
+        require(data.get('statementPoints') is True,'Missing Node statement point acquisition')
     ranges = defaultdict(list)
     for row in data['rows']:
         _,live,committed = sources[row['path']]
         translated = convert_ranges(row['ranges'],live.decode('utf-8-sig'),committed.decode('utf-8-sig'))
         ranges[row['path']].extend(translated)
-    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},dict(node=data['node'],v8=data['v8'])
+    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},dict(
+        node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
 
 
 def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
@@ -250,7 +266,8 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     target.mkdir(parents=True,exist_ok=False)
     with (target/'fixture.log').open('x',encoding='utf-8') as log:
         events,runtime = (python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log) if is_python
-                          else node_fixture(repo,fixture,sources,log))
+                          else node_fixture(repo,fixture,sources,
+                                {path:measured[by_path[path]['id']]['measurement'] for path in selected},log))
     require(not git(repo,'status','--porcelain') and git(repo,'rev-parse','HEAD').decode().strip()==ledger['commit'],
             'Runtime source changed during collection')
     rows = []

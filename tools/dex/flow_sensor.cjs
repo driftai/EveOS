@@ -47,6 +47,7 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
                     sites++;
                     if (includeUnits || terminator) {
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
+                        if (includeUnits) position.column = stmt.loc.start.column;
                         if (entries.has(stmt)) position.entryFunction = entries.get(stmt);
                         const branches = includeUnits ? immediateBranches(stmt) : [];
                         if (branches.length) position.immediateBranches = branches;
