@@ -10,7 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from server_modules.eve_state_store_transaction import (
-    Transaction, UncertainTransaction, StaleGeneration, InvalidCategoryRepresentation, ordinary, exists, require, root_lock, stamp,
+    Transaction, UncertainTransaction, StaleGeneration, InvalidCategoryRepresentation,
+    ordinary, exists, read_stable_file, require, root_lock, stamp,
 )
 from server_modules.eve_state_store_transaction_service import TransactionalStore, parse_wire_generation
 from server_modules.eve_state_store_transaction_dispatch import legacy_startup, dispatch_get, dispatch_post
@@ -220,11 +221,10 @@ class FullStoreFacade:
         if not exists(self.settings): return None
         before = stamp(ordinary(self.settings, False))
         require(before[2] <= 65536, 'Settings size limit')
-        with self.settings.open('rb') as fp:
-            require(stamp(os.fstat(fp.fileno())) == before, 'Settings identity changed')
+        with read_stable_file(self.settings, before, 'Settings identity changed', 'Settings changed during read',
+                              path_error='Settings changed after read') as fp:
             data = fp.read(65537)
-            require(len(data) == before[2] and stamp(os.fstat(fp.fileno())) == before, 'Settings changed during read')
-        require(stamp(ordinary(self.settings, False)) == before, 'Settings changed after read')
+            require(len(data) == before[2], 'Settings changed during read')
         return before, hashlib.sha256(data).hexdigest()
 
     @contextmanager

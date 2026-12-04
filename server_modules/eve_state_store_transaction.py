@@ -17,6 +17,7 @@ MAX_ENTRIES = 250000
 MAX_BYTES = 16 * 1024**3
 CHUNK = 1024**2
 _UNCONDITIONAL = object()
+_COMPARE_PATH_HANDLE_CTIME = os.name != 'nt'
 
 
 def require(ok, message):
@@ -89,6 +90,21 @@ def exists(path): return path.exists() or path.is_symlink()
 
 def stamp(st):return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
 
+@contextmanager
+def read_stable_file(path, before, identity_error, changed_error, *, path_error=None):
+    """Check object identity across path and handle and full stability within each."""
+    with path.open('rb') as fp:
+        first = os.fstat(fp.fileno())
+        opened = stamp(first)
+        # Windows path and handle stat can report different ctime values.
+        fields = slice(None) if _COMPARE_PATH_HANDLE_CTIME else slice(4)
+        require(regular(first) and opened[fields] == before[fields], identity_error)
+        yield fp
+        last = os.fstat(fp.fileno())
+        require(regular(last) and stamp(last) == opened, changed_error)
+    require(stamp(ordinary(path, False)) == before, path_error or changed_error)
+
+
 def scan(root,max_entries=MAX_ENTRIES,max_bytes=MAX_BYTES):
     """Same file-only fingerprint encoding as 4X/Y, streaming bytes; no per-file cap.
     Empty dirs are not part of the generation identity. Reparse points/hardlinks denied.
@@ -106,14 +122,12 @@ def scan(root,max_entries=MAX_ENTRIES,max_bytes=MAX_BYTES):
     for i,(rel,p,initial) in enumerate(sorted(files)):
         require(stamp(ordinary(p,False))==initial,'File changed before hash')
         data=hashlib.sha256();read=0
-        with p.open('rb') as fp:
-            require(stamp(os.fstat(fp.fileno()))==initial,'File identity changed')
+        with read_stable_file(p,initial,'File identity changed','File changed during hash',path_error='File changed after hash') as fp:
             while True:
                 chunk=fp.read(CHUNK)
                 if not chunk:break
                 read+=len(chunk);require(read<=initial[2],'File grew during hash');data.update(chunk)
-            require(stamp(os.fstat(fp.fileno()))==initial and read==initial[2],'File changed during hash')
-        require(stamp(ordinary(p,False))==initial,'File changed after hash')
+            require(read==initial[2],'File changed during hash')
         if i:h.update(b',')
         h.update(json.dumps([rel,data.hexdigest()],separators=(',',':')).encode())
     h.update(b']');return {'count':len(files),'sha256':h.hexdigest()}

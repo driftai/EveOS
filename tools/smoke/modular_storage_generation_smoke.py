@@ -1,9 +1,11 @@
 """Root-bound generations: synthetic core plus actual writer and HTTP hooks."""
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +32,38 @@ class BoundKernelContracts(unittest.TestCase):
         parent = Path(self.tmp.name).resolve()
         self.a = synthetic(parent/'a'); self.b = synthetic(parent/'b')
     def token(self, store): return store.status()['generation']
+
+    def test_windows_path_and_handle_ctime_preserve_same_provider_checks(self):
+        from server_modules import eve_state_store_transaction as core, eve_state_store_raw_guard as guard
+        from server_modules.eve_state_store_transaction_facade import FullStoreFacade
+        self.a.root.mkdir()
+        path=self.a.root/'data'
+        path.write_bytes(b'{"value": "exact fixture"}')
+        expected=scan(self.a.root)
+        settings=SimpleNamespace(settings=path)
+        witness=FullStoreFacade._settings_witness(settings)
+        digest=guard._digest(path)
+        native=os.fstat
+        fields=('st_dev','st_ino','st_size','st_mtime_ns','st_ctime_ns','st_mode','st_nlink')
+        def handle(fd, *, offset=100, different_inode=False):
+            info=native(fd)
+            values={key:getattr(info,key) for key in fields}
+            values['st_ctime_ns']+=offset
+            values['st_ino']+=different_inode
+            return SimpleNamespace(**values)
+        with patch.object(core,'_COMPARE_PATH_HANDLE_CTIME',False):
+            with patch.object(core.os,'fstat',side_effect=handle):
+                self.assertEqual(scan(self.a.root),expected)
+                self.assertEqual(guard._json(path),{'value':'exact fixture'})
+                self.assertEqual(guard._digest(path),digest)
+                self.assertEqual(FullStoreFacade._settings_witness(settings),witness)
+            with patch.object(core.os,'fstat',side_effect=lambda fd: handle(fd,different_inode=True)):
+                with self.assertRaisesRegex(ValueError,'File identity changed'):
+                    scan(self.a.root)
+            offsets=iter((100,200))
+            with patch.object(core.os,'fstat',side_effect=lambda fd: handle(fd,offset=next(offsets))):
+                with self.assertRaisesRegex(ValueError,'File changed during hash'):
+                    scan(self.a.root)
     def test_cross_root_absent_and_identical_legacy(self):
         self.assertNotEqual(self.token(self.a), self.token(self.b))
         for initial in (False, True):

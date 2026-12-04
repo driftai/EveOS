@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from server_modules.eve_state_store_transaction import CHUNK, MAX_ENTRIES, MAX_BYTES, exists, ordinary, require, stamp
+from server_modules.eve_state_store_transaction import CHUNK, MAX_ENTRIES, MAX_BYTES, exists, ordinary, read_stable_file, require, stamp
 
 MAX_JSON = 64 * 1024 * 1024
 FIXED = {
@@ -62,27 +62,23 @@ def _json(path):
     if not exists(path): return None
     before = stamp(ordinary(path, False))
     if before[2] > MAX_JSON: return None
-    with path.open('rb') as fp:
-        require(stamp(os.fstat(fp.fileno())) == before, 'Raw guard file identity changed')
+    with read_stable_file(path, before, 'Raw guard file identity changed', 'Raw guard file changed') as fp:
         data = fp.read(before[2] + 1)
-        require(len(data) == before[2] and stamp(os.fstat(fp.fileno())) == before, 'Raw guard file changed')
-    require(stamp(ordinary(path, False)) == before, 'Raw guard file changed')
+        require(len(data) == before[2], 'Raw guard file changed')
     try: return json.loads(data.decode('utf8'), object_pairs_hook=_unique, parse_constant=_nonfinite)
     except (UnicodeError, ValueError, RecursionError): return None
 
 
 def _digest(path, target=None):
     before = stamp(ordinary(path, False)); h = hashlib.sha256(); length = 0
-    with path.open('rb') as fp:
-        require(stamp(os.fstat(fp.fileno())) == before, 'Opaque file identity changed')
+    with read_stable_file(path, before, 'Opaque file identity changed', 'Opaque file changed') as fp:
         while True:
             data = fp.read(CHUNK)
             if not data: break
             length += len(data); require(length <= before[2], 'Opaque file grew')
             h.update(data)
             if target is not None: target.write(data)
-        require(length == before[2] and stamp(os.fstat(fp.fileno())) == before, 'Opaque file changed')
-    require(stamp(ordinary(path, False)) == before, 'Opaque file changed')
+        require(length == before[2], 'Opaque file changed')
     return length, h.hexdigest()
 
 
