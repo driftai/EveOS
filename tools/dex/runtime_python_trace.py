@@ -37,7 +37,7 @@ def positions(code):
 
 
 class Trace:
-    def __init__(self, sources):
+    def __init__(self, sources, flags=0):
         require(sys.implementation.name=='cpython' and sys.version_info[:2]>=(3,11),
                 'Exact Python opcode positions require CPython 3.11 or later')
         self.allowed = {}
@@ -45,7 +45,7 @@ class Trace:
         for path,absolute,source in sources:
             filename = str(absolute)
             normal = os.path.normcase(filename)
-            codes = code_objects(compile(source,filename,'exec',dont_inherit=True))
+            codes = code_objects(compile(source,filename,'exec',flags=flags,dont_inherit=True))
             self.allowed[normal] = path,{code_key(code):positions(code) for code in codes}
 
     def tracer(self, frame, event, _):

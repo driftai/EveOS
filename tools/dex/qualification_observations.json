@@ -1,0 +1,58 @@
+{
+  "schema": "eveos.dex.qualification-observations.v1",
+  "fixtures": {
+    "reader-recovery": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_book_reader_recovery_checks.py",
+      "marker": "WORLD_BOOK_READER_RECOVERY_PASS",
+      "collector": "python",
+      "scope": "Reader interruption, rollback retry, managed concurrency and repeated restore",
+      "sources": ["tools/World-Book/worldbook_runtime/layers/64_reader_recovery.py", "tools/World-Book/worldbook_runtime/layers/66_recovery_restore.py"],
+      "dependencies": ["tools/World-Book/worldbook_runtime/bootstrap.py", "tools/World-Book/worldbook_runtime/layers/manifest.json"],
+      "dependencyPrefix": "tools/World-Book/worldbook_runtime/layers/",
+      "generatedPythonLayers": true
+    },
+    "audioflix-mirror": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_recovery_mirror_smoke.js",
+      "marker": "AUDIOFLIX_RECOVERY_MIRROR_SMOKE_OK",
+      "collector": "node",
+      "scope": "Recovery mirror durability, legacy fallback and held-generation fencing",
+      "sources": ["js/modules/features/audioflix/audioflix.state.mirror.js", "js/modules/features/audioflix/audioflix.state.recovery.js", "js/modules/core/indexeddb-store.js"],
+      "dependencies": []
+    },
+    "gemini-interim-audio": {
+      "gate": "search-monitor",
+      "entry": "tools/smoke/gemini_interim_audio_browser_smoke.js",
+      "marker": "GEMINI_INTERIM_AUDIO_BROWSER_PASS",
+      "collector": "browser",
+      "scope": "Interim audio persistence, stale Save, Cancel and reopen in Chromium",
+      "sources": ["js/modules/gemini/agentic/audio_proc/interim_audio_toggle/interimAudioToggleHandler.js", "js/modules/gemini/agentic/audio_proc/settings_dialog/audioSettingsDialogHandler.js"],
+      "dependencies": ["js/modules/gemini/html_loaders/agentic/audio_proc/audioSettingsDialogUILoader.js", "js/modules/gemini/html_loaders/agentic/audio_proc/audioProcessingControlsUILoader.js", "js/modules/gemini/agentic/audio_proc/audio_proc.js", "tools/fixtures/storage/statement_coverage.cjs", "package-lock.json"]
+    },
+    "watchfusion-workspace": {
+      "gate": "watchfusion",
+      "entry": "tools/smoke/watchfusion_degraded_workspace_smoke.js",
+      "marker": "WATCHFUSION_DEGRADED_WORKSPACE_OK",
+      "scope": "File-origin runtime sensing for degraded and standalone WatchFusion surfaces",
+      "sources": ["js/modules/features/watchfusion/watchfusion.runtime-sensing.js"],
+      "dependencies": ["tools/WatchFusion/public/client/eveos-embed-bridge.js", "js/config/manifest/scripts.parts/03-feature-modules.js"]
+    },
+    "nexus-runtime": {
+      "gate": "nexus-browser",
+      "entry": "tools/smoke/nexus_browser_runtime_isolation_smoke.mjs",
+      "marker": "NEXUS_BROWSER_RUNTIME_ISOLATION_SMOKE_OK",
+      "scope": "Nexus Browser runtime launch plan and control-plane service isolation",
+      "sources": ["tools/runtime/nexus-browser-runtime.mjs"],
+      "dependencies": ["tools/runtime/search-monitor-runtime.shared.mjs"]
+    },
+    "gemini-context-names": {
+      "gate": "gemini-context",
+      "entry": "tools/smoke/gemini_selective_context_smoke.js",
+      "marker": "GEMINI_SELECTIVE_CONTEXT_SMOKE_OK",
+      "scope": "Gemini selective context naming for bookmark sources",
+      "sources": ["js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js", "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js"],
+      "dependencies": []
+    }
+  }
+}

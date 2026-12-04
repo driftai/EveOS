@@ -15,8 +15,10 @@ MEASURES = {
     'direct-fixture-results':dict(clause='test-vitality',unit='cell and registered passing fixture pair',
         contract='Exact direct input participates in the pinned fixture result.',healthThresholds=False),
     'registered-functional-use':dict(clause='dead-file',unit='scanned first-party source cell',
-        contract='Registered command, pinned direct fixture input, or exact statement entry establishes a bounded use witness.',
+        contract='Registered command, pinned direct fixture input, validated native contract or exact statement entry supplies bounded use evidence.',
         healthThresholds=False),
+    'native-qualification-contract':dict(clause='test-vitality',unit='exact cell and named native qualification contract',
+        contract='The registered pass marker and declared fixture inputs are bound to a fresh release.',healthThresholds=False),
 }
 
 
@@ -52,7 +54,7 @@ def bounds(outcomes, *, thresholds):
                 thresholdBand=(low if low==high else 'crosses-thresholds') if thresholds else None)
 
 
-def cell_outcomes(row, statements, execution, scanned):
+def cell_outcomes(row, statements, execution, scanned, contracts):
     clauses=row['clauses']
     result={}
     doc=clauses['documentation-vitality'].get('reproducibleObservation')
@@ -64,8 +66,10 @@ def cell_outcomes(row, statements, execution, scanned):
     fixtures=clauses['test-vitality'].get('producerFixtureObservations',[])
     if fixtures:
         result['direct-fixture-results']={'beneficial':len(fixtures)}
+    if contracts:
+        result['native-qualification-contract']={'beneficial':len(contracts)}
     if scanned and row['category']=='source-candidate':
-        witnessed=bool(clauses['dead-file'].get('registeredCommandRoles') or fixtures or execution)
+        witnessed=bool(clauses['dead-file'].get('registeredCommandRoles') or fixtures or execution or contracts)
         result['registered-functional-use']={'beneficial' if witnessed else 'unknown':1}
     if statements and statements['state']=='MEASURED':
         total,adverse=statements['eligible'],statements['directlyUnreachable']

@@ -80,6 +80,10 @@ def main():
     for name in ('repo','ledger','flow-parser','fixtures','out'):
         browser.add_argument('--'+name,type=Path,required=True)
     browser.add_argument('--path',action='append',default=[])
+    qualification = sub.add_parser('bind-qualification-execution')
+    for name in ('repo','ledger','flow-parser','report','capture-dir','out'):
+        qualification.add_argument('--'+name,type=Path,required=True)
+    qualification.add_argument('--report-sha256',required=True)
     scorecard = sub.add_parser('scorecard')
     for name in ('repo','ledger','out'):
         scorecard.add_argument('--'+name,type=Path,required=True)
@@ -88,6 +92,8 @@ def main():
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
+    scorecard.add_argument('--qualification-receipt',type=Path)
+    scorecard.add_argument('--qualification-receipt-sha256')
     scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
     scorecard.add_argument('--runtime-receipt',type=Path,action='append',default=[])
     scorecard.add_argument('--ref',default='HEAD')
@@ -152,20 +158,27 @@ def main():
     elif args.command=='bind-browser-execution':
         from browser_execution_evidence import build
         build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)
+    elif args.command=='bind-qualification-execution':
+        from qualification_evidence import bind
+        bind(args.repo,args.ledger,args.flow_parser,args.report,args.report_sha256,args.capture_dir,args.out)
     elif args.command=='scorecard':
         from scorecard import run
         review = (args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)
         if any(review) and not all(review):
             p.error('Scorecard independent review requires its evidence, authority and both digests')
         fixture = (args.fixture_receipt,args.fixture_receipt_sha256)
+        qualification=(args.qualification_receipt,args.qualification_receipt_sha256)
         if any(fixture) and not all(fixture):
             p.error('Scorecard fixture evidence requires its receipt and digest')
+        if any(qualification) and not all(qualification):
+            p.error('Scorecard qualification evidence requires its receipt and digest')
         run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
-                                for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt)
+                                for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt,
+            qualification=qualification if all(qualification) else None)
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')

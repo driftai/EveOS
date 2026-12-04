@@ -12,7 +12,8 @@ from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py',
-         'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py')
+         'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
+         'qualification_evidence.py','qualification_observations.json')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
        'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'same-symbol':6}
@@ -111,7 +112,20 @@ def clause_coverage(rows, groups):
     }
 
 
-def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts):
+def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualification=None):
+    from qualification_evidence import contract_observations
+    native_contracts,captures=contract_observations(repo,entries,ledger,qualification)
+    used=set()
+    for _,raw in receipts:
+        document=json.loads(raw)
+        fixture=document['fixture']
+        if fixture.startswith('qualification:'):
+            key=fixture.removeprefix('qualification:')
+            require(qualification and key not in used and key in captures
+                    and document['qualificationReleaseSha256']==qualification[1]
+                    and document['qualificationCaptureSha256']==captures[key][1],
+                    'Qualification runtime receipt requires its exact release and capture pins')
+            used.add(key)
     by_id={row['id']:row for row in rows}
     context_by_id,memberships,effective,_=context_index(contexts)
     commands=defaultdict(set)
@@ -130,7 +144,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contract_paths=facts.get('apiLiterals',[])
         statement=facts.get('statements')
         found=execution.get(cid,{})
-        counts=cell_outcomes(row,statement,found,bool(facts))
+        contracts=native_contracts.get(row['path'],[])
+        counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
         if facts:
             profile.update({field:facts[field] for field in ('symbols','apiLiterals','headings','roles','deprecationLines')
@@ -139,10 +154,12 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             profile['commands']=sorted(commands[cid])
         if found:
             profile['executionReceipts']=sorted({item['receiptSha256'] for observations in found.values() for item in observations})
+        if contracts:
+            profile['nativeContracts']=contracts
         if 'registered-functional-use' in counts:
             profile['useWitnesses']=[key for key,seen in (
                 ('registered-command',commands[cid]),('registered-fixture',row['clauses']['test-vitality'].get('producerFixtureObservations')),
-                ('exact-statement-entry',found)) if seen]
+                ('native-contract',contracts),('exact-statement-entry',found)) if seen]
         if facts.get('symbolsOmitted') or facts.get('literalsOmitted'):
             profile['facetBudgetLimited']=True
         if facts.get('definitionState'):
@@ -177,5 +194,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 contextsWithoutProvenClosure=len(context_by_id),contextClosure='UNPROVEN',
                 groups=dict(group_counts),omittedOversizedGroups=oversized,deprecationCandidates=len(deprecations),
                 runtimeReceiptDigests=[digest for digest,_ in receipts],publication='HELD',health=health,
-                clauseCoverage=clause_coverage(rows,groups))
+                clauseCoverage=clause_coverage(rows,groups),
+                nativeQualification=dict(boundCells=len(native_contracts),validatedPairs=sum(map(len,native_contracts.values())),
+                    fixtures=sorted({row['fixture'] for contracts in native_contracts.values() for row in contracts}),
+                    executionCaptures=sorted(used),releaseSha256=qualification[1] if qualification else None))
     return report,dict(groups=groups,deprecations=deprecations)

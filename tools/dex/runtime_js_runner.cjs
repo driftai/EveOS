@@ -16,11 +16,12 @@ async function main() {
     const send = (method,params={})=>new Promise((resolve,reject)=>
         session.post(method,params,(error,data)=>error?reject(error):resolve(data)));
     const expected = new Map(spec.sources.map(row=>[fs.realpathSync(row.absolute),row]));
+    const fragmentNames = new Map(spec.sources.filter(row=>row.virtualName).map(row=>[row.virtualName,row]));
     const scripts = new Map();
     session.on('Debugger.scriptParsed',({params})=>{
-        if (!params.url.startsWith('file:') || params.sourceMapURL || params.hasSourceURL || params.isLiveEdit) return;
+        if (params.sourceMapURL || params.hasSourceURL || params.isLiveEdit || params.startLine || params.startColumn) return;
         // Compare paths first. An eval or sourceURL alias must not supply a witness.
-        const row = expected.get(fileURLToPath(params.url));
+        const row = params.url.startsWith('file:') ? expected.get(fileURLToPath(params.url)) : fragmentNames.get(params.url);
         if (row) scripts.set(params.scriptId,row);
     });
     await send('Debugger.enable');

@@ -114,7 +114,16 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         rows = doc['cells']
         require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
                 'Invalid runtime cell population')
-        if fixture=='storage-browser':
+        expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'
+        if fixture.startswith('qualification:'):
+            from qualification_evidence import catalog, registered_dependencies
+            policy=catalog(repo,ledger['commit'])[fixture.removeprefix('qualification:')]
+            require({row['path'] for row in rows}==set(policy['sources'])
+                    and all(HEX.fullmatch(doc[key]) for key in ('qualificationCaptureSha256','qualificationReleaseSha256')),
+                    'Qualification statement receipt does not match its registered population')
+            expected_language='python' if policy['collector']=='python' else 'javascript'
+            paths=registered_dependencies(policy,exact)|{COLLECTOR}
+        elif fixture=='storage-browser':
             from browser_execution_evidence import inventory
             scripts,bindings,paths = inventory(repo,ledger['commit'],doc['browserLanes'])
             require(doc['environment'].keys()==bindings.keys()
@@ -128,7 +137,6 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
                 'Runtime fixture dependencies differ from the exact tree')
-        expected_language = 'python' if fixture in PYTHON_FIXTURES else 'javascript'
         for row in rows:
             cid,path = row['id'],row['path']
             cell = by_id.get(cid,{})

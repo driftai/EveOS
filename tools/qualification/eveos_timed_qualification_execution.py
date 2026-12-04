@@ -118,12 +118,19 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
             registry.discard(process)
     ended = time.monotonic()
     retries = timeouts = 0
+    qualification_observations, captures = set(), set()
     tail = deque(maxlen=24)
     with dest.open(encoding='utf-8', errors='replace') as log:
         for line in log:
             retries += len(RETRY.findall(line))
             timeouts += len(TIMEOUT.findall(line))
             tail.append(line.rstrip())
+            marker = re.match(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)',line)
+            if marker:
+                qualification_observations.add(marker[0])
+            captured = re.fullmatch(r'DEX_QUALIFICATION_CAPTURE ([a-z0-9-]{2,64}) ([0-9a-f]{64})',line.rstrip('\r\n'))
+            if captured:
+                captures.add(captured.groups())
     status = 'PASS' if exit_code == 0 else 'FAIL'
     result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
               'resources': spec.get('resources', []), 'category': spec.get('category'),
@@ -133,6 +140,8 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
                                'processExecution': round(ended-launched_at, 4)},
               'retryMentions': retries, 'timeoutMentions': timeouts,
               'nestedReports': nested_reports(started_epoch),
+              'qualificationObservationMarkers': sorted(qualification_observations),
+              'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
     if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(tail))
