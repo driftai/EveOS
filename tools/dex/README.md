@@ -46,6 +46,16 @@ Run `dex.py capture-statement-execution --repo . --ledger <ledger> --flow-parser
 
 Pass each resulting `execution.json` to `prepare-cohort --runtime-receipt`. The command bundles it for verification and replay. Observed entry is evidence of reachability within that fixture. Unobserved sites remain unresolved. Independent reviewers supply supporting exact `closureEvidence` paths for whole-clause closure of a bounded population.
 
+### Searchable draft cell registry
+
+Build the SQLite registry from an exact ledger and independently supplied packet pins.
+
+```powershell
+python -B tools/dex/dex.py build-cell-registry --repo . --ledger <ledger> --ledger-sha256 <pin> --flow-parser <pinned-acorn> --cohort <packet-directory> <pin> --out <new-external-file.sqlite3>
+```
+
+Repeat `--cohort` for disjoint producer packets. The builder replays each packet and checks database integrity and foreign keys before publishing a fresh file. Use `query --registry <file> --term <path-or-id>` for the active inventory. The SQLite `assessment_queue` view links producer clauses to cell revisions and exact packet pins. The lineage tables retain reserved identities and parent relationships. Admission still uses the operator-anchored registry below.
+
 ### Authenticated local admission registry
 
 Supply `--registry-anchor` and `--registry-anchor-sha256` for an operator-held JSON anchor with schema `eveos.dex.registry-anchor.v1`, `registryId`, canonical absolute `registryPath` and `allowedSignersSha256`. Initialize with `--expected-registry-head EMPTY` only during authorized onboarding. On later registrations, pass the last externally retained receipt digest. Keep that digest separately from the database. A retry after database commit can recover the same receipt using its predecessor. Registration stores the exact signed messages, detached signatures and trusted signer bytes atomically. Preserve the original anchor when checking rollback or replacement. Legacy import and signer-policy rotation require an explicit operator migration.

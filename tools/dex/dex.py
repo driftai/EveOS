@@ -50,6 +50,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
     i=sub.add_parser('inventory'); i.add_argument('--repo',type=Path,required=True); i.add_argument('--ref',default='HEAD'); i.add_argument('--out',type=Path,required=True)
+    cell_registry = sub.add_parser('build-cell-registry')
+    for name in ('repo','ledger','out'):
+        cell_registry.add_argument('--'+name,type=Path,required=True)
+    cell_registry.add_argument('--ref',default='HEAD')
+    cell_registry.add_argument('--ledger-sha256',required=True)
+    cell_registry.add_argument('--flow-parser',type=Path)
+    cell_registry.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
     merge = sub.add_parser('reconcile-ledgers')
     for name in ('repo','base-ledger','left-ledger','right-ledger','out'):
         merge.add_argument('--'+name,type=Path,required=True)
@@ -143,6 +150,11 @@ def main():
         cli(args)
     elif args.command=='inventory':
         inventory(args.repo,args.ref,args.out)
+    elif args.command=='build-cell-registry':
+        from cell_registry import build
+        result=build(args.repo,args.ref,args.ledger,args.ledger_sha256,args.out,parser=args.flow_parser,
+                     cohorts=[(Path(folder),pin) for folder,pin in args.cohort])
+        print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches
         reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out)

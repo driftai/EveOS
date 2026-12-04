@@ -90,6 +90,21 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         self.assertIn((3,'With'),observed)
         self.assertIn((4,'Return'),observed)
 
+    def test_python_try_attribution_requires_a_protected_statement(self):
+        source=b'def run():\n    try:\n        callback()\n    finally:\n        pass\n'
+        measurement=StatementUnits._report('python',python_sites(source,include_units=True))
+        trace=Trace([('try-control',Path.cwd()/'try-control.py',source)])
+
+        def fixture():
+            scope={'callback':lambda: None}
+            exec(compile(source,str(Path.cwd()/'try-control.py'),'exec',dont_inherit=True),scope)
+            self.assertFalse(mapped(measurement,[list(row) for row in trace.events['try-control']]))
+            scope['run']()
+
+        trace.run(fixture)
+        self.assertEqual(set(mapped(measurement,[list(row) for row in trace.events['try-control']])),
+                         {'statement-1','statement-2'})
+
     def test_python_fixture_captures_module_initialization(self):
         with TemporaryDirectory(prefix='dex-python-startup-') as temporary:
             directory=Path(temporary).resolve()

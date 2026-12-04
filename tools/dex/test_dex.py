@@ -98,6 +98,20 @@ class GenesisContract(unittest.TestCase):
             verified_packet(self.root,commit,ledger_path,scope_dir,'0'*64)
         packet,scope=verified_packet(self.root,commit,ledger_path,scope_dir,packet_pin)
         self.assertEqual(len(inspect(packet,scope,packet_pin)['cells'][0]['decisions']),10)
+        from cell_registry import build
+        from registry import connect_readonly
+        registry=self.base/'cell-registry.sqlite3'
+        ledger_pin=sha(ledger_path.read_bytes())
+        report=build(self.root,commit,ledger_path,ledger_pin,registry,cohorts=[(scope_dir,packet_pin)])
+        self.assertEqual(report['producerClauses'],{'READY_FOR_REVIEW':10})
+        self.assertEqual(report['independentlyAdmittedCells'],0)
+        self.assertEqual(query(registry,active[cell],1)[0]['id'],active[cell])
+        with contextlib.closing(connect_readonly(registry)) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM assessment_queue').fetchone()[0],10)
+        duplicate=self.base/'duplicate.sqlite3'
+        with self.assertRaisesRegex(ValueError,'Duplicate cell'):
+            build(self.root,commit,ledger_path,ledger_pin,duplicate,cohorts=[(scope_dir,packet_pin)]*2)
+        self.assertFalse(duplicate.exists())
         scope_digest=packet['scopeSha256']
         review_dir.mkdir()
         (review_dir/'scope.json').write_bytes(canonical(scope))
@@ -225,6 +239,24 @@ class GenesisContract(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,'Malformed identity marker'):
                 parse('owner.js',[invalid])
 
+    def test_identity_marker_collisions_invalid_values_and_header_boundaries(self):
+        from identity import identity
+        from snapshot import Entry
+        marker=str(uuid.uuid4())
+
+        def inspect(lines):
+            return identity(Entry('module.js','100644','blob','0'*40,None),
+                            'test',lines,'inline-candidate')
+
+        for lines in (['/* license','*/ const value = 1;',f'// @dex-id: {marker}'],
+                      ['/* license */ const value = 1;',f'// @dex-id: {marker}']):
+            self.assertEqual(inspect(lines)[1],'genesis-proposed')
+        with self.assertRaisesRegex(ValueError,'Multiple identity markers'):
+            inspect([f'// @dex-id: {marker}',f'// @dex-id: {marker}'])
+        for marker_value in ('deadbeef','00000000-0000-0000-0000-000000000000'):
+            with self.subTest(marker_value=marker_value), self.assertRaisesRegex(ValueError,'Invalid canonical identity'):
+                inspect([f'// @dex-id: {marker_value}'])
+
     def test_no_overwrite(self):
         self.scan()
         before=(self.base/'result/summary.json').read_bytes()
@@ -280,6 +312,19 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
                          [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),
                           (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS')])
+
+    def test_documentation_reports_over_budget_blobs_and_ignores_out_of_tree_paths(self):
+        from documentation_observations import CAP, observations
+        from snapshot import snapshot
+        self.write('docs/large.md',b'x'*(CAP+1))
+        self.write('docs/links.md',b'[outside](../../outside.md)\n[inside](README.md)\n')
+        self.git('add','docs')
+        self.git('commit','-qm','Markdown population boundaries')
+        _,_,entries=snapshot(self.root)
+        report,counts=observations(self.root,entries,{'docs/large.md','docs/links.md'})
+        self.assertEqual(counts['unresolvedDocuments'],1)
+        self.assertNotIn('docs/large.md',report)
+        self.assertEqual([link['destination'] for link in report['docs/links.md']['links']],['docs/README.md'])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json

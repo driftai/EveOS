@@ -22,7 +22,7 @@ MAX_NODES = 100000
 
 def entry_expression(stmt):
     # Source spans for evaluations that establish entry into their statement.
-    # Keep block bodies, exception ranges and incidental nested scopes out.
+    # A first protected statement also proves entry into its own try suite.
     if isinstance(stmt, (ast.If, ast.While)):
         test = stmt.test
         # Boolean evaluation starts in the first operand. The compiler can
@@ -42,6 +42,8 @@ def entry_expression(stmt):
         return stmt.subject
     if isinstance(stmt, ast.Return):
         return stmt.value
+    if isinstance(stmt, ast.Try):
+        return stmt.body[0]
     return None
 
 
