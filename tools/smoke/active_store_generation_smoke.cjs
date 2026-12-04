@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
+const {fixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 
 const ENTRY = 'eve.modular.selection.admission.v1';
 const PREFIX = 'eve.modular.selection.admission-history.v1.';
@@ -13,7 +14,7 @@ const DB = 'eveos-isolated-active-generation-fixture';
 const OUT = path.resolve(__dirname,'../../data/runtime/smoke-results/active-store-generation.json');
 
 async function open(context,url) {
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     await page.goto(url);
     await page.evaluate(async ({DB,ENTRY,PREFIX,PROTOCOL}) => {
         const db = await new Promise((resolve,reject) => {
@@ -140,6 +141,29 @@ async function examineVersionBoundary(legacy,current) {
     assert.equal(await retry(null),2);
 }
 
+async function proveIsolatedStorage(browser,context,url,label,existing,call) {
+    const destination=new URL(url);
+    if (label==='http') destination.hostname='localhost';
+    const isolated=label==='file' ? await browser.newContext({serviceWorkers:'block'}) : context;
+    try {
+        if (label==='http') await context.route(destination.href,route=>
+            route.fulfill({contentType:'text/html',body:'<!doctype html><title>Owned isolated Store origin</title>'}));
+        const protectedPage=await open(isolated,destination.href);
+        const before=await call(existing,'read');
+        assert.equal((await call(protectedPage,'read'))[ENTRY],undefined);
+        assert.equal(await call(protectedPage,'init'),true);
+        const admitted=await call(protectedPage,'read');
+        assert.equal(admitted[ENTRY].epoch,1);
+        assert.notDeepEqual(admitted[ENTRY],before[ENTRY]);
+        const token=await call(existing,'enroll',PROTOCOL,before[ENTRY]);
+        assert.equal(await call(existing,'write',token,'direct','legacy-boundary-control'),true);
+        assert.deepEqual(await call(protectedPage,'read'),admitted);
+        assert.equal((await call(existing,'read')).owner,'legacy-boundary-control');
+    } finally {
+        if (label==='file') await isolated.close();
+    }
+}
+
 async function examine(browser,url,label) {
     const context = await browser.newContext({serviceWorkers:'block'});
     const call = (page,method,...args) => page.evaluate(({method,args})=>activeFixture[method](...args),{method,args});
@@ -201,6 +225,8 @@ async function examine(browser,url,label) {
         cases.push('lost-ack-cold-hydration-and-rollback-as-successor');
         await examineVersionBoundary(a,b);
         cases.push('version-upgrade-quiescence-and-unversioned-open');
+        await proveIsolatedStorage(browser,context,url,label,cold,call);
+        cases.push(label==='http' ? 'distinct-http-origin-isolation' : 'separate-browser-context-isolation');
         return {origin:label,cases};
     } finally { await context.close(); }
 }

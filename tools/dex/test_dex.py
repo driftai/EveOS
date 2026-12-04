@@ -335,10 +335,16 @@ class GenesisContract(unittest.TestCase):
 [encoded](space%20name.md)
 [heading](../tools/demo/a.js#heading)
 [reference][elsewhere]
-[elsewhere]: ../tools/demo/a.js
+
+[elsewhere]: ../tools/demo/a.js "Maintainer reference"
+[collapsed]: ../tools/demo/b.js (Compatibility)
+
 [COLLAPSED][]
-[collapsed]: ../tools/demo/b.js
 [ambiguous][duplicate]
+[interrupted][unrecognized]
+A paragraph before an apparent definition
+[unrecognized]: ../tools/demo/a.js
+
 [duplicate]: https://example.invalid/external.js
 [duplicate]: ../tools/demo/a.js
 ''')
@@ -352,7 +358,7 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
                          [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),(8,'docs/missing.md','FAIL'),
                           (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS'),(23,'tools/demo/a.js','PASS'),
-                          (24,'tools/demo/a.js','PASS'),(26,'tools/demo/b.js','PASS')])
+                          (24,'tools/demo/a.js','PASS'),(29,'tools/demo/b.js','PASS')])
         self.assertEqual([link['fragmentStatus'] for link in links if 'fragment' in link],['UNASSESSED','UNASSESSED'])
 
     def test_documentation_reports_over_budget_blobs_and_ignores_out_of_tree_paths(self):
@@ -372,7 +378,8 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual(counts['unresolvedDocuments'],1)
         self.assertNotIn('docs/large.md',report)
         self.assertEqual([(link['destination'],link['result']) for link in report['docs/links.md']['links']],
-                         [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL')])
+                         [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL'),
+                          ('docs/Document appendix.md','PASS')])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json

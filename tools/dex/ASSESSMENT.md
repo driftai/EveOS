@@ -106,9 +106,11 @@ without treating other statements as proven reachable.
 
 Documentation file-link evidence measures unambiguous literal relative destinations in readable
 Markdown files. It validates regular tracked targets at the exact snapshot. The measurement
-includes angle-delimited literal destinations, unambiguous named and collapsed references, and
-the file portion of a simple fragment link. Findings for fragments, examples, absolute and
-external paths, directory links, and display-specific Markdown constructs require separate evidence.
+includes angle-delimited literal destinations, simple one-line titles, unambiguous named and
+collapsed references, and the file portion of a simple fragment link. Reference definitions
+must follow a supported block boundary, such as a blank line or an ATX heading. Apparent
+definitions interrupting a paragraph receive no witness. Fragments, multiline titles, examples,
+absolute and external paths, directory links, and other renderer constructs require separate evidence.
 
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
 `--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,

@@ -30,6 +30,7 @@ NODE_INPUTS = (
     'js/modules/core/workspace-metadata-guard.js','js/modules/core/storage.load.js',
     'tools/dex/qualification_browser_capture.cjs','tools/dex/qualification_observations.json',
     'tools/fixtures/storage/statement_coverage.cjs','tools/fixtures/storage/statement_points.cjs',
+    'tools/fixtures/storage/statement_callbacks.cjs',
 )
 
 
@@ -77,6 +78,42 @@ def convert_ranges(ranges, executed, committed):
                    for kind,start,end in ranges if start not in offsets and end not in offsets})
 
 
+def callback_events(records, source):
+    raw = source.encode('utf-16-le')
+    events = []
+    spans = set()
+    require(isinstance(records,list) and len(records)<=256,'Invalid page callback inventory')
+    for row in records:
+        start,end = row['start'],row['end']
+        require(type(start) is int and type(end) is int and 0<=start<end<=len(raw)//2
+                and (start,end) not in spans,'Invalid or duplicate page callback span')
+        spans.add((start,end))
+        piece = raw[2*start:2*end].decode('utf-16-le')
+        require(sha(piece.encode('utf-8'))==row['sha256'] and source.count(piece)==1,
+                'Page callback does not uniquely match its exact source')
+        points = row['points']
+        require(isinstance(points,list) and points and len(points)<=4096
+                and all(type(p) is int and 0<=p<end-start for p in points),
+                'Page statement points escape the verified callback')
+        require(points==sorted(set(points)),'Duplicate or unordered page statement points')
+        events.extend(['POINT',start+p,start+p+1] for p in points)
+    return events
+
+
+def canonical_callbacks(records, live, committed):
+    callback_events(records,live)
+    exact = committed.encode('utf-16-le')
+    normalized = []
+    for row in records:
+        start,end = row['start'],row['end']
+        [(_,first,last)] = convert_ranges([('BLOCK',start,end)],live,committed)
+        points = convert_ranges([('POINT',start+p,start+p+1) for p in row['points']],live,committed)
+        normalized.append(dict(start=first,end=last,
+            sha256=sha(exact[2*first:2*last].decode('utf-16-le').encode('utf-8')),
+            points=[p-first for _,p,_ in points]))
+    return normalized
+
+
 def match_javascript(units, events):
     require(all(isinstance(event,list) and len(event)==3 and event[0] in ('BLOCK','ENTRY','POINT')
                 and all(type(n) is int for n in event[1:]) and 0<=event[1]<event[2]
@@ -93,6 +130,8 @@ def match_javascript(units, events):
             observed[unit['ordinal']] = list(entry)
         elif (point:=('POINT',unit['start'],unit['start']+1)) in ranges:
             observed[unit['ordinal']] = list(point)
+        elif (child:=unit.get('entryExpression')) and ('POINT',child[0],child[0]+1) in ranges:
+            observed[unit['ordinal']] = ['POINT',child[0],child[0]+1]
         else:
             # An exact immediate branch statement can run only after its enclosing if/try starts.
             for start,end in unit.get('immediateBranches',()):
@@ -156,6 +195,12 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         else:
             paths = fixture_files(fixture,exact)
             point_evidence=fixture in NODE_FIXTURES and doc['environment'].get('statementPoints')=='node-main-thread'
+        callbacks = [row for row in rows if 'pageCallbacks' in row]
+        if callbacks or doc['environment'].get('pageCallbacks'):
+            require(fixture in NODE_FIXTURES and point_evidence and len(callbacks)==1
+                    and callbacks[0]['path']==NODE_FIXTURES[fixture]
+                    and doc['environment']['pageCallbacks']=='chromium-default-world',
+                    'Page callbacks require a registered direct fixture')
         paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
                 'Runtime fixture dependencies differ from the exact tree')
@@ -166,6 +211,10 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             require((cell.get('path'),cell.get('oid'))==(path,row['revision'])
                     and row['sourceSha256']==sha(raw_source),
                     'Runtime evidence covers a different revision')
+            if 'pageCallbacks' in row:
+                replay = callback_events(row['pageCallbacks'],raw_source.decode('utf-8-sig'))
+                require(replay and {tuple(event) for event in replay}<={tuple(event) for event in row['events']},
+                        'Page callback observations are missing from the receipt')
             if capture_sources is not None:
                 require(row['events']==replay_events(capture_sources[path],raw_source,policy['collector']),
                         'Runtime events differ from the pinned qualification capture')
@@ -216,13 +265,21 @@ def python_fixture(repo, start, sources, flow_parser, log):
     return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter')
 
 
+def statement_locations(units):
+    locations = {(unit['line']-1,unit['column']) for unit in units}
+    locations.update((site[1]-1,site[2]) for unit in units if (site:=unit.get('entryExpression')))
+    return sorted(locations)
+
+
 def node_fixture(repo, fixture, sources, measured, log):
     with TemporaryDirectory(prefix='dex-runtime-inspector-') as directory:
         tmp = Path(directory)
         output, spec = tmp/'result.json',tmp/'request.json'
-        spec.write_bytes(canonical(dict(fixture=str(repo/NODE_FIXTURES[fixture]),out=str(output),statementPoints=True,
+        fixture_path = NODE_FIXTURES[fixture]
+        spec.write_bytes(canonical(dict(fixture=str(repo/fixture_path),out=str(output),statementPoints=True,
+            pageCallbackPath=fixture_path if fixture_path in sources else None,
             sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')),
-                          pointLocations=[(unit['line']-1,unit['column']) for unit in measured[path]['units']])
+                          pointLocations=statement_locations(measured[path]['units']))
                      for path,(local,live,_) in sources.items()])))
         env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_V8_COVERAGE')}
         raw = subprocess.run(['node',str(repo/NODE),str(spec)],cwd=repo,env=env,
@@ -236,8 +293,17 @@ def node_fixture(repo, fixture, sources, measured, log):
         _,live,committed = sources[row['path']]
         translated = convert_ranges(row['ranges'],live.decode('utf-8-sig'),committed.decode('utf-8-sig'))
         ranges[row['path']].extend(translated)
-    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},dict(
-        node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
+    runtime = dict(node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
+    callbacks = {}
+    if fixture_path in sources:
+        require(data.get('pageCallbacks'),'Missing registered page callback observations')
+        _,live,committed = sources[fixture_path]
+        source = committed.decode('utf-8-sig')
+        records = canonical_callbacks(data['pageCallbacks'],live.decode('utf-8-sig'),source)
+        ranges[fixture_path].extend(map(tuple,callback_events(records,source)))
+        callbacks[fixture_path] = records
+        runtime['pageCallbacks'] = 'chromium-default-world'
+    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},runtime,callbacks
 
 
 def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
@@ -265,9 +331,12 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     target = external(out,repo)
     target.mkdir(parents=True,exist_ok=False)
     with (target/'fixture.log').open('x',encoding='utf-8') as log:
-        events,runtime = (python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log) if is_python
-                          else node_fixture(repo,fixture,sources,
-                                {path:measured[by_path[path]['id']]['measurement'] for path in selected},log))
+        if is_python:
+            events,runtime = python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log)
+            callbacks = {}
+        else:
+            events,runtime,callbacks = node_fixture(repo,fixture,sources,
+                {path:measured[by_path[path]['id']]['measurement'] for path in selected},log)
     require(not git(repo,'status','--porcelain') and git(repo,'rev-parse','HEAD').decode().strip()==ledger['commit'],
             'Runtime source changed during collection')
     rows = []
@@ -279,6 +348,8 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
         observed = events.get(path,[])
         rows.append(dict(id=cid,path=path,revision=exact[path].oid,sourceSha256=sha(raw),events=observed,
                          measurementSha256=sha(canonical(data)),observed=mapped(data,observed)))
+        if path in callbacks:
+            rows[-1]['pageCallbacks'] = callbacks[path]
     doc = dict(schema=SCHEMA,status='PASS',commit=ledger['commit'],tree=ledger['tree'],ledgerSha256=digest,fixture=fixture,
                environment=dict(platform=platform.platform(),python=platform.python_version(),**runtime),
                dependencies={path:exact[path].oid for path in dependencies},cells=rows,

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
+const {fixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const lock = 'eve.modular.selection-resolution.v1';
@@ -22,7 +23,7 @@ const identity = {
 };
 
 async function load(context,url) {
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     await page.goto(url);
     for (const file of ['indexeddb-selection-promotion.js','indexeddb-store.js']) {
         await page.addScriptTag({path:path.join(root,'js/modules/core',file)});

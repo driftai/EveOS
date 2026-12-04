@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
+const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
 
 const root = path.resolve(__dirname,'../..');
@@ -155,7 +156,7 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     assert.equal(pending.witness.status,'recoverable');
     await capture.writer(label+'-writer');
     await writer.close();
-    const reopened=await context.newPage();
+    const reopened=await openFixturePage(context);
     reopened.on('pageerror',error=>failures.push(error.message));
     const collect=await capture.outcome.attach(reopened,address);
     await init(reopened,address);
@@ -170,27 +171,72 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     return settled;
 }
 
+async function exerciseDatasetGuard(page) {
+    return page.evaluate(async ()=>{
+        const api=EveWorkspaceMetadataGuard, state=window.eveState;
+        const config={workspaces:[{id:'main',name:'Main',subTabs:[{id:'owned',name:'Owned',groupId:'team',subTabs:[]}]}],
+            sidebarGroups:[{id:'team',name:'Team'}],sidebarManualOrder:{root:[],parents:{}}};
+        window.eveState={config,links:[{workspace:'owned'}]};
+        try {
+            const adopted=await api.adoptCurrent('Fixture dataset');
+            const overview=api.status(), listed=api.slots().some(slot=>slot.id===adopted.id && slot.active);
+            const invalidGroup=await api.capture({...config,sidebarGroups:[]},'invalid-group');
+            window.eveState.links=[{workspace:'missing'}];
+            const invalidBookmark=await api.capture(config,'invalid-bookmark');
+            window.eveState.links=[];
+            const shrink=await api.capture(config,'suspicious-bookmark-loss');
+            const preserved=api.currentSnapshot().bookmarkCount===1 &&
+                api.status().lastBlocked.startsWith('Suspicious shrink');
+            const selected=await api.selectSlot('default');
+            return {adopted:adopted.workspaceNodes===2 && adopted.bookmarks===1,
+                listed,slotSelected:overview.slotId===adopted.id,invalidGroup,invalidBookmark,shrink,preserved,
+                restored:selected.slotId==='default'};
+        } finally {window.eveState=state;}
+    });
+}
+
 async function exerciseVersionChange(page) {
     return page.evaluate(async () => {
-        const api=window.IDBStore, runtime=window.EveStorageRuntime;
+        const api=window.IDBStore, runtime=window.EveStorageRuntime, metadata=window.EveWorkspaceMetadataGuard;
         const original=await api.init(), key='core_fixture-wipe-preserve';
         const intent=runtime.captureOrdinaryWriteIntent(key);
-        const replacement=await new Promise((resolve,reject)=>{
-            const upgrade=indexedDB.open(original.name,original.version+1);
-            upgrade.onerror=()=>reject(upgrade.error);
-            upgrade.onblocked=()=>reject(Error('Managed connection did not yield'));
-            upgrade.onsuccess=()=>resolve(upgrade.result);
-        });
-        try {
-            const retained=await new Promise((resolve,reject)=>{
-                const read=replacement.transaction('keyval','readonly').objectStore('keyval').get(key);
-                read.onerror=()=>reject(read.error);
-                read.onsuccess=()=>resolve(read.result);
+        const mirror=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
+        const previous=localStorage.getItem(mirror);
+        const payload={workspaces:[{id:'main',name:'Committed before reload',subTabs:[]}]};
+        const nativeSetIf=api.setIf;
+        let replacement, written;
+        api.setIf=async function (...args) {
+            if (!await nativeSetIf.apply(api,args)) return false;
+            written={key:args[0],record:args[1],receipt:args[3].companion};
+            replacement=await new Promise((resolve,reject)=>{
+                const upgrade=indexedDB.open(original.name,original.version+1);
+                upgrade.onerror=()=>reject(upgrade.error);
+                upgrade.onblocked=()=>reject(Error('Managed connection did not yield'));
+                upgrade.onsuccess=()=>resolve(upgrade.result);
             });
+            return true;
+        };
+        try {
+            const settled=await metadata.capture(payload,'fixture-version-succession');
+            if (!replacement || !written) throw Error('Fixture did not cross a durable metadata acknowledgment');
+            const read = name=>new Promise((resolve,reject)=>{
+                const request=replacement.transaction('keyval','readonly').objectStore('keyval').get(name);
+                request.onerror=()=>reject(request.error);
+                request.onsuccess=()=>resolve(request.result);
+            });
+            const [retained,record,receipt]=await Promise.all([read(key),read(written.key),read(written.receipt.key)]);
+            const approval={...receipt,confirmed:true};
             return {held:window.__eveCoreStartupHold?.reason==='indexeddb-version-changed',
                 available:api.isAvailable(),intentCurrent:runtime.isOrdinaryWriteIntentCurrent(intent,key),
-                delayedWrite:await api.set(key,'retired',{ordinaryIntent:intent}),retained};
-        } finally {replacement.close();}
+                delayedWrite:await api.set(key,'retired',{ordinaryIntent:intent}),retained,
+                settled,predecessorPreserved:localStorage.getItem(mirror)===previous,
+                pairPreserved:JSON.stringify(record)===JSON.stringify(written.record) &&
+                    JSON.stringify(receipt)===JSON.stringify(written.receipt.value),
+                staleApproval:await metadata.reconcileSettlement(approval)};
+        } finally {
+            api.setIf=nativeSetIf;
+            replacement?.close();
+        }
     });
 }
 
@@ -199,7 +245,7 @@ async function exerciseMissingIndexedDb(browser,label,address) {
     try {
         if (label==='http') await routeOwnedFixture(context);
         await context.addInitScript(()=>Object.defineProperty(window,'indexedDB',{value:undefined,configurable:true}));
-        const page=await context.newPage();
+        const page=await openFixturePage(context);
         await loadScripts(page,address);
         return await page.evaluate(async()=>{
             window.__eveCoreDataLoaded=true;
@@ -246,7 +292,7 @@ async function run(browser,label,address,outcome) {
     const failures = [];
     try {
         if (label === 'http') await routeOwnedFixture(context);
-        const writer = await context.newPage(), peer = await context.newPage();
+        const writer = await openFixturePage(context), peer = await openFixturePage(context);
         for (const page of [writer,peer]) page.on('pageerror',error => failures.push(error.message));
         const captures=await Promise.all([outcome.attach(writer,address),outcome.attach(peer,address)]);
         await Promise.all([init(writer,address),init(peer,address)]);
@@ -335,8 +381,12 @@ async function run(browser,label,address,outcome) {
         const rejected=await exerciseRejectedSettlementInputs(peer);
         assert.deepEqual(rejected,{deniedByLock:true,deniedByTransaction:true,deniedOnError:true,malformedPreserved:true,
             durablePreserved:true,localPreserved:true});
+        const dataset=await exerciseDatasetGuard(peer);
+        assert.deepEqual(dataset,{adopted:true,listed:true,slotSelected:true,invalidGroup:false,invalidBookmark:false,
+            shrink:false,preserved:true,restored:true});
         const versionChange=await exerciseVersionChange(peer);
-        assert.deepEqual(versionChange,{held:true,available:false,intentCurrent:false,delayedWrite:false,retained:'fixture-durable'});
+        assert.deepEqual(versionChange,{held:true,available:false,intentCurrent:false,delayedWrite:false,retained:'fixture-durable',
+            settled:false,predecessorPreserved:true,pairPreserved:true,staleApproval:false});
         const withoutDb=await exerciseMissingIndexedDb(browser,label,address);
         assert.deepEqual(withoutDb,{saved:false,local:false,status:'unavailable'});
         assert.deepEqual(failures,[]);
@@ -344,7 +394,7 @@ async function run(browser,label,address,outcome) {
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
             changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold,
-            versionChange,withoutDb,rejected};
+            versionChange,withoutDb,rejected,dataset};
     } finally { await context.close(); }
 }
 

@@ -12,10 +12,12 @@ BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
 SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:\#[A-Za-z0-9._:-]{1,120})?'
 DESTINATION = r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}'+SUFFIX+r')|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}'+SUFFIX+r')>)'
-LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+r'\)')
+TITLE = r"""(?:[ \t]+(?:"[^"\\\r\n]{0,200}"|'[^'\\\r\n]{0,200}'|\([^()\\\r\n]{0,200}\)))?"""
+LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+TITLE+r'[ \t]*\)')
 REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$')
 REFERENCE_USE = re.compile(r'(?<![!\\])\[([^\[\]\\<>^]{1,120})\]\[([^\[\]\\<>^]{0,120})\]')
-TARGET = re.compile(DESTINATION)
+TARGET = re.compile(DESTINATION+TITLE)
+ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
 
 
 def document_lines(lines):
@@ -49,6 +51,7 @@ def reference_key(value):
 
 def link_destinations(lines):
     relevant=list(document_lines(lines))
+    continued_definitions=set()
     references={}
     definition_lines=set()
     for number,line in relevant:
@@ -56,18 +59,22 @@ def link_destinations(lines):
         if definition:
             definition_lines.add(number)
             key=reference_key(definition[1])
-            match=TARGET.fullmatch(definition[2].rstrip())
+            previous = lines[number-2] if number>1 else ''
+            boundary = not previous.strip() or ATX.match(previous) or number-1 in continued_definitions
+            match=TARGET.fullmatch(definition[2].rstrip()) if boundary else None
+            if match:
+                continued_definitions.add(number)
             references[key]=(match['plain'] or match['wrapped']) if key not in references and match else None
     for number,line in relevant:
         if number in definition_lines:
             continue
-        if '<' in line or '>' in line:
-            remaining = LINK.sub('',line)
-            if '<' in remaining or '>' in remaining:
-                continue
-        targets=[(link.start(),link['plain'] or link['wrapped']) for link in LINK.finditer(line)]
+        inline = list(LINK.finditer(line))
+        remaining = LINK.sub(lambda link: ' '*len(link[0]),line)
+        if '<' in remaining or '>' in remaining:
+            continue
+        targets=[(link.start(),link['plain'] or link['wrapped']) for link in inline]
         targets.extend((link.start(),references.get(reference_key(link[2] or link[1])))
-                       for link in REFERENCE_USE.finditer(line))
+                       for link in REFERENCE_USE.finditer(remaining))
         for _,target in sorted(targets,key=lambda row:row[0]):
             if target and not target.startswith('/'):
                 yield number,target

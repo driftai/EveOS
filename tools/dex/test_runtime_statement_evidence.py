@@ -14,7 +14,7 @@ from flow_evidence import python_sites
 from js_measurement import PARSER_SHA
 from review_pack_measurement import SENSOR, StatementUnits
 from runtime_python_trace import Trace
-from runtime_statement_evidence import convert_ranges, mapped, python_fixture
+from runtime_statement_evidence import callback_events, canonical_callbacks, convert_ranges, mapped, python_fixture
 
 
 class RuntimeStatementEvidenceTest(unittest.TestCase):
@@ -163,6 +163,64 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             reached={event[1] for event in exact[0]['ranges']}
             self.assertIn(source.index('live();'),reached)
             self.assertNotIn(source.index("visited.push('never')"),reached)
+
+    def test_page_callback_replay_binds_the_executed_literal_and_leaves_branches_unobserved(self):
+        repo=Path(__file__).resolve().parents[2]
+        source = r'''const {createRequire}=require('node:module');
+const req=createRequire(process.cwd()+'/package.json');
+const {chromium}=req('playwright');
+const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
+(async function exerciseCallbackBoundary(){
+    const browser=await chromium.launch();
+    try {
+        const page=await helper.fixturePage(await browser.newContext());
+        const on=await page.evaluate(async n=>{
+            const value=n+2;
+            if (n<0) throw Error('unentered witness');
+            return value;
+        },2);
+        const copied=()=>{ return 81; };
+        const unsupported=await page.evaluate(copied);
+        if (on!==4 || unsupported!==81) throw Error('unexpected browser result');
+        await page.evaluate(()=>{ return 90; });
+        await page.evaluate(()=>{ return 90; });
+    } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
+'''
+        with TemporaryDirectory(prefix='dex-page-callback-') as root:
+            directory=Path(root).resolve()
+            fixture,request,result=(directory/name for name in ('fixture.cjs','request.json','capture.json'))
+            checkout=source.replace('\n','\r\n')
+            fixture.write_bytes(checkout.encode())
+            request.write_bytes(canonical(dict(fixture=str(fixture),out=str(result),pageCallbackPath='fixture.cjs',
+                sources=[dict(path='fixture.cjs',absolute=str(fixture),sha256=sha(checkout.encode()))])))
+            command=['node',str(repo/'tools/dex/runtime_js_runner.cjs'),str(request)]
+            run=subprocess.run(command,cwd=repo,capture_output=True,timeout=25)
+            self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
+            records=json.loads(result.read_bytes())['pageCallbacks']
+        self.assertEqual(len(records),1)
+        verified=canonical_callbacks(records,checkout,source)
+        points={event[1] for event in callback_events(verified,source)}
+        self.assertIn(source.index('n+2'),points)
+        parser=Path(os.environ['DEX_TEST_PARSER']).resolve()
+        process=subprocess.run(['node',str(SENSOR),str(parser),PARSER_SHA],check=True,capture_output=True,
+            input=canonical(dict(source=source,extension='.cjs',includeUnits=True)))
+        measurement=StatementUnits._report('javascript',json.loads(process.stdout))
+        branch=next(unit for unit in measurement['units'] if unit['start']==source.index('if (n<0)'))
+        reached=mapped(measurement,callback_events(verified,source))
+        key=f"statement-{branch['ordinal']}"
+        self.assertIn(key,reached)
+        point=source.index('n<0')
+        self.assertEqual(mapped(measurement,[['POINT',point,point+1]])[key],['POINT',point,point+1])
+        throw=source.index("throw Error('unentered witness')")
+        self.assertFalse(any(unit['start']==throw and f"statement-{unit['ordinal']}" in reached
+                             for unit in measurement['units']))
+        self.assertNotIn(source.index("throw Error('unentered witness')"),points)
+        bad=dict(verified[0],points=[verified[0]['end']-verified[0]['start']])
+        with self.assertRaisesRegex(ValueError,'escape'):
+            callback_events([bad],source)
+        with self.assertRaisesRegex(ValueError,'uniquely match'):
+            callback_events(verified,source.replace('n+2','n+3'))
 
     def test_utf16_checkout_offset_conversion(self):
         self.assertEqual(convert_ranges([['BLOCK',5,8]],'😀\r\nx();','😀\nx();'),[('BLOCK',4,7)])

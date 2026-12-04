@@ -25,6 +25,14 @@ function immediateBranches(stmt) {
         .map(child => [child.start,child.end]);
 }
 
+// Entry into these direct, evaluated children establishes that the statement
+// began. In particular, a condition says nothing about an unselected branch.
+const ENTRY_CHILD = new Map([
+    ['IfStatement','test'],['WhileStatement','test'],['DoWhileStatement','test'],['ForStatement','test'],
+    ['SwitchStatement','discriminant'],['ForOfStatement','right'],['ForInStatement','right'],
+    ['ReturnStatement','argument'],['ThrowStatement','argument'],['ExpressionStatement','expression']
+]);
+
 function measure(parser, source, extension, includeUnits = false, parsed = null) {
     try {
         const tree = parsed || parse(parser,source,extension);
@@ -47,7 +55,12 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
                     sites++;
                     if (includeUnits || terminator) {
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
-                        if (includeUnits) position.column = stmt.loc.start.column;
+                        if (includeUnits) {
+                            position.column = stmt.loc.start.column;
+                            const child = stmt[ENTRY_CHILD.get(stmt.type)];
+                            if (child && child.start!==stmt.start)
+                                position.entryExpression = [child.start,child.loc.start.line,child.loc.start.column];
+                        }
                         if (entries.has(stmt)) position.entryFunction = entries.get(stmt);
                         const branches = includeUnits ? immediateBranches(stmt) : [];
                         if (branches.length) position.immediateBranches = branches;

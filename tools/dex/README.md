@@ -92,6 +92,16 @@ Each supported bounded population has its own denominator and evidence coverage.
 
 ## Next gates
 
+For the registered held, active and metadata Store smokes, use
+`capture-statement-execution --repo . --ledger <ledger> --flow-parser <pinned Acorn> --fixture <registered name> --path <exact smoke path> --out <new external directory>`.
+The direct runner captures Node entries and Chromium default-world entries from unique
+literal `page.evaluate` callbacks. Callback bytes, source spans and offsets remain in
+the receipt. Aliases, duplicate callback text, relocated points, unsupported dynamic
+code and unobserved branches receive no callback witness. The normal smoke still uses
+the same interaction path without the Inspector adapter. A condition's exact entry
+point establishes evaluation of the statement. Branch evidence remains separate.
+
+
 Set `EVEOS_DEX_CAPTURE_DIR` to a fresh external directory while running the normal fresh release. Set `EVEOS_DEX_CAPTURE_PYTHON` to a CPython 3.11 or newer executable for the Python opcode adapter. The [registered observation catalog](qualification_observations.json) identifies supported fixtures, explicit source bindings, dependency-only inputs and their collector. It includes Reader, World Book and Portal, WatchFusion, AudioFlix, Gemini, storage, Dashboard and Nexus. Unsupported gates appear in the acquisition report. Dynamic code aliases, unregistered child processes and live or hardware probes require a separately proven adapter. No collector credits a file solely because a fixture loaded it. Python Reader attribution checks generated layer code against the exact layer object and compilation flags. The Node adapter accepts registered VM labels only with exact source bytes. Chromium qualifies interaction over HTTP and file origins, with exact HTTP script responses bound to source bytes for statement evidence.
 
 Bind captures with `bind-qualification-execution --repo . --ledger <ledger> --flow-parser <pinned Acorn> --report <fresh release report> --report-sha256 <pin> --capture-dir <directory> --out <fresh external directory>`. Supply the resulting receipts to `scorecard` via repeatable `--runtime-receipt` flags. Add `--qualification-receipt <report>` and `--qualification-receipt-sha256 <pin>` to replay the same release's named contract observations. Verified statement entry, validated fixture contracts, registered uses and pinned indirect inputs retain separate evidence. Repeated binding of an observed site does not increase its denominator or witness count. The scorecard ranks native gates using distinct and exclusive statement sites, distinct fixture/source contract pairs, functional-use cells by criticality, and recorded gate time. Exclusive sites are observed by only one native gate in the selected reports. Gate time includes the full command and is not collector overhead. These measures have separate denominators.

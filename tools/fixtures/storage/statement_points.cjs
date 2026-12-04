@@ -14,7 +14,7 @@ function coordinate(location) {
 }
 
 // Only engine locations in exact, registered script bytes can become witnesses.
-async function exactStatementPoints(cdp, sourceBinding, urlTargets=null) {
+async function exactStatementPoints(cdp, sourceBinding, urlTargets=null, onPoint=null) {
     const configured=new Set(), armed=new Map(), reached=new Map(), verified=new Map();
     let pending=Promise.resolve(), fault;
 
@@ -47,7 +47,7 @@ async function exactStatementPoints(cdp, sourceBinding, urlTargets=null) {
             if (fault) return;
             const location=event.callFrames[0]?.location;
             if (!location) return;
-            const binding=sourceBinding(location.scriptId);
+            const binding=await sourceBinding(location.scriptId);
             if (!binding) return;
             const {scriptId}=location;
             if (!urlTargets && event.reason==='instrumentation' && !configured.has(scriptId)) await arm(location,binding);
@@ -62,6 +62,7 @@ async function exactStatementPoints(cdp, sourceBinding, urlTargets=null) {
                 if (!Number.isSafeInteger(offset) || offset>=source.length) continue;
                 if (!reached.has(scriptId)) reached.set(scriptId,new Set());
                 reached.get(scriptId).add(offset);
+                onPoint?.(binding,offset);
                 armed.delete(breakpointId);
                 await cdp.send('Debugger.removeBreakpoint',{breakpointId});
             }

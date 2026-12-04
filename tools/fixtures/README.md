@@ -219,14 +219,18 @@ The held and active Store generation smokes run together with
 the source-backed IndexedDB and reservation owners. The active smoke runs a
 disposable authority model with direct, conditional, paired and removal
 operations, interrupted succession, delayed writers and a database version
-boundary on both HTTP and file origins. The model's versionless access check
-records a separate older-client limitation. Production Store activation
-requires its own verified authority and writer coverage.
+boundary on both HTTP and file origins. The model proves storage separation
+across distinct HTTP origins and separate browser contexts for the file entry.
+Its versionless access check retains the shared-storage older-client limitation.
+Production Store activation requires its own verified authority and writer coverage.
 
 The Workspace metadata settlement smoke runs in fresh file and loopback-origin browser profiles.
 It injects a local mirror write refusal after the durable write, checks that offline capture
 preserves the original mirror, and proves that only one cooperating context can reconcile
-the exact acknowledged bytes. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
+the exact acknowledged bytes. It also verifies that a version change after the
+paired durable commit preserves those bytes and the local predecessor, while the
+retired page refuses delayed writes and settlement. Dataset adoption and shrinkage
+checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
 returns a status and, for a recoverable transition, the predecessor and acknowledged fingerprints.
 After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
 Recovery settles the local recovery mirror only. Data edits and a mismatched or missing

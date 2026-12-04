@@ -67,6 +67,8 @@ function workerMessage(worker) {
 
 async function main() {
     const spec = JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+    const pageCallbacks=spec.pageCallbackPath ? require('../fixtures/storage/statement_callbacks.cjs').begin(
+        spec.sources.find(row=>row.path===spec.pageCallbackPath)) : null;
     const session = new inspector.Session();
     session.connect();
     const send = transport(session);
@@ -114,7 +116,7 @@ async function main() {
                 rows.push(...(await result).rows);
             }
             fs.writeFileSync(spec.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-                statementPoints:!!worker,rows}),{flag:'wx'});
+                statementPoints:!!worker,rows,pageCallbacks:pageCallbacks?.()}),{flag:'wx'});
         } catch (error) {
             console.error('DEX_RUNTIME_INSPECTOR_FAILED '+error.message);
             process.exitCode=1;
