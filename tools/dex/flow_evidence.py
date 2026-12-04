@@ -24,9 +24,15 @@ def entry_expression(stmt):
     # Source spans for evaluations that establish entry into their statement.
     # Keep block bodies, exception ranges and incidental nested scopes out.
     if isinstance(stmt, (ast.If, ast.While)):
-        return stmt.test
+        test = stmt.test
+        # The compiler may branch directly on the operand of a negation.
+        while isinstance(test,ast.UnaryOp) and isinstance(test.op,ast.Not):
+            test = test.operand
+        return test
     if isinstance(stmt, (ast.For, ast.AsyncFor)):
         return stmt.iter
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return stmt.items[0].context_expr
     if isinstance(stmt, ast.Match):
         return stmt.subject
     if isinstance(stmt, ast.Return):

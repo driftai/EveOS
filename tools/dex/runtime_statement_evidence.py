@@ -8,10 +8,9 @@ import platform
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import unittest
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import Trace, match as match_python
+from runtime_python_trace import match as match_python
 from snapshot import git
 
 SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
@@ -180,28 +179,20 @@ def read_receipts(paths, pins=None):
     return receipts
 
 
-def python_fixture(repo, fixture, sources, flow_parser, log):
-    require(Path.cwd()==repo,'Python fixture capture requires the exact checkout as working directory')
-    trace = Trace((path,local,live) for path,(local,live,_) in sources.items())
-    start = repo/PYTHON_FIXTURES[fixture]
-    parser = os.environ.get('DEX_TEST_PARSER')
-    os.environ['DEX_TEST_PARSER'] = str(flow_parser)
-    def run():
-        import contextlib
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            loader = unittest.TestLoader()
-            suite = loader.discover(str(start))
-            return unittest.TextTestRunner(stream=log,verbosity=0).run(suite)
-
-    try:
-        result = trace.run(run)
-    finally:
-        if parser is None:
-            del os.environ['DEX_TEST_PARSER']
-        else:
-            os.environ['DEX_TEST_PARSER'] = parser
-    require(result.wasSuccessful() and not result.skipped and result.testsRun>0,'Instrumented Python fixture did not pass completely')
-    return {path:[list(row) for row in sorted(events)] for path,events in trace.events.items()},dict(tests=result.testsRun)
+def python_fixture(repo, start, sources, flow_parser, log):
+    with TemporaryDirectory(prefix='dex-python-fixture-') as directory:
+        spec = Path(directory)/'request.json'
+        output = spec.with_name('result.json')
+        spec.write_bytes(canonical(dict(start=str(start),sources=[
+            (path,str(local),sha(live)) for path,(local,live,_) in sources.items()])))
+        env = dict(os.environ,DEX_TEST_PARSER=str(flow_parser))
+        result = subprocess.run([sys.executable,'-I','-B',str(repo/PYTHON),str(spec),str(output)],
+                                cwd=repo,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                timeout=300,check=False)
+        log.write(result.stdout.decode('utf-8',errors='replace'))
+        require(result.returncode==0 and output.is_file(),'Instrumented Python fixture did not pass completely')
+        data = json.loads(read_bounded(output))
+    return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter')
 
 
 def node_fixture(repo, fixture, sources, log):
@@ -250,7 +241,7 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     target = external(out,repo)
     target.mkdir(parents=True,exist_ok=False)
     with (target/'fixture.log').open('x',encoding='utf-8') as log:
-        events,runtime = (python_fixture(repo,fixture,sources,flow_parser,log) if is_python
+        events,runtime = (python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log) if is_python
                           else node_fixture(repo,fixture,sources,log))
     require(not git(repo,'status','--porcelain') and git(repo,'rev-parse','HEAD').decode().strip()==ledger['commit'],
             'Runtime source changed during collection')

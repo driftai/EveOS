@@ -1,12 +1,14 @@
 """Collect CPython opcode positions from code objects compiled from exact source bytes."""
 from collections import defaultdict
 import dis
+from hashlib import sha256
+import json
 import os
+from pathlib import Path
 import sys
 import threading
 from types import CodeType
-
-from cell_review import require
+import unittest
 
 OPTIMIZATION = {'CACHE','COPY_FREE_VARS','EXTENDED_ARG','NOP','RESUME','RETURN_GENERATOR'}
 
@@ -38,8 +40,8 @@ def positions(code):
 
 class Trace:
     def __init__(self, sources, flags=0):
-        require(sys.implementation.name=='cpython' and sys.version_info[:2]>=(3,11),
-                'Exact Python opcode positions require CPython 3.11 or later')
+        if sys.implementation.name!='cpython' or sys.version_info[:2]<(3,11):
+            raise ValueError('Exact Python opcode positions require CPython 3.11 or later')
         self.allowed = {}
         self.events = defaultdict(set)
         for path,absolute,source in sources:
@@ -73,9 +75,9 @@ class Trace:
 
     def run(self, fixture):
         previous, previous_thread = sys.gettrace(),threading.gettrace()
-        require(all(value is None or isinstance(getattr(value,'__self__',None),Trace)
-                    for value in (previous,previous_thread)),
-                'An existing trace session would interfere with the acquisition')
+        if any(value is not None and not isinstance(getattr(value,'__self__',None),Trace)
+               for value in (previous,previous_thread)):
+            raise ValueError('An existing trace session would interfere with the acquisition')
         # CPython 3.12 enables opcode delivery only if a frame requests it before settrace.
         frame = sys._getframe()
         old_opcodes = frame.f_trace_opcodes
@@ -94,9 +96,10 @@ def match(units, events):
     at_start = defaultdict(list)
     returns = []
     for event in events:
-        require(isinstance(event,list) and len(event)==5 and all(type(value) is int and value>=0 for value in event[:4])
+        if not (isinstance(event,list) and len(event)==5 and all(type(value) is int and value>=0 for value in event[:4])
                 and isinstance(event[4],str) and event[4] not in OPTIMIZATION
-                and tuple(event[:2])<tuple(event[2:4]), 'Invalid Python opcode position')
+                and tuple(event[:2])<tuple(event[2:4])):
+            raise ValueError('Invalid Python opcode position')
         at_start[tuple(event[:2])].append(event)
         if event[4] in ('RETURN_VALUE','RETURN_CONST'):
             returns.append(event)
@@ -117,3 +120,31 @@ def match(units, events):
         if candidates:
             result[unit['ordinal']] = min(candidates)
     return result
+
+
+def run_fixture(request):
+    sources = []
+    for path, file, digest in request['sources']:
+        local = Path(file)
+        raw = local.read_bytes()
+        if sha256(raw).hexdigest()!=digest:
+            raise ValueError('Python source changed before fixture startup: '+path)
+        sources.append((path,local,raw))
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    trace = Trace(sources)
+
+    def discover():
+        suite = unittest.TestLoader().discover(request['start'])
+        return unittest.TextTestRunner(verbosity=0).run(suite)
+
+    result = trace.run(discover)
+    if not result.wasSuccessful() or result.skipped or not result.testsRun:
+        raise ValueError('Instrumented Python fixture did not pass completely')
+    return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun)
+
+
+if __name__=='__main__':
+    request_path, result_path = (Path(arg) for arg in sys.argv[1:])
+    data = run_fixture(json.loads(request_path.read_bytes()))
+    with result_path.open('x',encoding='utf-8') as output:
+        json.dump(data,output,sort_keys=True)

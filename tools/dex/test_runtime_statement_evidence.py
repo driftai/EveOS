@@ -1,5 +1,6 @@
 """Controls for native runtime witnesses and exact statement mappings."""
 import asyncio
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from flow_evidence import python_sites
 from js_measurement import PARSER_SHA
 from review_pack_measurement import SENSOR, StatementUnits
 from runtime_python_trace import Trace
-from runtime_statement_evidence import convert_ranges, mapped
+from runtime_statement_evidence import convert_ranges, mapped, python_fixture
 
 
 class RuntimeStatementEvidenceTest(unittest.TestCase):
@@ -39,7 +40,7 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
     @unittest.skipUnless(sys.version_info[:2]>=(3,11),'Requires exact CPython opcode positions')
     def test_python_same_line_async_and_transformed_code(self):
         source = b'''async def run(flag):
-    if flag: forbidden()
+    if not flag: forbidden()
     await checkpoint()
     return 2
     forbidden()
@@ -55,10 +56,10 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         def fixture():
             scope = {'checkpoint':checkpoint,'alternate':checkpoint}
             exec(compile(transform,str(file),'exec',dont_inherit=True),scope)
-            self.assertEqual(asyncio.run(scope['run'](False)),3)
+            self.assertEqual(asyncio.run(scope['run'](True)),3)
             self.assertFalse(trace.events['test-runtime-owned.py'])
             exec(compile(source,str(file),'exec',dont_inherit=True),scope)
-            self.assertEqual(asyncio.run(scope['run'](False)),2)
+            self.assertEqual(asyncio.run(scope['run'](True)),2)
 
         trace.run(fixture)
         witnesses = mapped(measurements,[list(row) for row in trace.events['test-runtime-owned.py']])
@@ -86,7 +87,27 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         observed={(row['line'],row['kind']) for row in measurement['units'] if f"statement-{row['ordinal']}" in matches}
         self.assertIn((2,'For'),observed)
         self.assertNotIn((2,'Expr'),observed)
+        self.assertIn((3,'With'),observed)
         self.assertIn((4,'Return'),observed)
+
+    def test_python_fixture_captures_module_initialization(self):
+        with TemporaryDirectory(prefix='dex-python-startup-') as temporary:
+            directory=Path(temporary).resolve()
+            raw=b'from math import sqrt\nanswer = int(sqrt(25))\n'
+            module=directory/'target.py'
+            module.write_bytes(raw)
+            (directory/'test_target.py').write_text(
+                'import unittest\nimport target\n'
+                'class TestStart(unittest.TestCase):\n'
+                '    def test_import(self): self.assertEqual(target.answer, 5)\n',
+                encoding='utf-8')
+            repo=Path(__file__).resolve().parents[2]
+            log=StringIO()
+            found,context=python_fixture(repo,directory,{'target.py':(module,raw,raw)},
+                                        Path(os.environ['DEX_TEST_PARSER']),log)
+            self.assertEqual(context['tests'],1)
+            measurement=StatementUnits._report('python',python_sites(raw,include_units=True))
+            self.assertEqual(set(mapped(measurement,found['target.py'])),{'statement-1','statement-2'})
 
     def test_js_precise_entry_only_and_transformation_controls(self):
         source = ("const visited = [];\n"

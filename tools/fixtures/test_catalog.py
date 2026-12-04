@@ -5,7 +5,7 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('fixture_runner',HERE/'run.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 sys.path.insert(0,str(HERE/'storage'))
-from eveos_storage_fixture_inputs import INVENTORY, bind_browser_inputs, input_paths, read_inventory
+from eveos_storage_fixture_inputs import INVENTORY, LANES, bind_browser_inputs, browser_scripts, input_paths, read_inventory
 
 
 class CatalogTests(unittest.TestCase):
@@ -62,6 +62,22 @@ class CatalogTests(unittest.TestCase):
         modules[codec],modules[full]=modules[full],modules[codec]
         self.assertEqual(read_inventory(r.ROOT,lambda _:json.dumps(data)),data)
 
+    def test_fixture_route_groups_fail_closed_and_settings_keeps_its_owners(self):
+        with self.assertRaisesRegex(ValueError,'must be an object'):
+            read_inventory(r.ROOT,lambda _: '[]')
+        for field,value in (('storePaths',[]),('browserRoutes',{}),('probes',{})):
+            with self.subTest(field=field):
+                inventory=read_inventory(r.ROOT)
+                inventory[field]=value
+                with self.assertRaisesRegex(ValueError,'ownership groups'):
+                    read_inventory(r.ROOT,lambda _: json.dumps(inventory))
+        inventory=read_inventory(r.ROOT)
+        routes={lane:browser_scripts(inventory,lane) for lane in LANES}
+        settings=inventory['browserRoutes']['settings']
+        for lane,entries in routes.items():
+            self.assertEqual(set(entries)&set(settings),set(settings) if lane=='settings' else set())
+            self.assertEqual(entries['/probe.js'],inventory['probes'][lane])
+
     def test_browser_obligation_binds_committed_routes_and_runner(self):
         lane = 'selection-store'
         manifest = r.ROOT/INVENTORY
@@ -87,6 +103,15 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(first_binding,bind_browser_inputs(repo,first,lane,r.git))
             second = commit()
             self.assertNotEqual(first_binding['sha256'],bind_browser_inputs(repo,second,lane,r.git)['sha256'])
+
+            def redirected_git(path, *args):
+                raw=r.git(path,*args)
+                if args[0]=='ls-tree':
+                    return raw.replace(b'100644 blob ',b'120000 blob ',1)
+                return raw
+
+            with self.assertRaisesRegex(ValueError,'not a regular Git blob'):
+                bind_browser_inputs(repo,second,lane,redirected_git)
             (repo/changed).unlink()
             with self.assertRaisesRegex(ValueError,'absent from the source snapshot'):
                 bind_browser_inputs(repo,commit(),lane,r.git)
