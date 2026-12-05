@@ -66,7 +66,8 @@
     const HEX = /^[a-f0-9]{64}$/;
     const digest = async raw => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256',
         new TextEncoder().encode(raw ?? ''))), octet => octet.toString(16).padStart(2,'0')).join('');
-    const isReceipt = value => value?.schema==='eveos.workspace-metadata.settlement.v1' &&
+    const isReceipt = value => (value?.schema==='eveos.workspace-metadata.settlement.v1' ||
+        (value?.schema==='eveos.workspace-metadata.settlement.v2' && typeof value.id==='string' && /^[a-f0-9]{32}$/.test(value.id))) &&
         value.scope===scope && typeof value.predecessor==='string' && HEX.test(value.predecessor) &&
         typeof value.acknowledged==='string' && HEX.test(value.acknowledged);
     function lockOwner(owner, task, onHold = () => false) {
@@ -89,7 +90,8 @@
         try {
             return await lockOwner(owner,async () => {
                 const [predecessor,acknowledged] = await Promise.all([digest(owner.raw),digest(serialized)]);
-                const receipt = {schema:'eveos.workspace-metadata.settlement.v1',scope,predecessor,acknowledged};
+                const receipt = {schema:'eveos.workspace-metadata.settlement.v2',scope,predecessor,acknowledged,
+                    id:window.crypto.randomUUID().replaceAll('-','')};
                 const ok = await owner.db.setIf(owner.key,record,previous => current(owner) &&
                     (previous === undefined || (owner.raw !== null && JSON.stringify(previous) === owner.raw)), {
                     requireSelectionAdmission:true,
@@ -112,11 +114,12 @@
         if (!validRecord(durable)) return {status:'conflict'};
         const serialized = JSON.stringify(durable);
         if (serialized===owner.raw) return {status:'current'};
-        const [predecessor,acknowledged] = await Promise.all([digest(owner.raw),digest(serialized)]);
+        const [predecessor,acknowledged,receiptSha256] = await Promise.all([
+            digest(owner.raw),digest(serialized),digest(JSON.stringify(receipt))]);
         if (!current(owner)) return {status:'unavailable'};
         if (!isReceipt(receipt) || predecessor!==receipt.predecessor || acknowledged!==receipt.acknowledged)
             return {status:'conflict'};
-        return {status:'recoverable',predecessor,acknowledged,serialized};
+        return {status:'recoverable',predecessor,acknowledged,receiptSha256,serialized};
     }
     async function inspectSettlement() {
         try {
@@ -126,19 +129,21 @@
     }
     async function reconcileSettlement(approval) {
         if (approval?.confirmed!==true || typeof approval.predecessor!=='string' || !HEX.test(approval.predecessor) ||
-            typeof approval.acknowledged!=='string' || !HEX.test(approval.acknowledged)) return false;
+            typeof approval.acknowledged!=='string' || !HEX.test(approval.acknowledged) ||
+            typeof approval.receiptSha256!=='string' || !HEX.test(approval.receiptSha256)) return false;
         // Capture scalar approval before crossing a lock or a durable read.
-        const {predecessor,acknowledged} = approval;
+        const {predecessor,acknowledged,receiptSha256} = approval;
         try {
             const owner = begin();
             return await lockOwner(owner,async () => {
                 const expected = await readSettlement(owner);
                 if (expected.status!=='recoverable' || expected.predecessor!==predecessor ||
-                    expected.acknowledged!==acknowledged) return false;
+                    expected.acknowledged!==acknowledged || expected.receiptSha256!==receiptSha256) return false;
                 return await settle(owner,expected.serialized,async () => {
                     const fresh = await readSettlement(owner);
                     return fresh.status==='recoverable' && fresh.predecessor===predecessor &&
-                        fresh.acknowledged===acknowledged && fresh.serialized===expected.serialized;
+                        fresh.acknowledged===acknowledged && fresh.receiptSha256===receiptSha256 &&
+                        fresh.serialized===expected.serialized;
                 });
             }) === true;
         } catch (_) { return false; }

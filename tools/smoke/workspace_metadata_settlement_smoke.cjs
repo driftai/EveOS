@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
-const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload} = require('../fixtures/storage/indexeddb_contracts.cjs');
+const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness} = require('../fixtures/storage/indexeddb_contracts.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
@@ -41,7 +41,6 @@ async function init(page,address,reload=false) {
         window.eveState = {links:[]};
     });
 }
-
 async function refuseChangedWitness(page, probe) {
     return page.evaluate(async approval => {
         const runtime=EveStorageRuntime, originalGuard=runtime.withAcknowledgedLocalGuard;
@@ -52,7 +51,7 @@ async function refuseChangedWitness(page, probe) {
             const receiptKey=key+':settlement-v1';
             const receipt=await db.get(receiptKey);
             captured=[db,receiptKey,receipt];
-            replaced=await db.set(receiptKey,{...receipt,acknowledged:'0'.repeat(64)});
+            replaced=await db.set(receiptKey,{...receipt,id:'0'.repeat(32)});
             return originalGuard(db,task,intent,key);
         };
         let refused;
@@ -154,6 +153,7 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     });
     assert.equal(pending.saved,false);
     assert.equal(pending.witness.status,'recoverable');
+    if (label==='file') pending.witness=await readLegacySettlementWitness(writer);
     await capture.writer(label+'-writer');
     await writer.close();
     const reopened=await openFixturePage(context);
@@ -171,7 +171,6 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     await collect(label+'-reopened');
     return settled;
 }
-
 async function exerciseDatasetGuard(page) {
     return page.evaluate(async ()=>{
         const api=EveWorkspaceMetadataGuard, state=window.eveState;
@@ -226,7 +225,9 @@ async function exerciseVersionChange(page) {
                 request.onsuccess=()=>resolve(request.result);
             });
             const [retained,record,receipt]=await Promise.all([read(key),read(written.key),read(written.receipt.key)]);
-            const approval={...receipt,confirmed:true};
+            const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(receipt)));
+            const receiptSha256=Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+            const approval={...receipt,receiptSha256,confirmed:true};
             return {held:window.__eveCoreStartupHold?.reason==='indexeddb-version-changed',
                 available:api.isAvailable(),intentCurrent:runtime.isOrdinaryWriteIntentCurrent(intent,key),
                 delayedWrite:await api.set(key,'retired',{ordinaryIntent:intent}),retained,
@@ -240,7 +241,6 @@ async function exerciseVersionChange(page) {
         }
     });
 }
-
 async function exerciseMissingIndexedDb(browser,label,address) {
     const context=await browser.newContext();
     try {

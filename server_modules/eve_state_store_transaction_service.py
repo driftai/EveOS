@@ -47,6 +47,14 @@ def parse_generation(token):
 REVISION_MARKER = ".eve-generation.json"
 
 
+def has_transaction_ownership(root):
+    """Retain a committed generation or an interrupted promotion for its owner."""
+    root = Path(root).resolve()
+    return exists(root / REVISION_MARKER) or (
+        root.parent.is_dir() and root != root.parent and exists(Transaction(root).control)
+    )
+
+
 def root_binding(root):
     return hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
 

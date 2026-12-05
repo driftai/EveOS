@@ -20,8 +20,15 @@ TARGET = re.compile(DESTINATION+TITLE)
 ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
 
 
-RAW_HTML_START = re.compile(r'^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
-RAW_HTML_END = re.compile(r'</(?:pre|script|style|textarea)>',re.IGNORECASE)
+RAW_HTML_START = re.compile(r'^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
+# GFM type 6 starts at a block tag and ends at the first blank line.
+BLOCK_TAGS = (
+    'address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt '
+    'fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link '
+    'main menu menuitem nav noframes ol optgroup option p param section source summary table tbody td tfoot th thead '
+    'title tr track ul'
+).split()
+BLOCK_HTML_START = re.compile(r'^ {0,3}</?(?:'+'|'.join(BLOCK_TAGS)+r')(?=[ \t>]|/>|$)',re.IGNORECASE)
 TICKS = re.compile(BACKTICK+'+')
 CODE_MASK = chr(31)
 
@@ -29,7 +36,8 @@ CODE_MASK = chr(31)
 def document_lines(lines):
     fence = None
     comment = False
-    raw_html = False
+    raw_html = None
+    block_html = False
     for number,line in enumerate(lines,1):
         match = FENCE.match(line)
         if fence:
@@ -41,8 +49,18 @@ def document_lines(lines):
             if '<!--' not in line and '-->' not in line:
                 comment = True
             continue
-        if raw_html or RAW_HTML_START.match(line):
-            raw_html = not RAW_HTML_END.search(line)
+        if block_html:
+            if line.strip(' \t'):
+                continue
+            block_html = False
+        if html := RAW_HTML_START.match(line):
+            raw_html = raw_html or html[1].lower()
+        if raw_html:
+            if f'</{raw_html}>' in line.lower():
+                raw_html = None
+            continue
+        if BLOCK_HTML_START.match(line):
+            block_html = True
             continue
         if match:
             fence = match[1]

@@ -369,7 +369,7 @@ A paragraph before an apparent definition
         self.write('docs/Document appendix.md',b'# Appendix\n')
         self.write('docs/links.md',b'[outside](../../outside.md)\n[inside](README.md)\n'
                    b'[appendix](<Document appendix.md>)\n[missing](<Missing appendix.md>)\n'
-                   b'<div>[example](<Ignored appendix.md>)</div>\n'
+                   b'<div>[example](<Ignored appendix.md>)</div>\n\n'
                    b'![image](<Ignored image.png>)\n[quoted](<Document appendix.md> "title")\n'
                    b'[missing from root](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n'
                    b'<PRE data-demo>\n[raw example](never.md)\n\n~~~\n[also raw](other.md)\n'

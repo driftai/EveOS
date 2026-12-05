@@ -234,7 +234,14 @@ revision preserves the local predecessor and refuses new writes. The separate ow
 IndexedDB context exercises readonly snapshots, guarded clear, conditional backups and
 pair rollback. Dataset adoption and shrinkage
 checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
-returns a status and, for a recoverable transition, the predecessor and acknowledged fingerprints.
-After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
-Recovery settles the local recovery mirror only. Data edits and a mismatched or missing
-settlement record require separate review.
+returns the predecessor, acknowledged payload and durable receipt fingerprints for a recoverable
+transition. After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
+A later receipt for the same payload requires fresh inspection. A legacy receipt can still be
+inspected and settled after reload. Recovery updates the local mirror only.
+
+`npm run --silent smoke:modular-storage-facade` exercises the production HTTP facade on disposable
+roots. Compatibility mode refuses access to a selected root with a transaction revision marker
+or an interrupted promotion. Legacy backups refuse to write inside those roots. The fixture verifies
+unchanged Store and selection bytes while ordinary legacy roots still accept legacy requests.
+These checks cover the current server. Older server binaries and clients sharing browser storage
+remain outside this boundary.

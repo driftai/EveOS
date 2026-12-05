@@ -47,6 +47,14 @@ def _hold_unread_post(handler, status, code):
     return _hold(handler, status, code)
 
 
+def _legacy_store_held(deps):
+    from server_modules.eve_state_store_transaction_service import has_transaction_ownership
+    try:
+        return has_transaction_ownership(deps()["get_active_store_root"]())
+    except (OSError, RuntimeError):
+        return True
+
+
 def dispatch_get(handler, path, query, facade, lock, tlo, agent, api, deps):
     from http import HTTPStatus
     if tlo(handler, path, query) or agent(handler, path, query): return True
@@ -72,6 +80,8 @@ def dispatch_get(handler, path, query, facade, lock, tlo, agent, api, deps):
                     return api(handler, path, query, deps())
             except Exception:
                 return _hold(handler, HTTPStatus.SERVICE_UNAVAILABLE, 'STORAGE_HELD')
+        if facade is None and path.startswith('/api/eve-state/modular/') and _legacy_store_held(deps):
+            return _hold(handler, HTTPStatus.CONFLICT, 'TRANSACTION_REQUIRED')
         return api(handler, path, query, deps())
 
 
@@ -127,6 +137,8 @@ def dispatch_post(handler, path, facade, lock, tlo, agent, api, deps):
                 return dispatch_snapshot(handler, path, facade)
             if path != '/api/eve-state/modular/save':
                 return _hold_unread_post(handler, HTTPStatus.CONFLICT, 'OPERATION_HELD')
+        if facade is None and path.startswith('/api/eve-state/modular/') and _legacy_store_held(deps):
+            return _hold_unread_post(handler, HTTPStatus.CONFLICT, 'TRANSACTION_REQUIRED')
         return api(handler, path, deps())
 
 

@@ -156,8 +156,8 @@ def handle_post_request(handler, path, deps):
                 folder_id=folder_id,
                 bookmark_id=bookmark_id,
             )
-            destination_root = resolve_destination_path(destination_path)
-            destination_root = ensure_destination_ready(destination_root, overwrite=overwrite, layer=layer)
+            requested_destination = resolve_destination_path(destination_path)
+            destination_root = ensure_destination_ready(requested_destination, overwrite=overwrite, layer=layer)
             if layer == "card":
                 result = write_card_layer_backup_to_root(
                     layer_state,

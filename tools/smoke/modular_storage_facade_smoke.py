@@ -202,7 +202,7 @@ class HelperContracts(unittest.TestCase):
 def actual_case(source, case, mode):
     assert Path.cwd().resolve()==case and source!=case and source not in case.parents
     install_scope(source)
-    os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='0' if mode=='legacy' else '1'
+    os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='0' if mode.startswith('legacy') else '1'
     from server_modules import eve_state_store_transaction as core, eve_state_store_io_write as wr, eve_state_store_runtime as rt
     from server_modules.eve_state_store_session import save_store_settings
     default=case/'data'/'modular-state';settings=case/'data'/'modular-store-settings.json';default.parent.mkdir()
@@ -223,7 +223,38 @@ def actual_case(source, case, mode):
             if mode=='new-promoted':tx.stage.rename(active)
     elif mode=='corrupt':
         write(default,'fallback');settings.write_text('{',encoding='utf8')
-    if mode=='api': write(other,'other')
+    if mode=='legacy-owned':
+        # First run the production transactional writer, then reconstruct the
+        # production module with the compatibility setting over the same root.
+        import importlib
+        write(active,'initial')
+        save_store_settings(settings.parent,settings,1,active)
+        os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='1'
+        from server_modules import eve_state_store as writer
+        token=writer._TRANSACTION_FACADE.load()[1]['generation']
+        committed=writer._TRANSACTION_FACADE.save(payload('committed'),expected=token)
+        assert committed['status']['generation']!=token
+        owned_before=core.scan(active)
+        os.environ['EVEOS_STORAGE_TRANSACTION_GATE']='0'
+        importlib.reload(writer)
+    elif mode=='legacy-interrupted':
+        write(default,'unrelated')
+        write(active,'original')
+        save_store_settings(settings.parent,settings,1,active,requested_path=default)
+        interrupted=core.Transaction(active)
+        interrupted.control.mkdir()
+        write(interrupted.stage,'successor')
+        interrupted.write_plan(interrupted.snapshot(active),interrupted.snapshot(interrupted.stage))
+        active.rename(interrupted.backup)
+        owned_before=core.scan(interrupted.control)
+    elif mode=='legacy-backup':
+        from server_modules.eve_state_store_transaction_service import write_revision_marker
+        write(default,'source')
+        write(active,'protected target')
+        write_revision_marker(active)
+        owned_before=core.scan(active)
+    elif mode=='api':
+        write(other,'other')
     before_settings=settings.read_bytes() if settings.exists() else None
     fallback=core.scan(default) if default.exists() else None
     from server_modules import eve_state_store as facade
@@ -250,6 +281,24 @@ def actual_case(source, case, mode):
                 expect(200,'progress');assert settings.read_bytes()==before_settings and core.scan(default)==fallback
                 if mode=='ambiguous':assert (tx.control/'unknown').read_text()=='preserve'
                 if mode=='scoped':assert not any(active.rglob('*.dex-lock'))
+            elif mode in ('legacy-owned','legacy-interrupted'):
+                assert facade.get_active_store_root()==active
+                for path,body in (
+                    ('load',None),('status',None),('path',{'path':str(default)}),
+                    ('save',payload('legacy')),('normalize-filenames',{}),('import-layer',{}),
+                ):
+                    assert expect(409,path,body)['code']=='TRANSACTION_REQUIRED'
+                expect(200,'progress')
+                assert settings.read_bytes()==before_settings
+                if mode=='legacy-interrupted':
+                    assert not active.exists() and core.scan(interrupted.control)==owned_before
+                    assert core.scan(default)==fallback
+                else:
+                    assert core.scan(active)==owned_before
+            elif mode=='legacy-backup':
+                for overwrite in (True,False):
+                    expect(400,'backup-layer',{'layer':'store','destinationPath':str(active),'overwrite':overwrite})
+                assert core.scan(active)==owned_before and core.scan(default)==fallback
             elif mode in ('legacy','original'):
                 expect(200,'save',payload('legacy'));loaded=expect(200,'load');assert label(loaded['state'])=='legacy'
                 assert 'generation' not in loaded['status']
@@ -285,7 +334,7 @@ def actual_case(source, case, mode):
                 assert label(expect(200,'load')['state'])==label(winning['state'])
             else:raise ValueError(mode)
         finally:server.shutdown();thread.join(5)
-    print('ACTUAL_FACADE_CASE_PASS '+mode,flush=True)
+    print(f'ACTUAL_FACADE_CASE_PASS {mode} pid={os.getpid()} port={server.server_port}',flush=True)
 
 
 class ActualFacadeContracts(unittest.TestCase):
@@ -308,6 +357,9 @@ class ActualFacadeContracts(unittest.TestCase):
     def test_actual_scoped_startup_hold(self):self.run_case('scoped')
     def test_actual_corrupt_settings_hold(self):self.run_case('corrupt')
     def test_actual_legacy_disabled(self):self.run_case('legacy')
+    def test_legacy_holds_transaction_owned_store(self):self.run_case('legacy-owned')
+    def test_legacy_preserves_interrupted_promotion(self):self.run_case('legacy-interrupted')
+    def test_legacy_cannot_overwrite_transaction_owned_backup(self):self.run_case('legacy-backup')
 
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='--case':actual_case(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve(),sys.argv[4])

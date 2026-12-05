@@ -132,4 +132,19 @@ async function verifyRetiredRevisionAfterReload(previous,page,reopen) {
     return {schemaIncompatible:true,localPredecessorPreserved:true,durableWriteRefused:true};
 }
 
-module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload};
+async function readLegacySettlementWitness(page) {
+    return page.evaluate(async ()=>{
+        const db=window.IDBStore, api=window.EveWorkspaceMetadataGuard;
+        const key=(await db.keys()).find(name=>name.endsWith(':settlement-v1'));
+        const receipt=await db.get(key);
+        if (receipt?.schema!=='eveos.workspace-metadata.settlement.v2') throw Error('Fixture requires an acknowledged receipt');
+        const {id,...legacy}=receipt;
+        legacy.schema='eveos.workspace-metadata.settlement.v1';
+        if (!await db.set(key,legacy)) throw Error('Fixture could not retain the legacy receipt');
+        const witness=await api.inspectSettlement();
+        if (witness.status!=='recoverable') throw Error('Legacy durable acknowledgment was not recoverable');
+        return witness;
+    });
+}
+
+module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness};

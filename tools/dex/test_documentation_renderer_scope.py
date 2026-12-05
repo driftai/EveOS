@@ -36,6 +36,36 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         ]
         self.assertEqual(list(link_destinations(lines)),[(6,'/docs/live.md')])
 
+    def test_block_html_ends_at_blank_line_and_does_not_leak_fence_or_reference(self):
+        lines = [
+            ' <DETAILS class="example">',
+            '[literal](hidden.md)',
+            '~~~',
+            '[named]: hidden.md',
+            ' \t',
+            '[real](visible.md) [undefined][named]',
+            '',
+            '</details>',
+            '[still literal](hidden.md)',
+            '',
+            '<div-input>',
+            '',
+            '[ordinary](other.md)',
+        ]
+        self.assertEqual(list(link_destinations(lines)),[(6,'visible.md'),(13,'other.md')])
+
+    def test_raw_html_closes_only_with_its_matching_tag(self):
+        lines = [
+            '<PRE>',
+            '</script>',
+            '',
+            '<style>',
+            '[inside the pre](hidden.md)',
+            '</pRe>',
+            '[real](visible.md)',
+        ]
+        self.assertEqual(list(link_destinations(lines)),[(7,'visible.md')])
+
     def test_unsupported_multiline_span_keeps_paragraph_unknown(self):
         lines = [
             'Text before '+BACKTICK+'literal',

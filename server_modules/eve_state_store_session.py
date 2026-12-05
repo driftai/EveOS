@@ -127,6 +127,10 @@ def load_store_settings_path(default_store_root, settings_file, resolve_raw_path
     requested_path = resolve_raw_path(requested) if str(requested or "").strip() else None
     active_path = resolve_raw_path(active) if str(active or "").strip() else None
 
+    if active_path:
+        from server_modules.eve_state_store_transaction_service import has_transaction_ownership
+        if has_transaction_ownership(active_path):
+            return active_path, False
     if requested_path and requested_path.exists():
         return requested_path, False
     if active_path and active_path.exists():
