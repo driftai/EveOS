@@ -67,8 +67,6 @@ function workerMessage(worker) {
 
 async function main() {
     const spec = JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
-    const pageCallbacks=spec.pageCallbackPath ? require('../fixtures/storage/statement_callbacks.cjs').begin(
-        spec.sources.find(row=>row.path===spec.pageCallbackPath)) : null;
     const session = new inspector.Session();
     session.connect();
     const send = transport(session);
@@ -89,6 +87,9 @@ async function main() {
         assert.equal((await workerMessage(worker)).ready,true,'Statement point recorder did not start');
         worker.unref();
     }
+    const callbackPaths=spec.pageCallbackPaths || (spec.pageCallbackPath ? [spec.pageCallbackPath] : []);
+    const pageCallbacks=callbackPaths.length ? require('../fixtures/storage/statement_callbacks.cjs').begin(
+        callbackPaths.map(path=>spec.sources.find(row=>row.path===path))) : null;
     process.once('beforeExit',async ()=>{
         try {
             if (process.exitCode) return;
@@ -115,8 +116,10 @@ async function main() {
                 worker.postMessage('collect');
                 rows.push(...(await result).rows);
             }
+            const byPath=pageCallbacks?.();
             fs.writeFileSync(spec.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-                statementPoints:!!worker,rows,pageCallbacks:pageCallbacks?.()}),{flag:'wx'});
+                statementPoints:!!worker,rows,pageCallbacksByPath:byPath,
+                pageCallbacks:byPath?.[spec.pageCallbackPath]}),{flag:'wx'});
         } catch (error) {
             console.error('DEX_RUNTIME_INSPECTOR_FAILED '+error.message);
             process.exitCode=1;

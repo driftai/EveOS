@@ -62,7 +62,48 @@ python -B tools/dex/dex.py build-cell-registry --repo . --ledger <ledger> --ledg
 
 Repeat `--cohort` for disjoint producer packets. The builder replays each packet and checks database integrity and foreign keys before publishing a fresh file. Use `query --registry <file> --term <path-or-id>` for the active inventory. The SQLite `assessment_queue` view links producer clauses to cell revisions and exact packet pins. The lineage tables retain reserved identities and parent relationships. Admission still uses the operator-anchored registry below.
 
+### Resumable bulk assessment
+
+Use the exact draft registry and its native advisory scorecard. On the first
+run, DEX creates a working copy outside the checkout. Reuse the same command
+and output to resume.
+
+```powershell
+python -B tools/dex/dex.py assess-cell-registry --repo . --ref <commit> --registry <sealed-registry.sqlite3> --registry-sha256 <pin> --scorecard <advisory-directory> --scorecard-sha256 <summary-pin> --out <working-registry.sqlite3> --batch-size 256
+```
+
+Use `--max-batches` to stop after a known number of atomic batches. The report
+includes per-clause counts, method-specific measured units, witness bytes and
+invocation throughput. The `assessment_obligations` view enumerates every
+active ID and clause with its original producer disposition, current bulk
+status, revision, next evidence and optional witness digest. The
+`bulk_witnesses` table deduplicates bounded observations under the exact
+scorecard pin. Bounded findings and lexical candidates require their own
+adjudication. The existing producer-assessment and signed-admission contracts
+control review readiness. Resuming with changed input or evaluator pins
+requires a fresh working copy.
+
 ### Authenticated local admission registry
+
+Run [Prepare-AdmissionTrust.ps1](Prepare-AdmissionTrust.ps1) with independently
+obtained OpenSSH Ed25519 public keys. Each holder generates and retains their
+private key using their own key directory. The operator verifies public-key
+fingerprints through each holder and retains the trust pins separately from the
+admission registry. The helper prepares public inputs for operator review.
+
+```powershell
+./tools/dex/Prepare-AdmissionTrust.ps1 -ProducerPrincipal <exact-producer> -ProducerPublicKey <producer.pub> -ReviewerPrincipal <reviewer> -ReviewerPublicKey <reviewer.pub> -AdmitterPrincipal <admitter> -AdmitterPublicKey <admitter.pub> -RegistryId <id> -RegistryPath <external-absolute-future-registry.sqlite3> -OutputDirectory <fresh-external-authority-directory>
+```
+
+Use the exact producer name in each packet. The helper accepts multiple names
+for the same producer when the operator has verified that relationship. Keep
+the three signing keys separately controlled. Review the generated
+`operator-review.json`, `allowed_signers` and `registry-anchor.json` before
+using their pins. Restore the original separately retained anchor and registry
+head during recovery and replay the retained receipt. A key change requires
+an explicit operator migration. Preserve the prior signed history and pins
+through that process.
+
 
 Supply `--registry-anchor` and `--registry-anchor-sha256` for an operator-held JSON anchor with schema `eveos.dex.registry-anchor.v1`, `registryId`, canonical absolute `registryPath` and `allowedSignersSha256`. Initialize with `--expected-registry-head EMPTY` only during authorized onboarding. On later registrations, pass the last externally retained receipt digest. Keep that digest separately from the database. A retry after database commit can recover the same receipt using its predecessor. Registration stores the exact signed messages, detached signatures and trusted signer bytes atomically. Preserve the original anchor when checking rollback or replacement. Legacy import and signer-policy rotation require an explicit operator migration.
 
@@ -95,7 +136,8 @@ Each supported bounded population has its own denominator and evidence coverage.
 For the registered held, active and metadata Store smokes, use
 `capture-statement-execution --repo . --ledger <ledger> --flow-parser <pinned Acorn> --fixture <registered name> --path <exact smoke path> --out <new external directory>`.
 The direct runner captures Node entries and Chromium default-world entries from unique
-literal `page.evaluate` callbacks. Callback bytes, source spans and offsets remain in
+literal `page.evaluate` callbacks. The workspace metadata fixture also registers
+its exact IndexedDB contract helper as a callback source. Callback bytes, source spans and offsets remain in
 the receipt. Aliases, duplicate callback text, relocated points, unsupported dynamic
 code and unobserved branches receive no callback witness. An exact callee or member position
 inside an evaluated expression can witness entry into its owning statement.

@@ -1,0 +1,72 @@
+"""Project source-bound scorecard observations into bounded bulk clause evidence."""
+from collections import defaultdict
+
+from advisory_health import MEASURES, bounds
+from cell_review import CLAUSES, canonical, require, sha
+
+NEXT_EVIDENCE = {
+    'categorization':'Verify functional ownership, effective contexts and legitimate multi-context membership.',
+    'contract-divergence':'Compare actual inputs, results, error behavior and authority at matching interfaces.',
+    'dead-code':'Verify unobserved paths, dynamic entry, deferred work and justified dormant behavior.',
+    'dead-file':'Verify external, dynamic, recovery and dormant use before deciding retirement.',
+    'documentation-vitality':'Verify accuracy, functional coverage and renderer-dependent destinations.',
+    'dup-code':'Review behavioral equivalence, ownership, call sites and intentional redundancy.',
+    'fragmentation':'Review ownership and coordination across candidate writers, callers and functional contexts.',
+    'outdated-code':'Verify current consumers, supported replacements, compatibility and retirement evidence.',
+    'structural-hygiene':'Review responsibility boundaries, coupling and exceptions to physical measurements.',
+    'test-vitality':'Map actual assertions and counterexamples to each supported behavior and environment.',
+}
+assert NEXT_EVIDENCE.keys() == CLAUSES
+
+GROUP_METHODS = {
+    'multiple-state-writers':'fragmentation',
+    'competing-global-owners':'fragmentation',
+    'shared-api-literal':'contract-divergence',
+}
+
+
+def group_index(candidates, known):
+    index = defaultdict(lambda: defaultdict(list))
+    for group in candidates['groups']:
+        kind = group['kind']
+        if kind not in GROUP_METHODS:
+            continue
+        members = group['members']
+        require(len(set(members)) == len(members) and set(members) <= known,
+                'Bulk source group contains invalid or duplicate members')
+        for cell in members:
+            index[cell][GROUP_METHODS[kind]].append(
+                dict(method=kind, group=group['id'], population=len(members)))
+    return index
+
+
+def project(row, groups):
+    """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
+    advisory = row['advisory']
+    populations = defaultdict(dict)
+    for method, outcomes in advisory['populations'].items():
+        definition = MEASURES.get(method)
+        require(definition is not None,'Unknown bounded scorecard evidence method')
+        counts = bounds(outcomes, thresholds=False)
+        populations[definition['clause']][method] = {
+            key:counts[key] for key in ('eligible','beneficial','adverse','unknown','dormant','complementary','excluded')
+        }
+    candidates = {clause:list(items) for clause,items in groups.items()}
+    if row['category'] != 'unclassified':
+        candidates['categorization'] = [dict(method='native-classification',category=row['category'],
+            functionalMemberships=row['functionalMemberships'])]
+    if shape := advisory.get('definitionOverlap'):
+        candidates['dup-code'] = [dict(method='parsed-definition-overlap',**shape)]
+    if deprecated := advisory.get('deprecationLines'):
+        candidates['outdated-code'] = [dict(method='source-deprecation-annotation',lines=deprecated)]
+    records = []
+    for clause in sorted(populations.keys() | candidates.keys()):
+        measures = populations.get(clause,{})
+        observations = sorted(candidates.get(clause,()),key=canonical)
+        measured = sum(counts['beneficial']+counts['adverse'] for counts in measures.values())
+        adverse = any(counts['adverse'] for counts in measures.values())
+        status = ('BOUNDED_FINDING' if adverse else 'BOUNDED_MEASURED' if measured else
+                  'CANDIDATE' if observations else 'UNRESOLVED')
+        witness = canonical(dict(clause=clause, populations=measures, candidates=observations))
+        records.append((clause,status,measured,sha(witness),witness))
+    return records

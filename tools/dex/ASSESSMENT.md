@@ -111,8 +111,11 @@ collapsed references, and the file portion of a simple fragment link. Reference 
 must follow a supported block boundary, such as a blank line or an ATX heading. Apparent
 definitions interrupting a paragraph receive no witness. Literal HTML blocks beginning with
 `pre`, `script`, `style` or `textarea` are skipped through their closing line.
-Fragments, multiline titles, examples,
-absolute and external paths, directory links, and other renderer constructs require separate evidence.
+Matched same-line inline code spans permit surrounding links and code-styled link
+labels. A paragraph with unsupported delimiters stays outside the measurement.
+The code-span boundary follows the [GitHub Flavored Markdown specification](https://github.github.com/gfm/#code-spans).
+Fragments, multiline titles, examples, absolute and external paths, directory links,
+and other renderer constructs require separate evidence.
 
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
 `--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,

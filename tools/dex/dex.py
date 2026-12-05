@@ -57,6 +57,14 @@ def main():
     cell_registry.add_argument('--ledger-sha256',required=True)
     cell_registry.add_argument('--flow-parser',type=Path)
     cell_registry.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
+    bulk = sub.add_parser('assess-cell-registry',help='Apply pinned bounded observations in resumable registry batches')
+    for name in ('repo','registry','scorecard','out'):
+        bulk.add_argument('--'+name,type=Path,required=True)
+    bulk.add_argument('--ref',default='HEAD')
+    for name in ('registry-sha256','scorecard-sha256'):
+        bulk.add_argument('--'+name,required=True)
+    bulk.add_argument('--batch-size',type=int,default=256)
+    bulk.add_argument('--max-batches',type=int)
     merge = sub.add_parser('reconcile-ledgers')
     for name in ('repo','base-ledger','left-ledger','right-ledger','out'):
         merge.add_argument('--'+name,type=Path,required=True)
@@ -165,6 +173,11 @@ def main():
         from cell_registry import build
         result=build(args.repo,args.ref,args.ledger,args.ledger_sha256,args.out,parser=args.flow_parser,
                      cohorts=[(Path(folder),pin) for folder,pin in args.cohort])
+        print(json.dumps(result,sort_keys=True))
+    elif args.command=='assess-cell-registry':
+        from bulk_assessment import apply
+        result=apply(args.repo,args.ref,args.registry,args.registry_sha256,args.scorecard,args.scorecard_sha256,
+                     args.out,batch_size=args.batch_size,max_batches=args.max_batches)
         print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches

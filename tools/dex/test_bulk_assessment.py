@@ -1,0 +1,127 @@
+"""Check bulk evidence boundaries and interrupted registry work."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from bulk_assessment import advance, apply
+from cell_registry import SCHEMA
+from cell_review import canonical, sha
+from registry import build, connect_readonly
+
+
+class BulkAssessmentTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory(prefix='dex-bulk-test-')
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        self.repo = root/'repo'
+        self.repo.mkdir()
+        self.source = root/'sealed.sqlite3'
+        self.output = root/'working.sqlite3'
+        self.scorecard = root/'scorecard'
+        self.scorecard.mkdir()
+        commit,tree,ledger = 'a'*40,'b'*40,'e'*64
+        cells = []
+        score_rows = []
+        for identity,category,population in (
+            ('a','source-candidate',{'registered-functional-use':{'unknown':1},
+                                     'first-party-line-policy':{'beneficial':1}}),
+            ('b','source-candidate',{'first-party-line-policy':{'adverse':1},
+                                     'direct-suite-reachability':{'beneficial':1,'unknown':3}}),
+            ('c','unclassified',{}),
+        ):
+            path,revision = identity+'.js','c'*40
+            cells.append((identity,path,revision,'100644',12,'test',category,'source','draft-ledger','fixture',1,'not-assessed'))
+            score_rows.append(dict(id=identity,path=path,revision=revision,mode='100644',subsystem='test',category=category,
+                functionalMemberships=1,advisory=dict(populations=population)))
+        build(self.source,commit,tree,cells)
+        with closing(sqlite3.connect(self.source)) as db, db:
+            db.executescript(SCHEMA)
+            db.execute('INSERT INTO evidence VALUES (?,?,?)',(ledger,'PRODUCER_DRAFT',10))
+            db.execute('INSERT INTO producer_assessments VALUES (?,?,?,?,?,?,?,?,?)',
+                       ('a','structural-hygiene','READY_FOR_REVIEW','id','scope','packet','release','manual',0))
+        raw = b''.join(canonical(row) for row in score_rows)
+        candidates = canonical(dict(groups=[dict(kind='shared-api-literal',id='known',members=['a','b'])]))
+        (self.scorecard/'cell-scorecard.jsonl').write_bytes(raw)
+        (self.scorecard/'advisory-candidates.json').write_bytes(candidates)
+        summary=canonical(dict(advisory=dict(schema='eveos.dex.advisory.v1'),commit=commit,tree=tree,ledgerSha256=ledger,
+            activeCells=3,cellRowsSha256=sha(raw),artifactHashes={'cell-scorecard.jsonl':sha(raw),
+                                                                'advisory-candidates.json':sha(candidates)}))
+        (self.scorecard/'summary.json').write_bytes(summary)
+        self.registry_pin = sha(self.source.read_bytes())
+        self.score_pin = sha(summary)
+        fake = patch('bulk_assessment.git', side_effect=lambda repo,*args: tree.encode() if args[-1].endswith('^{tree}') else commit.encode())
+        self.addCleanup(fake.stop)
+        fake.start()
+
+    def run_bulk(self, **options):
+        return apply(self.repo,'HEAD',self.source,self.registry_pin,self.scorecard,self.score_pin,self.output,**options)
+
+    def test_exact_cartesian_census_resume_and_bounds(self):
+        partial = self.run_bulk(batch_size=1,max_batches=1)
+        self.assertEqual((partial['obligations'],partial['processedCells'],partial['complete']),(30,1,False))
+        self.assertEqual(partial['clauses']['structural-hygiene']['producer'],{'READY_FOR_REVIEW':1,'UNASSESSED':2})
+        self.assertEqual(partial['clauses']['dead-code']['bulk'],{'PENDING':2,'UNRESOLVED':1})
+        finished = self.run_bulk(batch_size=2)
+        self.assertTrue(finished['complete'])
+        self.assertEqual(finished['run']['cellsProcessed'],2)
+        self.assertEqual(finished['wholeClauseDecisionsAdded'],0)
+        with closing(connect_readonly(self.output)) as db:
+            states={(r[0],r[1]):(r[2],r[3]) for r in db.execute(
+                'SELECT cell,clause,bulk_status,measured_units FROM assessment_obligations')}
+            self.assertEqual(len(states),30)
+            self.assertEqual(states['a','structural-hygiene'],('PRODUCER_PACKET',0))
+            self.assertEqual(states['a','dead-file'],('UNRESOLVED',0))
+            self.assertEqual(states['b','structural-hygiene'],('BOUNDED_FINDING',1))
+            self.assertEqual(states['b','dead-code'],('BOUNDED_MEASURED',1))
+            self.assertEqual(states['b','contract-divergence'],('CANDIDATE',0))
+            self.assertEqual(states['c','categorization'],('UNRESOLVED',0))
+        repeated = self.run_bulk()
+        self.assertEqual(repeated['run']['cellsProcessed'],0)
+        self.assertEqual(repeated['clauses'],finished['clauses'])
+        self.assertEqual(sha(self.source.read_bytes()),self.registry_pin)
+
+    def test_concurrent_batches_advance_the_shared_cursor_once(self):
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures=[workers.submit(self.run_bulk,batch_size=1) for _ in range(2)]
+            reports=[task.result(timeout=15) for task in futures]
+        self.assertEqual(sum(report['run']['cellsProcessed'] for report in reports),3)
+        self.assertTrue(all(report['complete'] for report in reports))
+
+    def test_wrong_input_pins_and_changed_working_rows_fail_closed(self):
+        pin,self.score_pin = self.score_pin,'0'*64
+        with self.assertRaisesRegex(ValueError,'Bulk input digest'):
+            self.run_bulk()
+        self.assertFalse(self.output.exists())
+        self.score_pin=pin
+        self.run_bulk(batch_size=1,max_batches=1)
+        with closing(sqlite3.connect(self.output)) as db, db:
+            db.execute("UPDATE bulk_clause_evidence SET status='CANDIDATE' WHERE clause='dead-file'")
+        with self.assertRaisesRegex(ValueError,'evidence differs'):
+            self.run_bulk()
+        with closing(connect_readonly(self.output)) as db:
+            self.assertEqual(db.execute('SELECT processed_cells FROM bulk_checkpoint').fetchone()[0],1)
+
+    def test_batch_failure_rolls_back_cursor_and_witnesses(self):
+        self.run_bulk(batch_size=1,max_batches=1)
+        with closing(sqlite3.connect(self.output)) as db, db:
+            initial=db.execute('SELECT count(*) FROM bulk_witnesses').fetchone()
+        def interrupted(db,*args):
+            db.execute("""CREATE TEMP TRIGGER fixture_interrupt BEFORE INSERT ON bulk_clause_evidence
+                       WHEN new.cell='b' BEGIN SELECT RAISE(ABORT,'fixture interrupted'); END""")
+            return advance(db,*args)
+        with patch('bulk_assessment.advance',side_effect=interrupted):
+            with self.assertRaisesRegex(sqlite3.IntegrityError,'fixture interrupted'):
+                self.run_bulk()
+        with closing(sqlite3.connect(self.output)) as db, db:
+            self.assertEqual(db.execute('SELECT processed_cells FROM bulk_checkpoint').fetchone(),(1,))
+            self.assertEqual(db.execute('SELECT count(*) FROM bulk_witnesses').fetchone(),initial)
+        self.assertTrue(self.run_bulk()['complete'])
+
+
+if __name__=='__main__':
+    unittest.main()

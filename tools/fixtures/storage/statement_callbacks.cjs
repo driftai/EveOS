@@ -6,23 +6,27 @@ const {resolve}=require('node:path');
 const {exactStatementPoints}=require('./statement_points.cjs');
 
 const sha = text=>createHash('sha256').update(text,'utf8').digest('hex');
-let fixture;
+const fixtures = new Map();
 
-function begin(source) {
-    const text=readFileSync(source.absolute,'utf8').replace(/^\uFEFF/,'');
-    if (sha(text)!==source.sha256) throw Error('Callback fixture source changed');
-    fixture={path:source.path,absolute:resolve(source.absolute),text,observed:new Map()};
-    return ()=>[...fixture.observed.values()].filter(entry=>entry.points.size).map(entry=>({
-        start:entry.start,end:entry.end,sha256:entry.sha256,points:[...entry.points].sort((a,b)=>a-b)
-    })).sort((a,b)=>a.start-b.start);
+function begin(sources) {
+    for (const source of sources) {
+        const absolute=resolve(source.absolute);
+        const text=readFileSync(absolute,'utf8').replace(/^\uFEFF/,'');
+        if (sha(text)!==source.sha256 || fixtures.has(absolute)) throw Error('Invalid callback fixture source');
+        fixtures.set(absolute,{path:source.path,text,observed:new Map()});
+    }
+    return ()=>Object.fromEntries([...fixtures.values()].map(({path,observed})=>[
+        path,[...observed.values()].filter(entry=>entry.points.size).map(entry=>({
+            start:entry.start,end:entry.end,sha256:entry.sha256,points:[...entry.points].sort((a,b)=>a-b)
+        })).sort((a,b)=>a.start-b.start)
+    ]));
 }
 
-function sourceSpan(text,callback,call,absolute) {
+function sourceSpan(text,callback,line) {
     const start=text.indexOf(callback);
     if (start<0 || text.indexOf(callback,start+1)!==-1) return null;
-    if (!call || resolve(call[1])!==absolute) return null;
     const before=text.slice(0,start).split(/\r\n|[\r\n\u2028\u2029]/);
-    if (before.length!==Number(call[2]) || !/\.evaluate\([ \t]*$/.test(before.at(-1))) return null;
+    if (before.length!==line || !/\.evaluate\([ \t]*$/.test(before.at(-1))) return null;
     return {start,end:start+callback.length,sha256:sha(callback),points:new Set()};
 }
 
@@ -34,9 +38,7 @@ function eligible(event) {
 
 async function fixturePage(context) {
     const page=await context.newPage();
-    if (!fixture) return page;
-
-    const {text,path,absolute,observed}=fixture;
+    if (!fixtures.size) return page;
     const pending=new Map(), scripts=new Map(), bindings=new Map();
     const cdp=await context.newCDPSession(page);
     cdp.on('Debugger.scriptParsed',event=>{ if (eligible(event)) scripts.set(event.scriptId,event); });
@@ -48,11 +50,11 @@ async function fixturePage(context) {
         if (!event || !pending.size) return null;
         const {scriptSource}=await cdp.send('Debugger.getScriptSource',{scriptId:id});
         const wrapped=scriptSource.startsWith('(') && scriptSource.endsWith(')');
-        const shift=wrapped ? 1 : 0;
-        const callback=pending.get(scriptSource) || (wrapped && pending.get(scriptSource.slice(1,-1)));
-        if (!callback) return null;
-        const binding={path,sha256:sha(scriptSource),callback,shift};
-        if (pending.has(scriptSource)) binding.shift=0;
+        const direct=pending.get(scriptSource);
+        const matches=direct || (wrapped && pending.get(scriptSource.slice(1,-1)));
+        if (matches?.length!==1) return null;
+        const [{path,callback}]=matches;
+        const binding={path,sha256:sha(scriptSource),callback,shift:direct ? 0 : 1};
         bindings.set(id,binding);
         return binding;
     },null,(binding,offset)=>{
@@ -70,14 +72,20 @@ async function fixturePage(context) {
         const site=frame.stack.split('\n')[1] || '';
         const call=site.match(/^\s*at .+? \((.+):(\d+):(\d+)\)$/) ||
             site.match(/^\s*at (?:async )?(.+):(\d+):(\d+)$/);
-        const span=sourceSpan(text,callback,call,absolute);
+        const fixture=call && fixtures.get(resolve(call[1]));
+        if (!fixture) return evaluate(fn,arg);
+        const {text,path,observed}=fixture;
+        const span=sourceSpan(text,callback,Number(call[2]));
         if (!span) return evaluate(fn,arg);
         const found=observed.get(span.start) || span;
         observed.set(found.start,found);
-        pending.set(callback,found);
+        const invocation={path,callback:found};
+        pending.set(callback,[...(pending.get(callback) || []),invocation]);
         try { return await evaluate(fn,arg); }
         finally {
-            pending.delete(callback);
+            const remaining=pending.get(callback).filter(entry=>entry!==invocation);
+            if (remaining.length) pending.set(callback,remaining);
+            else pending.delete(callback);
             await collect();
         }
     };

@@ -22,6 +22,8 @@ ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
 
 RAW_HTML_START = re.compile(r'^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
 RAW_HTML_END = re.compile(r'</(?:pre|script|style|textarea)>',re.IGNORECASE)
+TICKS = re.compile(BACKTICK+'+')
+CODE_MASK = chr(31)
 
 
 def document_lines(lines):
@@ -45,12 +47,53 @@ def document_lines(lines):
         if match:
             fence = match[1]
             continue
+        if line.lstrip(' ').startswith('<!--') and not line.startswith(('    ',chr(9))):
+            comment = '-->' not in line
+            continue
         if '<!--' in line and BACKTICK not in line and not line.startswith(('    ',chr(9))):
             comment = line.rfind('<!--') > line.rfind('-->')
             continue
-        if line.startswith(('    ',chr(9))) or BACKTICK in line:
+        if line.startswith(('    ',chr(9))):
             continue
         yield number,line
+
+
+def inline_code_mask(line):
+    runs = list(TICKS.finditer(line))
+    if not runs:
+        return line
+    next_close, length_indexes = {},{}
+    for index in reversed(range(len(runs))):
+        length = len(runs[index][0])
+        next_close[index] = length_indexes.get(length)
+        length_indexes[length] = index
+    parts, offset, cursor = [],0,0
+    while cursor<len(runs):
+        opening = runs[cursor]
+        closing = next_close[cursor]
+        if closing is None or (opening.start()>0 and line[opening.start()-1]==chr(92)):
+            return None
+        end = runs[closing].end()
+        if '<' in line[opening.start():end] or '>' in line[opening.start():end]:
+            return None
+        parts.extend((line[offset:opening.start()],CODE_MASK*(end-opening.start())))
+        offset,cursor = end,closing+1
+    return ''.join([*parts,line[offset:]])
+
+
+def inline_safe_lines(lines):
+    paragraph = []
+    previous = 0
+    for number,line in document_lines(lines):
+        if number!=previous+1 or not line.strip():
+            if all(value is not None for _,value in paragraph):
+                yield from paragraph
+            paragraph = []
+        if line.strip():
+            paragraph.append((number,inline_code_mask(line)))
+        previous = number
+    if all(value is not None for _,value in paragraph):
+        yield from paragraph
 
 
 def reference_key(value):
@@ -58,13 +101,13 @@ def reference_key(value):
 
 
 def link_destinations(lines):
-    relevant=list(document_lines(lines))
+    relevant=list(inline_safe_lines(lines))
     continued_definitions=set()
     references={}
     definition_lines=set()
     for number,line in relevant:
         definition=REFERENCE_DEFINITION.fullmatch(line)
-        if definition:
+        if definition and CODE_MASK not in definition[1]:
             definition_lines.add(number)
             key=reference_key(definition[1])
             previous = lines[number-2] if number>1 else ''
@@ -82,7 +125,7 @@ def link_destinations(lines):
             continue
         targets=[(link.start(),link['plain'] or link['wrapped']) for link in inline]
         targets.extend((link.start(),references.get(reference_key(link[2] or link[1])))
-                       for link in REFERENCE_USE.finditer(remaining))
+                       for link in REFERENCE_USE.finditer(remaining) if CODE_MASK not in link[0])
         for _,target in sorted(targets,key=lambda row:row[0]):
             if target and not target.startswith('/'):
                 yield number,target

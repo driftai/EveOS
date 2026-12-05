@@ -23,6 +23,7 @@ NODE_FIXTURES = {
     'active-store-generation':'tools/smoke/active_store_generation_smoke.cjs',
     'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
 }
+CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/indexeddb_contracts.cjs'}}
 NODE_INPUTS = (
     'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
     'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',
@@ -33,6 +34,10 @@ NODE_INPUTS = (
     'tools/fixtures/storage/statement_callbacks.cjs',
     'tools/fixtures/storage/indexeddb_contracts.cjs',
 )
+
+
+def callback_sources(fixture):
+    return {NODE_FIXTURES[fixture],*CALLBACK_INPUTS.get(fixture,())} if fixture in NODE_FIXTURES else set()
 
 
 def regular(entries):
@@ -197,12 +202,11 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         else:
             paths = fixture_files(fixture,exact)
             point_evidence=fixture in NODE_FIXTURES and doc['environment'].get('statementPoints')=='node-main-thread'
-        callbacks = [row for row in rows if 'pageCallbacks' in row]
+        callbacks = {row['path'] for row in rows if 'pageCallbacks' in row}
         if callbacks or doc['environment'].get('pageCallbacks'):
-            require(fixture in NODE_FIXTURES and point_evidence and len(callbacks)==1
-                    and callbacks[0]['path']==NODE_FIXTURES[fixture]
+            require(point_evidence and callbacks and callbacks==callback_sources(fixture) & {row['path'] for row in rows}
                     and doc['environment']['pageCallbacks']=='chromium-default-world',
-                    'Page callbacks require a registered direct fixture')
+                    'Page callbacks require a registered direct fixture source')
         paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
                 'Runtime fixture dependencies differ from the exact tree')
@@ -279,8 +283,9 @@ def node_fixture(repo, fixture, sources, measured, log):
         tmp = Path(directory)
         output, spec = tmp/'result.json',tmp/'request.json'
         fixture_path = NODE_FIXTURES[fixture]
+        page_sources = callback_sources(fixture) & sources.keys()
         spec.write_bytes(canonical(dict(fixture=str(repo/fixture_path),out=str(output),statementPoints=True,
-            pageCallbackPath=fixture_path if fixture_path in sources else None,
+            pageCallbackPaths=sorted(page_sources),
             sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')),
                           pointLocations=statement_locations(measured[path]['units']))
                      for path,(local,live,_) in sources.items()])))
@@ -298,13 +303,15 @@ def node_fixture(repo, fixture, sources, measured, log):
         ranges[row['path']].extend(translated)
     runtime = dict(node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
     callbacks = {}
-    if fixture_path in sources:
-        require(data.get('pageCallbacks'),'Missing registered page callback observations')
-        _,live,committed = sources[fixture_path]
+    captured = data.get('pageCallbacksByPath',{})
+    require(captured.keys()==page_sources and all(captured.values()),'Missing registered page callback observations')
+    for path,record in captured.items():
+        _,live,committed = sources[path]
         source = committed.decode('utf-8-sig')
-        records = canonical_callbacks(data['pageCallbacks'],live.decode('utf-8-sig'),source)
-        ranges[fixture_path].extend(map(tuple,callback_events(records,source)))
-        callbacks[fixture_path] = records
+        records = canonical_callbacks(record,live.decode('utf-8-sig'),source)
+        ranges[path].extend(map(tuple,callback_events(records,source)))
+        callbacks[path] = records
+    if callbacks:
         runtime['pageCallbacks'] = 'chromium-default-world'
     return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},runtime,callbacks
 

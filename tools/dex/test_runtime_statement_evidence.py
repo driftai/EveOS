@@ -182,6 +182,8 @@ const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
         const copied=()=>{ return 81; };
         const unsupported=await page.evaluate(copied);
         if (on!==4 || unsupported!==81) throw Error('unexpected browser result');
+        if (await require('./owned.cjs')(page)!==71) throw Error('registered helper result');
+        if (await require('./other.cjs')(page)!==71) throw Error('unregistered helper result');
         await page.evaluate(()=>{ return 90; });
         await page.evaluate(()=>{ return 90; });
     } finally {await browser.close();}
@@ -192,12 +194,22 @@ const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
             fixture,request,result=(directory/name for name in ('fixture.cjs','request.json','capture.json'))
             checkout=source.replace('\n','\r\n')
             fixture.write_bytes(checkout.encode())
-            request.write_bytes(canonical(dict(fixture=str(fixture),out=str(result),pageCallbackPath='fixture.cjs',
-                sources=[dict(path='fixture.cjs',absolute=str(fixture),sha256=sha(checkout.encode()))])))
+            exported = 'module.exports = page => page.evaluate(() => { return 71; });'
+            helper = directory/'owned.cjs'
+            helper.write_bytes(exported.encode())
+            (directory/'other.cjs').write_bytes(exported.encode())
+            request.write_bytes(canonical(dict(fixture=str(fixture),out=str(result),pageCallbackPaths=['fixture.cjs','owned.cjs'],
+                sources=[dict(path=name,absolute=str(file),sha256=sha(file.read_bytes()))
+                         for name,file in (('fixture.cjs',fixture),('owned.cjs',helper))])))
             command=['node',str(repo/'tools/dex/runtime_js_runner.cjs'),str(request)]
             run=subprocess.run(command,cwd=repo,capture_output=True,timeout=25)
             self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
-            records=json.loads(result.read_bytes())['pageCallbacks']
+            by_path=json.loads(result.read_bytes())['pageCallbacksByPath']
+            self.assertEqual(set(by_path),{'fixture.cjs','owned.cjs'})
+            self.assertEqual(len(by_path['owned.cjs']),1)
+            self.assertIn(['POINT',exported.index('return'),exported.index('return')+1],
+                          callback_events(by_path['owned.cjs'],exported))
+            records=by_path['fixture.cjs']
         self.assertEqual(len(records),1)
         verified=canonical_callbacks(records,checkout,source)
         points={event[1] for event in callback_events(verified,source)}

@@ -1,0 +1,35 @@
+"""Renderer boundary controls for exact tracked Markdown link observations."""
+import unittest
+
+from documentation_observations import BACKTICK, link_destinations
+
+
+class MarkdownRendererScopeTest(unittest.TestCase):
+    def test_same_line_code_uses_matching_delimiters_without_creating_paths(self):
+        tick = BACKTICK
+        lines = [
+            f'See [{tick}the command{tick}](docs/tool.md) or [guide](docs/guide.md).',
+            f'{tick*2}code {tick} [hidden](wrong.md){tick*2} then [shown](docs/read.md)',
+            f'[literal-path](docs/{tick}wrong{tick}.md)',
+            f'[not a {tick}link](wrong.md{tick})',
+            f'<!-- {tick} literal HTML comment opener',
+            '[comment](wrong.md)',
+            '-->',
+            '[visible](docs/visible.md)',
+        ]
+        self.assertEqual(list(link_destinations(lines)),[
+            (1,'docs/tool.md'),(1,'docs/guide.md'),(2,'docs/read.md'),(8,'docs/visible.md')])
+
+    def test_unsupported_multiline_span_keeps_paragraph_unknown(self):
+        lines = [
+            'Text before '+BACKTICK+'literal',
+            '[not a link](wrong.md)',
+            'closing '+BACKTICK,
+            '',
+            '[actual link](docs/real.md)',
+        ]
+        self.assertEqual(list(link_destinations(lines)),[(5,'docs/real.md')])
+
+
+if __name__=='__main__':
+    unittest.main()
