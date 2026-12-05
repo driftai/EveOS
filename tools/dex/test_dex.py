@@ -353,12 +353,12 @@ A paragraph before an apparent definition
         _,_,entries = snapshot(self.root)
         self.write('docs/missing.md',b'Untracked file must not satisfy the Git destination\n')
         per_document,counts = observations(self.root,entries)
-        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(9,7,2))
+        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(10,7,3))
         links = per_document['docs/check.md']['links']
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
                          [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),(8,'docs/missing.md','FAIL'),
                           (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS'),(19,'tools/demo/a.js','PASS'),
-                          (23,'tools/demo/a.js','PASS'),
+                          (22,'docs/space name.md','FAIL'),(23,'tools/demo/a.js','PASS'),
                           (24,'tools/demo/a.js','PASS'),(29,'tools/demo/b.js','PASS')])
         self.assertEqual([link['fragmentStatus'] for link in links if 'fragment' in link],['UNASSESSED','UNASSESSED'])
 
