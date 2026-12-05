@@ -1,25 +1,16 @@
 """Apply native observations and reviewed artifact rules to producer scopes."""
 from collections import Counter
-from html.parser import HTMLParser
 import json
 from pathlib import PurePosixPath
-import re
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
-from cohort_populations import SEMANTIC, UNESTABLISHED
+from cohort_populations import ASSET_DECLARATION, SEMANTIC, UNESTABLISHED
+from manifest_observations import POLICY as MANIFEST_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes
 
 POLICY = 'tools/dex/producer_methods.py'
-ENTRY_PAGE='EveOS.html'
-CHUNK_LOADER='js/config/manifest/scripts.js'
-CHUNK_PREFIX='js/config/manifest/scripts.parts/'
-CHUNK_LOADER_REVISION='dc8fc1bbae51dbab486a7684904ee972e70249f6'
-CHUNK_START=('window.EveModuleManifestParts = window.EveModuleManifestParts || {};\n'
-             'window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [];\n'
-             'window.EveModuleManifestScriptChunks.push(')
-ASSET_REF=re.compile(r'([A-Za-z0-9_./ -]+\.(?:js|mjs))(?:\?v=[0-9a-f]{12})?\Z')
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
@@ -106,47 +97,6 @@ def catalog_rule(path, definition, documents, exact):
     return owner,role,keys
 
 
-class ScriptSources(HTMLParser):
-    def __init__(self, lines):
-        super().__init__()
-        self.sources=[]
-        self.feed('\n'.join(lines))
-        self.close()
-
-    def handle_starttag(self, tag, attrs):
-        if tag=='script':
-            self.sources.extend(value.split('?',1)[0] for key,value in attrs if key=='src' and value)
-
-
-def registered_script_chunks(exact, documents):
-    if exact.get(CHUNK_LOADER,{}).get('oid')!=CHUNK_LOADER_REVISION or not documents.get(ENTRY_PAGE):
-        return {}
-    scripts=ScriptSources(documents[ENTRY_PAGE]).sources
-    if scripts.count(CHUNK_LOADER)!=1:
-        return {}
-    permitted=scripts[:scripts.index(CHUNK_LOADER)]
-    chunks={}
-    for path,lines in documents.items():
-        if not path.startswith(CHUNK_PREFIX) or not lines or scripts.count(path)!=1 or path not in permitted:
-            continue
-        if lines[0].strip()!='/* EveOS Manifest Scripts Part */':
-            continue
-        text='\n'.join(line.strip() for line in lines[1:] if line.strip() and not line.lstrip().startswith('//'))
-        if not text.startswith(CHUNK_START) or not text.endswith(']);'):
-            continue
-        try:
-            assets=json.loads(text[len(CHUNK_START):-2])
-        except ValueError:
-            continue
-        if not isinstance(assets,list) or not assets:
-            continue
-        paths=[ASSET_REF.fullmatch(asset) if isinstance(asset,str) else None for asset in assets]
-        if not all(match and exact.get(match[1],{}).get('mode') in ('100644','100755') for match in paths):
-            continue
-        chunks[path]=len(assets)
-    return chunks
-
-
 def load_documents(view):
     return json.loads(view.artifact('documentation-file-links.json'),object_pairs_hook=unique_fields)
 
@@ -155,14 +105,13 @@ class ProducerMethods:
     def __init__(self, source, view):
         self.source,self.view=source,view
         paths={path for candidate,rule in CATALOGS.items() for path in (candidate,rule[0])}
-        paths.add(ENTRY_PAGE)
-        entries=[entry for entry in source.entries if (entry.path in paths or entry.path.startswith(CHUNK_PREFIX))
+        entries=[entry for entry in source.entries if entry.path in paths
                  and entry.mode in ('100644','100755')]
         read=blob_prefixes(source.arguments[0],entries,limit=256*1024,prefix_lines=None)
         documents={entry.path:read.get(entry.oid,(None,))[0] for entry in entries}
         self.catalogs={path:rule for path,definition in CATALOGS.items()
                        if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None}
-        self.chunks=registered_script_chunks(source.exact,documents)
+        self.declarations=source.asset_manifest
         self.documents=load_documents(view)
 
     def structural(self, row):
@@ -184,12 +133,6 @@ class ProducerMethods:
                 observation('PASS',f"The schema and all top-level groups ({', '.join(keys)}) implement {role}."))
             subjects['consumer-boundary']=(owner,'Check division of labor between the data artifact and its loader.',
                 observation('PASS','The JSON supplies declarative data and its exact consumer owns loading and validation.'))
-        elif path in self.chunks:
-            owners.extend((ENTRY_PAGE,CHUNK_LOADER))
-            subjects['declarative-chunk']=(path,'Check the complete source grammar for exactly one literal chunk publication.',
-                observation('PASS',f"The source declares {self.chunks[path]} tracked scripts in one literal chunk."))
-            subjects['bootstrap-consumer']=(CHUNK_LOADER,'Check exact entry-page registration and its assembly owner.',
-                observation('PASS','The entry page loads the chunk once before the registered assembler.'))
         else:
             subjects['responsibility-and-coupling']=(path,'Evaluate the responsibilities and effective coupling of the complete artifact.',
                 observation('UNKNOWN',NEXT['structural-hygiene']))
@@ -206,13 +149,6 @@ class ProducerMethods:
                 'declared-catalog-consumer':(owner,'Verify the registered catalog consumer and the functional scope of its groups.',
                     observation('PASS',f"The tracked consumer loads this catalog for {role}.")),
             })
-        if path in self.chunks:
-            return proposed(path,'categorization',ENTRY_PAGE,CHUNK_LOADER,subjects={
-                'manifest-source-artifact':(path,'Classify the complete literal declaration as a browser manifest part.',
-                    observation('PASS','The source only registers a data chunk and initializes its manifest globals.')),
-                'manifest-assembly-context':(ENTRY_PAGE,'Verify the declared boot context and direct manifest consumer.',
-                    observation('PASS','The exact entry page registers this source before the owning assembler.')),
-            })
         return proposed(path,'categorization',subjects={
             'inventory-classification':(path,'Assess the proposed artifact kind against the exact file contents.',
                 observation('UNKNOWN',f"Native classification proposes {row['category']}; semantic artifact kind remains open.")),
@@ -222,26 +158,37 @@ class ProducerMethods:
 
     def documentation(self,row):
         path=row['path']
-        links=self.documents[path]['links']
+        document=self.documents[path]
+        links=document['links']
         policies=['tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py']
         subjects={
             'documentation-accuracy':(path,'Check the guide claims against the implementation and intended audiences.',
                 observation('UNKNOWN',NEXT['documentation-vitality'])),
         }
-        for field,label in (('result','tracked file destinations'),('fragmentStatus','native fragment destinations'),
-                            ('referenceFragmentStatus','reference-rendered fragment destinations')):
-            scoped=Counter(link[field] for link in links if field in link)
+        rendered=document.get('referenceLinks',())
+        for key,population,field,label in (
+                ('result',links,'result','tracked file destinations'),
+                ('fragmentstatus',links,'fragmentStatus','native fragment destinations'),
+                ('referencefragmentstatus',links,'referenceFragmentStatus','reference-rendered native fragment destinations'),
+                ('rendered-file-links',rendered,'result','rendered file destinations'),
+                ('rendered-fragments',rendered,'fragmentStatus','rendered fragment destinations')):
+            scoped=Counter(link[field] for link in population if field in link)
             if not scoped:
                 continue
             disposition='FAIL' if scoped['FAIL'] else 'UNKNOWN' if scoped['UNASSESSED'] else 'PASS'
-            subjects[field.lower()]=(path,f"Review all {label} captured by the exact Markdown observation artifact.",
+            subjects[key]=(path,f"Review all {label} captured by the exact Markdown observation artifact.",
                 observation(disposition,f"Observed {scoped['PASS']} resolved, {scoped['FAIL']} failed and "
                             f"{scoped['UNASSESSED']} unresolved {label}."))
-        if 'referencefragmentstatus' in subjects:
-            policies.extend(('tools/dex/markdown_renderer.py','tools/dex/markdown_renderer.ps1'))
+        if 'referencefragmentstatus' in subjects or rendered:
+            policies.extend(('tools/dex/markdown_renderer.py','tools/dex/markdown_renderer.ps1',
+                             'tools/dex/markdown_reference_evidence.py'))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
     def clause(self, row, kind):
+        if kind in ('structural-hygiene','categorization') and row['path'] in self.declarations:
+            return dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
+                denominator='One checked unit per full literal declaration, owning boot registration and applicable size policy.',
+                counterevidence=NEXT[kind])
         if kind=='structural-hygiene':
             return self.structural(row)
         if kind=='categorization':

@@ -31,8 +31,15 @@ function protocol({loc=location,relocate=false,oversized=false,resumeError=false
 }
 
 async function verifyStatementProtocol() {
+    const reached=protocol();
+    let collect=await exactStatementPoints(reached,()=>binding,points);
+    reached.pause('other',['probe']);
+    reached.pause('other',['probe']);
+    assert.deepEqual(await collect(location.scriptId),[['POINT',0,1]]);
+    assert.deepEqual(reached.removed,['probe']);
+
     const relocated=protocol({relocate:true});
-    let collect=await exactStatementPoints(relocated,()=>binding);
+    collect=await exactStatementPoints(relocated,()=>binding);
     relocated.pause();
     relocated.pause('other',['probe']);
     assert.deepEqual(await collect(location.scriptId),[]);
@@ -60,7 +67,8 @@ async function verifyStatementProtocol() {
     collect=await exactStatementPoints(failedResume,()=>binding,points);
     failedResume.pause('other',['probe']);
     await assert.rejects(collect(location.scriptId),/resume failed/);
-    return {relocatedRefused:true,pointBudgetsHeld:true,wrongBytesRefused:true,invalidOffsetRefused:true,resumeFailurePreserved:true};
+    return {exactPointRecordedOnce:true,relocatedRefused:true,pointBudgetsHeld:true,wrongBytesRefused:true,
+        invalidOffsetRefused:true,resumeFailurePreserved:true};
 }
 
 module.exports={verifyStatementProtocol};

@@ -104,8 +104,8 @@ class FragmentEvidenceTest(unittest.TestCase):
         output=fixture.base/'report'
 
         def renderer(bodies):
-            self.assertEqual(bodies,{'docs/usage.md':'# Usage\n\n[Jump](#usage)'})
-            return {'docs/usage.md':{'usage'}},dict(engine='fixture')
+            self.assertEqual(bodies['docs/usage.md'],'# Usage\n\n[Jump](#usage)')
+            return {'docs/usage.md':{'usage'}},{'docs/usage.md':['#usage']},dict(engine='fixture')
 
         with patch('markdown_renderer.bind_reference',return_value=renderer) as binding:
             report=run(fixture.root,commit,ledger,output,markdown_reference_pwsh=sys.executable)
@@ -115,6 +115,7 @@ class FragmentEvidenceTest(unittest.TestCase):
         row=next(row for row in rows if row['path']=='docs/usage.md')
         evidence=row['clauses']['documentation-vitality']['reproducibleObservation']
         self.assertEqual((evidence['fragments'],evidence['referenceFragments']),({'PASS':1},{'PASS':1}))
+        self.assertEqual(evidence['renderedFileLinks'],{'PASS':1})
 
     def test_reference_anchors_include_browsable_ids_and_exclude_inert_markup(self):
         from markdown_renderer import RenderedAnchors, checked_reference
@@ -171,8 +172,10 @@ class FragmentEvidenceTest(unittest.TestCase):
         self.assertEqual(links[-1]['destination'],'docs/spaced target.md')
 
         def reference(bodies):
-            self.assertEqual(set(bodies),{'docs/links.md','docs/target.md','docs/unsupported.md','docs/spaced target.md'})
-            return {'docs/unsupported.md':{'heading-with-inline-code'}},dict(engine='fixture')
+            self.assertTrue({'docs/links.md','docs/target.md','docs/unsupported.md','docs/spaced target.md'}<=bodies.keys())
+            hrefs=['unsupported.md#heading-with-inline-code','missing.md','spaced%20target.md',
+                   'other%2Ftarget.md','../..%2Fignore.md','https://example.invalid/remote.md']
+            return {'docs/unsupported.md':{'heading-with-inline-code'}},{'docs/links.md':hrefs},dict(engine='fixture')
 
         compared,totals=observations(fixture.root,entries,{'docs/links.md'},reference=reference)
         self.assertEqual([row['fragmentStatus'] for row in compared['docs/links.md']['links']],
@@ -180,6 +183,10 @@ class FragmentEvidenceTest(unittest.TestCase):
         checked=compared['docs/links.md']['links'][5]
         self.assertEqual((checked['fragmentStatus'],checked['referenceFragmentStatus']),('UNASSESSED','PASS'))
         self.assertEqual(totals['referenceRenderer']['results'],{'UNASSESSED':8,'PASS':1})
+        rendered=compared['docs/links.md']['referenceLinks']
+        self.assertEqual([(link['destination'],link['result']) for link in rendered],
+                         [('docs/unsupported.md','PASS'),('docs/missing.md','FAIL'),('docs/spaced target.md','PASS')])
+        self.assertEqual(rendered[0]['fragmentStatus'],'PASS')
 
 
 if __name__=='__main__':

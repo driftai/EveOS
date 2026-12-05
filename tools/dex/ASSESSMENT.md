@@ -119,9 +119,13 @@ Add `--markdown-reference-pwsh <path-to-pwsh>` to `scorecard` to compare capture
 fragments with Markdig's GitHub identifier profile from a local PowerShell 7
 installation. The report records the renderer assembly hash, version, and
 exact adapter and policy Git blobs. Reference results are reported separately
-from the native fragment census. The comparison covers links captured by the
-native scanner and the Markdown targets it can read. Full renderer and
-documentation contract coverage require additional evidence.
+from the native fragment census. The reference also enumerates anchors emitted
+by the renderer, including supported reference links and authored HTML.
+Rendered observations have an ordinal, exact destination object where available,
+and a separate fragment result. DEX never follows these URLs. It measures
+tracked file destinations within the snapshot and retains unsupported or
+over-budget documents outside the measured population. Documentation accuracy,
+other renderer profiles and independent clause closure require separate evidence.
 
 ## Readiness for repository-wide assessment
 
@@ -132,6 +136,18 @@ relationships and incomplete evidence. Count newly substantiated decisions
 per execution second separately from producer record throughput. Record the
 denominator, unresolved evidence, invalidation footprint and resume results.
 The current checkpoint preserves the full backlog while this gate is open.
+
+Use repeatable `produce-cell-assessments --cell <path-or-id>` options for a
+fixed calibration cohort. The run pins the selected identities and exact Git
+inputs. It reports readiness throughput for new assessments and counts
+missing obligations both inside the cohort and across the registry. A scoped
+manifest can be imported with the existing registry command.
+
+The registered literal asset declaration population follows the tracked boot
+page to a verified script or stylesheet manifest owner. It binds the exact
+declaration, ordered tracked targets, and assembly sources. A comment-only
+owner revision revalidates automatically. Dynamic expressions, ambiguous
+registration, unsupported loading attributes and missing targets stay held.
 
 Review bounded evidence one clause at a time. Producer-selected subjects
 require independent closure evidence. A physical line limit supplies one

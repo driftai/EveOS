@@ -15,6 +15,7 @@ DOC_LINKS = 'literal-relative-markdown-file-destination'
 FIXTURE_ROUTES = 'storage-fixture-route-bindings'
 BROWSER_CASES = 'registered-storage-browser-cases'
 STRUCTURE = 'first-party-physical-line-limit'
+ASSET_DECLARATION = 'registered-literal-asset-declaration'
 SEMANTIC = 'artifact-contract-subjects'
 UNESTABLISHED = 'unestablished-population'
 INVENTORY = 'tools/fixtures/storage/store-scripts.json'
@@ -58,6 +59,7 @@ class Populations:
                     if uses_statements(item['path'], item['clauses']['dead-code'])]
         self.measured = measure_review_scopes(repo, entries, ledger, dict(scopes=requests), parser)
         self.repo, self.entries, self.exact = repo, entries, exact
+        self.source = source
         self.selected = {item['path'] for item in cells}
         self.docs, self.structure, self.fixture, self.manifest = None, None, None, None
 
@@ -82,6 +84,9 @@ class Populations:
         if method == STRUCTURE:
             require(kind == 'structural-hygiene', 'Physical line limit requires a structural-hygiene scope')
             return self.structural(path)
+        if method == ASSET_DECLARATION:
+            require(kind in ('categorization','structural-hygiene'),'Unsupported clause for a literal asset declaration')
+            return self.asset_declaration(path,kind)
         if method == SEMANTIC:
             return self.semantic(proposed.get('subjects'), criteria)
         require(method == UNESTABLISHED and not proposed.get('observations') and not proposed.get('units'),
@@ -187,6 +192,26 @@ class Populations:
                     dependencies=(SIZE_POLICY,'tools/dex/scorecard.py','tools/dex/snapshot.py'),
                     observations={'first-party-size':dict(result=row['result'],reason='Exact repository line-limit check.')},
                     semantics='The first-party line limit is measurable. Responsibility and coupling require independent review.')
+
+    def asset_declaration(self, path, kind):
+        from manifest_observations import ENTRY_PAGE, POLICY as MANIFEST_POLICY
+        known = self.source.asset_manifest.get(path)
+        if not known:
+            return self.held(ASSET_DECLARATION,'Exact literal declaration or boot ownership is unconfirmed.')
+        result = dict(unit=ASSET_DECLARATION,measurement=known,
+            dependencies=sorted({ENTRY_PAGE,MANIFEST_POLICY,*known['owners'],*known['assets']}),
+            observations={
+                'literal-declaration':dict(result='PASS',reason=f"Complete {known['kind']} declares {len(known['assets'])} tracked assets."),
+                'boot-registration':dict(result='PASS',reason='The exact page registers the declaration before its verified assembly owner.')},
+            semantics='Explicit manifest role, verified assembly and literal targets. Independent review addresses other consumers and functional context.')
+        if kind=='structural-hygiene':
+            size = self.structural(path)
+            if 'populationHold' in size:
+                return self.held(ASSET_DECLARATION,size['populationHold'])
+            result['dependencies']=sorted(set(result['dependencies'])|set(size['dependencies']))
+            result['observations'].update(size['observations'])
+            result['measurement']=dict(known,physicalLimit=size['measurement'])
+        return dict(result,units=sorted(result['observations']))
 
     def semantic(self, subjects, criteria):
         require(isinstance(subjects,dict) and 0<len(subjects)<=256, 'Concrete assessment subjects required')

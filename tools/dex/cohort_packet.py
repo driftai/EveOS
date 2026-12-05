@@ -1,6 +1,7 @@
 """Prepare and verify exact DEX cohort evidence without issuing authority."""
 import json
 from collections import Counter
+from functools import cached_property
 from pathlib import PurePosixPath
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
@@ -80,6 +81,12 @@ class CohortSource:
                                   object_pairs_hook=unique_fields)
             self._release = (raw,qualified_release(raw,commit,tree,manifest))
         return self._release[1]
+
+    @cached_property
+    def asset_manifest(self):
+        from manifest_observations import POLICY, inventory
+        self.verify_policy(POLICY)
+        return inventory(self.arguments[0],self.entries,self.exact)
 
 
 def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None):

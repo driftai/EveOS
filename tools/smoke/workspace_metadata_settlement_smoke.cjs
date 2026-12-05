@@ -8,6 +8,8 @@ const { chromium } = require('playwright');
 const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
 const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
+const {exerciseEmptyMetadata,exerciseRejectedSettlementInputs,verifyWithoutPageLocation} = require('../fixtures/storage/workspace_metadata_inputs.cjs');
+const {storageBoundary} = require('../fixtures/storage/workspace_metadata_isolation.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
@@ -17,18 +19,21 @@ const origin = 'http://127.0.0.1:65432/workspace-metadata-settlement';
 const fixturePage = '<!doctype html><meta charset="utf-8"><title>Workspace metadata fixture</title>';
 const modules = ['indexeddb-store','storage.runtime.shared','storage.runtime.backend','storage.runtime.io',
     'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
-const httpScripts=new Map(modules.map(file=>[new URL('/'+path.relative(root,file).split(path.sep).join('/'),origin).href,file]));
+const scriptPaths=new Map(modules.map(file=>['/'+path.relative(root,file).split(path.sep).join('/'),file]));
 
 async function loadScripts(page,address,reload=false) {
     await (reload ? page.reload() : page.goto(address));
-    const urls=address.startsWith('file:') ? modules.map(file=>pathToFileURL(file).href) : httpScripts.keys();
+    const urls=address.startsWith('file:') ? modules.map(file=>pathToFileURL(file).href) :
+        [...scriptPaths.keys()].map(name=>new URL(name,address).href);
     for (const url of urls) await page.addScriptTag({url});
 }
-function routeOwnedFixture(context) {
+function routeOwnedFixture(context, addresses=[origin]) {
+    const origins=new Set(addresses.map(address=>new URL(address).origin));
     return context.route('**/*',route=>{
         const url=route.request().url();
-        if (url===origin) return route.fulfill({status:200,contentType:'text/html',body:fixturePage});
-        const file=httpScripts.get(url);
+        if (addresses.includes(url)) return route.fulfill({status:200,contentType:'text/html',body:fixturePage});
+        const request=new URL(url);
+        const file=origins.has(request.origin) && scriptPaths.get(request.pathname);
         return file ? route.fulfill({path:file,contentType:'text/javascript; charset=utf-8'}) : route.abort();
     });
 }
@@ -258,35 +263,6 @@ async function exerciseMissingIndexedDb(browser,label,address) {
     } finally {await context.close();}
 }
 
-async function exerciseRejectedSettlementInputs(page) {
-    return page.evaluate(async()=>{
-        const db=window.IDBStore, api=window.EveWorkspaceMetadataGuard, setIf=db.setIf;
-        const key=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
-        const raw=localStorage.getItem(key);
-        const payload={workspaces:[{id:'main',name:'Refused',subTabs:[]}]};
-        const durableKey=(await db.keys()).find(name=>name.startsWith('core_eveWorkspaceMetadataGuardV2_') &&
-            !name.endsWith(':settlement-v1'));
-        const before=JSON.stringify(await db.get(durableKey));
-        const deniedByLock=await navigator.locks.request('eve.workspace.metadata.'+durableKey,
-            {mode:'exclusive'},async()=>await api.capture(payload,'fixture-busy')===false);
-        let deniedByTransaction, deniedOnError;
-        try {
-            db.setIf=async()=>false;
-            deniedByTransaction=await api.capture(payload,'fixture-denied')===false;
-            db.setIf=async()=>{throw Error('Fixture transaction interrupted');};
-            deniedOnError=await api.capture(payload,'fixture-interrupted-before-ack')===false;
-        } finally {db.setIf=setIf;}
-        let malformedPreserved;
-        try {
-            localStorage.setItem(key,'fixture-malformed');
-            malformedPreserved=await api.capture(payload,'fixture-malformed')===false &&
-                localStorage.getItem(key)==='fixture-malformed';
-        } finally {localStorage.setItem(key,raw);}
-        return {deniedByLock,deniedByTransaction,deniedOnError,malformedPreserved,
-            durablePreserved:JSON.stringify(await db.get(durableKey))===before,localPreserved:localStorage.getItem(key)===raw};
-    });
-}
-
 async function run(browser,label,address,outcome) {
     const context = await browser.newContext();
     const failures = [];
@@ -296,6 +272,7 @@ async function run(browser,label,address,outcome) {
         for (const page of [writer,peer]) page.on('pageerror',error => failures.push(error.message));
         const captures=await Promise.all([outcome.attach(writer,address),outcome.attach(peer,address)]);
         await Promise.all([init(writer,address),init(peer,address)]);
+        const empty=await exerciseEmptyMetadata(writer);
         const authored = await writer.evaluate(async () => {
             const api = EveWorkspaceMetadataGuard;
             const config = name => ({workspaces:[{id:'main',name,subTabs:[]}]});
@@ -380,6 +357,7 @@ async function run(browser,label,address,outcome) {
         assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart',navigation:'reload'});
         const rejected=await exerciseRejectedSettlementInputs(peer);
         assert.deepEqual(rejected,{deniedByLock:true,deniedByTransaction:true,deniedOnError:true,malformedPreserved:true,
+            malformedReadHeld:true,invalidPayloadsRefused:true,
             durablePreserved:true,localPreserved:true});
         const dataset=await exerciseDatasetGuard(peer);
         assert.deepEqual(dataset,{adopted:true,listed:true,slotSelected:true,invalidGroup:false,invalidBookmark:false,
@@ -400,7 +378,7 @@ async function run(browser,label,address,outcome) {
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
             changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold,
-            versionChange,retiredReload,withoutDb,rejected,dataset,readContracts};
+            versionChange,retiredReload,withoutDb,empty,rejected,dataset,readContracts};
     } finally { await context.close(); }
 }
 
@@ -419,6 +397,7 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
 }
 
 (async () => {
+    verifyWithoutPageLocation(root);
     fs.mkdirSync(output,{recursive:true});
     fs.writeFileSync(fixture,fixturePage);
     const browser = await chromium.launch({headless:true});
@@ -426,9 +405,15 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
         const rows = [];
         const capture=browserFixtureCapture(root,'workspace-metadata-settlement');
         rows.push(await runWithIndexedDbContracts(browser,'http',origin,capture));
-        rows.push(await runWithIndexedDbContracts(browser,'file',pathToFileURL(fixture).href,capture));
+        const file=pathToFileURL(fixture).href;
+        rows.push(await runWithIndexedDbContracts(browser,'file',file,capture));
+        const hooks={init,route:routeOwnedFixture,attach:(page,address)=>capture.attach(page,address)};
+        const isolation={
+            http:await storageBoundary(browser,{source:origin,destination:origin.replace(':65432',':65433')},hooks),
+            file:await storageBoundary(browser,{source:file,destination:file},hooks)
+        };
         capture.finish();
-        fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows},null,2));
+        fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows,isolation},null,2));
         console.log('WORKSPACE_METADATA_SETTLEMENT_PASS http=1 file=1');
     } catch (error) {
         fs.writeFileSync(evidence,JSON.stringify({status:'FAILED',reason:String(error.stack||error)},null,2));

@@ -11,6 +11,7 @@ from advisory_query import View
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
 from cohort_packet import CohortSource, external, prepare, verified_packet
+from manifest_observations import POLICY as MANIFEST_POLICY
 from producer_methods import POLICY, ProducerMethods
 from snapshot import git
 
@@ -91,13 +92,14 @@ def check_inventory(source, view, registry, pin):
 
 
 def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin, release, release_pin,
-            output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1):
+            output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1,
+            cells=()):
     start=perf_counter()
     require(1<=batch_size<=48 and 1<=jobs<=8 and (max_batches is None or max_batches>=1),
             'Invalid producer batch budget')
     require(ARTIFACT_NAME.fullmatch(producer),'Invalid producer principal')
     source=CohortSource(repo,ref,ledger)
-    for name in (EVALUATOR,POLICY):
+    for name in (EVALUATOR,POLICY,MANIFEST_POLICY):
         source.verify_policy(name)
     commit,tree=source.ledger['commit'],source.ledger['tree']
     view=View(repo,commit,scorecard,scorecard_pin)
@@ -105,17 +107,23 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     source.release_gates(release_bytes)
     inventory,done=check_inventory(source,view,registry,registry_pin)
     previous=prior_queue(queue,queue_pin,source)
+    selected={view.identify(key) for key in cells}
+    require(len(selected)==len(cells),'Representative scope repeats a cell')
+    population=selected or set(inventory)
+    missing=population-done.keys()
     def supported(cell):
         return inventory[cell][2] in ('100644','100755')
-    pending=[cell for cell in previous if cell in inventory and cell not in done and supported(cell)]
-    pending.extend(cell for cell in sorted(inventory.keys()-previous.keys()-done.keys()) if supported(cell))
-    unsupported={cell for cell in inventory.keys()-done.keys() if not supported(cell)}
-    revised=[cell for cell in previous.keys() & inventory.keys() if tuple(inventory[cell][:2])!=previous[cell]]
+    pending=[cell for cell in previous if cell in missing and supported(cell)]
+    pending.extend(cell for cell in sorted(missing-previous.keys()) if supported(cell))
+    unsupported={cell for cell in missing if not supported(cell)}
+    revised=[cell for cell in previous.keys() & population if tuple(inventory[cell][:2])!=previous[cell]]
     chunks=[pending[offset:offset+batch_size] for offset in range(0,len(pending),batch_size)]
     binding=dict(schema=SCHEMA,commit=commit,tree=tree,ledgerSha256=source.digest,registrySha256=registry_pin,
                  scorecardSha256=scorecard_pin,releaseSha256=release_pin,queueSha256=queue_pin,producer=producer,
                  batchSize=batch_size,orderedIdentitiesSha256=sha(canonical(pending)),
-                 evaluatorObjects={path:source.exact[path]['oid'] for path in (EVALUATOR,POLICY)})
+                 evaluatorObjects={path:source.exact[path]['oid'] for path in (EVALUATOR,POLICY,MANIFEST_POLICY)})
+    if selected:
+        binding['selectedCellsSha256']=sha(canonical(sorted(selected)))
     output=external(output,repo)
     require(output.parent.is_dir(),'Producer output parent must exist')
     output.mkdir(exist_ok=True)
@@ -166,6 +174,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         for kind,count in receipt['counts'].items():
             counts[kind].update(count)
     evaluated=sum(sum(row.values()) for row in counts.values())
+    fresh_ready=sum(table.get('READY_FOR_REVIEW',0) for receipt in receipts if receipt['created']
+                    for table in receipt['counts'].values())
     complete=len(receipts)==len(chunks) and not unsupported
     receipt_pin=None
     if complete:
@@ -180,6 +190,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         newlyEvaluatedRecords=sum(row['cells']*len(CLAUSES) for row in receipts if row['created']),
         replayedProducerRecords=sum(row['cells']*len(CLAUSES) for row in receipts if not row['created']),
         obligationsStillMissing=len(inventory)*len(CLAUSES)-len(done)*len(CLAUSES)-evaluated,
+        scopeCells=len(population),scopeObligationsStillMissing=len(missing)*len(CLAUSES)-evaluated,
+        newlyReviewReadyClauses=fresh_ready,newlyReviewReadyPerSecond=round(fresh_ready/max(elapsed,1e-9),2),
         unsupportedCells=sorted(unsupported),revisedQueueCells=len(revised),retiredQueueCells=len(previous.keys()-inventory.keys()),
         independentlyAdmittedCellsAdded=0,elapsedSeconds=round(elapsed,6),
         evaluatedRecordsPerSecond=round(evaluated/max(elapsed,1e-9),2),expectedBatches=len(chunks),
@@ -214,3 +226,4 @@ def arguments(sub):
     cmd.add_argument('--batch-size',type=int,default=48)
     cmd.add_argument('--max-batches',type=int)
     cmd.add_argument('--jobs',type=int,default=1)
+    cmd.add_argument('--cell',action='append',default=[],help='Restrict this run to the given exact path or cell identity')

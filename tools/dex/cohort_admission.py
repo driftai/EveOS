@@ -5,7 +5,7 @@ import tempfile
 from cell_review import canonical, require, sha, ARTIFACT_NAME
 from cell_review_policy import assess, load_review, read_json
 from cohort_packet import ROLE_PACKET, verified_packet, external
-from cohort_populations import DOC_LINKS, FIXTURE_ROUTES, STRUCTURE
+from cohort_populations import ASSET_DECLARATION, DOC_LINKS, FIXTURE_ROUTES, STRUCTURE
 from review_pack_measurement import measure_review_scopes
 from scorecard import exact_ledger
 
@@ -83,7 +83,7 @@ def admit(repo, ref, ledger_path, packet_dir, packet_hash, review_dir, review_ha
     for claim in review['cells']:
         for ref in claim['clauses']:
             clause = cells[claim['id']]['clauses'][ref['kind']]
-            if clause['populationMethod'] in (DOC_LINKS,FIXTURE_ROUTES,STRUCTURE):
+            if clause['populationMethod'] in (ASSET_DECLARATION,DOC_LINKS,FIXTURE_ROUTES,STRUCTURE):
                 results = witnesses[ref['witness'],claim['id'],ref['kind']]['results']
                 require(results=={key:entry['result'] for key,entry in clause['observations'].items()},
                         'Independent claim contradicts native deterministic evidence')

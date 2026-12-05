@@ -23,7 +23,9 @@ NODE_FIXTURES = {
     'active-store-generation':'tools/smoke/active_store_generation_smoke.cjs',
     'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
 }
-CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/indexeddb_contracts.cjs'}}
+CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/indexeddb_contracts.cjs',
+                                                    'tools/fixtures/storage/workspace_metadata_inputs.cjs',
+                                                    'tools/fixtures/storage/workspace_metadata_isolation.cjs'}}
 FIXTURE_INPUTS = {'active-store-generation': {'tools/fixtures/storage/statement_protocol_controls.cjs'}}
 NODE_INPUTS = (
     'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
@@ -51,7 +53,8 @@ def fixture_files(fixture, exact):
         paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
         return paths|{COLLECTOR,PYTHON}
     require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
-    return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,())}
+    return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),
+            *CALLBACK_INPUTS.get(fixture,())}
 
 
 def working_source(repo, entry):

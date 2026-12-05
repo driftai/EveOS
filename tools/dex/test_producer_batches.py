@@ -11,9 +11,10 @@ from cell_review import canonical, sha
 from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST
 from cohort_populations import POLICY as POPULATIONS
 from ledger import seed
+from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER, CHUNK_START, ENTRY_PAGE,
+                                   POLICY as MANIFEST_POLICY, STYLES_START, declarations)
 from producer_batches import EVALUATOR, execute
-from producer_methods import (CATALOGS, CONSUMER_REVISIONS, POLICY, CHUNK_LOADER, CHUNK_LOADER_REVISION,
-                              CHUNK_START, ENTRY_PAGE, ProducerMethods, registered_script_chunks, catalog_rule)
+from producer_methods import CATALOGS, CONSUMER_REVISIONS, POLICY, ProducerMethods, catalog_rule
 from scorecard import SIZE_POLICY, run
 from snapshot import snapshot
 
@@ -46,18 +47,28 @@ class ProducerScopeRulesTest(unittest.TestCase):
         documents[path]=[json.dumps(body)]
         self.assertIsNone(catalog_rule(path,rule,documents,exact))
 
-    def test_script_chunk_requires_literal_artifact_and_exact_entry_order(self):
-        path='js/config/manifest/scripts.parts/sample.js'
+    def test_literal_manifest_roles_follow_registered_owners_across_source_edits(self):
+        path='custom/literal-module.js'
         target='js/modules/core/example.js'
-        valid=['/* EveOS Manifest Scripts Part */',*(CHUNK_START+json.dumps([target])+');').splitlines()]
-        documents={path:valid,ENTRY_PAGE:[f'<script src="{path}"></script>',f'<script src="{CHUNK_LOADER}"></script>']}
-        exact={CHUNK_LOADER:{'oid':CHUNK_LOADER_REVISION},target:{'mode':'100644'}}
-        self.assertEqual(registered_script_chunks(exact,documents),{path:1})
-        documents[ENTRY_PAGE].reverse()
-        self.assertEqual(registered_script_chunks(exact,documents),{})
-        documents[ENTRY_PAGE].reverse()
-        documents[path]=valid+['window.sideEffect();']
-        self.assertEqual(registered_script_chunks(exact,documents),{})
+        style='custom/static-styles.js'
+        sheet='css/example.css'
+        valid=(CHUNK_START+f"['{target}',]);").splitlines()
+        page=[f'<script src="{file}"></script>' for file in (path,CHUNK_LOADER,style,ASSET_OWNER)]
+        documents={path:valid,style:(STYLES_START+json.dumps([sheet])+';').splitlines(), ENTRY_PAGE:page,
+                   CHUNK_LOADER:CHUNK_ASSEMBLY,ASSET_OWNER:ASSET_ASSEMBLY}
+        exact={name:{'mode':'100644'} for name in (target,sheet)}
+        observed=declarations(exact,documents)
+        self.assertEqual(observed[path],dict(kind='script-chunk',owners=(CHUNK_LOADER,ASSET_OWNER),assets=(target,)))
+        self.assertEqual(observed[style],dict(kind='stylesheet-catalog',owners=(ASSET_OWNER,),assets=(sheet,)))
+        documents[CHUNK_LOADER]=('// A verified comment-only edit',*CHUNK_ASSEMBLY)
+        self.assertEqual(declarations(exact,documents),observed)
+        self.assertNotIn(path,declarations(exact,dict(documents, **{ENTRY_PAGE:list(reversed(page))})))
+        for replacement in (f'<script src="{path}" async></script>',
+                            f'<template><script src="{path}"></script></template>'):
+            self.assertNotIn(path,declarations(exact,dict(documents, **{ENTRY_PAGE:[replacement,*page[1:]]})))
+        self.assertNotIn(path,declarations(exact,dict(documents, **{path:valid+['window.sideEffect();']})))
+        self.assertNotIn(path,declarations({sheet:exact[sheet]},documents))
+        self.assertNotIn(path,declarations(exact,dict(documents, **{CHUNK_LOADER:[*CHUNK_ASSEMBLY,'modified();']})))
 
 
 class ProducerBatchTest(unittest.TestCase):
@@ -68,7 +79,7 @@ class ProducerBatchTest(unittest.TestCase):
         self.fixture=fixture
         self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
         source=Path(__file__).resolve().parents[2]
-        for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,
+        for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
                      'tools/dex/documentation_observations.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
             fixture.write(path,(source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
@@ -128,3 +139,16 @@ class ProducerBatchTest(unittest.TestCase):
         scope.write_bytes(canonical(data))
         with self.assertRaisesRegex(ValueError,'hash mismatch'):
             self.execute()
+
+    def test_pinned_sample_resumes_and_leaves_outside_obligations_missing(self):
+        selected=['tools/fixtures/catalog.json','tools/dex/producer_methods.py']
+        run=self.execute(cells=selected)
+        self.assertTrue(run['complete'])
+        self.assertEqual((run['scopeCells'],run['scopeObligationsStillMissing'],run['producerRecordsAdded']),(2,0,20))
+        self.assertEqual(run['obligationsStillMissing'],run['activeCells']*10-20)
+        self.assertEqual(run['newlyReviewReadyClauses'],2)
+        replay=self.execute(cells=list(reversed(selected)))
+        self.assertEqual((replay['newlyReviewReadyClauses'],replay['replayedProducerRecords']),(0,20))
+        self.assertEqual(replay['producerManifestSha256'],run['producerManifestSha256'])
+        with self.assertRaisesRegex(ValueError,'binding differs'):
+            self.execute(cells=[selected[0]])

@@ -189,14 +189,15 @@ def observations(repo, entries, selected=None, *, reference=None):
             counts['documentsWithEligibleLinks'] += 1
             counts['eligibleLinks'] += len(links)
             report[document.path] = dict(unit=UNIT,revision=document.oid,links=links)
-    renderer = apply_fragments(repo,paths,text,report,counts,reference)
+    apply_fragments(repo,paths,text,report,counts)
     totals = dict(counts)
-    if renderer is not None:
-        totals['referenceRenderer'] = renderer
+    if reference is not None:
+        from markdown_reference_evidence import compare
+        totals['referenceRenderer'] = compare(repo,paths,text,docs,report,reference)
     return report, totals
 
 
-def apply_fragments(repo, paths, text, report, counts, reference):
+def apply_fragments(repo, paths, text, report, counts):
     links=[link for row in report.values() for link in row['links'] if 'fragment' in link]
     targets={link['destination'] for link in links if link['result']=='PASS'
              and PurePosixPath(link['destination']).suffix.lower()=='.md'}
@@ -212,12 +213,3 @@ def apply_fragments(repo, paths, text, report, counts, reference):
     for link in links:
         link.update(fragment_result(link['fragment'],indexes.get(link['destination'])))
         counts[dict(PASS='passedFragments',FAIL='failedFragments',UNASSESSED='unresolvedFragments')[link['fragmentStatus']]]+=1
-    if reference is None or not indexes:
-        return None
-    from markdown_renderer import checked_reference
-    bodies = {path:'\n'.join(text[paths[path].oid][0]) for path in indexes}
-    rendered, identity = reference(bodies)
-    for link in links:
-        link['referenceFragmentStatus'] = checked_reference(link['fragment'],link['destination'],rendered)
-    return dict(identity,targets=len(bodies),
-                results=dict(Counter(link['referenceFragmentStatus'] for link in links)))

@@ -11,6 +11,7 @@ from cell_review import HEX, canonical, require, unique_fields
 
 ADAPTER = 'tools/dex/markdown_renderer.ps1'
 POLICY = 'tools/dex/markdown_renderer.py'
+EVIDENCE = 'tools/dex/markdown_reference_evidence.py'
 INVALID_ESCAPE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 
 
@@ -18,6 +19,7 @@ class RenderedAnchors(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.names=set()
+        self.links=[]
         self.template_depth=0
         self.feed(html)
         self.close()
@@ -25,6 +27,8 @@ class RenderedAnchors(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if not self.template_depth:
             self.names.update(value for key,value in attrs if value and (key=='id' or tag=='a' and key=='name'))
+            if tag=='a':
+                self.links.extend(value for key,value in attrs if key=='href' and value)
         if tag=='template':
             self.template_depth+=1
 
@@ -33,7 +37,7 @@ class RenderedAnchors(HTMLParser):
             self.template_depth-=1
 
 
-def render_fragments(executable, adapter, bodies):
+def render_documents(executable, adapter, bodies):
     env={key:value for key,value in os.environ.items() if key.upper() not in ('PSMODULEPATH','DOTNET_STARTUP_HOOKS')}
     keys={str(index):path for index,path in enumerate(bodies)}
     result=subprocess.run([str(executable),'-NoLogo','-NoProfile','-NonInteractive','-File',str(adapter)],
@@ -44,7 +48,12 @@ def render_fragments(executable, adapter, bodies):
             and HEX.fullmatch(data.get('binarySha256','')) and data['html'].keys()==keys.keys(),
             'Optional renderer result does not bind the requested Markdown population')
     identity={name:data[name] for name in ('engine','profile','version','binarySha256')}
-    return {keys[key]:RenderedAnchors(html).names for key,html in data['html'].items()},identity
+    return {keys[key]:RenderedAnchors(html) for key,html in data['html'].items()},identity
+
+
+def render_fragments(executable, adapter, bodies):
+    documents,identity=render_documents(executable,adapter,bodies)
+    return {path:document.names for path,document in documents.items()},identity
 
 
 def bind_reference(repo, entries, executable):
@@ -53,12 +62,16 @@ def bind_reference(repo, entries, executable):
     exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
     adapter=require_evaluator(repo,exact,ADAPTER)
     require_evaluator(repo,exact,POLICY)
+    require_evaluator(repo,exact,EVIDENCE)
     executable=Path(executable).resolve(strict=True)
     require(executable.is_file(),'Reference renderer requires a PowerShell executable')
 
     def render(bodies):
-        anchors,identity=render_fragments(executable,adapter,bodies)
-        return anchors,dict(identity,adapterBlob=exact[ADAPTER]['oid'],policyBlob=exact[POLICY]['oid'])
+        documents,identity=render_documents(executable,adapter,bodies)
+        return ({path:document.names for path,document in documents.items()},
+                {path:document.links for path,document in documents.items()},
+                dict(identity,adapterBlob=exact[ADAPTER]['oid'],policyBlob=exact[POLICY]['oid'],
+                     evidencePolicyBlob=exact[EVIDENCE]['oid']))
 
     return render
 

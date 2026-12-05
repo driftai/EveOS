@@ -203,6 +203,9 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                                   if 'referenceFragmentStatus' in link)
                 if reference:
                     clause['reproducibleObservation']['referenceFragments']=dict(reference)
+                if 'referenceLinks' in witness:
+                    clause['reproducibleObservation']['renderedFileLinks']=dict(
+                        Counter(link['result'] for link in witness['referenceLinks']))
             if kind=='test-vitality' and path in fixture_links:
                 clause['producerFixtureObservations'] = fixture_links[path]
             if kind=='dead-file' and role_ids:
