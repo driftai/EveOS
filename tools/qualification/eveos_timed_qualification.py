@@ -238,6 +238,14 @@ def self_test():
         item['status'] == 'PASS' for item in parallel)
     assert len(serial) == 2 and serial_elapsed >= .22 and sum(x['queueWaitSeconds'] for x in serial) >= .08
     assert failed[0]['status'] == 'FAIL' and skipped == [{'gate': 'blocked', 'reason': 'dependency failed'}]
+    legacy_console = io.BytesIO()
+    with io.TextIOWrapper(legacy_console, encoding='cp1252') as console, contextlib.redirect_stdout(console):
+        unicode_failure = gate('unicode-failure', [sys.executable, '-c',
+            "import sys; sys.stdout.buffer.write(chr(8505).encode('utf-8')); raise SystemExit(7)"])
+        results, _, _ = run_dag([unicode_failure], evidence, jobs=1, heartbeat=120, slow_warning=60)
+        assert results[0]['status'] == 'FAIL' and results[0]['exitCode'] == 7
+        assert b'\\u2139' in legacy_console.getvalue()
+    assert (evidence/'unicode-failure.log').read_text(encoding='utf-8') == chr(8505)
     for invalid in ([gate('a', [], depends=('missing',))],
                     [gate('a', [], depends=('b',)), gate('b', [], depends=('a',))]):
         try: validate_gate_graph(invalid)

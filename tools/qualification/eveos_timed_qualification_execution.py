@@ -21,7 +21,13 @@ def clock(seconds):
 
 
 def say(*values):
-    with PRINT_LOCK: print(*values, flush=True)
+    line = ' '.join(map(str, values))
+    with PRINT_LOCK:
+        try:
+            print(line, flush=True)
+        except UnicodeEncodeError as error:
+            escaped = line.encode(error.encoding, 'backslashreplace').decode(error.encoding)
+            print(escaped, flush=True)
 
 
 class ResourceCoordinator:
