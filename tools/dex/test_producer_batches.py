@@ -1,6 +1,7 @@
 """Exercise native producer staging, exact recovery and conservative readiness."""
 from pathlib import Path
 import json
+import os
 import unittest
 import uuid
 
@@ -15,6 +16,8 @@ from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, 
                                    POLICY as MANIFEST_POLICY, STYLES_START, declarations)
 from producer_batches import EVALUATOR, execute
 from producer_methods import CATALOGS, CONSUMER_REVISIONS, POLICY, ProducerMethods, catalog_rule
+from review_pack_measurement import ANALYZER_FILES
+from runtime_statement_evidence import COLLECTOR, PYTHON, acquire
 from scorecard import SIZE_POLICY, run
 from snapshot import snapshot
 
@@ -202,3 +205,54 @@ class ProducerBatchTest(unittest.TestCase):
         row=next(row for row in change['rows'] if row['kind']=='categorization')
         self.assertEqual(row['changedDependencies'],[stylesheet])
         self.assertEqual(row['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
+
+    def test_producer_routes_exact_runtime_to_the_matching_batch(self):
+        path='tools/dex/producer_capture_sample.py'
+        untouched='tools/demo/a.js'
+        fixture=self.fixture
+        project=Path(__file__).resolve().parents[2]
+        for source in (*(f'tools/dex/{name}' for name in ANALYZER_FILES),COLLECTOR,PYTHON):
+            fixture.write(source,(project/source).read_bytes())
+        fixture.write(path,b'answer = 7\n\ndef get_answer():\n    return answer\n')
+        fixture.write('tools/dex/test_capture_sample.py',
+                      b'import unittest\nfrom producer_capture_sample import get_answer\n'
+                      b'class TestSample(unittest.TestCase):\n    def test_value(self):\n'
+                      b'        self.assertEqual(get_answer(),7)\n')
+        fixture.write('.gitignore',b'/untracked.py\n')
+        fixture.git('add','tools/dex','.gitignore')
+        fixture.git('commit','-qm','Registered runtime source fixture')
+        commit,tree,entries=snapshot(self.repo)
+        ledger,_=transition(json.loads(self.ledger.read_bytes()),commit,tree,entries)
+        ledger_path=self.root/'runtime-ledger.json'
+        ledger_path.write_bytes(canonical(ledger))
+        registry=self.root/'runtime.sqlite3'
+        registry_pin=build(self.repo,commit,ledger_path,sha(ledger_path.read_bytes()),registry)['registrySha256']
+        card=self.root/'runtime-scorecard'
+        run(self.repo,commit,ledger_path,card,advisory=True)
+        release=self.root/'runtime-release.json'
+        report=json.loads(self.release.read_bytes())
+        report['inputSourceMaterial']=dict(head=commit,tree=tree,workingChanges=[])
+        release.write_bytes(canonical(report))
+        parser=Path(os.environ['DEX_TEST_PARSER'])
+        capture=self.root/'capture'
+        acquire(self.repo,ledger_path,parser,'dex-native',[path],capture)
+        output=self.root/'runtime-producer'
+        args=(self.repo,commit,ledger_path,registry,registry_pin,card,sha((card/'summary.json').read_bytes()),
+              release,sha(release.read_bytes()),output)
+        receipt=capture/'execution.json'
+        options=dict(cells=[path,untouched],flow_parser=parser,runtime_paths=[receipt],batch_size=1)
+        result=execute(*args,**options)
+        self.assertEqual(result['scopedRuntimeCells'],1)
+        found={}
+        for row in result['packets']:
+            packet=json.loads((output/row['path']/'packet.json').read_bytes())
+            [cell]=packet['cells']
+            found[cell['path']]=(cell['clauses']['dead-code']['disposition'],packet.get('executionReceipts'))
+        self.assertEqual(found[path],('READY_FOR_REVIEW',[sha(receipt.read_bytes())]))
+        self.assertEqual(found[untouched],('UNRESOLVED',None))
+        self.assertEqual(execute(*args,**options)['replayedProducerRecords'],20)
+        invalid=json.loads(receipt.read_bytes())
+        invalid['tree']='f'*40
+        receipt.write_bytes(canonical(invalid))
+        with self.assertRaisesRegex(ValueError,'differs from the exact snapshot'):
+            execute(*args,**options)

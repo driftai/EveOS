@@ -11,8 +11,10 @@ from advisory_query import View
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
 from cohort_packet import CohortSource, external, prepare, verified_packet
+from js_measurement import PARSER_SHA
 from manifest_observations import POLICY as MANIFEST_POLICY
 from producer_methods import POLICY, ProducerMethods
+from runtime_statement_evidence import SCHEMA as EXECUTION_SCHEMA, read_receipts
 from snapshot import git
 
 SCHEMA='eveos.dex.producer-batches.v1'
@@ -125,9 +127,36 @@ def summarize_prerequisites(receipts, view):
                                          row['requirement'],row['category']))
 
 
+def runtime_inputs(paths, parser, source):
+    if not paths and parser is None:
+        return []
+    require(paths and parser is not None,'Runtime receipts and a pinned flow parser are required together')
+    require(sha(read_bounded(parser.resolve()))==PARSER_SHA,'Producer flow parser hash mismatch')
+    expected = (source.ledger['commit'],source.ledger['tree'],source.digest)
+    result = []
+    for digest,raw in read_receipts(paths):
+        document = load_json(raw)
+        require((document.get('commit'),document.get('tree'),document.get('ledgerSha256'))==expected
+                and document.get('schema')==EXECUTION_SCHEMA and document.get('status')=='PASS',
+                'Producer runtime evidence differs from the exact snapshot')
+        rows = document.get('cells')
+        require(isinstance(rows,list) and 0<len(rows)<=48 and all(isinstance(row,dict) for row in rows),
+                'Invalid producer runtime cell population')
+        identities = set()
+        for row in rows:
+            exact = source.by_path.get(row.get('path'),{})
+            key = row.get('id')
+            require(isinstance(key,str) and key not in identities and
+                    (key,row.get('revision'))==(exact.get('id'),exact.get('oid')),
+                    'Producer runtime evidence covers a different cell revision')
+            identities.add(key)
+        result.append((digest,raw,identities))
+    return result
+
+
 def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin, release, release_pin,
             output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1,
-            cells=()):
+            cells=(), flow_parser=None, runtime_paths=()):
     start=perf_counter()
     require(1<=batch_size<=48 and 1<=jobs<=8 and (max_batches is None or max_batches>=1),
             'Invalid producer batch budget')
@@ -150,6 +179,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     pending=[cell for cell in previous if cell in missing and supported(cell)]
     pending.extend(cell for cell in sorted(missing-previous.keys()) if supported(cell))
     unsupported={cell for cell in missing if not supported(cell)}
+    runtime=runtime_inputs(runtime_paths,flow_parser,source)
     revised=[cell for cell in previous.keys() & population if tuple(inventory[cell][:2])!=previous[cell]]
     chunks=[pending[offset:offset+batch_size] for offset in range(0,len(pending),batch_size)]
     binding=dict(schema=SCHEMA,commit=commit,tree=tree,ledgerSha256=source.digest,registrySha256=registry_pin,
@@ -158,6 +188,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
                  evaluatorObjects={path:source.exact[path]['oid'] for path in (EVALUATOR,POLICY,MANIFEST_POLICY)})
     if selected:
         binding['selectedCellsSha256']=sha(canonical(sorted(selected)))
+    if runtime:
+        binding.update(flowParserSha256=PARSER_SHA,runtimeReceiptSha256=[digest for digest,_,_ in runtime])
     output=external(output,repo)
     require(output.parent.is_dir(),'Producer output parent must exist')
     output.mkdir(exist_ok=True)
@@ -171,7 +203,10 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         index,cells=item
         name=f'producer-{index:05}'
         folder=output/name
-        plan=methods.plan(name,producer,cells)
+        scope=set(cells)
+        offered=[(digest,raw,scope & ids) for digest,raw,ids in runtime if scope & ids]
+        executed=set().union(*(ids for _,_,ids in offered))
+        plan=methods.plan(name,producer,cells,executed=executed)
         plan_pin=sha(canonical(plan))
         created=False
         if not folder.exists():
@@ -181,8 +216,14 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
                 plan_path.write_bytes(canonical(plan))
                 release_path=scratch/'release.json'
                 release_path.write_bytes(release_bytes)
+                paths=[]
+                for digest,raw,_ in offered:
+                    path=scratch/(digest+'.json')
+                    path.write_bytes(raw)
+                    paths.append(path)
                 stage=scratch/'packet'
-                prepare(repo,ref,ledger,plan_path,stage,release_path,source=source)
+                prepare(repo,ref,ledger,plan_path,stage,release_path,flow_parser=flow_parser,
+                        runtime_receipts=paths,source=source)
                 try:
                     stage.rename(folder)
                     created=True
@@ -190,8 +231,9 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
                     if not folder.is_dir():
                         raise
         packet_pin=sha(read_bounded(folder/'packet.json'))
-        packet,_=verified_packet(repo,ref,ledger,folder,packet_pin,source=source)
+        packet,_=verified_packet(repo,ref,ledger,folder,packet_pin,flow_parser=flow_parser,source=source)
         require(packet['planSha256']==plan_pin and packet['releaseSha256']==release_pin
+                and packet.get('executionReceipts',[])==[digest for digest,_,_ in offered]
                 and {row['id'] for row in packet['cells']}==set(cells),
                 'Stored producer shard differs from the pinned assessment plan')
         return dict(path=name,packetSha256=packet_pin,scopeSha256=packet['scopeSha256'],
@@ -228,6 +270,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         obligationsStillMissing=len(inventory)*len(CLAUSES)-len(done)*len(CLAUSES)-evaluated,
         scopeCells=len(population),scopeObligationsStillMissing=len(missing)*len(CLAUSES)-evaluated,
         newlyReviewReadyClauses=fresh_ready,newlyReviewReadyPerSecond=round(fresh_ready/max(elapsed,1e-9),2),
+        scopedRuntimeCells=len(population & set().union(*(ids for _,_,ids in runtime))),
         missingEvidenceGroups=prerequisites,
         unsupportedCells=sorted(unsupported),revisedQueueCells=len(revised),retiredQueueCells=len(previous.keys()-inventory.keys()),
         independentlyAdmittedCellsAdded=0,elapsedSeconds=round(elapsed,6),
@@ -264,3 +307,5 @@ def arguments(sub):
     cmd.add_argument('--max-batches',type=int)
     cmd.add_argument('--jobs',type=int,default=1)
     cmd.add_argument('--cell',action='append',default=[],help='Restrict this run to the given exact path or cell identity')
+    cmd.add_argument('--flow-parser',type=Path,help='Pinned Acorn for replaying exact runtime receipts')
+    cmd.add_argument('--runtime-receipt',type=Path,action='append',default=[])

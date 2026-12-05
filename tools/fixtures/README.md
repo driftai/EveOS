@@ -241,11 +241,17 @@ record preservation through a refused write. Using the real metadata writer, the
 fixture seeds a successor in a distinct HTTP origin or separate file browser context,
 refuses an interrupted destination write, and reopens committed metadata after a later
 write in the predecessor. These are owned browser boundaries exercised without a
-listening server. Production origin migration and shared-origin old client exclusion
-remain held. Dataset adoption and shrinkage
+listening server. Two paths on one origin also retain separate metadata scopes.
+That path split shares the origin's browser storage. Production older-client
+exclusion requires a distinct protected origin or a managed browser profile
+boundary, protocol compatibility, source quiescence, and an authorized transfer.
+The scope of these browser mechanisms is defined by the [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
+Dataset adoption and shrinkage
 checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
 returns the predecessor, acknowledged payload and durable receipt fingerprints for a recoverable
 transition. After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
+The retained legacy receipt control exercises both an interrupted write and a
+refused reinspection before restoring the exact original acknowledgment.
 Inspection checks the durable admission boundary. One readonly IndexedDB
 transaction reads the committed metadata and receipt together. The fixture
 also checks read-only legacy discovery, malformed legacy data, missing slots,

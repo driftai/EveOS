@@ -7,12 +7,14 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
-const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
+const {verifyIndexedDbContracts,observedOpen,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,
+    verifyLegacySettlementFaults,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
 const {exerciseEmptyMetadata,exerciseRejectedSettlementInputs,verifyWithoutPageLocation} = require('../fixtures/storage/workspace_metadata_inputs.cjs');
 const {storageBoundary} = require('../fixtures/storage/workspace_metadata_isolation.cjs');
 
 const root = path.resolve(__dirname,'../..');
-const output = path.join(root,'data/runtime/smoke-results');
+const output = process.env.EVEOS_STORAGE_FIXTURE_OUTPUT ? path.resolve(process.env.EVEOS_STORAGE_FIXTURE_OUTPUT) :
+    path.join(root,'data/runtime/smoke-results');
 const fixture = path.join(output,'workspace-metadata-settlement.html');
 const evidence = path.join(output,'workspace-metadata-settlement.json');
 const origin = 'http://127.0.0.1:65432/workspace-metadata-settlement';
@@ -158,7 +160,10 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     });
     assert.equal(pending.saved,false);
     assert.equal(pending.witness.status,'recoverable');
-    if (label==='file') pending.witness=await readLegacySettlementWitness(writer);
+    if (label==='file') {
+        await verifyLegacySettlementFaults(writer);
+        pending.witness=await readLegacySettlementWitness(writer);
+    }
     await capture.writer(label+'-writer');
     await writer.close();
     const reopened=await openFixturePage(context);
@@ -390,6 +395,7 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
         const page=await openFixturePage(context);
         const collect=await capture.attach(page,address);
         await init(page,address);
+        assert.equal(await observedOpen(page),'opened');
         result.indexedDbContracts=await verifyIndexedDbContracts(page);
         await collect(label+'-indexeddb-contracts');
         return result;
@@ -400,8 +406,9 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
     verifyWithoutPageLocation(root);
     fs.mkdirSync(output,{recursive:true});
     fs.writeFileSync(fixture,fixturePage);
-    const browser = await chromium.launch({headless:true});
+    let browser;
     try {
+        browser=await chromium.launch({headless:true});
         const rows = [];
         const capture=browserFixtureCapture(root,'workspace-metadata-settlement');
         rows.push(await runWithIndexedDbContracts(browser,'http',origin,capture));
@@ -410,7 +417,8 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
         const hooks={init,route:routeOwnedFixture,attach:(page,address)=>capture.attach(page,address)};
         const isolation={
             http:await storageBoundary(browser,{source:origin,destination:origin.replace(':65432',':65433')},hooks),
-            file:await storageBoundary(browser,{source:file,destination:file},hooks)
+            file:await storageBoundary(browser,{source:file,destination:file},hooks),
+            sameOriginScopes:await storageBoundary(browser,{source:origin,destination:origin+'-sibling'},hooks)
         };
         capture.finish();
         fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows,isolation},null,2));
@@ -418,7 +426,7 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
     } catch (error) {
         fs.writeFileSync(evidence,JSON.stringify({status:'FAILED',reason:String(error.stack||error)},null,2));
         throw error;
-    } finally { await browser.close(); }
+    } finally { await browser?.close(); }
 })().catch(error => {
     console.error('WORKSPACE_METADATA_SETTLEMENT_FAIL '+error.message);
     process.exitCode = 1;

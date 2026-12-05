@@ -260,9 +260,11 @@ async function main() {
             productionAuthority:'HELD',legacyRawStorageExclusion:'UNPROVEN',collectorControls,results},null,2));
         console.log('ACTIVE_STORE_GENERATION_FIXTURE_PASS '+results.reduce((n,row)=>n+row.cases.length,0));
     } finally {
-        if (browser) await browser.close();
-        fs.unlinkSync(file);
-        fs.rmdirSync(dir);
+        try { await browser?.close(); }
+        finally {
+            fs.unlinkSync(file);
+            fs.rmdirSync(dir);
+        }
     }
 }
 main().catch(error=>{console.error('ACTIVE_STORE_GENERATION_FIXTURE_FAIL '+error.message);process.exitCode=1;});

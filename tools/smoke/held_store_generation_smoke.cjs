@@ -184,9 +184,10 @@ async function exercise(browser,url,label) {
     const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'eve-held-generation-'));
     const html=path.join(tmp,'fixture.html');
     fs.writeFileSync(html,'<!doctype html><title>Held generation test</title>');
-    const browser=await chromium.launch({headless:true});
+    let browser;
     const artifact=path.join(root,'data/runtime/smoke-results/held-store-generation.json');
     try {
+        browser=await chromium.launch({headless:true});
         const results=[
             await exercise(browser,'http://127.0.0.1:49141/','routed-http'),
             await exercise(browser,pathToFileURL(html).href,'file')
@@ -195,8 +196,13 @@ async function exercise(browser,url,label) {
         fs.writeFileSync(artifact,JSON.stringify({status:'PASS_HELD',browser:browser.version(),results},null,2));
         console.log('HELD_STORE_GENERATION_PASS '+results.reduce((total,row)=>total+row.cases.length,0));
     } finally {
-        await browser.close();
-        fs.unlinkSync(html);
-        fs.rmdirSync(tmp);
+        try { await browser?.close(); }
+        finally {
+            fs.unlinkSync(html);
+            fs.rmdirSync(tmp);
+        }
     }
-})().catch(error=>{console.error(String(error.stack).split('\n').slice(0,35).join('\n'));process.exitCode=1;});
+})().catch(error=>{
+    console.error('HELD_STORE_GENERATION_FAIL '+String(error.stack).split('\n').slice(0,35).join('\n'));
+    process.exitCode=1;
+});

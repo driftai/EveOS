@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
-from cohort_populations import ASSET_DECLARATION, SEMANTIC, UNESTABLISHED
+from cohort_populations import ASSET_DECLARATION, SEMANTIC, STATEMENTS, UNESTABLISHED
 from manifest_observations import POLICY as MANIFEST_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes
@@ -184,7 +184,11 @@ class ProducerMethods:
                              'tools/dex/markdown_reference_evidence.py'))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
-    def clause(self, row, kind):
+    def clause(self, row, kind, *, executed=False):
+        if kind=='dead-code' and executed:
+            return dict(method=STATEMENTS,applicability='eligible',evidence=[row['path'],POLICY],
+                denominator='One unit per source-derived direct-suite statement site.',
+                counterevidence=NEXT[kind])
         if kind in ('structural-hygiene','categorization') and row['path'] in self.declarations:
             return dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
                 denominator='One checked unit per full literal declaration, owning boot registration and applicable size policy.',
@@ -225,10 +229,10 @@ class ProducerMethods:
                                        observation('UNKNOWN',NEXT[kind]))
         return dict(proposed(path,kind,subjects=subjects),applicability='undetermined')
 
-    def plan(self, cohort, producer, cells):
+    def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows
         return dict(schema='eveos.dex.cohort-plan.v2',cohort=cohort,producer=producer,cells=[
             dict(path=rules[cell]['path'],role=f"Assessment of {rules[cell]['category']} in {rules[cell]['subsystem']}",
                  criticality='normal' if rules[cell]['criticality']=='unreviewed' else rules[cell]['criticality'],
-                 clauses={kind:self.clause(rules[cell],kind) for kind in sorted(CLAUSES)})
+                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed) for kind in sorted(CLAUSES)})
             for cell in cells])

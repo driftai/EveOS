@@ -23,6 +23,13 @@ NODE_FIXTURES = {
     'active-store-generation':'tools/smoke/active_store_generation_smoke.cjs',
     'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
 }
+NODE_LAUNCH_FAILURES = {
+    'held-store-launch-refused':('held-store-generation','HELD_STORE_GENERATION_FAIL'),
+    'active-store-launch-refused':('active-store-generation','ACTIVE_STORE_GENERATION_FIXTURE_FAIL'),
+    'workspace-metadata-launch-refused':('workspace-metadata-settlement','WORKSPACE_METADATA_SETTLEMENT_FAIL'),
+}
+NODE_FIXTURES.update({name:NODE_FIXTURES[base] for name,(base,_) in NODE_LAUNCH_FAILURES.items()})
+LAUNCH_FAULT = dict(fixtureExitCode=1,fixtureFault='missing-owned-browser-install')
 CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/indexeddb_contracts.cjs',
                                                     'tools/fixtures/storage/workspace_metadata_inputs.cjs',
                                                     'tools/fixtures/storage/workspace_metadata_isolation.cjs'}}
@@ -40,7 +47,8 @@ NODE_INPUTS = (
 
 
 def callback_sources(fixture):
-    return {NODE_FIXTURES[fixture],*CALLBACK_INPUTS.get(fixture,())} if fixture in NODE_FIXTURES else set()
+    return ({NODE_FIXTURES[fixture],*CALLBACK_INPUTS.get(fixture,())}
+            if fixture in NODE_FIXTURES and fixture not in NODE_LAUNCH_FAILURES else set())
 
 
 def regular(entries):
@@ -53,6 +61,7 @@ def fixture_files(fixture, exact):
         paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
         return paths|{COLLECTOR,PYTHON}
     require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
+    fixture = NODE_LAUNCH_FAILURES.get(fixture,(fixture,None))[0]
     return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),
             *CALLBACK_INPUTS.get(fixture,())}
 
@@ -206,6 +215,13 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         else:
             paths = fixture_files(fixture,exact)
             point_evidence=fixture in NODE_FIXTURES and doc['environment'].get('statementPoints')=='node-main-thread'
+            if fixture in NODE_LAUNCH_FAILURES:
+                require({row['path'] for row in rows}=={NODE_FIXTURES[fixture]} and
+                        all(doc['environment'].get(key)==value for key,value in LAUNCH_FAULT.items()),
+                        'Launch refusal evidence requires its exact entry and expected failure')
+            else:
+                require(not LAUNCH_FAULT.keys() & doc['environment'].keys(),
+                        'Expected failure evidence requires a registered failure fixture')
         callbacks = {row['path'] for row in rows if 'pageCallbacks' in row}
         if callbacks or doc['environment'].get('pageCallbacks'):
             require(point_evidence and callbacks and callbacks==callback_sources(fixture) & {row['path'] for row in rows}
@@ -287,17 +303,27 @@ def node_fixture(repo, fixture, sources, measured, log):
         tmp = Path(directory)
         output, spec = tmp/'result.json',tmp/'request.json'
         fixture_path = NODE_FIXTURES[fixture]
+        failure = NODE_LAUNCH_FAILURES.get(fixture)
         page_sources = callback_sources(fixture) & sources.keys()
         spec.write_bytes(canonical(dict(fixture=str(repo/fixture_path),out=str(output),statementPoints=True,
+            expectedExitCode=int(failure is not None),
             pageCallbackPaths=sorted(page_sources),
             sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')),
                           pointLocations=statement_locations(measured[path]['units']))
                      for path,(local,live,_) in sources.items()])))
         env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_V8_COVERAGE')}
+        if failure:
+            browser_home=tmp/'empty-browser-install'
+            browser_home.mkdir()
+            env.update(PLAYWRIGHT_BROWSERS_PATH=str(browser_home),EVEOS_STORAGE_FIXTURE_OUTPUT=str(tmp/'fixture-output'))
+            env.pop('EVEOS_DEX_CAPTURE_DIR',None)
         raw = subprocess.run(['node',str(repo/NODE),str(spec)],cwd=repo,env=env,
                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300,check=False)
         log.write(raw.stdout.decode('utf-8',errors='replace'))
-        require(raw.returncode==0 and output.is_file(),'Instrumented Node fixture or Inspector failed')
+        require(raw.returncode==int(failure is not None) and output.is_file(),'Instrumented Node fixture or Inspector failed')
+        if failure:
+            require(failure[1].encode() in raw.stdout and b"Executable doesn't exist" in raw.stdout,
+                    'Node fixture did not fail at the registered missing-browser boundary')
         data = json.loads(read_bounded(output))
         require(data.get('statementPoints') is True,'Missing Node statement point acquisition')
     ranges = defaultdict(list)
@@ -306,6 +332,8 @@ def node_fixture(repo, fixture, sources, measured, log):
         translated = convert_ranges(row['ranges'],live.decode('utf-8-sig'),committed.decode('utf-8-sig'))
         ranges[row['path']].extend(translated)
     runtime = dict(node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
+    if failure:
+        runtime.update(LAUNCH_FAULT)
     callbacks = {}
     captured = data.get('pageCallbacksByPath',{})
     require(captured.keys()==page_sources and all(captured.values()),'Missing registered page callback observations')
@@ -330,6 +358,8 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     exact = regular(entries)
     selected = sorted(set(paths))
     require(0<len(selected)<=48 and set(selected)<=exact.keys(),'Unrecognized or unbounded runtime source population')
+    if fixture in NODE_LAUNCH_FAILURES:
+        require(selected==[NODE_FIXTURES[fixture]],'Launch refusal capture requires the registered smoke entry')
     dependencies = fixture_files(fixture,exact)|set(selected)
     require(dependencies<=exact.keys(),'Registered fixture inputs are absent')
     sources = {path:working_source(repo,exact[path]) for path in selected}

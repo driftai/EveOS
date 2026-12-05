@@ -5,11 +5,13 @@ const {fixturePage: openFixturePage} = require('./statement_callbacks.cjs');
 
 async function storageBoundary(browser, addresses, hooks) {
     const sourceContext = await browser.newContext({serviceWorkers:'block'});
-    const distinctOrigin = addresses.source!==addresses.destination;
-    const originLabel = distinctOrigin ? 'http' : 'file';
+    const sourceUrl = new URL(addresses.source);
+    const sharedContext = sourceUrl.protocol==='http:';
+    const distinctOrigin = sourceUrl.origin!==new URL(addresses.destination).origin;
+    const originLabel = !sharedContext ? 'file' : distinctOrigin ? 'http' : 'same-origin-scopes';
     let destinationContext = sourceContext;
     try {
-        if (distinctOrigin) await hooks.route(sourceContext, Object.values(addresses));
+        if (sharedContext) await hooks.route(sourceContext, Object.values(addresses));
         else destinationContext = await browser.newContext({serviceWorkers:'block'});
         const oldPage = await openFixturePage(sourceContext);
         const newPage = await openFixturePage(destinationContext);
@@ -38,7 +40,7 @@ async function storageBoundary(browser, addresses, hooks) {
         },written.workspaces);
         assert.deepEqual({empty:scope.empty,interrupted:scope.interrupted,saved:scope.saved},
             {empty:true,interrupted:true,saved:true});
-        assert.equal(scope.scope!==written.scope,distinctOrigin);
+        assert.equal(scope.scope!==written.scope,addresses.source!==addresses.destination);
         const delayed = await oldPage.evaluate(async () => {
             const api = window.EveWorkspaceMetadataGuard;
             const preserved = api.currentSnapshot().workspaces[0].name==='Known predecessor';
@@ -55,7 +57,8 @@ async function storageBoundary(browser, addresses, hooks) {
         });
         assert.deepEqual(cold,{name:'Known predecessor',status:'current',navigation:'reload'});
         await oldTrace(originLabel+'-isolated-predecessor');
-        return {distinctOrigin,independentStorage:true,interruptedDestinationPreserved:true,
+        return {distinctOrigin,independentStorage:distinctOrigin || !sharedContext,independentMetadataScopes:true,
+            interruptedDestinationPreserved:true,
             sourcePreserved:true,latePredecessorWriteIsolated:true,coldSuccessorRecovered:true};
     } finally {
         if (destinationContext!==sourceContext) await destinationContext.close();

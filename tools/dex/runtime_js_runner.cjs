@@ -92,7 +92,7 @@ async function main() {
         callbackPaths.map(path=>spec.sources.find(row=>row.path===path))) : null;
     process.once('beforeExit',async ()=>{
         try {
-            if (process.exitCode) return;
+            if ((process.exitCode || 0)!==(spec.expectedExitCode || 0)) return;
             const {result} = await send('Profiler.takePreciseCoverage');
             const rows = [];
             for (const script of result) {

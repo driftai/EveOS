@@ -146,6 +146,17 @@ groups unresolved prerequisites by the evidence requirement and artifact
 category, with affected clauses, observed criticality and examples. A group
 can overlap another group when an obligation needs more than one witness.
 
+Add repeatable `--runtime-receipt <execution.json>` and
+`--flow-parser <pinned-acorn>` to reuse registered execution evidence in a
+producer run. The runner routes each receipt to the batches containing its
+observed cells and reconstructs their statement denominators. It replays the
+exact source, fixture inputs, release binding and point measurements before
+using those observations. Statements outside the supplied evidence stay open.
+The registered `*-launch-refused` fixtures exercise the three Store smokes
+with an owned empty browser-install directory. DEX requires the original
+nonzero exit, the missing-browser error and the exact smoke entry. These
+receipts can supply failure-path statement observations.
+
 The registered literal asset declaration population follows the tracked boot
 page to a verified script or stylesheet manifest owner. It binds the exact
 declaration, ordered tracked targets, and assembly sources. A comment-only
@@ -183,6 +194,9 @@ packet SHA-256 through the cohort option. Producer assessment is tracked separat
 from whole-clause admission.
 
 An authorized reviewer prepares the existing v2 review, scope and witness files.
+For a partial technical review, `review-cells` verifies the selected witness
+claims with the original scope and the separately authorized review digest.
+Retain the report and the input digests while other clauses remain held.
 The scope must match the producer packet. The review adds one denominatorApprovals
 row per clause with id, kind, scopeFingerprint, closureRationale, disposition
 WHOLE_CLAUSE_DENOMINATOR and an empty openObjections list. If a producer recorded

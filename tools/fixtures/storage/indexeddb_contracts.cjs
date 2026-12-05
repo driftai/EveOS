@@ -57,6 +57,8 @@ async function verifyIndexedDbContracts(page) {
                 };
                 check('failed-readonly-materialization-leaves-records-intact',await db.readPair(key,plan.backupKey)===null &&
                     await db.get(key)==='new' && await db.get(plan.backupKey)==='old');
+                check('unaffected-readonly-pair-still-materializes',
+                    (await db.readPair(key,'fixture-witness'))['fixture-witness'].value==='token');
             } finally {Object.fromEntries=makeEntries;}
 
             const first={key:'fixture-pair:a',value:undefined}, second={key:'fixture-pair:b',value:'other'};
@@ -141,12 +143,14 @@ async function verifyIndexedDbContracts(page) {
             try {
                 check('unavailable-fence-preserves-durable-record',
                     await db.setIf(key,'blocked',()=>true,{requireSelectionAdmission:true})===false &&
-                    await db.clear()===false && await db.get(key)==='durable');
+                    await db.clear()===false && await db.get(key)==='durable' &&
+                    localStorage.getItem('unrelated-fixture-probe')===null);
             } finally { Storage.prototype.getItem=readLocal; }
             connection.close();
             check('closed-connection-refuses-durable-operations',await db.get(key)===undefined &&
                 await db.hasKey(key)===null && (await db.inspectSelectionStartup()).reason==='journal-unavailable' &&
-                await db.readSelectionCoreSnapshot()===null && await db.remove(key)===false &&
+                await db.readPair(key,'fixture-other')===null && await db.readSelectionCoreSnapshot()===null &&
+                await db.remove(key)===false &&
                 await db.clear()===false && (await db.keys()).length===0 && await db.setIf(key,'new',()=>true)===false);
             const durable=await new Promise((resolve,reject)=>{
                 const reopen=indexedDB.open(connection.name,connection.version);
@@ -168,21 +172,27 @@ async function verifyIndexedDbContracts(page) {
     });
 }
 
+async function observedOpen(page) {
+    return page.evaluate(async ()=>{
+        try { await window.IDBStore.init(); return 'opened'; }
+        catch (error) { return error.name; }
+    });
+}
+
 async function verifyRetiredRevisionAfterReload(previous,page,reopen) {
     const original=await previous.evaluate(()=>EveWorkspaceMetadataGuard.currentSnapshot());
     assert.ok(original);
     await reopen();
+    const opened=await observedOpen(page);
     const status=await page.evaluate(async()=>{
         const api=IDBStore, metadata=EveWorkspaceMetadataGuard;
-        let opened;
-        try {await api.init(); opened='opened';} catch(error) {opened=error.name;}
         window.__eveCoreDataLoaded=true;
         window.eveState={links:[]};
-        return {opened,available:api.isAvailable(),inspect:(await metadata.inspectSettlement()).status,
+        return {available:api.isAvailable(),inspect:(await metadata.inspectSettlement()).status,
             current:metadata.currentSnapshot(),snapshot:await api.readSelectionCoreSnapshot(),
             written:await api.set('fixture-post-reload','refuse',{requireSelectionAdmission:true})};
     });
-    assert.deepEqual(status,{opened:'VersionError',available:false,inspect:'unavailable',
+    assert.deepEqual({opened,...status},{opened:'VersionError',available:false,inspect:'unavailable',
         current:original,snapshot:null,written:false});
     return {schemaIncompatible:true,localPredecessorPreserved:true,durableWriteRefused:true};
 }
@@ -202,6 +212,34 @@ async function readLegacySettlementWitness(page) {
     });
 }
 
+async function verifyLegacySettlementFaults(page) {
+    await page.evaluate(async ()=>{
+        const db=window.IDBStore;
+        const key=(await db.keys()).find(name=>name.endsWith(':settlement-v1'));
+        const local=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
+        window.restoreLegacyFixture={key,local,localBytes:localStorage.getItem(local),receipt:await db.get(key),set:db.set};
+        db.set=async()=>false;
+    });
+    try {
+        await assert.rejects(readLegacySettlementWitness(page),/could not retain the legacy receipt/);
+        await page.evaluate(()=>{
+            const original=window.restoreLegacyFixture;
+            window.IDBStore.set=original.set;
+            localStorage.setItem(original.local,'fixture unreadable predecessor');
+        });
+        await assert.rejects(readLegacySettlementWitness(page),/acknowledgment was not recoverable/);
+    } finally {
+        await page.evaluate(async ()=>{
+            const original=window.restoreLegacyFixture;
+            const db=window.IDBStore;
+            db.set=original.set;
+            localStorage.setItem(original.local,original.localBytes);
+            if (!await db.set(original.key,original.receipt)) throw Error('Fixture original receipt restoration refused');
+            delete window.restoreLegacyFixture;
+        });
+    }
+}
+
 async function verifyWorkspaceMetadataReads(page) {
     const snapshots=await page.evaluate(async ()=>{
         const api=EveWorkspaceMetadataGuard, key='eveWorkspaceMetadataGuardV1';
@@ -214,10 +252,13 @@ async function verifyWorkspaceMetadataReads(page) {
             const visible=api.status().legacySnapshotAvailable && api.legacySnapshot()?.label==='fixture previous generation';
             let unknown=false;
             try { await api.selectSlot('fixture-missing-slot'); } catch (error) { unknown=error.message==='Unknown datapack slot'; }
-            return {invalid,visible,unknown,unchanged:localStorage.getItem(local)===predecessor};
+            const copy=api.currentSnapshot();
+            copy.workspaces[0].name='Uncommitted caller mutation';
+            const detached=api.currentSnapshot().workspaces[0].name!==copy.workspaces[0].name;
+            return {invalid,visible,unknown,detached,unchanged:localStorage.getItem(local)===predecessor};
         } finally { localStorage.removeItem(key); }
     });
-    assert.deepEqual(snapshots,{invalid:true,visible:true,unknown:true,unchanged:true});
+    assert.deepEqual(snapshots,{invalid:true,visible:true,unknown:true,detached:true,unchanged:true});
     const [download,name]=await Promise.all([
         page.waitForEvent('download'),page.evaluate(()=>EveWorkspaceMetadataGuard.download())
     ]);
@@ -230,7 +271,9 @@ async function verifyWorkspaceMetadataReads(page) {
         localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('eveWorkspaceMetadataGuardV2:')))));
     assert.deepEqual(saved,exact);
     await download.delete();
-    return {legacyReadOnly:true,malformedLegacyRefused:true,missingSlotRefused:true,downloadMatchesCommittedMirror:true};
+    return {legacyReadOnly:true,malformedLegacyRefused:true,missingSlotRefused:true,detachedSnapshot:true,
+        downloadMatchesCommittedMirror:true};
 }
 
-module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,verifyWorkspaceMetadataReads};
+module.exports={verifyIndexedDbContracts,observedOpen,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,
+    verifyLegacySettlementFaults,verifyWorkspaceMetadataReads};
