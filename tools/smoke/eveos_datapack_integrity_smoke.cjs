@@ -116,6 +116,9 @@ const createProfile = (configValue, linksValue, href, memory) => {
     isOrdinaryWriteIntentCurrent:(i,k)=>tokens.get(i)===k,
     withAcknowledgedLocalGuard:async(d,task,i,k)=>d===db&&tokens.get(i)===k?task():false};
   const db={isAvailable:()=>true,get:async k=>idb.has(k)?copy(idb.get(k)):undefined,
+    readPair:async (...keys)=>Object.fromEntries(keys.map(key=>[
+      key,idb.has(key)?{present:true,value:copy(idb.get(key))}:{present:false}
+    ])),
     setIf:async(k,v,accept,opts)=>{assert.equal(opts.requireSelectionAdmission,true);
       const companion = opts.companion;
       if (!accept(idb.get(k)) || (companion && !companion.accept(idb.get(companion.key)))) return false;
