@@ -8,9 +8,9 @@ import test_dex
 from advisory import METHODS
 from cell_registry import build
 from cell_review import canonical, sha
-from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST
+from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST, change_report, prepare, publish_packet, verified_packet
 from cohort_populations import POLICY as POPULATIONS
-from ledger import seed
+from ledger import seed, transition
 from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER, CHUNK_START, ENTRY_PAGE,
                                    POLICY as MANIFEST_POLICY, STYLES_START, declarations)
 from producer_batches import EVALUATOR, execute
@@ -20,6 +20,18 @@ from snapshot import snapshot
 
 
 class ProducerScopeRulesTest(unittest.TestCase):
+    def test_packet_publication_reuses_exact_retry_and_preserves_conflict(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as work:
+            packet = Path(work).resolve()/'packet'
+            exact = {'packet.json':b'packet','execution/evidence.json':b'witness'}
+            publish_packet(packet,exact)
+            publish_packet(packet,exact)
+            with self.assertRaisesRegex(ValueError,'differs or is incomplete'):
+                publish_packet(packet,dict(exact, **{'packet.json':b'conflicting packet'}))
+            self.assertEqual((packet/'packet.json').read_bytes(),exact['packet.json'])
+
     def test_reference_renderer_preserves_unknown_documentation_accuracy(self):
         methods=ProducerMethods.__new__(ProducerMethods)
         path='docs/guide.md'
@@ -80,7 +92,7 @@ class ProducerBatchTest(unittest.TestCase):
         self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
         source=Path(__file__).resolve().parents[2]
         for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
-                     'tools/dex/documentation_observations.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
+                     'tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
             fixture.write(path,(source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
         fixture.write(RELEASE_MANIFEST,canonical(manifest))
@@ -147,8 +159,46 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertEqual((run['scopeCells'],run['scopeObligationsStillMissing'],run['producerRecordsAdded']),(2,0,20))
         self.assertEqual(run['obligationsStillMissing'],run['activeCells']*10-20)
         self.assertEqual(run['newlyReviewReadyClauses'],2)
+        self.assertTrue(run['missingEvidenceGroups'])
+        self.assertTrue(all(group['obligations']>=group['cells'] for group in run['missingEvidenceGroups']))
         replay=self.execute(cells=list(reversed(selected)))
         self.assertEqual((replay['newlyReviewReadyClauses'],replay['replayedProducerRecords']),(0,20))
         self.assertEqual(replay['producerManifestSha256'],run['producerManifestSha256'])
+        self.assertEqual(replay['missingEvidenceGroups'],run['missingEvidenceGroups'])
         with self.assertRaisesRegex(ValueError,'binding differs'):
             self.execute(cells=[selected[0]])
+
+    def test_manifest_population_replays_and_tracks_exact_asset_dependency(self):
+        stylesheet='css/runtime.css'
+        declaration='owned/styles.js'
+        fixture=self.fixture
+        fixture.write(stylesheet,b'body {color: black}\n')
+        fixture.write(declaration,(STYLES_START+json.dumps([stylesheet])+';').encode())
+        fixture.write(ASSET_OWNER,'\n'.join(ASSET_ASSEMBLY).encode())
+        fixture.write(ENTRY_PAGE,f'<script src="{declaration}"></script><script src="{ASSET_OWNER}"></script>'.encode())
+        fixture.git('add',stylesheet,declaration,ASSET_OWNER,ENTRY_PAGE)
+        fixture.git('commit','-qm','Exact Styles fixture')
+        commit,tree,entries=snapshot(self.repo)
+        ledger,_=transition(json.loads(self.ledger.read_bytes()),commit,tree,entries)
+        path=self.root/'manifest-ledger.json'
+        path.write_bytes(canonical(ledger))
+        card=self.root/'assets-scorecard'
+        run(self.repo,commit,path,card,advisory=True)
+        from advisory_query import View
+        from cohort_packet import CohortSource
+        source=CohortSource(self.repo,commit,path)
+        view=View(self.repo,commit,card)
+        plan=ProducerMethods(source,view).plan('manifest-fixture','producer',[view.identify(declaration)])
+        plan_file=self.root/'manifest-plan.json'
+        plan_file.write_bytes(canonical(plan))
+        packet_dir=self.root/'manifest-packet'
+        packet=prepare(self.repo,commit,path,plan_file,packet_dir,None)
+        actual,scope=verified_packet(self.repo,commit,path,packet_dir,sha(canonical(packet)))
+        self.assertEqual(actual['cells'][0]['clauses']['categorization']['disposition'],'READY_FOR_REVIEW')
+        fixture.write(stylesheet,b'body {color: blue}\n')
+        fixture.git('add',stylesheet)
+        fixture.git('commit','-qm','Change a manifest dependency')
+        change=change_report(self.repo,'HEAD',actual,scope)
+        row=next(row for row in change['rows'] if row['kind']=='categorization')
+        self.assertEqual(row['changedDependencies'],[stylesheet])
+        self.assertEqual(row['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')

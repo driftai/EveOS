@@ -141,7 +141,10 @@ Use repeatable `produce-cell-assessments --cell <path-or-id>` options for a
 fixed calibration cohort. The run pins the selected identities and exact Git
 inputs. It reports readiness throughput for new assessments and counts
 missing obligations both inside the cohort and across the registry. A scoped
-manifest can be imported with the existing registry command.
+manifest can be imported with the existing registry command. The same run
+groups unresolved prerequisites by the evidence requirement and artifact
+category, with affected clauses, observed criticality and examples. A group
+can overlap another group when an obligation needs more than one witness.
 
 The registered literal asset declaration population follows the tracked boot
 page to a verified script or stylesheet manifest owner. It binds the exact

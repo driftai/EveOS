@@ -6,6 +6,7 @@ const {fixturePage: openFixturePage} = require('./statement_callbacks.cjs');
 async function storageBoundary(browser, addresses, hooks) {
     const sourceContext = await browser.newContext({serviceWorkers:'block'});
     const distinctOrigin = addresses.source!==addresses.destination;
+    const originLabel = distinctOrigin ? 'http' : 'file';
     let destinationContext = sourceContext;
     try {
         if (distinctOrigin) await hooks.route(sourceContext, Object.values(addresses));
@@ -45,7 +46,7 @@ async function storageBoundary(browser, addresses, hooks) {
             return {preserved,later};
         });
         assert.deepEqual(delayed,{preserved:true,later:true});
-        await newTrace('successor-before-reload');
+        await newTrace(originLabel+'-successor-before-reload');
         await hooks.init(newPage, addresses.destination, true);
         const cold = await newPage.evaluate(async () => {
             const api = window.EveWorkspaceMetadataGuard;
@@ -53,7 +54,7 @@ async function storageBoundary(browser, addresses, hooks) {
                 navigation:performance.getEntriesByType('navigation')[0]?.type};
         });
         assert.deepEqual(cold,{name:'Known predecessor',status:'current',navigation:'reload'});
-        await oldTrace('isolated-predecessor');
+        await oldTrace(originLabel+'-isolated-predecessor');
         return {distinctOrigin,independentStorage:true,interruptedDestinationPreserved:true,
             sourcePreserved:true,latePredecessorWriteIsolated:true,coldSuccessorRecovered:true};
     } finally {

@@ -3,6 +3,7 @@ import json
 from collections import Counter
 from functools import cached_property
 from pathlib import PurePosixPath
+from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import DOC_FORMATS, HARD_FINDINGS
@@ -255,6 +256,29 @@ def external(out, repo):
     return out
 
 
+def publish_packet(destination, artifacts):
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(prefix='.dex-cohort-packet-',dir=destination.parent) as temporary:
+        staged = destination.__class__(temporary)/'packet'
+        staged.mkdir()
+        for name,data in artifacts.items():
+            path = staged/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        if not destination.exists():
+            try:
+                staged.rename(destination)
+                return
+            except OSError:
+                if not destination.is_dir():
+                    raise
+        require(destination.is_dir() and destination.resolve()==destination
+                and all((destination/name).is_file() and (destination/name).resolve()==destination/name
+                        and (destination/name).read_bytes()==data for name,data in artifacts.items())
+                and {child.relative_to(destination).as_posix() for child in destination.rglob('*') if child.is_file()}==artifacts.keys(),
+                'Existing cohort packet differs or is incomplete')
+
+
 def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None):
     from runtime_statement_evidence import read_receipts
     plan_data = load(plan)
@@ -263,17 +287,11 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution,source=source)
     artifacts = {name:canonical(data) for name,data in [('packet.json',packet),('scope.json',scope),('plan.json',plan_data)]}
     require(all(len(value)<=MAX_REVIEW_BYTES for value in artifacts.values()), 'Split cohort to fit the verified evidence budget')
-    dest = external(out,repo)
-    dest.mkdir(parents=True,exist_ok=False)
-    for name,data in artifacts.items():
-        (dest/name).write_bytes(data)
     if raw is not None:
-        (dest/'release-report.json').write_bytes(raw)
-    if execution:
-        folder = dest/'execution'
-        folder.mkdir()
-        for digest,data in execution:
-            (folder/(digest+'.json')).write_bytes(data)
+        artifacts['release-report.json'] = raw
+    for digest,data in execution:
+        artifacts['execution/'+digest+'.json'] = data
+    publish_packet(external(out,repo),artifacts)
     return packet
 
 

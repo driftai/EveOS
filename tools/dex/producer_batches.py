@@ -1,5 +1,5 @@
 """Execute exact, disjoint native producer packets using a pinned assessment queue."""
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -91,6 +91,40 @@ def check_inventory(source, view, registry, pin):
     return inventory,done
 
 
+def missing_prerequisites(packet):
+    """Use the exact producer decisions to identify shared evidence requirements."""
+    for cell in packet['cells']:
+        for kind,clause in cell['clauses'].items():
+            if clause['disposition']!='UNRESOLVED':
+                continue
+            gates = {'release:'+name for name in clause['missingReleaseGates']}
+            unknown = {('fixture-statement-entry' if unit.startswith('statement-') else unit)
+                       for unit,row in clause['observations'].items() if row['result']=='UNKNOWN'}
+            if clause.get('populationHold') or not (gates or unknown):
+                unknown.add('establish-'+kind+'-population')
+            bounded = any(row['result']!='UNKNOWN' for row in clause['observations'].values())
+            for need in sorted(gates|unknown):
+                yield cell['id'],kind,need,bounded
+
+
+def summarize_prerequisites(receipts, view):
+    groups = defaultdict(list)
+    for receipt in receipts:
+        for cell,kind,need,bounded in receipt.pop('prerequisites'):
+            row = view.rows[cell]
+            groups[need,row['category']].append((row,kind,bounded))
+    summary = [dict(requirement=need,category=category,obligations=len(items),
+                    cells=len({row['id'] for row,_,_ in items}),
+                    clauses=dict(Counter(kind for _,kind,_ in items)),
+                    criticality=dict(Counter(row['criticality'] for row,_,_ in items)),
+                    subsystems=sorted({row['subsystem'] for row,_,_ in items}),
+                    obligationsWithBoundedObservations=sum(bounded for _,_,bounded in items),
+                    examples=sorted({row['path'] for row,_,_ in items})[:4])
+               for (need,category),items in groups.items()]
+    return sorted(summary,key=lambda row:(-row['obligations'],-row['obligationsWithBoundedObservations'],
+                                         row['requirement'],row['category']))
+
+
 def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin, release, release_pin,
             output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1,
             cells=()):
@@ -161,7 +195,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
                 and {row['id'] for row in packet['cells']}==set(cells),
                 'Stored producer shard differs from the pinned assessment plan')
         return dict(path=name,packetSha256=packet_pin,scopeSha256=packet['scopeSha256'],
-                    cells=len(cells),created=created,counts=packet['clauseCounts'])
+                    cells=len(cells),created=created,counts=packet['clauseCounts'],
+                    prerequisites=list(missing_prerequisites(packet)) if selected else [])
 
     indexed=list(enumerate(chunks,1))
     existing=[item for item in indexed if (output/f'producer-{item[0]:05}').exists()]
@@ -169,6 +204,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     fresh=[item for item in indexed if item[0] not in present]
     with ThreadPoolExecutor(max_workers=jobs) as workers:
         receipts=list(workers.map(run,existing+fresh[:max_batches]))
+    prerequisites=summarize_prerequisites(receipts,view)
     counts={kind:Counter() for kind in sorted(CLAUSES)}
     for receipt in receipts:
         for kind,count in receipt['counts'].items():
@@ -192,6 +228,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         obligationsStillMissing=len(inventory)*len(CLAUSES)-len(done)*len(CLAUSES)-evaluated,
         scopeCells=len(population),scopeObligationsStillMissing=len(missing)*len(CLAUSES)-evaluated,
         newlyReviewReadyClauses=fresh_ready,newlyReviewReadyPerSecond=round(fresh_ready/max(elapsed,1e-9),2),
+        missingEvidenceGroups=prerequisites,
         unsupportedCells=sorted(unsupported),revisedQueueCells=len(revised),retiredQueueCells=len(previous.keys()-inventory.keys()),
         independentlyAdmittedCellsAdded=0,elapsedSeconds=round(elapsed,6),
         evaluatedRecordsPerSecond=round(evaluated/max(elapsed,1e-9),2),expectedBatches=len(chunks),

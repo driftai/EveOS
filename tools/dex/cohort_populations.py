@@ -198,7 +198,8 @@ class Populations:
         known = self.source.asset_manifest.get(path)
         if not known:
             return self.held(ASSET_DECLARATION,'Exact literal declaration or boot ownership is unconfirmed.')
-        result = dict(unit=ASSET_DECLARATION,measurement=known,
+        measurement = dict(kind=known['kind'],owners=list(known['owners']),assets=list(known['assets']))
+        result = dict(unit=ASSET_DECLARATION,measurement=measurement,
             dependencies=sorted({ENTRY_PAGE,MANIFEST_POLICY,*known['owners'],*known['assets']}),
             observations={
                 'literal-declaration':dict(result='PASS',reason=f"Complete {known['kind']} declares {len(known['assets'])} tracked assets."),
@@ -210,7 +211,7 @@ class Populations:
                 return self.held(ASSET_DECLARATION,size['populationHold'])
             result['dependencies']=sorted(set(result['dependencies'])|set(size['dependencies']))
             result['observations'].update(size['observations'])
-            result['measurement']=dict(known,physicalLimit=size['measurement'])
+            result['measurement']=dict(measurement,physicalLimit=size['measurement'])
         return dict(result,units=sorted(result['observations']))
 
     def semantic(self, subjects, criteria):

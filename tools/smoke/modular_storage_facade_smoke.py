@@ -42,6 +42,24 @@ def payload(label):
 def label(state): return state['bookmarks']['config']['marker']
 
 
+def workspace_metadata_payload(name):
+    state = payload(name)
+    config = state['bookmarks']['config']
+    config['workspaces'][1].update(name=name,groupId='fixture-group')
+    config['sidebarGroups'] = [{'id':'fixture-group','name':name + ' group'}]
+    config['sidebarManualOrder'] = {'root':['other','main'],'parents':{}}
+    config['categoryOrderByWorkspace'] = {'other':['Other']}
+    return state
+
+
+def check_workspace_metadata(actual, expected):
+    keys = ('workspaces','sidebarGroups','sidebarManualOrder','categoryOrderByWorkspace','marker')
+    source = expected['bookmarks']['config']
+    received = actual['bookmarks']['config']
+    assert {key:received[key] for key in keys} == {key:source[key] for key in keys}
+    assert actual['bookmarks']['links'] == expected['bookmarks']['links']
+
+
 def request_json(port,path,body=None,token=None,duplicate=False):
     """Shared real loopback transport; HTTP module cannot be shadowed by server."""
     con=HTTPConnection('127.0.0.1',port,timeout=30)
@@ -302,6 +320,27 @@ def actual_case(source, case, mode):
             elif mode in ('legacy','original'):
                 expect(200,'save',payload('legacy'));loaded=expect(200,'load');assert label(loaded['state'])=='legacy'
                 assert 'generation' not in loaded['status']
+            elif mode in ('legacy-metadata-reload','api-metadata-reload'):
+                import importlib
+                guarded = mode.startswith('api')
+                initial = workspace_metadata_payload('workspace-initial')
+                precondition = expect(200,'load')['status'].get('generation')
+                assert bool(precondition) == guarded
+                acknowledged = expect(200,'save',initial,precondition)['status'].get('generation')
+                before = core.scan(default)
+                importlib.reload(facade)
+                reloaded = expect(200,'load')
+                check_workspace_metadata(reloaded['state'],initial)
+                assert core.scan(default) == before
+                fresh = reloaded['status'].get('generation')
+                assert (bool(fresh) and fresh!=acknowledged) if guarded else fresh is None
+                successor = workspace_metadata_payload('workspace-successor')
+                if guarded:
+                    expect(409,'save',successor,acknowledged)
+                    assert core.scan(default) == before
+                expect(200,'save',successor,fresh)
+                importlib.reload(facade)
+                check_workspace_metadata(expect(200,'load')['state'],successor)
             elif mode=='api':
                 start=expect(200,'load');assert start['state'] is None
                 token=start['status']['generation'];assert token.startswith('v3:') and token.endswith(':absent')
@@ -357,6 +396,8 @@ class ActualFacadeContracts(unittest.TestCase):
     def test_actual_scoped_startup_hold(self):self.run_case('scoped')
     def test_actual_corrupt_settings_hold(self):self.run_case('corrupt')
     def test_actual_legacy_disabled(self):self.run_case('legacy')
+    def test_legacy_workspace_metadata_reloads(self):self.run_case('legacy-metadata-reload')
+    def test_managed_workspace_metadata_survives_succession(self):self.run_case('api-metadata-reload')
     def test_legacy_holds_transaction_owned_store(self):self.run_case('legacy-owned')
     def test_legacy_preserves_interrupted_promotion(self):self.run_case('legacy-interrupted')
     def test_legacy_cannot_overwrite_transaction_owned_backup(self):self.run_case('legacy-backup')

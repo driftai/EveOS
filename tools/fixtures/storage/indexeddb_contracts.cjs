@@ -47,6 +47,17 @@ async function verifyIndexedDbContracts(page) {
             const pair=await db.readPair(key,plan.backupKey);
             check('readonly-pair-is-exact',pair[key].present && pair[key].value==='new' &&
                 pair[plan.backupKey].present && pair[plan.backupKey].value==='old' && await db.readPair(key,key)===null);
+            const makeEntries=Object.fromEntries;
+            try {
+                Object.fromEntries=function (entries) {
+                    const mapped=makeEntries(entries);
+                    if (Object.hasOwn(mapped,key) && Object.hasOwn(mapped,plan.backupKey))
+                        throw Error('Fixture failed to materialize the acknowledged snapshot');
+                    return mapped;
+                };
+                check('failed-readonly-materialization-leaves-records-intact',await db.readPair(key,plan.backupKey)===null &&
+                    await db.get(key)==='new' && await db.get(plan.backupKey)==='old');
+            } finally {Object.fromEntries=makeEntries;}
 
             const first={key:'fixture-pair:a',value:undefined}, second={key:'fixture-pair:b',value:'other'};
             check('pair-atomic',await db.insertPairIfAbsent(first,second,()=>true) &&
@@ -62,6 +73,15 @@ async function verifyIndexedDbContracts(page) {
             const clear={schema:1,kind:'clear',id};
             await raw({[pending]:clear});
             check('clear-journal',(await db.inspectSelectionStartup()).reason==='journal-clear');
+            const count=IDBObjectStore.prototype.count;
+            try {
+                IDBObjectStore.prototype.count=function (candidate) {
+                    if (candidate===archive) throw Error('Fixture interrupted the archive read');
+                    return count.call(this,candidate);
+                };
+                check('interrupted-archive-read-holds-inspection',(await db.inspectSelectionStartup()).reason==='journal-unverified' &&
+                    (await db.get(pending)).kind==='clear');
+            } finally {IDBObjectStore.prototype.count=count;}
             await raw({[archive]:record});
             check('nonselection-archive',(await db.inspectSelectionStartup()).reason==='nonselection-archive' && await db.clear()===false);
             await raw({[archive]:{...record,wire:'{' }});
@@ -92,6 +112,27 @@ async function verifyIndexedDbContracts(page) {
                     {backupKey:'fixture-rollback',companion:{key:'fixture-companion',value:()=>{},accept:()=>true}})===false &&
                 await db.get(key)==='durable' && !await db.hasKey('fixture-rollback') &&
                 !await db.hasKey('fixture-companion'));
+            const audioStage='eve.modular.selection.audio.v1';
+            const audioKeys=['audioflix-recovery-v1:eveAudioflixFallbackState','audioflix-recovery-v1:eveAudioflixFallbackState:structure'];
+            await raw(Object.fromEntries(audioKeys.map((name,index)=>[name,new Blob(['fixture-audio-'+index])])));
+            const options={insertOnly:true,witnesses:audioKeys.map((name,index)=>({key:name,
+                accept:value=>value instanceof Blob,acceptExactBlob:async value=>await value.text()==='fixture-audio-'+index}))};
+            try {
+                const declined={...options,witnesses:[options.witnesses[0],{...options.witnesses[1],acceptExactBlob:async()=>false}]};
+                check('blob-witness-refusal-leaves-stage-absent',
+                    await db.setIf(audioStage,{receipt:'rejected'},value=>value===undefined,declined)===false &&
+                    !await db.hasKey(audioStage));
+                const owner=window.EveIndexedDbSelectionPromotion;
+                window.EveIndexedDbSelectionPromotion={...owner,compareAudioBlobs(){throw Error('Interrupted fixture witness');}};
+                try {
+                    check('blob-witness-launch-failure-rolls-back',
+                        await db.setIf(audioStage,{receipt:'interrupted'},value=>value===undefined,options)===false &&
+                        !await db.hasKey(audioStage));
+                } finally {window.EveIndexedDbSelectionPromotion=owner;}
+                check('exact-blob-witness-commits-owned-stage',
+                    await db.setIf(audioStage,{receipt:'accepted'},value=>value===undefined,options)===true &&
+                    (await db.get(audioStage)).receipt==='accepted');
+            } finally {await raw({},[audioStage,...audioKeys]);}
             const readLocal=Storage.prototype.getItem;
             Storage.prototype.getItem=function (name) {
                 if (name===fence) throw new DOMException('Fixture storage access refused','SecurityError');
