@@ -13,6 +13,7 @@ ADAPTER = 'tools/dex/markdown_renderer.ps1'
 POLICY = 'tools/dex/markdown_renderer.py'
 EVIDENCE = 'tools/dex/markdown_reference_evidence.py'
 INVALID_ESCAPE = re.compile(r'%(?![0-9A-Fa-f]{2})')
+INERT_CONTENT = frozenset({'template','textarea','title','xmp','iframe','noembed','noframes','noscript','plaintext'})
 
 
 class RenderedAnchors(HTMLParser):
@@ -20,21 +21,21 @@ class RenderedAnchors(HTMLParser):
         super().__init__()
         self.names=set()
         self.links=[]
-        self.template_depth=0
+        self.inert=[]
         self.feed(html)
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        if not self.template_depth:
+        if not self.inert:
             self.names.update(value for key,value in attrs if value and (key=='id' or tag=='a' and key=='name'))
             if tag=='a':
                 self.links.extend(value for key,value in attrs if key=='href' and value)
-        if tag=='template':
-            self.template_depth+=1
+        if tag in INERT_CONTENT:
+            self.inert.append(tag)
 
     def handle_endtag(self, tag):
-        if tag=='template' and self.template_depth:
-            self.template_depth-=1
+        if self.inert and self.inert[-1]==tag and tag!='plaintext':
+            self.inert.pop()
 
 
 def render_documents(executable, adapter, bodies):

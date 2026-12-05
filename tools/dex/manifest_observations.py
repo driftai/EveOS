@@ -1,5 +1,6 @@
 """Discover literal EveOS asset declarations from their actual boot registration."""
 
+from collections import Counter
 from html.parser import HTMLParser
 import re
 
@@ -21,26 +22,35 @@ ASSET_ASSEMBLY = (PARTS_INIT,'window.EveModuleManifest = {',
     'styles: Array.isArray(window.EveModuleManifestParts.styles) ? [...window.EveModuleManifestParts.styles] : []','};')
 REGULAR = ('100644','100755')
 LITERAL = re.compile(r"""\s*(["'])([A-Za-z0-9_./ -]+\.(?:js|mjs|css)(?:\?v=[0-9a-f]{12})?)\1\s*(,|$)""")
+ITEM = re.compile(r"""\s*(["'])([^"'\\\r\n]+)\1\s*(,|$)""")
+HTTPS = re.compile(r'https://[a-zA-Z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_.~/%@+/-]+')
+READERS = {
+    'script-chunk': ('js/script-loader.js','3adba367c01f013853812550d253dac127a8b62a'),
+    'stylesheet-catalog': ('js/style-loader.js','6575d8c3a0b95f63414033f1ffcc1284a32f2a9b'),
+}
+FLAG_INITIALIZER = ('(function () {','window.EveModuleManifestParts.scraperPartsReady = true;','})();')
+INERT_SCRIPT_PARENTS = frozenset({'template','noscript','textarea','title','xmp','iframe','noembed','noframes','plaintext'})
 
 
 class ScriptSources(HTMLParser):
     def __init__(self, lines):
         super().__init__()
         self.sources = []
-        self.template_depth = 0
+        self.inert = []
         self.feed('\n'.join(lines))
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        if tag=='template':
-            self.template_depth+=1
-        if tag=='script' and not self.template_depth:
+        if tag in INERT_SCRIPT_PARENTS:
+            self.inert.append(tag)
+        if tag=='script' and not self.inert:
             valid = len(attrs)==1 and attrs[0][0]=='src'
-            self.sources.extend((value.split('?',1)[0],valid) for key,value in attrs if key=='src' and value)
+            sources = [(value.split('?',1)[0],valid) for key,value in attrs if key=='src' and value]
+            self.sources.extend(sources or [(None,False)])
 
     def handle_endtag(self, tag):
-        if tag=='template' and self.template_depth:
-            self.template_depth-=1
+        if self.inert and self.inert[-1]==tag and tag!='plaintext':
+            self.inert.pop()
 
 
 def declaration_lines(lines):
@@ -50,17 +60,23 @@ def declaration_lines(lines):
     return tuple(lines)
 
 
-def literal_assets(text, exact, extensions):
+def literal_assets(text, exact, extensions, *, external=False):
     if not text.startswith('[') or not text.endswith(']'):
         return ()
     assets,offset = [],0
     body = text[1:-1].strip()
     while offset<len(body):
-        match = LITERAL.match(body,offset)
+        match = ITEM.match(body,offset)
         if not match:
             return ()
-        target = match[2].split('?',1)[0]
-        if not target.endswith(extensions) or exact.get(target,{}).get('mode') not in REGULAR:
+        literal = match[2]
+        if external and HTTPS.fullmatch(literal):
+            assets.append(literal)
+            offset = match.end()
+            continue
+        target = literal.split('?',1)[0]
+        if (not LITERAL.fullmatch(match[1]+literal+match[1]) or not target.endswith(extensions)
+                or exact.get(target,{}).get('mode') not in REGULAR):
             return ()
         assets.append(target)
         offset = match.end()
@@ -104,19 +120,63 @@ def declarations(exact, documents):
     return observed
 
 
-def inventory(repo, entries, exact):
+def boot_population(exact, documents, known):
+    """Establish literal peer ownership within the inline-free assembly segment."""
+    if not known:
+        return {}
+    registered = ScriptSources(documents[ENTRY_PAGE]).sources
+    counts = Counter(path for path,_ in registered)
+    names = [path for path,valid in registered if valid]
+    chunk_inputs = names[:names.index(CHUNK_LOADER)] if CHUNK_LOADER in names else ()
+    start = min(i for i,(path,_) in enumerate(registered) if path in known)
+    end = next(i for i,(path,valid) in enumerate(registered) if path==ASSET_OWNER and valid)
+    declarations, opaque = {}, []
+    for path,valid in registered[start:end]:
+        if not valid or counts[path]!=1:
+            opaque.append(path or 'inline-script')
+            continue
+        if path in known:
+            declarations[path] = known[path]['assets']
+            continue
+        lines = declaration_lines(documents.get(path))
+        text = '\n'.join(lines)
+        if path==CHUNK_LOADER and lines==CHUNK_ASSEMBLY:
+            continue
+        if lines==(PARTS_INIT,CHUNKS_INIT,*FLAG_INITIALIZER):
+            continue
+        if text.startswith(CHUNK_START) and text.endswith(');') and path in chunk_inputs:
+            assets = literal_assets(text[len(CHUNK_START):-2],exact,('.js','.mjs'),external=True)
+            if assets:
+                declarations[path] = assets
+                continue
+        opaque.append(path)
+    multiplicity = Counter(asset for assets in declarations.values() for asset in assets)
+    dependencies = sorted({path for path,_ in registered[start:end] if path in exact})
+    readers = {}
+    for kind,(path,reviewed_oid) in READERS.items():
+        if (counts[path]==1 and (path,True) in registered[end+1:]
+                and exact.get(path,{}).get('oid')==reviewed_oid):
+            readers[kind] = path
+    return dict(dependencies=dependencies,opaque=opaque,
+                assetOwners={asset:[path for path,assets in declarations.items() if asset in assets]
+                             for asset,count in multiplicity.items() if count>1},
+                peerDeclarations=len(declarations),readers=readers)
+
+
+def inventory(repo, entries, exact, *, include_boot=False):
     index = {entry.path:entry for entry in entries if entry.mode in REGULAR}
     entry = index.get(ENTRY_PAGE)
     if entry is None:
-        return {}
+        return ({},{}) if include_boot else {}
     cap = 256 * 1024
     text = blob_prefixes(repo,[entry],limit=cap,prefix_lines=None)
     lines = text.get(entry.oid,(None,))[0]
     if lines is None:
-        return {}
-    declared = {path for path,_ in ScriptSources(lines).sources}
+        return ({},{}) if include_boot else {}
+    declared = {path for path,_ in ScriptSources(lines).sources if path is not None}
     inputs = [index[path] for path in sorted(declared & index.keys()) if path.endswith(('.js','.mjs'))]
     values = blob_prefixes(repo,inputs,limit=cap,prefix_lines=None)
     documents = {row.path:values.get(row.oid,(None,))[0] for row in inputs}
     documents[ENTRY_PAGE]=lines
-    return declarations(exact,documents)
+    known = declarations(exact,documents)
+    return (known,boot_population(exact,documents,known)) if include_boot else known

@@ -113,6 +113,8 @@ class SourceInventory:
                          symbolsOmitted=response.get('symbolsOmitted',0),
                          definitionState=response['state'])
             facts['definitions']=response['units']
+            facts['storageWrites']=response.get('storageWrites',[])
+            facts['storageWritesOmitted']=response.get('storageWritesOmitted',0)
             facts['protocolTags']=[tag for tag in response.get('protocolTags',[]) if not SECRET_PATTERN.search(tag['name'])]
             facts['literalsOmitted']+=int(response.get('protocolTagsOmitted',False))
             flow=response.get('flow')

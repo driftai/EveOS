@@ -7,6 +7,11 @@ const path = require('node:path');
 const flow = require('./flow_sensor.cjs');
 const MIN = 30, MAX = 100000;
 const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
+const STORAGE_OPERATIONS = {
+    web: new Set(['setItem','removeItem','clear']),
+    core: new Set(['set','setItem','remove','removeItem','clear','clearAll','save','flush']),
+    idb: new Set(['set','setIf','setPair','setGuarded','setPairIf','put','add','delete','remove','clear','clearIf'])
+};
 const digest = x => crypto.createHash('sha256').update(x).digest('hex');
 const strip = new Set(['start', 'end', 'loc', 'range']);
 function stable(node) {
@@ -52,6 +57,32 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+function browserMutation(node, sourceUsesObjectStore) {
+    let access;
+    if (node.type==='CallExpression') access=node.callee;
+    else if (node.type==='AssignmentExpression') access=node.left;
+    else if (node.type==='UpdateExpression' || node.type==='UnaryExpression' && node.operator==='delete') access=node.argument;
+    if (access?.type!=='MemberExpression') return null;
+    const receiver = nameOf(access.object).replace(/^(?:window|globalThis)\./,'');
+    const method = access.computed && access.property.type!=='Literal' ? '' : nameOf(access.property);
+    const webStorage = receiver==='localStorage' || receiver==='sessionStorage';
+    let family;
+    if (node.type==='AssignmentExpression' || node.type==='UpdateExpression' || node.operator==='delete') {
+        if (webStorage) return {family:receiver,operation:'property-write',dynamic:!method};
+        return null;
+    }
+    if (node.type!=='CallExpression') return null;
+    if (webStorage && (!method || STORAGE_OPERATIONS.web.has(method))) family=receiver;
+    else if (['IDBStore','EveCoreStorage','coreStorage'].includes(receiver) &&
+        (!method || STORAGE_OPERATIONS[receiver==='IDBStore' ? 'idb' : 'core'].has(method))) family=receiver;
+    else if (STORAGE_OPERATIONS.idb.has(method) && (sourceUsesObjectStore && /^(?:store|objectStore)$/.test(receiver) ||
+        access.object.type==='CallExpression' && /(?:^|\.)objectStore$/.test(nameOf(access.object.callee)))) {
+        family='object-store-candidate';
+    }
+    return family ? {family,operation:method||'computed-call',
+        dynamic:!method || method!=='clear' && node.arguments[0]?.type!=='Literal'} : null;
+}
+
 function analyze(parser, source, extension, inventory = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
     try {
@@ -59,10 +90,17 @@ function analyze(parser, source, extension, inventory = false) {
         if (!tree) throw new Error('parse');
         size(tree);
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
-        const protocolTags = new Map();
-        let symbolsOmitted = 0, protocolTagsOmitted = false;
+        const protocolTags = new Map(), storageWrites = [];
+        const sourceUsesObjectStore = inventory && /\bobjectStore\s*\(/.test(source);
+        let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0;
         while (stack.length) {
             const { node, parent, key, enclosingDefinition } = stack.pop();
+            if (inventory) {
+                const mutation = browserMutation(node,sourceUsesObjectStore);
+                if (mutation && storageWrites.length<256) {
+                    storageWrites.push({...mutation,line:node.loc.start.line,column:node.loc.start.column});
+                } else if (mutation) storageWritesOmitted++;
+            }
             if (inventory && node.type === 'Literal' && typeof node.value === 'string' &&
                 node.value.length <= 72 && PROTOCOL_TAG.test(node.value) && !protocolTags.has(node.value)) {
                 if (protocolTags.size < 96) protocolTags.set(node.value, node.loc.start.line);
@@ -109,7 +147,7 @@ function analyze(parser, source, extension, inventory = false) {
                 node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured});
         }
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
-        if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,
+        if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
             flow:flow.measure(parser,source,extension,true,tree)});
         return result;

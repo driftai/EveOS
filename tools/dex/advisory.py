@@ -149,8 +149,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
         if facts:
-            profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings','roles','deprecationLines')
-                            if facts[field]})
+            profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
+                            'roles','deprecationLines','storageWrites','storageWritesOmitted') if facts.get(field)})
         if commands[cid]:
             profile['commands']=sorted(commands[cid])
         if found:
@@ -183,6 +183,9 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             'statementCells':int(bool(statement and statement['state']=='MEASURED')),
             'statementEntryWitnesses':len(found),
             'cellsWithBoundedPopulations':int(bool(counts)),
+            'storageWriteCandidateCells':int(bool(facts.get('storageWrites'))),
+            'storageWriteCandidateSites':len(facts.get('storageWrites',[])),
+            'storageWriteSitesOmitted':facts.get('storageWritesOmitted',0),
         })
     health=aggregate(rows,scoped_memberships(contexts,context_by_id,effective))
     availability['identityProfiles']=len(rows)

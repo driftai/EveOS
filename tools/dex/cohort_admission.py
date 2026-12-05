@@ -2,12 +2,13 @@
 import os
 import tempfile
 
-from cell_review import canonical, require, sha, ARTIFACT_NAME
+from cell_review import CLAUSES, canonical, require, sha, ARTIFACT_NAME
 from cell_review_policy import assess, load_review, read_json
 from cohort_packet import ROLE_PACKET, verified_packet, external
 from cohort_populations import ASSET_DECLARATION, DOC_LINKS, FIXTURE_ROUTES, STRUCTURE
 from review_pack_measurement import measure_review_scopes
 from scorecard import exact_ledger
+from snapshot import git
 
 AUTHORITY = 'eveos.dex.cohort-admission-authority.v1'
 
@@ -103,6 +104,68 @@ def inspect(packet, scope, digest):
                                 for kind,clause in sorted(cell['clauses'].items())]) for cell in packet['cells']])
 
 
+def worksheet(repo, packet, scope, digest, clauses=()):
+    """Render a compact human view of the exact review queue."""
+    queue = inspect(packet,scope,digest)
+    selected = set(clauses) or CLAUSES
+    lines = ['# DEX independent review worksheet','',
+             f"Commit `{queue['commit']}` · tree `{queue['tree']}`",
+             f"Packet SHA-256 `{digest}` · scope SHA-256 `{queue['scopeSha256']}`",
+             f"Release SHA-256 `{queue['releaseSha256']}` · producer `{queue['producer']}`",'',
+             '## Verify this packet','',
+             'Use this repository at the exact commit. Supply the ledger, original packet directory, and pinned parser.',
+             'The command rebuilds the denominator and observations from their registered inputs.','',
+             '```text',
+             f"python -B tools/dex/dex.py verify-cohort --repo <checkout> --ref {queue['commit']} "
+             f"--ledger <ledger> --packet <packet-directory> --packet-sha256 {digest} "
+             '--flow-parser <pinned Acorn> --out <new external JSON>',
+             '```','',
+             'Record individual decisions through the existing review scope and witness artifacts. '
+             'Use review-cells for partial technical review and retain the separately authorized digest. '
+             'Permanent registry admission has a separate authorization step.','']
+    for cell in queue['cells']:
+        lines.extend([f"## `{cell['path']}`",'',f"Identity `{cell['id']}` · Git blob `{cell['revision']}`",
+                      f"Criticality `{cell['criticality']}` · {cell['role']}",''])
+        if int(git(repo,'cat-file','-s',cell['revision']))<=64*1024:
+            source = git(repo,'cat-file','blob',cell['revision']).decode('utf-8-sig',errors='replace').splitlines()
+            lines.extend(['Source excerpt from lines 1–'+str(min(len(source),24)),'',
+                          *['    '+line for line in source[:24]],''])
+        for row in cell['decisions']:
+            kind = row['kind']
+            if kind not in selected:
+                continue
+            decision = row['assessment']
+            native_scope = row['scope']
+            if native_scope:
+                require(sha(canonical(native_scope))==decision['scopeFingerprint'],'Worksheet scope fingerprint differs')
+            units = decision['units']
+            lines.extend([f'### {kind}','',f"Scope fingerprint `{decision['scopeFingerprint']}`",
+                          f"{decision['disposition']} · {decision['applicability']} · "
+                          f"{len(units)} units · {decision.get('populationMethod','cohort-criteria')}",'',
+                          decision['denominator'],decision.get('semantics',''),decision['counterevidence'],
+                          decision.get('populationHold',''),''])
+            if not native_scope:
+                lines.extend(['The verified packet holds this scope for additional evidence.',''])
+            if decision.get('releaseGates'):
+                lines.extend(['Required release gates '+', '.join(decision['releaseGates']), ''])
+            if decision.get('missingReleaseGates'):
+                lines.extend(['Missing release gates '+', '.join(decision['missingReleaseGates']), ''])
+            for unit in units:
+                observation = decision['observations'][unit]
+                subject = (decision.get('subjects') or {}).get(unit)
+                anchor = f" · {subject['path']} · {subject['contract']}" if subject else ''
+                lines.append(f"- `{unit}` · {observation['result']} · {observation['reason']}{anchor}")
+            dependencies = (native_scope or {}).get('dependencies',{})
+            displayed = [path for path in decision['evidence'] if path in dependencies]
+            if displayed:
+                lines.extend(['','Evidence source objects']+
+                    [f"- `{path}` · `{dependencies[path]['oid']}`" for path in displayed])
+            if dependencies.keys()-set(displayed):
+                lines.append('The pinned scope lists the remaining exact source objects.')
+            lines.extend(['','Available decisions '+', '.join(row['options']), ''])
+    return '\n'.join(lines)
+
+
 def replay(repo, ref, ledger, packet, packet_hash, review, review_hash, authority, authority_hash,
            receipt, receipt_hash, *, flow_parser=None):
     sealed = read_json(receipt.absolute(),receipt_hash)
@@ -153,7 +216,10 @@ def cli(args):
         else:
             result = packet
     target = external(args.out,args.repo)
-    content = canonical(result)
+    if args.command=='inspect-cohort' and args.worksheet:
+        content = worksheet(args.repo,packet,scope,args.packet_sha256,args.clause).encode('utf-8')
+    else:
+        content = canonical(result)
     write_result(target,content)
     print('DEX_COHORT_'+args.command.split('-')[0].upper(),sha(content))
 
@@ -174,6 +240,9 @@ def add_arguments(sub):
             continue
         cmd.add_argument('--packet',type=Path,required=True)
         cmd.add_argument('--packet-sha256',required=True)
+        if name=='inspect-cohort':
+            cmd.add_argument('--worksheet',action='store_true',help='Write a Markdown review worksheet')
+            cmd.add_argument('--clause',action='append',choices=sorted(CLAUSES),default=[])
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
         if name in ('admit-cohort','register-admission-cohort','replay-admission-cohort'):

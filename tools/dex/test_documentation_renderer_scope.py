@@ -122,9 +122,13 @@ class FragmentEvidenceTest(unittest.TestCase):
 
         html = ('<h2 id="heading">Heading</h2><span id="custom">Text</span><a name="old"></a>'
                 '<template id="wrapper"><a id="inert"></a><template><p id="nested"></p></template></template>'
+                '<textarea id="editor"><a id="raw" href="missing.md"></a></textarea>'
+                '<noscript><a id="noscript" href="also-missing.md"></a></noscript><a href="valid.md"></a>'
                 '<pre>&lt;span id="literal"&gt;</pre><!--<i id="comment"></i>--><p id="after"></p>')
-        rendered = {'target.md': RenderedAnchors(html).names}
-        self.assertEqual(rendered['target.md'],{'heading','custom','old','wrapper','after'})
+        parsed = RenderedAnchors(html)
+        rendered = {'target.md': parsed.names}
+        self.assertEqual(parsed.links,['valid.md'])
+        self.assertEqual(rendered['target.md'],{'heading','custom','old','wrapper','editor','after'})
         self.assertEqual([checked_reference(fragment,'target.md',rendered) for fragment in
                           ('%63ustom','inert','%Q0')],['PASS','FAIL','UNASSESSED'])
 

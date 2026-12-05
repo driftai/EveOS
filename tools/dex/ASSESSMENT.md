@@ -114,6 +114,11 @@ definitions interrupting a paragraph receive no witness. Literal HTML blocks beg
 Matched same-line inline code spans permit surrounding links and code-styled link
 labels. A paragraph with unsupported delimiters stays outside the measurement.
 The code-span boundary follows the [GitHub Flavored Markdown specification](https://github.github.com/gfm/#code-spans).
+Set `EVEOS_DEX_MARKDOWN_REFERENCE_PWSH` to the approved PowerShell 7 executable
+when running the ordinary advisory scorecard to acquire renderer evidence. An
+explicit `--markdown-reference-pwsh` supplies the executable for a single run.
+Renderer evidence resolves references and fragments within its measured surface.
+Documented behavior and maintenance instructions still need their own evidence.
 The native fragment census has a separate denominator from file existence.
 Add `--markdown-reference-pwsh <path-to-pwsh>` to `scorecard` to compare captured
 fragments with Markdig's GitHub identifier profile from a local PowerShell 7
@@ -200,6 +205,13 @@ An authorized reviewer prepares the existing v2 review, scope and witness files.
 For a partial technical review, `review-cells` verifies the selected witness
 claims with the original scope and the separately authorized review digest.
 Retain the report and the input digests while other clauses remain held.
+
+Run `inspect-cohort --worksheet` with the same exact packet, ledger, revision and
+parser arguments to generate a Markdown worksheet. Repeat `--clause` to narrow
+the worksheet. Each included clause retains the full unit list, individual
+observations, scope fingerprint, counterevidence, source anchors and verification
+command. Partial decisions retain their exact scope fingerprint and witness
+digest. Reuse them only against that scope after validating their authority.
 The scope must match the producer packet. The review adds one denominatorApprovals
 row per clause with id, kind, scopeFingerprint, closureRationale, disposition
 WHOLE_CLAUSE_DENOMINATOR and an empty openObjections list. If a producer recorded

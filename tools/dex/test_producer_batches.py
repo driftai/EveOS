@@ -13,7 +13,7 @@ from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST, change_repo
 from cohort_populations import POLICY as POPULATIONS
 from ledger import seed, transition
 from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER, CHUNK_START, ENTRY_PAGE,
-                                   POLICY as MANIFEST_POLICY, STYLES_START, declarations)
+                                   POLICY as MANIFEST_POLICY, READERS, STYLES_START, boot_population, declarations)
 from producer_batches import EVALUATOR, execute
 from producer_methods import CATALOGS, CONSUMER_REVISIONS, POLICY, ProducerMethods, catalog_rule
 from review_pack_measurement import ANALYZER_FILES
@@ -37,6 +37,7 @@ class ProducerScopeRulesTest(unittest.TestCase):
 
     def test_reference_renderer_preserves_unknown_documentation_accuracy(self):
         methods=ProducerMethods.__new__(ProducerMethods)
+        methods.declarations={}
         path='docs/guide.md'
         methods.documents={path:{'links':[dict(result='PASS',fragmentStatus='UNASSESSED',
                                              referenceFragmentStatus='PASS')]}}
@@ -79,11 +80,34 @@ class ProducerScopeRulesTest(unittest.TestCase):
         self.assertEqual(declarations(exact,documents),observed)
         self.assertNotIn(path,declarations(exact,dict(documents, **{ENTRY_PAGE:list(reversed(page))})))
         for replacement in (f'<script src="{path}" async></script>',
-                            f'<template><script src="{path}"></script></template>'):
+                            f'<template><script src="{path}"></script></template>',
+                            f'<textarea><script src="{path}"></script></textarea>',
+                            f'<noscript><script src="{path}"></script></noscript>'):
             self.assertNotIn(path,declarations(exact,dict(documents, **{ENTRY_PAGE:[replacement,*page[1:]]})))
         self.assertNotIn(path,declarations(exact,dict(documents, **{path:valid+['window.sideEffect();']})))
         self.assertNotIn(path,declarations({sheet:exact[sheet]},documents))
         self.assertNotIn(path,declarations(exact,dict(documents, **{CHUNK_LOADER:[*CHUNK_ASSEMBLY,'modified();']})))
+
+    def test_manifest_assembly_tracks_opaque_contributors_duplicates_and_changed_readers(self):
+        chunk,peer='boot/first.js','boot/peer.js'
+        target='js/a.js'
+        reader,revision=READERS['script-chunk']
+        page=[f'<script src="{file}"></script>' for file in (chunk,peer,CHUNK_LOADER,ASSET_OWNER,reader)]
+        exact={target:{'mode':'100644'},reader:{'mode':'100644','oid':revision}}
+        documents={ENTRY_PAGE:page,CHUNK_LOADER:CHUNK_ASSEMBLY,ASSET_OWNER:ASSET_ASSEMBLY,
+                   chunk:(CHUNK_START+f"['{target}']);").splitlines(),
+                   peer:(CHUNK_START+"['https://example.invalid/reference.js']);").splitlines()}
+        def scope():
+            return boot_population(exact,documents,declarations(exact,documents))
+        self.assertEqual(scope()['opaque'],[])
+        self.assertEqual(scope()['assetOwners'],{})
+        self.assertEqual(scope()['readers'],{'script-chunk':reader})
+        documents[peer]=(CHUNK_START+f"['{target}','https://example.invalid/reference.js']);").splitlines()
+        self.assertEqual(scope()['assetOwners'],{target:[chunk,peer]})
+        documents[ENTRY_PAGE]=[page[0],'<script>unknownRuntimeContributor()</script>',*page[1:]]
+        self.assertEqual(scope()['opaque'],['inline-script'])
+        exact[reader]['oid']='0'*40
+        self.assertEqual(scope()['readers'],{})
 
 
 class ProducerBatchTest(unittest.TestCase):
@@ -178,8 +202,11 @@ class ProducerBatchTest(unittest.TestCase):
         fixture.write(stylesheet,b'body {color: black}\n')
         fixture.write(declaration,(STYLES_START+json.dumps([stylesheet])+';').encode())
         fixture.write(ASSET_OWNER,'\n'.join(ASSET_ASSEMBLY).encode())
-        fixture.write(ENTRY_PAGE,f'<script src="{declaration}"></script><script src="{ASSET_OWNER}"></script>'.encode())
-        fixture.git('add',stylesheet,declaration,ASSET_OWNER,ENTRY_PAGE)
+        reader,_=READERS['stylesheet-catalog']
+        fixture.write(reader,(Path(__file__).resolve().parents[2]/reader).read_bytes().replace(b'\r\n',b'\n'))
+        fixture.write(ENTRY_PAGE,''.join(f'<script src="{path}"></script>' for path in
+                                       (declaration,ASSET_OWNER,reader)).encode())
+        fixture.git('add',stylesheet,declaration,ASSET_OWNER,ENTRY_PAGE,reader)
         fixture.git('commit','-qm','Exact Styles fixture')
         commit,tree,entries=snapshot(self.repo)
         ledger,_=transition(json.loads(self.ledger.read_bytes()),commit,tree,entries)
@@ -198,6 +225,15 @@ class ProducerBatchTest(unittest.TestCase):
         packet=prepare(self.repo,commit,path,plan_file,packet_dir,None)
         actual,scope=verified_packet(self.repo,commit,path,packet_dir,sha(canonical(packet)))
         self.assertEqual(actual['cells'][0]['clauses']['categorization']['disposition'],'READY_FOR_REVIEW')
+        self.assertEqual(actual['cells'][0]['clauses']['dead-file']['disposition'],'READY_FOR_REVIEW')
+        self.assertEqual(actual['cells'][0]['clauses']['contract-divergence']['disposition'],'READY_FOR_REVIEW')
+        for kind in ('dup-code','fragmentation','test-vitality','outdated-code','documentation-vitality'):
+            self.assertEqual(actual['cells'][0]['clauses'][kind]['disposition'],'UNRESOLVED')
+        from cohort_admission import worksheet
+        sheet=worksheet(self.repo,actual,scope,sha(canonical(packet)),('contract-divergence',))
+        self.assertIn(actual['cells'][0]['clauses']['contract-divergence']['scopeFingerprint'],sheet)
+        self.assertIn('### contract-divergence',sheet)
+        self.assertNotIn('### test-vitality',sheet)
         fixture.write(stylesheet,b'body {color: blue}\n')
         fixture.git('add',stylesheet)
         fixture.git('commit','-qm','Change a manifest dependency')

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from advisory_source import SourceInventory
 from js_measurement import measure, sha, PARSER_SHA
 from snapshot import snapshot
 
@@ -77,6 +78,25 @@ class Tests(unittest.TestCase):
     def test_tampered_parser(self):
         p=self.root/'fake-parser.js';p.write_text('throw 1;')
         with self.assertRaises(ValueError):measure(self.root,self.rows,self.prior,p)
+
+    def test_storage_inventory_reports_mutation_sites_without_keys(self):
+        with SourceInventory(self.parser) as intake:
+            result = intake.javascript('''
+// localStorage.setItem('commented', 'secret')
+localStorage.getItem('read-only');
+window.localStorage['setItem']('literal-key', '');
+globalThis.sessionStorage[operation]('computed-operation');
+const store = transaction.objectStore('bookmarks');
+store.put(next, key);
+IDBStore.setIf(key, payload, witness);
+delete localStorage[otherKey];
+list.push('unrelated mutation');
+''','.js')
+        observed = [(site['family'],site['operation'],site['dynamic']) for site in result['storageWrites']]
+        self.assertEqual(observed,[('localStorage','setItem',False),('sessionStorage','computed-call',True),
+                                   ('object-store-candidate','put',True),('IDBStore','setIf',True),
+                                   ('localStorage','property-write',True)])
+        self.assertNotIn('literal-key',str(result['storageWrites']))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
-from cohort_populations import ASSET_DECLARATION, SEMANTIC, STATEMENTS, UNESTABLISHED
+from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, SEMANTIC, STATEMENTS, UNESTABLISHED
 from manifest_observations import POLICY as MANIFEST_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes
@@ -189,7 +189,7 @@ class ProducerMethods:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[row['path'],POLICY],
                 denominator='One unit per source-derived direct-suite statement site.',
                 counterevidence=NEXT[kind])
-        if kind in ('structural-hygiene','categorization') and row['path'] in self.declarations:
+        if kind in ASSET_CLAUSES and row['path'] in self.declarations:
             return dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
                 denominator='One checked unit per full literal declaration, owning boot registration and applicable size policy.',
                 counterevidence=NEXT[kind])
@@ -217,6 +217,11 @@ class ProducerMethods:
             total=len(set().union(*(group['members'] for group in groups)))
             subjects['candidate-relations']=(path,'Check the source-backed candidate groups against actual responsibilities.',
                 observation('UNKNOWN',f'{len(groups)} candidate groups across {total} tracked cells require semantic review.'))
+        if kind in ('fragmentation','contract-divergence') and (writes:=advisory.get('storageWrites')):
+            dynamic=sum(witness['dynamic'] for witness in writes)
+            subjects['storage-mutation-authority']=(path,'Trace the observed storage mutation sites to their owners and commitment paths.',
+                observation('UNKNOWN',f'{len(writes)} parsed mutation candidates, including {dynamic} with computed '
+                            f'keys or operations. {advisory.get("storageWritesOmitted",0)} sites exceeded the scan budget.'))
         if kind=='dup-code' and advisory.get('definitionOverlap'):
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
                 observation('UNKNOWN','Parsed structure identifies candidates. Behavior and extraction impact need review.'))

@@ -16,6 +16,8 @@ FIXTURE_ROUTES = 'storage-fixture-route-bindings'
 BROWSER_CASES = 'registered-storage-browser-cases'
 STRUCTURE = 'first-party-physical-line-limit'
 ASSET_DECLARATION = 'registered-literal-asset-declaration'
+ASSET_CLAUSES = frozenset({'categorization','structural-hygiene','dead-file','contract-divergence',
+                          'dup-code','fragmentation','outdated-code','test-vitality','documentation-vitality'})
 SEMANTIC = 'artifact-contract-subjects'
 UNESTABLISHED = 'unestablished-population'
 INVENTORY = 'tools/fixtures/storage/store-scripts.json'
@@ -85,7 +87,7 @@ class Populations:
             require(kind == 'structural-hygiene', 'Physical line limit requires a structural-hygiene scope')
             return self.structural(path)
         if method == ASSET_DECLARATION:
-            require(kind in ('categorization','structural-hygiene'),'Unsupported clause for a literal asset declaration')
+            require(kind in ASSET_CLAUSES,'Unsupported clause for a literal asset declaration')
             return self.asset_declaration(path,kind)
         if method == SEMANTIC:
             return self.semantic(proposed.get('subjects'), criteria)
@@ -212,7 +214,45 @@ class Populations:
             result['dependencies']=sorted(set(result['dependencies'])|set(size['dependencies']))
             result['observations'].update(size['observations'])
             result['measurement']=dict(measurement,physicalLimit=size['measurement'])
+        elif kind!='categorization':
+            self.asset_clause(kind,known,result)
         return dict(result,units=sorted(result['observations']))
+
+    def asset_clause(self, kind, known, result):
+        if kind=='dead-file':
+            result['semantics'] = ('The whole file has a declared role in the tracked boot path. Runtime success, '
+                                   'other entry points and consumers are separate observations.')
+            return
+        population = self.source.asset_inventory[1]
+        reader = population['readers'].get(known['kind'])
+        overlap = {asset:population['assetOwners'][asset] for asset in known['assets']
+                   if asset in population['assetOwners']}
+        dependencies = set(population['dependencies'])
+        if reader:
+            dependencies.add(reader)
+        result['dependencies'] = sorted(set(result['dependencies'])|dependencies)
+        result['measurement'].update(peerDeclarations=population['peerDeclarations'],opaque=population['opaque'],
+                                     overlappingAssetOwners=overlap,reviewedReader=reader)
+        boundary = bool(reader and not overlap and not population['opaque'])
+        closure = {
+            'dup-code': ('equivalent-implementation', 'Compare equivalent assets and verify that any shared code is deliberate.'),
+            'fragmentation': ('coordination-and-indirection', 'Establish the responsibility and indirection cost of the full partition.'),
+            'outdated-code': ('actual-supersession', 'Verify whether any current consumer has replaced the declared responsibilities.'),
+            'documentation-vitality': ('documented-contract', 'Verify that the boot and maintenance contract has accurate documentation.'),
+            'test-vitality': ('protected-behavior', 'Bind positive and negative controls to the complete declaration contract.'),
+        }
+        observations = result['observations']
+        observations['assembly-consumer'] = dict(result='PASS' if reader else 'UNKNOWN',
+            reason='A uniquely registered exact reader consumes this assembled asset kind.' if reader else
+                   'The downstream loader has no applicable audited source revision.')
+        observations['literal-ownership'] = dict(result='PASS' if boundary else 'UNKNOWN',
+            reason='The bounded assembly has one declaration per selected asset.' if boundary else
+                   'Opaque contributors, repeated destinations or an unaudited reader prevent closure.')
+        if kind in closure:
+            key,reason = closure[kind]
+            observations[key] = dict(result='UNKNOWN',reason=reason)
+        result['semantics'] = ('Exact literal declaration, its assembly segment and registered reader. External target '
+                               'contents, conditional execution and semantic contracts beyond this interface require review.')
 
     def semantic(self, subjects, criteria):
         require(isinstance(subjects,dict) and 0<len(subjects)<=256, 'Concrete assessment subjects required')

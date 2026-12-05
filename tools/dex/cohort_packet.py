@@ -84,10 +84,14 @@ class CohortSource:
         return self._release[1]
 
     @cached_property
-    def asset_manifest(self):
+    def asset_inventory(self):
         from manifest_observations import POLICY, inventory
         self.verify_policy(POLICY)
-        return inventory(self.arguments[0],self.entries,self.exact)
+        return inventory(self.arguments[0],self.entries,self.exact,include_boot=True)
+
+    @property
+    def asset_manifest(self):
+        return self.asset_inventory[0]
 
 
 def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None):

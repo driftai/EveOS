@@ -1,6 +1,7 @@
 """DEX-0/1 candidate: immutable inventory and provisional identity registry."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from collections import Counter
@@ -226,6 +227,9 @@ def main():
             p.error('Scorecard admitted cohorts require --admission-trust')
         trust=tuple(Path(value) if index in (0,1,3) else value
                     for index,value in enumerate(args.admission_trust)) if args.admission_trust else None
+        renderer = args.markdown_reference_pwsh
+        if renderer is None and args.advisory and (configured:=os.getenv('EVEOS_DEX_MARKDOWN_REFERENCE_PWSH')):
+            renderer=Path(configured)
         report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,
             fixture_binding=fixture if all(fixture) else None,
@@ -235,7 +239,7 @@ def main():
             qualification=qualification if all(qualification) else None,
             admission_trust=trust,
             qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run],
-            markdown_reference_pwsh=args.markdown_reference_pwsh)
+            markdown_reference_pwsh=renderer)
         if args.require_complete_admission and not report['signedAdmissionCoverage']['complete']:
             raise ValueError('Snapshot has incomplete signed admission coverage')
     elif args.command in advisory_commands:
