@@ -45,12 +45,16 @@ const EXPRESSION_CHILDREN = new Map([
     ['VariableDeclaration',['declarations']],['VariableDeclarator',['init']]
 ]);
 
-function expressionPoints(stmt) {
+function expressionPoints(stmt, source) {
     const points = new Map(), remaining = (ENTRY_CHILDREN.get(stmt.type) || []).map(key=>stmt[key]);
     while (remaining.length) {
         const node = remaining.pop();
         if (!node) continue;
         if (node.start!==stmt.start) points.set(node.start,[node.start,node.loc.start.line,node.loc.start.column]);
+        if (node.type==='MemberExpression' && node.computed && source[node.object.end]==='[') {
+            const start=node.object.end, {line,column}=node.object.loc.end;
+            points.set(start,[start,line,column]);
+        }
         for (const key of EXPRESSION_CHILDREN.get(node.type) || []) {
             const child = node[key];
             if (Array.isArray(child)) remaining.push(...child);
@@ -84,7 +88,7 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
                         const position = {start:stmt.start,end:stmt.end,line:stmt.loc.start.line,kind:stmt.type};
                         if (includeUnits) {
                             position.column = stmt.loc.start.column;
-                            const expressions = expressionPoints(stmt);
+                            const expressions = expressionPoints(stmt,source);
                             if (expressions.length) position.entryExpressions = expressions;
                         }
                         if (entries.has(stmt)) position.entryFunction = entries.get(stmt);

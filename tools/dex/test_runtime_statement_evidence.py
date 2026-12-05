@@ -128,7 +128,7 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
     def test_expression_points_prove_only_their_owning_statement(self):
         source = ("function evaluate(flag) {\n"
                   "  for (const entry of (flag ? items() : [])) { dormant(); }\n"
-                  "  return flag && check() ? result() : (() => { return isolated(); })();\n"
+                  "  return flag && check() ? view['journal'] : (() => { return isolated(); })();\n"
                   "}\n")
         command=['node',str(SENSOR),os.environ['DEX_TEST_PARSER'],PARSER_SHA]
         compiled=subprocess.run(command,input=canonical(dict(source=source,extension='.cjs',includeUnits=True)),
@@ -143,6 +143,7 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
 
         self.assertEqual(hits('items()'),{(2,'ForOfStatement')})
         self.assertEqual(hits('check()'),{(3,'ReturnStatement')})
+        self.assertEqual(hits("['journal']"),{(3,'ReturnStatement')})
         self.assertEqual(hits('dormant()'),{(2,'ExpressionStatement')})
         self.assertEqual(len(hits('isolated()')),1)
         returns=[row for row in measurement['units'] if row['kind']=='ReturnStatement']
