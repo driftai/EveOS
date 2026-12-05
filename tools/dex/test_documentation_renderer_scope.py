@@ -1,7 +1,10 @@
 """Renderer boundary controls for exact tracked Markdown link observations."""
 import unittest
 
-from documentation_observations import BACKTICK, link_destinations
+import test_dex
+from snapshot import snapshot
+
+from documentation_observations import BACKTICK, link_destinations, observations
 
 
 class MarkdownRendererScopeTest(unittest.TestCase):
@@ -75,6 +78,44 @@ class MarkdownRendererScopeTest(unittest.TestCase):
             '[actual link](docs/real.md)',
         ]
         self.assertEqual(list(link_destinations(lines)),[(5,'docs/real.md')])
+
+
+class FragmentEvidenceTest(unittest.TestCase):
+    def test_tracked_targets_keep_file_and_anchor_results_separate(self):
+        fixture=test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.write('docs/target.md',('''# Start
+# Start
+# Θ
+<a name="stable-id"></a>
+
+~~~
+# Hidden
+~~~
+''').encode('utf8'))
+        fixture.write('docs/unsupported.md',b'# Heading with `inline code`\n')
+        fixture.write('docs/links.md',b'''# Current
+[known](target.md#start-1)
+[unicode](target.md#%CE%B8)
+[named](target.md#stable-id)
+[not rendered](target.md#hidden)
+[missing file](absent.md#missing)
+[unsupported heading](unsupported.md#heading-with-inline-code)
+[bad encoded value](target.md#%FF)
+[local](#current)
+''')
+        fixture.git('add','docs')
+        fixture.git('commit','-qm','Fragment evidence controls')
+        _,_,entries=snapshot(fixture.root)
+        report,totals=observations(fixture.root,entries,{'docs/links.md'})
+        links=report['docs/links.md']['links']
+        self.assertEqual([(r['result'],r['fragmentStatus'],r.get('fragmentLine')) for r in links],
+            [('PASS','PASS',2),('PASS','PASS',3),('PASS','PASS',4),('PASS','FAIL',None),
+             ('FAIL','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','PASS',1)])
+        self.assertEqual([totals[k] for k in ('passedFragments','failedFragments','unresolvedFragments')],[4,1,3])
+        expected=next(entry.oid for entry in entries if entry.path=='docs/target.md')
+        self.assertEqual(links[0]['targetRevision'],expected)
 
 
 if __name__=='__main__':

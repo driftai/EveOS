@@ -78,7 +78,19 @@
             request.onerror = () => reject(request.error);
         });
     }
-
+    function readSnapshot(db,keys) {
+        return new Promise(resolve => {
+            const tx = db.transaction(STORE_NAME, 'readonly'), store = tx.objectStore(STORE_NAME);
+            const requests = keys.map(key => ({ key, count: store.count(key), read: store.get(key) }));
+            tx.onabort = tx.onerror = () => resolve(null);
+            tx.oncomplete = () => {
+                try {
+                    if (requests.some(r => ![0, 1].includes(r.count.result) || (r.count.result === 0 && r.read.result !== undefined))) return resolve(null);
+                    resolve(Object.fromEntries(requests.map(r => [r.key, r.count.result === 1 ? { present: true, value: r.read.result } : { present: false }])));
+                } catch { resolve(null); }
+            };
+        });
+    }
     const IDBStore = {
         _ready: null,
         _available: null,
@@ -132,7 +144,6 @@
                 return undefined;
             }
         },
-
         hasKey: async function(key) {
             try {
                 const db = await this.init();
@@ -143,7 +154,6 @@
                 });
             } catch { return null; }
         },
-
         // Startup-only read witness. Never clear, archive or adopt here. The
         // matching archive and journal are observed in one readonly transaction.
         inspectSelectionStartup: async function() {
@@ -159,6 +169,11 @@
             } catch { return { ok: false, reason: 'journal-unavailable' }; }
         },
 
+        readPair: async function(first,second) {
+            if (typeof first!=='string' || typeof second!=='string' || !first || !second || first===second) return null;
+            try { return await readSnapshot(await this.init(),[first,second]); }
+            catch { return null; }
+        },
         // One readonly transaction distinguishes an absent key from a stored undefined value.
         readSelectionCoreSnapshot: async function(options = {}) {
             const keys = ['eve.modular.transaction.pending.v1', 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
@@ -173,20 +188,9 @@
             if (options.includeMirrors === true) keys.push(AUDIO_MIRROR, AUDIO_MIRROR + ':structure');
             try {
                 const db = await this.init();
-                return await new Promise(resolve => {
-                    const tx = db.transaction(STORE_NAME, 'readonly'), store = tx.objectStore(STORE_NAME);
-                    const requests = keys.map(key => ({ key, count: store.count(key), read: store.get(key) }));
-                    tx.onabort = tx.onerror = () => resolve(null);
-                    tx.oncomplete = () => {
-                        try {
-                            if (requests.some(r => ![0, 1].includes(r.count.result) || (r.count.result === 0 && r.read.result !== undefined))) return resolve(null);
-                            resolve(Object.fromEntries(requests.map(r => [r.key, r.count.result === 1 ? { present: true, value: r.read.result } : { present: false }])));
-                        } catch { resolve(null); }
-                    };
-                });
+                return await readSnapshot(db,keys);
             } catch { return null; }
         },
-
         set: async function(key, value, options = {}) {
             if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
             const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined;
@@ -316,7 +320,6 @@
                 return false;
             }
         },
-
         // Both recovery copies must be born together. Count detects even a stored null/undefined.
         insertPairIfAbsent: async function(first, second, accept, blockers = []) {
             try {
@@ -353,7 +356,6 @@
                 return false;
             }
         },
-
         remove: async function(key) {
             if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
             try {
@@ -423,11 +425,9 @@
                 return [];
             }
         },
-
         isAvailable: function() {
             return this._available === true;
         },
-
         getStatus: function() {
             const lastError = String(this._lastError?.message || this._lastError || '');
             return { available: this.isAvailable(), ready: !!this._ready, lastError };

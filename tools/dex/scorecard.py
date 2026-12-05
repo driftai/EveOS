@@ -196,6 +196,9 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                 witness = documents[path]
                 clause['reproducibleObservation'] = dict(unit=witness['unit'],revision=witness['revision'],
                     eligible=len(witness['links']),failed=sum(link['result']=='FAIL' for link in witness['links']))
+                fragments=Counter(link['fragmentStatus'] for link in witness['links'] if 'fragmentStatus' in link)
+                if fragments:
+                    clause['reproducibleObservation']['fragments']=dict(fragments)
             if kind=='test-vitality' and path in fixture_links:
                 clause['producerFixtureObservations'] = fixture_links[path]
             if kind=='dead-file' and role_ids:

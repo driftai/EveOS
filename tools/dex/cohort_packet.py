@@ -1,7 +1,7 @@
 """Prepare and verify exact DEX cohort evidence without issuing authority."""
 import json
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import DOC_FORMATS, HARD_FINDINGS
@@ -57,20 +57,43 @@ def qualified_release(raw, commit, tree, manifest):
     return names
 
 
-def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=()):
-    ledger, entries, ledger_digest = exact_ledger(repo,ref,ledger_path)
+class CohortSource:
+    """Share one verified immutable snapshot between packets in a batch run."""
+    def __init__(self, repo, ref, ledger_path):
+        self.arguments = (repo.resolve(),ref,ledger_path.resolve())
+        self.ledger,self.entries,self.digest = exact_ledger(repo,ref,ledger_path)
+        self.by_path = {row['path']:row for row in self.ledger['records'] if row['state']=='active'}
+        self.exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in self.entries}
+        self._policies = set()
+        self._release = None
+
+    def verify_policy(self, name):
+        from cohort_populations import require_evaluator
+        if name not in self._policies:
+            require_evaluator(self.arguments[0],self.exact,name)
+            self._policies.add(name)
+
+    def release_gates(self, raw):
+        if self._release is None or raw!=self._release[0]:
+            commit,tree = self.ledger['commit'],self.ledger['tree']
+            manifest = json.loads(git(self.arguments[0],'show',f'{commit}:{RELEASE_MANIFEST}'),
+                                  object_pairs_hook=unique_fields)
+            self._release = (raw,qualified_release(raw,commit,tree,manifest))
+        return self._release[1]
+
+
+def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None):
+    source = source or CohortSource(repo,ref,ledger_path)
+    require(source.arguments==(repo.resolve(),ref,ledger_path.resolve()),'Cohort snapshot inputs differ')
+    ledger, entries, ledger_digest = source.ledger,source.entries,source.digest
     commit, tree = ledger['commit'], ledger['tree']
-    by_path = {row['path']:row for row in ledger['records'] if row['state']=='active'}
-    exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    by_path, exact = source.by_path,source.exact
     version = plan.get('schema')
     require(version in (PLAN,ROLE_PLAN) and ARTIFACT_NAME.fullmatch(plan.get('producer',''))
             and ARTIFACT_NAME.fullmatch(plan.get('cohort','')), 'Invalid cohort plan identity')
     require(all(path in exact for path in POLICY), 'Cohort policy missing from the exact tree')
     for name in POLICY[:2]:
-        evaluator = Path(__file__).with_name(PurePosixPath(name).name)
-        as_lf = lambda raw: raw.replace(b'\r\n',b'\n')
-        require(as_lf(evaluator.read_bytes())==as_lf(git(repo,'cat-file','blob',exact[name]['oid'])),
-                'Running cohort policy differs from the committed tree')
+        source.verify_policy(name)
     source_plan = plan['cells']
     require(isinstance(source_plan,list) and 0<len(source_plan)<=48, 'Cohort must contain 1 to 48 cells')
     require(len({row['path'] for row in source_plan})==len(source_plan), 'Duplicate cohort path')
@@ -80,7 +103,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
     runtime = {}
     if version == ROLE_PLAN:
         from cohort_populations import POLICY as POPULATION_POLICY, Populations
-        populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser)
+        populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser,source=source)
         policy_paths += (POPULATION_POLICY,)
         if execution:
             from runtime_statement_evidence import COLLECTOR, verify_receipts
@@ -103,8 +126,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
         require(not execution,'Runtime observations need a role-specific cohort plan')
     gate_names = []
     if release_raw is not None:
-        committed_manifest = json.loads(git(repo,'show',f'{commit}:{RELEASE_MANIFEST}'),object_pairs_hook=unique_fields)
-        gate_names = qualified_release(release_raw,commit,tree,committed_manifest)
+        gate_names = source.release_gates(release_raw)
     scope_rows, cells = [], []
     for item in sorted(source_plan,key=lambda row:row['path']):
         path, criticality, declared = item['path'], item['criticality'], item['clauses']
@@ -226,12 +248,12 @@ def external(out, repo):
     return out
 
 
-def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=()):
+def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None):
     from runtime_statement_evidence import read_receipts
     plan_data = load(plan)
     raw = read_bounded(release.absolute()) if release is not None else None
     execution = read_receipts(runtime_receipts)
-    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution)
+    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution,source=source)
     artifacts = {name:canonical(data) for name,data in [('packet.json',packet),('scope.json',scope),('plan.json',plan_data)]}
     require(all(len(value)<=MAX_REVIEW_BYTES for value in artifacts.values()), 'Split cohort to fit the verified evidence budget')
     dest = external(out,repo)
@@ -248,7 +270,7 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     return packet
 
 
-def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None):
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None):
     from cell_review_policy import read_json
     from cell_review import HEX
     from runtime_statement_evidence import read_receipts
@@ -264,7 +286,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None):
     require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
             'Invalid execution receipt digest')
     execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
-    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution)==(packet,scope),
+    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source)==(packet,scope),
             'Cohort source, evidence or assessment differs')
     return packet,scope
 

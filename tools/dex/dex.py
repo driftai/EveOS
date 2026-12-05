@@ -57,6 +57,7 @@ def main():
     cell_registry.add_argument('--ledger-sha256',required=True)
     cell_registry.add_argument('--flow-parser',type=Path)
     cell_registry.add_argument('--cohort',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
+    cell_registry.add_argument('--producer-run',nargs=2,action='append',default=[],metavar=('DIRECTORY','SHA256'))
     bulk = sub.add_parser('assess-cell-registry',help='Apply pinned bounded observations in resumable registry batches')
     for name in ('repo','registry','scorecard','out'):
         bulk.add_argument('--'+name,type=Path,required=True)
@@ -162,6 +163,8 @@ def main():
         if name == 'search':
             command.add_argument('--term', required=True)
             command.add_argument('--limit', type=int, default=30)
+    from producer_batches import arguments, execute
+    arguments(sub)
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
     args=p.parse_args()
@@ -172,12 +175,19 @@ def main():
     elif args.command=='build-cell-registry':
         from cell_registry import build
         result=build(args.repo,args.ref,args.ledger,args.ledger_sha256,args.out,parser=args.flow_parser,
-                     cohorts=[(Path(folder),pin) for folder,pin in args.cohort])
+                     cohorts=[(Path(folder),pin) for folder,pin in args.cohort],
+                     producer_runs=[(Path(folder),pin) for folder,pin in args.producer_run])
         print(json.dumps(result,sort_keys=True))
     elif args.command=='assess-cell-registry':
         from bulk_assessment import apply
         result=apply(args.repo,args.ref,args.registry,args.registry_sha256,args.scorecard,args.scorecard_sha256,
                      args.out,batch_size=args.batch_size,max_batches=args.max_batches)
+        print(json.dumps(result,sort_keys=True))
+    elif args.command=='produce-cell-assessments':
+        result=execute(args.repo,args.ref,args.ledger,args.registry,args.registry_sha256,
+            args.scorecard,args.scorecard_sha256,args.release,args.release_sha256,args.out,
+            queue=args.queue,queue_pin=args.queue_sha256,producer=args.producer,batch_size=args.batch_size,
+            max_batches=args.max_batches,jobs=args.jobs)
         print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches

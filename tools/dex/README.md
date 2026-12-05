@@ -62,6 +62,35 @@ python -B tools/dex/dex.py build-cell-registry --repo . --ledger <ledger> --ledg
 
 Repeat `--cohort` for disjoint producer packets. The builder replays each packet and checks database integrity and foreign keys before publishing a fresh file. Use `query --registry <file> --term <path-or-id>` for the active inventory. The SQLite `assessment_queue` view links producer clauses to cell revisions and exact packet pins. The lineage tables retain reserved identities and parent relationships. Admission still uses the operator-anchored registry below.
 
+### Native producer assessment batches
+
+Use the sealed draft registry, exact advisory scorecard and verified release for
+one commit and ledger. The optional queue is a SHA-256-pinned ZIP of cell IDs,
+paths, revisions and clause obligations. An ancestor queue supplies work order.
+The current ledger, draft registry and advisory snapshot supply the assessment
+inputs. Changed and retired queue identities appear in the run report.
+
+```powershell
+python -B tools/dex/dex.py produce-cell-assessments --repo . --ref <commit> --ledger <ledger> --registry <draft.sqlite3> --registry-sha256 <pin> --scorecard <advisory-directory> --scorecard-sha256 <pin> --release <release.json> --release-sha256 <pin> --queue <queue.zip> --queue-sha256 <pin> --out <external-run-directory> --jobs 4
+```
+
+Use `--max-batches` for an interrupted or representative run. The next identical
+command replays completed packets and fills the missing shards. Each shard
+contains at most 48 disjoint cells and is published atomically. The report
+includes actual producer dispositions by clause, remaining missing records and
+processing time. Unsupported Git object types remain visible. Structural and
+categorization rules use exact size observations and reviewed artifact shapes
+and consumer revisions. Other scopes retain their specific evidence gaps.
+
+After complete execution, pass `--producer-run <directory> <manifest-sha256>`
+to `build-cell-registry` alongside the earlier preserved `--cohort` inputs.
+The native builder replays each packet and rejects duplicate cells. Keep the
+original pre-run registry and the verified run manifest for reproducibility.
+After a code or evidence change, use a fresh exact scorecard, draft registry and
+output. To reconsider an earlier unresolved automated packet, use its original
+pre-run registry and retain the earlier manifest for comparison. Findings,
+unresolved assessments, review readiness and signed admission remain distinct.
+
 ### Resumable bulk assessment
 
 Use the exact draft registry and its native advisory scorecard. On the first
@@ -79,8 +108,10 @@ Markdown backlinks. Each distinct source document counts once per target and
 the witness retains both exact revisions and one source line. File destinations
 include GitHub-style root-relative paths. This measurement covers file references.
 The scanner skips GFM block-tag content through the next blank line and keeps
-preformatted HTML open until its matching end tag. Fragment destinations,
-documentation accuracy and coverage still require their own evidence. The `assessment_obligations` view enumerates every
+preformatted HTML open until its matching end tag. Fragment evidence is tracked
+separately for supported plain headings and explicit named anchors. Unsupported
+renderer syntax leaves unresolved fragments. Documentation accuracy and
+coverage still require their own evidence. The `assessment_obligations` view enumerates every
 active ID and clause with its original producer disposition, current bulk
 status, revision, next evidence and optional witness digest. The
 `bulk_witnesses` table deduplicates bounded observations under the exact

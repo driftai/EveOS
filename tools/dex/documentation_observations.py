@@ -4,14 +4,17 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 
+from markdown_fragments import anchors, fragment_result
 from snapshot import blob_prefixes
 
 UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
 BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
-SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:\#[A-Za-z0-9._:-]{1,120})?'
-DESTINATION = r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}'+SUFFIX+r')|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}'+SUFFIX+r')>)'
+FRAGMENT = r'#(?:[\w.:-]|%[0-9A-Fa-f]{2}){1,120}'
+SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:'+FRAGMENT+')?'
+DESTINATION = (r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}'+SUFFIX+'|'+FRAGMENT+
+               r')|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}'+SUFFIX+r')>)')
 TITLE = r"""(?:[ \t]+(?:"[^"\\\r\n]{0,200}"|'[^'\\\r\n]{0,200}'|\([^()\\\r\n]{0,200}\)))?"""
 LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+TITLE+r'[ \t]*\)')
 REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$')
@@ -170,7 +173,7 @@ def observations(repo, entries, selected=None):
             literal,_,fragment=value.partition('#')
             # GitHub resolves a leading slash against the repository root for tracked Markdown files.
             base = '' if literal.startswith('/') else posixpath.dirname(document.path)
-            destination = posixpath.normpath(posixpath.join(base,literal.lstrip('/')))
+            destination = posixpath.normpath(posixpath.join(base,literal.lstrip('/'))) if literal else document.path
             if destination.startswith('../') or destination=='..':
                 continue
             target = paths.get(destination)
@@ -178,11 +181,30 @@ def observations(repo, entries, selected=None):
             observation=dict(line=number,declared=value,destination=destination,result=result,
                              targetRevision=target.oid if target else None)
             if fragment:
-                observation.update(fragment=fragment,fragmentStatus='UNASSESSED')
+                observation['fragment']=fragment
             links.append(observation)
             counts['passedLinks' if result=='PASS' else 'failedLinks'] += 1
         if links:
             counts['documentsWithEligibleLinks'] += 1
             counts['eligibleLinks'] += len(links)
             report[document.path] = dict(unit=UNIT,revision=document.oid,links=links)
+    apply_fragments(repo,paths,text,report,counts)
     return report, dict(counts)
+
+
+def apply_fragments(repo, paths, text, report, counts):
+    links=[link for row in report.values() for link in row['links'] if 'fragment' in link]
+    targets={link['destination'] for link in links if link['result']=='PASS'
+             and PurePosixPath(link['destination']).suffix.lower()=='.md'}
+    missing=[paths[path] for path in sorted(targets) if paths[path].oid not in text]
+    text.update(blob_prefixes(repo,missing,limit=CAP,prefix_lines=None) if missing else {})
+    indexes={}
+    for path in sorted(targets):
+        lines=text.get(paths[path].oid,(None,))[0]
+        if lines is not None:
+            indexes[path]=anchors(lines,document_lines(lines))
+    for status in ('passedFragments','failedFragments','unresolvedFragments'):
+        counts[status]=0
+    for link in links:
+        link.update(fragment_result(link['fragment'],indexes.get(link['destination'])))
+        counts[dict(PASS='passedFragments',FAIL='failedFragments',UNASSESSED='unresolvedFragments')[link['fragmentStatus']]]+=1

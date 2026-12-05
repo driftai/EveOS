@@ -71,7 +71,7 @@
         value.scope===scope && typeof value.predecessor==='string' && HEX.test(value.predecessor) &&
         typeof value.acknowledged==='string' && HEX.test(value.acknowledged);
     function lockOwner(owner, task, onHold = () => false) {
-        if (!current(owner) || !owner.db?.isAvailable?.() || typeof owner.db.get !== 'function' ||
+        if (!current(owner) || !owner.db?.isAvailable?.() || typeof owner.db.readPair !== 'function' ||
             typeof owner.runtime.withAcknowledgedLocalGuard !== 'function' ||
             typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') return onHold();
         return navigator.locks.request('eve.workspace.metadata.' + owner.key,{mode:'exclusive',ifAvailable:true},
@@ -84,6 +84,11 @@
             catch (e) { log('Local metadata mirror write refused:',e?.name || 'storage error'); return false; }
             return true;
         },owner.intent,owner.key);
+    }
+    async function readAcknowledgment(owner) {
+        const companion=receiptKey(owner);
+        const snapshot=await owner.db.readPair(owner.key,companion);
+        return snapshot && [snapshot[owner.key]?.value,snapshot[companion]?.value];
     }
     async function save(owner, record) {
         const serialized = JSON.stringify(record);
@@ -99,8 +104,8 @@
                 });
                 if (ok !== true) return blocked('Workspace metadata durable write refused');
                 return await settle(owner,serialized,async () => {
-                    const [durable,observed] = await Promise.all([owner.db.get(owner.key),owner.db.get(receiptKey(owner))]);
-                    return JSON.stringify(durable)===serialized && JSON.stringify(observed)===JSON.stringify(receipt);
+                    const pair=await readAcknowledgment(owner);
+                    return !!pair && JSON.stringify(pair[0])===serialized && JSON.stringify(pair[1])===JSON.stringify(receipt);
                 })
                     || blocked('Workspace metadata durable write acknowledged; local settlement held');
             },() => blocked('Workspace metadata authority or predecessor unavailable'));
@@ -108,8 +113,9 @@
     }
     async function readSettlement(owner) {
         if (!current(owner) || !owner.db?.isAvailable?.()) return {status:'unavailable'};
-        const [durable,receipt] = await Promise.all([owner.db.get(owner.key),owner.db.get(receiptKey(owner))]);
-        if (!current(owner) || !owner.db.isAvailable()) return {status:'unavailable'};
+        const pair=await readAcknowledgment(owner);
+        if (!pair || !current(owner) || !owner.db.isAvailable()) return {status:'unavailable'};
+        const [durable,receipt]=pair;
         if (durable===undefined) return {status:receipt===undefined ? 'no-durable-copy' : 'conflict'};
         if (!validRecord(durable)) return {status:'conflict'};
         const serialized = JSON.stringify(durable);
@@ -123,7 +129,11 @@
     }
     async function inspectSettlement() {
         try {
-            const {serialized,...witness} = await readSettlement(begin());
+            const owner=begin();
+            if (!owner.db?.isAvailable?.()) return {status:'unavailable'};
+            const observed=await owner.runtime.withAcknowledgedLocalGuard(owner.db,
+                ()=>readSettlement(owner),owner.intent,owner.key);
+            const {serialized,...witness} = observed || {status:'unavailable'};
             return witness;
         } catch (_) { return {status:'unavailable'}; }
     }

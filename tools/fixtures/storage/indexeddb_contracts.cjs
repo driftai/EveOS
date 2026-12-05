@@ -44,6 +44,10 @@ async function verifyIndexedDbContracts(page) {
                 {...plan,backupKey:'fixture-backup:2'})===false &&
                 await db.get(key)==='new' && !await db.hasKey('fixture-backup:2'));
 
+            const pair=await db.readPair(key,plan.backupKey);
+            check('readonly-pair-is-exact',pair[key].present && pair[key].value==='new' &&
+                pair[plan.backupKey].present && pair[plan.backupKey].value==='old' && await db.readPair(key,key)===null);
+
             const first={key:'fixture-pair:a',value:undefined}, second={key:'fixture-pair:b',value:'other'};
             check('pair-atomic',await db.insertPairIfAbsent(first,second,()=>true) &&
                 await db.hasKey(first.key) && await db.get(second.key)==='other');
@@ -88,6 +92,16 @@ async function verifyIndexedDbContracts(page) {
                     {backupKey:'fixture-rollback',companion:{key:'fixture-companion',value:()=>{},accept:()=>true}})===false &&
                 await db.get(key)==='durable' && !await db.hasKey('fixture-rollback') &&
                 !await db.hasKey('fixture-companion'));
+            const readLocal=Storage.prototype.getItem;
+            Storage.prototype.getItem=function (name) {
+                if (name===fence) throw new DOMException('Fixture storage access refused','SecurityError');
+                return readLocal.call(this,name);
+            };
+            try {
+                check('unavailable-fence-preserves-durable-record',
+                    await db.setIf(key,'blocked',()=>true,{requireSelectionAdmission:true})===false &&
+                    await db.clear()===false && await db.get(key)==='durable');
+            } finally { Storage.prototype.getItem=readLocal; }
             connection.close();
             check('closed-connection-refuses-durable-operations',await db.get(key)===undefined &&
                 await db.hasKey(key)===null && (await db.inspectSelectionStartup()).reason==='journal-unavailable' &&
@@ -147,4 +161,35 @@ async function readLegacySettlementWitness(page) {
     });
 }
 
-module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness};
+async function verifyWorkspaceMetadataReads(page) {
+    const snapshots=await page.evaluate(async ()=>{
+        const api=EveWorkspaceMetadataGuard, key='eveWorkspaceMetadataGuardV1';
+        const local=Object.keys(localStorage).find(name=>name.startsWith('eveWorkspaceMetadataGuardV2:'));
+        const predecessor=localStorage.getItem(local);
+        localStorage.setItem(key,'{');
+        const invalid=!api.status().legacySnapshotAvailable && api.legacySnapshot()===null;
+        localStorage.setItem(key,JSON.stringify({latest:{label:'fixture previous generation'}}));
+        try {
+            const visible=api.status().legacySnapshotAvailable && api.legacySnapshot()?.label==='fixture previous generation';
+            let unknown=false;
+            try { await api.selectSlot('fixture-missing-slot'); } catch (error) { unknown=error.message==='Unknown datapack slot'; }
+            return {invalid,visible,unknown,unchanged:localStorage.getItem(local)===predecessor};
+        } finally { localStorage.removeItem(key); }
+    });
+    assert.deepEqual(snapshots,{invalid:true,visible:true,unknown:true,unchanged:true});
+    const [download,name]=await Promise.all([
+        page.waitForEvent('download'),page.evaluate(()=>EveWorkspaceMetadataGuard.download())
+    ]);
+    assert.equal(download.suggestedFilename(),name);
+    const stream=await download.createReadStream();
+    const parts=[];
+    for await (const bytes of stream) parts.push(bytes);
+    const saved=JSON.parse(Buffer.concat(parts).toString('utf8'));
+    const exact=await page.evaluate(()=>JSON.parse(
+        localStorage.getItem(Object.keys(localStorage).find(key=>key.startsWith('eveWorkspaceMetadataGuardV2:')))));
+    assert.deepEqual(saved,exact);
+    await download.delete();
+    return {legacyReadOnly:true,malformedLegacyRefused:true,missingSlotRefused:true,downloadMatchesCommittedMirror:true};
+}
+
+module.exports={verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,verifyWorkspaceMetadataReads};

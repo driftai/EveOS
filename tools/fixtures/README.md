@@ -221,6 +221,10 @@ disposable authority model with direct, conditional, paired and removal
 operations, interrupted succession, delayed writers and a database version
 boundary on both HTTP and file origins. The model proves storage separation
 across distinct HTTP origins and separate browser contexts for the file entry.
+The destination rejects an interrupted controlled copy, preserves the source,
+and reopens a committed successor independently of later legacy writes.
+The same smoke runs deterministic protocol controls for debugger relocation,
+point budgets, invalid offsets, source mismatch and failed resume.
 Its versionless access check retains the shared-storage older-client limitation.
 Production Store activation requires its own verified authority and writer coverage.
 
@@ -236,6 +240,10 @@ pair rollback. Dataset adoption and shrinkage
 checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
 returns the predecessor, acknowledged payload and durable receipt fingerprints for a recoverable
 transition. After reviewing that result, call `EveWorkspaceMetadataGuard.reconcileSettlement({...result, confirmed: true})`.
+Inspection checks the durable admission boundary. One readonly IndexedDB
+transaction reads the committed metadata and receipt together. The fixture
+also checks read-only legacy discovery, malformed legacy data, missing slots,
+backup export bytes and denied access to the selection fence.
 A later receipt for the same payload requires fresh inspection. A legacy receipt can still be
 inspected and settled after reload. Recovery updates the local mirror only.
 

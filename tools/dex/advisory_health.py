@@ -8,6 +8,8 @@ OUTCOMES = ('beneficial','adverse','unknown','dormant','complementary','excluded
 MEASURES = {
     'tracked-markdown-destinations':dict(clause='documentation-vitality',unit='literal tracked link destination',
         contract='Destination resolves to a tracked regular file.',healthThresholds=True),
+    'tracked-markdown-fragments':dict(clause='documentation-vitality',unit='tracked fragment reference',
+        contract='Renderer-aligned supported destination anchor evidence.',healthThresholds=False),
     'first-party-line-policy':dict(clause='structural-hygiene',unit='cell subject to native line policy',
         contract='Source passes the owning first-party physical line policy.',healthThresholds=True),
     'direct-suite-reachability':dict(clause='dead-code',unit='enumerated direct-suite statement site',
@@ -61,6 +63,9 @@ def cell_outcomes(row, statements, execution, scanned, contracts):
     size=clauses['structural-hygiene'].get('reproducibleObservation')
     if doc:
         result['tracked-markdown-destinations']={'beneficial':doc['eligible']-doc['failed'],'adverse':doc['failed']}
+        if fragments:=doc.get('fragments'):
+            result['tracked-markdown-fragments']={dict(PASS='beneficial',FAIL='adverse',UNASSESSED='unknown')[status]:count
+                                                   for status,count in fragments.items()}
     if size:
         result['first-party-line-policy']={dict(PASS='beneficial',FAIL='adverse',UNRESOLVED='unknown')[size['result']]:1}
     fixtures=clauses['test-vitality'].get('producerFixtureObservations',[])

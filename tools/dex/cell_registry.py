@@ -7,10 +7,9 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from cell_review import CLAUSES, require, sha
-from cohort_packet import ROLE_PACKET, external, verified_packet
+from cohort_packet import CohortSource, ROLE_PACKET, external, verified_packet
 from ledger_genesis import profiles_from_draft
 from registry import build as build_inventory
-from scorecard import exact_ledger
 
 SCHEMA = """
 CREATE TABLE evidence (
@@ -40,11 +39,11 @@ CREATE VIEW assessment_queue AS
 """
 
 
-def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256):
+def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256, *, source=None):
     rows = []
     accepted = set()
     for directory,pin in cohorts:
-        packet,_ = verified_packet(repo,commit,ledger_path,directory,pin,flow_parser=parser)
+        packet,_ = verified_packet(repo,commit,ledger_path,directory,pin,flow_parser=parser,source=source)
         require(packet['schema']==ROLE_PACKET and packet['ledgerSha256']==ledger_sha256,
                 'Cell registry requires exact source-based producer packets')
         for cell in packet['cells']:
@@ -58,17 +57,21 @@ def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256):
     return rows
 
 
-def build(repo, ref, ledger_path, ledger_pin, output, *, parser=None, cohorts=()):
+def build(repo, ref, ledger_path, ledger_pin, output, *, parser=None, cohorts=(), producer_runs=()):
     output = external(output,repo)
     require(output.parent.is_dir() and not output.exists(),'Cell registry needs a fresh external filename')
-    ledger,entries,digest = exact_ledger(repo,ref,ledger_path)
+    source = CohortSource(repo,ref,ledger_path)
+    ledger,entries,digest = source.ledger,source.entries,source.digest
     require(digest==ledger_pin,'Cell registry ledger pin differs')
     commit,tree = ledger['commit'],ledger['tree']
     profiles = {row['path']:row for row in profiles_from_draft(commit,tree,entries,ledger)}
     rows = [(profiles[e.path]['id'],e.path,e.oid,e.mode,e.size,profiles[e.path]['subsystem'],
              profiles[e.path]['category'],profiles[e.path]['placement'],'draft-ledger',
              profiles[e.path]['basis'],None,'not-assessed') for e in entries]
-    clauses = assessment_rows(repo,commit,ledger_path,parser,cohorts,digest)
+    if producer_runs:
+        from producer_batches import manifest_cohorts
+        cohorts=[*cohorts,*(packet for directory,pin in producer_runs for packet in manifest_cohorts(directory,pin,source))]
+    clauses = assessment_rows(repo,ref,ledger_path,parser,cohorts,digest,source=source)
     records = ledger['records']
     with TemporaryDirectory(prefix='dex-cell-registry-',dir=output.parent) as temporary:
         staged = Path(temporary)/'registry.sqlite3'

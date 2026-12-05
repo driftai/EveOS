@@ -6,6 +6,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 const {fixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
+const {verifyStatementProtocol} = require('../fixtures/storage/statement_protocol_controls.cjs');
 
 const ENTRY = 'eve.modular.selection.admission.v1';
 const PREFIX = 'eve.modular.selection.admission-history.v1.';
@@ -155,10 +156,21 @@ async function proveIsolatedStorage(browser,context,url,label,existing,call) {
         const admitted=await call(protectedPage,'read');
         assert.equal(admitted[ENTRY].epoch,1);
         assert.notDeepEqual(admitted[ENTRY],before[ENTRY]);
+        assert.equal(await call(protectedPage,'advance',admitted[ENTRY],before.owner,true),false);
+        assert.deepEqual(await call(protectedPage,'read'),admitted);
+        assert.deepEqual(await call(existing,'read'),before);
+        assert.equal(await call(protectedPage,'advance',admitted[ENTRY],before.owner),true);
+        const successor=await call(protectedPage,'read');
+        assert.equal(successor[ENTRY].epoch,2);
+        assert.equal(successor.owner,before.owner);
+        const recovered=await open(isolated,destination.href);
+        assert.deepEqual(await call(recovered,'read'),successor);
+        assert.deepEqual(await call(recovered,'predecessor',1),{head:admitted[ENTRY],owner:admitted.owner});
         const token=await call(existing,'enroll',PROTOCOL,before[ENTRY]);
         assert.equal(await call(existing,'write',token,'direct','legacy-boundary-control'),true);
-        assert.deepEqual(await call(protectedPage,'read'),admitted);
+        assert.deepEqual(await call(recovered,'read'),successor);
         assert.equal((await call(existing,'read')).owner,'legacy-boundary-control');
+        return {interruptedCopyPreserved:true,independentSuccessor:true,coldRecovery:true,oldOriginWriteIsolated:true};
     } finally {
         if (label==='file') await isolated.close();
     }
@@ -171,6 +183,8 @@ async function examine(browser,url,label) {
         await context.route('**/*',route=>route.request().url()!==url ? route.abort()
             : label==='file' ? route.continue() : route.fulfill({contentType:'text/html',body:'<!doctype html><title>Owned active generation fixture</title>'}));
         const a=await open(context,url), b=await open(context,url), cases=[];
+        const delegatedCallback=()=>2;
+        assert.equal(await a.evaluate(delegatedCallback),2);
         assert.equal(await call(a,'init'),true);
         const initialized=await call(a,'read'), first=initialized[ENTRY];
         const token=await call(a,'enroll',PROTOCOL,first);
@@ -225,13 +239,14 @@ async function examine(browser,url,label) {
         cases.push('lost-ack-cold-hydration-and-rollback-as-successor');
         await examineVersionBoundary(a,b);
         cases.push('version-upgrade-quiescence-and-unversioned-open');
-        await proveIsolatedStorage(browser,context,url,label,cold,call);
+        const isolation=await proveIsolatedStorage(browser,context,url,label,cold,call);
         cases.push(label==='http' ? 'distinct-http-origin-isolation' : 'separate-browser-context-isolation');
-        return {origin:label,cases};
+        return {origin:label,cases,isolation};
     } finally { await context.close(); }
 }
 
 async function main() {
+    const collectorControls=await verifyStatementProtocol();
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'eveos-active-generation-fixture-'));
     const file=path.join(dir,'active.html');
     fs.writeFileSync(file,'<!doctype html><title>Owned active generation fixture</title>');
@@ -242,7 +257,7 @@ async function main() {
             await examine(browser,pathToFileURL(file).href,'file')];
         fs.mkdirSync(path.dirname(OUT),{recursive:true});
         fs.writeFileSync(OUT,JSON.stringify({status:'PASS',scope:'OWNED_FIXTURE_ONLY',
-            productionAuthority:'HELD',legacyRawStorageExclusion:'UNPROVEN',results},null,2));
+            productionAuthority:'HELD',legacyRawStorageExclusion:'UNPROVEN',collectorControls,results},null,2));
         console.log('ACTIVE_STORE_GENERATION_FIXTURE_PASS '+results.reduce((n,row)=>n+row.cases.length,0));
     } finally {
         if (browser) await browser.close();

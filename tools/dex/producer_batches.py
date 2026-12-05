@@ -1,0 +1,216 @@
+"""Execute exact, disjoint native producer packets using a pinned assessment queue."""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from zipfile import ZipFile
+
+from advisory_query import View
+from bulk_assessment import base_inventory, load_json, pinned
+from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
+from cohort_packet import CohortSource, external, prepare, verified_packet
+from producer_methods import POLICY, ProducerMethods
+from snapshot import git
+
+SCHEMA='eveos.dex.producer-batches.v1'
+EVALUATOR='tools/dex/producer_batches.py'
+
+
+def prior_queue(path, pin, source):
+    if path is None:
+        require(pin is None,'The queue SHA-256 requires its archive')
+        return {}
+    raw=pinned(path.resolve(),pin)
+    from io import BytesIO
+    with ZipFile(BytesIO(raw)) as archive:
+        names=archive.namelist()
+        require(len(names)==len(set(names)) and len(names)<=4096,'Invalid assessment queue membership')
+        manifest=load_json(archive.read('CONTINUITY-MANIFEST.json'))
+        require(set(names)==set(manifest)|{'CONTINUITY-MANIFEST.json'},'Queue manifest membership differs')
+        require(all(entry.file_size<=16*1024*1024 for entry in archive.infolist()),'Queue entry exceeds scope budget')
+        require(all(sha(archive.read(name))==digest for name,digest in manifest.items()),'Queue payload digest differs')
+        index=load_json(archive.read('index.json'))
+        head,tree=index['commit'],index['tree']
+        repo,_,_=source.arguments
+        require(git(repo,'rev-parse','--verify',head+'^{tree}').decode().strip()==tree,'Queue source tree differs')
+        git(repo,'merge-base','--is-ancestor',head,source.ledger['commit'])
+        cells={}
+        totals=Counter()
+        batch_paths=[row['path'] for row in index['batches']]
+        require(len(batch_paths)==len(set(batch_paths)) and set(batch_paths)<=set(manifest),
+                'Queue repeats or omits a manifested batch')
+        for batch in index['batches']:
+            data=load_json(archive.read(batch['path']))
+            require((data['commit'],data['tree'],data.get('registrySha256'))==
+                    (head,tree,index['registrySha256']),'Queue batch source pins differ')
+            entries=data['cells']
+            require(0<len(entries)==batch['cells']<=48,'Queue batch cell count differs')
+            count=0
+            for cell in entries:
+                kinds=[row['clause'] for row in cell['obligations']]
+                require(cell['cell'] not in cells and 0<len(kinds)==len(set(kinds))
+                        and set(kinds)<=CLAUSES,'Duplicate or unknown queue obligation')
+                cells[cell['cell']]=(cell['path'],cell['revision'])
+                count+=len(kinds)
+                totals.update(kinds)
+            require(count==batch['obligations'],'Queue batch obligation count differs')
+        require(dict(totals)==index['obligationsByClause'],'Queue obligation census differs')
+    return cells
+
+
+def publish_once(path, data):
+    with TemporaryDirectory(prefix='dex-producer-publication-',dir=path.parent) as temp:
+        staged=Path(temp)/path.name
+        staged.write_bytes(data)
+        try:
+            os.link(staged,path)
+        except FileExistsError:
+            require(path.read_bytes()==data,'Existing producer run binding differs')
+
+
+def check_inventory(source, view, registry, pin):
+    raw=pinned(registry.resolve(),pin)
+    commit,tree,digest,inventory,packets=base_inventory(registry)
+    require((commit,tree,digest)==(source.ledger['commit'],source.ledger['tree'],source.digest),
+            'Draft registry belongs to a different ledger')
+    require(view.summary['ledgerSha256']==source.digest and inventory.keys()==view.rows.keys(),
+            'Native advisory scorecard differs from the draft registry')
+    for cell,(path,revision,mode,subsystem,category) in inventory.items():
+        row=view.rows[cell]
+        record=source.by_path.get(path,{})
+        require((path,revision,mode,subsystem,category)==tuple(row[key] for key in
+                ('path','revision','mode','subsystem','category'))
+                and (cell,revision,mode)==(record.get('id'),record.get('oid'),record.get('mode')),
+                'Assessment inventory differs from exact Git ledger or advisory row')
+    require(raw==pinned(registry.resolve(),pin),'Draft registry changed during inspection')
+    done=Counter(cell for cell,_ in packets)
+    require(all(value==len(CLAUSES) for value in done.values()),'Existing producer packet is not a full cell record')
+    return inventory,done
+
+
+def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin, release, release_pin,
+            output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1):
+    start=perf_counter()
+    require(1<=batch_size<=48 and 1<=jobs<=8 and (max_batches is None or max_batches>=1),
+            'Invalid producer batch budget')
+    require(ARTIFACT_NAME.fullmatch(producer),'Invalid producer principal')
+    source=CohortSource(repo,ref,ledger)
+    for name in (EVALUATOR,POLICY):
+        source.verify_policy(name)
+    commit,tree=source.ledger['commit'],source.ledger['tree']
+    view=View(repo,commit,scorecard,scorecard_pin)
+    release_bytes=pinned(release.resolve(),release_pin)
+    source.release_gates(release_bytes)
+    inventory,done=check_inventory(source,view,registry,registry_pin)
+    previous=prior_queue(queue,queue_pin,source)
+    def supported(cell):
+        return inventory[cell][2] in ('100644','100755')
+    pending=[cell for cell in previous if cell in inventory and cell not in done and supported(cell)]
+    pending.extend(cell for cell in sorted(inventory.keys()-previous.keys()-done.keys()) if supported(cell))
+    unsupported={cell for cell in inventory.keys()-done.keys() if not supported(cell)}
+    revised=[cell for cell in previous.keys() & inventory.keys() if tuple(inventory[cell][:2])!=previous[cell]]
+    chunks=[pending[offset:offset+batch_size] for offset in range(0,len(pending),batch_size)]
+    binding=dict(schema=SCHEMA,commit=commit,tree=tree,ledgerSha256=source.digest,registrySha256=registry_pin,
+                 scorecardSha256=scorecard_pin,releaseSha256=release_pin,queueSha256=queue_pin,producer=producer,
+                 batchSize=batch_size,orderedIdentitiesSha256=sha(canonical(pending)),
+                 evaluatorObjects={path:source.exact[path]['oid'] for path in (EVALUATOR,POLICY)})
+    output=external(output,repo)
+    require(output.parent.is_dir(),'Producer output parent must exist')
+    output.mkdir(exist_ok=True)
+    binding_path=output/'binding.json'
+    publish_once(binding_path,canonical(binding))
+    methods=ProducerMethods(source,view)
+    require(all(path.is_file() and path.resolve()==path for path in (registry.resolve(),release.resolve())),
+            'Producer evidence paths must be canonical files')
+
+    def run(item):
+        index,cells=item
+        name=f'producer-{index:05}'
+        folder=output/name
+        plan=methods.plan(name,producer,cells)
+        plan_pin=sha(canonical(plan))
+        created=False
+        if not folder.exists():
+            with TemporaryDirectory(prefix='.producer-batch-',dir=output) as temp:
+                scratch=Path(temp)
+                plan_path=scratch/'plan.json'
+                plan_path.write_bytes(canonical(plan))
+                release_path=scratch/'release.json'
+                release_path.write_bytes(release_bytes)
+                stage=scratch/'packet'
+                prepare(repo,ref,ledger,plan_path,stage,release_path,source=source)
+                try:
+                    stage.rename(folder)
+                    created=True
+                except OSError:
+                    if not folder.is_dir():
+                        raise
+        packet_pin=sha(read_bounded(folder/'packet.json'))
+        packet,_=verified_packet(repo,ref,ledger,folder,packet_pin,source=source)
+        require(packet['planSha256']==plan_pin and packet['releaseSha256']==release_pin
+                and {row['id'] for row in packet['cells']}==set(cells),
+                'Stored producer shard differs from the pinned assessment plan')
+        return dict(path=name,packetSha256=packet_pin,scopeSha256=packet['scopeSha256'],
+                    cells=len(cells),created=created,counts=packet['clauseCounts'])
+
+    indexed=list(enumerate(chunks,1))
+    existing=[item for item in indexed if (output/f'producer-{item[0]:05}').exists()]
+    present={i for i,_ in existing}
+    fresh=[item for item in indexed if item[0] not in present]
+    with ThreadPoolExecutor(max_workers=jobs) as workers:
+        receipts=list(workers.map(run,existing+fresh[:max_batches]))
+    counts={kind:Counter() for kind in sorted(CLAUSES)}
+    for receipt in receipts:
+        for kind,count in receipt['counts'].items():
+            counts[kind].update(count)
+    evaluated=sum(sum(row.values()) for row in counts.values())
+    complete=len(receipts)==len(chunks) and not unsupported
+    receipt_pin=None
+    if complete:
+        manifest=canonical(dict(**binding,complete=True,packets=[
+            {key:row[key] for key in ('path','packetSha256','scopeSha256','cells')}
+            for row in sorted(receipts,key=lambda row:row['path'])]))
+        publish_once(output/'producer-packets.json',manifest)
+        receipt_pin=sha(manifest)
+    elapsed=perf_counter()-start
+    return dict(**binding,complete=complete,producerManifestSha256=receipt_pin,activeCells=len(inventory),
+        sourceProducerRecords=len(done)*len(CLAUSES),producerRecordsAdded=evaluated,dispositionsByClause=counts,
+        newlyEvaluatedRecords=sum(row['cells']*len(CLAUSES) for row in receipts if row['created']),
+        replayedProducerRecords=sum(row['cells']*len(CLAUSES) for row in receipts if not row['created']),
+        obligationsStillMissing=len(inventory)*len(CLAUSES)-len(done)*len(CLAUSES)-evaluated,
+        unsupportedCells=sorted(unsupported),revisedQueueCells=len(revised),retiredQueueCells=len(previous.keys()-inventory.keys()),
+        independentlyAdmittedCellsAdded=0,elapsedSeconds=round(elapsed,6),
+        evaluatedRecordsPerSecond=round(evaluated/max(elapsed,1e-9),2),expectedBatches=len(chunks),
+        packets=sorted(receipts,key=lambda row:row['path']))
+
+
+def manifest_cohorts(directory, pin, source):
+    raw=pinned((directory/'producer-packets.json').absolute(),pin)
+    manifest=load_json(raw)
+    require(manifest.get('schema')==SCHEMA and manifest.get('complete') is True
+            and (manifest['commit'],manifest['tree'],manifest['ledgerSha256'])==
+                (source.ledger['commit'],source.ledger['tree'],source.digest),
+            'Producer manifest does not cover the exact completed snapshot')
+    results=[]
+    for index,row in enumerate(manifest['packets'],1):
+        require(row['path']==f'producer-{index:05}' and 1<=row['cells']<=48,
+                'Unexpected producer packet sequence')
+        results.append((directory/row['path'],row['packetSha256']))
+    return results
+
+
+def arguments(sub):
+    cmd=sub.add_parser('produce-cell-assessments',help='Materialize and replay exact native producer assessment packets')
+    for name in ('repo','ledger','registry','scorecard','release','out'):
+        cmd.add_argument('--'+name,type=Path,required=True)
+    for name in ('registry','scorecard','release'):
+        cmd.add_argument('--'+name+'-sha256',required=True)
+    cmd.add_argument('--ref',default='HEAD')
+    cmd.add_argument('--queue',type=Path)
+    cmd.add_argument('--queue-sha256')
+    cmd.add_argument('--producer',default='Nova')
+    cmd.add_argument('--batch-size',type=int,default=48)
+    cmd.add_argument('--max-batches',type=int)
+    cmd.add_argument('--jobs',type=int,default=1)

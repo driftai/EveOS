@@ -1,0 +1,119 @@
+"""Exercise native producer staging, exact recovery and conservative readiness."""
+from pathlib import Path
+import json
+import unittest
+import uuid
+
+import test_dex
+from advisory import METHODS
+from cell_registry import build
+from cell_review import canonical, sha
+from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST
+from cohort_populations import POLICY as POPULATIONS
+from ledger import seed
+from producer_batches import EVALUATOR, execute
+from producer_methods import (CATALOGS, CONSUMER_REVISIONS, POLICY, CHUNK_LOADER, CHUNK_LOADER_REVISION,
+                              CHUNK_START, ENTRY_PAGE, registered_script_chunks, catalog_rule)
+from scorecard import SIZE_POLICY, run
+from snapshot import snapshot
+
+
+class ProducerScopeRulesTest(unittest.TestCase):
+    def test_catalog_scope_refuses_unreviewed_consumer_or_nested_fields(self):
+        path='tools/fixtures/catalog.json'
+        rule=CATALOGS[path]
+        owner=rule[0]
+        body=dict(schema=1,families={'storage':'definition'},fixtures=[{'id':'storage.example'}],profiles={'all':['storage.example']})
+        documents={path:[json.dumps(body)],owner:['catalog.json']}
+        exact={owner:{'oid':CONSUMER_REVISIONS[owner]}}
+        self.assertIsNotNone(catalog_rule(path,rule,documents,exact))
+        body['fixtures'][0]['unreviewedResponsibility']=True
+        documents[path]=[json.dumps(body)]
+        self.assertIsNone(catalog_rule(path,rule,documents,exact))
+        exact[owner]['oid']='0'*40
+        del body['fixtures'][0]['unreviewedResponsibility']
+        documents[path]=[json.dumps(body)]
+        self.assertIsNone(catalog_rule(path,rule,documents,exact))
+
+    def test_script_chunk_requires_literal_artifact_and_exact_entry_order(self):
+        path='js/config/manifest/scripts.parts/sample.js'
+        target='js/modules/core/example.js'
+        valid=['/* EveOS Manifest Scripts Part */',*(CHUNK_START+json.dumps([target])+');').splitlines()]
+        documents={path:valid,ENTRY_PAGE:[f'<script src="{path}"></script>',f'<script src="{CHUNK_LOADER}"></script>']}
+        exact={CHUNK_LOADER:{'oid':CHUNK_LOADER_REVISION},target:{'mode':'100644'}}
+        self.assertEqual(registered_script_chunks(exact,documents),{path:1})
+        documents[ENTRY_PAGE].reverse()
+        self.assertEqual(registered_script_chunks(exact,documents),{})
+        documents[ENTRY_PAGE].reverse()
+        documents[path]=valid+['window.sideEffect();']
+        self.assertEqual(registered_script_chunks(exact,documents),{})
+
+
+class ProducerBatchTest(unittest.TestCase):
+    def setUp(self):
+        fixture=test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.fixture=fixture
+        self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
+        source=Path(__file__).resolve().parents[2]
+        for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,
+                     'tools/dex/documentation_observations.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
+            fixture.write(path,(source/path).read_bytes())
+        manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
+        fixture.write(RELEASE_MANIFEST,canonical(manifest))
+        fixture.git('add','tools')
+        fixture.git('commit','-qm','Producer contract inputs')
+        head,tree,entries=snapshot(self.repo)
+        self.head=head
+        ledger=seed(head,tree,entries,{row.path:str(uuid.uuid4()) for row in entries})
+        self.ledger=self.root/'ledger.json'
+        self.ledger.write_bytes(canonical(ledger))
+        self.registry=self.root/'registry.sqlite3'
+        self.registry_pin=build(self.repo,head,self.ledger,sha(self.ledger.read_bytes()),self.registry)['registrySha256']
+        self.scorecard=self.root/'scorecard'
+        run(self.repo,head,self.ledger,self.scorecard,advisory=True)
+        self.scorecard_pin=sha((self.scorecard/'summary.json').read_bytes())
+        self.release=self.root/'release.json'
+        self.release.write_bytes(canonical(dict(schema='eveos.timed-qualification.v3',profile='release',
+            releaseEligible=True,status='PASS',reusedChecks=0,expectedGates=1,executedChecks=1,
+            coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
+            gates=[dict(gate='fixture-gate',status='PASS',execution='fresh')],
+            inputSourceMaterial=dict(head=head,tree=tree,workingChanges=[]))))
+        self.release_pin=sha(self.release.read_bytes())
+        self.output=self.root/'producer'
+
+    def execute(self, **options):
+        return execute(self.repo,self.head,self.ledger,self.registry,self.registry_pin,self.scorecard,self.scorecard_pin,
+                       self.release,self.release_pin,self.output,batch_size=3,**options)
+
+    def test_partial_run_resumes_into_native_registry_without_promoting_holds(self):
+        partial=self.execute(max_batches=1)
+        self.assertFalse(partial['complete'])
+        self.assertEqual((partial['producerRecordsAdded'],len(partial['packets'])),(30,1))
+        completed=self.execute(jobs=2)
+        self.assertTrue(completed['complete'])
+        self.assertEqual(completed['obligationsStillMissing'],0)
+        self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
+        self.assertEqual(completed['dispositionsByClause']['categorization']['READY_FOR_REVIEW'],2)
+        self.assertEqual(completed['dispositionsByClause']['structural-hygiene']['READY_FOR_REVIEW'],2)
+        self.assertEqual(completed['dispositionsByClause']['dead-code']['UNRESOLVED'],completed['activeCells'])
+        new=build(self.repo,self.head,self.ledger,sha(self.ledger.read_bytes()),self.root/'updated.sqlite3',
+                  producer_runs=[(self.output,completed['producerManifestSha256'])])
+        self.assertEqual(new['unassessedClauses'],0)
+        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],4)
+        self.assertEqual(new['independentlyAdmittedCells'],0)
+        replay=self.execute()
+        self.assertFalse(any(row['created'] for row in replay['packets']))
+        self.assertEqual(replay['producerManifestSha256'],completed['producerManifestSha256'])
+
+    def test_refuses_tampered_shard_and_different_inputs(self):
+        self.execute(max_batches=1)
+        with self.assertRaisesRegex(ValueError,'binding differs'):
+            self.execute(producer='Different')
+        scope=self.output/'producer-00001'/'scope.json'
+        data=json.loads(scope.read_bytes())
+        data['tree']='a'*40
+        scope.write_bytes(canonical(data))
+        with self.assertRaisesRegex(ValueError,'hash mismatch'):
+            self.execute()

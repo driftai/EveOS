@@ -23,6 +23,7 @@ ROUTE_CONSUMER = 'tools/fixtures/storage/server.py'
 BROWSER_RUNNER = 'tools/fixtures/storage/browser.cjs'
 BROWSER_CONTRACTS = 'tools/fixtures/storage/browser-contracts.json'
 DOC_POLICY = 'tools/dex/documentation_observations.py'
+FRAGMENT_POLICY = 'tools/dex/markdown_fragments.py'
 STATEMENT_PATHS = tuple('tools/dex/'+name for name in ANALYZER_FILES)
 
 
@@ -38,6 +39,8 @@ def require_evaluator(repo, exact, name):
 
 def uses_statements(path, row):
     suffix = PurePosixPath(path).suffix.lower()
+    if row.get('applicability')=='undetermined' and row.get('method',STATEMENTS)!=STATEMENTS:
+        return False
     if suffix in EXTENSIONS | {'.py'} and row.get('applicability') != 'not-applicable':
         require(row.get('method', STATEMENTS) == STATEMENTS,
                 'Supported executable cells require native statement enumeration')
@@ -46,8 +49,11 @@ def uses_statements(path, row):
 
 
 class Populations:
-    def __init__(self, repo, entries, ledger, exact, by_path, cells, parser):
-        require_evaluator(repo, exact, POLICY)
+    def __init__(self, repo, entries, ledger, exact, by_path, cells, parser, *, source=None):
+        if source:
+            source.verify_policy(POLICY)
+        else:
+            require_evaluator(repo,exact,POLICY)
         requests = [dict(id=by_path[item['path']]['id'], basis=True) for item in cells
                     if uses_statements(item['path'], item['clauses']['dead-code'])]
         self.measured = measure_review_scopes(repo, entries, ledger, dict(scopes=requests), parser)
@@ -104,7 +110,8 @@ class Populations:
 
     def documentation(self, path):
         if self.docs is None:
-            require_evaluator(self.repo, self.exact, DOC_POLICY)
+            require_evaluator(self.repo,self.exact,DOC_POLICY)
+            require_evaluator(self.repo,self.exact,FRAGMENT_POLICY)
             self.docs, _ = documentation_observations(self.repo, self.entries, self.selected)
         rows = self.docs.get(path, {}).get('links', [])
         if not rows:
@@ -114,7 +121,7 @@ class Populations:
         present = {row['destination'] for row in rows if row['destination'] in self.exact}
         absent = sorted({row['destination'] for row in rows}-present)
         return dict(unit=DOC_LINKS, units=keys, observations=observed,
-                    dependencies=(DOC_POLICY,'tools/dex/snapshot.py',*sorted(present)), absentPaths=absent,
+                    dependencies=(DOC_POLICY,FRAGMENT_POLICY,'tools/dex/snapshot.py',*sorted(present)), absentPaths=absent,
                     measurement=rows, semantics='Exact relative file destinations. Document discoverability, '
                     'semantic accuracy, fragment validity and excluded syntax require separate evidence.')
 

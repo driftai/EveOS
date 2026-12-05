@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 const {fixturePage: openFixturePage} = require('../fixtures/storage/statement_callbacks.cjs');
 const { browserFixtureCapture } = require('../dex/qualification_browser_capture.cjs');
-const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness} = require('../fixtures/storage/indexeddb_contracts.cjs');
+const {verifyIndexedDbContracts,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
 
 const root = path.resolve(__dirname,'../..');
 const output = path.join(root,'data/runtime/smoke-results');
@@ -194,7 +194,6 @@ async function exerciseDatasetGuard(page) {
         } finally {window.eveState=state;}
     });
 }
-
 async function exerciseVersionChange(page) {
     return page.evaluate(async () => {
         const api=window.IDBStore, runtime=window.EveStorageRuntime, metadata=window.EveWorkspaceMetadataGuard;
@@ -385,6 +384,7 @@ async function run(browser,label,address,outcome) {
         const dataset=await exerciseDatasetGuard(peer);
         assert.deepEqual(dataset,{adopted:true,listed:true,slotSelected:true,invalidGroup:false,invalidBookmark:false,
             shrink:false,preserved:true,restored:true});
+        const readContracts=await verifyWorkspaceMetadataReads(peer);
         const versionChange=await exerciseVersionChange(peer);
         assert.deepEqual(versionChange,{held:true,available:false,intentCurrent:false,delayedWrite:false,retained:'fixture-durable',
             settled:false,predecessorPreserved:true,pairPreserved:true,staleApproval:false});
@@ -400,7 +400,7 @@ async function run(browser,label,address,outcome) {
         return {origin:label,lossObserved:true,offlinePreserved:true,approvalValidated:true,changedWitnessRefused:true,
             competingWritableContexts:succeeded.length,settledContexts:1,predecessorPreserved:true,replayRefused:true,
             changedWriteReceiptRefused:true,replacementOwnerRefused:true,retiredOwner:retired,coldSettlement:cold,
-            versionChange,retiredReload,withoutDb,rejected,dataset};
+            versionChange,retiredReload,withoutDb,rejected,dataset,readContracts};
     } finally { await context.close(); }
 }
 
