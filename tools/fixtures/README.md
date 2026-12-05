@@ -246,6 +246,22 @@ That path split shares the origin's browser storage. Production older-client
 exclusion requires a distinct protected origin or a managed browser profile
 boundary, protocol compatibility, source quiescence, and an authorized transfer.
 The scope of these browser mechanisms is defined by the [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
+The migration rehearsal reopens the predecessor and checks its exact snapshot and
+receipt before accepting the successor. A second restart verifies the successor's
+durable bytes, receipt, and recovered metadata through the ordinary owner.
+A write from the old page distinguishes separate storage from sibling paths that
+share the physical browser store. The predecessor retains the previous snapshot
+after a later write.
+
+For a production cutover, provision the same qualified EveOS build at a distinct
+HTTP origin. Use a managed browser profile for the supported file entry. First
+verify the complete writer population and watch for pending acknowledgments.
+Quiesce the source, seal its data and receipt hashes, and import into the empty
+isolated target through its qualified owners. Compare recovered payloads and
+their new destination receipts before authorizing startup there. Preserve the
+source as the rollback owner. If destination verification fails before it takes
+writes, reopen that source at its sealed state. If the destination has accepted
+writes, keep both copies held until the accepted changes are reconciled.
 Dataset adoption and shrinkage
 checks preserve the committed baseline. The application command `EveWorkspaceMetadataGuard.inspectSettlement()`
 returns the predecessor, acknowledged payload and durable receipt fingerprints for a recoverable
