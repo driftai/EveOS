@@ -114,8 +114,14 @@ definitions interrupting a paragraph receive no witness. Literal HTML blocks beg
 Matched same-line inline code spans permit surrounding links and code-styled link
 labels. A paragraph with unsupported delimiters stays outside the measurement.
 The code-span boundary follows the [GitHub Flavored Markdown specification](https://github.github.com/gfm/#code-spans).
-Fragments, multiline titles, examples, absolute and external paths, directory links,
-and other renderer constructs require separate evidence.
+The native fragment census has a separate denominator from file existence.
+Add `--markdown-reference-pwsh <path-to-pwsh>` to `scorecard` to compare captured
+fragments with Markdig's GitHub identifier profile from a local PowerShell 7
+installation. The report records the renderer assembly hash, version, and
+exact adapter and policy Git blobs. Reference results are reported separately
+from the native fragment census. The comparison covers links captured by the
+native scanner and the Markdown targets it can read. Full renderer and
+documentation contract coverage require additional evidence.
 
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
 `--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,

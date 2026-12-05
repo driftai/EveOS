@@ -153,7 +153,7 @@ def link_destinations(lines):
                 yield number,target
 
 
-def observations(repo, entries, selected=None):
+def observations(repo, entries, selected=None, *, reference=None):
     paths = {entry.path:entry for entry in entries}
     docs = [entry for entry in entries if (selected is None or entry.path in selected)
             and entry.kind=='blob' and entry.mode in ('100644','100755')
@@ -188,11 +188,14 @@ def observations(repo, entries, selected=None):
             counts['documentsWithEligibleLinks'] += 1
             counts['eligibleLinks'] += len(links)
             report[document.path] = dict(unit=UNIT,revision=document.oid,links=links)
-    apply_fragments(repo,paths,text,report,counts)
-    return report, dict(counts)
+    renderer = apply_fragments(repo,paths,text,report,counts,reference)
+    totals = dict(counts)
+    if renderer is not None:
+        totals['referenceRenderer'] = renderer
+    return report, totals
 
 
-def apply_fragments(repo, paths, text, report, counts):
+def apply_fragments(repo, paths, text, report, counts, reference):
     links=[link for row in report.values() for link in row['links'] if 'fragment' in link]
     targets={link['destination'] for link in links if link['result']=='PASS'
              and PurePosixPath(link['destination']).suffix.lower()=='.md'}
@@ -208,3 +211,12 @@ def apply_fragments(repo, paths, text, report, counts):
     for link in links:
         link.update(fragment_result(link['fragment'],indexes.get(link['destination'])))
         counts[dict(PASS='passedFragments',FAIL='failedFragments',UNASSESSED='unresolvedFragments')[link['fragmentStatus']]]+=1
+    if reference is None or not indexes:
+        return None
+    from markdown_renderer import checked_reference
+    bodies = {path:'\n'.join(text[paths[path].oid][0]) for path in indexes}
+    rendered, identity = reference(bodies)
+    for link in links:
+        link['referenceFragmentStatus'] = checked_reference(link['fragment'],link['destination'],rendered)
+    return dict(identity,targets=len(bodies),
+                results=dict(Counter(link['referenceFragmentStatus'] for link in links)))

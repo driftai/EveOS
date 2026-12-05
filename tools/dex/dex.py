@@ -112,6 +112,8 @@ def main():
     scorecard.add_argument('--qualification-receipt-sha256')
     scorecard.add_argument('--qualification-run',action='append',nargs=2,default=[],metavar=('REPORT','SHA256'))
     scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
+    scorecard.add_argument('--markdown-reference-pwsh',type=Path,
+                           help='Compare native Markdown fragment results with local PowerShell 7 Markdig')
     scorecard.add_argument('--require-complete-admission',action='store_true',
                            help='Fail after reporting unless all cells have verified signed admissions')
     scorecard.add_argument('--runtime-receipt',type=Path,action='append',default=[])
@@ -231,7 +233,8 @@ def main():
                                 for binding in args.admitted_cohort],advisory=args.advisory,runtime_paths=args.runtime_receipt,
             qualification=qualification if all(qualification) else None,
             admission_trust=trust,
-            qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run])
+            qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run],
+            markdown_reference_pwsh=args.markdown_reference_pwsh)
         if args.require_complete_admission and not report['signedAdmissionCoverage']['complete']:
             raise ValueError('Snapshot has incomplete signed admission coverage')
     elif args.command in advisory_commands:

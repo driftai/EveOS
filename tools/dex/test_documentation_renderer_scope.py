@@ -117,6 +117,17 @@ class FragmentEvidenceTest(unittest.TestCase):
         expected=next(entry.oid for entry in entries if entry.path=='docs/target.md')
         self.assertEqual(links[0]['targetRevision'],expected)
 
+        def reference(bodies):
+            self.assertEqual(set(bodies),{'docs/links.md','docs/target.md','docs/unsupported.md'})
+            return {'docs/unsupported.md':{'heading-with-inline-code'}},dict(engine='fixture')
+
+        compared,totals=observations(fixture.root,entries,{'docs/links.md'},reference=reference)
+        self.assertEqual([row['fragmentStatus'] for row in compared['docs/links.md']['links']],
+                         [row['fragmentStatus'] for row in links])
+        checked=compared['docs/links.md']['links'][5]
+        self.assertEqual((checked['fragmentStatus'],checked['referenceFragmentStatus']),('UNASSESSED','PASS'))
+        self.assertEqual(totals['referenceRenderer']['results'],{'UNASSESSED':7,'PASS':1})
+
 
 if __name__=='__main__':
     unittest.main()

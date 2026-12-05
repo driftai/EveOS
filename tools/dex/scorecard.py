@@ -199,6 +199,10 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                 fragments=Counter(link['fragmentStatus'] for link in witness['links'] if 'fragmentStatus' in link)
                 if fragments:
                     clause['reproducibleObservation']['fragments']=dict(fragments)
+                reference=Counter(link['referenceFragmentStatus'] for link in witness['links']
+                                  if 'referenceFragmentStatus' in link)
+                if reference:
+                    clause['reproducibleObservation']['referenceFragments']=dict(reference)
             if kind=='test-vitality' and path in fixture_links:
                 clause['producerFixtureObservations'] = fixture_links[path]
             if kind=='dead-file' and role_ids:
@@ -278,7 +282,7 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
-        qualification_runs=(), admission_trust=None):
+        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
@@ -314,7 +318,11 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     roles, role_stats = command_roles(repo,entries,graph)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
-    documents, document_counts = documentation_observations(repo,entries)
+    reference = None
+    if markdown_reference_pwsh is not None:
+        from markdown_renderer import bind_reference
+        reference = bind_reference(repo,entries,markdown_reference_pwsh)
+    documents, document_counts = documentation_observations(repo,entries,reference=reference)
     fixture_links, fixture_report = fixture_observations(repo,ledger,fixture_binding)
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
                            fixture_links,proposed,reviewed,candidates,roles,prior,impacts)

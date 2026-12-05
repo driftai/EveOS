@@ -24,6 +24,7 @@ NODE_FIXTURES = {
     'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
 }
 CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/indexeddb_contracts.cjs'}}
+FIXTURE_INPUTS = {'active-store-generation': {'tools/fixtures/storage/statement_protocol_controls.cjs'}}
 NODE_INPUTS = (
     'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
     'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',
@@ -50,7 +51,7 @@ def fixture_files(fixture, exact):
         paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
         return paths|{COLLECTOR,PYTHON}
     require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
-    return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS}
+    return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,())}
 
 
 def working_source(repo, entry):

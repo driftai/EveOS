@@ -395,7 +395,8 @@ A paragraph before an apparent definition
         policy = Path(__file__).resolve().parents[2]/SIZE_POLICY
         self.write(SIZE_POLICY,policy.read_bytes())
         self.write('package.json',b'{"scripts":{"run-demo":"node tools/demo/a.js"}}\n')
-        self.git('add',SIZE_POLICY,'package.json')
+        self.write('docs/README.md',b'# Usage\n\n[Jump](#usage)\n')
+        self.git('add',SIZE_POLICY,'package.json','docs/README.md')
         self.git('commit','-qm','Fixture size policy and command role')
         commit,tree,entries = snapshot(self.root)
         prior = seed(commit,tree,entries,{entry.path:str(uuid.uuid4()) for entry in entries})
@@ -424,6 +425,9 @@ A paragraph before an apparent definition
         self.assertEqual(roles[0]['targetRevision'],row['revision'])
         self.assertEqual(row['clauses']['dead-file']['registeredCommandRoles'],[roles[0]['fingerprint']])
         self.assertEqual(row['clauses']['dead-file']['wholeClause'],'UNKNOWN')
+        documentation=next(record for record in rows if record['path']=='docs/README.md')
+        self.assertEqual(documentation['clauses']['documentation-vitality']['reproducibleObservation']['fragments'],
+                         {'PASS':1})
 
 
 if __name__=='__main__': unittest.main(verbosity=2)
