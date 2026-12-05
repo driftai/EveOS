@@ -20,6 +20,11 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         self.assertEqual(list(link_destinations(lines)),[
             (1,'docs/tool.md'),(1,'docs/guide.md'),(2,'docs/read.md'),(8,'docs/visible.md')])
 
+        guarded = f'Text <span data="{tick}x>{tick}"> [ambiguous](wrong.md)'
+        self.assertEqual(list(link_destinations([guarded])),[])
+        code = f'{tick}[demo](<example y.md>){tick} then [visible](docs/visible.md)'
+        self.assertEqual(list(link_destinations([code])),[(1,'docs/visible.md')])
+
     def test_unsupported_multiline_span_keeps_paragraph_unknown(self):
         lines = [
             'Text before '+BACKTICK+'literal',

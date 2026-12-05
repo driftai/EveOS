@@ -73,10 +73,11 @@ def inline_code_mask(line):
         closing = next_close[cursor]
         if closing is None or (opening.start()>0 and line[opening.start()-1]==chr(92)):
             return None
-        end = runs[closing].end()
-        if '<' in line[opening.start():end] or '>' in line[opening.start():end]:
+        prefix = line[offset:opening.start()]
+        if prefix.rfind('<')>prefix.rfind('>'):
             return None
-        parts.extend((line[offset:opening.start()],CODE_MASK*(end-opening.start())))
+        end = runs[closing].end()
+        parts.extend((prefix,CODE_MASK*(end-opening.start())))
         offset,cursor = end,closing+1
     return ''.join([*parts,line[offset:]])
 
