@@ -74,7 +74,12 @@ python -B tools/dex/dex.py assess-cell-registry --repo . --ref <commit> --regist
 
 Use `--max-batches` to stop after a known number of atomic batches. The report
 includes per-clause counts, method-specific measured units, witness bytes and
-invocation throughput. The `assessment_obligations` view enumerates every
+invocation throughput. Bulk documentation evidence includes verified tracked
+Markdown backlinks. Each distinct source document counts once per target and
+the witness retains both exact revisions and one source line. File destinations
+include GitHub-style root-relative paths. This measurement covers file references.
+Fragment destinations, documentation accuracy and coverage still require their
+own evidence. The `assessment_obligations` view enumerates every
 active ID and clause with its original producer disposition, current bulk
 status, revision, next evidence and optional witness digest. The
 `bulk_witnesses` table deduplicates bounded observations under the exact

@@ -329,7 +329,7 @@ class GenesisContract(unittest.TestCase):
 [comment fence](example.md)
 -->
 [after comment](../tools/demo/a.js)
-[absolute](/other/a.js)
+[root relative](/tools/demo/a.js)
 [extensionless](target)
 [remote](https://example.invalid/file.md)
 [encoded](space%20name.md)
@@ -353,11 +353,12 @@ A paragraph before an apparent definition
         _,_,entries = snapshot(self.root)
         self.write('docs/missing.md',b'Untracked file must not satisfy the Git destination\n')
         per_document,counts = observations(self.root,entries)
-        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(8,6,2))
+        self.assertEqual((counts['eligibleLinks'],counts['passedLinks'],counts['failedLinks']),(9,7,2))
         links = per_document['docs/check.md']['links']
         self.assertEqual([(row['line'],row['destination'],row['result']) for row in links],
                          [(1,'tools/demo/a.js','PASS'),(2,'docs/missing.md','FAIL'),(8,'docs/missing.md','FAIL'),
-                          (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS'),(23,'tools/demo/a.js','PASS'),
+                          (13,'tools/demo/a.js','PASS'),(18,'tools/demo/a.js','PASS'),(19,'tools/demo/a.js','PASS'),
+                          (23,'tools/demo/a.js','PASS'),
                           (24,'tools/demo/a.js','PASS'),(29,'tools/demo/b.js','PASS')])
         self.assertEqual([link['fragmentStatus'] for link in links if 'fragment' in link],['UNASSESSED','UNASSESSED'])
 
@@ -370,7 +371,7 @@ A paragraph before an apparent definition
                    b'[appendix](<Document appendix.md>)\n[missing](<Missing appendix.md>)\n'
                    b'<div>[example](<Ignored appendix.md>)</div>\n'
                    b'![image](<Ignored image.png>)\n[quoted](<Document appendix.md> "title")\n'
-                   b'[absolute](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n'
+                   b'[missing from root](</Ignored appendix.md>)\n\x60[example](<Ignored appendix.md>)\x60\n'
                    b'<PRE data-demo>\n[raw example](never.md)\n\n~~~\n[also raw](other.md)\n'
                    b'</pre>[still raw](also.md)\n[after raw](README.md)\n'
                    b'<textarea>[ignored](raw.md)</textarea>\n')
@@ -382,7 +383,7 @@ A paragraph before an apparent definition
         self.assertNotIn('docs/large.md',report)
         self.assertEqual([(link['destination'],link['result']) for link in report['docs/links.md']['links']],
                          [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL'),
-                          ('docs/Document appendix.md','PASS'),('docs/README.md','PASS')])
+                          ('docs/Document appendix.md','PASS'),('Ignored appendix.md','FAIL'),('docs/README.md','PASS')])
 
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json

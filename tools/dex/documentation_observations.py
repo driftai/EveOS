@@ -128,7 +128,7 @@ def link_destinations(lines):
         targets.extend((link.start(),references.get(reference_key(link[2] or link[1])))
                        for link in REFERENCE_USE.finditer(remaining) if CODE_MASK not in link[0])
         for _,target in sorted(targets,key=lambda row:row[0]):
-            if target and not target.startswith('/'):
+            if target and not target.startswith('//'):
                 yield number,target
 
 
@@ -150,7 +150,9 @@ def observations(repo, entries, selected=None):
         links = []
         for number,value in link_destinations(lines):
             literal,_,fragment=value.partition('#')
-            destination = posixpath.normpath(posixpath.join(posixpath.dirname(document.path),literal))
+            # GitHub resolves a leading slash against the repository root for tracked Markdown files.
+            base = '' if literal.startswith('/') else posixpath.dirname(document.path)
+            destination = posixpath.normpath(posixpath.join(base,literal.lstrip('/')))
             if destination.startswith('../') or destination=='..':
                 continue
             target = paths.get(destination)

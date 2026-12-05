@@ -25,6 +25,17 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         code = f'{tick}[demo](<example y.md>){tick} then [visible](docs/visible.md)'
         self.assertEqual(list(link_destinations([code])),[(1,'docs/visible.md')])
 
+    def test_inline_comment_contents_are_never_counted_as_sources(self):
+        lines = [
+            'A paragraph with an inline comment <!-- before a link',
+            '[hidden comment link](wrong.md)',
+            '-->',
+            '',
+            'An inline comment <!-- [hidden](wrong.md) --> closes here',
+            '[tracked root](/docs/live.md) [network path](//example.invalid/fake.md)',
+        ]
+        self.assertEqual(list(link_destinations(lines)),[(6,'/docs/live.md')])
+
     def test_unsupported_multiline_span_keeps_paragraph_unknown(self):
         lines = [
             'Text before '+BACKTICK+'literal',

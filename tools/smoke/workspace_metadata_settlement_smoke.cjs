@@ -24,7 +24,6 @@ async function loadScripts(page,address,reload=false) {
     const urls=address.startsWith('file:') ? modules.map(file=>pathToFileURL(file).href) : httpScripts.keys();
     for (const url of urls) await page.addScriptTag({url});
 }
-
 function routeOwnedFixture(context) {
     return context.route('**/*',route=>{
         const url=route.request().url();
@@ -34,8 +33,8 @@ function routeOwnedFixture(context) {
     });
 }
 
-async function init(page, address) {
-    await loadScripts(page,address);
+async function init(page,address,reload=false) {
+    await loadScripts(page,address,reload);
     await page.evaluate(async () => {
         await IDBStore.init();
         window.__eveCoreDataLoaded = true;
@@ -159,14 +158,15 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
     await writer.close();
     const reopened=await openFixturePage(context);
     reopened.on('pageerror',error=>failures.push(error.message));
+    await reopened.goto(address);
     const collect=await capture.outcome.attach(reopened,address);
-    await init(reopened,address);
+    await init(reopened,address,true);
     const settled=await reopened.evaluate(async approval => {
         const api=EveWorkspaceMetadataGuard, before=api.currentSnapshot().workspaces[0].name;
         const sameWitness=JSON.stringify(await api.inspectSettlement())===JSON.stringify(approval);
         const settled=await api.reconcileSettlement({...approval,confirmed:true});
         const current=api.currentSnapshot().workspaces[0].name;
-        return {before,sameWitness,settled,current};
+        return {before,sameWitness,settled,current,navigation:performance.getEntriesByType('navigation')[0]?.type};
     },pending.witness);
     await collect(label+'-reopened');
     return settled;
@@ -378,7 +378,7 @@ async function run(browser,label,address,outcome) {
         assert.deepEqual(retired,{mirrorRefused:true,replacedWipeRefused:true,delayedDirectWipeRefused:true,
             changedConfirmationTargetRefused:true,durablePreserved:true});
         const cold=await openAfterInterruptedSettlement(context,writer,address,failures,{writer:captures[0],outcome},label);
-        assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart'});
+        assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart',navigation:'reload'});
         const rejected=await exerciseRejectedSettlementInputs(peer);
         assert.deepEqual(rejected,{deniedByLock:true,deniedByTransaction:true,deniedOnError:true,malformedPreserved:true,
             durablePreserved:true,localPreserved:true});

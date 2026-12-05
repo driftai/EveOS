@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+import json
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from bulk_assessment import advance, apply
 from cell_registry import SCHEMA
 from cell_review import canonical, sha
+from documentation_observations import UNIT
 from registry import build, connect_readonly
 
 
@@ -34,7 +36,7 @@ class BulkAssessmentTest(unittest.TestCase):
                                      'direct-suite-reachability':{'beneficial':1,'unknown':3}}),
             ('c','unclassified',{}),
         ):
-            path,revision = identity+'.js','c'*40
+            path,revision = ('a.md' if identity=='a' else identity+'.js'),'c'*40
             cells.append((identity,path,revision,'100644',12,'test',category,'source','draft-ledger','fixture',1,'not-assessed'))
             score_rows.append(dict(id=identity,path=path,revision=revision,mode='100644',subsystem='test',category=category,
                 functionalMemberships=1,advisory=dict(populations=population)))
@@ -84,6 +86,43 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(repeated['run']['cellsProcessed'],0)
         self.assertEqual(repeated['clauses'],finished['clauses'])
         self.assertEqual(sha(self.source.read_bytes()),self.registry_pin)
+
+    def test_backlink_witnesses_require_both_revisions_and_deduplicate_sources(self):
+        artifact='documentation-file-links.json'
+        revision='c'*40
+        valid=dict(line=12,destination='c.js',result='PASS',targetRevision=revision)
+        summary=json.loads((self.scorecard/'summary.json').read_bytes())
+
+        def pin_links(source_revision, links):
+            evidence=canonical({'a.md':dict(unit=UNIT,revision=source_revision,links=links)})
+            (self.scorecard/artifact).write_bytes(evidence)
+            summary['artifactHashes'][artifact]=sha(evidence)
+            payload=canonical(summary)
+            (self.scorecard/'summary.json').write_bytes(payload)
+            self.score_pin=sha(payload)
+
+        for source, link, error in (
+            ('d'*40,valid,'source revision'),
+            (revision,dict(valid,targetRevision='d'*40),'target revision'),
+            (revision,dict(valid,destination='untracked.js'),'target is not tracked'),
+        ):
+            pin_links(source,[link])
+            with self.assertRaisesRegex(ValueError,error):
+                self.run_bulk()
+            self.assertFalse(self.output.exists())
+        pin_links(revision,[valid,dict(valid,line=3),dict(valid,destination='a.md'),
+                            dict(valid,destination='missing.js',result='FAIL')])
+        self.run_bulk(batch_size=1,max_batches=2)
+        finished=self.run_bulk()
+        counts=finished['clauses']['documentation-vitality']
+        self.assertEqual(counts['bulk'],{'BOUNDED_MEASURED':1,'UNRESOLVED':2})
+        self.assertEqual(finished['wholeClauseDecisionsAdded'],0)
+        with closing(connect_readonly(self.output)) as db:
+            row=db.execute("""SELECT body FROM bulk_witnesses JOIN bulk_clause_evidence
+                ON digest=witness_sha256 WHERE cell='c' AND clause='documentation-vitality'""").fetchone()
+        self.assertEqual(json.loads(row[0])['trackedDocumentationBacklinks'],dict(
+            targetPath='c.js',targetRevision=revision,
+            sources=[dict(cell='a',path='a.md',revision=revision,line=3)]))
 
     def test_concurrent_batches_advance_the_shared_cursor_once(self):
         with ThreadPoolExecutor(max_workers=2) as workers:

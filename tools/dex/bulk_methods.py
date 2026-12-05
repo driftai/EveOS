@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from advisory_health import MEASURES, bounds
 from cell_review import CLAUSES, canonical, require, sha
+from documentation_observations import UNIT
 
 NEXT_EVIDENCE = {
     'categorization':'Verify functional ownership, effective contexts and legitimate multi-context membership.',
@@ -40,7 +41,33 @@ def group_index(candidates, known):
     return index
 
 
-def project(row, groups):
+def documentation_backlinks(documents, inventory):
+    """Index exact file-destination observations by their tracked target."""
+    paths = {row[0]:(cell, *row[1:3]) for cell,row in inventory.items()}
+    backlinks = defaultdict(dict)
+    for path,report in documents.items():
+        require(path in paths and path.lower().endswith('.md'), 'Bulk link source is not tracked Markdown')
+        source,revision,mode = paths[path]
+        require(report['revision']==revision and report['unit']==UNIT and mode in ('100644','100755'),
+                'Bulk link source revision or method differs')
+        for link in report['links']:
+            if link['result']!='PASS':
+                continue
+            destination=link['destination']
+            require(destination in paths, 'Bulk link target is not tracked')
+            target,target_revision,mode = paths[destination]
+            require(link['targetRevision']==target_revision and mode in ('100644','100755'),
+                    'Bulk link target revision or mode differs')
+            if target==source:
+                continue
+            witness = dict(cell=source,path=path,revision=revision,line=link['line'])
+            existing = backlinks[target].get(source)
+            if existing is None or witness['line']<existing['line']:
+                backlinks[target][source] = witness
+    return {target:sorted(proofs.values(),key=lambda proof:proof['path']) for target,proofs in backlinks.items()}
+
+
+def project(row, groups, backlinks=()):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
     populations = defaultdict(dict)
@@ -51,6 +78,9 @@ def project(row, groups):
         populations[definition['clause']][method] = {
             key:counts[key] for key in ('eligible','beneficial','adverse','unknown','dormant','complementary','excluded')
         }
+    if backlinks:
+        populations['documentation-vitality']['tracked-documentation-backlinks'] = dict(
+            eligible=len(backlinks),beneficial=len(backlinks),adverse=0,unknown=0,dormant=0,complementary=0,excluded=0)
     candidates = {clause:list(items) for clause,items in groups.items()}
     if row['category'] != 'unclassified':
         candidates['categorization'] = [dict(method='native-classification',category=row['category'],
@@ -67,6 +97,10 @@ def project(row, groups):
         adverse = any(counts['adverse'] for counts in measures.values())
         status = ('BOUNDED_FINDING' if adverse else 'BOUNDED_MEASURED' if measured else
                   'CANDIDATE' if observations else 'UNRESOLVED')
-        witness = canonical(dict(clause=clause, populations=measures, candidates=observations))
+        evidence = dict(clause=clause,populations=measures,candidates=observations)
+        if clause=='documentation-vitality' and backlinks:
+            evidence['trackedDocumentationBacklinks'] = dict(targetPath=row['path'],targetRevision=row['revision'],
+                sources=backlinks)
+        witness = canonical(evidence)
         records.append((clause,status,measured,sha(witness),witness))
     return records

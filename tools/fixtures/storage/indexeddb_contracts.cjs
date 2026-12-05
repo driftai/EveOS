@@ -74,6 +74,37 @@ async function verifyIndexedDbContracts(page) {
             await raw({[pending]:clear});
             window.__eveCoreStartupHold=null;
             check('confirmed-clear-empties-owned-fixture',await db.clear() && (await db.keys()).length===0);
+            localStorage.removeItem(fence);
+            check('uncloneable-write-is-aborted',await db.set('invalid',()=>{})===false &&
+                !await db.hasKey('invalid'));
+            check('uncloneable-guarded-write-is-aborted',
+                await db.set('invalid-guarded',()=>{},{requireSelectionAdmission:true})===false &&
+                !await db.hasKey('invalid-guarded'));
+            check('conditional-duplicate-key-refused',await db.setIf(key,'invalid',()=>true,{absentKeys:[key]})===false &&
+                !await db.hasKey(key));
+            check('durable-sentinel',await db.set(key,'durable'));
+            check('conditional-companion-fault-rolls-back',
+                await db.setIf(key,'new',value=>value==='durable',
+                    {backupKey:'fixture-rollback',companion:{key:'fixture-companion',value:()=>{},accept:()=>true}})===false &&
+                await db.get(key)==='durable' && !await db.hasKey('fixture-rollback') &&
+                !await db.hasKey('fixture-companion'));
+            connection.close();
+            check('closed-connection-refuses-durable-operations',await db.get(key)===undefined &&
+                await db.hasKey(key)===null && (await db.inspectSelectionStartup()).reason==='journal-unavailable' &&
+                await db.readSelectionCoreSnapshot()===null && await db.remove(key)===false &&
+                await db.clear()===false && (await db.keys()).length===0 && await db.setIf(key,'new',()=>true)===false);
+            const durable=await new Promise((resolve,reject)=>{
+                const reopen=indexedDB.open(connection.name,connection.version);
+                reopen.onerror=()=>reject(reopen.error);
+                reopen.onsuccess=()=>{
+                    const fresh=reopen.result;
+                    const read=fresh.transaction('keyval').objectStore('keyval').get(key);
+                    read.onerror=()=>reject(read.error);
+                    read.onsuccess=()=>resolve(read.result);
+                    fresh.close();
+                };
+            });
+            check('reopened-preserves-durable-sentinel',durable==='durable');
             return cases;
         } finally {
             localStorage.removeItem(fence);
