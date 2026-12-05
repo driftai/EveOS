@@ -410,6 +410,7 @@ A paragraph before an apparent definition
         ledger_path, result = self.base/'ledger.json', self.base/'card'
         ledger_path.write_bytes(canonical(ledger))
         self.write('tools/demo/a.js',b'// dirty file must not influence the scorecard\n')
+
         report = run(self.root,'HEAD',ledger_path,result,prior_path=prior_path)
         self.assertEqual(report['clauses']['structural-hygiene']['policyFail'],1)
         self.assertEqual(report['registeredTargetCells'],1)

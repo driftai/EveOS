@@ -123,6 +123,24 @@ from the native fragment census. The comparison covers links captured by the
 native scanner and the Markdown targets it can read. Full renderer and
 documentation contract coverage require additional evidence.
 
+## Readiness for repository-wide assessment
+
+Qualify new methods on representative, revision-pinned cells from multiple
+artifact families before using them to resolve the full registry backlog.
+Include known positive and negative cases, dormant recovery paths, ambiguous
+relationships and incomplete evidence. Count newly substantiated decisions
+per execution second separately from producer record throughput. Record the
+denominator, unresolved evidence, invalidation footprint and resume results.
+The current checkpoint preserves the full backlog while this gate is open.
+
+Review bounded evidence one clause at a time. Producer-selected subjects
+require independent closure evidence. A physical line limit supplies one
+Structural Hygiene observation and leaves ownership, coupling and functional
+responsibility for review. Preserve scope decisions and their exact hashes
+when another clause remains held. Use SHA-256 pins and separate authorization
+for exact technical qualification. Signed registry registration and Genesis
+have their own gates.
+
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
 `--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,
 catalog, fixture counts and exact direct input objects. The result is producer evidence associated

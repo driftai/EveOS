@@ -13,8 +13,8 @@ BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
 FRAGMENT = r'#(?:[\w.:-]|%[0-9A-Fa-f]{2}){1,120}'
 SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:'+FRAGMENT+')?'
-DESTINATION = (r'(?:(?P<plain>[A-Za-z0-9._/-]{1,320}'+SUFFIX+'|'+FRAGMENT+
-               r')|<(?P<wrapped>[A-Za-z0-9._/-][A-Za-z0-9._ /-]{0,319}'+SUFFIX+r')>)')
+DESTINATION = (r'(?:(?P<plain>(?:[A-Za-z0-9._/-]|%20){1,320}'+SUFFIX+'|'+FRAGMENT+
+               r')|<(?P<wrapped>[A-Za-z0-9._/-](?:[A-Za-z0-9._ /-]|%20){0,319}'+SUFFIX+r')>)')
 TITLE = r"""(?:[ \t]+(?:"[^"\\\r\n]{0,200}"|'[^'\\\r\n]{0,200}'|\([^()\\\r\n]{0,200}\)))?"""
 LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+TITLE+r'[ \t]*\)')
 REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$')
@@ -171,6 +171,7 @@ def observations(repo, entries, selected=None, *, reference=None):
         links = []
         for number,value in link_destinations(lines):
             literal,_,fragment=value.partition('#')
+            literal=literal.replace('%20',' ')
             # GitHub resolves a leading slash against the repository root for tracked Markdown files.
             base = '' if literal.startswith('/') else posixpath.dirname(document.path)
             destination = posixpath.normpath(posixpath.join(base,literal.lstrip('/'))) if literal else document.path

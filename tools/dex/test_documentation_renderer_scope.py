@@ -5,6 +5,7 @@ import test_dex
 from snapshot import snapshot
 
 from documentation_observations import BACKTICK, link_destinations, observations
+from pathlib import Path
 
 
 class MarkdownRendererScopeTest(unittest.TestCase):
@@ -81,6 +82,51 @@ class MarkdownRendererScopeTest(unittest.TestCase):
 
 
 class FragmentEvidenceTest(unittest.TestCase):
+    def test_scorecard_keeps_native_and_reference_counts_separate(self):
+        import json
+        import sys
+        from unittest.mock import patch
+        import uuid
+        from cell_review import canonical
+        from ledger import seed
+        from scorecard import SIZE_POLICY, run
+
+        fixture=test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.write('docs/usage.md',b'# Usage\n\n[Jump](#usage)\n')
+        fixture.write(SIZE_POLICY,(Path(__file__).resolve().parents[2]/SIZE_POLICY).read_bytes())
+        fixture.git('add','docs/usage.md',SIZE_POLICY)
+        fixture.git('commit','-qm','Reference scorecard control')
+        commit,tree,entries=snapshot(fixture.root)
+        ledger=fixture.base/'ledger.json'
+        ledger.write_bytes(canonical(seed(commit,tree,entries,{row.path:str(uuid.uuid4()) for row in entries})))
+        output=fixture.base/'report'
+
+        def renderer(bodies):
+            self.assertEqual(bodies,{'docs/usage.md':'# Usage\n\n[Jump](#usage)'})
+            return {'docs/usage.md':{'usage'}},dict(engine='fixture')
+
+        with patch('markdown_renderer.bind_reference',return_value=renderer) as binding:
+            report=run(fixture.root,commit,ledger,output,markdown_reference_pwsh=sys.executable)
+            binding.assert_called_once()
+        self.assertEqual(report['completeCells'],0)
+        rows=[json.loads(line) for line in (output/'cell-scorecard.jsonl').read_bytes().splitlines()]
+        row=next(row for row in rows if row['path']=='docs/usage.md')
+        evidence=row['clauses']['documentation-vitality']['reproducibleObservation']
+        self.assertEqual((evidence['fragments'],evidence['referenceFragments']),({'PASS':1},{'PASS':1}))
+
+    def test_reference_anchors_include_browsable_ids_and_exclude_inert_markup(self):
+        from markdown_renderer import RenderedAnchors, checked_reference
+
+        html = ('<h2 id="heading">Heading</h2><span id="custom">Text</span><a name="old"></a>'
+                '<template id="wrapper"><a id="inert"></a><template><p id="nested"></p></template></template>'
+                '<pre>&lt;span id="literal"&gt;</pre><!--<i id="comment"></i>--><p id="after"></p>')
+        rendered = {'target.md': RenderedAnchors(html).names}
+        self.assertEqual(rendered['target.md'],{'heading','custom','old','wrapper','after'})
+        self.assertEqual([checked_reference(fragment,'target.md',rendered) for fragment in
+                          ('%63ustom','inert','%Q0')],['PASS','FAIL','UNASSESSED'])
+
     def test_tracked_targets_keep_file_and_anchor_results_separate(self):
         fixture=test_dex.GenesisContract()
         fixture.setUp()
@@ -95,6 +141,7 @@ class FragmentEvidenceTest(unittest.TestCase):
 ~~~
 ''').encode('utf8'))
         fixture.write('docs/unsupported.md',b'# Heading with `inline code`\n')
+        fixture.write('docs/spaced target.md',b'# Encoded destination\n')
         fixture.write('docs/links.md',b'''# Current
 [known](target.md#start-1)
 [unicode](target.md#%CE%B8)
@@ -104,6 +151,10 @@ class FragmentEvidenceTest(unittest.TestCase):
 [unsupported heading](unsupported.md#heading-with-inline-code)
 [bad encoded value](target.md#%FF)
 [local](#current)
+[encoded][spaced]
+[unmeasured separator](fake%2Ftarget.md)
+
+[spaced]: spaced%20target.md#encoded-destination
 ''')
         fixture.git('add','docs')
         fixture.git('commit','-qm','Fragment evidence controls')
@@ -112,13 +163,15 @@ class FragmentEvidenceTest(unittest.TestCase):
         links=report['docs/links.md']['links']
         self.assertEqual([(r['result'],r['fragmentStatus'],r.get('fragmentLine')) for r in links],
             [('PASS','PASS',2),('PASS','PASS',3),('PASS','PASS',4),('PASS','FAIL',None),
-             ('FAIL','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','PASS',1)])
-        self.assertEqual([totals[k] for k in ('passedFragments','failedFragments','unresolvedFragments')],[4,1,3])
+             ('FAIL','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','UNASSESSED',None),('PASS','PASS',1),
+             ('PASS','PASS',1)])
+        self.assertEqual([totals[k] for k in ('passedFragments','failedFragments','unresolvedFragments')],[5,1,3])
         expected=next(entry.oid for entry in entries if entry.path=='docs/target.md')
         self.assertEqual(links[0]['targetRevision'],expected)
+        self.assertEqual(links[-1]['destination'],'docs/spaced target.md')
 
         def reference(bodies):
-            self.assertEqual(set(bodies),{'docs/links.md','docs/target.md','docs/unsupported.md'})
+            self.assertEqual(set(bodies),{'docs/links.md','docs/target.md','docs/unsupported.md','docs/spaced target.md'})
             return {'docs/unsupported.md':{'heading-with-inline-code'}},dict(engine='fixture')
 
         compared,totals=observations(fixture.root,entries,{'docs/links.md'},reference=reference)
@@ -126,7 +179,7 @@ class FragmentEvidenceTest(unittest.TestCase):
                          [row['fragmentStatus'] for row in links])
         checked=compared['docs/links.md']['links'][5]
         self.assertEqual((checked['fragmentStatus'],checked['referenceFragmentStatus']),('UNASSESSED','PASS'))
-        self.assertEqual(totals['referenceRenderer']['results'],{'UNASSESSED':7,'PASS':1})
+        self.assertEqual(totals['referenceRenderer']['results'],{'UNASSESSED':8,'PASS':1})
 
 
 if __name__=='__main__':

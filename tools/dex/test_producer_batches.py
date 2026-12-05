@@ -13,12 +13,23 @@ from cohort_populations import POLICY as POPULATIONS
 from ledger import seed
 from producer_batches import EVALUATOR, execute
 from producer_methods import (CATALOGS, CONSUMER_REVISIONS, POLICY, CHUNK_LOADER, CHUNK_LOADER_REVISION,
-                              CHUNK_START, ENTRY_PAGE, registered_script_chunks, catalog_rule)
+                              CHUNK_START, ENTRY_PAGE, ProducerMethods, registered_script_chunks, catalog_rule)
 from scorecard import SIZE_POLICY, run
 from snapshot import snapshot
 
 
 class ProducerScopeRulesTest(unittest.TestCase):
+    def test_reference_renderer_preserves_unknown_documentation_accuracy(self):
+        methods=ProducerMethods.__new__(ProducerMethods)
+        path='docs/guide.md'
+        methods.documents={path:{'links':[dict(result='PASS',fragmentStatus='UNASSESSED',
+                                             referenceFragmentStatus='PASS')]}}
+        scope=methods.clause(dict(path=path),'documentation-vitality')
+        self.assertEqual({key:row['result'] for key,row in scope['observations'].items()},
+                         {'documentation-accuracy':'UNKNOWN','result':'PASS',
+                          'fragmentstatus':'UNKNOWN','referencefragmentstatus':'PASS'})
+        self.assertIn('tools/dex/markdown_renderer.ps1',scope['evidence'])
+
     def test_catalog_scope_refuses_unreviewed_consumer_or_nested_fields(self):
         path='tools/fixtures/catalog.json'
         rule=CATALOGS[path]

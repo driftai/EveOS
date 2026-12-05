@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 from urllib.parse import unquote
 
@@ -10,18 +11,26 @@ from cell_review import HEX, canonical, require, unique_fields
 
 ADAPTER = 'tools/dex/markdown_renderer.ps1'
 POLICY = 'tools/dex/markdown_renderer.py'
+INVALID_ESCAPE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 
 
 class RenderedAnchors(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.names=set()
+        self.template_depth=0
         self.feed(html)
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        field='name' if tag=='a' else 'id' if tag in ('h1','h2','h3','h4','h5','h6') else None
-        self.names.update(value for key,value in attrs if key==field and value)
+        if not self.template_depth:
+            self.names.update(value for key,value in attrs if value and (key=='id' or tag=='a' and key=='name'))
+        if tag=='template':
+            self.template_depth+=1
+
+    def handle_endtag(self, tag):
+        if tag=='template' and self.template_depth:
+            self.template_depth-=1
 
 
 def render_fragments(executable, adapter, bodies):
@@ -55,7 +64,7 @@ def bind_reference(repo, entries, executable):
 
 
 def checked_reference(fragment, target, anchors):
-    if target not in anchors:
+    if target not in anchors or INVALID_ESCAPE.search(fragment):
         return 'UNASSESSED'
     try:
         value=unquote(fragment,encoding='utf-8',errors='strict')

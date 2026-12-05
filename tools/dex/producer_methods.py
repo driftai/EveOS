@@ -223,11 +223,13 @@ class ProducerMethods:
     def documentation(self,row):
         path=row['path']
         links=self.documents[path]['links']
+        policies=['tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py']
         subjects={
             'documentation-accuracy':(path,'Check the guide claims against the implementation and intended audiences.',
                 observation('UNKNOWN',NEXT['documentation-vitality'])),
         }
-        for field,label in (('result','tracked file destinations'),('fragmentStatus','renderer fragment destinations')):
+        for field,label in (('result','tracked file destinations'),('fragmentStatus','native fragment destinations'),
+                            ('referenceFragmentStatus','reference-rendered fragment destinations')):
             scoped=Counter(link[field] for link in links if field in link)
             if not scoped:
                 continue
@@ -235,8 +237,9 @@ class ProducerMethods:
             subjects[field.lower()]=(path,f"Review all {label} captured by the exact Markdown observation artifact.",
                 observation(disposition,f"Observed {scoped['PASS']} resolved, {scoped['FAIL']} failed and "
                             f"{scoped['UNASSESSED']} unresolved {label}."))
-        return proposed(path,'documentation-vitality','tools/dex/documentation_observations.py',
-                        'tools/dex/markdown_fragments.py',subjects=subjects)
+        if 'referencefragmentstatus' in subjects:
+            policies.extend(('tools/dex/markdown_renderer.py','tools/dex/markdown_renderer.ps1'))
+        return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
     def clause(self, row, kind):
         if kind=='structural-hygiene':
