@@ -9,7 +9,8 @@ const MIN = 30, MAX = 100000;
 const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
 const STORAGE_OPERATIONS = {
     web: new Set(['setItem','removeItem','clear']),
-    core: new Set(['set','setItem','remove','removeItem','clear','clearAll','save','flush']),
+    core: new Set(['set','setItem','remove','removeItem','clear','clearAll','save','saveJson','saveText',
+        'flush','flushOwnerPersistence','syncThemeBootConfig']),
     idb: new Set(['set','setIf','setPair','setGuarded','setPairIf','put','add','delete','remove','clear','clearIf'])
 };
 const digest = x => crypto.createHash('sha256').update(x).digest('hex');
@@ -75,6 +76,7 @@ function browserMutation(node, sourceUsesObjectStore) {
     if (webStorage && (!method || STORAGE_OPERATIONS.web.has(method))) family=receiver;
     else if (['IDBStore','EveCoreStorage','coreStorage'].includes(receiver) &&
         (!method || STORAGE_OPERATIONS[receiver==='IDBStore' ? 'idb' : 'core'].has(method))) family=receiver;
+    else if (receiver==='indexedDB' && (!method || method==='deleteDatabase')) family=receiver;
     else if (STORAGE_OPERATIONS.idb.has(method) && (sourceUsesObjectStore && /^(?:store|objectStore)$/.test(receiver) ||
         access.object.type==='CallExpression' && /(?:^|\.)objectStore$/.test(nameOf(access.object.callee)))) {
         family='object-store-candidate';

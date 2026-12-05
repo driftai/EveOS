@@ -89,12 +89,15 @@ globalThis.sessionStorage[operation]('computed-operation');
 const store = transaction.objectStore('bookmarks');
 store.put(next, key);
 IDBStore.setIf(key, payload, witness);
+window.EveCoreStorage.saveText(storageKey, '');
+indexedDB.deleteDatabase('test-db');
 delete localStorage[otherKey];
 list.push('unrelated mutation');
 ''','.js')
         observed = [(site['family'],site['operation'],site['dynamic']) for site in result['storageWrites']]
         self.assertEqual(observed,[('localStorage','setItem',False),('sessionStorage','computed-call',True),
                                    ('object-store-candidate','put',True),('IDBStore','setIf',True),
+                                   ('EveCoreStorage','saveText',True),('indexedDB','deleteDatabase',False),
                                    ('localStorage','property-write',True)])
         self.assertNotIn('literal-key',str(result['storageWrites']))
 

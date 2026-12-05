@@ -69,6 +69,7 @@ async function storageBoundary(browser, addresses, hooks) {
         assert.equal(scope.scope!==written.scope,addresses.source!==addresses.destination);
         const successor = await readStoredWitness(newPage);
         assert.notEqual(successor.receiptSha256,backup.receiptSha256);
+        await oldTrace(originLabel+'-predecessor-before-reload');
         await hooks.init(oldPage, addresses.source, true);
         assert.deepEqual(await readStoredWitness(oldPage),backup);
         const delayed = await oldPage.evaluate(async () => {
