@@ -96,7 +96,7 @@ def inspect(packet, scope, digest):
     return dict(schema='eveos.dex.cohort-review-queue.v1',commit=packet['commit'],tree=packet['tree'],
                 packetSha256=digest,scopeSha256=packet['scopeSha256'],releaseSha256=packet['releaseSha256'],
                 producer=packet['producer'],authority='EXTERNAL_AUTHORIZATION_REQUIRED',
-                cells=[dict(id=cell['id'],path=cell['path'],revision=cell['revision'],role=cell['role'],
+                cells=[dict(id=cell['id'],path=cell['path'],revision=cell['revision'],role=cell['role'],criticality=cell['criticality'],
                             decisions=[dict(kind=kind,assessment=clause,scope=indexed.get((cell['id'],kind)),
                                 options=['REVIEW_DENOMINATOR','REJECT','REQUEST_EVIDENCE','OBJECT']
                                 if (cell['id'],kind) in indexed else ['REQUEST_EVIDENCE','OBJECT'])

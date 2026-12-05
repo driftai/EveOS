@@ -139,7 +139,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
     for item in sorted(source_plan,key=lambda row:row['path']):
         path, criticality, declared = item['path'], item['criticality'], item['clauses']
         require(path in by_path and exact[path]['mode'] in ('100644','100755')
-                and criticality in CRITICALITY-{'unreviewed'} and text(item.get('role')),
+                and criticality in CRITICALITY and text(item.get('role')),
                 'Cohort cell lacks a supported tracked object, role or criticality')
         require(set(declared)==CLAUSES,'Every cell must address all ten clauses')
         cell = by_path[path]

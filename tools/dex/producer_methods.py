@@ -233,6 +233,6 @@ class ProducerMethods:
         rules=self.view.rows
         return dict(schema='eveos.dex.cohort-plan.v2',cohort=cohort,producer=producer,cells=[
             dict(path=rules[cell]['path'],role=f"Assessment of {rules[cell]['category']} in {rules[cell]['subsystem']}",
-                 criticality='normal' if rules[cell]['criticality']=='unreviewed' else rules[cell]['criticality'],
+                 criticality=rules[cell]['criticality'],
                  clauses={kind:self.clause(rules[cell],kind,executed=cell in executed) for kind in sorted(CLAUSES)})
             for cell in cells])

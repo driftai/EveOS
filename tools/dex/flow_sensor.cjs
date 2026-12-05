@@ -27,10 +27,11 @@ function immediateBranches(stmt) {
 
 // Entry into these direct, evaluated children establishes that the statement
 // began. In particular, a condition says nothing about an unselected branch.
-const ENTRY_CHILD = new Map([
-    ['IfStatement','test'],['WhileStatement','test'],['DoWhileStatement','test'],['ForStatement','test'],
-    ['SwitchStatement','discriminant'],['ForOfStatement','right'],['ForInStatement','right'],
-    ['ReturnStatement','argument'],['ThrowStatement','argument'],['ExpressionStatement','expression']
+const ENTRY_CHILDREN = new Map([
+    ['IfStatement',['test']],['WhileStatement',['test']],['DoWhileStatement',['test']],['DoWhileStatement',['test']],
+    ['ForStatement',['init','test','update']],['SwitchStatement',['discriminant']],
+    ['ForOfStatement',['right']],['ForInStatement',['right']],
+    ['ReturnStatement',['argument']],['ThrowStatement',['argument']],['ExpressionStatement',['expression']]
 ]);
 
 // Engines can stop on the callee or member token instead of the outer
@@ -38,16 +39,23 @@ const ENTRY_CHILD = new Map([
 const EXPRESSION_CHILDREN = new Map([
     ['AwaitExpression',['argument']],['ChainExpression',['expression']],
     ['CallExpression',['callee']],['NewExpression',['callee']],
-    ['MemberExpression',['object','property']],['AssignmentExpression',['left','right']]
+    ['MemberExpression',['object','property']],['AssignmentExpression',['left','right']],
+    ['LogicalExpression',['left','right']],['ConditionalExpression',['test','consequent','alternate']],
+    ['BinaryExpression',['left','right']],['UnaryExpression',['argument']],['UpdateExpression',['argument']],
+    ['VariableDeclaration',['declarations']],['VariableDeclarator',['init']]
 ]);
 
 function expressionPoints(stmt) {
-    const points = new Map(), remaining = [stmt[ENTRY_CHILD.get(stmt.type)]];
+    const points = new Map(), remaining = (ENTRY_CHILDREN.get(stmt.type) || []).map(key=>stmt[key]);
     while (remaining.length) {
         const node = remaining.pop();
         if (!node) continue;
         if (node.start!==stmt.start) points.set(node.start,[node.start,node.loc.start.line,node.loc.start.column]);
-        for (const key of EXPRESSION_CHILDREN.get(node.type) || []) remaining.push(node[key]);
+        for (const key of EXPRESSION_CHILDREN.get(node.type) || []) {
+            const child = node[key];
+            if (Array.isArray(child)) remaining.push(...child);
+            else remaining.push(child);
+        }
     }
     return [...points.values()].sort((a,b)=>a[0]-b[0]);
 }

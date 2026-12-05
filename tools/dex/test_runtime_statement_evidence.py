@@ -125,6 +125,31 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             measurement=StatementUnits._report('python',python_sites(raw,include_units=True))
             self.assertEqual(set(mapped(measurement,found['target.py'])),{'statement-1','statement-2'})
 
+    def test_expression_points_prove_only_their_owning_statement(self):
+        source = ("function evaluate(flag) {\n"
+                  "  for (const entry of (flag ? items() : [])) { dormant(); }\n"
+                  "  return flag && check() ? result() : (() => { return isolated(); })();\n"
+                  "}\n")
+        command=['node',str(SENSOR),os.environ['DEX_TEST_PARSER'],PARSER_SHA]
+        compiled=subprocess.run(command,input=canonical(dict(source=source,extension='.cjs',includeUnits=True)),
+                                capture_output=True,check=True,timeout=15)
+        measurement=StatementUnits._report('javascript',json.loads(compiled.stdout))
+
+        def hits(expression):
+            start=source.index(expression)
+            observed=mapped(measurement,[['POINT',start,start+1]])
+            return {(row['line'],row['kind']) for row in measurement['units']
+                    if f"statement-{row['ordinal']}" in observed}
+
+        self.assertEqual(hits('items()'),{(2,'ForOfStatement')})
+        self.assertEqual(hits('check()'),{(3,'ReturnStatement')})
+        self.assertEqual(hits('dormant()'),{(2,'ExpressionStatement')})
+        self.assertEqual(len(hits('isolated()')),1)
+        returns=[row for row in measurement['units'] if row['kind']=='ReturnStatement']
+        outer=next(row for row in returns if row['start']==source.index('return flag'))
+        start=source.index('isolated()')
+        self.assertNotIn(f"statement-{outer['ordinal']}",mapped(measurement,[['POINT',start,start+1]]))
+
     def test_js_precise_entry_only_and_transformation_controls(self):
         source = ("const visited = [];\n"
                   "function live() { visited.push('test'); return; visited.push('unreachable'); }\n"

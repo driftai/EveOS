@@ -247,6 +247,7 @@ class ProducerBatchTest(unittest.TestCase):
         for row in result['packets']:
             packet=json.loads((output/row['path']/'packet.json').read_bytes())
             [cell]=packet['cells']
+            self.assertEqual(cell['criticality'],'unreviewed')
             found[cell['path']]=(cell['clauses']['dead-code']['disposition'],packet.get('executionReceipts'))
         self.assertEqual(found[path],('READY_FOR_REVIEW',[sha(receipt.read_bytes())]))
         self.assertEqual(found[untouched],('UNRESOLVED',None))

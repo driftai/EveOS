@@ -106,9 +106,10 @@ async function exerciseRetiredOwner(page) {
             const wipe=barrier();
             window.EveCoreStartupAdmission=wipe.pause;
             let replacementCalls=0;
+            const replacement={clear:async () => { replacementCalls++; return true; }};
             const clearing=store.clearAll();
             await wipe.reached;
-            window.IDBStore={clear:async () => { replacementCalls++; return true; }};
+            window.IDBStore=replacement;
             release(true);
             const replacedWipeRefused=await clearing===false && replacementCalls===0;
             window.IDBStore=db;
@@ -129,12 +130,13 @@ async function exerciseRetiredOwner(page) {
             window.getCoreStorage=()=>store;
             const confirmedWipe=clearAllData();
             await confirmation.reached;
-            window.IDBStore={clear:async () => { replacementCalls++; return true; }};
+            window.IDBStore=replacement;
             release(true);
             const changedConfirmationTargetRefused=await confirmedWipe===false && replacementCalls===0;
             window.IDBStore=db;
             const durablePreserved=await db.get(key)==='fixture-durable';
-            return {mirrorRefused,replacedWipeRefused,delayedDirectWipeRefused,changedConfirmationTargetRefused,durablePreserved};
+            const replacementControl=await replacement.clear()===true && replacementCalls===1;
+            return {mirrorRefused,replacedWipeRefused,delayedDirectWipeRefused,changedConfirmationTargetRefused,durablePreserved,replacementControl};
         } finally {
             window.IDBStore=db;
             db.init=init;
@@ -153,6 +155,7 @@ async function openAfterInterruptedSettlement(context, writer, address, failures
             if (key.startsWith('eveWorkspaceMetadataGuardV2:')) throw new DOMException('Fixture mirror held','QuotaExceededError');
             return set.call(this,key,value);
         };
+        sessionStorage.setItem('dex-metadata-unrelated-control','ok');
         try {
             const saved=await api.capture({workspaces:[{id:'main',name:'After restart',subTabs:[]}]},'fixture-interrupted');
             return {saved,witness:await api.inspectSettlement()};
@@ -293,7 +296,10 @@ async function run(browser,label,address,outcome) {
                 return realSet.call(this,name,value);
             };
             let saved;
-            try { saved = await api.capture(config('Acknowledged'),'fixture-acknowledgement-loss'); }
+            try {
+                sessionStorage.setItem('dex-metadata-unrelated-control','ok');
+                saved = await api.capture(config('Acknowledged'),'fixture-acknowledgement-loss');
+            }
             finally { Storage.prototype.setItem = realSet; }
             const probe = await api.inspectSettlement();
             const forged = await api.reconcileSettlement({...probe,predecessor:'0'.repeat(64),confirmed:true});
@@ -357,7 +363,7 @@ async function run(browser,label,address,outcome) {
             staleWrite:false,durable:undefined});
         const retired=await exerciseRetiredOwner(peer);
         assert.deepEqual(retired,{mirrorRefused:true,replacedWipeRefused:true,delayedDirectWipeRefused:true,
-            changedConfirmationTargetRefused:true,durablePreserved:true});
+            changedConfirmationTargetRefused:true,durablePreserved:true,replacementControl:true});
         const cold=await openAfterInterruptedSettlement(context,writer,address,failures,{writer:captures[0],outcome},label);
         assert.deepEqual(cold,{before:'Paired',sameWitness:true,settled:true,current:'After restart',navigation:'reload'});
         const rejected=await exerciseRejectedSettlementInputs(peer);

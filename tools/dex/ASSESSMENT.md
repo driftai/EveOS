@@ -152,6 +152,9 @@ producer run. The runner routes each receipt to the batches containing its
 observed cells and reconstructs their statement denominators. It replays the
 exact source, fixture inputs, release binding and point measurements before
 using those observations. Statements outside the supplied evidence stay open.
+Producer calibration preserves unreviewed criticality as shown by the scorecard.
+An accepted cohort still requires an independently justified criticality in its
+exact review packet.
 The registered `*-launch-refused` fixtures exercise the three Store smokes
 with an owned empty browser-install directory. DEX requires the original
 nonzero exit, the missing-browser error and the exact smoke entry. These
