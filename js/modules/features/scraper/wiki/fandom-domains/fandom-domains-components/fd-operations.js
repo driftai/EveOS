@@ -18,9 +18,9 @@ const FandomDomainsOperations = {
      * @param {Function} getDomainsCallback - Callback to retrieve current domains
      * @param {Function} saveDomainsCallback - Callback to save updated domains
      * @param {Function} updateDataCallback - Callback to trigger background data update
-     * @returns {Object|null} The new domain entry or null if failed
+     * @returns {Promise<Object|null>} The new domain entry or null if failed
      */
-    addDomain: function (domain, name, imageUrl, getDomainsCallback, saveDomainsCallback, updateDataCallback) {
+    addDomain: async function (domain, name, imageUrl, getDomainsCallback, saveDomainsCallback, updateDataCallback) {
         // Validation of callbacks
         if (typeof getDomainsCallback !== 'function' || typeof saveDomainsCallback !== 'function') {
             console.error('FandomDomainsOperations: Storage callbacks required');
@@ -72,8 +72,10 @@ const FandomDomainsOperations = {
             addedAt: new Date().toISOString()
         };
 
-        currentDomains.push(newDomain);
-        saveDomainsCallback(currentDomains);
+        if (await saveDomainsCallback([...currentDomains,newDomain]) === false) {
+            alert('The Fandom domain could not be saved. Please try again.');
+            return null;
+        }
 
         // Clear inputs
         const domainInput = document.getElementById('fandomDomainInput');
@@ -100,7 +102,7 @@ const FandomDomainsOperations = {
      * @param {Function} getDomainsCallback - Callback to retrieve current domains
      * @param {Function} saveDomainsCallback - Callback to save updated domains
      */
-    removeDomain: function (domain, getDomainsCallback, saveDomainsCallback) {
+    removeDomain: async function (domain, getDomainsCallback, saveDomainsCallback) {
         // Validation of callbacks
         if (typeof getDomainsCallback !== 'function' || typeof saveDomainsCallback !== 'function') {
             console.error('FandomDomainsOperations: Storage callbacks required');
@@ -122,7 +124,10 @@ const FandomDomainsOperations = {
             console.log(`[FandomDomains] Removed ${domain}. New count: ${currentDomains.length}`);
         }
 
-        saveDomainsCallback(currentDomains);
+        if (await saveDomainsCallback(currentDomains) === false) {
+            alert('The Fandom domain could not be removed. Please try again.');
+            return;
+        }
 
         // Update UI
         if (window.WikiManager && typeof WikiManager.renderFandomDomainList === 'function') {

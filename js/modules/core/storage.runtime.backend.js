@@ -123,6 +123,35 @@
     runtime.withOrdinaryFallbackGuard = (task, intent, intentKey) => withOrdinaryLocalGuard(task, { intent, intentKey });
     runtime.withQueuedOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task, { wait:true });
     runtime.withOrdinaryLocalMirrorGuard = task => withOrdinaryLocalGuard(task, { mode:'shared' });
+
+    // Raw pre-Store knowledge buckets have no authority after Store migration.
+    const legacyKnowledgeKeys = new Set(['wikiCacheStore','wikiDataStore','wikiEntries','fandomDomains']);
+    runtime.updateLegacyKnowledge = async function (key, update, physicalKey = key) {
+        if (!legacyKnowledgeKeys.has(key) || typeof navigator === 'undefined' ||
+            typeof navigator.locks?.request !== 'function' || typeof physicalKey !== 'string' ||
+            (physicalKey !== key && !physicalKey.endsWith('_'+key))) return false;
+        const intent = runtime.captureOrdinaryWriteIntent(physicalKey);
+        const migrated = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+        if (!intent) return false;
+        try {
+            if (migrated()) return false;
+            const previous = localStorage.getItem(physicalKey);
+            const decoded = physicalKey === key ? previous : smartDecompress(previous,null);
+            if (decoded === null && previous !== null) return false;
+            const value = update(JSON.parse(decoded));
+            if (value === undefined) return false;
+            const next = physicalKey === key ? JSON.stringify(value) : smartCompress(value);
+            if (next === undefined) return false;
+            return await withOrdinaryLocalGuard(() => {
+                if (migrated() || localStorage.getItem(physicalKey) !== previous) return false;
+                if (next !== previous) localStorage.setItem(physicalKey,next);
+                return true;
+            },{intent,intentKey:physicalKey,wait:true});
+        } catch (error) {
+            console.warn('Legacy knowledge write held:',key,error);
+            return false;
+        }
+    };
     runtime.withAcknowledgedLocalGuard = (db, task, intent, intentKey) => withOrdinaryLocalGuard(task, { acknowledgedDb:db, mode:'shared', wait:true, intent, intentKey });
 
     Object.assign(coreStorage, {

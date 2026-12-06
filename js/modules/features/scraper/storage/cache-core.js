@@ -12,6 +12,19 @@
 (function () {
     'use strict';
 
+    function queueWikiStore(key, value) {
+        const manager = window.StorageManager;
+        const runtime = window.EveStorageRuntime;
+        const save = typeof manager?.saveHeavyData === 'function'
+            ? manager.saveHeavyData(key,value)
+            : runtime?.updateLegacyKnowledge?.(key,() => value);
+        if (!save) return false;
+        save.then(saved => {
+            if (!saved) console.warn('CacheCore: Wiki store save held:',key);
+        },error => console.warn('CacheCore: Wiki store save failed:',key,error));
+        return true;
+    }
+
     if (!window.CacheCore) {
         const CacheCore = {
             version: '1.1.0-facade',
@@ -219,40 +232,14 @@
              * Save the Wiki Data Store to localStorage
              */
             saveWikiDataStore: function () {
-                if (window.StorageManager) {
-                    if (typeof StorageManager.saveHeavyData === 'function') {
-                        StorageManager.saveHeavyData('wikiDataStore', this.wikiDataStore).catch(e => console.warn('CacheCore: Async heavy wiki data save failed', e));
-                        return true;
-                    }
-                    return StorageManager.saveData('wikiDataStore', this.wikiDataStore);
-                }
-                try {
-                    localStorage.setItem('wikiDataStore', JSON.stringify(this.wikiDataStore));
-                    return true;
-                } catch (e) {
-                    console.error('Error saving wikiDataStore:', e);
-                    return false;
-                }
+                return queueWikiStore('wikiDataStore',this.wikiDataStore);
             },
 
             /**
              * Save the Wiki Cache Store to localStorage
              */
             saveWikiCacheStore: function () {
-                if (window.StorageManager) {
-                    if (typeof StorageManager.saveHeavyData === 'function') {
-                        StorageManager.saveHeavyData('wikiCacheStore', this.wikiCacheStore).catch(e => console.warn('CacheCore: Async heavy wiki save failed', e));
-                        return true;
-                    }
-                    return StorageManager.saveData('wikiCacheStore', this.wikiCacheStore);
-                }
-                try {
-                    localStorage.setItem('wikiCacheStore', JSON.stringify(this.wikiCacheStore));
-                    return true;
-                } catch (e) {
-                    console.error('Error saving wikiCacheStore:', e);
-                    return false;
-                }
+                return queueWikiStore('wikiCacheStore',this.wikiCacheStore);
             },
 
             /**

@@ -72,15 +72,16 @@ const FandomDomainsAPI = {
             // Update the entry using callbacks
             if (typeof getDomainsCallback === 'function' && typeof saveDomainsCallback === 'function') {
                 const currentDomains = getDomainsCallback();
-                const domainEntry = currentDomains.find(d => d.domain === domain);
+                const index = currentDomains.findIndex(d => d.domain === domain);
 
-                if (domainEntry) {
-                    domainEntry.imageUrl = logoUrl;
+                if (index !== -1) {
+                    const domainEntry = {...currentDomains[index],imageUrl:logoUrl};
                     if (siteName && (domainEntry.name === domain.split('.')[0] || domainEntry.name === domain)) {
                         domainEntry.name = siteName;
                     }
 
-                    saveDomainsCallback(currentDomains);
+                    const next = currentDomains.map((item,i) => i === index ? domainEntry : item);
+                    if (await saveDomainsCallback(next) === false) return;
 
                     // Re-render
                     if (window.WikiManager && typeof WikiManager.renderFandomDomainList === 'function') {

@@ -117,6 +117,45 @@ async function verifyIndexedDbContracts(page) {
                 await db.get(knowledge)==='current');
             check('current-knowledge-remove',await db.remove(knowledge,
                 {ordinaryIntent:runtime.captureOrdinaryWriteIntent(knowledge)})===true && !await db.hasKey(knowledge));
+            const cache='wikiCacheStore', legacyKeys=[cache,'wikiDataStore','wikiEntries','fandomDomains',knowledge];
+            for (const name of legacyKeys) if (localStorage.getItem(name)!==null)
+                throw Error('Legacy knowledge fixture requires empty storage');
+            try {
+                const update=(name,change,physical)=>runtime.updateLegacyKnowledge(name,change,physical);
+                for (const name of legacyKeys.slice(0,4))
+                    check('legacy-save-'+name,await update(name,()=>({keep:1,remove:2})) &&
+                        JSON.parse(localStorage.getItem(name)).keep===1);
+                check('legacy-selective-delete',await update(cache,value=>({keep:value.keep})) &&
+                    localStorage.getItem(cache)==='{"keep":1}');
+                check('legacy-clear-preserves-neighbors',await update(cache,()=>({})) &&
+                    localStorage.getItem(cache)==='{}' && !!localStorage.getItem('wikiDataStore'));
+                check('legacy-scoped-placement',await update(cache,()=>({scoped:1}),knowledge) &&
+                    localStorage.getItem(knowledge)==='{"scoped":1}' && localStorage.getItem(cache)==='{}');
+                const results=await Promise.all([update(cache,()=>({first:1})),update(cache,()=>({second:2}))]);
+                check('legacy-competing-predecessor-refused',results[0]===true && results[1]===false &&
+                    localStorage.getItem(cache)==='{"first":1}');
+                let queued;
+                await navigator.locks.request('eve.modular.selection-resolution.v1',()=>{
+                    queued=update(cache,()=>({stale:1}));
+                    runtime.retireOrdinaryWriteIntents();
+                });
+                check('legacy-retired-generation-refused',await queued===false && localStorage.getItem(cache)==='{"first":1}');
+                localStorage.setItem(fence,'1');
+                check('legacy-migrated-generation-refused',await update(cache,()=>({migrated:1}))===false &&
+                    localStorage.getItem(cache)==='{"first":1}');
+                localStorage.removeItem(fence);
+                await raw({[pending]:record});
+                check('legacy-recovery-resumes',await update(cache,()=>({recovered:1})) &&
+                    localStorage.getItem(cache)==='{"recovered":1}' && (await db.get(pending)).id===record.id);
+                localStorage.setItem(cache,'{');
+                check('legacy-malformed-kept',await update(cache,()=>({}))===false && localStorage.getItem(cache)==='{');
+                check('legacy-foreign-key-refused',await update('fixture-foreign',()=>({}))===false &&
+                    localStorage.getItem('fixture-foreign')===null);
+            } finally {
+                localStorage.removeItem(fence);
+                for (const name of legacyKeys) localStorage.removeItem(name);
+                await raw({},[pending]);
+            }
             check('conditional-companion-fault-rolls-back',
                 await db.setIf(key,'new',value=>value==='durable',
                     {backupKey:'fixture-rollback',companion:{key:'fixture-companion',value:()=>{},accept:()=>true}})===false &&

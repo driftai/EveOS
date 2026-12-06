@@ -305,7 +305,9 @@
                 if (window.CacheCore && typeof CacheCore.saveWikiCacheStore === 'function') {
                     CacheCore.saveWikiCacheStore();
                 } else {
-                    localStorage.setItem('wikiCacheStore', JSON.stringify(wikiStore));
+                    window.EveStorageRuntime?.updateLegacyKnowledge?.('wikiCacheStore', () => wikiStore).then(saved => {
+                        if (!saved) console.warn('Wikipedia cache fallback write held');
+                    });
                 }
             } catch (mergeError) {
                 console.warn(`Error merging Wikipedia results to cache:`, mergeError);
