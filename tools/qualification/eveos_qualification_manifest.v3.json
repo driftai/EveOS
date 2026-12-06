@@ -168,7 +168,7 @@
       "script": "smoke:selective-reload-browser",
       "category": "integration",
       "dependsOn": ["build-asset-versions"],
-      "resources": ["playwright", "ports", "services"],
+      "resources": ["selective-reload-artifacts"],
       "contracts": ["pointer-confirmed selective reload UI"],
       "sourcePatterns": ["tests/eveos_selective_reload_browser.test.mjs"]
     },

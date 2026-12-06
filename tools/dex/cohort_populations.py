@@ -245,7 +245,6 @@ class Populations:
         boundary = bool(reader and not overlap and not population['opaque'])
         closure = {
             'dup-code': ('equivalent-implementation', 'Compare equivalent assets and verify that any shared code is deliberate.'),
-            'fragmentation': ('coordination-and-indirection', 'Establish the responsibility and indirection cost of the full partition.'),
             'outdated-code': ('actual-supersession', 'Verify whether any current consumer has replaced the declared responsibilities.'),
             'documentation-vitality': ('documented-contract', 'Verify that the boot and maintenance contract has accurate documentation.'),
             'test-vitality': ('protected-behavior', 'Bind positive and negative controls to the complete declaration contract.'),
@@ -260,6 +259,11 @@ class Populations:
         if kind in closure:
             key,reason = closure[kind]
             observations[key] = dict(result='UNKNOWN',reason=reason)
+        if kind=='fragmentation':
+            observations['coordination-and-indirection'] = dict(result='PASS' if boundary else 'UNKNOWN',
+                reason=f"One literal payload per declaration. {len(known['owners'])} verified assembly steps "
+                       "connect it to a single registered reader." if boundary else
+                       "The complete assembly or its ownership boundary could not be established.")
         result['semantics'] = ('Exact literal declaration, its assembly segment and registered reader. External target '
                                'contents, conditional execution and semantic contracts beyond this interface require review.')
 

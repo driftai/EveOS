@@ -227,7 +227,8 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertEqual(actual['cells'][0]['clauses']['categorization']['disposition'],'READY_FOR_REVIEW')
         self.assertEqual(actual['cells'][0]['clauses']['dead-file']['disposition'],'READY_FOR_REVIEW')
         self.assertEqual(actual['cells'][0]['clauses']['contract-divergence']['disposition'],'READY_FOR_REVIEW')
-        for kind in ('dup-code','fragmentation','test-vitality','outdated-code','documentation-vitality'):
+        self.assertEqual(actual['cells'][0]['clauses']['fragmentation']['disposition'],'READY_FOR_REVIEW')
+        for kind in ('dup-code','test-vitality','outdated-code','documentation-vitality'):
             self.assertEqual(actual['cells'][0]['clauses'][kind]['disposition'],'UNRESOLVED')
         from cohort_admission import worksheet
         sheet=worksheet(self.repo,actual,scope,sha(canonical(packet)),('contract-divergence',))

@@ -86,6 +86,11 @@ original log. Misses, failures, and changed inputs lead to real execution. Use `
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
 Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. See the [native DEX capture contract](../tools/dex/README.md#runtime-statement-evidence) for supported evidence and exact replay.
 
+The selective reload gate launches a private browser process and intercepts the
+EveOS fixture origin. It retains the production icon-font geometry check and
+owns a distinct diagnostics directory. Its lock protects those artifacts.
+The asset-build dependency still orders the gate after generated inputs settle.
+
 Use an existing passing receipt when it already covers the task. Run a broader suite when its
 coverage is required and run release or publication gates through their normal entry points.
 

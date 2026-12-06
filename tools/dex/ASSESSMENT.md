@@ -126,6 +126,10 @@ Command execution, dynamic registration and instruction accuracy retain separate
 A verified statement witness can also establish an active file use for Dead File.
 This affirmative observation is tied to the registered fixture and exact file
 revision. Unobserved execution alone leaves file usage unresolved.
+
+Executable Dead Code applicability is separate from documentation vitality.
+A documentation exclusion preserves the applicable assessment obligations for
+links, commands, currency and maintained responsibility.
 The native fragment census has a separate denominator from file existence.
 Add `--markdown-reference-pwsh <path-to-pwsh>` to `scorecard` to compare captured
 fragments with Markdig's GitHub identifier profile from a local PowerShell 7
