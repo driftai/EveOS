@@ -34,7 +34,8 @@ CALLBACK_INPUTS = {'workspace-metadata-settlement': {'tools/fixtures/storage/ind
                                                     'tools/fixtures/storage/workspace_metadata_inputs.cjs',
                                                     'tools/fixtures/storage/workspace_metadata_isolation.cjs'}}
 FIXTURE_INPUTS = {'active-store-generation': {'tools/fixtures/storage/statement_protocol_controls.cjs'},
-                  'workspace-metadata-settlement': {'js/modules/features/scraper/storage/storage-manager.js'}}
+                  'workspace-metadata-settlement': {'js/modules/features/scraper/storage/storage-manager.js',
+                        'js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js'}}
 NODE_INPUTS = (
     'package.json','package-lock.json','js/modules/core/indexeddb-selection-promotion.js',
     'js/modules/core/indexeddb-store.js','js/modules/core/storage.runtime.shared.js',

@@ -52,6 +52,13 @@ StorageManager._getPrefixedKey = function (key, contextOverride = null) {
     return `${normalized}_${key}`;
 };
 
+StorageManager.isManagedKnowledgeKey = function (physicalKey) {
+    const field = physicalKey.slice(physicalKey.lastIndexOf('_') + 1);
+    const fields = window.EveDataStore?.KNOWLEDGE_STORAGE_KEYS;
+    return fields ? fields.includes(field) : Object.values(StorageManager.KEYS).includes(field)
+        || field === 'apiSearchCachePool' || field === 'apiSearchPrefs';
+};
+
 StorageManager._emitCacheMutation = function (action, key, context = null, backend = 'localstorage') {
     if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
     const sourceKey = String(key || '').trim();
@@ -225,8 +232,7 @@ StorageManager._waitForIndexedDb = async function () {
 StorageManager._mutateHeavyData = async function(key, data, context, removal) {
     context = context || this.categoryContext || 'global';
     const prefixedKey = this._getPrefixedKey(key, context);
-    const fields = window.EveDataStore?.KNOWLEDGE_STORAGE_KEYS || Object.values(this.KEYS);
-    const managed = fields.includes(prefixedKey.slice(prefixedKey.lastIndexOf('_') + 1));
+    const managed = this.isManagedKnowledgeKey(prefixedKey);
     const originalRuntime = window.EveStorageRuntime;
     try {
         const intent = managed ? originalRuntime?.captureOrdinaryWriteIntent?.(prefixedKey) : undefined;

@@ -11,7 +11,6 @@ const {verifyIndexedDbContracts,observedOpen,verifyRetiredRevisionAfterReload,re
     verifyLegacySettlementFaults,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
 const {exerciseEmptyMetadata,exerciseRejectedSettlementInputs,verifyWithoutPageLocation} = require('../fixtures/storage/workspace_metadata_inputs.cjs');
 const {storageBoundary} = require('../fixtures/storage/workspace_metadata_isolation.cjs');
-
 const root = path.resolve(__dirname,'../..');
 const output = process.env.EVEOS_STORAGE_FIXTURE_OUTPUT ? path.resolve(process.env.EVEOS_STORAGE_FIXTURE_OUTPUT) :
     path.join(root,'data/runtime/smoke-results');
@@ -22,6 +21,7 @@ const fixturePage = '<!doctype html><meta charset="utf-8"><title>Workspace metad
 const modules = ['indexeddb-selection-promotion','indexeddb-store','storage.runtime.shared','storage.runtime.backend','storage.runtime.io',
     'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
 modules.push(path.join(root,'js/modules/features/scraper/storage/storage-manager.js'));
+modules.push(path.join(root,'js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js'));
 const scriptPaths=new Map(modules.map(file=>['/'+path.relative(root,file).split(path.sep).join('/'),file]));
 
 async function loadScripts(page,address,reload=false) {

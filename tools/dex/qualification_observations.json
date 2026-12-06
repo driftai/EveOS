@@ -83,7 +83,7 @@
       "statementPoints": true,
       "scope": "Exact HTTP and file execution across the writer, peer and reopened contexts for paired metadata settlement, retired-owner rejection and pre-settlement schema succession and isolated IndexedDB CRUD and recovery contracts",
       "sources": ["js/modules/core/indexeddb-selection-promotion.js", "js/modules/core/indexeddb-store.js", "js/modules/core/storage.load.js", "js/modules/core/storage.runtime.io.js", "js/modules/core/workspace-metadata-guard.js"],
-      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "tools/fixtures/storage/statement_points.cjs", "tools/fixtures/storage/statement_callbacks.cjs", "tools/fixtures/storage/indexeddb_contracts.cjs", "tools/fixtures/storage/workspace_metadata_inputs.cjs", "tools/fixtures/storage/workspace_metadata_isolation.cjs", "js/modules/features/scraper/storage/storage-manager.js", "package-lock.json"]
+      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "tools/fixtures/storage/statement_points.cjs", "tools/fixtures/storage/statement_callbacks.cjs", "tools/fixtures/storage/indexeddb_contracts.cjs", "tools/fixtures/storage/workspace_metadata_inputs.cjs", "tools/fixtures/storage/workspace_metadata_isolation.cjs", "js/modules/features/scraper/storage/storage-manager.js", "js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js", "package-lock.json"]
     },
     "dashboard-card-links": {
       "gate": "regressions",

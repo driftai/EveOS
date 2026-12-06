@@ -142,6 +142,24 @@ async function verifyIndexedDbContracts(page) {
             }
             check('manager-compatibility-durable-roundtrip',await manager.saveToCacheStore({entries:['fixture']}) &&
                 (await manager.loadFromCacheStore()).entries[0]==='fixture' && await manager.deleteHeavyData('wikiCacheStore'));
+            const protectedCache='cache_dex-fixture_wikiEntries', ordinaryCache='cache_dex-fixture_page';
+            localStorage.setItem(protectedCache,'known');
+            localStorage.setItem(ordinaryCache,'temporary');
+            await db.set(protectedCache,'known');
+            await db.set(ordinaryCache,'temporary');
+            try {
+                await window.CCMaintenance.clearPrefixedCache('dex-fixture_');
+                check('cache-cleanup-preserves-managed-physical-aliases',localStorage.getItem(protectedCache)==='known' &&
+                    await db.get(protectedCache)==='known' && localStorage.getItem(ordinaryCache)===null &&
+                    !await db.hasKey(ordinaryCache));
+                window.CCMaintenance.clearAllCache();
+                check('bulk-cache-cleanup-preserves-managed-aliases',localStorage.getItem(protectedCache)==='known');
+            } finally {
+                localStorage.removeItem(protectedCache);
+                localStorage.removeItem(ordinaryCache);
+                await db.remove(protectedCache);
+                await db.remove(ordinaryCache);
+            }
             const cache='wikiCacheStore', legacyKeys=[cache,'wikiDataStore','wikiEntries','fandomDomains',knowledge];
             for (const name of legacyKeys) if (localStorage.getItem(name)!==null)
                 throw Error('Legacy knowledge fixture requires empty storage');
