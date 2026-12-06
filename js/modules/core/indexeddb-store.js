@@ -90,7 +90,7 @@
                         window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) &&
                     (options.batch === undefined || options.batch.every(row =>
                         window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
-                        localStorage.getItem(row.key) === null))));
+                        window.EveStorageRuntime?.matchesKnowledgeImportMirror?.(row.key,row.value) === true))));
                 else inspectHeldBoundary(store, allowed => commit(() => allowed));
             });
         } catch (error) {

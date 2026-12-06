@@ -65,10 +65,23 @@
         }
     }
 
+    // A matching mirror can remain available if the process stops after the durable commit.
+    function matchesKnowledgeImportMirror(key, value) {
+        const raw = localStorage.getItem(key);
+        if (raw === null) return true;
+        try {
+            const decoded = smartDecompress(raw);
+            return typeof decoded === 'string' && JSON.stringify(JSON.parse(decoded)) === JSON.stringify(value);
+        } catch {
+            return false;
+        }
+    }
+
     Object.assign(runtime, constants, {
         smartCompress,
         smartDecompress,
         cloneStoredValue,
+        matchesKnowledgeImportMirror,
         sharedReady: true
     });
 })();

@@ -146,13 +146,20 @@ async function verifyIndexedDbContracts(page) {
             const batch=importKeys.map(key=>({key,value:'original',intent:runtime.captureOrdinaryWriteIntent(key)}));
             check('managed-import-commits-together',await db.setKnowledgeBatch(batch) &&
                 (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
+            localStorage.setItem(importKeys[0],JSON.stringify('original'));
+            check('managed-import-matching-legacy-copy-preserved',await db.setKnowledgeBatch(batch) &&
+                localStorage.getItem(importKeys[0])===JSON.stringify(await db.get(importKeys[0])));
             localStorage.setItem(importKeys[1],'legacy predecessor');
             check('managed-import-refusal-keeps-both-sections',await db.setKnowledgeBatch(batch.map(row=>({...row,value:'new'})))===false &&
                 (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
             localStorage.removeItem(importKeys[1]);
+            localStorage.removeItem(importKeys[0]);
             check('managed-import-transaction-aborts-all-puts',await db.setKnowledgeBatch([
                 {...batch[0],value:'must roll back'}, {...batch[1],value:()=>{}}
             ])===false && (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
+            runtime.retireOrdinaryWriteIntents();
+            check('managed-import-retired-batch-refused',await db.setKnowledgeBatch(batch)===false &&
+                (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
             await Promise.all(importKeys.map(key=>db.remove(key)));
             const protectedCache='cache_dex-fixture_wikiEntries', ordinaryCache='cache_dex-fixture_page';
             localStorage.setItem(protectedCache,'known');

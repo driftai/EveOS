@@ -74,7 +74,7 @@ DMImport.importData = function (file) {
             if (!current() || !db?.setKnowledgeBatch || rows.some(row => !row.intent) || !await db.setKnowledgeBatch(rows)) {
                 throw new Error('The backup could not be committed as a single Store transaction.');
             }
-            if (!current()) return;
+            if (!current() || rows.some(row => !runtime.isOrdinaryWriteIntentCurrent(row.intent,row.key))) return;
 
             // Update Global State & UI
             if (data.fandomDomains) {

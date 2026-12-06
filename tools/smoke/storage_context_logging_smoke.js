@@ -147,7 +147,8 @@ async function verifyImportAcknowledgement() {
     sandbox.DMUtils={showToast:(_message,level)=>notices.push(level)};
     sandbox.location={reload:()=>{ reloads++; }};
     sandbox.setTimeout=task=>delayed.push(task);
-    sandbox.EveStorageRuntime={captureOrdinaryWriteIntent:key=>({key})};
+    sandbox.EveStorageRuntime={captureOrdinaryWriteIntent:key=>({key}),
+        isOrdinaryWriteIntentCurrent:(intent,key)=>intent?.key===key};
     sandbox.IDBStore={setKnowledgeBatch:rows=>new Promise(resolve=>{
         assert(rows.length===2 && rows.every(row=>row.intent.key===row.key),'both sections share one guarded batch');
         pending.push(resolve);
