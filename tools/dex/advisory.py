@@ -29,6 +29,29 @@ def receipt_ids(receipts):
     return ids
 
 
+def storage_write_groups(rows, source):
+    groups=defaultdict(list)
+    for cid,facts in source.items():
+        row=rows[cid]
+        for operation in facts.get('storageWrites',[]):
+            family=operation['family']
+            key=operation.get('keySha256')
+            # A computed key cannot establish shared state across owners.
+            # Scope it to the originating cell until the receiver and key are resolved.
+            scope=key or cid
+            disposition=('TEST_CANDIDATE' if row['category']=='test-candidate' else
+                         'SESSION_STORAGE_CANDIDATE' if family=='sessionStorage' else 'WRITER_AUTHORITY_UNVERIFIED')
+            groups[family,operation['operation'],scope,disposition].append(
+                dict(cell=cid,line=operation['line'],column=operation['column'],dynamic=operation['dynamic']))
+    return [
+        dict(id=sha(canonical([family,operation,scope,disposition])),family=family,operation=operation,
+             scope=scope,disposition=disposition,sites=sorted(sites,key=lambda row:(row['cell'],row['line'],row['column'])),
+             cellCount=len({row['cell'] for row in sites}))
+        for (family,operation,scope,disposition),sites in sorted(groups.items(),
+            key=lambda pair:(-len(pair[1]),pair[0]))
+    ]
+
+
 def candidates(rows, source, graph):
     groups=defaultdict(set)
     writers=defaultdict(set)
@@ -188,6 +211,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             'storageWriteSitesOmitted':facts.get('storageWritesOmitted',0),
         })
     health=aggregate(rows,scoped_memberships(contexts,context_by_id,effective))
+    write_groups=storage_write_groups(by_id,source.cells)
+    assert sum(len(group['sites']) for group in write_groups)==availability['storageWriteCandidateSites']
     availability['identityProfiles']=len(rows)
     context_kinds=Counter(item['kind'] for item in context_by_id.values())
     cross=sum(by_id[edge['source']]['subsystem']!=by_id[edge['target']]['subsystem'] for edge in graph['edges'])
@@ -197,6 +222,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 completeness=dict(availability),contextKinds=dict(context_kinds),crossSubsystemCandidateEdges=cross,
                 contextsWithoutProvenClosure=len(context_by_id),contextClosure='UNPROVEN',
                 groups=dict(group_counts),omittedOversizedGroups=oversized,deprecationCandidates=len(deprecations),
+                storageWriteGroups=len(write_groups),
                 runtimeReceiptDigests=[digest for digest,_ in receipts],publication='HELD',health=health,
                 clauseCoverage=clause_coverage(rows,groups),
                 nativeQualification=dict(boundCells=len(native_contracts),validatedPairs=sum(map(len,native_contracts.values())),
@@ -204,4 +230,4 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                     executionCaptures=sorted({name for _,name in used}),
                     acquisition=acquisition(repo,ledger['commit'],policies,reports,native_contracts,execution,by_id),
                     reports=[dict(sha256=pin,profile=data[2]) for pin,data in sorted(reports.items())]))
-    return report,dict(groups=groups,deprecations=deprecations)
+    return report,dict(groups=groups,deprecations=deprecations,storageWriteGroups=write_groups)

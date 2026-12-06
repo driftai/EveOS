@@ -114,7 +114,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
     populations, policy_paths = None, POLICY
     runtime = {}
     if version == ROLE_PLAN:
-        from cohort_populations import POLICY as POPULATION_POLICY, Populations
+        from cohort_populations import EXECUTED_FILE, POLICY as POPULATION_POLICY, Populations
         populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser,source=source)
         policy_paths += (POPULATION_POLICY,)
         if execution:
@@ -150,8 +150,15 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
         clauses = {}
         for kind, proposed in sorted(declared.items()):
             population = populations.build(path,cell['id'],kind,proposed,PURPOSES[kind]) if populations else None
-            executed = runtime.get(cell['id']) if population and population.get('basis') else None
-            if executed:
+            file_use = bool(population and population['unit']==EXECUTED_FILE)
+            if file_use:
+                require(not proposed.get('observations'),'Registered file use requires a verified native witness')
+            executed = runtime.get(cell['id']) if population and (population.get('basis') or file_use) else None
+            if executed and file_use:
+                population['observations']['registered-file-use'] = dict(result='PASS',
+                    reason='Exact statement entry in a verified registered fixture establishes active use.',
+                    runtimeWitnesses=[witness for witnesses in executed.values() for witness in witnesses][:8])
+            elif executed:
                 for key,witnesses in executed.items():
                     population['observations'][key] = dict(result='PASS',
                         reason='Exact fixture execution reached the statement site.',

@@ -35,12 +35,16 @@ class View:
         self.incoming=defaultdict(list)
         self.outgoing=defaultdict(list)
         self.group_membership=defaultdict(list)
+        self.storage_group_membership=defaultdict(set)
         for edge in self.graph['edges']:
             self.incoming[edge['target']].append(edge)
             self.outgoing[edge['source']].append(edge)
         for group in self.candidates['groups']:
             for cid in group['members']:
                 self.group_membership[cid].append(group)
+        for group in self.candidates.get('storageWriteGroups',[]):
+            for site in group['sites']:
+                self.storage_group_membership[site['cell']].add(group['id'])
 
     def artifact(self,name):
         path=self.root/name

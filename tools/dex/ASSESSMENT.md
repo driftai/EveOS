@@ -119,6 +119,13 @@ when running the ordinary advisory scorecard to acquire renderer evidence. An
 explicit `--markdown-reference-pwsh` supplies the executable for a single run.
 Renderer evidence resolves references and fragments within its measured surface.
 Documented behavior and maintenance instructions still need their own evidence.
+Producer assessments also bind recognized inline Python CLI option declarations
+to their tracked source. This supplies evidence about option spelling.
+Command execution, dynamic registration and instruction accuracy retain separate scope.
+
+A verified statement witness can also establish an active file use for Dead File.
+This affirmative observation is tied to the registered fixture and exact file
+revision. Unobserved execution alone leaves file usage unresolved.
 The native fragment census has a separate denominator from file existence.
 Add `--markdown-reference-pwsh <path-to-pwsh>` to `scorecard` to compare captured
 fragments with Markdig's GitHub identifier profile from a local PowerShell 7

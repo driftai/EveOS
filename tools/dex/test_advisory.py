@@ -4,7 +4,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from advisory import SCHEMA, candidates
+from advisory import SCHEMA, candidates, storage_write_groups
 from advisory_health import aggregate, bounds, scope_bounds
 from advisory_query import View, compare, native_contract_changes, terms
 from advisory_search import protocol_candidates
@@ -17,6 +17,15 @@ from snapshot import git
 
 
 class AdvisoryTests(unittest.TestCase):
+    def test_storage_groups_bind_literal_scope_and_keep_computed_sites_separate(self):
+        rows={cid:dict(category='source-candidate') for cid in ('a','b')}
+        literal=dict(family='localStorage',operation='setItem',keySha256=sha(b'exact-key'),dynamic=False,line=1,column=0)
+        computed=dict(literal,keySha256=None,dynamic=True,line=2)
+        source={cid:dict(storageWrites=[literal,computed]) for cid in rows}
+        groups=storage_write_groups(rows,source)
+        self.assertEqual([group['cellCount'] for group in groups],[2,1,1])
+        self.assertTrue(all(group['disposition']=='WRITER_AUTHORITY_UNVERIFIED' for group in groups))
+
     def test_bounds_retain_unknown_dormant_and_complementary(self):
         result = bounds(dict(beneficial=55,adverse=21,unknown=19,dormant=2,complementary=3,excluded=8),thresholds=True)
         self.assertEqual(result['boundsPercent'],[55,79])

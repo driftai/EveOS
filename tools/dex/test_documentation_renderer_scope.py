@@ -4,11 +4,22 @@ import unittest
 import test_dex
 from snapshot import snapshot
 
-from documentation_observations import BACKTICK, link_destinations, observations
+from documentation_observations import BACKTICK, command_references, link_destinations, observations
 from pathlib import Path
 
 
 class MarkdownRendererScopeTest(unittest.TestCase):
+    def test_cli_references_preserve_unknown_options_and_ignore_inert_examples(self):
+        tick=BACKTICK
+        path='tools/fixture.py'
+        lines=[f'Use {tick}python -B {path} --valid --stale{tick}.',
+               '<!-- '+f'{tick}python {path} --ignored{tick}'+' -->','',
+               f'{tick}python {path} --valid && unrelated{tick}']
+        result=command_references(lines,{path:{'mode':'100644'}},
+                                  lambda _: "parser.add_argument('--valid')")
+        self.assertEqual(result,[dict(path=path,line=1,options=['--stale','--valid'],
+                                      observed=['--valid'],unconfirmed=['--stale'])])
+
     def test_same_line_code_uses_matching_delimiters_without_creating_paths(self):
         tick = BACKTICK
         lines = [

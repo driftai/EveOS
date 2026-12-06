@@ -11,6 +11,7 @@ from snapshot import git
 
 POLICY = 'tools/dex/cohort_populations.py'
 STATEMENTS = 'direct-suite-statement-sites'
+EXECUTED_FILE = 'registered-file-execution-witness'
 DOC_LINKS = 'literal-relative-markdown-file-destination'
 FIXTURE_ROUTES = 'storage-fixture-route-bindings'
 BROWSER_CASES = 'registered-storage-browser-cases'
@@ -72,6 +73,14 @@ class Populations:
         if method == STATEMENTS:
             require(kind == 'dead-code' and cid in self.measured, 'Statement population unavailable for this cell')
             return self.statements(cid)
+        if method == EXECUTED_FILE:
+            require(kind=='dead-file','Registered file use requires a Dead File scope')
+            return dict(unit=EXECUTED_FILE,units=['registered-file-use'],
+                observations={'registered-file-use':dict(result='UNKNOWN',
+                    reason='An exact statement entry in a registered passing fixture is required.')},
+                dependencies=STATEMENT_PATHS,
+                semantics='A passing registered fixture demonstrates an active use of these exact file bytes. '
+                          'Production reachability, external consumers and dormant obligations remain separate.')
         if method == DOC_LINKS:
             require(kind == 'documentation-vitality' and PurePosixPath(path).suffix.lower() == '.md',
                     'Markdown destination population requires a Markdown documentation-vitality scope')

@@ -120,6 +120,10 @@ def summarize_prerequisites(receipts, view):
                     clauses=dict(Counter(kind for _,kind,_ in items)),
                     criticality=dict(Counter(row['criticality'] for row,_,_ in items)),
                     subsystems=sorted({row['subsystem'] for row,_,_ in items}),
+                    fixtureCandidates=sorted({contract['fixture'] for row,_,_ in items
+                                              for contract in row['advisory'].get('nativeContracts',[])})[:12],
+                    storageOwnershipGroups=len(set().union(*(view.storage_group_membership.get(row['id'],())
+                                              for row,_,_ in items))) if need=='storage-mutation-authority' else 0,
                     obligationsWithBoundedObservations=sum(bounded for _,_,bounded in items),
                     examples=sorted({row['path'] for row,_,_ in items})[:4])
                for (need,category),items in groups.items()]

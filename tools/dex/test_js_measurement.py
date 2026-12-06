@@ -100,6 +100,7 @@ list.push('unrelated mutation');
                                    ('EveCoreStorage','saveText',True),('indexedDB','deleteDatabase',False),
                                    ('localStorage','property-write',True)])
         self.assertNotIn('literal-key',str(result['storageWrites']))
+        self.assertEqual(result['storageWrites'][0]['keySha256'],sha(b'literal-key'))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

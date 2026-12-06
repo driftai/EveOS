@@ -5,10 +5,11 @@ from pathlib import PurePosixPath
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
-from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, SEMANTIC, STATEMENTS, UNESTABLISHED
+from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, SEMANTIC, STATEMENTS, UNESTABLISHED
+from documentation_observations import command_references
 from manifest_observations import POLICY as MANIFEST_POLICY
 from scorecard import SIZE_POLICY
-from snapshot import blob_prefixes
+from snapshot import blob_prefixes, git
 
 POLICY = 'tools/dex/producer_methods.py'
 # This rule records the exact consumer revision against which its scope was reviewed.
@@ -156,7 +157,7 @@ class ProducerMethods:
                 observation('UNKNOWN',f"The graph lists {row['functionalMemberships']} candidate memberships. {NEXT['categorization']}")),
         })
 
-    def documentation(self,row):
+    def documentation(self,row,*,commands=()):
         path=row['path']
         document=self.documents[path]
         links=document['links']
@@ -182,13 +183,33 @@ class ProducerMethods:
         if 'referencefragmentstatus' in subjects or rendered:
             policies.extend(('tools/dex/markdown_renderer.py','tools/dex/markdown_renderer.ps1',
                              'tools/dex/markdown_reference_evidence.py'))
+        for number,command in enumerate(commands,1):
+            statements=', '.join(command['observed']) or 'none'
+            uncertain=', '.join(command['unconfirmed']) or 'none'
+            subjects[f'cli-documentation-{number}']=(command['path'],
+                f"Check declared argparse options documented at Markdown line {command['line']}.",
+                observation('UNKNOWN' if command['unconfirmed'] else 'PASS',
+                    f'Static option declarations found for {statements}. Unconfirmed options: {uncertain}.'))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
+
+    def document_commands(self,path):
+        repo=self.source.arguments[0]
+        def read(anchor):
+            revision=self.source.exact[anchor]['oid']
+            if int(git(repo,'cat-file','-s',revision))>128*1024:
+                return ''
+            return git(repo,'cat-file','blob',revision).decode('utf-8-sig')
+        return command_references(read(path).splitlines(),self.source.exact,read)
 
     def clause(self, row, kind, *, executed=False):
         if kind=='dead-code' and executed:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[row['path'],POLICY],
                 denominator='One unit per source-derived direct-suite statement site.',
                 counterevidence=NEXT[kind])
+        if kind=='dead-file' and executed:
+            return dict(method=EXECUTED_FILE,applicability='eligible',evidence=[row['path'],POLICY],
+                denominator='One active-use result per exact file witnessed by a registered fixture.',
+                counterevidence='Confirm the observed use fulfills an intended role. External and dormant reachability remain separate.')
         if kind in ASSET_CLAUSES and row['path'] in self.declarations:
             return dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
                 denominator='One checked unit per full literal declaration, owning boot registration and applicable size policy.',
@@ -198,7 +219,7 @@ class ProducerMethods:
         if kind=='categorization':
             return self.categorization(row)
         if kind=='documentation-vitality' and row['path'] in self.documents:
-            return self.documentation(row)
+            return self.documentation(row,commands=self.document_commands(row['path']))
         return self.partial(row,kind)
 
     def partial(self, row, kind):

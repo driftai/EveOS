@@ -1,5 +1,6 @@
 """Exact destination evidence for a conservative subset of Markdown file links."""
 from collections import Counter
+import ast
 from pathlib import PurePosixPath
 import posixpath
 import re
@@ -34,6 +35,9 @@ BLOCK_TAGS = (
 BLOCK_HTML_START = re.compile(r'^ {0,3}</?(?:'+'|'.join(BLOCK_TAGS)+r')(?=[ \t>]|/>|$)',re.IGNORECASE)
 TICKS = re.compile(BACKTICK+'+')
 CODE_MASK = chr(31)
+PYTHON_COMMAND = re.compile(
+    r'(?:python(?:3)?|py(?: -3(?:\.\d+)?)?)(?: -B)? (?P<path>tools/[A-Za-z0-9_./-]+\.py)(?P<args>(?: [^\x60]*)?)')
+LONG_OPTION = re.compile(r'(?:^| )(--[a-z][a-z0-9-]*)(?= |=|$)')
 
 
 def document_lines(lines):
@@ -101,6 +105,38 @@ def inline_code_mask(line):
         parts.extend((prefix,CODE_MASK*(end-opening.start())))
         offset,cursor = end,closing+1
     return ''.join([*parts,line[offset:]])
+
+
+def command_references(lines, exact, read):
+    """Find literal command documentation and verify bounded argparse declarations."""
+    results, declarations = [], {}
+    for number,line in document_lines(lines):
+        if '<!--' in line:
+            continue
+        for span in re.findall(r'(?<![\\\x60])\x60([^\x60]+)\x60(?!\x60)',line):
+            match=PYTHON_COMMAND.fullmatch(span)
+            if not match or any(token in span for token in ('&&','||',';','|','\x00')):
+                continue
+            path=match['path']
+            if exact.get(path,{}).get('mode') not in ('100644','100755'):
+                continue
+            if path not in declarations:
+                try:
+                    parsed=ast.parse(read(path))
+                except (ValueError,SyntaxError,UnicodeError,RecursionError):
+                    declarations[path]=set()
+                else:
+                    declarations[path]={node.args[0].value for node in ast.walk(parsed)
+                        if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+                        and node.func.attr=='add_argument' and node.args and isinstance(node.args[0],ast.Constant)
+                        and isinstance(node.args[0].value,str)}
+            options=set(LONG_OPTION.findall(match['args']))
+            if options:
+                results.append(dict(path=path,line=number,options=sorted(options),
+                    observed=sorted(options&declarations[path]),unconfirmed=sorted(options-declarations[path])))
+            if len(results)>=12:
+                return results
+    return results
 
 
 def inline_safe_lines(lines):

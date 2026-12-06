@@ -41,7 +41,7 @@ class ProducerScopeRulesTest(unittest.TestCase):
         path='docs/guide.md'
         methods.documents={path:{'links':[dict(result='PASS',fragmentStatus='UNASSESSED',
                                              referenceFragmentStatus='PASS')]}}
-        scope=methods.clause(dict(path=path),'documentation-vitality')
+        scope=methods.documentation(dict(path=path))
         self.assertEqual({key:row['result'] for key,row in scope['observations'].items()},
                          {'documentation-accuracy':'UNKNOWN','result':'PASS',
                           'fragmentstatus':'UNKNOWN','referencefragmentstatus':'PASS'})
@@ -284,9 +284,10 @@ class ProducerBatchTest(unittest.TestCase):
             packet=json.loads((output/row['path']/'packet.json').read_bytes())
             [cell]=packet['cells']
             self.assertEqual(cell['criticality'],'unreviewed')
-            found[cell['path']]=(cell['clauses']['dead-code']['disposition'],packet.get('executionReceipts'))
-        self.assertEqual(found[path],('READY_FOR_REVIEW',[sha(receipt.read_bytes())]))
-        self.assertEqual(found[untouched],('UNRESOLVED',None))
+            found[cell['path']]=(cell['clauses']['dead-code']['disposition'],
+                                cell['clauses']['dead-file']['disposition'],packet.get('executionReceipts'))
+        self.assertEqual(found[path],('READY_FOR_REVIEW','READY_FOR_REVIEW',[sha(receipt.read_bytes())]))
+        self.assertEqual(found[untouched],('UNRESOLVED','UNRESOLVED',None))
         self.assertEqual(execute(*args,**options)['replayedProducerRecords'],20)
         invalid=json.loads(receipt.read_bytes())
         invalid['tree']='f'*40

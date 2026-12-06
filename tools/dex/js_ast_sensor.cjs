@@ -69,7 +69,8 @@ function browserMutation(node, sourceUsesObjectStore) {
     const webStorage = receiver==='localStorage' || receiver==='sessionStorage';
     let family;
     if (node.type==='AssignmentExpression' || node.type==='UpdateExpression' || node.operator==='delete') {
-        if (webStorage) return {family:receiver,operation:'property-write',dynamic:!method};
+        if (webStorage) return {family:receiver,operation:'property-write',dynamic:!method,
+            keySha256:method ? digest(method) : null};
         return null;
     }
     if (node.type!=='CallExpression') return null;
@@ -81,8 +82,11 @@ function browserMutation(node, sourceUsesObjectStore) {
         access.object.type==='CallExpression' && /(?:^|\.)objectStore$/.test(nameOf(access.object.callee)))) {
         family='object-store-candidate';
     }
-    return family ? {family,operation:method||'computed-call',
-        dynamic:!method || method!=='clear' && node.arguments[0]?.type!=='Literal'} : null;
+    if (!family) return null;
+    const key = node.arguments[0];
+    const keySha256 = key?.type==='Literal' && typeof key.value==='string' ? digest(key.value) : null;
+    return {family,operation:method||'computed-call',
+        dynamic:!method || method!=='clear' && key?.type!=='Literal',keySha256};
 }
 
 function analyze(parser, source, extension, inventory = false) {

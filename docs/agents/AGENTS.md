@@ -66,6 +66,8 @@ Every existing smoke, test and qualification run should become an opportunity fo
 
 ## Agent execution efficiency
 
+- Discover the owning capability, registered tests, and reusable evidence before creating tooling. For repeated findings, establish the shared cause, qualify a common resolution, and keep the population and exceptions auditable. Preserve useful evidence in its existing owner so subsequent work can reuse it.
+
 - Distinguish requests to inspect or explain, requests to plan, and requests to execute. When the user authorizes a sufficiently specified action, carry it through and verify the outcome. Reuse the supplied plan and current evidence unless a new finding changes the work.
 - Apply destructive-action and publication safeguards to the exact operation. Reuse authorization that already covers it. When permanent cleanup is authorized, quarantine is an intermediate safeguard. Verify redundancy before purging, preserve unresolved unique data, and continue with independent targets that pass verification.
 - Define completion in terms of the user's intended result. Report what was actually changed, tested, quarantined, deleted, committed, or pushed, and identify any remaining work or blockers. A plan or diagnostic is a completed deliverable only when the user requested one.
