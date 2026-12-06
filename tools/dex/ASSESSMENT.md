@@ -253,3 +253,12 @@ The producer worksheet can record incoming documentation links, statically
 declared options in Markdown shell examples, registered test outcomes, parsed
 duplicate definitions, and current consumers relevant to supersession. Treat
 these as bounded observations when assessing the complete clause.
+
+For complete semantic producer evidence, pass `--semantic-packet DIR SHA256`
+to `produce-cell-assessments`. The runner verifies the original packet
+against the current ledger, Git objects and pinned release. It can reuse
+complete eligible scopes for Documentation Vitality, Test Vitality,
+Dup Code and Outdated Code. The result retains the original producer,
+packet, assessment and scope identities. Conflicting scopes or a different
+release require reconciliation. Independent review and admission still use
+their existing authority checks.

@@ -11,6 +11,7 @@ from advisory_query import View
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
 from cohort_packet import CohortSource, external, prepare, verified_packet
+from cohort_populations import SEMANTIC
 from js_measurement import PARSER_SHA
 from manifest_observations import POLICY as MANIFEST_POLICY
 from producer_methods import POLICY, ProducerMethods
@@ -19,6 +20,7 @@ from snapshot import git
 
 SCHEMA='eveos.dex.producer-batches.v1'
 EVALUATOR='tools/dex/producer_batches.py'
+SEMANTIC_CLAUSES=frozenset({'documentation-vitality','test-vitality','dup-code','outdated-code'})
 
 
 def prior_queue(path, pin, source):
@@ -158,9 +160,36 @@ def runtime_inputs(paths, parser, source):
     return result
 
 
+def semantic_inputs(bindings, source, release_pin, selected, flow_parser):
+    """Reuse complete semantic producer scopes verified on the current snapshot."""
+    require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),
+            'Repeated or excessive semantic producer inputs')
+    accepted={}
+    for directory,pin in bindings:
+        directory=Path(directory)
+        packet,_=verified_packet(*source.arguments,directory,pin,flow_parser=flow_parser,source=source)
+        require(packet['releaseSha256']==release_pin,'Semantic producer evidence uses a different release')
+        plan=load_json(pinned((directory/'plan.json').resolve(),packet['planSha256']))
+        declared={row['path']:row['clauses'] for row in plan['cells']}
+        for cell in packet['cells']:
+            if cell['id'] not in selected:
+                continue
+            for kind in SEMANTIC_CLAUSES:
+                decision=cell['clauses'][kind]
+                clause=declared[cell['path']][kind]
+                if (clause.get('method')!=SEMANTIC or clause.get('applicability')!='eligible'
+                        or decision['disposition'] not in {'READY_FOR_REVIEW','FINDING'}):
+                    continue
+                key=(cell['path'],kind)
+                require(key not in accepted,'Conflicting semantic producer assessments for '+cell['path']+' '+kind)
+                accepted[key]=dict(clause,semanticSource=dict(packetSha256=pin,producer=packet['producer'],
+                    scopeFingerprint=decision['scopeFingerprint'],assessmentId=decision['assessmentId']))
+    return accepted
+
+
 def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin, release, release_pin,
             output, *, queue=None, queue_pin=None, producer='Nova', batch_size=48, max_batches=None, jobs=1,
-            cells=(), flow_parser=None, runtime_paths=()):
+            cells=(), flow_parser=None, runtime_paths=(), semantic_packets=()):
     start=perf_counter()
     require(1<=batch_size<=48 and 1<=jobs<=8 and (max_batches is None or max_batches>=1),
             'Invalid producer batch budget')
@@ -186,6 +215,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     runtime=runtime_inputs(runtime_paths,flow_parser,source)
     revised=[cell for cell in previous.keys() & population if tuple(inventory[cell][:2])!=previous[cell]]
     chunks=[pending[offset:offset+batch_size] for offset in range(0,len(pending),batch_size)]
+    semantics=semantic_inputs(semantic_packets,source,release_pin,set(pending),flow_parser)
     binding=dict(schema=SCHEMA,commit=commit,tree=tree,ledgerSha256=source.digest,registrySha256=registry_pin,
                  scorecardSha256=scorecard_pin,releaseSha256=release_pin,queueSha256=queue_pin,producer=producer,
                  batchSize=batch_size,orderedIdentitiesSha256=sha(canonical(pending)),
@@ -194,6 +224,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         binding['selectedCellsSha256']=sha(canonical(sorted(selected)))
     if runtime:
         binding.update(flowParserSha256=PARSER_SHA,runtimeReceiptSha256=[digest for digest,_,_ in runtime])
+    if semantic_packets:
+        binding['semanticPacketSha256']=sorted(pin for _,pin in semantic_packets)
     output=external(output,repo)
     require(output.parent.is_dir(),'Producer output parent must exist')
     output.mkdir(exist_ok=True)
@@ -211,6 +243,11 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         offered=[(digest,raw,scope & ids) for digest,raw,ids in runtime if scope & ids]
         executed=set().union(*(ids for _,_,ids in offered))
         plan=methods.plan(name,producer,cells,executed=executed)
+        for cell in plan['cells']:
+            for kind,current in cell['clauses'].items():
+                imported=semantics.get((cell['path'],kind))
+                if imported and not any(item['result']=='FAIL' for item in current.get('observations',{}).values()):
+                    cell['clauses'][kind]=imported
         plan_pin=sha(canonical(plan))
         created=False
         if not folder.exists():
@@ -313,3 +350,5 @@ def arguments(sub):
     cmd.add_argument('--cell',action='append',default=[],help='Restrict this run to the given exact path or cell identity')
     cmd.add_argument('--flow-parser',type=Path,help='Pinned Acorn for replaying exact runtime receipts')
     cmd.add_argument('--runtime-receipt',type=Path,action='append',default=[])
+    cmd.add_argument('--semantic-packet',nargs=2,metavar=('DIR','SHA256'),action='append',default=[],
+                     help='Reuse complete producer semantic clauses from a verified current cohort packet')

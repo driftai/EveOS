@@ -8,9 +8,10 @@ import uuid
 import test_dex
 from advisory import METHODS
 from cell_registry import build
+from advisory_query import View
 from cell_review import canonical, sha
-from cohort_packet import POLICY as PACKET_POLICY, RELEASE_MANIFEST, change_report, prepare, publish_packet, verified_packet
-from cohort_populations import POLICY as POPULATIONS
+from cohort_packet import CohortSource, POLICY as PACKET_POLICY, RELEASE_MANIFEST, change_report, prepare, publish_packet, verified_packet
+from cohort_populations import POLICY as POPULATIONS, SEMANTIC
 from ledger import seed, transition
 from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER, CHUNK_START, ENTRY_PAGE,
                                    POLICY as MANIFEST_POLICY, READERS, STYLES_START, boot_population, declarations)
@@ -165,6 +166,32 @@ class ProducerBatchTest(unittest.TestCase):
     def execute(self, **options):
         return execute(self.repo,self.head,self.ledger,self.registry,self.registry_pin,self.scorecard,self.scorecard_pin,
                        self.release,self.release_pin,self.output,batch_size=3,**options)
+
+    def test_verified_semantic_input_converts_only_its_current_producer_scope(self):
+        path='docs/README.md'
+        kind='documentation-vitality'
+        source=CohortSource(self.repo,self.head,self.ledger)
+        view=View(self.repo,self.head,self.scorecard)
+        plan=ProducerMethods(source,view).plan('fixture-reviewed','fixture-producer',[view.identify(path)])
+        plan['cells'][0]['clauses'][kind]=dict(method=SEMANTIC,applicability='eligible',evidence=[path],
+            denominator='The complete one-heading synthetic directory introduction.',
+            counterevidence='The example makes no claims about commands or external services.',
+            subjects={'directory-introduction':dict(path=path,contract='Check the documented title of the fixture.')},
+            observations={'directory-introduction':dict(result='PASS',reason='The tracked introduction has the intended heading.')})
+        plan_file=self.root/'semantic-plan.json'
+        plan_file.write_bytes(canonical(plan))
+        original=self.root/'semantic-packet'
+        packet=prepare(self.repo,self.head,self.ledger,plan_file,original,self.release)
+        pin=sha(canonical(packet))
+        with self.assertRaisesRegex(ValueError,'digest|hash'):
+            self.execute(cells=[path],semantic_packets=[(original,'0'*64)])
+        result=self.execute(cells=[path],semantic_packets=[(original,pin)])
+        shard=json.loads((self.output/result['packets'][0]['path']/'packet.json').read_bytes())
+        actual=shard['cells'][0]['clauses']
+        self.assertEqual(actual[kind]['disposition'],'READY_FOR_REVIEW')
+        self.assertEqual(actual[kind]['semanticSource']['packetSha256'],pin)
+        self.assertEqual(actual['test-vitality']['disposition'],'UNRESOLVED')
+        self.assertEqual(result['independentlyAdmittedCellsAdded'],0)
 
     def test_partial_run_resumes_into_native_registry_without_promoting_holds(self):
         partial=self.execute(max_batches=1)

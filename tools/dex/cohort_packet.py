@@ -347,9 +347,17 @@ def change_report(repo, target, packet, scope):
             from invalidation import markdown_applicability
             if old is None:
                 old = {e.path:dict(mode=e.mode,oid=e.oid) for e in snapshot(repo,packet['commit'])[2]}
-            result['applicabilityContinuity'] = dict(
+            continuity = markdown_applicability(repo,packet['commit'],commit,path,old,exact)
+            unchanged = continuity['state']=='UNCHANGED_EXCLUSION_PREMISES'
+            consumers = continuity.get('trackedLiteralConsumersAfter',{})
+            collision = set(changed) & ({path}|consumers.keys())
+            require(not unchanged or not collision,'Changed object inside the retained applicability premises')
+            result['applicabilityContinuity'] = dict(continuity,
                 originalScopeFingerprint=sha(canonical(row)),
-                **markdown_applicability(repo,packet['commit'],commit,path,old,exact))
+                currentApplicability='NON_EXECUTABLE_WITHIN_TRACKED_LITERAL_SCOPE' if unchanged else 'REVIEW_REQUIRED',
+                recheckedPremises=sorted({path}|consumers.keys()) if unchanged else [],
+                changedOutsideRecheckedPremises=changed if unchanged else [],
+                wholeAssessmentCarried=False)
         rows.append(result)
     return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
                 gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)

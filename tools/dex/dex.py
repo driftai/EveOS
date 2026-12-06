@@ -191,7 +191,7 @@ def main():
             args.scorecard,args.scorecard_sha256,args.release,args.release_sha256,args.out,
             queue=args.queue,queue_pin=args.queue_sha256,producer=args.producer,batch_size=args.batch_size,
             max_batches=args.max_batches,jobs=args.jobs,cells=args.cell,
-            flow_parser=args.flow_parser,runtime_paths=args.runtime_receipt)
+            flow_parser=args.flow_parser,runtime_paths=args.runtime_receipt,semantic_packets=args.semantic_packet)
         print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches

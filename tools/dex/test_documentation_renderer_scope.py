@@ -35,9 +35,13 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         stable=commit('docs/other.md',b'# Usage\n\n[Guide](README.md)')
         self.assertEqual(stable['state'],'UNCHANGED_EXCLUSION_PREMISES')
         self.assertEqual(stable['originalScopeFingerprint'],sha(canonical(row)))
+        self.assertEqual(stable['currentApplicability'],'NON_EXECUTABLE_WITHIN_TRACKED_LITERAL_SCOPE')
+        self.assertEqual(stable['recheckedPremises'],[path])
+        self.assertFalse(stable['wholeAssessmentCarried'])
         consumer='tools/assemble.py'
         active=commit(consumer,b"compile_markdown('../docs/README.md')")
         self.assertEqual(active['state'],'REVIEW_REQUIRED')
+        self.assertEqual(active['currentApplicability'],'REVIEW_REQUIRED')
         self.assertEqual(set(active['trackedLiteralConsumersAfter']),{consumer})
         changed=commit(path,b'# Different source')
         self.assertEqual(changed['reason'],'Markdown source or mode changed.')
