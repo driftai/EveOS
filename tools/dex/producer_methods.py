@@ -1,5 +1,5 @@
 """Apply native observations and reviewed artifact rules to producer scopes."""
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import PurePosixPath
 
@@ -7,7 +7,9 @@ from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
+from invalidation import markdown_applicability
 from manifest_observations import POLICY as MANIFEST_POLICY
+from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
 
@@ -114,6 +116,11 @@ class ProducerMethods:
                        if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None}
         self.declarations=source.asset_manifest
         self.documents=load_documents(view)
+        self.incoming_documents=defaultdict(set)
+        for guide,document in self.documents.items():
+            for link in document.get('links',()):
+                if link['result']=='PASS' and link['destination']!=guide:
+                    self.incoming_documents[link['destination']].add(guide)
 
     def structural(self, row):
         path=row['path']
@@ -157,10 +164,10 @@ class ProducerMethods:
                 observation('UNKNOWN',f"The graph lists {row['functionalMemberships']} candidate memberships. {NEXT['categorization']}")),
         })
 
-    def documentation(self,row,*,commands=()):
+    def documentation(self,row,*,commands=(), incoming=()):
         path=row['path']
-        document=self.documents[path]
-        links=document['links']
+        document=self.documents.get(path,{})
+        links=document.get('links',())
         policies=['tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py']
         subjects={
             'documentation-accuracy':(path,'Check the guide claims against the implementation and intended audiences.',
@@ -187,9 +194,13 @@ class ProducerMethods:
             statements=', '.join(command['observed']) or 'none'
             uncertain=', '.join(command['unconfirmed']) or 'none'
             subjects[f'cli-documentation-{number}']=(command['path'],
-                f"Check declared argparse options documented at Markdown line {command['line']}.",
+                f"Check argparse options for command {number} at Markdown line {command['line']}.",
                 observation('UNKNOWN' if command['unconfirmed'] else 'PASS',
                     f'Static option declarations found for {statements}. Unconfirmed options: {uncertain}.'))
+        for number,guide in enumerate(incoming,1):
+            subjects[f'documentation-entry-{number}']=(guide,
+                'Verify an incoming tracked documentation reference to this artifact.',
+                observation('PASS','The exact tracked guide links to this revision’s path.'))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
     def document_commands(self,path):
@@ -198,14 +209,24 @@ class ProducerMethods:
             revision=self.source.exact[anchor]['oid']
             if int(git(repo,'cat-file','-s',revision))>128*1024:
                 return ''
-            return git(repo,'cat-file','blob',revision).decode('utf-8-sig')
+            return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read)
 
     def clause(self, row, kind, *, executed=False):
+        path=row['path']
         if kind=='dead-code' and executed:
-            return dict(method=STATEMENTS,applicability='eligible',evidence=[row['path'],POLICY],
+            return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
                 denominator='One unit per source-derived direct-suite statement site.',
                 counterevidence=NEXT[kind])
+        if kind=='dead-code' and PurePosixPath(path).suffix.lower()=='.md':
+            commit=self.source.ledger['commit']
+            exact=self.source.exact
+            role=markdown_applicability(self.source.arguments[0],commit,commit,path,exact,exact)
+            if role['state']=='UNCHANGED_EXCLUSION_PREMISES' and not role['trackedLiteralConsumersAfter']:
+                return dict(applicability='not-applicable',reason='documentation-excluded-from-executable-scope',
+                    evidence=[path,POLICY,'tools/dex/invalidation.py','tools/dex/documentation_observations.py'],
+                    denominator='No executable source units after checking the tracked Markdown role and direct literal consumers.',
+                    counterevidence=role['limits'])
         if kind=='dead-file' and executed:
             return dict(method=EXECUTED_FILE,applicability='eligible',evidence=[row['path'],POLICY],
                 denominator='One active-use result per exact file witnessed by a registered fixture.',
@@ -218,8 +239,10 @@ class ProducerMethods:
             return self.structural(row)
         if kind=='categorization':
             return self.categorization(row)
-        if kind=='documentation-vitality' and row['path'] in self.documents:
-            return self.documentation(row,commands=self.document_commands(row['path']))
+        if kind=='documentation-vitality' and PurePosixPath(row['path']).suffix.lower()=='.md':
+            path=row['path']
+            parents=sorted(self.incoming_documents.get(path,()))[:12]
+            return self.documentation(row,commands=self.document_commands(path),incoming=parents)
         return self.partial(row,kind)
 
     def partial(self, row, kind):
@@ -244,16 +267,37 @@ class ProducerMethods:
                 observation('UNKNOWN',f'{len(writes)} parsed mutation candidates, including {dynamic} with computed '
                             f'keys or operations. {advisory.get("storageWritesOmitted",0)} sites exceeded the scan budget.'))
         if kind=='dup-code' and advisory.get('definitionOverlap'):
+            shape=advisory['definitionOverlap']
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
-                observation('UNKNOWN','Parsed structure identifies candidates. Behavior and extraction impact need review.'))
-        if kind=='outdated-code' and advisory.get('deprecationLines'):
-            subjects['deprecation-declaration']=(path,'Compare the source deprecation note to current callers and replacement behavior.',
-                observation('UNKNOWN','An exact source deprecation annotation requires current consumer evidence.'))
+                observation('UNKNOWN',f"{shape['withExactPeer']} of {shape['eligible']} parsed definitions share an exact "
+                            'shape with a peer. Behavior, ownership, and extraction impact need review.'))
+        if kind in ('test-vitality','outdated-code'):
+            for number,contract in enumerate(advisory.get('nativeContracts',())[:12],1):
+                require(contract['revision']==row['revision']
+                        and contract['evidenceKind']=='VALIDATED_FIXTURE_CONTRACT',
+                        'Native fixture evidence does not bind the exact cell revision')
+                subjects[f'current-fixture-{number}']=(contract['entry'],
+                    f"Verify the registered {contract['fixture']} contract is exercised.",
+                    observation('PASS',f"Fresh gate {contract['gate']} emitted the registered result for this exact "
+                                f"source. Contract scope: {contract['scope']}."))
+        if kind=='outdated-code':
+            if lines:=advisory.get('deprecationLines'):
+                points=', '.join(map(str,lines))
+                subjects['deprecation-declaration']=(path,'Compare deprecation annotations to current callers and replacements.',
+                    observation('UNKNOWN',f"Annotations at lines {points} need a replacement and migration review."))
+            for number,consumer in enumerate(self.view.relationship_rows(row['id'],'consumer',8),1):
+                source=consumer['path']
+                if self.source.exact.get(source,{}).get('mode') not in ('100644','100755'):
+                    continue
+                subjects[f'current-consumer-{number}']=(consumer['path'],
+                    f"Compare {consumer['relationship']} requirements against the current implementation and proposed successor.",
+                    observation('UNKNOWN',f"Found {consumer['relationship']} evidence. Inspect compatibility and runtime use."))
         if not subjects:
             return proposed(path,kind)
         subjects['whole-clause-closure']=(path,'Complete the remaining clause scope and resolve evidence gaps.',
                                        observation('UNKNOWN',NEXT[kind]))
-        return dict(proposed(path,kind,subjects=subjects),applicability='undetermined')
+        support = (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
+        return dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
 
     def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows

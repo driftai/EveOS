@@ -241,3 +241,15 @@ and publication require their own decisions.
 Compare-cohort traces the listed exact Git dependencies against a subsequent commit.
 Unchanged object observations can be reused within those explicit inputs. Whole
 semantic assessments become stale until dependency closure is independently established.
+
+For Markdown Dead Code exclusions, compare-cohort also checks the original
+scope fingerprint, exact source object, Markdown role, and any changed
+tracked literal consumers. Use this evidence to keep an existing technical
+decision when its applicability premises still hold. New or changed
+consumers, executable markup, and changed source need review. Computed
+references, generated inputs and external consumers can require separate proof.
+
+The producer worksheet can record incoming documentation links, statically
+declared options in Markdown shell examples, registered test outcomes, parsed
+duplicate definitions, and current consumers relevant to supersession. Treat
+these as bounded observations when assessing the complete clause.

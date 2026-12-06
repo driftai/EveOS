@@ -9,6 +9,39 @@ from pathlib import Path
 
 
 class MarkdownRendererScopeTest(unittest.TestCase):
+    def test_documentation_exclusion_continuity_holds_for_new_code_consumers(self):
+        from cell_review import canonical, sha
+        from cohort_packet import change_report
+
+        fixture=test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        path='docs/README.md'
+        base,_,entries=snapshot(fixture.root)
+        objects={item.path:dict(oid=item.oid,mode=item.mode) for item in entries}
+        row=dict(id='example',kind='dead-code',applicability='not-applicable',
+                 reason='documentation-excluded-from-executable-scope',dependencies={path:objects[path]})
+        packet=dict(commit=base,cells=[dict(id='example',path=path)])
+        scope=dict(scopes=[row])
+
+        def commit(name,data):
+            fixture.write(name,data)
+            fixture.git('add',name)
+            fixture.git('commit','-qm','Applicability control')
+            result=change_report(fixture.root,'HEAD',packet,scope)
+            self.assertEqual(result['assessmentsReused'],0)
+            return result['rows'][0]['applicabilityContinuity']
+
+        stable=commit('docs/other.md',b'# Usage\n\n[Guide](README.md)')
+        self.assertEqual(stable['state'],'UNCHANGED_EXCLUSION_PREMISES')
+        self.assertEqual(stable['originalScopeFingerprint'],sha(canonical(row)))
+        consumer='tools/assemble.py'
+        active=commit(consumer,b"compile_markdown('../docs/README.md')")
+        self.assertEqual(active['state'],'REVIEW_REQUIRED')
+        self.assertEqual(set(active['trackedLiteralConsumersAfter']),{consumer})
+        changed=commit(path,b'# Different source')
+        self.assertEqual(changed['reason'],'Markdown source or mode changed.')
+
     def test_cli_references_preserve_unknown_options_and_ignore_inert_examples(self):
         tick=BACKTICK
         path='tools/fixture.py'
@@ -19,6 +52,13 @@ class MarkdownRendererScopeTest(unittest.TestCase):
                                   lambda _: "parser.add_argument('--valid')")
         self.assertEqual(result,[dict(path=path,line=1,options=['--stale','--valid'],
                                       observed=['--valid'],unconfirmed=['--stale'])])
+
+    def test_cli_references_read_shell_examples_without_treating_all_fences_as_commands(self):
+        path='tools/fixture.py'
+        lines=['~~~powershell',f'python -B {path} --valid','~~~','~~~text',
+               f'python {path} --unrelated','~~~']
+        hits=command_references(lines,{path:{'mode':'100644'}},lambda _: "parser.add_argument('--valid')")
+        self.assertEqual(hits,[dict(path=path,line=2,options=['--valid'],observed=['--valid'],unconfirmed=[])])
 
     def test_same_line_code_uses_matching_delimiters_without_creating_paths(self):
         tick = BACKTICK

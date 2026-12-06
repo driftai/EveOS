@@ -35,13 +35,15 @@ BLOCK_TAGS = (
 BLOCK_HTML_START = re.compile(r'^ {0,3}</?(?:'+'|'.join(BLOCK_TAGS)+r')(?=[ \t>]|/>|$)',re.IGNORECASE)
 TICKS = re.compile(BACKTICK+'+')
 CODE_MASK = chr(31)
+COMMAND_FENCES = frozenset({'bash','sh','shell','powershell','pwsh','cmd','bat'})
 PYTHON_COMMAND = re.compile(
     r'(?:python(?:3)?|py(?: -3(?:\.\d+)?)?)(?: -B)? (?P<path>tools/[A-Za-z0-9_./-]+\.py)(?P<args>(?: [^\x60]*)?)')
 LONG_OPTION = re.compile(r'(?:^| )(--[a-z][a-z0-9-]*)(?= |=|$)')
 
 
-def document_lines(lines):
+def document_lines(lines, *, command_examples=False):
     fence = None
+    language = ''
     comment = False
     raw_html = None
     block_html = False
@@ -50,6 +52,8 @@ def document_lines(lines):
         if fence:
             if match and match[1][0]==fence[0] and len(match[1])>=len(fence) and not line[match.end():].strip():
                 fence = None
+            elif command_examples and language in COMMAND_FENCES:
+                yield number,line
             continue
         if comment:
             comment = line.rfind('<!--') > line.rfind('-->')
@@ -71,6 +75,7 @@ def document_lines(lines):
             continue
         if match:
             fence = match[1]
+            language = line[match.end():].strip().casefold()
             continue
         if line.lstrip(' ').startswith('<!--') and not line.startswith(('    ',chr(9))):
             comment = '-->' not in line
@@ -110,10 +115,10 @@ def inline_code_mask(line):
 def command_references(lines, exact, read):
     """Find literal command documentation and verify bounded argparse declarations."""
     results, declarations = [], {}
-    for number,line in document_lines(lines):
+    for number,line in document_lines(lines,command_examples=True):
         if '<!--' in line:
             continue
-        for span in re.findall(r'(?<![\\\x60])\x60([^\x60]+)\x60(?!\x60)',line):
+        for span in [line.strip(),*re.findall(r'(?<![\\\x60])\x60([^\x60]+)\x60(?!\x60)',line)]:
             match=PYTHON_COMMAND.fullmatch(span)
             if not match or any(token in span for token in ('&&','||',';','|','\x00')):
                 continue

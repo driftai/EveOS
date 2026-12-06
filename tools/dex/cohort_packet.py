@@ -332,12 +332,24 @@ def change_report(repo, target, packet, scope):
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    cells = {cell['id']:cell['path'] for cell in packet.get('cells',[])}
+    old = None
     rows = []
     for row in scope['scopes']:
         changed = sorted({path for path,obj in row['dependencies'].items() if exact.get(path)!=obj}
                          | {path for path in row.get('absentPaths',[]) if path in exact})
-        rows.append(dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
-                         gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
-                         semanticAssessment='STALE_CLOSURE_UNPROVEN'))
+        result = dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
+                      gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
+                      semanticAssessment='STALE_CLOSURE_UNPROVEN')
+        path = cells.get(row['id'])
+        if (path and row['kind']=='dead-code' and row['applicability']=='not-applicable'
+                and row.get('reason')=='documentation-excluded-from-executable-scope'):
+            from invalidation import markdown_applicability
+            if old is None:
+                old = {e.path:dict(mode=e.mode,oid=e.oid) for e in snapshot(repo,packet['commit'])[2]}
+            result['applicabilityContinuity'] = dict(
+                originalScopeFingerprint=sha(canonical(row)),
+                **markdown_applicability(repo,packet['commit'],commit,path,old,exact))
+        rows.append(result)
     return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
                 gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)

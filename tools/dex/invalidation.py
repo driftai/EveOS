@@ -3,7 +3,14 @@ from collections import defaultdict, deque
 import argparse
 import json
 from pathlib import Path
+import posixpath
+import re
+from subprocess import CalledProcessError
+
 from awareness import SCHEMA
+from cell_review_policy import DOC_FORMATS
+from documentation_observations import ATX, CAP, document_lines
+from snapshot import git
 
 
 def index(graph):
@@ -57,6 +64,60 @@ def plan(old,new):
                 changedIds=sorted(changed),reviewSubsystems=sorted(affected_subsystems),
                 candidates=[dict(id=i,path=(b.get(i) or a[i])['path'],state='reassessment-candidate' if i in b else 'retired',reasons=sorted(r)) for i,r in sorted(reasons.items())],
                 completeness='UNPROVEN' if changed else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
+
+
+def markdown_consumers(repo, commit, path, objects):
+    """Find tracked, literal references outside the documentation formats."""
+    name = Path(path).name
+    unique = sum(Path(item).name.casefold()==name.casefold() for item in objects)==1
+    literals = re.compile(r'(?<![\w./-])(?:[\w./-]*/)?'+re.escape(name)+r'(?![\w./-])',re.IGNORECASE)
+    target = path.casefold()
+    try:
+        raw = git(repo,'grep','-n','-z','-F','-I','-i','-e',name,commit,'--')
+    except CalledProcessError as error:
+        if error.returncode!=1:
+            raise
+        raw = b''
+    matches = {}
+    for line in raw.split(b'\n'):
+        if not line:
+            continue
+        source,_,text = line.decode('utf8',errors='replace').split('\0',2)
+        source = source.removeprefix(commit+':')
+        if source==path or Path(source).suffix.lower() in DOC_FORMATS:
+            continue
+        text = text.replace('\\','/')
+        for candidate in literals.findall(text):
+            literal = candidate.casefold()
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source),candidate)).casefold()
+            if (literal.lstrip('/')==target or literal.endswith('/'+target) or resolved==target
+                    or (unique and literal in (name.casefold(),'./'+name.casefold()))):
+                matches[source] = objects[source]
+                break
+    return matches
+
+
+def markdown_applicability(repo, base, target, path, old, current):
+    """Compare the narrow applicability premises of an existing Markdown exclusion."""
+    def held(reason):
+        return dict(state='REVIEW_REQUIRED',reason=reason)
+
+    obj = current.get(path)
+    if obj!=old.get(path) or not obj or obj['mode']!='100644':
+        return held('Markdown source or mode changed.')
+    if Path(path).suffix.lower()!='.md' or int(git(repo,'cat-file','-s',obj['oid']))>CAP:
+        return held('Artifact is outside the bounded Markdown review method.')
+    lines = git(repo,'cat-file','blob',obj['oid']).decode('utf-8-sig',errors='replace').splitlines()
+    if (not any(ATX.match(line) for _,line in document_lines(lines))
+            or (lines and lines[0].strip()=='---')
+            or any(re.match(r'\s*(?:<script\b|#!/|(?:`{3,}|~{3,})\{(?:exec|eval|code-cell)\b)',line,re.I)
+                   or '\x00' in line or '\ufffd' in line for line in lines)):
+        return held('Markdown may contain generated or executable inputs.')
+    after = markdown_consumers(repo,target,path,current)
+    before = after if base==target else markdown_consumers(repo,base,path,old)
+    return dict(state='UNCHANGED_EXCLUSION_PREMISES' if before==after else 'REVIEW_REQUIRED',
+                trackedLiteralConsumersBefore=before,trackedLiteralConsumersAfter=after,
+                limits='Computed, indirect, wildcard, and external consumers require separate evidence.')
 
 
 if __name__=='__main__':

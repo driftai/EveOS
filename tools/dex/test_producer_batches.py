@@ -47,6 +47,24 @@ class ProducerScopeRulesTest(unittest.TestCase):
                           'fragmentstatus':'UNKNOWN','referencefragmentstatus':'PASS'})
         self.assertIn('tools/dex/markdown_renderer.ps1',scope['evidence'])
 
+    def test_bound_fixture_pass_leaves_unmeasured_test_and_supersession_contracts_open(self):
+        from types import SimpleNamespace
+
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'example':[]},relationship_rows=lambda *_: [])
+        contract=dict(revision='current-source',evidenceKind='VALIDATED_FIXTURE_CONTRACT',
+                      entry='tools/smoke/example.js',fixture='controlled-recovery',gate='regressions',scope='recovery')
+        row=dict(id='example',path='js/example.js',revision='current-source',
+                 advisory=dict(nativeContracts=[contract],deprecationLines=[12]))
+        for kind in ('test-vitality','outdated-code'):
+            clause=methods.partial(row,kind)
+            self.assertEqual(clause['applicability'],'undetermined')
+            self.assertEqual(clause['observations']['current-fixture-1']['result'],'PASS')
+            self.assertEqual(clause['observations']['whole-clause-closure']['result'],'UNKNOWN')
+        contract['revision']='older-source'
+        with self.assertRaisesRegex(ValueError,'does not bind'):
+            methods.partial(row,'test-vitality')
+
     def test_catalog_scope_refuses_unreviewed_consumer_or_nested_fields(self):
         path='tools/fixtures/catalog.json'
         rule=CATALOGS[path]
