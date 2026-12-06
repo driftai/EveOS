@@ -117,6 +117,31 @@ async function verifyIndexedDbContracts(page) {
                 await db.get(knowledge)==='current');
             check('current-knowledge-remove',await db.remove(knowledge,
                 {ordinaryIntent:runtime.captureOrdinaryWriteIntent(knowledge)})===true && !await db.hasKey(knowledge));
+            const manager=window.StorageManager, alias='fixture_wikiEntries', keyName='global_'+alias;
+            const waitForDb=manager._waitForIndexedDb;
+            const submitted={entries:['original']};
+            let release;
+            manager._waitForIndexedDb=()=>new Promise(resolve=>{ release=()=>resolve(db); });
+            try {
+                const stale=manager.saveHeavyData(alias,{entries:['stale']});
+                runtime.retireOrdinaryWriteIntents();
+                release();
+                check('manager-retired-alias-refused',await stale===false && !await db.hasKey(keyName));
+                const current=manager.saveHeavyData(alias,submitted);
+                submitted.entries.push('edited after queueing');
+                release();
+                check('manager-alias-snapshot-persisted',await current===true &&
+                    JSON.stringify(await db.get(keyName))==='{"entries":["original"]}');
+                const remove=manager.deleteHeavyData(alias);
+                runtime.retireOrdinaryWriteIntents();
+                release();
+                check('manager-retired-alias-removal-refused',await remove===false && await db.hasKey(keyName));
+            } finally {
+                manager._waitForIndexedDb=waitForDb;
+                await db.remove(keyName);
+            }
+            check('manager-compatibility-durable-roundtrip',await manager.saveToCacheStore({entries:['fixture']}) &&
+                (await manager.loadFromCacheStore()).entries[0]==='fixture' && await manager.deleteHeavyData('wikiCacheStore'));
             const cache='wikiCacheStore', legacyKeys=[cache,'wikiDataStore','wikiEntries','fandomDomains',knowledge];
             for (const name of legacyKeys) if (localStorage.getItem(name)!==null)
                 throw Error('Legacy knowledge fixture requires empty storage');

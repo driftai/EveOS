@@ -49,7 +49,7 @@ DMImport.importData = function (file) {
 
     const reader = new FileReader();
 
-    reader.onload = e => {
+    reader.onload = async e => {
         try {
             const data = JSON.parse(e.target.result);
 
@@ -62,12 +62,19 @@ DMImport.importData = function (file) {
             const domainCount = (data.fandomDomains || []).length;
             const entryCount = (data.wikiEntries || []).length;
 
-            // Restore data
-            if (data.fandomDomains) StorageManager.saveFandomDomains(data.fandomDomains);
-            if (data.wikiEntries) StorageManager.saveWikiEntries(data.wikiEntries);
-            if (data.wikiDataStore) StorageManager.saveToDataStore(data.wikiDataStore);
-            if (data.wikiCacheStore) StorageManager.saveToCacheStore(data.wikiCacheStore);
-            if (data.wikiCategories) StorageManager.saveData('wikiCategories', data.wikiCategories);
+            const restore = {
+                fandomDomains: 'saveFandomDomains',
+                wikiEntries: 'saveWikiEntries',
+                wikiDataStore: 'saveToDataStore',
+                wikiCacheStore: 'saveToCacheStore',
+                wikiCategories: 'saveWikiCategories'
+            };
+            const results = await Promise.allSettled(Object.entries(restore)
+                .filter(([field]) => data[field])
+                .map(async ([field, method]) => await StorageManager[method](data[field])));
+            if (results.some(result => result.status !== 'fulfilled' || result.value !== true)) {
+                throw new Error('One or more imported sections could not be saved. Import may be partial.');
+            }
 
             // Update Global State & UI
             if (data.fandomDomains) {

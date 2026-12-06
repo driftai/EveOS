@@ -225,11 +225,15 @@ StorageManager._waitForIndexedDb = async function () {
 StorageManager._mutateHeavyData = async function(key, data, context, removal) {
     context = context || this.categoryContext || 'global';
     const prefixedKey = this._getPrefixedKey(key, context);
-    const managed = Object.values(this.KEYS).includes(key);
+    const fields = window.EveDataStore?.KNOWLEDGE_STORAGE_KEYS || Object.values(this.KEYS);
+    const managed = fields.includes(prefixedKey.slice(prefixedKey.lastIndexOf('_') + 1));
     const originalRuntime = window.EveStorageRuntime;
     try {
         const intent = managed ? originalRuntime?.captureOrdinaryWriteIntent?.(prefixedKey) : undefined;
         if (managed && !intent) return false;
+        if (managed && !removal && data !== undefined) {
+            data = typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data));
+        }
         const options = intent ? {ordinaryIntent:intent} : undefined;
         const previous = localStorage.getItem(prefixedKey);
         const db = await this._waitForIndexedDb();
@@ -397,22 +401,22 @@ StorageManager.loadWikiCategories = async function () {
 
 StorageManager.saveToDataStore = function (data) {
     if (window.SMWiki) return SMWiki.saveToDataStore(data);
-    return this.saveData(this.KEYS.WIKI_DATA_STORE, data, this.categoryContext);
+    return this.saveHeavyData(this.KEYS.WIKI_DATA_STORE, data, this.categoryContext);
 };
 
 StorageManager.loadFromDataStore = function () {
     if (window.SMWiki) return SMWiki.loadFromDataStore();
-    return this.loadData(this.KEYS.WIKI_DATA_STORE, {}, this.categoryContext);
+    return this.loadHeavyData(this.KEYS.WIKI_DATA_STORE, {}, this.categoryContext);
 };
 
 StorageManager.saveToCacheStore = function (data) {
     if (window.SMWiki) return SMWiki.saveToCacheStore(data);
-    return this.saveData(this.KEYS.WIKI_CACHE_STORE, data, this.categoryContext);
+    return this.saveHeavyData(this.KEYS.WIKI_CACHE_STORE, data, this.categoryContext);
 };
 
 StorageManager.loadFromCacheStore = function () {
     if (window.SMWiki) return SMWiki.loadFromCacheStore();
-    return this.loadData(this.KEYS.WIKI_CACHE_STORE, {}, this.categoryContext);
+    return this.loadHeavyData(this.KEYS.WIKI_CACHE_STORE, {}, this.categoryContext);
 };
 
 // Register

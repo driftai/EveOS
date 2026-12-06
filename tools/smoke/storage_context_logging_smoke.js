@@ -138,6 +138,35 @@ async function verifyLegacyWikiCallers() {
         'a legacy acknowledgement cannot settle into a replacement WikiManager');
 }
 
+async function verifyImportAcknowledgement() {
+    const {sandbox,manager}=loadManager(), notices=[], delayed=[];
+    const pending=[];
+    let nextResult=false, reloads=0;
+    let reader;
+    sandbox.FileReader=class { constructor() { reader=this; } readAsText() {} };
+    sandbox.DMUtils={showToast:(_message,level)=>notices.push(level)};
+    sandbox.location={reload:()=>{ reloads++; }};
+    sandbox.setTimeout=task=>delayed.push(task);
+    manager.saveWikiEntries=async ()=>true;
+    manager.saveWikiCategories=()=>new Promise(resolve=>pending.push(resolve));
+    const source='js/modules/features/scraper/data/data-manager-components/dm-import.js';
+    vm.runInContext(fs.readFileSync(path.join(ROOT,source),'utf8'),sandbox);
+    const wire=JSON.stringify({wikiEntries:[],wikiCategories:['fixture']});
+    for (const expected of ['error','success']) {
+        sandbox.DMImport.importData({name:'fixture.json'});
+        const completion=reader.onload({target:{result:wire}});
+        assert(notices.at(-1)==='info' && !delayed.length,'import waits for Store acknowledgment');
+        pending.shift()(nextResult);
+        await completion;
+        assert(notices.at(-1)===expected,'import reports the actual acknowledgment');
+        if (!nextResult) assert(!delayed.length && !sandbox.wikiEntries,'held import neither changes UI nor reloads');
+        nextResult=true;
+    }
+    assert(delayed.length===1 && Array.isArray(sandbox.wikiEntries),'acknowledged import publishes once');
+    delayed[0]();
+    assert(reloads===1,'acknowledged import reloads once');
+}
+
 async function main() {
     const { manager, logs } = loadManager();
 
@@ -182,6 +211,7 @@ async function main() {
 
     await verifyKnowledgeOwnership();
     await verifyLegacyWikiCallers();
+    await verifyImportAcknowledgement();
     console.log('STORAGE_CONTEXT_LOGGING_SMOKE_OK');
 }
 
