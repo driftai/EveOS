@@ -87,7 +87,10 @@
                 };
                 if (guarded) inspectSelectionJournal(store, result => commit(() =>
                     admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
-                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true)));
+                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) &&
+                    (options.batch === undefined || options.batch.every(row =>
+                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
+                        localStorage.getItem(row.key) === null))));
                 else inspectHeldBoundary(store, allowed => commit(() => allowed));
             });
         } catch (error) {
@@ -221,6 +224,16 @@
         },
         set: async function(key, value, options = {}) {
             return mutateRecord(this,key,options,store=>store.put(value,key),'set');
+        },
+        setKnowledgeBatch: async function(rows) {
+            if (!Array.isArray(rows) || !rows.length || rows.length > 5 || rows.some(row =>
+                !row || typeof row.key !== 'string' || !window.StorageManager?.isManagedKnowledgeKey?.(row.key) ||
+                protectedArchive(row.key) || row.key === TERMINAL_STAGE)) return false;
+            const batch = rows.map(({key,value,intent}) => ({key,value,intent}));
+            if (new Set(batch.map(row => row.key)).size !== batch.length) return false;
+            return mutateRecord(this,batch[0].key,{requireSelectionAdmission:true,batch},store => {
+                for (const row of batch) store.put(row.value,row.key);
+            },'setKnowledgeBatch');
         },
 
         // Compare, archive and commit in one strict transaction. Archive keys

@@ -147,8 +147,11 @@ async function verifyImportAcknowledgement() {
     sandbox.DMUtils={showToast:(_message,level)=>notices.push(level)};
     sandbox.location={reload:()=>{ reloads++; }};
     sandbox.setTimeout=task=>delayed.push(task);
-    manager.saveWikiEntries=async ()=>true;
-    manager.saveWikiCategories=()=>new Promise(resolve=>pending.push(resolve));
+    sandbox.EveStorageRuntime={captureOrdinaryWriteIntent:key=>({key})};
+    sandbox.IDBStore={setKnowledgeBatch:rows=>new Promise(resolve=>{
+        assert(rows.length===2 && rows.every(row=>row.intent.key===row.key),'both sections share one guarded batch');
+        pending.push(resolve);
+    })};
     const source='js/modules/features/scraper/data/data-manager-components/dm-import.js';
     vm.runInContext(fs.readFileSync(path.join(ROOT,source),'utf8'),sandbox);
     const wire=JSON.stringify({wikiEntries:[],wikiCategories:['fixture']});

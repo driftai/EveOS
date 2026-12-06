@@ -142,6 +142,18 @@ async function verifyIndexedDbContracts(page) {
             }
             check('manager-compatibility-durable-roundtrip',await manager.saveToCacheStore({entries:['fixture']}) &&
                 (await manager.loadFromCacheStore()).entries[0]==='fixture' && await manager.deleteHeavyData('wikiCacheStore'));
+            const importKeys=['test_import_wikiEntries','test_import_wikiCategories'];
+            const batch=importKeys.map(key=>({key,value:'original',intent:runtime.captureOrdinaryWriteIntent(key)}));
+            check('managed-import-commits-together',await db.setKnowledgeBatch(batch) &&
+                (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
+            localStorage.setItem(importKeys[1],'legacy predecessor');
+            check('managed-import-refusal-keeps-both-sections',await db.setKnowledgeBatch(batch.map(row=>({...row,value:'new'})))===false &&
+                (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
+            localStorage.removeItem(importKeys[1]);
+            check('managed-import-transaction-aborts-all-puts',await db.setKnowledgeBatch([
+                {...batch[0],value:'must roll back'}, {...batch[1],value:()=>{}}
+            ])===false && (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
+            await Promise.all(importKeys.map(key=>db.remove(key)));
             const protectedCache='cache_dex-fixture_wikiEntries', ordinaryCache='cache_dex-fixture_page';
             localStorage.setItem(protectedCache,'known');
             localStorage.setItem(ordinaryCache,'temporary');

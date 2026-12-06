@@ -47,7 +47,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/search/shared/thumbnail-loader.js?v=8cfff48e574a",
     "js/modules/features/scraper/data/data-manager-components/dm-utils.js?v=84137ca7a9c7",
     "js/modules/features/scraper/data/data-manager-components/dm-export.js?v=ec0d8c1c9510",
-    "js/modules/features/scraper/data/data-manager-components/dm-import.js?v=3e77686950fb",
+    "js/modules/features/scraper/data/data-manager-components/dm-import.js?v=575c88c85629",
     "js/modules/features/scraper/data/data-manager-components/dm-reset.js?v=75bd8df29c6b",
     "js/modules/features/scraper/data/data-manager.js?v=fe4732ecbbd2",
     "js/modules/features/scraper/wiki/fandom-domains/fandom-domains-components/fd-storage.js?v=81e69cd35456",
