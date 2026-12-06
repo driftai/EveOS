@@ -88,9 +88,10 @@ const measured = [...changed]
 
 function findGrowthViolations(entries, base) {
     return entries
-        .filter(({ after }) => after > SOFT_MAX_LINES)
-        .map((entry) => Object.assign(entry, { before: baseLines(base, entry.relative) }))
-        .filter(({ after, before }) => after > before);
+        .map((entry) => entry.after > SOFT_MAX_LINES
+            ? Object.assign(entry, { before: baseLines(base, entry.relative) })
+            : entry)
+        .filter((entry) => entry.after > SOFT_MAX_LINES && entry.after > entry.before);
 }
 
 const violations = findGrowthViolations(measured, mergeBase);
