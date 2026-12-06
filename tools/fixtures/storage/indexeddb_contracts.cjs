@@ -109,6 +109,14 @@ async function verifyIndexedDbContracts(page) {
             check('conditional-duplicate-key-refused',await db.setIf(key,'invalid',()=>true,{absentKeys:[key]})===false &&
                 !await db.hasKey(key));
             check('durable-sentinel',await db.set(key,'durable'));
+            const knowledge='fixture_wikiCacheStore', runtime=window.EveStorageRuntime;
+            const retired=runtime.captureOrdinaryWriteIntent(knowledge);
+            check('guarded-knowledge-write',await db.set(knowledge,'current',{ordinaryIntent:retired}));
+            runtime.retireOrdinaryWriteIntents();
+            check('retired-knowledge-remove-refused',await db.remove(knowledge,{ordinaryIntent:retired})===false &&
+                await db.get(knowledge)==='current');
+            check('current-knowledge-remove',await db.remove(knowledge,
+                {ordinaryIntent:runtime.captureOrdinaryWriteIntent(knowledge)})===true && !await db.hasKey(knowledge));
             check('conditional-companion-fault-rolls-back',
                 await db.setIf(key,'new',value=>value==='durable',
                     {backupKey:'fixture-rollback',companion:{key:'fixture-companion',value:()=>{},accept:()=>true}})===false &&

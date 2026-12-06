@@ -70,6 +70,34 @@
         return true;
     }
 
+    async function mutateRecord(owner, key, options, write, method) {
+        if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
+        const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined;
+        try {
+            const db = await owner.init();
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readwrite'), store = tx.objectStore(STORE_NAME);
+                let written = false;
+                tx.oncomplete = () => resolve(written);
+                tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB ' + method + ' failed'));
+                const commit = accepted => {
+                    try {
+                        if (accepted()) { write(store); written = true; }
+                    } catch (error) { tx.abort(); reject(error); }
+                };
+                if (guarded) inspectSelectionJournal(store, result => commit(() =>
+                    admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
+                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true)));
+                else inspectHeldBoundary(store, allowed => commit(() => allowed));
+            });
+        } catch (error) {
+            owner._available = false;
+            owner._lastError = error;
+            console.warn('IDBStore.' + method + ' failed:', error);
+            return false;
+        }
+    }
+
     function readValue(db, requestFor) {
         return new Promise((resolve,reject) => {
             const store = db.transaction(STORE_NAME,'readonly').objectStore(STORE_NAME);
@@ -192,31 +220,7 @@
             } catch { return null; }
         },
         set: async function(key, value, options = {}) {
-            if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
-            const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined;
-            try {
-                const db = await this.init();
-                return await new Promise((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readwrite');
-                    const store = tx.objectStore(STORE_NAME);
-                    let written = false;
-                    tx.oncomplete = () => resolve(written);
-                    tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
-                    tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
-                    const put = () => { store.put(value, key); written = true; };
-                    if (!guarded) { inspectHeldBoundary(store, ok => { try { if (ok) put(); } catch (e) { tx.abort(); reject(e); } }); return; }
-                    inspectSelectionJournal(store, result => {
-                        try {
-                            if (admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined || window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true)) put();
-                        } catch (error) { tx.abort(); reject(error); }
-                    });
-                });
-            } catch (error) {
-                this._available = false;
-                this._lastError = error;
-                console.warn('IDBStore.set failed:', error);
-                return false;
-            }
+            return mutateRecord(this,key,options,store=>store.put(value,key),'set');
         },
 
         // Compare, archive and commit in one strict transaction. Archive keys
@@ -356,25 +360,8 @@
                 return false;
             }
         },
-        remove: async function(key) {
-            if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
-            try {
-                const db = await this.init();
-                return await new Promise((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readwrite');
-                    const store = tx.objectStore(STORE_NAME);
-                    let removed = false;
-                    inspectHeldBoundary(store, ok => { if (ok) { store.delete(key); removed = true; } });
-                    tx.oncomplete = () => resolve(removed);
-                    tx.onabort = () => reject(tx.error || new Error('IndexedDB removal aborted'));
-                    tx.onerror = () => reject(tx.error || new Error('IndexedDB removal failed'));
-                });
-            } catch (error) {
-                this._available = false;
-                this._lastError = error;
-                console.warn('IDBStore.remove failed:', error);
-                return false;
-            }
+        remove: async function(key, options = {}) {
+            return mutateRecord(this,key,options,store=>store.delete(key),'remove');
         },
 
         // Destructive wipe is not a recovery action. Check the journal and

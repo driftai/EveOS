@@ -29,9 +29,11 @@ function assert(condition, message) {
 
 function loadManager() {
     const logs = [];
+    const persisted = new Map();
     const sandbox = {
         console: { log: (m) => logs.push(String(m)), warn() {}, error() {} },
-        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        localStorage: { getItem: key => persisted.get(key) ?? null,
+            setItem: (key,value) => persisted.set(key,String(value)), removeItem: key => persisted.delete(key) },
         CustomEvent: function () {},
         setTimeout, clearTimeout
     };
@@ -42,11 +44,59 @@ function loadManager() {
     const contextLines = () => logs.filter((line) => line.includes('Context set to'));
     return {
         manager: sandbox.StorageManager,
+        sandbox,
         logs: { get length() { return contextLines().length; }, at: (i) => contextLines()[i] }
     };
 }
 
-function main() {
+async function verifyKnowledgeOwnership() {
+    const {manager,sandbox} = loadManager(), writes = [];
+    const key = 'global_wikiCacheStore';
+    const cache = sandbox.localStorage;
+    const active = new WeakMap();
+    const db = {
+        async set(name,value,options) { writes.push([name,value,options.ordinaryIntent]); return true; },
+        async remove(name,options) { writes.push([name,'remove',options.ordinaryIntent]); return true; }
+    };
+    sandbox.IDBStore = db;
+    sandbox.EveStorageRuntime = {
+        captureOrdinaryWriteIntent(name) {
+            const intent = {};
+            active.set(intent,{name,owner:sandbox.IDBStore});
+            return intent;
+        },
+        isOrdinaryWriteIntentCurrent(intent,name) {
+            const original = active.get(intent);
+            return original?.name===name && original.owner===sandbox.IDBStore;
+        },
+        withAcknowledgedLocalGuard(owner,task,intent,name) {
+            return owner===sandbox.IDBStore && this.isOrdinaryWriteIntentCurrent(intent,name) && task();
+        }
+    };
+    let resolve;
+    manager._waitForIndexedDb = () => new Promise(done => { resolve=done; });
+    const deferred = manager.saveHeavyData('wikiCacheStore',{old:true});
+    sandbox.IDBStore = {...db};
+    resolve(sandbox.IDBStore);
+    assert(await deferred===false && writes.length===0,'queued write cannot acquire a replacement owner');
+    const delayedRemoval = manager.deleteHeavyData('wikiCacheStore');
+    sandbox.IDBStore = db;
+    resolve(db);
+    assert(await delayedRemoval===false && writes.length===0,'queued removal cannot acquire a replacement owner');
+    manager._waitForIndexedDb = async () => db;
+    cache.setItem(key,'predecessor');
+    assert(await manager.saveHeavyData('wikiCacheStore',{current:true})===true && cache.getItem(key)===null,
+        'current owner commits and acknowledges the predecessor');
+    assert(active.get(writes[0][2])?.name===key,'durable save receives the original scoped intent');
+    cache.setItem(key,'predecessor');
+    assert(await manager.deleteHeavyData('wikiCacheStore')===true && cache.getItem(key)===null &&
+        active.get(writes[1][2])?.name===key,'current removal keeps the original scoped intent through settlement');
+    db.set = async () => { cache.setItem(key,'newer predecessor'); return true; };
+    assert(await manager.saveHeavyData('wikiCacheStore',{current:true})===false &&
+        cache.getItem(key)==='newer predecessor','acknowledgment cannot delete a changed mirror');
+}
+
+async function main() {
     const { manager, logs } = loadManager();
 
     // ---- a real change is still reported; you must be able to see the context move ----
@@ -88,8 +138,8 @@ function main() {
     assert(manager._getPrefixedKey('wikiEntries') === 'global_wikiEntries',
         'a cleared context falls back to the global prefix rather than crashing');
 
-    console.log(`storage context logging OK — 400 push/pops logged 0 lines, real changes still logged`);
+    await verifyKnowledgeOwnership();
     console.log('STORAGE_CONTEXT_LOGGING_SMOKE_OK');
 }
 
-main();
+main().catch(error=>{ console.error(error.message); process.exitCode=1; });

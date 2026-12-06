@@ -220,35 +220,42 @@ StorageManager._waitForIndexedDb = async function () {
     return window.IDBStore;
 };
 
-// An acknowledged mutation may settle only the original local predecessor.
-StorageManager._settleHeavyLocal = async function (db, prefixedKey, previous, task) {
-    return await window.EveStorageRuntime?.withAcknowledgedLocalGuard?.(db, () => {
-        if (localStorage.getItem(prefixedKey) !== previous) return false;
-        return task();
-    }) === true;
-};
-
-/** Save heavy data. An explicit IDB refusal is not a local fallback grant. */
-StorageManager.saveHeavyData = async function(key, data, context = null) {
+// Managed knowledge writes keep the original owner through delayed startup,
+// the durable transaction, and settlement of the local predecessor.
+StorageManager._mutateHeavyData = async function(key, data, context, removal) {
     context = context || this.categoryContext || 'global';
     const prefixedKey = this._getPrefixedKey(key, context);
+    const managed = Object.values(this.KEYS).includes(key);
+    const originalRuntime = window.EveStorageRuntime;
     try {
+        const intent = managed ? originalRuntime?.captureOrdinaryWriteIntent?.(prefixedKey) : undefined;
+        if (managed && !intent) return false;
+        const options = intent ? {ordinaryIntent:intent} : undefined;
         const previous = localStorage.getItem(prefixedKey);
         const db = await this._waitForIndexedDb();
-        if (!db) return await window.EveStorageRuntime?.withOrdinaryFallbackGuard?.(() => {
+        const runtime = window.EveStorageRuntime;
+        if (managed && (runtime !== originalRuntime || !runtime.isOrdinaryWriteIntentCurrent(intent,prefixedKey))) return false;
+        if (!db) return await runtime?.withOrdinaryFallbackGuard?.(() => {
             if (window.IDBStore || localStorage.getItem(prefixedKey) !== previous) return false;
-            return this.saveData(key, data, context);
-        }) === true;
-        if (await db.set(prefixedKey, data) !== true) return false;
-        return await this._settleHeavyLocal(db, prefixedKey, previous, () => {
+            return removal ? this.deleteData(key,context) : this.saveData(key,data,context);
+        },intent,prefixedKey) === true;
+        const committed = removal ? await db.remove(prefixedKey,options) : await db.set(prefixedKey,data,options);
+        if (committed !== true) return false;
+        return await runtime?.withAcknowledgedLocalGuard?.(db, () => {
+            if (localStorage.getItem(prefixedKey) !== previous) return false;
+            if (removal) return this.deleteData(key,context,{backend:'indexeddb'});
             localStorage.removeItem(prefixedKey);
-            this._emitCacheMutation('write', key, context, 'indexeddb');
+            this._emitCacheMutation('write',key,context,'indexeddb');
             return true;
-        });
+        },intent,prefixedKey) === true;
     } catch (error) {
         console.warn(`StorageManager (IDB): Save held for ${key}`, error);
         return false;
     }
+};
+
+StorageManager.saveHeavyData = function(key,data,context = null) {
+    return this._mutateHeavyData(key,data,context,false);
 };
 
 /** Load heavy data, retaining the scoped context across deferred startup. */
@@ -274,22 +281,8 @@ StorageManager.saveDataAsync = StorageManager.saveHeavyData;
 /**
  * Delete heavy data from IndexedDB asynchronously
  */
-StorageManager.deleteHeavyData = async function(key) {
-    const context = this.categoryContext || 'global';
-    const prefixedKey = this._getPrefixedKey(key, context);
-    try {
-        const previous = localStorage.getItem(prefixedKey), db = await this._waitForIndexedDb();
-        if (!db) return await window.EveStorageRuntime?.withOrdinaryFallbackGuard?.(() => {
-            if (window.IDBStore || localStorage.getItem(prefixedKey) !== previous) return false;
-            return this.deleteData(key, context);
-        }) === true;
-        if (await db.remove(prefixedKey) !== true) return false;
-        return await this._settleHeavyLocal(db, prefixedKey, previous,
-            () => this.deleteData(key, context, { backend: 'indexeddb' }));
-    } catch (error) {
-        console.warn(`StorageManager (IDB): Delete held for ${key}`, error);
-        return false;
-    }
+StorageManager.deleteHeavyData = function(key) {
+    return this._mutateHeavyData(key,undefined,null,true);
 };
 
 /**
