@@ -174,7 +174,9 @@
                     lastUpdate: data.lastUpdate || new Date().toISOString()
                 };
                 if (typeof window.StorageManager?.saveHeavyData === 'function') {
-                    await StorageManager.saveHeavyData('wikiCacheStore',WikiManager.wikiCacheStore);
+                    StorageManager.saveHeavyData('wikiCacheStore',WikiManager.wikiCacheStore).then(saved => {
+                        if (!saved) console.warn('WikiEntries: Cache fallback save held');
+                    });
                 }
             }
 
@@ -234,9 +236,10 @@
 
         // Helper to save entries to storage
         saveEntries: async function (entries) {
+            const manager = window.WikiManager;
             const physicalKey = window.StorageManager?._getPrefixedKey?.('wikiEntries') || 'wikiEntries';
             const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('wikiEntries', () => entries,physicalKey);
-            if (saved && window.WikiManager) WikiManager.wikiEntries = entries;
+            if (saved && manager && manager === window.WikiManager) manager.wikiEntries = entries;
             return saved === true;
         }
     };

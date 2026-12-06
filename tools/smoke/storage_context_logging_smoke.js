@@ -96,6 +96,48 @@ async function verifyKnowledgeOwnership() {
         cache.getItem(key)==='newer predecessor','acknowledgment cannot delete a changed mirror');
 }
 
+async function verifyLegacyWikiCallers() {
+    const {sandbox}=loadManager(), notices=[];
+    const root='js/modules/features/scraper/';
+    const load=source=>vm.runInContext(fs.readFileSync(path.join(ROOT,root,source),'utf8'),sandbox);
+    const save=(key,update)=>{
+        const prior=sandbox.localStorage.getItem(key);
+        const next=update(JSON.parse(prior));
+        if (next===undefined) return false;
+        sandbox.localStorage.setItem(key,JSON.stringify(next));
+        return true;
+    };
+    sandbox.confirm=()=>true;
+    sandbox.alert=message=>notices.push(message);
+    sandbox.WikiManager={fandomDomains:[],_notify:message=>notices.push(message)};
+    load('wiki/fandom-domains/fandom-domains-components/fd-storage.js');
+    load('wiki/wiki-cache-manager/wiki-cache-manager-components/wcm-storage.js');
+    load('core/emergency-fallbacks/components/ef-content.js');
+    sandbox.EmergencyFallbacksContent._ensureDirectAddWikiEntry();
+    sandbox.EveStorageRuntime={updateLegacyKnowledge:async ()=>false};
+    assert(!await sandbox.FandomDomainsStorage.saveDomains(['unsafe']) &&
+        sandbox.WikiManager.fandomDomains.length===0,'a refused domain save leaves the current list intact');
+    await sandbox.directAddWikiEntry('Fixture');
+    assert(notices.at(-1).includes('could not be saved') && sandbox.localStorage.getItem('wikiEntries')===null,
+        'an emergency add reports refusal and leaves storage untouched');
+    let acknowledge;
+    sandbox.EveStorageRuntime.updateLegacyKnowledge=(key,update)=>new Promise(resolve=>{
+        acknowledge=()=>resolve(save(key,update));
+    });
+    const removed=sandbox.WikiCacheManagerStorage.clearFandomCache('selected');
+    sandbox.localStorage.setItem('wikiDataStore','{"searchResults":{"selected":1,"keep":2}}');
+    assert(notices.length===1,'a deferred cache clear waits for durable acknowledgement');
+    acknowledge();
+    assert(await removed && notices.length===2 &&
+        sandbox.localStorage.getItem('wikiDataStore')==='{"searchResults":{"keep":2}}','cache clear keeps other domains');
+    const original=sandbox.WikiManager;
+    const pending=sandbox.FandomDomainsStorage.saveDomains(['fixture']);
+    sandbox.WikiManager={fandomDomains:[]};
+    acknowledge();
+    assert(await pending && sandbox.WikiManager.fandomDomains.length===0 && original.fandomDomains.length===0,
+        'a legacy acknowledgement cannot settle into a replacement WikiManager');
+}
+
 async function main() {
     const { manager, logs } = loadManager();
 
@@ -139,6 +181,7 @@ async function main() {
         'a cleared context falls back to the global prefix rather than crashing');
 
     await verifyKnowledgeOwnership();
+    await verifyLegacyWikiCallers();
     console.log('STORAGE_CONTEXT_LOGGING_SMOKE_OK');
 }
 
