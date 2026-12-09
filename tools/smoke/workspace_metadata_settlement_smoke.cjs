@@ -1,5 +1,4 @@
 'use strict';
-
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +9,7 @@ const { browserFixtureCapture } = require('../dex/qualification_browser_capture.
 const {verifyIndexedDbContracts,observedOpen,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,
     verifyLegacySettlementFaults,verifyWorkspaceMetadataReads} = require('../fixtures/storage/indexeddb_contracts.cjs');
 const {exerciseEmptyMetadata,exerciseRejectedSettlementInputs,verifyWithoutPageLocation} = require('../fixtures/storage/workspace_metadata_inputs.cjs');
-const {storageBoundary} = require('../fixtures/storage/workspace_metadata_isolation.cjs');
+const {storageBoundary,reviewedRestoreAfterTabLoss} = require('../fixtures/storage/workspace_metadata_isolation.cjs');
 const root = path.resolve(__dirname,'../..');
 const output = process.env.EVEOS_STORAGE_FIXTURE_OUTPUT ? path.resolve(process.env.EVEOS_STORAGE_FIXTURE_OUTPUT) :
     path.join(root,'data/runtime/smoke-results');
@@ -427,8 +426,9 @@ async function runWithIndexedDbContracts(browser,label,address,capture) {
             file:await storageBoundary(browser,{source:file,destination:file},hooks),
             sameOriginScopes:await storageBoundary(browser,{source:origin,destination:origin+'-sibling'},hooks)
         };
+        const interruptedRestore={http:await reviewedRestoreAfterTabLoss(browser,origin,hooks),file:await reviewedRestoreAfterTabLoss(browser,file,hooks)};
         capture.finish();
-        fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows,isolation},null,2));
+        fs.writeFileSync(evidence,JSON.stringify({status:'PASS',rows,isolation,interruptedRestore},null,2));
         console.log('WORKSPACE_METADATA_SETTLEMENT_PASS http=1 file=1');
     } catch (error) {
         fs.writeFileSync(evidence,JSON.stringify({status:'FAILED',reason:String(error.stack||error)},null,2));

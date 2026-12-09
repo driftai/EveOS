@@ -107,4 +107,43 @@ async function storageBoundary(browser, addresses, hooks) {
     }
 }
 
-module.exports = {storageBoundary};
+async function reviewedRestoreAfterTabLoss(browser,address,hooks) {
+    const context=await browser.newContext({serviceWorkers:'block'});
+    try {
+        if (new URL(address).protocol==='http:') await hooks.route(context,[address]);
+        const first=await openFixturePage(context);
+        await hooks.init(first,address);
+        const start=first.evaluate(async () => {
+            const db=window.IDBStore, apply=window.EveDataStore.applyKnowledgeState, commit=db.setKnowledgeBatch;
+            const scope='cold_reviewed', removed=scope+'_wikiEntries', keep=scope+'_wikiCategories';
+            if (!await db.set(removed,['prior']) || !await db.set('cold_neighbor_wikiEntries',['untouched']))
+                throw Error('Could not prepare the cold restore');
+            db.setKnowledgeBatch=async function (rows) {
+                window.__fixtureCommitted=await commit.call(this,rows);
+                return new Promise(()=>{});
+            };
+            return apply({scopedStorage:{[scope]:{wikiCategories:['target']}}},scope,{confirmed:true,before:{wikiEntries:['prior']}});
+        }).then(()=> 'ACKNOWLEDGED',()=> 'TAB_CLOSED');
+        await first.waitForFunction(()=>window.__fixtureCommitted===true);
+        await first.close();
+        assert.equal(await start,'TAB_CLOSED');
+
+        const reopened=await openFixturePage(context);
+        await hooks.init(reopened,address);
+        const settled=await reopened.evaluate(async () => {
+            const db=window.IDBStore, scope='cold_reviewed';
+            const put=IDBObjectStore.prototype.put, del=IDBObjectStore.prototype.delete;
+            try {
+                IDBObjectStore.prototype.put=IDBObjectStore.prototype.delete=()=>{ throw Error('Cold retry must not mutate'); };
+                const result=await window.EveDataStore.applyKnowledgeState({scopedStorage:{[scope]:{wikiCategories:['target']}}},
+                    scope,{confirmed:true,before:{wikiEntries:['prior']}});
+                return {acknowledged:result,removed:!await db.hasKey(scope+'_wikiEntries'),
+                    target:await db.get(scope+'_wikiCategories'),neighbor:await db.get('cold_neighbor_wikiEntries')};
+            } finally { IDBObjectStore.prototype.put=put; IDBObjectStore.prototype.delete=del; }
+        });
+        assert.deepEqual(settled,{acknowledged:true,removed:true,target:['target'],neighbor:['untouched']});
+        return {closedBeforeCallerAcknowledgement:true,confirmedInFreshTab:true,noRetryMutation:true,neighborUnchanged:true};
+    } finally { await context.close(); }
+}
+
+module.exports = {storageBoundary,reviewedRestoreAfterTabLoss};
