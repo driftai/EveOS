@@ -65,10 +65,31 @@
         }
     }
 
-    // A matching mirror can remain available if the process stops after the durable commit.
-    function matchesKnowledgeImportMirror(key, value) {
+    function prepareKnowledgeImportBatch(rows) {
+        const manager = window.StorageManager;
+        if (!Array.isArray(rows) || !rows.length || rows.length > 5 || rows.some(row =>
+            !row || typeof row.key !== 'string' || !manager?.isManagedKnowledgeKey?.(row.key)
+            || (Object.hasOwn(row,'remove') && typeof row.remove !== 'boolean')
+            || (row.remove === true && Object.hasOwn(row,'value')))) return null;
+        const batch = rows.map(({key,value,intent,remove}) => ({key,value,intent,remove:remove === true}));
+        if (new Set(batch.map(row => row.key)).size !== batch.length) return null;
+        if (batch.some(row=>row.remove)) {
+            // Mixed replacement is modeled only for one explicit non-global
+            // knowledge scope. Global and search aliases need wider witnesses.
+            const fields = new Set(Object.values(manager.KEYS || {}));
+            const scope = key => key.slice(0,key.lastIndexOf('_'));
+            const name = scope(batch[0].key);
+            if (!/^[a-z0-9][a-z0-9_-]*$/.test(name) || name === 'global'
+                || batch.some(row=>scope(row.key)!==name || !fields.has(row.key.slice(name.length+1)))) return null;
+        }
+        return batch;
+    }
+
+    // Never let a deleted record reappear through an unretired legacy mirror.
+    function matchesKnowledgeImportMirror(key, value, remove = false) {
         const raw = localStorage.getItem(key);
         if (raw === null) return true;
+        if (remove) return false;
         try {
             const decoded = smartDecompress(raw);
             return typeof decoded === 'string' && JSON.stringify(JSON.parse(decoded)) === JSON.stringify(value);
@@ -82,6 +103,7 @@
         smartDecompress,
         cloneStoredValue,
         matchesKnowledgeImportMirror,
+        prepareKnowledgeImportBatch,
         sharedReady: true
     });
 })();

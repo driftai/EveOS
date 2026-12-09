@@ -160,7 +160,30 @@ async function verifyIndexedDbContracts(page) {
             runtime.retireOrdinaryWriteIntents();
             check('managed-import-retired-batch-refused',await db.setKnowledgeBatch(batch)===false &&
                 (await Promise.all(importKeys.map(key=>db.get(key)))).every(value=>value==='original'));
-            await Promise.all(importKeys.map(key=>db.remove(key)));
+            const [keepKey,dropKey]=importKeys;
+            const row=(key,operation)=>({key,intent:runtime.captureOrdinaryWriteIntent(key),...operation});
+            const mixed=(value)=>[row(dropKey,{remove:true}),row(keepKey,{value})];
+            const neighbor='test_import_other_wikiEntries';
+            await db.set(neighbor,'unrelated');
+            try {
+                localStorage.setItem(dropKey,JSON.stringify('original'));
+                check('scoped-replace-legacy-delete-conflict-held',await db.setKnowledgeBatch(mixed('new'))===false
+                    && await db.get(dropKey)==='original' && await db.get(keepKey)==='original');
+                localStorage.removeItem(dropKey);
+                check('scoped-replace-cross-scope-held',await db.setKnowledgeBatch([row(dropKey,{remove:true}),
+                    row(neighbor,{value:'not allowed'})])===false && await db.get(neighbor)==='unrelated');
+                check('scoped-replace-write-failure-rolls-back-delete',await db.setKnowledgeBatch(mixed(()=>{}))===false
+                    && await db.get(dropKey)==='original' && await db.get(keepKey)==='original');
+                const stale=mixed('stale');
+                runtime.retireOrdinaryWriteIntents();
+                check('scoped-replace-stale-intent-held',await db.setKnowledgeBatch(stale)===false
+                    && await db.get(dropKey)==='original' && await db.get(keepKey)==='original');
+                check('scoped-replace-commits-exact-scope',await db.setKnowledgeBatch(mixed('new'))
+                    && !await db.hasKey(dropKey) && await db.get(keepKey)==='new' && await db.get(neighbor)==='unrelated');
+            } finally {
+                localStorage.removeItem(dropKey);
+                await Promise.all([...importKeys,neighbor].map(key=>db.remove(key)));
+            }
             const protectedCache='cache_dex-fixture_wikiEntries', ordinaryCache='cache_dex-fixture_page';
             localStorage.setItem(protectedCache,'known');
             localStorage.setItem(ordinaryCache,'temporary');

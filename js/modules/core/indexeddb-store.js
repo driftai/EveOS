@@ -90,7 +90,7 @@
                         window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) &&
                     (options.batch === undefined || options.batch.every(row =>
                         window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
-                        window.EveStorageRuntime?.matchesKnowledgeImportMirror?.(row.key,row.value) === true))));
+                        window.EveStorageRuntime?.matchesKnowledgeImportMirror?.(row.key,row.value,row.remove) === true))));
                 else inspectHeldBoundary(store, allowed => commit(() => allowed));
             });
         } catch (error) {
@@ -226,13 +226,10 @@
             return mutateRecord(this,key,options,store=>store.put(value,key),'set');
         },
         setKnowledgeBatch: async function(rows) {
-            if (!Array.isArray(rows) || !rows.length || rows.length > 5 || rows.some(row =>
-                !row || typeof row.key !== 'string' || !window.StorageManager?.isManagedKnowledgeKey?.(row.key) ||
-                protectedArchive(row.key) || row.key === TERMINAL_STAGE)) return false;
-            const batch = rows.map(({key,value,intent}) => ({key,value,intent}));
-            if (new Set(batch.map(row => row.key)).size !== batch.length) return false;
+            const batch = window.EveStorageRuntime?.prepareKnowledgeImportBatch?.(rows);
+            if (!batch || batch.some(row=>protectedArchive(row.key) || row.key === TERMINAL_STAGE)) return false;
             return mutateRecord(this,batch[0].key,{requireSelectionAdmission:true,batch},store => {
-                for (const row of batch) store.put(row.value,row.key);
+                for (const row of batch) row.remove ? store.delete(row.key) : store.put(row.value,row.key);
             },'setKnowledgeBatch');
         },
 
