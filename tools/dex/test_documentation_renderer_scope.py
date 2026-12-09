@@ -102,16 +102,30 @@ class MarkdownRendererScopeTest(unittest.TestCase):
                '<!-- '+f'{tick}python {path} --ignored{tick}'+' -->','',
                f'{tick}python {path} --valid && unrelated{tick}']
         result=command_references(lines,{path:{'mode':'100644'}},
-                                  lambda _: "parser.add_argument('--valid')")
+                                  lambda _: "import argparse\np=argparse.ArgumentParser()\np.add_argument('-v','--valid')\np.parse_args()")
         self.assertEqual(result,[dict(path=path,line=1,options=['--stale','--valid'],
-                                      observed=['--valid'],unconfirmed=['--stale'])])
+                                      observed=['--valid'],absent=['--stale'],unconfirmed=[])])
 
     def test_cli_references_read_shell_examples_without_treating_all_fences_as_commands(self):
         path='tools/fixture.py'
         lines=['~~~powershell',f'python -B {path} --valid','~~~','~~~text',
                f'python {path} --unrelated','~~~']
         hits=command_references(lines,{path:{'mode':'100644'}},lambda _: "parser.add_argument('--valid')")
-        self.assertEqual(hits,[dict(path=path,line=2,options=['--valid'],observed=['--valid'],unconfirmed=[])])
+        self.assertEqual(hits,[dict(path=path,line=2,options=['--valid'],observed=[],absent=[],unconfirmed=['--valid'])])
+
+    def test_cli_option_ownership_is_bound_to_the_parser_that_consumes_the_command(self):
+        path='tools/fixture.py'
+        prefixes="import argparse\np=argparse.ArgumentParser()\nother=argparse.ArgumentParser()\n"
+        sources=[
+            (prefixes+"other.add_argument('--flag')\np.parse_args()", [], ['--flag'], []),
+            (prefixes+"p.add_argument('--flag')\np.parse_args()", ['--flag'], [], []),
+            (prefixes+"install(p)\np.parse_args()", [], [], ['--flag']),
+            (prefixes+"p=other\nother.add_argument('--flag')\np.parse_args()", [], [], ['--flag']),
+        ]
+        for source,observed,absent,unknown in sources:
+            with self.subTest(source=source):
+                row,=command_references([f'python {path} --flag'],{path:{'mode':'100644'}},lambda _: source)
+                self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),(observed,absent,unknown))
 
     def test_same_line_code_uses_matching_delimiters_without_creating_paths(self):
         tick = BACKTICK

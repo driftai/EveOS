@@ -112,6 +112,40 @@ def inline_code_mask(line):
     return ''.join([*parts,line[offset:]])
 
 
+def literal_cli_options(source):
+    # An exhaustive negative requires a complete literal parser population.
+    try:
+        body = ast.parse(source).body
+    except (ValueError,SyntaxError,UnicodeError,RecursionError):
+        return None
+    if body and isinstance(body[0],ast.Expr) and isinstance(body[0].value,ast.Constant):
+        body = body[1:]
+    match body:
+        case [ast.Import(names=[ast.alias(name='argparse',asname=None)]), *steps,
+              ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=owner),attr='parse_args'),
+                                      args=[],keywords=[]))]:
+            pass
+        case _:
+            return None
+    parsers = {}
+    for statement in steps:
+        match statement:
+            case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'),args=[],keywords=[])):
+                if name=='argparse' or name in parsers:
+                    return None
+                parsers[name] = {'--help'}
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver),attr='add_argument'),
+                                        args=args,keywords=keywords)) if receiver in parsers:
+                if (not args or any(not isinstance(a,ast.Constant) or not isinstance(a.value,str) for a in args)
+                        or any(k.arg is None or not isinstance(k.value,ast.Constant) for k in keywords)):
+                    return None
+                parsers[receiver].update(a.value for a in args if a.value.startswith('--'))
+            case _:
+                return None
+    return parsers.get(owner)
+
+
 def command_references(lines, exact, read):
     """Find literal command documentation and verify bounded argparse declarations."""
     results, declarations = [], {}
@@ -126,19 +160,14 @@ def command_references(lines, exact, read):
             if exact.get(path,{}).get('mode') not in ('100644','100755'):
                 continue
             if path not in declarations:
-                try:
-                    parsed=ast.parse(read(path))
-                except (ValueError,SyntaxError,UnicodeError,RecursionError):
-                    declarations[path]=set()
-                else:
-                    declarations[path]={node.args[0].value for node in ast.walk(parsed)
-                        if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
-                        and node.func.attr=='add_argument' and node.args and isinstance(node.args[0],ast.Constant)
-                        and isinstance(node.args[0].value,str)}
+                declarations[path]=literal_cli_options(read(path))
             options=set(LONG_OPTION.findall(match['args']))
             if options:
+                declared = declarations[path]
                 results.append(dict(path=path,line=number,options=sorted(options),
-                    observed=sorted(options&declarations[path]),unconfirmed=sorted(options-declarations[path])))
+                    observed=sorted(options & declared) if declared is not None else [],
+                    absent=sorted(options-declared) if declared is not None else [],
+                    unconfirmed=sorted(options) if declared is None else []))
             if len(results)>=12:
                 return results
     return results

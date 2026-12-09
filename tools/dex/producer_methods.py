@@ -206,10 +206,12 @@ class ProducerMethods:
         for number,command in enumerate(commands,1):
             statements=', '.join(command['observed']) or 'none'
             uncertain=', '.join(command['unconfirmed']) or 'none'
+            absent=', '.join(command['absent']) or 'none'
+            status='FAIL' if command['absent'] else 'UNKNOWN' if command['unconfirmed'] else 'PASS'
             subjects[f'cli-documentation-{number}']=(command['path'],
                 f"Check argparse options for command {number} at Markdown line {command['line']}.",
-                observation('UNKNOWN' if command['unconfirmed'] else 'PASS',
-                    f'Static option declarations found for {statements}. Unconfirmed options: {uncertain}.'))
+                observation(status,f'Bounded literal declarations: {statements}. '
+                    f'Absent exact declarations: {absent}. Unconfirmed options: {uncertain}.'))
         subjects.update(self.documentation_discovery(path))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
