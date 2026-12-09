@@ -74,8 +74,12 @@ def closed_boolean_pair(raw, owner, first, second):
         _,a,b,_ = module.body[0].body
         x,y = a.body[0].value,b.body[0].value
         a.body[0].value,b.body[0].value = ast.Constant(False),ast.Constant(False)
-        if ast.dump(module)!=ast.dump(shape):
-            return None
+        closed = ast.dump(module)==ast.dump(shape)
+        if not closed:
+            guard = shape.body[0].body[0]
+            guard.test = guard.test.values[1]
+            if ast.dump(module)!=ast.dump(shape):
+                return None
     except (SyntaxError,ValueError,AttributeError,IndexError,RecursionError,TypeError):
         return None
 
@@ -88,12 +92,14 @@ def closed_boolean_pair(raw, owner, first, second):
             case ast.UnaryOp(op=ast.Not(), operand=operand):
                 return not value(operand,flag)
             case ast.Compare(left=left,ops=[op],comparators=[right]) if isinstance(op,(ast.Eq,ast.NotEq,ast.Is,ast.IsNot)):
-                same = value(left,flag)==value(right,flag)
+                a,b = value(left,flag),value(right,flag)
+                same = a is b if isinstance(op,(ast.Is,ast.IsNot)) else a==b
                 return not same if isinstance(op,(ast.NotEq,ast.IsNot)) else same
         raise ValueError('Unsupported expression')
 
     try:
-        return [[value(x,flag),value(y,flag)] for flag in (False,True)]
+        inputs = (False,True) if closed else (False,True,None)
+        return dict(closed=closed, cases=[dict(input=flag, outputs=[value(x,flag),value(y,flag)]) for flag in inputs])
     except (ValueError,RecursionError):
         return None
 
@@ -345,10 +351,13 @@ class Populations:
                 if witness is None:
                     observed[key] = dict(result='UNKNOWN',reason='Closed pure Boolean dispatcher could not be established.')
                 else:
-                    redundant = all(left==right for left,right in witness)
-                    observed[key] = dict(result='FAIL' if redundant else 'PASS',reason=(
-                        'Both private implementations have identical truth tables under the same closed dispatcher.'
-                        if redundant else 'The private implementations differ on the closed Boolean input population.'))
+                    def differs(outputs):
+                        left,right = outputs
+                        return type(left) is not type(right) or left!=right
+                    different = any(differs(case['outputs']) for case in witness['cases'])
+                    observed[key] = (dict(result='PASS',reason='A supported input distinguishes the private implementations.')
+                        if different else dict(result='FAIL',reason='Equal truth tables under the closed Boolean dispatcher.')
+                        if witness['closed'] else dict(result='UNKNOWN',reason='Finite agreement cannot close the wider input domain.'))
         return dict(unit=SEMANTIC, units=sorted(subjects), observations=observed,
                     dependencies=sorted(paths), measurement={**subjects,**measured}, nativeOnly=sorted(measured),
                     semantics='Producer-bounded contract subjects. Exhaustiveness requires independent review.')

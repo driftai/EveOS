@@ -258,9 +258,10 @@ An artifact-contract Dup Code subject can opt into a closed Boolean comparison
 with `closedBooleanPair: [dispatcher, firstHelper, secondHelper]` on a tracked
 Python file. The native evaluator reads the exact object without executing it.
 It requires two private helpers inside one dispatcher with Boolean-only guards
-and compares both inputs for both implementations. Extra owners, unsupported
-expressions, calls, or a wider domain hold the observation. Equality is a
-finding only inside this closed contract, never a whole-clause or removal decision.
+and compares both inputs for both implementations. For an otherwise identical
+dispatcher without the input guard, a supported counterexample can disprove
+equivalence, but sample agreement cannot confirm it. Extra owners, unsupported
+expressions, and calls are held. A finding is never a whole-clause or removal decision.
 
 For complete semantic producer evidence, pass `--semantic-packet DIR SHA256`
 to `produce-cell-assessments`. The runner verifies the original packet

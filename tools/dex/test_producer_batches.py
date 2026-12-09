@@ -222,7 +222,9 @@ class ProducerBatchTest(unittest.TestCase):
         variants={'equivalent':'value is False','different':'value','unknown':'observe(value)'}
         for name, expression in variants.items():
             self.fixture.write('tools/'+name+'.py',body.replace('SECOND',expression).encode())
-        self.fixture.write('tools/wider.py',body.replace('SECOND','value is False').replace('type(flag) is not bool or ','').encode())
+        open_domain=body.replace('type(flag) is not bool or ','')
+        self.fixture.write('tools/wider.py',open_domain.replace('SECOND','value is False').encode())
+        self.fixture.write('tools/widerequal.py',open_domain.replace('SECOND','not value').encode())
         self.fixture.write('tools/separate.py',body.replace('SECOND','value is False').encode()
                            +b'\ndef different_owner(flag): return not flag\n')
         self.fixture.git('add','tools')
@@ -232,7 +234,7 @@ class ProducerBatchTest(unittest.TestCase):
         source=self.root/'closed-ledger.json'
         source.write_bytes(canonical(ledger))
         plan=dict(schema=ROLE_PLAN,cohort='closed-semantics',producer='fixture-producer',cells=[])
-        for label in (*variants,'wider','separate'):
+        for label in (*variants,'wider','widerequal','separate'):
             path='tools/'+label+'.py'
             clauses={name:dict(applicability='undetermined',method='unestablished-population',evidence=[path],
                                denominator='Out of scope.',counterevidence='No conclusion.') for name in PURPOSES}
@@ -248,7 +250,7 @@ class ProducerBatchTest(unittest.TestCase):
         packet,_=verified_packet(self.repo,current[0],source,out,sha((out/'packet.json').read_bytes()))
         results={Path(c['path']).stem:c['clauses']['dup-code']['observations']['same-role']['result'] for c in packet['cells']}
         self.assertEqual(results,{'equivalent':'FAIL','different':'PASS','unknown':'UNKNOWN',
-                                  'wider':'UNKNOWN','separate':'UNKNOWN'})
+                                  'wider':'PASS','widerequal':'UNKNOWN','separate':'UNKNOWN'})
         self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
         plan['cells'][2]['clauses']['dup-code']['observations']={'same-role':dict(result='FAIL',reason='Unsupported assertion.')}
         with self.assertRaisesRegex(ValueError,'exact native evaluator'):
