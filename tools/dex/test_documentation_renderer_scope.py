@@ -95,6 +95,24 @@ class MarkdownRendererScopeTest(unittest.TestCase):
             self.assertFalse(supported(objects={k:v for k,v in exact.items() if k!=path}))
             self.assertFalse(supported(objects=dict(exact,**{path:dict(mode='100644',oid='0'*40)})))
 
+    def test_route_continuity_checks_only_the_reviewed_premises_not_whole_closure(self):
+        from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_PINS
+        from cohort_packet import registered_route_continuity
+
+        rule='tools/dex/cell_review_policy.py'
+        prior={p:dict(mode='100644',oid=oid) for p,oid in ROUTE_DATA_PINS.items()}
+        prior[rule]=dict(mode='100644',oid='a'*40)
+        retained=registered_route_continuity(ROUTE_DATA_PATH,prior,dict(prior,unrelated={}))
+        self.assertEqual(retained['state'],'UNCHANGED_EXCLUSION_PREMISES')
+        self.assertFalse(retained['wholeAssessmentCarried'])
+        for path in prior:
+            with self.subTest(path=path):
+                target={key:obj for key,obj in prior.items() if key!=path}
+                result=registered_route_continuity(ROUTE_DATA_PATH,prior,target)
+                self.assertEqual(result['state'],'REVIEW_REQUIRED')
+                self.assertEqual(result['changedPremises'],[path])
+                self.assertFalse(result['wholeAssessmentCarried'])
+
     def test_cli_references_preserve_unknown_options_and_ignore_inert_examples(self):
         tick=BACKTICK
         path='tools/fixture.py'

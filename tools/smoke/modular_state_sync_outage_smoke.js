@@ -244,6 +244,31 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
     assert.equal(h.writes[0].headers[header],gen());
     assert.deepEqual(h.applies,[]);
  });
+ test('restore settlement survives stale backend rejection and a fresh engine',async()=>{
+    const h=fixture({local:'restored'});
+    const calls=[];
+    const window={location:{protocol:'http:',reload(){calls.push('reload');}},
+        saveData:async()=>{calls.push('data');return true;},
+        saveConfig:async()=>{calls.push('config');h.remote('remote-winner');return true;},
+        EveDataStore:{ModularSync:{captureRestoreGeneration:()=>h.state.transactionGeneration,
+            syncNow:h.ns.contextSyncApi.syncNow}}};
+    h.saveHook(()=>{calls.push('conditional-save');});
+    h.reject();
+    const coordinator=fs.readFileSync(path.join(root,'js/modules/features/data-transfer/data-transfer.shared.restore.js'),'utf8');
+    vm.runInNewContext(coordinator,{window,location:window.location});
+    assert.equal((await window.EveDataTransfer.persistAndReloadAfterRestore()).ok,false);
+    assert.deepEqual(calls,['data','config','conditional-save']);
+    assert.equal(h.writes[0].headers[header],gen());
+    const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;
+    assert.equal(pending.expected,gen());assert.equal(pending.wire,'{"value":"restored"}');
+    const next=fixture({local:'newer-local',remote:'remote-winner',token:gen(2),initial:true,recovery:h.recovery});
+    await next.ns.bootstrap();
+    assert.equal((await next.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),
+        decision:'keep-reviewed-remote'})).ok,false);
+    assert.equal(next.value(),'newer-local');
+    assert.deepEqual(next.writes,[]);assert.deepEqual(next.applies,[]);
+    assert.equal((await next.ns.inspectTransactionRecovery({includeWire:true})).pending.wire,pending.wire);
+ });
  test('manual forced pull cannot discard dirty',async()=>{const h=fixture({local:'edit',remote:'other'});assert.equal(await h.ns.contextSyncApi.pullNow(true),false);assert.equal(h.applies.length,0);});
  test('competing manual save serialized',async()=>{const h=fixture({local:'edit'});await Promise.all([h.ns.contextSyncApi.syncNow(),h.ns.contextSyncApi.syncNow()]);assert.equal(h.writes.length,1);});
  test('direct incompatible operations held',async()=>{const h=fixture();for(const r of [await h.ns.setStorePath('new'),await h.ns.backupLayer(),await h.ns.importLayer(),await h.ns.contextSyncApi.normalizeBookmarkFilenames()])assert.equal(r.ok,false);assert.equal(h.requests.length,0);});

@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
-from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
+from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
@@ -328,6 +328,19 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     return packet,scope
 
 
+def registered_route_continuity(path, prior, current):
+    reason = ROUTE_DATA_EXCLUSION
+    policy = 'tools/dex/cell_review_policy.py'
+    premises = set(ROUTE_DATA_PINS)|{policy}
+    mismatches = sorted(name for name in premises if name not in prior or prior[name]!=current.get(name))
+    retained = not mismatches and excludes_executable_scope(path,prior.get(path,{}).get('mode'),reason,prior)
+    return dict(state='UNCHANGED_EXCLUSION_PREMISES' if retained else 'REVIEW_REQUIRED',
+                currentApplicability='NON_EXECUTABLE_WITHIN_REGISTERED_ROUTE_SCOPE' if retained else 'REVIEW_REQUIRED',
+                recheckedPremises=sorted(premises),changedPremises=mismatches,
+                limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
+                wholeAssessmentCarried=False)
+
+
 def change_report(repo, target, packet, scope):
     commit,tree,entries = snapshot(repo,target)
     require(commit!=packet['commit'],'Compare evidence against a different revision')
@@ -371,6 +384,11 @@ def change_report(repo, target, packet, scope):
                 recheckedPremises=sorted({path}|consumers.keys()) if unchanged else [],
                 changedOutsideRecheckedPremises=changed if unchanged else [],
                 wholeAssessmentCarried=False)
+        if (path and row['kind']=='dead-code' and row['applicability']=='not-applicable'
+                and row.get('reason')==ROUTE_DATA_EXCLUSION):
+            continuity = registered_route_continuity(path,row['dependencies'],exact)
+            result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
+                changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
         link_checks = []
         if path in exact and row['kind'] in ('categorization','documentation-vitality','dead-file') and exact[path] == row['dependencies'].get(path):
