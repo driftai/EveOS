@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path'), fs=require('node:fs');
 const {createHash}=require('node:crypto');
+const sha256=body=>createHash('sha256').update(body).digest('hex');
 
 // A served script can be bound independently of V8 statement coverage.
 function observeInitialScripts(page, origin, bindings) {
@@ -13,8 +14,20 @@ function observeInitialScripts(page, origin, bindings) {
    unexpected.push(address.origin===new URL(origin).origin ? route : '<other-origin>');
    return;
   }
-  pending.push(event.body().then(body=>({route,path:binding.path,
-   sha256:createHash('sha256').update(body).digest('hex')}),()=>null));
+  pending.push(event.body().then(async body=>{
+   const observed=sha256(body);
+   if(observed===binding.sha256)return {route,path:binding.path,sha256:observed};
+   // Chromium can strip the UTF-8 signature when exposing script response bodies.
+   // Accept no transformed bytes without a separate exact wire read of that URL.
+   if(sha256(Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),body]))!==binding.sha256)
+    return {route,path:binding.path,sha256:observed};
+   const raw=await page.request.get(event.url(),{maxRedirects:0});
+   try {
+    if(raw.status()!==200 || raw.url()!==event.url() || sha256(await raw.body())!==binding.sha256)
+     return {route,path:binding.path,sha256:observed};
+    return {route,path:binding.path,sha256:binding.sha256,chromiumStrippedUtf8Signature:true};
+   } finally { await raw.dispose(); }
+  }).catch(()=>null));
  };
  page.on('response',response);
  return async order=>{
