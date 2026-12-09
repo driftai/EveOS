@@ -69,6 +69,7 @@
     "actual-owned-audioflix-roundtrip",
     "actual-store-clean-pull",
     "actual-store-clean-no-replay",
+    "held-restore-refuses-before-mutation",
     "actual-clean-external-write",
     "actual-clean-apply-observed",
     "actual-clean-apply-authority",

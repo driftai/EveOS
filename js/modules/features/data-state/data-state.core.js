@@ -367,7 +367,7 @@ window.EveDataStore = window.EveDataStore || {};
     function applyReviewedState(state) {
         // Its production replacement owner merges hotkeys and can revive older
         // recovery data. Refuse BEFORE touching any other live Store section.
-        if (window.EveAudioflixState) return false;
+        if (window.__eveCoreStartupHold || window.EveAudioflixState) return false;
         const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
         const has = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
         if (!reviewedShape(state)) return false;

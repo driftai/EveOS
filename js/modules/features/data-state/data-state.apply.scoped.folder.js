@@ -29,7 +29,7 @@ window.EveDataStore = window.EveDataStore || {};
             applyKnowledgeState
         } = deps;
     function applyFolderState(state) {
-        if (!state || typeof state !== 'object') return false;
+        if (window.__eveCoreStartupHold || !state || typeof state !== 'object') return false;
 
         const workspaceId = String(
             state.metadata?.workspaceId

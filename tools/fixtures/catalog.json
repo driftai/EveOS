@@ -48,7 +48,7 @@
       "adapter": "browser",
       "lane": "store-apply",
       "cost": "normal",
-      "expected": 13,
+      "expected": 14,
       "capabilities": [
         "http",
         "browser",

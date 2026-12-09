@@ -19,6 +19,18 @@ window.runProbe = async function () {
   check('actual-store-clean-pull',await ns.contextSyncApi.pullNow() && !ns.state.transactionConflict);
   const cleanPosts=posts();await ns.syncCycle();check('actual-store-clean-no-replay',posts()===cleanPosts);
   if(window.fixtureLane==='store-apply'){
+   const localBefore=JSON.stringify([...store.captureStateSections()]), postsBefore=posts();
+   const priorHold=window.__eveCoreStartupHold;
+   const candidate=copy(observed.payload.state);
+   candidate.metadata={source:'modular-state',workspaceId:'main',categoryName:'Fixture',folderId:'held'};
+   candidate.bookmarks.config.marker='held-restore-must-not-apply';
+   window.__eveCoreStartupHold=true;
+   try {
+    const ops=['applyState','applyReviewedState','applyWorkspaceState','applyCardState','applyFolderState','applyBookmarkState'];
+    const results=ops.map(op=>store[op](copy(candidate)));
+    check('held-restore-refuses-before-mutation',results.every(value=>value===false)
+      && JSON.stringify([...store.captureStateSections()])===localBefore && posts()===postsBefore);
+   }finally{window.__eveCoreStartupHold=priorHold;}
    const changed=copy(observed.payload.state);changed.bookmarks.config.marker='external-clean';
    const external=await remoteSave(changed,observed.payload.status.generation);check('actual-clean-external-write',external.ok);
    const oldGeneration=ns.state.transactionGeneration, oldBaseline=ns.state.lastSyncedLocalHash;
