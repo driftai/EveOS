@@ -12,7 +12,7 @@ import uuid
 from snapshot import git, snapshot
 from identity import NAMESPACE
 from classification import classify
-from ledger import reconcile, seed, valid_path, validate
+from ledger import reconcile, seed, transition, valid_path, validate
 from taxonomy import refine
 
 
@@ -147,6 +147,33 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
         summary['restorationWitnesses'] = proofs
     (output/'summary.json').write_bytes(canonical(summary))
     print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
+    return summary
+
+
+def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restorations=()):
+    """Replay one exact committed parent edge; merges retain their separate review path."""
+    from cell_review_policy import read_json
+    from cohort_packet import publish_packet
+
+    prior = read_json(prior_path.resolve(),digest)
+    profiles_from_draft(*snapshot(repo,prior['commit']),prior)
+    commit,tree,entries = snapshot(repo,ref)
+    if git(repo,'show','-s','--format=%P',commit).decode().split()!=[prior['commit']]:
+        raise ValueError('Draft advance requires the exact single committed parent')
+    mapping,revivals = dict(moves),dict(restorations)
+    if len(mapping)!=len(moves) or len(revivals)!=len(restorations):
+        raise ValueError('Duplicate explicit transition source')
+    ledger,events = transition(prior,commit,tree,entries,moves=mapping,restores=revivals)
+    output = output.resolve()
+    if output.is_relative_to(repo.resolve()):
+        raise ValueError('Draft advance evidence must be outside the checkout')
+    raw = canonical(ledger)
+    summary=dict(commit=commit,tree=tree,parent=prior['commit'],priorLedgerSha256=digest,
+                 ledgerSha256=hashlib.sha256(raw).hexdigest(),events=dict(Counter(e['kind'] for e in events)),
+                 identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
+    publish_packet(output,{'identity-ledger-draft.json':raw,'lineage-advance-events.json':canonical(events),
+                           'summary.json':canonical(summary)})
+    print('DEX_LEDGER_ADVANCE_DRAFT',json.dumps(summary,sort_keys=True))
     return summary
 
 

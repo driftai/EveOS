@@ -160,6 +160,27 @@ class GitRestorationContract(unittest.TestCase):
             path.write_bytes(raw)
             return ('--restoration',side,uid,new,str(path),hashlib.sha256(raw).hexdigest())
 
+        def advance(label, prior, ref, digest, opts=()):
+            output = fx.base/label
+            result = subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('dex.py')),
+                'advance-ledger-draft','--repo',str(fx.root),'--prior-ledger',str(prior),
+                '--prior-sha256',digest,'--ref',ref,'--out',str(output),*opts],
+                capture_output=True,text=True)
+            return result,output
+
+        prior_pin = hashlib.sha256(paths[0].read_bytes()).hexdigest()
+        result,output = advance('draft-restore',paths[0],restored_commit,prior_pin,('--restore',uid,new))
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads((output/'identity-ledger-draft.json').read_bytes()),restored)
+        result,output = advance('skipped-edge',paths[0],left['commit'],prior_pin)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('exact single committed parent',result.stderr+result.stdout)
+        self.assertFalse(output.exists())
+        result,output = advance('bad-prior-pin',paths[0],restored_commit,'0'*64)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Pinned artifact hash mismatch',result.stderr+result.stdout)
+        self.assertFalse(output.exists())
+
         witness = binding('revival',restored)
         other_id = dict(restored,records=[dict(r,id=str(uuid.uuid4())) if r['id']==uid else r
                                           for r in restored['records']])

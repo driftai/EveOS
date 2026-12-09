@@ -25,3 +25,10 @@ and mode to remain continuous along a linear branch to its verified tip.
 A final match without this history, intervening removal, move or mode change,
 and competing revisions remain held. Git verifies file history, not owner
 approval or durable identity authority.
+
+Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
+--ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
+external draft. Explicit `--move FROM TO` and `--restore ID PATH` use the same
+transition rules. An intervening commit or merge must not be collapsed into
+an apparent edit. Pin each real parent edge or use the separate merge command;
+the resulting receipt has no issuance or publication authority.

@@ -73,6 +73,13 @@ def main():
     merge.add_argument('--ref',default='HEAD')
     merge.add_argument('--restoration',action='append',nargs=5,default=[],
                        metavar=('SIDE','ID','PATH','DRAFT','SHA256'),help='Explicit witness for exact restoration before revision')
+    advance = sub.add_parser('advance-ledger-draft')
+    for name in ('repo','prior-ledger','out'):
+        advance.add_argument('--'+name,type=Path,required=True)
+    advance.add_argument('--prior-sha256',required=True)
+    advance.add_argument('--ref',default='HEAD')
+    advance.add_argument('--move',action='append',nargs=2,default=[],metavar=('FROM','TO'))
+    advance.add_argument('--restore',action='append',nargs=2,default=[],metavar=('ID','PATH'))
     assessment = sub.add_parser('review-cells')
     for name in ('repo','ledger','evidence','out'):
         assessment.add_argument('--'+name,type=Path,required=True)
@@ -199,6 +206,10 @@ def main():
         from ledger_genesis import reconcile_branches
         reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out,
                            restorations=args.restoration)
+    elif args.command=='advance-ledger-draft':
+        from ledger_genesis import advance_draft
+        advance_draft(args.repo,args.prior_ledger,args.prior_sha256,args.ref,args.out,
+                      moves=args.move,restorations=args.restore)
     elif args.command=='review-cells':
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,
