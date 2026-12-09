@@ -254,6 +254,14 @@ declared options in Markdown shell examples, registered test outcomes, parsed
 duplicate definitions, and current consumers relevant to supersession. Treat
 these as bounded observations when assessing the complete clause.
 
+An artifact-contract Dup Code subject can opt into a closed Boolean comparison
+with `closedBooleanPair: [dispatcher, firstHelper, secondHelper]` on a tracked
+Python file. The native evaluator reads the exact object without executing it.
+It requires two private helpers inside one dispatcher with Boolean-only guards
+and compares both inputs for both implementations. Extra owners, unsupported
+expressions, calls, or a wider domain hold the observation. Equality is a
+finding only inside this closed contract, never a whole-clause or removal decision.
+
 For complete semantic producer evidence, pass `--semantic-packet DIR SHA256`
 to `produce-cell-assessments`. The runner verifies the original packet
 against the current ledger, Git objects and pinned release. It can reuse

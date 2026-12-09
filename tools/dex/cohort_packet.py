@@ -250,6 +250,8 @@ def bind_population(proposed, population):
     require(isinstance(observations,dict) and observations.keys()<=set(units)
             and all(isinstance(row,dict) and 'runtimeWitnesses' not in row for row in observations.values()),
             'Observation is outside the constructed population or claims unverified runtime evidence')
+    require(not (observations.keys() & set(population.get('nativeOnly',()))),
+            'Closed semantic observations must come from the exact native evaluator')
     defaults = population['observations']
     findings = {key:row for key,row in defaults.items() if row['result']!='UNKNOWN'}
     require(all(key not in observations or observations[key].get('result')==row['result']

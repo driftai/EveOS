@@ -338,6 +338,30 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
     assert.equal(h.state.transactionGeneration,gen());
     assert.equal(h.writes.length,1);assert.deepEqual(h.applies,[]);
  });
+ test('competing recovery sessions cannot both retire the same reviewed journal',async()=>{
+    const failed=fixture({local:'pending'});
+    failed.reject();await failed.ns.syncCycle();
+    const pending=(await failed.ns.inspectTransactionRecovery({includeWire:true})).pending;
+    const sessions=[0,1].map(()=>fixture({local:'winner',remote:'winner',token:gen(2),initial:true,recovery:failed.recovery}));
+    let readers=0,release;
+    const started=new Promise(resolve=>{release=resolve;});
+    for(const s of sessions){
+      const call=s.ns.requestJson;
+      s.ns.requestJson=async(url,opts)=>{
+        if(url.endsWith('/load')){if(++readers===2)release();await started;}
+        return call(url,opts);
+      };
+    }
+    const results=await Promise.all(sessions.map(s=>s.ns.resolveTransactionRecovery({
+      id:pending.id,expectedGeneration:gen(2),decision:'keep-reviewed-remote'})));
+    assert.equal(results.filter(r=>r.ok).length,1);
+    const accepted=sessions[results.findIndex(r=>r.ok)],held=sessions[results.findIndex(r=>!r.ok)];
+    assert.equal(accepted.state.transactionGeneration,gen(2));assert.equal(held.state.transactionGeneration,'');
+    assert.equal((await accepted.ns.inspectTransactionRecovery()).pending,null);
+    assert.equal((await accepted.ns.inspectTransactionRecovery({archiveId:pending.id,includeWire:true})).pending.wire,pending.wire);
+    assert.equal([...failed.recovery.data.keys()].filter(k=>k.includes('.archive.')).length,1);
+    for(const s of sessions){assert.deepEqual(s.writes,[]);assert.deepEqual(s.applies,[]);assert.equal(s.value(),'winner');}
+ });
  test('malformed recovery record is never overwritten',async()=>{const h=fixture({local:'edit'});h.recovery.data.set('eve.modular.transaction.pending.v1',{bad:true});await h.ns.syncCycle();assert.equal(h.writes.length,0);assert.equal(h.recovery.data.get('eve.modular.transaction.pending.v1').bad,true);});
  test('exact restore rejects missing fingerprint, rollback destination and explicit consent',async()=>{const h=fixture();for(const opts of [{replaceExisting:false},{sourceFingerprint:'bad'},{rollbackDestinationPath:''},{layer:'card'}]){const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback',...opts});assert.equal(result.ok,false);}assert.equal(h.requests.length,0);});
  test('exact restore rejects dirty state before backup or restore',async()=>{const h=fixture({local:'edit'});const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback'});assert.equal(result.ok,false);assert.equal(h.writes.length,0);assert.ok(h.requests.every(u=>u.endsWith('/load')));});

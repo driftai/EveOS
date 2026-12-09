@@ -1,4 +1,5 @@
 """Construct exact cohort populations and preserve their remaining semantic boundaries."""
+import ast
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path, PurePosixPath
@@ -51,6 +52,50 @@ def uses_statements(path, row):
                 'Supported executable cells require native statement enumeration')
         return True
     return False
+
+
+def closed_boolean_pair(raw, owner, first, second):
+    """Compare two private implementations inside a single closed dispatcher."""
+    if (len(raw)>16384 or len({owner,first,second})!=3 or not all(
+            isinstance(name,str) and name.isascii() and name.isidentifier() and len(name)<=64
+            for name in (owner,first,second)) or owner in {'type','bool','TypeError'} or owner.startswith('__')
+            or not all(name.startswith('_') and not name.startswith('__') for name in (first,second))):
+        return None
+    try:
+        module = ast.parse(raw)
+        shape = ast.parse(
+            f'def {owner}(flag, alternate):\n'
+            '    if type(flag) is not bool or type(alternate) is not bool: raise TypeError\n'
+            f'    def {first}(value): return False\n'
+            f'    def {second}(value): return False\n'
+            f'    return {second}(flag) if alternate else {first}(flag)\n')
+        if sum(1 for _ in ast.walk(module))>128:
+            return None
+        _,a,b,_ = module.body[0].body
+        x,y = a.body[0].value,b.body[0].value
+        a.body[0].value,b.body[0].value = ast.Constant(False),ast.Constant(False)
+        if ast.dump(module)!=ast.dump(shape):
+            return None
+    except (SyntaxError,ValueError,AttributeError,IndexError,RecursionError,TypeError):
+        return None
+
+    def value(node, flag):
+        match node:
+            case ast.Name(id='value'):
+                return flag
+            case ast.Constant(value=x) if type(x) is bool:
+                return x
+            case ast.UnaryOp(op=ast.Not(), operand=operand):
+                return not value(operand,flag)
+            case ast.Compare(left=left,ops=[op],comparators=[right]) if isinstance(op,(ast.Eq,ast.NotEq,ast.Is,ast.IsNot)):
+                same = value(left,flag)==value(right,flag)
+                return not same if isinstance(op,(ast.NotEq,ast.IsNot)) else same
+        raise ValueError('Unsupported expression')
+
+    try:
+        return [[value(x,flag),value(y,flag)] for flag in (False,True)]
+    except (ValueError,RecursionError):
+        return None
 
 
 class Populations:
@@ -106,7 +151,7 @@ class Populations:
             require(kind in ASSET_CLAUSES,'Unsupported clause for a literal asset declaration')
             return self.asset_declaration(path,kind)
         if method == SEMANTIC:
-            return self.semantic(proposed.get('subjects'), criteria)
+            return self.semantic(proposed.get('subjects'), criteria, kind)
         require(method == UNESTABLISHED and not proposed.get('observations') and not proposed.get('units'),
                 'Unrecognized or unestablished population cannot carry assessment results')
         return self.held(method, 'Concrete contract evidence and eligible subjects are still required.')
@@ -274,19 +319,36 @@ class Populations:
         result['semantics'] = ('Exact literal declaration, its assembly segment and registered reader. External target '
                                'contents, conditional execution and semantic contracts beyond this interface require review.')
 
-    def semantic(self, subjects, criteria):
+    def semantic(self, subjects, criteria, kind=None):
         require(isinstance(subjects,dict) and 0<len(subjects)<=256, 'Concrete assessment subjects required')
         require(set(subjects) != set(criteria), 'Review criteria alone cannot define the population')
-        paths, anchors = set(), set()
+        paths, anchors, measured, observed = set(), set(), {}, {}
         for key,value in subjects.items():
             require(isinstance(key,str) and ARTIFACT_NAME.fullmatch(key) and isinstance(value,dict)
-                    and set(value)=={'path','contract'}, 'Malformed contract subject')
+                    and {'path','contract'}<=set(value)<={'path','contract','closedBooleanPair'}, 'Malformed contract subject')
             path, label = value['path'], value['contract']
             require(isinstance(path,str) and self.exact.get(path,{}).get('mode') in ('100644','100755')
                     and isinstance(label,str) and 8<=len(label.strip())<=240 and (path,label) not in anchors,
                     'Contract subject lacks a unique exact source anchor')
             paths.add(path)
             anchors.add((path,label))
-        return dict(unit=SEMANTIC, units=sorted(subjects), observations={},
-                    dependencies=sorted(paths), measurement=subjects,
+            if 'closedBooleanPair' in value:
+                names = value['closedBooleanPair']
+                require(kind=='dup-code' and path.endswith('.py') and isinstance(names,list) and len(names)==3
+                        and all(isinstance(name,str) for name in names), 'Invalid closed Dup Code subject')
+                subject = self.exact[path]
+                if self.source:
+                    self.source.verify_policy(POLICY)
+                size = int(git(self.repo,'cat-file','-s',subject['oid']))
+                witness = closed_boolean_pair(self.read(path),*names) if size<=16384 else None
+                measured[key] = dict(value, truthTable=witness)
+                if witness is None:
+                    observed[key] = dict(result='UNKNOWN',reason='Closed pure Boolean dispatcher could not be established.')
+                else:
+                    redundant = all(left==right for left,right in witness)
+                    observed[key] = dict(result='FAIL' if redundant else 'PASS',reason=(
+                        'Both private implementations have identical truth tables under the same closed dispatcher.'
+                        if redundant else 'The private implementations differ on the closed Boolean input population.'))
+        return dict(unit=SEMANTIC, units=sorted(subjects), observations=observed,
+                    dependencies=sorted(paths), measurement={**subjects,**measured}, nativeOnly=sorted(measured),
                     semantics='Producer-bounded contract subjects. Exhaustiveness requires independent review.')

@@ -212,6 +212,48 @@ class ProducerBatchTest(unittest.TestCase):
         return execute(self.repo,self.head,self.ledger,self.registry,self.registry_pin,self.scorecard,self.scorecard_pin,
                        self.release,self.release_pin,self.output,batch_size=3,**options)
 
+    def test_exact_closed_boolean_duplication_is_replayed_by_the_native_population(self):
+        from cohort_packet import PURPOSES, ROLE_PLAN, packet_for, bind_population
+        body=("def decide(flag, alternate):\n"
+              "    if type(flag) is not bool or type(alternate) is not bool: raise TypeError\n"
+              "    def _one(value): return not value\n"
+              "    def _two(value): return SECOND\n"
+              "    return _two(flag) if alternate else _one(flag)\n")
+        variants={'equivalent':'value is False','different':'value','unknown':'observe(value)'}
+        for name, expression in variants.items():
+            self.fixture.write('tools/'+name+'.py',body.replace('SECOND',expression).encode())
+        self.fixture.write('tools/wider.py',body.replace('SECOND','value is False').replace('type(flag) is not bool or ','').encode())
+        self.fixture.write('tools/separate.py',body.replace('SECOND','value is False').encode()
+                           +b'\ndef different_owner(flag): return not flag\n')
+        self.fixture.git('add','tools')
+        self.fixture.git('commit','-qm','Closed behavior and differing or unproved controls')
+        current=snapshot(self.repo)
+        ledger,_=transition(json.loads(self.ledger.read_bytes()),*current)
+        source=self.root/'closed-ledger.json'
+        source.write_bytes(canonical(ledger))
+        plan=dict(schema=ROLE_PLAN,cohort='closed-semantics',producer='fixture-producer',cells=[])
+        for label in (*variants,'wider','separate'):
+            path='tools/'+label+'.py'
+            clauses={name:dict(applicability='undetermined',method='unestablished-population',evidence=[path],
+                               denominator='Out of scope.',counterevidence='No conclusion.') for name in PURPOSES}
+            clauses['dup-code']=dict(method=SEMANTIC,applicability='eligible',evidence=[path],
+                denominator='Two implementations in the named Boolean dispatcher.',counterevidence='Other contracts are out of scope.',
+                subjects={'same-role':dict(path=path,contract='Compare both private behavioral implementations.',
+                                           closedBooleanPair=['decide','_one','_two'])})
+            plan['cells'].append(dict(path=path,role='Controlled behavior',criticality='unreviewed',clauses=clauses))
+        plan_path=self.root/'closed-plan.json'
+        plan_path.write_bytes(canonical(plan))
+        out=self.root/'closed-packet'
+        prepare(self.repo,current[0],source,plan_path,out,None)
+        packet,_=verified_packet(self.repo,current[0],source,out,sha((out/'packet.json').read_bytes()))
+        results={Path(c['path']).stem:c['clauses']['dup-code']['observations']['same-role']['result'] for c in packet['cells']}
+        self.assertEqual(results,{'equivalent':'FAIL','different':'PASS','unknown':'UNKNOWN',
+                                  'wider':'UNKNOWN','separate':'UNKNOWN'})
+        self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
+        plan['cells'][2]['clauses']['dup-code']['observations']={'same-role':dict(result='FAIL',reason='Unsupported assertion.')}
+        with self.assertRaisesRegex(ValueError,'exact native evaluator'):
+            packet_for(self.repo,current[0],source,plan)
+
     def test_verified_semantic_input_converts_only_its_current_producer_scope(self):
         path='docs/README.md'
         kind='documentation-vitality'
