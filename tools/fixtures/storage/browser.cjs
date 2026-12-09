@@ -4,13 +4,13 @@ const {createHash}=require('node:crypto');
 
 // A served script can be bound independently of V8 statement coverage.
 function observeInitialScripts(page, origin, bindings) {
- const pending=[];
+ const pending=[], unexpected=[];
  const response=event=>{
   if(event.request().resourceType()!=='script')return;
   const address=new URL(event.url()),route=address.pathname,binding=bindings[route];
   if(address.origin!==new URL(origin).origin || address.search || !binding || event.status()!==200
       || event.request().redirectedFrom()) {
-   pending.push(Promise.resolve(null));
+   unexpected.push(address.origin===new URL(origin).origin ? route : '<other-origin>');
    return;
   }
   pending.push(event.body().then(body=>({route,path:binding.path,
@@ -21,9 +21,13 @@ function observeInitialScripts(page, origin, bindings) {
   page.off('response',response);
   const rows=await Promise.all(pending);
   const byRoute=new Map(rows.filter(Boolean).map(row=>[row.route,row]));
-  if(rows.length!==order.length || byRoute.size!==order.length || Object.keys(bindings).length!==order.length
-     || order.some(route=>!byRoute.has(route) || byRoute.get(route).sha256!==bindings[route].sha256))
-   throw Error('BROWSER_SERVED_SCRIPT_BINDING_FAILED');
+  const missing=order.filter(route=>!byRoute.has(route));
+  const different=order.filter(route=>byRoute.has(route) && byRoute.get(route).sha256!==bindings[route].sha256);
+  if(unexpected.length || rows.length!==order.length || byRoute.size!==order.length
+     || Object.keys(bindings).length!==order.length || missing.length || different.length)
+   throw Error('BROWSER_SERVED_SCRIPT_BINDING_FAILED '+JSON.stringify({
+    unexpected,missing,different,replies:rows.length,unique:byRoute.size,expected:order.length
+   }));
   return order.map(route=>byRoute.get(route));
  };
 }
