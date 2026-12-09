@@ -40,7 +40,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             const { EveAudioflixState: audio, EveLibrary: library, EveDataStore: store } = window;
             return [window.EveCoreStorage, window.IDBStore, window.EveStorageRuntime, window.saveData, window.saveConfig,
                 audio, audio?.flush, library, library?.Storage, library?.Storage?.saveLibrary,
-                library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow, store?.ModularSync?.captureRestoreGeneration];
+                library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow,
+                store?.ModularSync?.captureRestoreGeneration, store?.ModularSync?.getStoreOperationMode];
         };
         const before = pointers(), [storage,,runtime] = before;
         const key = storage?._idbKey?.(runtime?.EVE_CONFIG_KEY);
@@ -65,11 +66,18 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 && getAppConfig()?.modularStateSyncEnabled !== false;
             const shouldSync = requiresSync();
             const sync = window.EveDataStore?.ModularSync;
-            if (shouldSync && typeof sync?.syncNow !== 'function')
+            if (shouldSync && (typeof sync?.syncNow !== 'function' || typeof sync.getStoreOperationMode !== 'function'))
                 return {ok:false,error:'The configured Store sync owner is unavailable.'};
             const restoreGeneration = shouldSync ? sync.captureRestoreGeneration?.() ?? '' : '';
             const currentPlan = () => current() && requiresSync() === shouldSync;
             if (!currentPlan()) return held();
+            if (shouldSync) {
+                const mode = await sync.getStoreOperationMode();
+                if (!currentPlan()) return held();
+                if ((mode === 'transaction-v3' && (!restoreGeneration || sync.captureRestoreGeneration?.() !== restoreGeneration))
+                    || (mode === 'legacy' && restoreGeneration) || !['transaction-v3','legacy'].includes(mode))
+                    return {ok:false,error:'Restore has no verified Store baseline.'};
+            }
             failure = 'AudioFlix recovery';
             const audio = window.EveAudioflixState;
             if (audio) {

@@ -75,6 +75,7 @@ function createContext() {
                     }
                 },
                 ModularSync: {
+                    async getStoreOperationMode() { return 'legacy'; },
                     async syncNow() {
                         metrics.syncCalls += 1;
                         return { ok: true };
@@ -174,6 +175,13 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check((await restore()).ok === false && coreWrites === priorWrites && !reloads,
         'configured Store owner missing held before any local write');
     sync.syncNow = normalSync;
+    sync.getStoreOperationMode = async () => 'transaction-v3';
+    check((await restore()).ok === false && coreWrites === priorWrites && !reloads,
+        'transaction-v3 without a baseline is held before local writes');
+    sync.getStoreOperationMode = async () => 'held';
+    check((await restore()).ok === false && coreWrites === priorWrites && !reloads,
+        'unverified Store protocol is held before local writes');
+    sync.getStoreOperationMode = async () => 'legacy';
     const appConfig = window.EveDataTransfer.getAppConfig;
     let enabled = true;
     window.EveDataTransfer.getAppConfig = () => ({modularStateSyncEnabled:enabled});
@@ -188,6 +196,7 @@ async function checkRestoreAcknowledgements(context, metrics) {
 
     let release, generation = 'original-generation', seenGeneration;
     sync.captureRestoreGeneration = () => generation;
+    sync.getStoreOperationMode = async () => 'transaction-v3';
     sync.syncNow = (force, expected) => { seenGeneration = expected; return normalSync(force); };
     window.saveData = () => new Promise(resolve => { release = resolve; });
     const pending = restore();
