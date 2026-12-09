@@ -73,6 +73,26 @@ class ProducerScopeRulesTest(unittest.TestCase):
                     self.assertEqual(result['applicability'],'undetermined')
                     self.assertEqual(units['whole-clause-closure']['result'],'UNKNOWN')
 
+    def test_route_enforcement_is_complementary_only_for_the_exact_pair(self):
+        from types import SimpleNamespace
+        from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_PINS
+        from cohort_populations import ROUTE_POLICY
+
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'one':[]})
+        exact={path:dict(mode='100644',oid=oid) for path,oid in ROUTE_DATA_PINS.items()}
+        methods.source=SimpleNamespace(exact=exact)
+        for path in (ROUTE_DATA_PATH,ROUTE_POLICY):
+            row=dict(path=path,id='one',advisory=dict(definitionOverlap=dict(eligible=1,withExactPeer=1)))
+            clause=methods.partial(row,'dup-code')
+            self.assertEqual(clause['observations']['declaration-enforcement-boundary']['result'],'PASS')
+            self.assertEqual(clause['observations']['candidate-definitions']['result'],'UNKNOWN')
+            self.assertEqual(clause['observations']['whole-clause-closure']['result'],'UNKNOWN')
+            self.assertTrue(set(ROUTE_DATA_PINS)<=set(clause['evidence']))
+        for owner in exact:
+            methods.source.exact=dict(exact,**{owner:dict(mode='100644',oid='f'*40)})
+            self.assertNotIn('declaration-enforcement-boundary',methods.partial(row,'dup-code')['observations'])
+
     def test_bound_fixture_pass_leaves_unmeasured_test_and_supersession_contracts_open(self):
         from types import SimpleNamespace
 

@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
 from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
-from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, SEMANTIC, STATEMENTS, UNESTABLISHED
+from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
 from manifest_observations import POLICY as MANIFEST_POLICY
@@ -287,6 +287,14 @@ class ProducerMethods:
             subjects['storage-mutation-authority']=(path,'Trace the observed storage mutation sites to their owners and commitment paths.',
                 observation('UNKNOWN',f'{len(writes)} parsed mutation candidates, including {dynamic} with computed '
                             f'keys or operations. {advisory.get("storageWritesOmitted",0)} sites exceeded the scan budget.'))
+        route_pair = kind=='dup-code' and path in (ROUTE_DATA_PATH,ROUTE_POLICY) and excludes_executable_scope(
+            ROUTE_DATA_PATH,self.source.exact.get(ROUTE_DATA_PATH,{}).get('mode'),ROUTE_DATA_EXCLUSION,self.source.exact)
+        if route_pair:
+            peer = ROUTE_POLICY if path==ROUTE_DATA_PATH else ROUTE_DATA_PATH
+            subjects['declaration-enforcement-boundary']=(peer,
+                'Compare the registered route declaration with its validating and resolving consumer.',
+                observation('PASS','The declaration owns route data; the resolver owns validation and lane assembly. '
+                            'Shared literals enforce the contract; these roles are not interchangeable.'))
         if kind=='dup-code' and advisory.get('definitionOverlap'):
             shape=advisory['definitionOverlap']
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
@@ -318,6 +326,8 @@ class ProducerMethods:
         subjects['whole-clause-closure']=(path,'Complete the remaining clause scope and resolve evidence gaps.',
                                        observation('UNKNOWN',NEXT[kind]))
         support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
+        if route_pair:
+            support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
         return dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
 
     def plan(self, cohort, producer, cells, *, executed=frozenset()):

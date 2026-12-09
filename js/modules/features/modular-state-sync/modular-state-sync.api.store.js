@@ -273,10 +273,13 @@ window.EveDataStore = window.EveDataStore || {};
                         return { ...fail('Remote restore acknowledged; local apply unverified.'), rollback, remoteRestored: true };
                     ns.invalidateLocalStateHash?.();
                     ns.refreshUiAfterRemoteApply();
-                    const appliedEpoch = state.localStateEpoch, applied = await snapshot();
-                    if (!applied?.hash || appliedEpoch !== state.localStateEpoch
+                    const appliedEpoch = state.localStateEpoch, db = window.IDBStore;
+                    const settlementCurrent = () => ns.state === state && db === window.IDBStore
+                        && appliedEpoch === state.localStateEpoch && state.transactionGeneration === expected;
+                    const applied = await snapshot();
+                    if (!applied?.hash || !settlementCurrent()
                         || !ns.transactionEquivalent(JSON.parse(applied.json), authoritative.payload.state)
-                        || !await ns.finishTransactionJournal(journal))
+                        || !await ns.finishTransactionJournal(journal, false, settlementCurrent) || !settlementCurrent())
                         return { ...fail('Remote restore acknowledged; local reconciliation held.'), rollback, remoteRestored: true };
                     ns.acceptTransaction(applied.hash, authoritative.payload.status);
                     return { ok: true, remoteRestored: true, rollback, status: authoritative.payload.status };
