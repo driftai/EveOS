@@ -44,7 +44,7 @@ Use a fresh output path for every run. Select one or more `--fixture` IDs or `--
 ## Profiles and outcomes
 
 - `quick`: strict conditional selection, small comparable disk profile, literal consumer inventory. The historical `storage.selection.characterize` lane is retained as an explicit historical oracle for the pre-repair backend; it must fail on repaired behavior rather than misrepresent old findings. Exit 3 indicates characterization, not a safety PASS.
-- `browser`: nine loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services.
+- `browser`: nine loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services. Use `python -B tools/fixtures/run.py plan --profile browser` for the current lane list and registered observation counts.
 - `crash`: 14 abrupt-process snapshot cases against disposable synthetic datapacks using real storage code. This is not physical power-loss proof.
 - `performance`: same 120/13200 bookmark fixture and operation order; 3 MiB synthetic knowledge. Heavy work requires `--allow-heavy`; timing lanes are sequential. Phase timings overlap. Compare matching fixture version, environment, file/operation counts and scan calls; do not infer causation from a single wall-time comparison.
 - `all`: all strict current registered fixture capabilities, including conditional selection; excludes the deliberately historical characterization alternative. Any strict selection failure blocks full qualification. Other lanes still run. Additional families should be admitted through catalog, adapter and tests, not archive-local scripts.
@@ -104,7 +104,7 @@ facade in a disposable browser DOM with synthetic state and real loopback HTTP.
 It covers draft isolation, operation feedback, held selection and scoped calls,
 explicit full-store snapshot, dirty/stale rejection and byte-level verification.
 Run `npm run fixture:run -- --fixture storage.browser.settings --browser-repo <repo> --out <new-external-directory>`.
-The browser profile now includes 148 observations across six lanes. The shared
+At v4, the browser profile registered 148 observations across six lanes. The shared
 guardrail also runs `npm run smoke:modular-storage-settings-consumer` for offline
 consumer contracts, including legacy and file-mode behavior. The existing disk
 workloads are unchanged. Cross-root transaction selection, restore UI and
@@ -132,7 +132,7 @@ The existing selection fixture now exercises separate confirmed local applicatio
 
 ### Storage v9 — actual Store selection
 
-`storage.browser.selection-store` reuses the existing real Store capture/apply script allowlist, seed, HTTP server and independent root fingerprint witness. It tests selection across a source-only bookmark and config change, full owned-state equality after explicit application, original wire retention and fresh-context no-replay. The new page intentionally seeds globals; this is not production boot persistence or Settings activation. Keep the journal pending; actual durable Store settlement and nonparticipating tabs remain separate. The browser profile now includes 213 observations across eight lanes; unchanged disk workloads.
+`storage.browser.selection-store` reuses the existing real Store capture/apply script allowlist, seed, HTTP server and independent root fingerprint witness. It tests selection across a source-only bookmark and config change, full owned-state equality after explicit application, original wire retention and fresh-context no-replay. The new page intentionally seeds globals; this is not production boot persistence or Settings activation. Keep the journal pending; actual durable Store settlement and nonparticipating tabs remain separate. At v9, the browser profile registered 213 observations across eight lanes; disk workloads were unchanged.
 
 ### Storage v10 — acknowledged core persistence
 
