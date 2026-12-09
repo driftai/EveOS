@@ -43,6 +43,20 @@ def require_evaluator(repo, exact, name):
     return local
 
 
+def storage_inventory(repo, exact):
+    evaluator = require_evaluator(repo, exact, ROUTE_POLICY)
+    spec = spec_from_file_location('dex_cohort_fixture_inputs', evaluator)
+    fixture = module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    return fixture, fixture.read_inventory(repo, lambda path: git(repo,'cat-file','blob',exact[path]['oid']))
+
+
+def storage_route_rows(fixture, manifest, exact):
+    return {f'{lane}-route-{i}':dict(lane=lane,route=route,path=path,object=exact.get(path))
+            for lane in fixture.LANES
+            for i,(route,path) in enumerate(fixture.browser_scripts(manifest,lane).items(),1)}
+
+
 def uses_statements(path, row):
     suffix = PurePosixPath(path).suffix.lower()
     if row.get('applicability')=='undetermined' and row.get('method',STATEMENTS)!=STATEMENTS:
@@ -220,22 +234,14 @@ class Populations:
 
     def storage_inventory(self):
         if self.fixture is None:
-            evaluator = require_evaluator(self.repo, self.exact, ROUTE_POLICY)
-            spec = spec_from_file_location('dex_cohort_fixture_inputs', evaluator)
-            self.fixture = module_from_spec(spec)
-            spec.loader.exec_module(self.fixture)
-            self.manifest = self.fixture.read_inventory(self.repo,self.read)
+            self.fixture,self.manifest = storage_inventory(self.repo,self.exact)
         return self.fixture,self.manifest
 
     def routes(self):
         fixture,manifest = self.storage_inventory()
-        rows, observed = {}, {}
-        for lane in fixture.LANES:
-            for index,(route,path) in enumerate(fixture.browser_scripts(manifest,lane).items(),1):
-                key = f'{lane}-route-{index}'
-                tracked = self.exact.get(path, {}).get('mode') in ('100644','100755')
-                rows[key] = dict(lane=lane,route=route,path=path,object=self.exact.get(path))
-                observed[key] = dict(result='PASS' if tracked else 'FAIL',reason='Declared route resolved in the exact Git tree.')
+        rows = storage_route_rows(fixture,manifest,self.exact)
+        observed = {key:dict(result='PASS' if (row['object'] or {}).get('mode') in ('100644','100755') else 'FAIL',
+                            reason='Declared route resolved in the exact Git tree.') for key,row in rows.items()}
         dependencies = {ROUTE_POLICY,ROUTE_CONSUMER}
         paths = {row['path'] for row in rows.values()}
         dependencies |= paths & self.exact.keys()

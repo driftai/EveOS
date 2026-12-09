@@ -342,7 +342,6 @@ def registered_route_continuity(path, prior, current):
                 limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
                 wholeAssessmentCarried=False)
 
-
 def change_report(repo, target, packet, scope):
     commit,tree,entries = snapshot(repo,target)
     require(commit!=packet['commit'],'Compare evidence against a different revision')
@@ -433,6 +432,9 @@ def change_report(repo, target, packet, scope):
             from invalidation import browser_case_continuity
             result['registeredBrowserCaseContinuity'] = browser_case_continuity(
                 repo,commit,clause['measurement'],row['dependencies'],exact)
+        if clause.get('populationMethod') == 'storage-fixture-route-bindings' and changed:
+            from invalidation import storage_route_continuity
+            result['storageRouteBindingContinuity'] = storage_route_continuity(repo,clause['measurement'],row['dependencies'],exact)
         rows.append(result)
     return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
                 gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)

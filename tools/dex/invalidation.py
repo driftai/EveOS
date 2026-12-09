@@ -51,6 +51,42 @@ def browser_case_continuity(repo, commit, measurement, dependencies, exact):
         return dict(state='RECHECK_REQUIRED',wholeAssessmentCarried=False,outcomeEvidenceCarried=False)
 
 
+def storage_route_delta(before, after):
+    def keyed(rows):
+        keyed_rows = {(row['lane'],row['route']):(unit,row) for unit,row in rows.items()}
+        if len(keyed_rows)!=len(rows):
+            raise ValueError('Ambiguous storage route bindings')
+        return keyed_rows
+    old,new=keyed(before),keyed(after)
+    def binding(entries,key):
+        return dict(unit=entries[key][0],path=entries[key][1]['path'],object=entries[key][1]['object']) if key in entries else None
+    def records(keys):
+        return [dict(lane=key[0],route=key[1],before=binding(old,key),after=binding(new,key)) for key in sorted(keys)]
+    shared=old.keys()&new.keys()
+    changed={key for key in shared if old[key][1]!=new[key][1]}
+    moved={key for key in shared-changed if old[key][0]!=new[key][0]}
+    return dict(state='DECLARED_BINDINGS_RECONCILED',added=records(new.keys()-old.keys()),
+                removed=records(old.keys()-new.keys()),changed=records(changed),moved=records(moved),
+                unchangedCount=len(shared-changed-moved),initializationEvidenceCarried=False,
+                outcomeEvidenceCarried=False,wholeAssessmentCarried=False)
+
+
+def storage_route_continuity(repo, measurement, dependencies, exact):
+    from cohort_populations import INVENTORY, POLICY, ROUTE_POLICY, require_evaluator, storage_inventory, storage_route_rows
+    try:
+        obj=exact.get(INVENTORY,{})
+        if (any(not dependencies.get(path) or dependencies[path]!=exact.get(path) for path in (POLICY,ROUTE_POLICY))
+                or obj.get('mode') not in ('100644','100755')
+                or int(git(repo,'cat-file','-s',obj['oid']))>262144):
+            raise ValueError('Changed evaluator or unverified route inventory')
+        require_evaluator(repo,exact,POLICY)
+        fixture,inventory=storage_inventory(repo,exact)
+        return storage_route_delta(measurement,storage_route_rows(fixture,inventory,exact))
+    except (ValueError,KeyError,TypeError,CalledProcessError):
+        return dict(state='RECHECK_REQUIRED',initializationEvidenceCarried=False,
+                    outcomeEvidenceCarried=False,wholeAssessmentCarried=False)
+
+
 def index(graph):
     if graph['schema'] != SCHEMA: raise ValueError('Unsupported graph schema')
     nodes={n['id']:n for n in graph['nodes']}

@@ -1,4 +1,5 @@
 """DEX-3 focused tests; use only synthetic Git fixtures."""
+import json
 import tempfile
 from pathlib import Path
 import subprocess
@@ -181,6 +182,47 @@ class BrowserCaseContinuityTests(unittest.TestCase):
         self.assertFalse(result['outcomeEvidenceCarried'])
         with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
             browser_case_name_change(old,{'store':['start','start']})
+
+
+class StorageRouteContinuityTests(unittest.TestCase):
+    def test_git_route_comparison_rechecks_only_declared_binding_deltas(self):
+        from cohort_populations import INVENTORY, POLICY, ROUTE_POLICY, storage_inventory, storage_route_rows
+        from test_dex import GenesisContract
+        fx=GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        source=Path(__file__).resolve().parents[2]
+        manifest=json.loads((source/INVENTORY).read_bytes())
+        seed=manifest['storePaths'][0]
+        for path in (INVENTORY,POLICY,ROUTE_POLICY):
+            fx.write(path,(source/path).read_bytes())
+        fx.write(seed,b'// original source\n')
+        fx.git('add','--all')
+        fx.git('commit','-qm','Original routes')
+        base=snapshot(fx.root)[0]
+        objects={v.path:dict(mode=v.mode,oid=v.oid) for v in snapshot(fx.root,base)[2]}
+        fixture,original=storage_inventory(fx.root,objects)
+        clause=dict(populationMethod='storage-fixture-route-bindings',measurement=storage_route_rows(fixture,original,objects))
+        row=dict(id='fixture',kind='contract-divergence',applicability='eligible',dependencies=objects)
+        packet=dict(commit=base,cells=[dict(id='fixture',path=INVENTORY,clauses={'contract-divergence':clause})])
+        extra='js/modules/added-fixture-example.js'
+        manifest['browserRoutes']['modules']['/added-fixture-example.js']=extra
+        fx.write(INVENTORY,json.dumps(manifest).encode())
+        fx.write(seed,b'// changed mapped source\n')
+        fx.write(extra,b'// extra fixture source\n')
+        fx.git('add','--all')
+        fx.git('commit','-qm','Add mapped alias and revise existing input')
+        result=change_report(fx.root,'HEAD',packet,dict(scopes=[row]))
+        delta=result['rows'][0]['storageRouteBindingContinuity']
+        self.assertEqual(delta['state'],'DECLARED_BINDINGS_RECONCILED')
+        self.assertTrue(delta['added'] and delta['changed'] and delta['moved'])
+        self.assertFalse(delta['removed'] or delta['initializationEvidenceCarried']
+                         or delta['outcomeEvidenceCarried'] or delta['wholeAssessmentCarried'])
+        self.assertEqual(result['assessmentsReused'],0)
+        fx.write(ROUTE_POLICY,(source/ROUTE_POLICY).read_bytes()+b'\n# changed resolver\n')
+        fx.git('commit','-qam','Alter resolver')
+        result=change_report(fx.root,'HEAD',packet,dict(scopes=[row]))
+        self.assertEqual(result['rows'][0]['storageRouteBindingContinuity']['state'],'RECHECK_REQUIRED')
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
