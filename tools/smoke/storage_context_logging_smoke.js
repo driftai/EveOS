@@ -193,6 +193,11 @@ async function verifyCategoryResetScope() {
     await confirm();
     assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'held reset has no effect');
     sandbox.__eveCoreStartupHold = false;
+    let admitted = false;
+    sandbox.EveStorageRuntime = { withQueuedOrdinaryFallbackGuard: async task => admitted && task() };
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'managed owner refusal leaves local state intact');
+    admitted = true;
     const remove = local.removeItem;
     local.removeItem = () => { throw new Error('controlled read-only storage'); };
     await confirm();

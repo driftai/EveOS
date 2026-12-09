@@ -353,24 +353,27 @@ StorageManager.hasData = function (key) {
     return localStorage.getItem(prefixedKey) !== null;
 };
 
-StorageManager.clearAllData = function () {
-    const context = this.categoryContext;
-    if (!context || window.__eveCoreStartupHold) return false;
+StorageManager.clearAllData = async function () {
+    const context = this.categoryContext, runtime = window.EveStorageRuntime;
+    const current = () => !!context && this.categoryContext === context && window.StorageManager === this
+        && window.EveStorageRuntime === runtime && !window.__eveCoreStartupHold;
+    if (!current() || typeof runtime?.withQueuedOrdinaryFallbackGuard !== 'function') return false;
     const fields = new Set([...Object.values(this.KEYS), 'apiSearchCachePool', 'apiSearchPrefs']);
     try {
-        for (const field of fields) {
-            const key = this._getPrefixedKey(field, context);
-            localStorage.removeItem(key);
-            if (field === 'apiSearchCachePool' || field === 'apiSearchPrefs') {
-                localStorage.removeItem('api_' + key);
+        return await runtime.withQueuedOrdinaryFallbackGuard(() => {
+            if (!current()) return false;
+            for (const field of fields) {
+                const key = this._getPrefixedKey(field, context);
+                localStorage.removeItem(key);
+                if (field === 'apiSearchCachePool' || field === 'apiSearchPrefs') localStorage.removeItem('api_' + key);
             }
-        }
+            this._emitCacheMutation('clear-context', '*', context, 'localstorage');
+            return true;
+        }) === true;
     } catch (error) {
         console.warn('StorageManager: Category local data clear did not complete.', error);
         return false;
     }
-    this._emitCacheMutation('clear-context', '*', context, 'localstorage');
-    return true;
 };
 
 // Wiki operations - delegate to SMWiki if available

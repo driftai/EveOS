@@ -24,13 +24,15 @@ window.runProbe = async function () {
    const candidate=copy(observed.payload.state);
    candidate.metadata={source:'modular-state',workspaceId:'main',categoryName:'Fixture',folderId:'held'};
    candidate.bookmarks.config.marker='held-restore-must-not-apply';
+   const ops=['applyState','applyReviewedState','applyWorkspaceState','applyCardState','applyFolderState','applyBookmarkState'];
+   const accepted=[];
    window.__eveCoreStartupHold=true;
    try {
-    const ops=['applyState','applyReviewedState','applyWorkspaceState','applyCardState','applyFolderState','applyBookmarkState'];
-    const results=ops.map(op=>store[op](copy(candidate)));
-    check('held-restore-refuses-before-mutation',results.every(value=>value===false)
-      && JSON.stringify([...store.captureStateSections()])===localBefore && posts()===postsBefore);
+    for(const op of ops)if(store[op](copy(candidate))!==false)accepted.push(op);
    }finally{window.__eveCoreStartupHold=priorHold;}
+   const sameLocal=JSON.stringify([...store.captureStateSections()])===localBefore, sameTraffic=posts()===postsBefore;
+   findings.push({name:'held-restore-mutation-witness',accepted,sameLocal,sameTraffic});
+   check('held-restore-refuses-before-mutation',!accepted.length && sameLocal && sameTraffic);
    const changed=copy(observed.payload.state);changed.bookmarks.config.marker='external-clean';
    const external=await remoteSave(changed,observed.payload.status.generation);check('actual-clean-external-write',external.ok);
    const oldGeneration=ns.state.transactionGeneration, oldBaseline=ns.state.lastSyncedLocalHash;
