@@ -1,6 +1,5 @@
 'use strict';
 const assert = require('node:assert/strict');
-
 async function verifyIndexedDbContracts(page) {
     return page.evaluate(async () => {
         const db=window.IDBStore;
@@ -34,7 +33,6 @@ async function verifyIndexedDbContracts(page) {
                 snapshot['eve.modular.selection.knowledge.v1']?.present===false &&
                 snapshot['audioflix-recovery-v1:eveAudioflixFallbackState:structure']?.present===false);
             check('snapshot-invalid-id',await db.readSelectionCoreSnapshot({terminalId:'wrong'})===null);
-
             check('prepare-conditional-backup',await db.set(key,'old') && await db.set('fixture-witness','token'));
             const plan={backupKey:'fixture-backup:1',backupPrefix:'fixture-backup:',backupLimit:1,
                 absentKeys:['fixture-blocker'],witnesses:[{key:'fixture-witness',accept:value=>value==='token'}]};
@@ -43,7 +41,6 @@ async function verifyIndexedDbContracts(page) {
             check('conditional-backup-limit',await db.setIf(key,'overflow',()=>true,
                 {...plan,backupKey:'fixture-backup:2'})===false &&
                 await db.get(key)==='new' && !await db.hasKey('fixture-backup:2'));
-
             const pair=await db.readPair(key,plan.backupKey);
             check('readonly-pair-is-exact',pair[key].present && pair[key].value==='new' &&
                 pair[plan.backupKey].present && pair[plan.backupKey].value==='old' && await db.readPair(key,key)===null);
@@ -60,7 +57,6 @@ async function verifyIndexedDbContracts(page) {
                 check('unaffected-readonly-pair-still-materializes',
                     (await db.readPair(key,'fixture-witness'))['fixture-witness'].value==='token');
             } finally {Object.fromEntries=makeEntries;}
-
             const first={key:'fixture-pair:a',value:undefined}, second={key:'fixture-pair:b',value:'other'};
             check('pair-atomic',await db.insertPairIfAbsent(first,second,()=>true) &&
                 await db.hasKey(first.key) && await db.get(second.key)==='other');
@@ -68,7 +64,6 @@ async function verifyIndexedDbContracts(page) {
                 !await db.hasKey('fixture-pair:c') && await db.remove(second.key) && !await db.hasKey(second.key));
             check('pair-error-rolls-back',await db.insertPairIfAbsent(second,{key:'fixture-pair:c',value:()=>{}},()=>true)===false &&
                 !await db.hasKey(second.key) && !await db.hasKey('fixture-pair:c'));
-
             await raw({[pending]:record});
             check('ordinary-recovery-journal',(await db.inspectSelectionStartup()).reason==='nonselection-recovery' &&
                 await db.set('fixture-recovery',true,{requireSelectionAdmission:true}));
@@ -183,6 +178,42 @@ async function verifyIndexedDbContracts(page) {
             } finally {
                 localStorage.removeItem(dropKey);
                 await Promise.all([...importKeys,neighbor].map(key=>db.remove(key)));
+            }
+            const restore=window.EveDataStore.applyKnowledgeState, scope='reviewed_import', [restoreKey,retained,missing]=
+                ['wikiEntries','wikiCategories','wikiCacheStore'].map(field=>scope+'_'+field);
+            const candidate={scopedStorage:{[scope]:{wikiCategories:['restored']}}};
+            const reviewed={confirmed:true,before:{wikiEntries:['before'],wikiCategories:['before']}};
+            const apply=()=>restore(candidate,scope,reviewed);
+            try {
+                await db.set(restoreKey,['before']); await db.set(retained,['before']); await db.set(missing,undefined);
+                check('reviewed-restore-refuses-unlisted-predecessor',await apply()===false
+                    && await db.hasKey(restoreKey) && await db.hasKey(missing));
+                await db.remove(missing);
+                const alias=retained.toUpperCase().replace('_WIKICATEGORIES','_wikiCategories');
+                localStorage.setItem(alias,JSON.stringify(['restored']));
+                try { check('reviewed-restore-holds-legacy-alias',await apply()===false && await db.hasKey(restoreKey)); }
+                finally { localStorage.removeItem(alias); }
+                localStorage.setItem(retained,JSON.stringify(['restored']));
+                check('reviewed-restore-holds-legacy-mirror',await apply()===false && await db.hasKey(restoreKey));
+                localStorage.removeItem(retained);
+                const original=db.setKnowledgeBatch;
+                db.setKnowledgeBatch=async function (rows) {
+                    const ack=await original.call(this,rows); runtime.retireOrdinaryWriteIntents(); return ack;
+                };
+                try {
+                    check('reviewed-restore-interrupted-handoff',await apply()===false && !await db.hasKey(restoreKey)
+                        && (await db.get(retained))?.[0]==='restored');
+                } finally { db.setKnowledgeBatch=original; }
+                const put=IDBObjectStore.prototype.put, del=IDBObjectStore.prototype.delete;
+                try {
+                    IDBObjectStore.prototype.put=IDBObjectStore.prototype.delete=()=>{ throw Error('Replay must not mutate'); };
+                    check('reviewed-restore-retry-acknowledges-exact-target',await apply()===true);
+                } finally { IDBObjectStore.prototype.put=put; IDBObjectStore.prototype.delete=del; }
+                await db.set(retained,['newer writer']);
+                check('reviewed-restore-retry-refuses-divergence',await apply()===false && (await db.get(retained))[0]==='newer writer');
+            } finally {
+                localStorage.removeItem(retained);
+                await Promise.all([restoreKey,retained,missing].map(key=>db.remove(key)));
             }
             const protectedCache='cache_dex-fixture_wikiEntries', ordinaryCache='cache_dex-fixture_page';
             localStorage.setItem(protectedCache,'known');
@@ -303,14 +334,12 @@ async function verifyIndexedDbContracts(page) {
         }
     });
 }
-
 async function observedOpen(page) {
     return page.evaluate(async ()=>{
         try { await window.IDBStore.init(); return 'opened'; }
         catch (error) { return error.name; }
     });
 }
-
 async function verifyRetiredRevisionAfterReload(previous,page,reopen) {
     const original=await previous.evaluate(()=>EveWorkspaceMetadataGuard.currentSnapshot());
     assert.ok(original);

@@ -71,18 +71,49 @@
             !row || typeof row.key !== 'string' || !manager?.isManagedKnowledgeKey?.(row.key)
             || (Object.hasOwn(row,'remove') && typeof row.remove !== 'boolean')
             || (row.remove === true && Object.hasOwn(row,'value')))) return null;
-        const batch = rows.map(({key,value,intent,remove}) => ({key,value,intent,remove:remove === true}));
+        const batch = rows.map(({key,value,intent,remove,before}) => ({key,value,intent,remove:remove === true,before}));
         if (new Set(batch.map(row => row.key)).size !== batch.length) return null;
-        if (batch.some(row=>row.remove)) {
+        const compared = batch.some(row=>row.before !== undefined);
+        if (compared && batch.some(row=>row.before !== null && typeof row.before !== 'string')) return null;
+        if (compared || batch.some(row=>row.remove)) {
             // Mixed replacement is modeled only for one explicit non-global
             // knowledge scope. Global and search aliases need wider witnesses.
             const fields = new Set(Object.values(manager.KEYS || {}));
             const scope = key => key.slice(0,key.lastIndexOf('_'));
             const name = scope(batch[0].key);
-            if (!/^[a-z0-9][a-z0-9_-]*$/.test(name) || name === 'global'
+            if ((compared && batch.length !== fields.size) || !/^[a-z0-9][a-z0-9_-]*$/.test(name) || name === 'global'
                 || batch.some(row=>scope(row.key)!==name || !fields.has(row.key.slice(name.length+1)))) return null;
         }
         return batch;
+    }
+
+    // Compare the whole declared bucket under the same transaction as its writes.
+    // A retry may observe the target and acknowledge it without writing again.
+    function inspectKnowledgeBatchPredecessor(store, batch, finish) {
+        const rows = batch.map(({key}) => ({ count:store.count(key), read:store.get(key) }));
+        rows[rows.length - 1].read.onsuccess = () => {
+            let mode = 'held';
+            try {
+                const wire = window.EveDataStore._nativeReservation.strictWire;
+                const actual = rows.map(({count,read})=>count.result === 0 ? null : wire(read.result));
+                if (batch.every((row,i)=>actual[i] === (row.remove ? null : wire(row.value)))) mode = 'target';
+                else if (batch.every((row,i)=>actual[i] === row.before)) mode = 'before';
+            } catch { /* Unsupported or unreadable predecessors cannot authorize replacement. */ }
+            finish(mode);
+        };
+    }
+
+    function matchesScopedKnowledgeMirrors(batch) {
+        const parse = window.EveDataStore?.parseKnowledgeStorageKey;
+        if (typeof parse !== 'function') return false;
+        const scope = parse(batch[0].key)?.contextKey;
+        const fields = new Set(batch.map(row=>parse(row.key)?.fieldKey));
+        if (!scope || scope === '__global__' || fields.size !== batch.length || fields.has(undefined)) return false;
+        for (let i=0, n=localStorage.length; i<n; i++) {
+            const alias = parse(localStorage.key(i));
+            if (alias?.contextKey === scope && fields.has(alias.fieldKey)) return false;
+        }
+        return true;
     }
 
     // Never let a deleted record reappear through an unretired legacy mirror.
@@ -104,6 +135,8 @@
         cloneStoredValue,
         matchesKnowledgeImportMirror,
         prepareKnowledgeImportBatch,
+        inspectKnowledgeBatchPredecessor,
+        matchesScopedKnowledgeMirrors,
         sharedReady: true
     });
 })();

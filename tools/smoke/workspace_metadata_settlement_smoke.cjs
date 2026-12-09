@@ -20,8 +20,8 @@ const origin = 'http://127.0.0.1:65432/workspace-metadata-settlement';
 const fixturePage = '<!doctype html><meta charset="utf-8"><title>Workspace metadata fixture</title>';
 const modules = ['indexeddb-selection-promotion','indexeddb-store','storage.runtime.shared','storage.runtime.backend','storage.runtime.io',
     'workspace-metadata-guard','storage.load'].map(name => path.join(root,'js/modules/core',name+'.js'));
-modules.push(path.join(root,'js/modules/features/scraper/storage/storage-manager.js'));
-modules.push(path.join(root,'js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js'));
+modules.push(...['scraper/storage/storage-manager','scraper/storage/cache-core-components/cc-maintenance',
+    ...['capture.clone','capture','apply.shared','native-reservation'].map(name=>'data-state/data-state.'+name)].map(name=>path.join(root,'js/modules/features',name+'.js')));
 const scriptPaths=new Map(modules.map(file=>['/'+path.relative(root,file).split(path.sep).join('/'),file]));
 
 async function loadScripts(page,address,reload=false) {

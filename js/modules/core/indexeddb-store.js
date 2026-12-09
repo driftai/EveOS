@@ -80,17 +80,22 @@
                 let written = false;
                 tx.oncomplete = () => resolve(written);
                 tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB ' + method + ' failed'));
-                const commit = accepted => {
+                const commit = (accepted, observedOnly = false) => {
                     try {
-                        if (accepted()) { write(store); written = true; }
+                        if (accepted()) { if (!observedOnly) write(store); written = true; }
                     } catch (error) { tx.abort(); reject(error); }
                 };
-                if (guarded) inspectSelectionJournal(store, result => commit(() =>
-                    admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
-                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) &&
-                    (options.batch === undefined || options.batch.every(row =>
-                        window.EveStorageRuntime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
-                        window.EveStorageRuntime?.matchesKnowledgeImportMirror?.(row.key,row.value,row.remove) === true))));
+                if (guarded) inspectSelectionJournal(store, result => {
+                    const runtime = window.EveStorageRuntime, batch = options.batch, compared = batch?.[0]?.before !== undefined;
+                    const accepts = () => admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
+                        runtime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) && (!batch || batch.every(row =>
+                        runtime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
+                        (compared || runtime.matchesKnowledgeImportMirror?.(row.key,row.value,row.remove) === true))) &&
+                        (!compared || runtime?.matchesScopedKnowledgeMirrors?.(batch) === true);
+                    if (compared) runtime?.inspectKnowledgeBatchPredecessor?.(store,batch,mode =>
+                        commit(() => accepts() && (mode === 'before' || mode === 'target'),mode === 'target'));
+                    else commit(accepts);
+                });
                 else inspectHeldBoundary(store, allowed => commit(() => allowed));
             });
         } catch (error) {
@@ -185,8 +190,7 @@
                 });
             } catch { return null; }
         },
-        // Startup-only read witness. Never clear, archive or adopt here. The
-        // matching archive and journal are observed in one readonly transaction.
+        // Startup-only witness: observe the archive and journal in one readonly transaction.
         inspectSelectionStartup: async function() {
             try {
                 const db = await this.init();
@@ -233,8 +237,7 @@
             },'setKnowledgeBatch');
         },
 
-        // Compare, archive and commit in one strict transaction. Archive keys
-        // are immutable; extra synchronous witnesses share the write transaction.
+        // Compare, archive and commit together; archive keys are immutable.
         setIf: async function(key, value, accept, options = {}) {
             try {
                 const { backupKey, backupPrefix, backupLimit, witnesses: readWitnesses = [], companion, companions, requireSelectionAdmission = false, absentKeys = [], insertOnly = false, retainSelectionArchive = false, terminalLease, legacyOwnerLease } = options;
