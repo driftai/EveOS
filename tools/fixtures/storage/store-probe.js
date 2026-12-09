@@ -19,7 +19,13 @@ window.runProbe = async function () {
   check('actual-store-clean-pull',await ns.contextSyncApi.pullNow() && !ns.state.transactionConflict);
   const cleanPosts=posts();await ns.syncCycle();check('actual-store-clean-no-replay',posts()===cleanPosts);
   if(window.fixtureLane==='store-apply'){
-   const localBefore=JSON.stringify([...store.captureStateSections()]), postsBefore=posts();
+   // Compare actual owners, not the capture projection's generated timestamps.
+   const localOwners=()=>({
+    core:JSON.stringify([window.config,window.links,window.bookmarkFolders,window.quickPins]),
+    library:JSON.stringify([window.EveLibrary.State.getAllLibraries(),window.EveLibrary.Connections]),
+    storage:JSON.stringify(Object.keys(localStorage).sort().map(key=>[key,localStorage.getItem(key)]))
+   });
+   const localBefore=localOwners(), postsBefore=posts();
    const priorHold=window.__eveCoreStartupHold;
    const candidate=copy(observed.payload.state);
    candidate.metadata={source:'modular-state',workspaceId:'main',categoryName:'Fixture',folderId:'held'};
@@ -30,8 +36,10 @@ window.runProbe = async function () {
    try {
     for(const op of ops)if(store[op](copy(candidate))!==false)unexpectedlyAccepted.push(op);
    }finally{window.__eveCoreStartupHold=priorHold;}
-   const sameLocal=JSON.stringify([...store.captureStateSections()])===localBefore, sameTraffic=posts()===postsBefore;
-   findings.push({name:'held-restore-mutation-witness',accepted:unexpectedlyAccepted,sameLocal,sameTraffic});
+   const localAfter=localOwners(), sameTraffic=posts()===postsBefore;
+   const changedOwners=Object.keys(localBefore).filter(key=>localBefore[key]!==localAfter[key]);
+   const sameLocal=!changedOwners.length;
+   findings.push({name:'held-restore-mutation-witness',accepted:unexpectedlyAccepted,changedOwners,sameLocal,sameTraffic});
    check('held-restore-refuses-before-mutation',!unexpectedlyAccepted.length && sameLocal && sameTraffic);
    const changed=copy(observed.payload.state);changed.bookmarks.config.marker='external-clean';
    const external=await remoteSave(changed,observed.payload.status.generation);check('actual-clean-external-write',external.ok);
