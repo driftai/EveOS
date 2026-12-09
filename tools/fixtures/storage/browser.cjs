@@ -34,7 +34,7 @@ const path=require('node:path'), fs=require('node:fs');
   if(initialization.scriptOrder.at(-1)!=='/probe.js'||Object.values(initialization.dependencies).some(value=>!value)){
    const unavailable=Object.keys(initialization.dependencies).filter(key=>initialization.dependencies[key]!==true);
    throw Error('BROWSER_INITIALIZATION_CONTRACT_FAILED '+lane+' unavailable='+unavailable.join(',')
-     +' last='+String(initialization.scriptOrder.at(-1)).slice(0,100)+' errors='+errors.length);
+     +' last='+String(initialization.scriptOrder.at(-1)).slice(0,100)+' pageError='+String(errors[0]||'none').slice(0,180));
   }
   const result=await Promise.race([page.evaluate(()=>window.runProbe()),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('PROBE_TIMEOUT')),120000);})]);
   let reload=null,secondTab=null,hydration=null;
