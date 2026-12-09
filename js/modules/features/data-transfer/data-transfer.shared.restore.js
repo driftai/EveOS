@@ -62,6 +62,12 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         let failure = 'storage owner preflight';
         try {
             const current = restoreOwnerFence();
+            const audio = window.EveAudioflixState;
+            const library = window.EveLibrary?.Storage, connections = window.EveLibrary?.ConnectionsAPI;
+            if ((audio && typeof audio.flush !== 'function')
+                || (library && typeof library.saveLibrary !== 'function')
+                || (connections && typeof connections.saveConnections !== 'function'))
+                return {ok:false,error:'A participating restore owner cannot acknowledge writes.'};
             const requiresSync = () => options.syncModular !== false && isHttpContext()
                 && getAppConfig()?.modularStateSyncEnabled !== false;
             const shouldSync = requiresSync();
@@ -79,7 +85,6 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                     return {ok:false,error:'Restore has no verified Store baseline.'};
             }
             failure = 'AudioFlix recovery';
-            const audio = window.EveAudioflixState;
             if (audio) {
                 const result = await audio.flush?.('data-transfer-restore');
                 if (result?.written !== true) return {ok:false,error:result?.reason || 'Failed to persist restored AudioFlix data.'};
@@ -102,7 +107,6 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             }
             if (!currentPlan()) return held();
             // These two existing queues must settle before the next owner runs.
-            const library = window.EveLibrary?.Storage, connections = window.EveLibrary?.ConnectionsAPI;
             failure = 'library data';
             if (library && await library.saveLibrary?.({ skipBackup: true }) !== true)
                 return {ok:false,error:'Failed to persist restored library data.'};

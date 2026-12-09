@@ -162,6 +162,14 @@ async function checkRestoreAcknowledgements(context, metrics) {
     let connectionWrites = 0;
     const library = {Storage:{saveLibrary:async () => undefined},
         ConnectionsAPI:{saveConnections:async () => { connectionWrites++; return true; }}};
+    const beforeOwnerPreflight = coreWrites;
+    window.saveData = async () => { coreWrites++; return true; };
+    window.EveLibrary = {Storage:{},ConnectionsAPI:library.ConnectionsAPI};
+    check((await restore()).ok === false && coreWrites === beforeOwnerPreflight && connectionWrites === 0,
+        'present library without a save owner refused before core writes');
+    window.EveLibrary = {Storage:library.Storage,ConnectionsAPI:{}};
+    check((await restore()).ok === false && coreWrites === beforeOwnerPreflight,
+        'present connections without a save owner refused before core writes');
     window.EveLibrary = library;
     check((await restore()).ok === false && connectionWrites === 0, 'undefined library result refused');
     library.Storage.saveLibrary = async () => { window.EveLibrary = {...library}; return true; };
