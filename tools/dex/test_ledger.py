@@ -138,7 +138,8 @@ class GitRestorationContract(unittest.TestCase):
         left,events = transition(restored,*snapshot(fx.root))
         self.assertEqual([(e['kind'],e['id']) for e in events],[('revise',uid)])
         fx.git('switch','-q','--detach',base['commit'])
-        fx.git('commit','-qm','Independent side','--allow-empty')
+        fx.write('tools/demo/b.js',b'export const b = 3;\n')
+        fx.git('commit','-qam','Revise sibling on independent side')
         right,_ = transition(base,*snapshot(fx.root))
         fx.git('merge','--no-ff','-qm','Merge exact branch tips',left['commit'])
         merged = snapshot(fx.root)[0]
@@ -171,7 +172,24 @@ class GitRestorationContract(unittest.TestCase):
         prior_pin = hashlib.sha256(paths[0].read_bytes()).hexdigest()
         result,output = advance('draft-restore',paths[0],restored_commit,prior_pin,('--restore',uid,new))
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(json.loads((output/'identity-ledger-draft.json').read_bytes()),restored)
+        verified_restore=output/'identity-ledger-draft.json'
+        self.assertEqual(json.loads(verified_restore.read_bytes()),restored)
+        restored_pin=hashlib.sha256(verified_restore.read_bytes()).hexdigest()
+        result,latest = advance('draft-evolved',verified_restore,left['commit'],restored_pin)
+        self.assertEqual(result.returncode,0,result.stderr)
+        evolved=(latest/'identity-ledger-draft.json').read_bytes()
+        self.assertEqual(json.loads(evolved),left)
+        result,_ = advance('draft-evolved',verified_restore,left['commit'],restored_pin)
+        self.assertEqual(result.returncode,0,result.stderr)
+        result,_ = advance('draft-evolved',paths[0],restored_commit,prior_pin,('--restore',uid,new))
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Existing cohort packet differs',result.stderr+result.stdout)
+        self.assertEqual((latest/'identity-ledger-draft.json').read_bytes(),evolved)
+        result,output = advance('merge-is-not-an-advance',latest/'identity-ledger-draft.json',merged,
+                                hashlib.sha256(evolved).hexdigest())
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('exact single committed parent',result.stderr+result.stdout)
+        self.assertFalse(output.exists())
         result,output = advance('skipped-edge',paths[0],left['commit'],prior_pin)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('exact single committed parent',result.stderr+result.stdout)
@@ -189,6 +207,9 @@ class GitRestorationContract(unittest.TestCase):
         actual = json.loads((output/'identity-ledger-draft.json').read_bytes())
         self.assertEqual(next(r for r in actual['records'] if r['id']==uid),
                          next(r for r in left['records'] if r['id']==uid))
+        sibling=ids['tools/demo/b.js']
+        self.assertEqual(next(r for r in actual['records'] if r['id']==sibling),
+                         next(r for r in right['records'] if r['id']==sibling))
         self.assertEqual(actual['status'],'DRAFT_NOT_ISSUED')
         self.assertEqual(json.loads((output/'summary.json').read_bytes())['restorationWitnesses'][0]
                          ['restoredCommit'],restored_commit)

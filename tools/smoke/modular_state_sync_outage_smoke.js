@@ -297,6 +297,47 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('persisted protocol fence blocks legacy after reload',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();const next=fixture({initial:true,recovery:h.recovery});next.poll({signature:'legacy'});await next.ns.bootstrap();assert.equal(next.writes.length,0);assert.equal(next.applies.length,0);});
  test('second tab cannot replace pending record',async()=>{const h=fixture({local:'edit'});h.lost();await h.ns.syncCycle();const old=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;const next=fixture({local:'other',recovery:h.recovery});await next.ns.syncCycle();assert.equal(next.writes.length,0);assert.equal(JSON.stringify((await next.ns.inspectTransactionRecovery({includeWire:true})).pending),JSON.stringify(old));});
  test('explicit reviewed remote resolution archives pending exact bytes',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;h.remote('winner');assert.equal((await h.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),decision:'keep-reviewed-remote'})).ok,false);h.edit('winner');assert.equal((await h.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(),decision:'keep-reviewed-remote'})).ok,false);const result=await h.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),decision:'keep-reviewed-remote'});assert.equal(result.ok,true);assert.equal((await h.ns.inspectTransactionRecovery()).pending,null);assert.equal((await h.ns.inspectTransactionRecovery({archiveId:pending.id,includeWire:true})).pending.wire,pending.wire);assert.equal(h.writes.length,1);assert.equal(h.applies.length,0);});
+ test('reviewed recovery refuses a local edit while the archive transaction is queued',async()=>{
+    const h=fixture({local:'failed-restore'});
+    h.reject();
+    await h.ns.syncCycle();
+    const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;
+    h.remote('reviewed-winner');
+    h.edit('reviewed-winner');
+    const original=h.recovery.db.setIf;
+    h.recovery.db.setIf=(k,v,accept,options)=>{
+      if(options?.backupKey) h.edit('newer-local');
+      return original(k,v,accept,options);
+    };
+    const result=await h.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),
+        decision:'keep-reviewed-remote'});
+    assert.equal(result.ok,false);
+    assert.equal(h.value(),'newer-local');
+    assert.equal((await h.ns.inspectTransactionRecovery({includeWire:true})).pending.wire,pending.wire);
+    assert.equal((await h.ns.inspectTransactionRecovery({archiveId:pending.id})).pending,null);
+    assert.equal(h.state.transactionGeneration,gen());
+    assert.equal(h.writes.length,1);assert.deepEqual(h.applies,[]);
+ });
+ test('reviewed recovery keeps an exact archive but reports no success after a post-commit edit',async()=>{
+    const h=fixture({local:'failed-restore'});
+    h.reject();
+    await h.ns.syncCycle();
+    const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;
+    h.remote('reviewed-winner');h.edit('reviewed-winner');
+    const original=h.recovery.db.setIf;
+    h.recovery.db.setIf=async(k,v,accept,options)=>{
+      const committed=await original(k,v,accept,options);
+      if(committed&&options?.backupKey) h.edit('after-archive');
+      return committed;
+    };
+    assert.equal((await h.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),
+        decision:'keep-reviewed-remote'})).ok,false);
+    assert.equal(h.value(),'after-archive');
+    assert.equal((await h.ns.inspectTransactionRecovery()).pending,null);
+    assert.equal((await h.ns.inspectTransactionRecovery({archiveId:pending.id,includeWire:true})).pending.wire,pending.wire);
+    assert.equal(h.state.transactionGeneration,gen());
+    assert.equal(h.writes.length,1);assert.deepEqual(h.applies,[]);
+ });
  test('malformed recovery record is never overwritten',async()=>{const h=fixture({local:'edit'});h.recovery.data.set('eve.modular.transaction.pending.v1',{bad:true});await h.ns.syncCycle();assert.equal(h.writes.length,0);assert.equal(h.recovery.data.get('eve.modular.transaction.pending.v1').bad,true);});
  test('exact restore rejects missing fingerprint, rollback destination and explicit consent',async()=>{const h=fixture();for(const opts of [{replaceExisting:false},{sourceFingerprint:'bad'},{rollbackDestinationPath:''},{layer:'card'}]){const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback',...opts});assert.equal(result.ok,false);}assert.equal(h.requests.length,0);});
  test('exact restore rejects dirty state before backup or restore',async()=>{const h=fixture({local:'edit'});const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback'});assert.equal(result.ok,false);assert.equal(h.writes.length,0);assert.ok(h.requests.every(u=>u.endsWith('/load')));});

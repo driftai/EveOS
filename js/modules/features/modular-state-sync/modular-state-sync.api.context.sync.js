@@ -65,7 +65,7 @@ window.EveDataStore = window.EveDataStore || {};
             return witness.ok && samePending(witness.pending, record) ? record : null;
         } catch { return null; }
     }
-    async function finishTransactionJournal(record, archive = false) {
+    async function finishTransactionJournal(record, archive = false, current = () => true) {
         try {
             const db = window.IDBStore;
             if (!validPending(record) || record.kind === 'selection') return false;
@@ -76,29 +76,31 @@ window.EveDataStore = window.EveDataStore || {};
                 if (!db.isAvailable() || keys.filter(k => typeof k === 'string' && k.startsWith(ARCHIVE)).length >= 8
                     || keys.includes(key)) return false;
             }
-            if (!await db.setIf(JOURNAL, clear, old => samePending(old, record), { ...(archive ? { backupKey: key, backupPrefix: ARCHIVE, backupLimit: 8 } : {}), absentKeys: selectionStages })) return false;
+            if (!current() || !await db.setIf(JOURNAL, clear, old => current() && samePending(old, record), { ...(archive ? { backupKey: key, backupPrefix: ARCHIVE, backupLimit: 8 } : {}), absentKeys: selectionStages })) return false;
             const witness = await readJournal();
             if (!witness.ok || witness.value?.kind !== 'clear' || witness.value.id !== record.id) return false;
             if (archive) {
                 const archived = await readJournal(key);
                 if (!archived.ok || !samePending(archived.pending, record)) return false;
             }
-            return true;
+            return current();
         } catch { return false; }
     }
     async function reviewRemote(record, expectedGeneration = '') {
-        const state = ns.state, epoch = state.localStateEpoch;
+        const state = ns.state, epoch = state.localStateEpoch, generation = state.transactionGeneration, db = window.IDBStore;
+        const current = () => ns.state === state && window.IDBStore === db
+            && state.localStateEpoch === epoch && state.transactionGeneration === generation;
         const before = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
         const token = payload?.status?.generation;
         const after = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
         if (!ok || !payload?.ok || payload.status?.protocol !== 'transaction-v3' || !validToken(token)
             || token.endsWith(':absent') || token.slice(0, 67) !== record.expected.slice(0, 67)
-            || (expectedGeneration && token !== expectedGeneration) || epoch !== state.localStateEpoch
+            || (expectedGeneration && token !== expectedGeneration) || !current()
             || !before?.hash || !after?.hash || !payload.state
             || !ns.transactionEquivalent(JSON.parse(before.json), JSON.parse(after.json))
             || !ns.transactionEquivalent(JSON.parse(after.json), payload.state)) return null;
-        return { local: after, remote: payload.state, status: payload.status };
+        return { local: after, remote: payload.state, status: payload.status, current };
     }
     async function transactionJournalReady(reconcile = false) {
         const entry = await readJournal();
@@ -108,7 +110,7 @@ window.EveDataStore = window.EveDataStore || {};
         try {
             const reviewed = await reviewRemote(entry.pending);
             if (!reviewed || !ns.transactionEquivalent(JSON.parse(entry.pending.wire), reviewed.remote)) return false;
-            if (!await finishTransactionJournal(entry.pending)) return false;
+            if (!await finishTransactionJournal(entry.pending, false, reviewed.current) || !reviewed.current()) return false;
             ns.acceptTransaction(reviewed.local.hash, reviewed.status);
             return true;
         } catch { return false; }
@@ -136,7 +138,7 @@ window.EveDataStore = window.EveDataStore || {};
             const entry = await readJournal();
             if (!entry.ok || entry.pending?.id !== options.id || entry.pending.kind === 'selection') return { ok: false };
             const reviewed = await reviewRemote(entry.pending, options.expectedGeneration);
-            if (!reviewed || !await finishTransactionJournal(entry.pending, true)) return { ok: false };
+            if (!reviewed || !await finishTransactionJournal(entry.pending, true, reviewed.current) || !reviewed.current()) return { ok: false };
             ns.acceptTransaction(reviewed.local.hash, reviewed.status);
             return { ok: true, archivedId: entry.pending.id, generation: reviewed.status.generation };
         } catch { return { ok: false }; }
