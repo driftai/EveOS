@@ -18,10 +18,17 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
         child=subprocess.Popen([sys.executable,'-I','-B',str(H/'server.py'),str(clone),str(case),str(ready),lane],cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
             deadline=time.monotonic()+30
-            while not ready.exists():
+            while True:
                 if child.poll() is not None or time.monotonic()>deadline:raise RuntimeError('Isolated HTTP startup failed')
+                try:
+                    port=json.loads(ready.read_bytes())['port']
+                    break
+                except FileNotFoundError:
+                    pass
+                except PermissionError:
+                    if os.name!='nt': raise
                 time.sleep(.1)
-            port=json.loads(ready.read_bytes())['port'];assert isinstance(port,int) and 0<port<65536
+            assert type(port) is int and 0<port<65536
             print(f'FIXTURE_SERVER {lane} | PID {child.pid} | 127.0.0.1:{port}',flush=True)
             options=[]
             if statement_execution:
