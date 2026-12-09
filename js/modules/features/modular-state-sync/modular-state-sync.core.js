@@ -12,6 +12,7 @@ window.EveDataStore = window.EveDataStore || {};
     window.EveDataStore.ModularSync = {
         init: ns.init,
         syncNow: ns.syncNow,
+        captureRestoreGeneration: () => ns.state.transactionGeneration || '',
         pullNow: ns.pullNow,
         normalizeBookmarkFilenames: ns.normalizeBookmarkFilenames,
         getCurrentGeminiContextScope: ns.getCurrentGeminiContextScope,

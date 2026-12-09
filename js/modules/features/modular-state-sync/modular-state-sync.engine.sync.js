@@ -86,7 +86,6 @@ window.EveDataStore = window.EveDataStore || {};
     async function captureLocalHash(options = {}) {
         return (await captureLocalPayload(options))?.hash || '';
     }
-
     // Transaction-v3 is opt-in. Poll hints never authorize writes, and a
     // previously observed v3 server cannot silently fall back to legacy saves.
     function isTransactionStatus(status) {
@@ -181,7 +180,7 @@ window.EveDataStore = window.EveDataStore || {};
             return { ok: true, summary: payload.summary || {}, status: payload.status };
         } catch { return holdTransaction('save-unconfirmed'); }
     }
-    async function transactionAction(status, action = 'auto', force = false, knownHash = '') {
+    async function transactionAction(status, action = 'auto', force = false, knownHash = '', restoreGeneration = null) {
         if (!isTransactionStatus(status)) return false;
         if (status?.protocol !== 'transaction-v3') return holdTransaction('protocol-unverified');
         if (state.transactionBusy) return false;
@@ -190,9 +189,10 @@ window.EveDataStore = window.EveDataStore || {};
             if (state.transactionConflict && action !== 'pull') return false;
             if (!await ns.transactionJournalReady(action === 'pull')) return holdTransaction('recovery-pending');
             if (action === 'pull') return await transactionLoad();
+            if (restoreGeneration !== null && (!restoreGeneration || restoreGeneration !== state.transactionGeneration)) return false;
             if (!state.transactionGeneration && !await transactionLoad()) return false;
             const hash = await captureLocalHash({ forceFresh: true });
-            if (!hash) return false;
+            if (!hash || (restoreGeneration !== null && restoreGeneration !== state.transactionGeneration)) return false;
             if (action === 'save' || state.transactionGeneration.endsWith(':absent') || hash !== state.lastSyncedLocalHash) {
                 return await transactionSave(force, knownHash || hash);
             }

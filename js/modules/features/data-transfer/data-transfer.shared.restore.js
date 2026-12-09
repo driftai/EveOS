@@ -40,7 +40,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             const { EveAudioflixState: audio, EveLibrary: library, EveDataStore: store } = window;
             return [window.EveCoreStorage, window.IDBStore, window.EveStorageRuntime, window.saveData, window.saveConfig,
                 audio, audio?.flush, library, library?.Storage, library?.Storage?.saveLibrary,
-                library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow];
+                library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow, store?.ModularSync?.captureRestoreGeneration];
         };
         const before = pointers(), [storage,,runtime] = before;
         const key = storage?._idbKey?.(runtime?.EVE_CONFIG_KEY);
@@ -59,6 +59,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         const skipRender = options.skipRender !== false;
         const skipSuggestions = options.skipSuggestions !== false;
         const current = restoreOwnerFence();
+        const restoreGeneration = window.EveDataStore?.ModularSync?.captureRestoreGeneration?.() ?? '';
         if (!current()) return held();
         let failure = 'AudioFlix recovery';
         try {
@@ -99,7 +100,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (options.syncModular !== false && isHttpContext() && getAppConfig()?.modularStateSyncEnabled !== false
                     && typeof sync?.syncNow === 'function') {
                 failure = 'active data pack';
-                const result = await sync.syncNow(true);
+                const result = await sync.syncNow(true, restoreGeneration);
                 if (result?.ok !== true)
                     return {ok:false,error:result?.error || 'Failed to sync restored state to the active data pack.'};
             }

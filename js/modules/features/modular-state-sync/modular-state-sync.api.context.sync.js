@@ -311,15 +311,15 @@ window.EveDataStore = window.EveDataStore || {};
     Object.assign(ns, { isReviewedSelectionLeaseCurrent: selectionLease.current, captureReviewedAudioflixAuthority, verifyReviewedAudioflixAuthority, preflightReviewedSelectionAudioflix, reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, previewReviewedSelectionAudioflix, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
     Object.assign(ns, { hasTransactionJournalFence, beginTransactionJournal, finishTransactionJournal,
         transactionJournalReady, inspectTransactionRecovery, resolveTransactionRecovery });
-    async function syncNow(force = true) {
+    async function syncNow(force = true, restoreGeneration = null) {
         if (!ns.isHttpContext() || !await ns.guardSelectionRecovery?.(true)) return false;
         const remote = await ns.getRemoteStatus();
         if (ns.isTransactionStatus(remote)) {
-            return ns.withOperationMonitor(async () => (await ns.transactionAction(remote, 'save', force))
+            return ns.withOperationMonitor(async () => (await ns.transactionAction(remote, 'save', force, '', restoreGeneration))
                 || { ok: false, error: 'Transactional save held; preserve local edits.' },
             { kind: 'save', startMessage: 'Preparing conditional modular save' });
         }
-        if (!remote || !(remote.signature || remote.fileCount === 0) || !await ns.guardSelectionRecovery()) return false;
+        if (restoreGeneration || !remote || !(remote.signature || remote.fileCount === 0) || !await ns.guardSelectionRecovery()) return false;
         const store = ns.getStore();
         if (!store?.captureState) return false;
 

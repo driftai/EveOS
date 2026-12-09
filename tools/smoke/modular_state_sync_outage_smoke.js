@@ -226,6 +226,24 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('missing save acknowledgement blocks retry',async()=>{const h=fixture({local:'edit'});h.badAck();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.state.lastSyncedLocalHash,'base');});
  test('transport loss blocks retry',async()=>{const h=fixture({local:'edit'});h.lost();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);});
  test('manual save shares token and conflict fence',async()=>{const h=fixture({local:'edit'});assert.equal((await h.ns.contextSyncApi.syncNow()).ok,true);assert.equal(h.writes[0].headers[header],gen());});
+ test('restore save without a bound generation never loads or writes',async()=>{
+    const h=fixture({local:'restored',remote:'old',initial:true});
+    assert.equal((await h.ns.contextSyncApi.syncNow(true,'')).ok,false);
+    assert.deepEqual(h.requests,[]);assert.equal(h.value(),'restored');
+ });
+ test('restore save refuses a generation changed during payload capture',async()=>{
+    const h=fixture({local:'restored'});
+    const capture=h.ns.captureStatePayloadAsync;
+    h.ns.captureStatePayloadAsync=async()=>{h.state.transactionGeneration=gen(2,'b');return capture();};
+    assert.equal((await h.ns.contextSyncApi.syncNow(true,gen())).ok,false);
+    assert.deepEqual(h.requests,[]);assert.equal(h.value(),'restored');
+ });
+ test('bound restore save uses original conditional generation',async()=>{
+    const h=fixture({local:'restored'});
+    assert.equal((await h.ns.contextSyncApi.syncNow(true,gen())).ok,true);
+    assert.equal(h.writes[0].headers[header],gen());
+    assert.deepEqual(h.applies,[]);
+ });
  test('manual forced pull cannot discard dirty',async()=>{const h=fixture({local:'edit',remote:'other'});assert.equal(await h.ns.contextSyncApi.pullNow(true),false);assert.equal(h.applies.length,0);});
  test('competing manual save serialized',async()=>{const h=fixture({local:'edit'});await Promise.all([h.ns.contextSyncApi.syncNow(),h.ns.contextSyncApi.syncNow()]);assert.equal(h.writes.length,1);});
  test('direct incompatible operations held',async()=>{const h=fixture();for(const r of [await h.ns.setStorePath('new'),await h.ns.backupLayer(),await h.ns.importLayer(),await h.ns.contextSyncApi.normalizeBookmarkFilenames()])assert.equal(r.ok,false);assert.equal(h.requests.length,0);});

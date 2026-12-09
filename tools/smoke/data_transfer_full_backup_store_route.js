@@ -172,14 +172,18 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check((await restore()).ok === false && !reloads, 'held modular sync did not report success');
     sync.syncNow = normalSync;
 
-    let release;
+    let release, generation = 'original-generation', seenGeneration;
+    sync.captureRestoreGeneration = () => generation;
+    sync.syncNow = (force, expected) => { seenGeneration = expected; return normalSync(force); };
     window.saveData = () => new Promise(resolve => { release = resolve; });
     const pending = restore();
     for (let i = 0; i < 5 && !release; i++) await Promise.resolve();
     check(release && !reloads && metrics.syncCalls === initialSyncs, 'no reload or sync before durable ack');
+    generation = 'changed-generation';
     release(true);
     check((await pending).ok === true && reloads === 1 && metrics.syncCalls === initialSyncs + 1,
         'both owner acknowledgements allow one restore completion');
+    check(seenGeneration === 'original-generation', 'restore retained original Store generation across owner awaits');
 }
 
 async function main() {
