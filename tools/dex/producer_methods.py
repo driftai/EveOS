@@ -14,6 +14,7 @@ from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
 
 POLICY = 'tools/dex/producer_methods.py'
+DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py')
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
@@ -157,18 +158,29 @@ class ProducerMethods:
                 'declared-catalog-consumer':(owner,'Verify the registered catalog consumer and the functional scope of its groups.',
                     observation('PASS',f"The tracked consumer loads this catalog for {role}.")),
             })
-        return proposed(path,'categorization',subjects={
+        subjects = {
             'inventory-classification':(path,'Assess the proposed artifact kind against the exact file contents.',
                 observation('UNKNOWN',f"Native classification proposes {row['category']}; semantic artifact kind remains open.")),
             'functional-ownership':(path,'Verify the owner and distinguish declared and candidate memberships.',
                 observation('UNKNOWN',f"The graph lists {row['functionalMemberships']} candidate memberships. {NEXT['categorization']}")),
-        })
+        }
+        docs = PurePosixPath(path).suffix.lower()=='.md'
+        if docs:
+            subjects.update(self.documentation_discovery(path))
+        return proposed(path,'categorization',*(DOCUMENTATION_POLICY if docs else ()),subjects=subjects)
 
-    def documentation(self,row,*,commands=(), incoming=()):
+    def documentation_discovery(self, path):
+        parents=sorted(self.incoming_documents.get(path,()))[:12]
+        return {f'documentation-entry-{number}':(guide,
+                'Verify an incoming tracked documentation reference to this artifact.',
+                observation('PASS','The exact tracked guide links to this path.'))
+                for number,guide in enumerate(parents,1)}
+
+    def documentation(self,row,*,commands=()):
         path=row['path']
         document=self.documents.get(path,{})
         links=document.get('links',())
-        policies=['tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py']
+        policies=list(DOCUMENTATION_POLICY)
         subjects={
             'documentation-accuracy':(path,'Check the guide claims against the implementation and intended audiences.',
                 observation('UNKNOWN',NEXT['documentation-vitality'])),
@@ -197,10 +209,7 @@ class ProducerMethods:
                 f"Check argparse options for command {number} at Markdown line {command['line']}.",
                 observation('UNKNOWN' if command['unconfirmed'] else 'PASS',
                     f'Static option declarations found for {statements}. Unconfirmed options: {uncertain}.'))
-        for number,guide in enumerate(incoming,1):
-            subjects[f'documentation-entry-{number}']=(guide,
-                'Verify an incoming tracked documentation reference to this artifact.',
-                observation('PASS','The exact tracked guide links to this revision’s path.'))
+        subjects.update(self.documentation_discovery(path))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
     def document_commands(self,path):
@@ -239,16 +248,19 @@ class ProducerMethods:
             return self.structural(row)
         if kind=='categorization':
             return self.categorization(row)
-        if kind=='documentation-vitality' and PurePosixPath(row['path']).suffix.lower()=='.md':
-            path=row['path']
-            parents=sorted(self.incoming_documents.get(path,()))[:12]
-            return self.documentation(row,commands=self.document_commands(path),incoming=parents)
+        if kind=='documentation-vitality' and PurePosixPath(path).suffix.lower()=='.md':
+            return self.documentation(row,commands=self.document_commands(path))
         return self.partial(row,kind)
 
     def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
         subjects={}
+        documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
+        if documentation_role:
+            subjects.update(self.documentation_discovery(path))
+            subjects['documented-role']=(path,'Review the intended audience, responsibilities and actual use.',
+                observation('UNKNOWN','A tracked link can establish discovery, not usefulness or complete consumer coverage.'))
         for name,counts in sorted(advisory.get('populations',{}).items()):
             definition=MEASURES[name]
             if definition['clause']!=kind:
@@ -296,7 +308,7 @@ class ProducerMethods:
             return proposed(path,kind)
         subjects['whole-clause-closure']=(path,'Complete the remaining clause scope and resolve evidence gaps.',
                                        observation('UNKNOWN',NEXT[kind]))
-        support = (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
+        support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
         return dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
 
     def plan(self, cohort, producer, cells, *, executed=frozenset()):
