@@ -33,6 +33,23 @@ window.EveDataTransfer = window.EveDataTransfer || {};
 
     const held = () => ({ ok: false, error: 'Restore persistence is held by the active storage owner.' });
 
+    // Each owner already guards its writes. Keep the coordinator bound to the
+    // same owners and epoch between acknowledgements; it cannot roll back them.
+    function restoreOwnerFence() {
+        const pointers = () => {
+            const { EveAudioflixState: audio, EveLibrary: library, EveDataStore: store } = window;
+            return [window.EveCoreStorage, window.IDBStore, window.EveStorageRuntime, window.saveData, window.saveConfig,
+                audio, audio?.flush, library, library?.Storage, library?.Storage?.saveLibrary,
+                library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow];
+        };
+        const before = pointers(), [storage,,runtime] = before;
+        const key = storage?._idbKey?.(runtime?.EVE_CONFIG_KEY);
+        const capture = runtime?.captureOrdinaryWriteIntent, verify = runtime?.isOrdinaryWriteIntentCurrent;
+        const token = key && capture?.call(runtime,key);
+        return () => !window.__eveCoreStartupHold && pointers().every((value,i)=>value === before[i])
+            && (!key || typeof capture !== 'function' || (!!token && verify?.call(runtime,token,key) === true));
+    }
+
     async function persistRestoredState(options = {}) {
         if (window.__eveCoreStartupHold) return held();
         const { saveData, saveConfig } = window;
@@ -41,10 +58,17 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         }
         const skipRender = options.skipRender !== false;
         const skipSuggestions = options.skipSuggestions !== false;
-        const audio = await window.EveAudioflixState?.flush?.('data-transfer-restore');
-        if (audio?.written === false) return { ok:false, error:audio.reason || 'Failed to persist restored AudioFlix data.' };
-        if (window.__eveCoreStartupHold) return held();
+        const current = restoreOwnerFence();
+        if (!current()) return held();
+        let failure = 'AudioFlix recovery';
         try {
+            const audio = window.EveAudioflixState;
+            if (audio) {
+                const result = await audio.flush?.('data-transfer-restore');
+                if (result?.written !== true) return {ok:false,error:result?.reason || 'Failed to persist restored AudioFlix data.'};
+            }
+            if (!current()) return held();
+            failure = 'core data';
             if (await saveData.call(window, {
                 immediate: true,
                 skipRender,
@@ -54,47 +78,35 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             }) !== true) {
                 return { ok: false, error: 'Restored core data was not durably acknowledged.' };
             }
-            if (window.__eveCoreStartupHold) return held();
+            if (!current()) return held();
+            failure = 'configuration';
             if (await saveConfig.call(window, { immediate: true }) !== true) {
                 return { ok: false, error: 'Restored configuration was not durably acknowledged.' };
             }
-        } catch {
-            return { ok: false, error: 'Restore persistence failed before durable core acknowledgement.' };
-        }
-        if (window.__eveCoreStartupHold) return held();
+            if (!current()) return held();
+            // These two existing queues must settle before the next owner runs.
+            const library = window.EveLibrary?.Storage, connections = window.EveLibrary?.ConnectionsAPI;
+            failure = 'library data';
+            if (library && await library.saveLibrary?.({ skipBackup: true }) !== true)
+                return {ok:false,error:'Failed to persist restored library data.'};
+            if (!current()) return held();
+            failure = 'library connections';
+            if (connections && await connections.saveConnections?.({ immediate: true }) !== true)
+                return {ok:false,error:'Failed to persist restored library connections.'};
+            if (!current()) return held();
 
-        // Library data and bookmark-to-library connections use their own
-        // persistence queues. Flush both before modular sync or reload so a
-        // restore cannot be overwritten by a stale pre-restore snapshot.
-        const librarySaved = await Promise.resolve(
-            window.EveLibrary?.Storage?.saveLibrary?.({ skipBackup: true })
-        );
-        if (librarySaved === false) {
-            return { ok: false, error: 'Failed to persist restored library data.' };
-        }
-        const connectionsSaved = await Promise.resolve(
-            window.EveLibrary?.ConnectionsAPI?.saveConnections?.({ immediate: true })
-        );
-        if (connectionsSaved === false) {
-            return { ok: false, error: 'Failed to persist restored library connections.' };
-        }
-
-        const config = getAppConfig();
-        const shouldSyncModular = options.syncModular !== false
-            && isHttpContext()
-            && config?.modularStateSyncEnabled !== false
-            && typeof window.EveDataStore?.ModularSync?.syncNow === 'function';
-        if (shouldSyncModular) {
-            const result = await window.EveDataStore.ModularSync.syncNow(true);
-            if (result?.ok === false) {
-                return {
-                    ok: false,
-                    error: result.error || 'Failed to sync restored state to the active data pack.'
-                };
+            const sync = window.EveDataStore?.ModularSync;
+            if (options.syncModular !== false && isHttpContext() && getAppConfig()?.modularStateSyncEnabled !== false
+                    && typeof sync?.syncNow === 'function') {
+                failure = 'active data pack';
+                const result = await sync.syncNow(true);
+                if (result?.ok !== true)
+                    return {ok:false,error:result?.error || 'Failed to sync restored state to the active data pack.'};
             }
+            return current() ? {ok:true} : held();
+        } catch {
+            return {ok:false,error:'Restore persistence failed before acknowledgement from '+failure+'.'};
         }
-
-        return window.__eveCoreStartupHold ? held() : { ok: true };
     }
 
     async function persistAndReloadAfterRestore(options = {}) {

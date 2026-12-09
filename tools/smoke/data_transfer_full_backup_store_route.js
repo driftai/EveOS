@@ -156,6 +156,22 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check((await restore()).ok === false && coreWrites === 1, 'startup hold prevented owner writes');
     window.__eveCoreStartupHold = false;
 
+    window.saveData = async () => true;
+    window.saveConfig = async () => true;
+    let connectionWrites = 0;
+    const library = {Storage:{saveLibrary:async () => undefined},
+        ConnectionsAPI:{saveConnections:async () => { connectionWrites++; return true; }}};
+    window.EveLibrary = library;
+    check((await restore()).ok === false && connectionWrites === 0, 'undefined library result refused');
+    library.Storage.saveLibrary = async () => { window.EveLibrary = {...library}; return true; };
+    check((await restore()).ok === false && connectionWrites === 0, 'replacement owner not called after await');
+    library.Storage.saveLibrary = async () => true;
+    const sync = window.EveDataStore.ModularSync;
+    const normalSync = sync.syncNow;
+    sync.syncNow = async () => false;
+    check((await restore()).ok === false && !reloads, 'held modular sync did not report success');
+    sync.syncNow = normalSync;
+
     let release;
     window.saveData = () => new Promise(resolve => { release = resolve; });
     const pending = restore();
