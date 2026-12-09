@@ -1,6 +1,8 @@
 """Deterministic catalog admission tests, independent of app or browser."""
-import importlib.util,json,sys,tempfile,unittest
+import hashlib,importlib.util,io,json,sys,tempfile,unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock,patch
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('fixture_runner',HERE/'run.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
@@ -43,6 +45,57 @@ class CatalogTests(unittest.TestCase):
         raw = (r.ROOT / INVENTORY).read_text('utf-8').replace('"browserRoutes": {', '"browserRoutes": null, "browserRoutes": {')
         with self.assertRaisesRegex(ValueError, 'Duplicate storage fixture inventory key'):
             read_inventory(r.ROOT, lambda _: raw)
+
+    def test_browser_driver_refuses_incomplete_or_inconsistent_evidence(self):
+        import drive
+        source = read_inventory(r.ROOT)
+        contracts = json.loads((drive.H/'browser-contracts.json').read_bytes())
+        rows = lambda names: [{'name':name,'pass':True} for name in names]
+        reload = rows(['reload-no-fixture-pending-reseed','reload-exact-pending-wire-recovered',
+                       'reload-conflict-reacquired','reload-no-write','reload-winner-preserved',
+                       'reload-journal-still-exact'])
+        leaf = hashlib.sha256(b'fixture').hexdigest()
+        fp = '1:'+hashlib.sha256(json.dumps([['owned.json',leaf]],separators=(',',':')).encode()).hexdigest()
+        scenarios = (
+            ('backup',None,None), ('backup','wrong-name','Browser evidence incomplete'),
+            ('backup','false-row','Browser evidence incomplete'),
+            ('backup','wrong-bytes','Snapshot bytes mismatch'),
+            ('store',None,None), ('store','missing-reload','Journal reload/tab evidence incomplete: reload'),
+        )
+        for lane, defect, error in scenarios:
+            with self.subTest(lane=lane,defect=defect), tempfile.TemporaryDirectory() as scratch:
+                root=Path(scratch)
+                out=root/'result';out.mkdir()
+                order=[route for phase in browser_script_phases(source,lane) for route in phase]
+                readiness=dict(idb=True,modules=True,probe=True)
+                if lane=='store': readiness['store']=True
+                report=dict(status='QUALIFIED', rows=rows(contracts[lane]), pageErrors=[],
+                            initialization=dict(scriptOrder=order,dependencies=readiness))
+                if lane=='backup':
+                    report['findings']=[dict(name='exact-backup-fingerprint',fingerprint=fp)]
+                else:
+                    report.update(reload=dict(status='QUALIFIED',rows=reload),
+                                  secondTab=dict(status='QUALIFIED',rows=reload))
+                if defect=='wrong-name': report['rows'][0]['name']='unregistered-observation'
+                if defect=='false-row': report['rows'][0]['pass']=False
+                if defect=='wrong-bytes': report['findings'][0]['fingerprint']='1:'+'0'*64
+                if defect=='missing-reload': del report['reload']
+                def fixture_server(argv, **kwargs):
+                    Path(argv[6]).write_text('{"port":1}',encoding='utf-8')
+                    return Mock(poll=lambda:None)
+                def browser(argv, *, cwd, **kwargs):
+                    if lane=='backup':
+                        snapshot=cwd/'snapshot-good';snapshot.mkdir()
+                        (snapshot/'owned.json').write_bytes(b'fixture')
+                    Path(argv[4]).write_text(json.dumps(report),encoding='utf-8')
+                    return Mock(returncode=0)
+                with patch.object(drive.subprocess,'Popen',side_effect=fixture_server), \
+                     patch.object(drive.subprocess,'run',side_effect=browser), redirect_stdout(io.StringIO()):
+                    if error:
+                        with self.assertRaisesRegex(RuntimeError,error):
+                            drive.run_lane(r.ROOT,r.ROOT,root,out,lane)
+                    else:
+                        self.assertEqual(drive.run_lane(r.ROOT,r.ROOT,root,out,lane),report)
 
     def test_storage_indexeddb_order_schema_and_probe_ownership(self):
         for mutate, error in (
