@@ -82,6 +82,19 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         changed=revise(path,b'# Changed target\n')
         self.assertNotIn('trackedMarkdownLinkContinuity',changed)
 
+    def test_data_exclusion_requires_exact_declaration_and_consumers(self):
+        from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
+
+        exact={p:dict(mode='100644',oid=oid) for p,oid in ROUTE_DATA_PINS.items()}
+        def supported(path=ROUTE_DATA_PATH, objects=exact):
+            return excludes_executable_scope(path,'100644',ROUTE_DATA_EXCLUSION,objects)
+
+        self.assertTrue(supported())
+        self.assertFalse(supported('another.json'))
+        for path in exact:
+            self.assertFalse(supported(objects={k:v for k,v in exact.items() if k!=path}))
+            self.assertFalse(supported(objects=dict(exact,**{path:dict(mode='100644',oid='0'*40)})))
+
     def test_cli_references_preserve_unknown_options_and_ignore_inert_examples(self):
         tick=BACKTICK
         path='tools/fixture.py'

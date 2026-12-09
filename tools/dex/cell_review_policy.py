@@ -12,6 +12,25 @@ SCOPE = 'eveos.dex.review-scope.v1'
 WITNESS = 'eveos.dex.review-observations.v1'
 BURDEN = frozenset({'dup-code','outdated-code','fragmentation','contract-divergence'})
 DOC_FORMATS = {'.md','.rst','.adoc','.txt'}
+ROUTE_DATA_EXCLUSION = 'registered-storage-route-data-excludes-executable-statements'
+ROUTE_DATA_PATH = 'tools/fixtures/storage/store-scripts.json'
+# The reviewed declaration and its two consuming entry points are data-only
+# premises, not an extension rule or a whole-clause approval.
+ROUTE_DATA_PINS = {
+    ROUTE_DATA_PATH:'78a4a724481b59cc8144eed8ca0a9c5f77968f5b',
+    'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'a2a86f2f5f169b51c3f07fa73ed8b9454a79ec6d',
+    'tools/fixtures/storage/server.py':'d09011f7c01fe6a6a998527d8714cc97702594cc',
+    'tools/fixtures/storage/drive.py':'562642911a3ca7c15899bbf72fa7553395371385',
+}
+
+
+def excludes_executable_scope(path, mode, reason, dependencies):
+    if mode not in ('100644','100755'):
+        return False
+    if reason=='documentation-excluded-from-executable-scope':
+        return Path(path).suffix.lower() in DOC_FORMATS
+    return (mode=='100644' and reason==ROUTE_DATA_EXCLUSION and path==ROUTE_DATA_PATH
+            and all(dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in ROUTE_DATA_PINS.items()))
 HARD_FINDINGS = {'authority-violation','data-loss','privacy-violation','broken-required-contract'}
 MAX_UNITS = 100000
 
@@ -77,9 +96,8 @@ def index_scopes(scope, records, exact, measured_scopes):
                 and len(set(units))==len(units), 'Invalid scoped units')
         mode = row['applicability']
         if mode=='not-applicable':
-            require(not units and kind=='dead-code' and cell['mode'] in ('100644','100755')
-                    and Path(cell['path']).suffix.lower() in DOC_FORMATS
-                    and row.get('reason')=='documentation-excluded-from-executable-scope',
+            require(not units and kind=='dead-code'
+                    and excludes_executable_scope(cell['path'],cell['mode'],row.get('reason'),deps),
                     'Unsupported not-applicable claim')
         else:
             require(mode=='eligible' and len(units)>0 and ARTIFACT_NAME.fullmatch(row['unit']),

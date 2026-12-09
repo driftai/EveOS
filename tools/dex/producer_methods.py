@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
+from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
@@ -227,6 +228,12 @@ class ProducerMethods:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
                 denominator='One unit per source-derived direct-suite statement site.',
                 counterevidence=NEXT[kind])
+        if kind=='dead-code' and path==ROUTE_DATA_PATH and excludes_executable_scope(
+                path,self.source.exact[path]['mode'],ROUTE_DATA_EXCLUSION,self.source.exact):
+            return dict(applicability='not-applicable',reason=ROUTE_DATA_EXCLUSION,
+                        evidence=sorted({POLICY,*ROUTE_DATA_PINS}),
+                        denominator='The exact registered JSON routing declaration has no executable statement units.',
+                        counterevidence='Reader changes, dynamic evaluation and external consumers need separate review.')
         if kind=='dead-code' and PurePosixPath(path).suffix.lower()=='.md':
             commit=self.source.ledger['commit']
             exact=self.source.exact

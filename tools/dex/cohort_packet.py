@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
-from cell_review_policy import DOC_FORMATS, HARD_FINDINGS
+from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
@@ -178,9 +178,10 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                 if populations is None:
                     require(set(PURPOSES[kind])<=set(units),'Required clause criteria omitted')
             elif applicable=='not-applicable' or populations is None:
+                reason = proposed.get('reason')
                 require(applicable=='not-applicable' and kind=='dead-code' and not units
-                        and PurePosixPath(path).suffix.lower() in DOC_FORMATS
-                        and proposed.get('reason')=='documentation-excluded-from-executable-scope',
+                        and (reason!=ROUTE_DATA_EXCLUSION or population is not None)
+                        and excludes_executable_scope(path,cell['mode'],reason,exact),
                         'Unsupported cohort exclusion')
             sources = proposed.get('evidence')
             require(isinstance(sources,list) and 0<len(sources)<=32 and len(set(sources))==len(sources)
