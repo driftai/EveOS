@@ -86,6 +86,22 @@ class LedgerContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reconcile(self.seed,left,right,'7'*40,'8'*40,branches[0])
 
+    def test_reconcile_preserves_retired_history_and_exact_restoration(self):
+        ancestor,_=self.step([self.b])
+        uid=self.ids['a.js']
+        unchanged,_=transition(ancestor,'5'*40,'6'*40,[self.b])
+        revived_entry=entry('revived.js')
+        revived,_=transition(ancestor,'7'*40,'8'*40,[self.b,revived_entry],restores={uid:revived_entry.path})
+        merged,_=reconcile(ancestor,unchanged,revived,'9'*40,'a'*40,[self.b,revived_entry])
+        self.assertEqual(self.active(merged)[revived_entry.path],uid)
+        for update in ({'retired':'f'*40},{'oid':'f'*40},{'path':'different.js'},{'mode':'100755'}):
+            changed=dict(unchanged,records=[dict(r,**update) if r['id']==uid else r for r in unchanged['records']])
+            with self.subTest(update=update),self.assertRaisesRegex(ValueError,'Retired identity'):
+                reconcile(ancestor,changed,unchanged,'9'*40,'a'*40,[self.b])
+        revised,_=transition(revived,'b'*40,'c'*40,[self.b,entry('revived.js','e'*40)])
+        with self.assertRaisesRegex(ValueError,'Retired identity'):
+            reconcile(ancestor,unchanged,revised,'9'*40,'a'*40,[self.b,entry('revived.js','e'*40)])
+
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 

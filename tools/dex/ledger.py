@@ -135,6 +135,13 @@ def reconcile(ancestor, left, right, commit, tree, entries):
         if base and any((row.get('born'),row.get('parents', [])) != (base.get('born'),base.get('parents', []))
                         for row in (a,b)):
             raise ValueError('Branch changed established identity ancestry')
+        if base and base['state']=='retired':
+            # An unchanged retirement is immutable. A branch restoring its ID
+            # must still show the exact retired object, not only its ancestry.
+            for row in (a,b):
+                if (row['state']=='retired' and row!=base) or (row['state']=='active' and (
+                        (row['oid'],row['mode'])!=(base['oid'],base['mode']) or 'retired' in row)):
+                    raise ValueError('Retired identity content or history changed: '+uid)
         if a == b or b == base:
             chosen = a
         elif a == base:
