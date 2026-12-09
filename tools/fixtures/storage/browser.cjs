@@ -1,5 +1,32 @@
 'use strict';
 const path=require('node:path'), fs=require('node:fs');
+const {createHash}=require('node:crypto');
+
+// A served script can be bound independently of V8 statement coverage.
+function observeInitialScripts(page, origin, bindings) {
+ const pending=[];
+ const response=event=>{
+  if(event.request().resourceType()!=='script')return;
+  const address=new URL(event.url()),route=address.pathname,binding=bindings[route];
+  if(address.origin!==new URL(origin).origin || address.search || !binding || event.status()!==200
+      || event.request().redirectedFrom()) {
+   pending.push(Promise.resolve(null));
+   return;
+  }
+  pending.push(event.body().then(body=>({route,path:binding.path,
+   sha256:createHash('sha256').update(body).digest('hex')}),()=>null));
+ };
+ page.on('response',response);
+ return async order=>{
+  page.off('response',response);
+  const rows=await Promise.all(pending);
+  const byRoute=new Map(rows.filter(Boolean).map(row=>[row.route,row]));
+  if(rows.length!==order.length || byRoute.size!==order.length || Object.keys(bindings).length!==order.length
+     || order.some(route=>!byRoute.has(route) || byRoute.get(route).sha256!==bindings[route].sha256))
+   throw Error('BROWSER_SERVED_SCRIPT_BINDING_FAILED');
+  return order.map(route=>byRoute.get(route));
+ };
+}
 (async()=>{
  const [repo,url,out,lane,coverageSpec]=process.argv.slice(2);
  const coverage=coverageSpec?require('./statement_coverage.cjs'):null;
@@ -18,6 +45,7 @@ const path=require('node:path'), fs=require('node:fs');
   await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
   const page=await context.newPage(); const errors=[],take=await attach(context,page);
   page.on('pageerror',e=>errors.push(String(e).slice(0,500)));
+  const served=bindings?observeInitialScripts(page,url,bindings):null;
   await page.goto(url,{timeout:30000,waitUntil:'load'});
   const initialization=await page.evaluate(lane=>{
    const mod=window.EveDataStore?._modularSync;
@@ -36,6 +64,7 @@ const path=require('node:path'), fs=require('node:fs');
    throw Error('BROWSER_INITIALIZATION_CONTRACT_FAILED '+lane+' unavailable='+unavailable.join(',')
      +' last='+String(initialization.scriptOrder.at(-1)).slice(0,100)+' pageError='+String(errors[0]||'none').slice(0,180));
   }
+  const initialScriptResponses=served?await served(initialization.scriptOrder):null;
   const result=await Promise.race([page.evaluate(()=>window.runProbe()),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('PROBE_TIMEOUT')),120000);})]);
   let reload=null,secondTab=null,hydration=null;
   const runHydrationControl=async (input,label)=>{
@@ -84,7 +113,10 @@ const path=require('node:path'), fs=require('node:fs');
    if(lane==='selection-store'){delete reload.hydrationInput;delete secondTab.hydrationInput;}
   }
   const evidence={...result,reload,secondTab,...(hydration?{hydration}:{}),initialization,pageErrors:errors,node:process.version,playwright:version,chromium:browser.version(),lane};
-  if(coverage)evidence.statementExecution={schema:1,origin:'owned-loopback-http',phases:captured};
+  if(coverage) {
+   evidence.initialScriptResponses=initialScriptResponses;
+   evidence.statementExecution={schema:1,origin:'owned-loopback-http',phases:captured};
+  }
   fs.writeFileSync(out,JSON.stringify(evidence,null,2)+'\n',{flag:'wx'});
   if((lane==='selection-store'&&(hydration?.reload?.status!=='QUALIFIED'||hydration?.secondTab?.status!=='QUALIFIED'))||result.status!=='QUALIFIED'||errors.length||result.rows.some(x=>!x.pass)||(['store','selection','selection-store','core-persist'].includes(lane)&&(reload?.status!=='QUALIFIED'||secondTab?.status!=='QUALIFIED')))process.exitCode=1;
  }finally{clearTimeout(timer);try{await returnContext?.close();await context?.close();}finally{await browser?.close();}}
