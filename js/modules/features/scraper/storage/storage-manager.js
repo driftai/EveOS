@@ -354,22 +354,23 @@ StorageManager.hasData = function (key) {
 };
 
 StorageManager.clearAllData = function () {
-    // Only clear prefixed data if context is set
-    if (this.categoryContext) {
-        const prefix = this.categoryContext.toLowerCase().replace(/\s+/g, '_') + '_';
-        Object.keys(localStorage).forEach(key => {
-            if (key.startsWith(prefix)) {
-                localStorage.removeItem(key);
+    const context = this.categoryContext;
+    if (!context || window.__eveCoreStartupHold) return false;
+    const fields = new Set([...Object.values(this.KEYS), 'apiSearchCachePool', 'apiSearchPrefs']);
+    try {
+        for (const field of fields) {
+            const key = this._getPrefixedKey(field, context);
+            localStorage.removeItem(key);
+            if (field === 'apiSearchCachePool' || field === 'apiSearchPrefs') {
+                localStorage.removeItem('api_' + key);
             }
-        });
-        this._emitCacheMutation('clear-context', '*', this.categoryContext, 'localstorage');
-        console.log(`Cleared data for category: ${this.categoryContext}`);
-        return true;
+        }
+    } catch (error) {
+        console.warn('StorageManager: Category local data clear did not complete.', error);
+        return false;
     }
-    
-    // Fallback: Clear nothing to be safe if no context
-    console.warn('StorageManager: clearAllData called without context, doing nothing for safety.');
-    return false;
+    this._emitCacheMutation('clear-context', '*', context, 'localstorage');
+    return true;
 };
 
 // Wiki operations - delegate to SMWiki if available

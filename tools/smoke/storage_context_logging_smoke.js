@@ -171,6 +171,41 @@ async function verifyImportAcknowledgement() {
     assert(reloads===1,'acknowledged import reloads once');
 }
 
+async function verifyCategoryResetScope() {
+    const { sandbox, manager } = loadManager(), notices = [], delayed = [];
+    const local = sandbox.localStorage;
+    for (const key of ['foo_wikiEntries','foo_bar_wikiEntries','foo_other','api_foo_apiSearchPrefs']) local.setItem(key,'predecessor');
+    sandbox.DMUtils = { showToast: (_message, type) => notices.push(type) };
+    sandbox.setTimeout = f => delayed.push(f);
+    let reloads = 0, confirm;
+    sandbox.location = { reload: () => { reloads++; } };
+    const src = 'js/modules/features/scraper/data/data-manager-components/dm-reset.js';
+    vm.runInContext(fs.readFileSync(path.join(ROOT,src),'utf8'),sandbox);
+    sandbox.DMReset._showConfirmDialog = (_title,_question,fn) => { confirm = fn; };
+    manager.setCategoryContext('foo');
+    sandbox.DMReset.clearData();
+    manager.setCategoryContext('foo_bar');
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'changed category prevents confirmed clear');
+    manager.setCategoryContext('foo');
+    sandbox.DMReset.clearData();
+    sandbox.__eveCoreStartupHold = true;
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'held reset has no effect');
+    sandbox.__eveCoreStartupHold = false;
+    const remove = local.removeItem;
+    local.removeItem = () => { throw new Error('controlled read-only storage'); };
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'refused clear never reports completion');
+    local.removeItem = remove;
+    await confirm();
+    assert(notices.at(-1)==='success' && delayed.length===1, 'successful local clear acknowledged');
+    assert(!local.getItem('foo_wikiEntries') && !local.getItem('api_foo_apiSearchPrefs')
+        && local.getItem('foo_bar_wikiEntries') && local.getItem('foo_other'), 'exact scope protects overlapping categories and other storage');
+    delayed[0]();
+    assert(reloads===1,'successful clear reloads once');
+}
+
 async function main() {
     const { manager, logs } = loadManager();
 
@@ -216,6 +251,7 @@ async function main() {
     await verifyKnowledgeOwnership();
     await verifyLegacyWikiCallers();
     await verifyImportAcknowledgement();
+    await verifyCategoryResetScope();
     console.log('STORAGE_CONTEXT_LOGGING_SMOKE_OK');
 }
 

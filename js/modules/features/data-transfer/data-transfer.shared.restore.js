@@ -31,23 +31,37 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         }
     }
 
+    const held = () => ({ ok: false, error: 'Restore persistence is held by the active storage owner.' });
+
     async function persistRestoredState(options = {}) {
+        if (window.__eveCoreStartupHold) return held();
+        const { saveData, saveConfig } = window;
+        if (typeof saveData !== 'function' || typeof saveConfig !== 'function') {
+            return { ok: false, error: 'Restore persistence owners are unavailable.' };
+        }
         const skipRender = options.skipRender !== false;
         const skipSuggestions = options.skipSuggestions !== false;
         const audio = await window.EveAudioflixState?.flush?.('data-transfer-restore');
         if (audio?.written === false) return { ok:false, error:audio.reason || 'Failed to persist restored AudioFlix data.' };
-        if (typeof window.saveData === 'function') {
-            await Promise.resolve(window.saveData({
+        if (window.__eveCoreStartupHold) return held();
+        try {
+            if (await saveData.call(window, {
                 immediate: true,
                 skipRender,
                 skipSuggestions,
                 source: 'data-transfer-restore',
                 meta: { restoredState: true }
-            }));
+            }) !== true) {
+                return { ok: false, error: 'Restored core data was not durably acknowledged.' };
+            }
+            if (window.__eveCoreStartupHold) return held();
+            if (await saveConfig.call(window, { immediate: true }) !== true) {
+                return { ok: false, error: 'Restored configuration was not durably acknowledged.' };
+            }
+        } catch {
+            return { ok: false, error: 'Restore persistence failed before durable core acknowledgement.' };
         }
-        if (typeof window.saveConfig === 'function') {
-            await Promise.resolve(window.saveConfig({ immediate: true }));
-        }
+        if (window.__eveCoreStartupHold) return held();
 
         // Library data and bookmark-to-library connections use their own
         // persistence queues. Flush both before modular sync or reload so a
@@ -80,7 +94,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             }
         }
 
-        return { ok: true };
+        return window.__eveCoreStartupHold ? held() : { ok: true };
     }
 
     async function persistAndReloadAfterRestore(options = {}) {

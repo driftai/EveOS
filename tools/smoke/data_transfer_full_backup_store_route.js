@@ -131,6 +131,41 @@ function createContext() {
     return { context: vm.createContext(context), metrics };
 }
 
+async function checkRestoreAcknowledgements(context, metrics) {
+    const source = 'js/modules/features/data-transfer/data-transfer.shared.restore.js';
+    vm.runInContext(readModule(source), context, { filename: source });
+    const window = context.window;
+    let reloads = 0, coreWrites = 0, configWrites = 0;
+    context.location = { reload: () => { reloads++; } };
+    const restore = window.EveDataTransfer.persistAndReloadAfterRestore;
+    const check = (ok, label) => { if (!ok) throw new Error('Restore acknowledgement: ' + label); };
+    const initialSyncs = metrics.syncCalls;
+    window.saveData = async () => { coreWrites++; return false; };
+    window.saveConfig = async () => { configWrites++; return true; };
+    check((await restore()).ok === false && configWrites === 0, 'failed data write stopped persistence');
+    window.saveData = async () => true;
+    window.saveConfig = async () => false;
+    check((await restore()).ok === false, 'failed configuration write refused');
+    window.saveConfig = async () => { throw new Error('synthetic failed write'); };
+    check((await restore()).ok === false, 'rejected write refused');
+    delete window.saveConfig;
+    check((await restore()).ok === false, 'missing owner refused');
+    window.saveConfig = async () => true;
+    window.__eveCoreStartupHold = true;
+    window.saveData = async () => { coreWrites++; return true; };
+    check((await restore()).ok === false && coreWrites === 1, 'startup hold prevented owner writes');
+    window.__eveCoreStartupHold = false;
+
+    let release;
+    window.saveData = () => new Promise(resolve => { release = resolve; });
+    const pending = restore();
+    for (let i = 0; i < 5 && !release; i++) await Promise.resolve();
+    check(release && !reloads && metrics.syncCalls === initialSyncs, 'no reload or sync before durable ack');
+    release(true);
+    check((await pending).ok === true && reloads === 1 && metrics.syncCalls === initialSyncs + 1,
+        'both owner acknowledgements allow one restore completion');
+}
+
 async function main() {
     const { context, metrics } = createContext();
     vm.runInContext(
@@ -166,6 +201,8 @@ async function main() {
     if (!metrics.toasts.some(([message, type]) => type === 'success' && /data-pack folder backup created/i.test(message))) {
         throw new Error(`Expected success toast, saw ${JSON.stringify(metrics.toasts)}`);
     }
+
+    await checkRestoreAcknowledgements(context, metrics);
 
     console.log(`DATA_TRANSFER_FULL_BACKUP_STORE_ROUTE_OK ${JSON.stringify({
         syncCalls: metrics.syncCalls,
