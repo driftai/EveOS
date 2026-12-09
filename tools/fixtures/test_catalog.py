@@ -19,6 +19,20 @@ class CatalogTests(unittest.TestCase):
                 data['browserRoutes']['idb'][route] = 'js/synthetic.js'
                 with self.assertRaisesRegex(ValueError, 'reserved route|ownership is malformed'):
                     read_inventory(r.ROOT, lambda _: json.dumps(data))
+        for collision in ('ordinary-source', 'cross-group-alias'):
+            with self.subTest(collision=collision):
+                data = read_inventory(r.ROOT)
+                groups = data['browserRoutes']
+                unique_route, unique_source = '/core/fixture-collision-control.js', 'js/fixture-collision-control.js'
+                groups['core'][unique_route] = unique_source
+                self.assertEqual(read_inventory(r.ROOT, lambda _:json.dumps(data)), data)
+                del groups['core'][unique_route]
+                if collision == 'ordinary-source':
+                    groups['core'][unique_route] = groups['modules']['/module/shared.js']
+                else:
+                    groups['core']['/module/shared.js'] = unique_source
+                with self.assertRaisesRegex(ValueError, '^Storage fixture script ownership is malformed$'):
+                    read_inventory(r.ROOT, lambda _:json.dumps(data))
         for group, route in (('modules', '/module/api.store.js'), ('settings', '/module/core.js'),
                              ('audio', '/audio-recovery.js'), ('audio', '/audio-mirror.js')):
             with self.subTest(group=group, route=route):
