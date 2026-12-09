@@ -243,11 +243,10 @@ class ProducerBatchTest(unittest.TestCase):
                 subjects={'same-role':dict(path=path,contract='Compare both private behavioral implementations.',
                                            closedBooleanPair=['decide','_one','_two'])})
             plan['cells'].append(dict(path=path,role='Controlled behavior',criticality='unreviewed',clauses=clauses))
-        plan_path=self.root/'closed-plan.json'
+        plan_path,out=self.root/'closed-plan.json',self.root/'closed-packet'
         plan_path.write_bytes(canonical(plan))
-        out=self.root/'closed-packet'
         prepare(self.repo,current[0],source,plan_path,out,None)
-        packet,_=verified_packet(self.repo,current[0],source,out,sha((out/'packet.json').read_bytes()))
+        packet,scope=verified_packet(self.repo,current[0],source,out,sha((out/'packet.json').read_bytes()))
         results={Path(c['path']).stem:c['clauses']['dup-code']['observations']['same-role']['result'] for c in packet['cells']}
         self.assertEqual(results,{'equivalent':'FAIL','different':'PASS','unknown':'UNKNOWN',
                                   'wider':'PASS','widerequal':'UNKNOWN','separate':'UNKNOWN'})
@@ -255,6 +254,16 @@ class ProducerBatchTest(unittest.TestCase):
         plan['cells'][2]['clauses']['dup-code']['observations']={'same-role':dict(result='FAIL',reason='Unsupported assertion.')}
         with self.assertRaisesRegex(ValueError,'exact native evaluator'):
             packet_for(self.repo,current[0],source,plan)
+        self.fixture.write('tools/equivalent.py',body.replace('SECOND','value').encode())
+        self.fixture.git('commit','-qam','Change only one exact behavior anchor')
+        report=change_report(self.repo,'HEAD',packet,scope)
+        row,=[r for r in report['rows'] if r.get('closedBooleanContinuity')]
+        self.assertEqual([p['observation']['result'] for p in row['closedBooleanContinuity']],['PASS'])
+        self.assertEqual((row['semanticAssessment'],report['assessmentsReused']),('STALE_CLOSURE_UNPROVEN',0))
+        self.fixture.write(POPULATIONS,(self.repo/POPULATIONS).read_bytes()+b'\n# evaluator changed\n')
+        self.fixture.git('commit','-qam','Change exact evaluator')
+        stale,=[r for r in change_report(self.repo,'HEAD',packet,scope)['rows'] if r.get('closedBooleanContinuity')]
+        self.assertEqual(stale['closedBooleanContinuity'][0]['state'],'RECHECK_REQUIRED')
 
     def test_verified_semantic_input_converts_only_its_current_producer_scope(self):
         path='docs/README.md'

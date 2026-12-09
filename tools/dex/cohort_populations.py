@@ -104,6 +104,22 @@ def closed_boolean_pair(raw, owner, first, second):
         return None
 
 
+def bound_boolean_observation(repo, obj, names):
+    if obj.get('mode') not in ('100644','100755') or int(git(repo,'cat-file','-s',obj['oid']))>16384:
+        witness = None
+    else:
+        witness = closed_boolean_pair(git(repo,'cat-file','blob',obj['oid']),*names)
+    if witness is None:
+        return witness,dict(result='UNKNOWN',reason='Closed pure Boolean dispatcher could not be established.')
+    for case in witness['cases']:
+        left,right = case['outputs']
+        if type(left) is not type(right) or left!=right:
+            return witness,dict(result='PASS',reason='A supported input distinguishes the private implementations.')
+    if witness['closed']:
+        return witness,dict(result='FAIL',reason='Equal truth tables under the closed Boolean dispatcher.')
+    return witness,dict(result='UNKNOWN',reason='Finite agreement cannot close the wider input domain.')
+
+
 class Populations:
     def __init__(self, repo, entries, ledger, exact, by_path, cells, parser, *, source=None):
         if source:
@@ -345,19 +361,8 @@ class Populations:
                 subject = self.exact[path]
                 if self.source:
                     self.source.verify_policy(POLICY)
-                size = int(git(self.repo,'cat-file','-s',subject['oid']))
-                witness = closed_boolean_pair(self.read(path),*names) if size<=16384 else None
+                witness,observed[key] = bound_boolean_observation(self.repo,subject,names)
                 measured[key] = dict(value, truthTable=witness)
-                if witness is None:
-                    observed[key] = dict(result='UNKNOWN',reason='Closed pure Boolean dispatcher could not be established.')
-                else:
-                    def differs(outputs):
-                        left,right = outputs
-                        return type(left) is not type(right) or left!=right
-                    different = any(differs(case['outputs']) for case in witness['cases'])
-                    observed[key] = (dict(result='PASS',reason='A supported input distinguishes the private implementations.')
-                        if different else dict(result='FAIL',reason='Equal truth tables under the closed Boolean dispatcher.')
-                        if witness['closed'] else dict(result='UNKNOWN',reason='Finite agreement cannot close the wider input domain.'))
         return dict(unit=SEMANTIC, units=sorted(subjects), observations=observed,
                     dependencies=sorted(paths), measurement={**subjects,**measured}, nativeOnly=sorted(measured),
                     semantics='Producer-bounded contract subjects. Exhaustiveness requires independent review.')

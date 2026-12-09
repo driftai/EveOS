@@ -168,6 +168,20 @@ async function checkRestoreAcknowledgements(context, metrics) {
     library.Storage.saveLibrary = async () => true;
     const sync = window.EveDataStore.ModularSync;
     const normalSync = sync.syncNow;
+    delete sync.syncNow;
+    const priorWrites = coreWrites;
+    window.saveData = async () => { coreWrites++; return true; };
+    check((await restore()).ok === false && coreWrites === priorWrites && !reloads,
+        'configured Store owner missing held before any local write');
+    sync.syncNow = normalSync;
+    const appConfig = window.EveDataTransfer.getAppConfig;
+    let enabled = true;
+    window.EveDataTransfer.getAppConfig = () => ({modularStateSyncEnabled:enabled});
+    window.saveData = async () => { enabled = false; return true; };
+    check((await restore()).ok === false && metrics.syncCalls === initialSyncs && !reloads,
+        'mid-restore sync-policy change cannot turn a failed distributed settlement into local success');
+    window.EveDataTransfer.getAppConfig = appConfig;
+    window.saveData = async () => true;
     sync.syncNow = async () => false;
     check((await restore()).ok === false && !reloads, 'held modular sync did not report success');
     sync.syncNow = normalSync;

@@ -58,17 +58,25 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         }
         const skipRender = options.skipRender !== false;
         const skipSuggestions = options.skipSuggestions !== false;
-        const current = restoreOwnerFence();
-        const restoreGeneration = window.EveDataStore?.ModularSync?.captureRestoreGeneration?.() ?? '';
-        if (!current()) return held();
-        let failure = 'AudioFlix recovery';
+        let failure = 'storage owner preflight';
         try {
+            const current = restoreOwnerFence();
+            const requiresSync = () => options.syncModular !== false && isHttpContext()
+                && getAppConfig()?.modularStateSyncEnabled !== false;
+            const shouldSync = requiresSync();
+            const sync = window.EveDataStore?.ModularSync;
+            if (shouldSync && typeof sync?.syncNow !== 'function')
+                return {ok:false,error:'The configured Store sync owner is unavailable.'};
+            const restoreGeneration = shouldSync ? sync.captureRestoreGeneration?.() ?? '' : '';
+            const currentPlan = () => current() && requiresSync() === shouldSync;
+            if (!currentPlan()) return held();
+            failure = 'AudioFlix recovery';
             const audio = window.EveAudioflixState;
             if (audio) {
                 const result = await audio.flush?.('data-transfer-restore');
                 if (result?.written !== true) return {ok:false,error:result?.reason || 'Failed to persist restored AudioFlix data.'};
             }
-            if (!current()) return held();
+            if (!currentPlan()) return held();
             failure = 'core data';
             if (await saveData.call(window, {
                 immediate: true,
@@ -79,32 +87,30 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             }) !== true) {
                 return { ok: false, error: 'Restored core data was not durably acknowledged.' };
             }
-            if (!current()) return held();
+            if (!currentPlan()) return held();
             failure = 'configuration';
             if (await saveConfig.call(window, { immediate: true }) !== true) {
                 return { ok: false, error: 'Restored configuration was not durably acknowledged.' };
             }
-            if (!current()) return held();
+            if (!currentPlan()) return held();
             // These two existing queues must settle before the next owner runs.
             const library = window.EveLibrary?.Storage, connections = window.EveLibrary?.ConnectionsAPI;
             failure = 'library data';
             if (library && await library.saveLibrary?.({ skipBackup: true }) !== true)
                 return {ok:false,error:'Failed to persist restored library data.'};
-            if (!current()) return held();
+            if (!currentPlan()) return held();
             failure = 'library connections';
             if (connections && await connections.saveConnections?.({ immediate: true }) !== true)
                 return {ok:false,error:'Failed to persist restored library connections.'};
-            if (!current()) return held();
+            if (!currentPlan()) return held();
 
-            const sync = window.EveDataStore?.ModularSync;
-            if (options.syncModular !== false && isHttpContext() && getAppConfig()?.modularStateSyncEnabled !== false
-                    && typeof sync?.syncNow === 'function') {
+            if (shouldSync) {
                 failure = 'active data pack';
                 const result = await sync.syncNow(true, restoreGeneration);
                 if (result?.ok !== true)
                     return {ok:false,error:result?.error || 'Failed to sync restored state to the active data pack.'};
             }
-            return current() ? {ok:true} : held();
+            return currentPlan() ? {ok:true} : held();
         } catch {
             return {ok:false,error:'Restore persistence failed before acknowledgement from '+failure+'.'};
         }
