@@ -46,6 +46,42 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         changed=commit(path,b'# Different source')
         self.assertEqual(changed['reason'],'Markdown source or mode changed.')
 
+    def test_changed_guide_rechecks_only_the_exact_discovery_observation(self):
+        from cohort_packet import change_report
+
+        fixture=test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        guide,path='docs/index.md','docs/README.md'
+        fixture.write(guide,b'# Index\n\n[Guide](README.md)\n')
+        fixture.git('add',guide)
+        fixture.git('commit','-qm','Tracked discovery')
+        base,_,entries=snapshot(fixture.root)
+        objects={entry.path:dict(oid=entry.oid,mode=entry.mode) for entry in entries}
+        unit='documentation-entry-1'
+        clause=dict(subjects={unit:dict(path=guide)},observations={unit:dict(result='PASS')})
+        row=dict(id='doc',kind='categorization',applicability='eligible',dependencies={p:objects[p] for p in (guide,path)})
+        packet=dict(commit=base,cells=[dict(id='doc',path=path,clauses={'categorization':clause})])
+
+        def revise(name,body):
+            fixture.write(name,body)
+            fixture.git('add',name)
+            fixture.git('commit','-qm','Discovery control')
+            report=change_report(fixture.root,'HEAD',packet,dict(scopes=[row]))
+            self.assertEqual(report['assessmentsReused'],0)
+            return report['rows'][0]
+
+        stable=revise(guide,b'# Index\n\nNew text.\n\n[Guide](README.md)\n')
+        self.assertEqual(stable['changedDependencies'],[guide])
+        self.assertEqual(stable['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
+        proof=stable['trackedMarkdownLinkContinuity'][0]
+        self.assertEqual((proof['state'],proof['currentLines']),('LINK_RECONFIRMED',[5]))
+        self.assertFalse(proof['wholeAssessmentCarried'])
+        missing=revise(guide,b'# Index\n\n~~~text\n[Example](README.md)\n~~~\n')
+        self.assertEqual(missing['trackedMarkdownLinkContinuity'][0]['state'],'RECHECK_REQUIRED')
+        changed=revise(path,b'# Changed target\n')
+        self.assertNotIn('trackedMarkdownLinkContinuity',changed)
+
     def test_cli_references_preserve_unknown_options_and_ignore_inert_examples(self):
         tick=BACKTICK
         path='tools/fixture.py'

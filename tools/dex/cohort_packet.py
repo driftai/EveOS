@@ -1,7 +1,7 @@
 """Prepare and verify exact DEX cohort evidence without issuing authority."""
 import json
 from collections import Counter
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -332,8 +332,21 @@ def change_report(repo, target, packet, scope):
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
-    cells = {cell['id']:cell['path'] for cell in packet.get('cells',[])}
-    old = None
+    cells = {cell['id']:cell for cell in packet.get('cells',[])}
+    @lru_cache(maxsize=1)
+    def old_entries():
+        return snapshot(repo,packet['commit'])[2]
+
+    @lru_cache(maxsize=1)
+    def old_objects():
+        return {e.path:dict(mode=e.mode,oid=e.oid) for e in old_entries()}
+
+    @lru_cache(maxsize=None)
+    def guide_links(guide, historical=False):
+        from documentation_observations import observations
+        report,_ = observations(repo,old_entries() if historical else entries,selected={guide})
+        return report.get(guide,{}).get('links',())
+
     rows = []
     for row in scope['scopes']:
         changed = sorted({path for path,obj in row['dependencies'].items() if exact.get(path)!=obj}
@@ -341,13 +354,12 @@ def change_report(repo, target, packet, scope):
         result = dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
                       gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
                       semanticAssessment='STALE_CLOSURE_UNPROVEN')
-        path = cells.get(row['id'])
+        cell = cells.get(row['id'],{})
+        path = cell.get('path')
         if (path and row['kind']=='dead-code' and row['applicability']=='not-applicable'
                 and row.get('reason')=='documentation-excluded-from-executable-scope'):
             from invalidation import markdown_applicability
-            if old is None:
-                old = {e.path:dict(mode=e.mode,oid=e.oid) for e in snapshot(repo,packet['commit'])[2]}
-            continuity = markdown_applicability(repo,packet['commit'],commit,path,old,exact)
+            continuity = markdown_applicability(repo,packet['commit'],commit,path,old_objects(),exact)
             unchanged = continuity['state']=='UNCHANGED_EXCLUSION_PREMISES'
             consumers = continuity.get('trackedLiteralConsumersAfter',{})
             collision = set(changed) & ({path}|consumers.keys())
@@ -358,6 +370,25 @@ def change_report(repo, target, packet, scope):
                 recheckedPremises=sorted({path}|consumers.keys()) if unchanged else [],
                 changedOutsideRecheckedPremises=changed if unchanged else [],
                 wholeAssessmentCarried=False)
+        clause = cell.get('clauses',{}).get(row['kind'],{})
+        link_checks = []
+        if path in exact and row['kind'] in ('categorization','documentation-vitality','dead-file') and exact[path] == row['dependencies'].get(path):
+            for unit,subject in sorted(clause.get('subjects',{}).items()):
+                guide = subject['path']
+                if (not unit.startswith('documentation-entry-') or guide == path or guide not in changed
+                        or guide not in row['dependencies'] or PurePosixPath(guide).suffix.lower() != '.md'
+                        or clause.get('observations',{}).get(unit,{}).get('result') != 'PASS'):
+                    continue
+                hits = lambda links: [hit['line'] for hit in links if hit['destination']==path
+                                      and hit['result']=='PASS' and not hit.get('fragment')]
+                if not hits(guide_links(guide,True)):
+                    continue
+                lines = hits(guide_links(guide))
+                link_checks.append(dict(unit=unit,guide=guide,destination=path,currentGuide=exact.get(guide),
+                    currentLines=lines,state='LINK_RECONFIRMED' if lines else 'RECHECK_REQUIRED',
+                    originalScopeFingerprint=sha(canonical(row)),wholeAssessmentCarried=False))
+        if link_checks:
+            result['trackedMarkdownLinkContinuity'] = link_checks
         rows.append(result)
     return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
                 gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)
