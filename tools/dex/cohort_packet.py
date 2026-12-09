@@ -429,6 +429,10 @@ def change_report(repo, target, packet, scope):
                 proof_checks.append(remapped)
             if proof_checks:
                 result['closedBooleanContinuity'] = proof_checks
+        if clause.get('populationMethod') == 'registered-storage-browser-cases' and 'tools/fixtures/storage/browser-contracts.json' in changed:
+            from invalidation import browser_case_continuity
+            result['registeredBrowserCaseContinuity'] = browser_case_continuity(
+                repo,commit,clause['measurement'],row['dependencies'],exact)
         rows.append(result)
     return dict(base=packet['commit'],commit=commit,tree=tree,rows=rows,
                 gitEvidenceReused=sum(not row['changedDependencies'] for row in rows),assessmentsReused=0)

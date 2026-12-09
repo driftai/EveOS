@@ -8,9 +8,47 @@ import re
 from subprocess import CalledProcessError
 
 from awareness import SCHEMA
+from cell_review import unique_fields
 from cell_review_policy import DOC_FORMATS
 from documentation_observations import ATX, CAP, document_lines
 from snapshot import git
+
+
+def browser_case_name_change(measurement, current):
+    # Match registered names only; do not carry runtime results.
+    prior = {(row['lane'],row['case']):key for key,row in measurement.items()}
+    if len(prior)!=len(measurement) or not isinstance(current,dict):
+        raise ValueError('Ambiguous browser case registrations')
+    target = {}
+    for lane in sorted({key[0] for key in prior}):
+        cases = current.get(lane,[])
+        if (not isinstance(cases,list) or any(not isinstance(v,str) or not v for v in cases)
+                or len(cases)!=len(set(cases))):
+            raise ValueError('Ambiguous browser case registrations')
+        target.update({(lane,name):f'{lane}-case-{i}' for i,name in enumerate(cases,1)})
+    def records(keys):
+        return [dict(lane=k[0],case=k[1],oldUnit=prior.get(k),newUnit=target.get(k)) for k in sorted(keys)]
+    shared = prior.keys() & target.keys()
+    return dict(state='REGISTERED_NAMES_RECONCILED',
+                unchangedOrdinalCount=sum(prior[k]==target[k] for k in shared),
+                moved=records({k for k in shared if prior[k]!=target[k]}),
+                added=records(target.keys()-prior.keys()),removed=records(prior.keys()-target.keys()),
+                wholeAssessmentCarried=False,outcomeEvidenceCarried=False)
+
+
+def browser_case_continuity(repo, commit, measurement, dependencies, exact):
+    from cohort_populations import BROWSER_CONTRACTS, POLICY
+    obj=exact.get(BROWSER_CONTRACTS,{})
+    try:
+        if (not dependencies.get(POLICY) or dependencies[POLICY]!=exact.get(POLICY)
+                or obj.get('mode') not in ('100644','100755')
+                or int(git(repo,'cat-file','-s',obj['oid']))>262144):
+            raise ValueError('Changed evaluator or unverified fixture case source')
+        raw=git(repo,'show',f'{commit}:{BROWSER_CONTRACTS}')
+        cases=json.loads(raw,object_pairs_hook=unique_fields)
+        return browser_case_name_change(measurement,cases)
+    except (ValueError,KeyError,TypeError,CalledProcessError):
+        return dict(state='RECHECK_REQUIRED',wholeAssessmentCarried=False,outcomeEvidenceCarried=False)
 
 
 def index(graph):

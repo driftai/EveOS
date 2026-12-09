@@ -3,6 +3,8 @@ import tempfile
 from pathlib import Path
 import subprocess
 import unittest
+from cohort_packet import change_report
+from invalidation import browser_case_name_change
 import uuid
 from relationships import connected_browser_roles, inspect, literal_browser_roles, resolve
 from awareness import build_graph, summarize, SCHEMA
@@ -128,6 +130,57 @@ class AwarenessTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Ledger object mismatch'):
                 build_graph(root,'HEAD',wrong,None)
 
+
+
+class BrowserCaseContinuityTests(unittest.TestCase):
+    def test_git_case_compare_fences_changed_evaluator(self):
+        registry='tools/fixtures/storage/browser-contracts.json'
+        policy='tools/dex/cohort_populations.py'
+        with tempfile.TemporaryDirectory() as scratch:
+            repo=Path(scratch)
+            def git(*args):
+                return subprocess.check_output(['git','-C',str(repo),*args],stderr=subprocess.STDOUT).decode().strip()
+            git('init','-q')
+            git('config','core.hooksPath',str(repo/'isolated-hooks'))
+            git('config','user.name','Synthetic case ledger')
+            git('config','user.email','test@example.invalid')
+            def commit(files):
+                for name,raw in files.items():
+                    target=repo/name
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    target.write_text(raw,encoding='utf-8')
+                git('add','--all')
+                git('commit','-qm','case registry')
+                return git('rev-parse','HEAD')
+            base=commit({registry:'{"store":["start","end"]}',policy:'# original fixture evaluator'})
+            objects={v.path:dict(mode=v.mode,oid=v.oid) for v in snapshot(repo,base)[2]}
+            row=dict(id='fixture',kind='test-vitality',applicability='eligible',dependencies=objects)
+            clause=dict(populationMethod='registered-storage-browser-cases',
+                        measurement={'store-case-1':dict(lane='store',case='start'),'store-case-2':dict(lane='store',case='end')})
+            packet=dict(commit=base,cells=[dict(id='fixture',path=registry,clauses={'test-vitality':clause})])
+            target=commit({registry:'{"store":["start","new","end"]}'})
+            result=change_report(repo,target,packet,dict(scopes=[row]))
+            continuity=result['rows'][0]['registeredBrowserCaseContinuity']
+            self.assertEqual(continuity['moved'][0]['newUnit'],'store-case-3')
+            self.assertEqual(result['assessmentsReused'],0)
+            changed=commit({policy:'# changed fixture evaluator'})
+            result=change_report(repo,changed,packet,dict(scopes=[row]))
+            self.assertEqual(result['rows'][0]['registeredBrowserCaseContinuity']['state'],'RECHECK_REQUIRED')
+
+    def test_inserted_case_tracks_names_without_transferring_results(self):
+        old={'store-case-1':dict(lane='store',case='start'),
+             'store-case-2':dict(lane='store',case='end'),
+             'apply-case-1':dict(lane='apply',case='start')}
+        current={'store':['start','new','end'],'apply':[]}
+        result=browser_case_name_change(old,current)
+        self.assertEqual(result['unchangedOrdinalCount'],1)
+        self.assertEqual(result['moved'],[dict(lane='store',case='end',oldUnit='store-case-2',newUnit='store-case-3')])
+        self.assertEqual(result['added'],[dict(lane='store',case='new',oldUnit=None,newUnit='store-case-2')])
+        self.assertEqual(result['removed'],[dict(lane='apply',case='start',oldUnit='apply-case-1',newUnit=None)])
+        self.assertFalse(result['wholeAssessmentCarried'])
+        self.assertFalse(result['outcomeEvidenceCarried'])
+        with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
+            browser_case_name_change(old,{'store':['start','start']})
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
