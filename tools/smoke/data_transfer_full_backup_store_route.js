@@ -205,16 +205,37 @@ async function checkRestoreAcknowledgements(context, metrics) {
     let release, generation = 'original-generation', seenGeneration;
     sync.captureRestoreGeneration = () => generation;
     sync.getStoreOperationMode = async () => 'transaction-v3';
-    sync.syncNow = (force, expected) => { seenGeneration = expected; return normalSync(force); };
+    sync.syncNow = (force, expected) => {
+        seenGeneration = expected;
+        generation = 'advanced-by-own-sync';
+        return normalSync(force);
+    };
     window.saveData = () => new Promise(resolve => { release = resolve; });
+    window.saveConfig = async () => { configWrites++; return true; };
+    const prior = [configWrites, connectionWrites];
     const pending = restore();
     for (let i = 0; i < 5 && !release; i++) await Promise.resolve();
     check(release && !reloads && metrics.syncCalls === initialSyncs, 'no reload or sync before durable ack');
     generation = 'changed-generation';
     release(true);
-    check((await pending).ok === true && reloads === 1 && metrics.syncCalls === initialSyncs + 1,
-        'both owner acknowledgements allow one restore completion');
-    check(seenGeneration === 'original-generation', 'restore retained original Store generation across owner awaits');
+    check((await pending).ok === false && !reloads && metrics.syncCalls === initialSyncs
+        && configWrites === prior[0] && connectionWrites === prior[1],
+        'competing Store generation stopped subsequent local owners before sync or reload');
+
+    generation = '';
+    sync.getStoreOperationMode = async () => 'legacy';
+    window.saveData = async () => { generation = 'became-transactional'; return true; };
+    check((await restore()).ok === false && !reloads && metrics.syncCalls === initialSyncs
+        && configWrites === prior[0] && connectionWrites === prior[1],
+        'legacy-to-transaction handover stopped subsequent local owners');
+
+    generation = 'original-generation';
+    sync.getStoreOperationMode = async () => 'transaction-v3';
+    window.saveData = async () => true;
+    check((await restore()).ok === true && reloads === 1 && metrics.syncCalls === initialSyncs + 1
+        && configWrites === prior[0] + 1 && connectionWrites === prior[1] + 1,
+        'own Store advancement after local acknowledgements permits one restore completion');
+    check(seenGeneration === 'original-generation', 'restore synced using its original Store generation');
 }
 
 async function main() {
