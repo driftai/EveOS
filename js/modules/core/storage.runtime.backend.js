@@ -83,7 +83,7 @@
 
     // Local writes share the selection lock with terminal promotion. The
     // acknowledged path must revalidate the same IndexedDB owner after its await.
-    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, intent, intentKey } = {}) {
+    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, requireLock = false, intent, intentKey } = {}) {
         const intentCurrent = () => intent === undefined || runtime.isOrdinaryWriteIntentCurrent(intent, intentKey);
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
         const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
@@ -117,11 +117,11 @@
                 } finally { clearTimeout(timeout); }
             }
             if (fence() || acknowledgedDb) return held('fallback-selection-lock-unavailable');
-            return await run();
+            return requireLock ? false : await run();
         } catch (error) { return error?.name === 'AbortError' ? false : held('fallback-admission-unverified'); }
     }
     runtime.withOrdinaryFallbackGuard = (task, intent, intentKey) => withOrdinaryLocalGuard(task, { intent, intentKey });
-    runtime.withQueuedOrdinaryFallbackGuard = task => withOrdinaryLocalGuard(task, { wait:true });
+    runtime.withQueuedOrdinaryFallbackGuard = (task, requireLock = false) => withOrdinaryLocalGuard(task, { wait:true, requireLock });
     runtime.withOrdinaryLocalMirrorGuard = task => withOrdinaryLocalGuard(task, { mode:'shared' });
 
     // Raw pre-Store knowledge buckets have no authority after Store migration.

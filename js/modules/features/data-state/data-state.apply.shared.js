@@ -183,8 +183,7 @@ window.EveDataStore = window.EveDataStore || {};
             });
             const current = () => window.IDBStore === db && window.StorageManager === manager && window.EveStorageRuntime === runtime
                 && rows.every(row=>runtime.isOrdinaryWriteIntentCurrent(row.intent,row.key));
-            return await runtime.withQueuedOrdinaryFallbackGuard(async () =>
-                current() && await db.setKnowledgeBatch(rows) === true && current()) === true;
+            return current() && await db.setKnowledgeBatch(rows) === true && current();
         } catch { return false; }
     }
 

@@ -203,7 +203,6 @@
                 });
             } catch { return { ok: false, reason: 'journal-unavailable' }; }
         },
-
         readPair: async function(first,second) {
             if (typeof first!=='string' || typeof second!=='string' || !first || !second || first===second) return null;
             try { return await readSnapshot(await this.init(),[first,second]); }
@@ -230,13 +229,14 @@
             return mutateRecord(this,key,options,store=>store.put(value,key),'set');
         },
         setKnowledgeBatch: async function(rows) {
-            const batch = window.EveStorageRuntime?.prepareKnowledgeImportBatch?.(rows);
+            const runtime = window.EveStorageRuntime, batch = runtime?.prepareKnowledgeImportBatch?.(rows);
             if (!batch || batch.some(row=>protectedArchive(row.key) || row.key === TERMINAL_STAGE)) return false;
-            return mutateRecord(this,batch[0].key,{requireSelectionAdmission:true,batch},store => {
+            const write = () => mutateRecord(this,batch[0].key,{requireSelectionAdmission:true,batch},store => {
                 for (const row of batch) row.remove ? store.delete(row.key) : store.put(row.value,row.key);
             },'setKnowledgeBatch');
+            return batch.some(row=>row.remove || row.before !== undefined)
+                ? await runtime.withQueuedOrdinaryFallbackGuard?.(write,true) === true : write();
         },
-
         // Compare, archive and commit together; archive keys are immutable.
         setIf: async function(key, value, accept, options = {}) {
             try {

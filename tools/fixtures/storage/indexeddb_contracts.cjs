@@ -185,12 +185,16 @@ async function verifyIndexedDbContracts(page) {
             const reviewed={confirmed:true,before:{wikiEntries:['before'],wikiCategories:['before']}};
             const apply=()=>restore(candidate,scope,reviewed);
             try {
-                await db.set(restoreKey,['before']); await db.set(retained,['before']); await db.set(missing,undefined);
+                await db.set(restoreKey,['before']); await db.set(retained,['before']);
+                Object.defineProperty(navigator,'locks',{value:undefined,configurable:true});
+                try { check('reviewed-restore-requires-selection-lock',await apply()===false &&
+                    await db.setKnowledgeBatch([row(restoreKey,{remove:true})])===false && await db.hasKey(restoreKey)); }
+                finally { delete navigator.locks; }
+                await db.set(missing,undefined);
                 check('reviewed-restore-refuses-unlisted-predecessor',await apply()===false
                     && await db.hasKey(restoreKey) && await db.hasKey(missing));
                 await db.remove(missing);
-                const alias=retained.toUpperCase().replace('_WIKICATEGORIES','_wikiCategories');
-                localStorage.setItem(alias,JSON.stringify(['restored']));
+                const alias=scope.toUpperCase()+'_wikiCategories'; localStorage.setItem(alias,JSON.stringify(['restored']));
                 try { check('reviewed-restore-holds-legacy-alias',await apply()===false && await db.hasKey(restoreKey)); }
                 finally { localStorage.removeItem(alias); }
                 localStorage.setItem(retained,JSON.stringify(['restored']));
@@ -357,7 +361,6 @@ async function verifyRetiredRevisionAfterReload(previous,page,reopen) {
         current:original,snapshot:null,written:false});
     return {schemaIncompatible:true,localPredecessorPreserved:true,durableWriteRefused:true};
 }
-
 async function readLegacySettlementWitness(page) {
     return page.evaluate(async ()=>{
         const db=window.IDBStore, api=window.EveWorkspaceMetadataGuard;
@@ -372,7 +375,6 @@ async function readLegacySettlementWitness(page) {
         return witness;
     });
 }
-
 async function verifyLegacySettlementFaults(page) {
     await page.evaluate(async ()=>{
         const db=window.IDBStore;
@@ -400,7 +402,6 @@ async function verifyLegacySettlementFaults(page) {
         });
     }
 }
-
 async function verifyWorkspaceMetadataReads(page) {
     const snapshots=await page.evaluate(async ()=>{
         const api=EveWorkspaceMetadataGuard, key='eveWorkspaceMetadataGuardV1';
@@ -435,6 +436,5 @@ async function verifyWorkspaceMetadataReads(page) {
     return {legacyReadOnly:true,malformedLegacyRefused:true,missingSlotRefused:true,detachedSnapshot:true,
         downloadMatchesCommittedMirror:true};
 }
-
 module.exports={verifyIndexedDbContracts,observedOpen,verifyRetiredRevisionAfterReload,readLegacySettlementWitness,
     verifyLegacySettlementFaults,verifyWorkspaceMetadataReads};
