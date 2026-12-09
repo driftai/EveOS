@@ -15,3 +15,13 @@ parents of the candidate merge, and preserves recorded IDs for compatible
 changes. A competing revision, colliding birth, missing reserved ID, changed
 ancestry or novel object in the merger requires explicit review. The output
 is external draft evidence. There is no automatic issuance.
+
+If an exact restoration has already been revised on one side, declare it with
+`--restoration SIDE ID PATH DRAFT SHA256` (`left` or `right`). The draft check
+requires the pinned intermediate draft to bind the same identity to the
+restoration commit and tree, the common record to match its Git retirement, the
+restoration to introduce the exact old object and mode, and the restored path
+and mode to remain continuous along a linear branch to its verified tip.
+A final match without this history, intervening removal, move or mode change,
+and competing revisions remain held. Git verifies file history, not owner
+approval or durable identity authority.

@@ -123,7 +123,7 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None, de
 
 
 
-def reconcile(ancestor, left, right, commit, tree, entries):
+def reconcile(ancestor, left, right, commit, tree, entries, *, verified_restorations=()):
     """Three-way draft reconciliation. Concurrent divergent histories need a review."""
     common, first, second = ({r['id']:r for r in validate(ledger)['records']}
                              for ledger in (ancestor,left,right))
@@ -137,10 +137,11 @@ def reconcile(ancestor, left, right, commit, tree, entries):
             raise ValueError('Branch changed established identity ancestry')
         if base and base['state']=='retired':
             # An unchanged retirement is immutable. A branch restoring its ID
-            # must still show the exact retired object, not only its ancestry.
-            for row in (a,b):
+            # must show the exact object or explicit Git-backed revision proof.
+            for side, row in enumerate((a,b)):
                 if (row['state']=='retired' and row!=base) or (row['state']=='active' and (
-                        (row['oid'],row['mode'])!=(base['oid'],base['mode']) or 'retired' in row)):
+                        row['mode']!=base['mode'] or 'retired' in row
+                        or (row['oid']!=base['oid'] and (side,uid) not in verified_restorations))):
                     raise ValueError('Retired identity content or history changed: '+uid)
         if a == b or b == base:
             chosen = a

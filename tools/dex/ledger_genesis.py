@@ -5,13 +5,14 @@ from contextlib import closing
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 import uuid
 from snapshot import git, snapshot
 from identity import NAMESPACE
 from classification import classify
-from ledger import reconcile, seed, validate
+from ledger import reconcile, seed, valid_path, validate
 from taxonomy import refine
 
 
@@ -39,7 +40,84 @@ def profiles_from_draft(commit, tree, entries, draft):
     return profiles
 
 
-def reconcile_branches(repo, base_path, left_path, right_path, ref, output):
+def path_object(repo, commit, path):
+    raw = git(repo,'ls-tree','-z',commit,'--',':(literal)'+path)
+    if not raw:
+        return None
+    meta, name = raw[:-1].split(b'\t',1)
+    mode, kind, oid = meta.decode('ascii').split()
+    if name.decode('utf-8')!=path:
+        raise ValueError('Restoration witness path does not resolve exactly')
+    return mode, oid
+
+
+def restoration_proofs(repo, base, sides, witnesses):
+    """Prove exact revival and uninterrupted same-path, same-mode edits in draft history."""
+    accepted, chains, evidence = set(), {}, []
+    original = {r['id']:r for r in base['records'] if r['state']=='retired'}
+    for side, uid, path, draft_file, digest in witnesses:
+        if side not in ('left','right') or not valid_path(path):
+            raise ValueError('Invalid restoration witness side or path')
+        index = int(side=='right')
+        key = index,uid
+        branch = sides[index]
+        before = original.get(uid)
+        end = next((row for row in branch['records'] if row['id']==uid),None)
+        if not before or not end or key in accepted:
+            raise ValueError('Restoration witness must identify one reserved cell per branch')
+        if index not in chains:
+            prev, chain = base['commit'], []
+            revision_range = prev+'..'+branch['commit']
+            for line in git(repo,'log','--reverse','--format=%H %P',revision_range).decode().splitlines():
+                rev, *parents = line.split()
+                if parents!=[prev]:
+                    raise ValueError('Restoration witness requires a linear branch history')
+                chain.append(rev)
+                prev = rev
+            if prev!=branch['commit']:
+                raise ValueError('Restoration witness does not reach verified branch tip')
+            chains[index] = chain
+        chain = chains[index]
+        raw = Path(draft_file).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=digest:
+            raise ValueError('Restoration draft SHA-256 mismatch')
+        draft = validate(json.loads(raw))
+        restored = draft['commit']
+        if restored not in chain:
+            raise ValueError('Restoration commit must be an exact object on the witnessed branch')
+        if draft['tree']!=git(repo,'rev-parse',restored+'^{tree}').decode().strip():
+            raise ValueError('Restoration draft tree mismatch')
+        mapped = dict(before,path=path,state='active')
+        mapped.pop('retired',None)
+        if mapped!=next((r for r in draft['records'] if r['id']==uid),None):
+            raise ValueError('Restoration draft does not bind the exact retired identity')
+        old = before['mode'], before['oid']
+        retired = before.get('retired','')
+        if not isinstance(retired,str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',retired) or git(
+                repo,'merge-base',retired,base['commit']).decode().strip()!=retired:
+            raise ValueError('Retirement must be anchored in common Git history')
+        _, *retirement_parents = git(repo,'rev-list','--parents','-n','1',retired).decode().split()
+        if (len(retirement_parents)!=1 or path_object(repo,retirement_parents[0],before['path'])!=old
+                or path_object(repo,retired,before['path']) is not None):
+            raise ValueError('Retirement witness does not match the frozen object')
+        offset = chain.index(restored)
+        previous = chain[offset-1] if offset else base['commit']
+        if path_object(repo,previous,path) is not None or path_object(repo,restored,path)!=old:
+            raise ValueError('Restoration must introduce the exact retired object and mode')
+        for rev in chain[offset+1:]:
+            obj = path_object(repo,rev,path)
+            if obj is None or obj[0]!=old[0]:
+                raise ValueError('Restoration continuity broken by move, removal or mode change')
+        expected = dict(before,path=path,state='active',oid=end['oid'])
+        expected.pop('retired')
+        if end!=expected or end['oid']==before['oid']:
+            raise ValueError('Restoration witness does not describe the revised branch record')
+        accepted.add(key)
+        evidence.append(dict(side=side,id=uid,path=path,retiredCommit=retired,restoredCommit=restored,draftSha256=digest))
+    return accepted,evidence
+
+
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=()):
     """Build a verified draft from compatible branch histories and a committed merge."""
     histories = []
     for file in (base_path,left_path,right_path):
@@ -55,7 +133,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output):
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
-    ledger,events = reconcile(*histories,commit,tree,entries)
+    verified,proofs = restoration_proofs(repo,base,(left,right),restorations)
+    ledger,events = reconcile(*histories,commit,tree,entries,verified_restorations=verified)
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):
         raise ValueError('Draft merge evidence must be outside the checkout')
@@ -64,6 +143,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output):
     (output/'lineage-merge-events.json').write_bytes(canonical(events))
     summary = dict(commit=commit,tree=tree,parents=parents,base=base['commit'],records=len(ledger['records']),
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
+    if proofs:
+        summary['restorationWitnesses'] = proofs
     (output/'summary.json').write_bytes(canonical(summary))
     print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
     return summary

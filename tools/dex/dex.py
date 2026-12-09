@@ -71,6 +71,8 @@ def main():
     for name in ('repo','base-ledger','left-ledger','right-ledger','out'):
         merge.add_argument('--'+name,type=Path,required=True)
     merge.add_argument('--ref',default='HEAD')
+    merge.add_argument('--restoration',action='append',nargs=5,default=[],
+                       metavar=('SIDE','ID','PATH','DRAFT','SHA256'),help='Explicit witness for exact restoration before revision')
     assessment = sub.add_parser('review-cells')
     for name in ('repo','ledger','evidence','out'):
         assessment.add_argument('--'+name,type=Path,required=True)
@@ -195,7 +197,8 @@ def main():
         print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches
-        reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out)
+        reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out,
+                           restorations=args.restoration)
     elif args.command=='review-cells':
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,

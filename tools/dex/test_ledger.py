@@ -105,4 +105,89 @@ class LedgerContract(unittest.TestCase):
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 
+class GitRestorationContract(unittest.TestCase):
+    def test_reconcile_accepts_only_continuous_exact_restoration_before_revision(self):
+        import hashlib
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        from ledger_genesis import canonical
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fx = GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        old, new = 'tools/demo/a.js', 'tools/demo/revived.js'
+        initial = snapshot(fx.root)
+        ids = {e.path:str(uuid.uuid4()) for e in initial[2]}
+        uid = ids[old]
+        ledger = seed(*initial,ids)
+        fx.git('rm','-q','--',old)
+        fx.git('commit','-qm','Retire original cell')
+        base,_ = transition(ledger,*snapshot(fx.root))
+        fx.write(new,b'export const a = 1;\n')
+        fx.git('add','--',new)
+        fx.git('commit','-qm','Restore exact content at explicit path')
+        restored_commit,*_ = restored_snapshot = snapshot(fx.root)
+        restored,events = transition(base,*restored_snapshot,restores={uid:new})
+        self.assertEqual([(e['kind'],e['id']) for e in events],[('restore',uid)])
+        fx.write(new,b'export const a = 2;\n')
+        fx.git('commit','-qam','Revise restored cell')
+        left,events = transition(restored,*snapshot(fx.root))
+        self.assertEqual([(e['kind'],e['id']) for e in events],[('revise',uid)])
+        fx.git('switch','-q','--detach',base['commit'])
+        fx.git('commit','-qm','Independent side','--allow-empty')
+        right,_ = transition(base,*snapshot(fx.root))
+        fx.git('merge','--no-ff','-qm','Merge exact branch tips',left['commit'])
+        merged = snapshot(fx.root)[0]
+        paths = [fx.base/(name+'.json') for name in ('base','left','right')]
+        for target,data in zip(paths,(base,left,right)):
+            target.write_bytes(canonical(data))
+
+        def run(label, witness=()):
+            output = fx.base/label
+            result = subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('dex.py')),
+                'reconcile-ledgers','--repo',str(fx.root),'--base-ledger',str(paths[0]),
+                '--left-ledger',str(paths[1]),'--right-ledger',str(paths[2]),
+                '--ref',merged,'--out',str(output),*witness],capture_output=True,text=True)
+            return result,output
+
+        def binding(label, draft, side='left'):
+            path = fx.base/(label+'.json')
+            raw = canonical(draft)
+            path.write_bytes(raw)
+            return ('--restoration',side,uid,new,str(path),hashlib.sha256(raw).hexdigest())
+
+        witness = binding('revival',restored)
+        other_id = dict(restored,records=[dict(r,id=str(uuid.uuid4())) if r['id']==uid else r
+                                          for r in restored['records']])
+        result,output = run('verified',witness)
+        self.assertEqual(result.returncode,0,result.stderr)
+        actual = json.loads((output/'identity-ledger-draft.json').read_bytes())
+        self.assertEqual(next(r for r in actual['records'] if r['id']==uid),
+                         next(r for r in left['records'] if r['id']==uid))
+        self.assertEqual(actual['status'],'DRAFT_NOT_ISSUED')
+        self.assertEqual(json.loads((output/'summary.json').read_bytes())['restorationWitnesses'][0]
+                         ['restoredCommit'],restored_commit)
+        for label,args,error in (
+                ('unproven',(), 'Retired identity'),
+                ('unbound-history',binding('other-id',other_id),'bind the exact retired identity'),
+                ('wrong-tree',binding('wrong-tree-draft',dict(restored,tree=base['tree'])),'tree mismatch'),
+                ('wrong-branch',binding('other-branch',restored,'right'),'witnessed branch'),
+                ('wrong-hash',(*witness[:-1],'0'*64),'SHA-256 mismatch')):
+            with self.subTest(label=label):
+                result,output = run(label,args)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(error,result.stdout+result.stderr)
+                self.assertFalse(output.exists())
+        bad = dict(base,records=[dict(r,path=new) if r['id']==uid else r for r in base['records']])
+        paths[0].write_bytes(canonical(bad))
+        result,output = run('altered-retired-path',witness)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('frozen object',result.stdout+result.stderr)
+        self.assertFalse(output.exists())
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
