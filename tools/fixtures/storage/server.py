@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 # Isolated Python disables the script directory on sys.path.
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from eveos_storage_fixture_inputs import browser_scripts, read_inventory
+from eveos_storage_fixture_inputs import browser_scripts, browser_script_phases, read_inventory
 
 source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
 assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist')
@@ -22,26 +22,18 @@ scripts=browser_scripts(store_assets,lane)
 files={route:source/path for route,path in scripts.items()}
 def tags(routes):
     return ''.join(f'<script src="{key}"></script>' for key in routes)
-routes=store_assets['browserRoutes']
-idb_html=tags(routes['idb'])
-module_tags=tags(route for route in routes['modules'] if route!='/module/api.store.js')
+prefix, after_engine, after_settings, probe = browser_script_phases(store_assets, lane)
 intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(payload('initial'))+';window.fixtureLane='+json.dumps(lane)+';</script>'
 if lane in ('backup','restore','settings','selection','selection-store'):
     intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
-if lane in ('core-persist','selection-store'):
-    core_html=idb_html+tags(routes['core'])+tags(routes['library'])
-    if lane=='selection-store': intro+=core_html
-if lane in ('store','store-apply','selection-store'):
-    intro+=tags(key for key in files if key=='/store-seed.js' or key.startswith(('/audio-','/store/')))
 settings=''
 if lane=='settings':
     intro+='<input id="modularStorePathInput"><input id="modularStoreCreateIfMissing" type="checkbox"><input id="modularLayerPathInput"><select id="modularLayerScope"><option value="store">Store</option><option value="card">Card</option></select>'
     for name,value in [('Workspace','main'),('Category','Fixture'),('Folder',''),('Bookmark','')]:
         intro+=f'<select id="modularLayer{name}Select"><option value="{value}">{value}</option></select>'
-    settings='<script>Object.assign(window.EveDataStore._modularSync,window.EveDataStore._modularSync.contextSyncApi,{apiReady:true,init:()=>{}});</script><script src="/module/core.js"></script>'
-    settings+=tags(route for route in routes['settings'] if route!='/module/core.js')
-html=(intro+('' if lane=='selection-store' else idb_html)+module_tags+'<script>window.EveDataStore._modularSync.engineReady=true;</script><script src="/module/api.store.js"></script>'+settings+'<script src="/probe.js"></script>').encode()
-if lane=='core-persist': html=('<!doctype html><meta charset="utf-8">'+core_html+'<script src="/probe.js"></script>').encode()
+    settings='<script>Object.assign(window.EveDataStore._modularSync,window.EveDataStore._modularSync.contextSyncApi,{apiReady:true,init:()=>{}});</script>'
+html=(intro+tags(prefix)+'<script>window.EveDataStore._modularSync.engineReady=true;</script>'+tags(after_engine)+settings+tags(after_settings)+tags(probe)).encode()
+if lane=='core-persist': html=('<!doctype html><meta charset="utf-8">'+tags(prefix)+tags(probe)).encode()
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def reply(self,content,kind):

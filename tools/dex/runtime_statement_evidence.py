@@ -207,12 +207,14 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             paths=registered_dependencies(policy,exact)|{COLLECTOR}
         elif fixture=='storage-browser':
             from browser_execution_evidence import inventory
-            scripts,bindings,paths = inventory(repo,ledger['commit'],doc['browserLanes'])
+            scripts,bindings,paths,check_initialization = inventory(repo,ledger['commit'],doc['browserLanes'])
             require(doc['environment'].keys()==bindings.keys()
                     and all(doc['environment'][lane]['directInputsSha256']==binding['sha256']
                             for lane,binding in bindings.items())
                     and {row['path'] for row in rows}<={path for group in scripts.values() for path in group.values()},
                     'Browser execution receipt covers different fixtures')
+            for lane,witness in doc['environment'].items():
+                check_initialization(lane,witness.get('initialization'))
             paths |= {COLLECTOR}
         else:
             paths = fixture_files(fixture,exact)

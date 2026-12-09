@@ -21,7 +21,8 @@ def inventory(repo, commit, lanes):
     policy = require_evaluator(repo,exact,name)
     sys.path.insert(0,str(policy.parent))
     try:
-        from eveos_storage_fixture_inputs import LANES, bind_browser_inputs, browser_scripts, read_inventory
+        from eveos_storage_fixture_inputs import (LANES, bind_browser_inputs, browser_scripts,
+                                                 check_browser_initialization, read_inventory)
     finally:
         sys.path.pop(0)
     require(isinstance(lanes,list) and 0<len(lanes)<=len(LANES) and all(isinstance(lane,str) for lane in lanes)
@@ -30,7 +31,9 @@ def inventory(repo, commit, lanes):
     scripts = {lane:browser_scripts(data,lane) for lane in lanes}
     bindings = {lane:bind_browser_inputs(repo,commit,lane,git) for lane in lanes}
     paths = {POLICY,CATALOG,*(row['path'] for value in bindings.values() for row in value['entries'])}
-    return scripts,bindings,paths
+    def check(lane, initialization):
+        check_browser_initialization(data,lane,initialization)
+    return scripts,bindings,paths,check
 
 
 def running_text(raw, digest):
@@ -63,7 +66,7 @@ def build(repo, ledger_path, parser, diagnostics, selected, out):
     catalog = {item['id']:item for item in json.loads(catalog_raw)['fixtures']}
     fixtures = {name:row for name,row in suite['results'].items() if catalog.get(name,{}).get('adapter')=='browser'}
     lanes = sorted(catalog[name]['lane'] for name in fixtures)
-    scripts,bindings,deps = inventory(repo,commit,lanes)
+    scripts,bindings,deps,check_initialization = inventory(repo,commit,lanes)
     native = {entry.path:entry.oid for entry in entries}
     allowed = {path for routes in scripts.values() for path in routes.values()}
     paths = sorted(set(selected)) if selected else sorted(allowed)
@@ -82,6 +85,8 @@ def build(repo, ledger_path, parser, diagnostics, selected, out):
         raw = read_bounded((diagnostics/name/(lane+'-browser.json')).absolute())
         require(sha(raw)==row['executionReportSha256'],'Browser execution report digest differs')
         report = json.loads(raw,object_pairs_hook=unique_fields)
+        initialization = report.get('initialization')
+        check_initialization(lane,initialization)
         observed = report['statementExecution']
         require(report['lane']==lane and report['status']=='QUALIFIED' and report['pageErrors']==[]
                 and observed['origin']=='owned-loopback-http' and observed['schema']==1,
@@ -97,7 +102,8 @@ def build(repo, ledger_path, parser, diagnostics, selected, out):
                     served,original = running_text(source[path],script['sha256'])
                     collected[path].update(convert_ranges(script['ranges'],served,original))
         provenance[lane] = dict(fixture=name,reportSha256=sha(raw),directInputsSha256=bindings[lane]['sha256'],
-                               phases=[phase['label'] for phase in phases],environment=row['environment'])
+                               phases=[phase['label'] for phase in phases],environment=row['environment'],
+                               initialization=initialization)
 
     cells = []
     for path in paths:

@@ -5,7 +5,7 @@ HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('fixture_runner',HERE/'run.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 sys.path.insert(0,str(HERE/'storage'))
-from eveos_storage_fixture_inputs import INVENTORY, LANES, bind_browser_inputs, browser_scripts, input_paths, read_inventory
+from eveos_storage_fixture_inputs import INVENTORY, LANES, bind_browser_inputs, browser_scripts, browser_script_phases, check_browser_initialization, input_paths, read_inventory
 
 
 class CatalogTests(unittest.TestCase):
@@ -77,6 +77,33 @@ class CatalogTests(unittest.TestCase):
         for lane,entries in routes.items():
             self.assertEqual(set(entries)&set(settings),set(settings) if lane=='settings' else set())
             self.assertEqual(entries['/probe.js'],inventory['probes'][lane])
+
+    def test_browser_initialization_requires_exact_order_for_all_lanes(self):
+        data = read_inventory(r.ROOT)
+        for lane in LANES:
+            with self.subTest(lane=lane):
+                order = [route for phase in browser_script_phases(data,lane) for route in phase]
+                self.assertEqual(set(order),set(browser_scripts(data,lane)))
+                self.assertEqual(order[-1],'/probe.js')
+                keys = ['idb','probe']
+                if lane != 'core-persist': keys.append('modules')
+                if lane in ('core-persist','selection-store'): keys.append('core')
+                if lane in ('store','store-apply','selection-store'): keys.append('store')
+                dependencies = dict.fromkeys(keys,True)
+                check_browser_initialization(data,lane,dict(scriptOrder=order,dependencies=dependencies))
+                swapped = order[:]
+                swapped[0],swapped[1] = swapped[1],swapped[0]
+                for invalid in (swapped,order[:-1],order+[order[0]]):
+                    with self.assertRaisesRegex(RuntimeError,'mounted scripts'):
+                        check_browser_initialization(data,lane,dict(scriptOrder=invalid,dependencies=dependencies))
+                for invalid in (None,[],{},dict(dependencies,idb=False),dict(dependencies,idb=1),dict(dependencies,unexpected=True)):
+                    with self.assertRaisesRegex(RuntimeError,'mounted scripts'):
+                        check_browser_initialization(data,lane,dict(scriptOrder=order,dependencies=invalid))
+                for invalid in (None,[],{}):
+                    with self.subTest(lane=lane,initialization=invalid),self.assertRaises(RuntimeError):
+                        check_browser_initialization(data,lane,invalid)
+        with self.assertRaisesRegex(ValueError,'Unsupported browser fixture lane'):
+            browser_script_phases(data,'unknown')
 
     def test_browser_obligation_binds_committed_routes_and_runner(self):
         lane = 'selection-store'

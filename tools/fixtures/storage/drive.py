@@ -35,12 +35,8 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
                 result=subprocess.run(['node',str(H/'browser.cjs'),str(repo),f'http://127.0.0.1:{port}/',str(out/(lane+'-browser.json')),lane,*options],cwd=case,env=env,stdout=b,stderr=subprocess.STDOUT,timeout=200)
             if result.returncode:raise RuntimeError('Browser qualification exited '+str(result.returncode))
             data=json.loads((out/(lane+'-browser.json')).read_bytes())
-            from eveos_storage_fixture_inputs import browser_scripts, read_inventory
-            expected_routes=browser_scripts(read_inventory(clone),lane)
-            initialization=data['initialization']
-            order=initialization['scriptOrder']
-            if len(order)!=len(expected_routes) or set(order)!=set(expected_routes) or order[-1]!='/probe.js' or not all(initialization['dependencies'].values()):
-                raise RuntimeError('Browser initialization report differs from the mounted scripts: '+lane)
+            from eveos_storage_fixture_inputs import check_browser_initialization, read_inventory
+            check_browser_initialization(read_inventory(clone),lane,data['initialization'])
             expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
             if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
             if lane=='store':

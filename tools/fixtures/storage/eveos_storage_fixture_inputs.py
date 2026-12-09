@@ -103,6 +103,48 @@ def browser_scripts(data, lane):
     return files
 
 
+def browser_script_phases(data, lane):
+    """External script order, separated by the server's inline initialization boundaries."""
+    if lane not in LANES:
+        raise ValueError('Unsupported browser fixture lane')
+    routes = data['browserRoutes']
+    bindings = browser_scripts(data, lane)
+    idb = list(routes['idb'])
+    core = idb + list(routes['core']) + list(routes['library'])
+    if lane == 'core-persist':
+        phases = (core, [], [], ['/probe.js'])
+    else:
+        prefix = core if lane == 'selection-store' else []
+        if lane in ('store', 'store-apply', 'selection-store'):
+            prefix += [key for key in bindings if key == '/store-seed.js' or key.startswith(('/audio-', '/store/'))]
+        if lane != 'selection-store':
+            prefix += idb
+        prefix += [key for key in routes['modules'] if key != '/module/api.store.js']
+        settings = ['/module/core.js'] + [key for key in routes['settings'] if key != '/module/core.js'] if lane == 'settings' else []
+        phases = (prefix, ['/module/api.store.js'], settings, ['/probe.js'])
+    order = [key for phase in phases for key in phase]
+    if len(order) != len(bindings) or set(order) != set(bindings):
+        raise ValueError('Browser fixture script phases differ from owned routes')
+    return phases
+
+
+def check_browser_initialization(data, lane, initialization):
+    expected = [key for phase in browser_script_phases(data, lane) for key in phase]
+    dependencies = {'idb', 'probe'}
+    if lane != 'core-persist':
+        dependencies.add('modules')
+    if lane in ('core-persist', 'selection-store'):
+        dependencies.add('core')
+    if lane in ('store', 'store-apply', 'selection-store'):
+        dependencies.add('store')
+    if not isinstance(initialization, dict):
+        raise RuntimeError('Missing browser initialization report: ' + lane)
+    observed = initialization.get('dependencies')
+    if (initialization.get('scriptOrder') != expected or not isinstance(observed, dict)
+            or set(observed) != dependencies or any(value is not True for value in observed.values())):
+        raise RuntimeError('Browser initialization report differs from the mounted scripts: ' + lane)
+
+
 def input_paths(data, lane):
     return sorted(set(COMMON) | set(browser_scripts(data, lane).values()))
 
