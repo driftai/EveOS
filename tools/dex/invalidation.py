@@ -231,21 +231,34 @@ def registered_route_continuity(path, prior, current):
                 limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
                 wholeAssessmentCarried=False)
 
-def runtime_receipt_dependencies(execution, current):
+def runtime_receipt_dependencies(execution, current, *, repo=None, commit=None):
     # The compare entry point supplies only receipts verified on the original snapshot.
     if not execution:
         return {}
+    from qualification_evidence import CATALOG, catalog, registered_dependencies
     from runtime_statement_evidence import PYTHON_FIXTURES, fixture_files
+    regular = {path:obj for path,obj in current.items() if obj['mode'] in ('100644','100755')}
     registered, inputs = {}, {}
+    policy = None
     for pin, raw in execution:
         if sha(raw)!=pin:
             continue
         doc = json.loads(raw,object_pairs_hook=unique_fields)
-        fixture, deps = doc.get('fixture'), doc['dependencies']
+        fixture, deps = doc.get('fixture',''), doc['dependencies']
         if fixture in PYTHON_FIXTURES and fixture not in registered:
-            regular = {path for path,obj in current.items() if obj['mode'] in ('100644','100755')}
             registered[fixture] = fixture_files(fixture,regular)
-        inputs[pin] = (deps, sorted(registered.get(fixture,set())-deps.keys()))
+        if fixture.startswith('qualification:') and CATALOG in deps and regular.get(CATALOG,{}).get('oid')==deps[CATALOG]:
+            # An unchanged registration can still acquire a new member through a registered prefix.
+            # Changed or removed catalog objects are already handled by the exact old input check.
+            try:
+                if fixture not in registered:
+                    if policy is None:
+                        policy = catalog(repo,commit) if repo is not None and commit is not None else {}
+                    registered[fixture] = registered_dependencies(policy[fixture.removeprefix('qualification:')],regular)
+            except (KeyError,TypeError,ValueError,OSError,CalledProcessError):
+                continue
+        added = registered.get(fixture,set())-deps.keys()
+        inputs[pin] = (deps, sorted(added))
     return inputs
 
 

@@ -336,7 +336,7 @@ def change_report(repo, target, packet, scope, *, execution=()):
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
-    runtime_inputs = runtime_receipt_dependencies(execution,exact)
+    runtime_inputs = runtime_receipt_dependencies(execution,exact,repo=repo,commit=commit)
     cells = {cell['id']:cell for cell in packet.get('cells',[])}
     @lru_cache(maxsize=1)
     def old_entries():

@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 from subprocess import CalledProcessError
 import sys
@@ -152,6 +153,56 @@ class InvalidationRefusalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
             browser_case_name_change({'a':browser,'b':browser},{'browser':['duplicate']})
         self.assertEqual(runtime_receipt_dependencies([('0'*64,b'not a matching receipt')],{}),{})
+
+
+    def test_registered_qualification_prefix_growth_invalidates_only_affected_witness(self):
+        from cell_review import canonical, sha
+        from cohort_packet import change_report
+        from qualification_evidence import CATALOG, catalog, registered_dependencies
+        from runtime_statement_evidence import COLLECTOR
+        from test_dex import GenesisContract
+
+        fx=GenesisContract()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        root=Path(__file__).resolve().parents[2]
+        fixtures=json.loads((root/CATALOG).read_bytes())
+        policy=fixtures['fixtures']['reader-recovery']
+        subject=policy['sources'][0]
+        fx.write(CATALOG,canonical(fixtures))
+        fx.write(COLLECTOR,b'pass\n')
+        for path in registered_dependencies(policy,{})-{CATALOG}:
+            fx.write(path,b'pass\n')
+        fx.git('add','.')
+        fx.git('commit','-qm','Pinned native qualification membership')
+        base,_,entries=snapshot(fx.root)
+        exact={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        self.assertEqual(catalog(fx.root,base)['reader-recovery'],policy)
+        paths=registered_dependencies(policy,exact)|{COLLECTOR}
+        execution=[canonical(dict(fixture=fixture,dependencies={path:exact[path]['oid'] for path in inputs}))
+                   for fixture,inputs in [('qualification:reader-recovery',paths),('storage-browser',{subject})]]
+        receipts=[(sha(raw),raw) for raw in execution]
+        observations={key:dict(runtimeWitnesses=[dict(receiptSha256=pin)])
+                      for key,(pin,_) in zip(('affected','control'),receipts)}
+        packet=dict(commit=base,cells=[dict(id='subject',path=subject,clauses={'dead-code':dict(observations=observations)})])
+        scope=dict(scopes=[dict(id='subject',kind='dead-code',applicability='eligible',dependencies={subject:exact[subject]})])
+
+        def extend_tree(path):
+            fx.write(path,b'pass\n')
+            fx.git('add',path)
+            fx.git('commit','-qm','Add one possible member')
+            report=change_report(fx.root,'HEAD',packet,scope,execution=receipts)
+            self.assertEqual(report['assessmentsReused'],0)
+            return report['rows'][0]['runtimeWitnessContinuity']
+
+        unchanged=extend_tree('unrelated.py')
+        self.assertEqual(unchanged['units']['affected'],'HAS_UNCHANGED_INPUT_WITNESS')
+        new_member=policy['dependencyPrefix']+'new_fixture_input.py'
+        changed=extend_tree(new_member)
+        self.assertEqual(changed['units'],dict(affected='RECHECK_REQUIRED',control='HAS_UNCHANGED_INPUT_WITNESS'))
+        self.assertEqual(changed['receipts'][receipts[0][0]],dict(state='RECHECK_REQUIRED',changedInputs=[],
+                                                                addedRegisteredInputs=[new_member]))
+        self.assertFalse(changed['wholeAssessmentCarried'])
 
     def test_literal_scope_and_changed_evaluator_refuse_on_exact_git(self):
         from test_dex import GenesisContract
