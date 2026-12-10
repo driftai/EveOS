@@ -58,6 +58,71 @@ class CompoundAttributionTests(unittest.TestCase):
                 selected = observations[next(iter(pair))]
                 self.assertEqual(set(mapped(measure,[selected])),pair)
 
+    @unittest.skipUnless(sys.version_info[:2] >= (3, 11), 'Requires exact CPython opcode positions')
+    def test_nested_try_entry_does_not_credit_skipped_paths(self):
+        raw = b"""def run(flag, callback):
+    try:
+        try:
+            if not flag:
+                callback()
+        except ValueError:
+            callback()
+        finally:
+            pass
+    finally:
+        pass
+"""
+        path = Path.cwd()/'dex-nested-compound-owned.py'
+        trace = Trace([('compound',path,raw)])
+        measure = StatementUnits._report('python',python_sites(raw,include_units=True))
+
+        def execute():
+            scope = {}
+            exec(compile(raw,str(path),'exec',dont_inherit=True),scope)
+            def skipped():
+                self.fail('Skipped paths must not execute')
+            scope['run'](True,skipped)
+
+        trace.run(execute)
+        observations = mapped(measure,[list(row) for row in trace.events['compound']])
+        entry = {f"statement-{row['ordinal']}" for row in measure['units']
+                 if (row['line'],row['kind']) in {(2,'Try'),(3,'Try'),(4,'If')}}
+        self.assertEqual(len(entry),3)
+        self.assertEqual(set(observations),entry)
+        self.assertEqual(len({tuple(event) for event in observations.values()}),1)
+        self.assertEqual(set(mapped(measure,[next(iter(observations.values()))])),entry)
+
+    @unittest.skipUnless(sys.version_info[:2] >= (3, 11), 'Requires exact CPython opcode positions')
+    def test_entry_chain_does_not_descend_into_unselected_if_body(self):
+        raw = b"""def run(flag):
+    try:
+        if flag:
+            try:
+                value = 10
+            finally:
+                value = 20
+        else:
+            value = 30
+    finally:
+        value += 1
+    return value
+"""
+        path = Path.cwd()/'dex-conditional-compound-owned.py'
+        trace = Trace([('compound',path,raw)])
+
+        def execute():
+            scope = {}
+            exec(compile(raw,str(path),'exec',dont_inherit=True),scope)
+            self.assertEqual(scope['run'](False),31)
+
+        trace.run(execute)
+        measure = StatementUnits._report('python',python_sites(raw,include_units=True))
+        observations = mapped(measure,[list(row) for row in trace.events['compound']])
+        by_line = {row['line']:f"statement-{row['ordinal']}" for row in measure['units']}
+        self.assertTrue({by_line[line] for line in (2,3,9,11,12)} <= observations.keys())
+        self.assertFalse({by_line[line] for line in (4,5,7)} & observations.keys())
+        self.assertEqual(observations[by_line[2]],observations[by_line[3]])
+
 
 class InvalidationRefusalTests(unittest.TestCase):
     def test_invalid_graph_inputs_refuse_and_analyzer_drift_only_marks_candidates(self):

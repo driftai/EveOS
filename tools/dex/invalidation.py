@@ -17,17 +17,13 @@ from snapshot import git
 def browser_case_name_change(measurement, current, *, probes=None):
     # Match registered names only; do not carry runtime results. A missing
     # probe filter denotes the whole registry, not the prior lane set.
+    from cohort_populations import browser_case_names_valid
     prior = {(row['lane'],row['case']):(key,row.get('probe')) for key,row in measurement.items()}
-    if len(prior)!=len(measurement) or not isinstance(current,dict) or any(not isinstance(lane,str) for lane in current):
+    if len(prior)!=len(measurement) or not browser_case_names_valid(current):
         raise ValueError('Ambiguous browser case registrations')
-    target = {}
-    for lane,cases in sorted(current.items()):
-        if (not lane or not isinstance(cases,list)
-                or any(not isinstance(v,str) or not v for v in cases)
-                or len(cases)!=len(set(cases))):
-            raise ValueError('Ambiguous browser case registrations')
-        if probes is None or lane in probes:
-            target.update({(lane,name):(f'{lane}-case-{i}',(probes or {}).get(lane)) for i,name in enumerate(cases,1)})
+    target = {(lane,name):(f'{lane}-case-{i}',(probes or {}).get(lane))
+              for lane,cases in current.items() if probes is None or lane in probes
+              for i,name in enumerate(cases,1)}
     def records(keys, *, with_probe=False):
         return [dict(lane=k[0],case=k[1],oldUnit=prior.get(k,(None,None))[0],newUnit=target.get(k,(None,None))[0],
                      **(dict(oldProbe=prior[k][1],newProbe=target[k][1]) if with_probe else {})) for k in sorted(keys)]
@@ -42,8 +38,8 @@ def browser_case_name_change(measurement, current, *, probes=None):
 
 
 def browser_case_continuity(repo, commit, path, measurement, dependencies, exact):
-    from cohort_populations import (BROWSER_CONTRACTS, BROWSER_RUNNER, INVENTORY, POLICY,
-                                    ROUTE_CONSUMER, ROUTE_POLICY, require_evaluator, storage_inventory)
+    from cohort_populations import (BROWSER_CONTRACTS, INVENTORY, POLICY, ROUTE_POLICY,
+                                    browser_case_probe_scope, require_evaluator, storage_inventory)
     try:
         if (any(not dependencies.get(p) or dependencies[p]!=exact.get(p) for p in (POLICY,ROUTE_POLICY))
                 or any(exact[p]['mode'] not in ('100644','100755') or
@@ -53,10 +49,7 @@ def browser_case_continuity(repo, commit, path, measurement, dependencies, exact
         fixture,inventory=storage_inventory(repo,exact)
         raw=git(repo,'show',f'{commit}:{BROWSER_CONTRACTS}')
         cases=json.loads(raw,object_pairs_hook=unique_fields)
-        if not isinstance(cases,dict) or cases.keys()!=set(fixture.LANES) or not all(cases.values()):
-            raise ValueError('Incomplete browser case registry')
-        owners={INVENTORY,ROUTE_CONSUMER,ROUTE_POLICY,BROWSER_RUNNER,BROWSER_CONTRACTS}
-        probes={lane:probe for lane,probe in inventory['probes'].items() if path in owners or path==probe}
+        probes=browser_case_probe_scope(fixture,inventory,cases,path)
         if any(exact.get(probe,{}).get('mode') not in ('100644','100755') for probe in probes.values()):
             raise ValueError('Browser case probe is not a tracked regular file')
         return browser_case_name_change(measurement,cases,probes=probes)

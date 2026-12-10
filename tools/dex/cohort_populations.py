@@ -58,6 +58,23 @@ def storage_route_rows(fixture, manifest, exact):
             for i,(route,path) in enumerate(fixture.browser_scripts(manifest,lane).items(),1)}
 
 
+BROWSER_CASE_OWNERS = frozenset({INVENTORY,ROUTE_CONSUMER,ROUTE_POLICY,BROWSER_RUNNER,BROWSER_CONTRACTS})
+
+
+def browser_case_names_valid(contracts):
+    return isinstance(contracts,dict) and all(
+        isinstance(lane,str) and lane and isinstance(cases,list) and cases
+        and all(isinstance(case,str) and case for case in cases) and len(cases)==len(set(cases))
+        for lane,cases in contracts.items())
+
+
+def browser_case_probe_scope(fixture, manifest, contracts, path):
+    require(isinstance(contracts,dict) and contracts.keys()==set(fixture.LANES),
+            'Browser case population is missing lane contracts')
+    return {lane:probe for lane,probe in manifest['probes'].items()
+            if path in BROWSER_CASE_OWNERS or path==probe}
+
+
 def uses_statements(path, row):
     suffix = PurePosixPath(path).suffix.lower()
     if row.get('applicability')=='undetermined' and row.get('method',STATEMENTS)!=STATEMENTS:
@@ -256,20 +273,14 @@ class Populations:
     def browser_cases(self, path):
         fixture,manifest = self.storage_inventory()
         contracts = json.loads(self.read(BROWSER_CONTRACTS),object_pairs_hook=unique_fields)
-        require(contracts.keys()==set(fixture.LANES), 'Browser case population is missing lane contracts')
-        owners = {INVENTORY,ROUTE_CONSUMER,ROUTE_POLICY,BROWSER_RUNNER,BROWSER_CONTRACTS}
-        lanes = [lane for lane,probe in manifest['probes'].items() if path in owners or path==probe]
-        if not lanes:
+        probes = browser_case_probe_scope(fixture,manifest,contracts,path)
+        require(browser_case_names_valid(contracts), 'Malformed browser case population')
+        if not probes:
             return self.held(BROWSER_CASES, 'The tracked browser registry establishes no owned cases for this artifact.')
-        rows = {}
-        for lane in sorted(lanes):
-            cases = contracts[lane]
-            require(isinstance(cases,list) and cases and all(isinstance(case,str) and case for case in cases)
-                    and len(set(cases))==len(cases), 'Malformed browser case population')
-            for ordinal,case in enumerate(cases,1):
-                rows[f'{lane}-case-{ordinal}'] = dict(lane=lane,case=case,probe=manifest['probes'][lane])
+        rows = {f'{lane}-case-{ordinal}':dict(lane=lane,case=case,probe=probes[lane])
+                for lane in sorted(probes) for ordinal,case in enumerate(contracts[lane],1)}
         return dict(unit=BROWSER_CASES,units=list(rows),observations={},measurement=rows,
-                    dependencies=sorted(owners|{manifest['probes'][lane] for lane in lanes}),
+                    dependencies=sorted(BROWSER_CASE_OWNERS|set(probes.values())),
                     semantics='Registered browser cases. Outcome witnesses, coverage gaps, reload and recovery '
                     'observations outside that registry require separate evidence.')
 

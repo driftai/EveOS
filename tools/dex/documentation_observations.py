@@ -38,7 +38,10 @@ CODE_MASK = chr(31)
 COMMAND_FENCES = frozenset({'bash','sh','shell','powershell','pwsh','cmd','bat'})
 PYTHON_COMMAND = re.compile(
     r'(?:python(?:3)?|py(?: -3(?:\.\d+)?)?)(?: -B)? (?P<path>tools/[A-Za-z0-9_./-]+\.py)(?P<args>(?: [^\x60]*)?)')
-LONG_OPTION = re.compile(r'(?:^| )(--[a-z][a-z0-9-]*)(?= |=|$)')
+LONG_OPTION = re.compile(r'(?:^|[ \t])(--[a-z][a-z0-9-]*)(?=[ \t=]|$)')
+OPTION_NAME = re.compile(r'--[a-z][a-z0-9-]*')
+SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
+SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 
 
 def document_lines(lines, *, command_examples=False):
@@ -146,6 +149,28 @@ def literal_cli_options(source):
     return parsers.get(owner)
 
 
+def documented_long_options(args):
+    # Do not apply a POSIX tokenizer to examples that may use Windows shells.
+    if SHELL_AMBIGUITY.search(args):
+        return None
+    remaining = args.lstrip(' \t')
+    options = set()
+    while remaining:
+        token = SIMPLE_ARG.match(remaining)
+        if not token:
+            return None
+        remaining = remaining[token.end():].lstrip(' \t')
+        value = token[0]
+        if value.startswith('"'):
+            value = value[1:-1]
+        if value=='--':
+            return options
+        name = value.partition('=')[0]
+        if OPTION_NAME.fullmatch(name):
+            options.add(name)
+    return options
+
+
 def command_references(lines, exact, read):
     """Find literal command documentation and verify bounded argparse declarations."""
     results, declarations = [], {}
@@ -161,13 +186,18 @@ def command_references(lines, exact, read):
                 continue
             if path not in declarations:
                 declarations[path]=literal_cli_options(read(path))
-            options=set(LONG_OPTION.findall(match['args']))
+            options = documented_long_options(match['args'])
+            declared = declarations[path]
+            if options is None:
+                options, declared = set(LONG_OPTION.findall(match['args'])), None
             if options:
-                declared = declarations[path]
+                observed = options & declared if declared is not None else set()
+                unresolved = options-observed
+                # argparse permits abbreviations by default for the bounded parser shape.
+                unknown = (unresolved if declared is None else
+                           {name for name in unresolved if any(flag.startswith(name) for flag in declared)})
                 results.append(dict(path=path,line=number,options=sorted(options),
-                    observed=sorted(options & declared) if declared is not None else [],
-                    absent=sorted(options-declared) if declared is not None else [],
-                    unconfirmed=sorted(options) if declared is None else []))
+                    observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))
             if len(results)>=12:
                 return results
     return results

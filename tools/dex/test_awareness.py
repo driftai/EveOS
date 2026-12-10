@@ -290,7 +290,7 @@ class RuntimeInputContinuityTests(unittest.TestCase):
 
 class BrowserCaseContinuityTests(unittest.TestCase):
     def test_git_case_compare_fences_changed_evaluator(self):
-        from cohort_populations import BROWSER_CONTRACTS as registry, INVENTORY, POLICY, ROUTE_POLICY
+        from cohort_populations import BROWSER_CONTRACTS as registry, INVENTORY, POLICY, ROUTE_POLICY, Populations
         source=Path(__file__).resolve().parents[2]
         manifests={p:(source/p).read_text(encoding='utf-8') for p in (POLICY, ROUTE_POLICY, INVENTORY)}
         probes=json.loads(manifests[INVENTORY])['probes']
@@ -329,6 +329,22 @@ class BrowserCaseContinuityTests(unittest.TestCase):
             narrow=change_report(repo,target,probe_packet,dict(scopes=[row]))['rows'][0]['registeredBrowserCaseContinuity']
             self.assertEqual({r['lane'] for r in narrow['added']},{l for l,p in probes.items() if p==probes['store']})
             self.assertFalse(narrow['wholeAssessmentCarried'] or narrow['outcomeEvidenceCarried'])
+
+            def produce(ref,path):
+                obj=Populations.__new__(Populations)
+                obj.repo=repo
+                obj.exact={v.path:dict(mode=v.mode,oid=v.oid) for v in snapshot(repo,ref)[2]}
+                obj.fixture=obj.manifest=None
+                return obj.browser_cases(path)
+
+            self.assertEqual(set(produce(target,registry)['units']),
+                             {row['newUnit'] for row in continuity['added']+continuity['moved']}|{'store-case-1'})
+            damaged_lane=next(lane for lane,probe in probes.items() if probe!=probes['store'])
+            damaged=commit({registry:json.dumps({**cases,damaged_lane:['duplicated','duplicated']})})
+            with self.assertRaisesRegex(ValueError,'Malformed browser case population'):
+                produce(damaged,probes['store'])
+            denied=change_report(repo,damaged,probe_packet,dict(scopes=[row]))['rows'][0]['registeredBrowserCaseContinuity']
+            self.assertEqual(denied['state'],'RECHECK_REQUIRED')
             malformed=commit({registry:json.dumps({**cases,'unregistered':['out-of-policy']})})
             result=change_report(repo,malformed,packet,dict(scopes=[row]))
             self.assertEqual(result['rows'][0]['registeredBrowserCaseContinuity']['state'],'RECHECK_REQUIRED')
@@ -341,7 +357,7 @@ class BrowserCaseContinuityTests(unittest.TestCase):
         old={'store-case-1':dict(lane='store',case='start'),
              'store-case-2':dict(lane='store',case='end'),
              'apply-case-1':dict(lane='apply',case='start')}
-        current={'store':['start','new','end'],'apply':[]}
+        current={'store':['start','new','end']}
         result=browser_case_name_change(old,current)
         self.assertEqual(result['unchangedOrdinalCount'],1)
         self.assertEqual(result['moved'],[dict(lane='store',case='end',oldUnit='store-case-2',newUnit='store-case-3')])

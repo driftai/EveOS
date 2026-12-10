@@ -208,6 +208,29 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         self.assertEqual(result,[dict(path=path,line=1,options=['--stale','--valid'],
                                       observed=['--valid'],absent=['--stale'],unconfirmed=[])])
 
+    def test_cli_option_evidence_respects_literal_argv_boundaries(self):
+        path='tools/fixture.py'
+        source=("import argparse\np=argparse.ArgumentParser()\n"
+                "p.add_argument('--label')\np.add_argument('rest',nargs='*')\np.parse_args()")
+        examples = [
+            ('--label "review --draft file"', ['--label'], [], []), ('--label="review --draft file"', ['--label'], [], []),
+            ('--label="--draft"', ['--label'], [], []),
+            ('"--draft"', [], ['--draft'], []),
+            ('--label "--draft"', ['--label'], ['--draft'], []),
+            ('--label keep -- --draft', ['--label'], [], []),
+            ('"--" --draft', [], [], []),
+            ('--label keep --draft', ['--label'], ['--draft'], []), ('--lab keep', [], [], ['--lab']),
+            ('--label "unfinished --draft', [], [], ['--draft','--label']), ('--label $VALUE --draft', [], [], ['--draft','--label']),
+        ]
+        for args, observed, absent, unknown in examples:
+            with self.subTest(args=args):
+                rows=command_references([f'python {path} {args}'],{path:{'mode':'100644'}},lambda _: source)
+                if not (observed or absent or unknown):
+                    self.assertEqual(rows,[])
+                    continue
+                row,=rows
+                self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),(observed,absent,unknown))
+
     def test_cli_references_read_shell_examples_without_treating_all_fences_as_commands(self):
         path='tools/fixture.py'
         lines=['~~~powershell',f'python -B {path} --valid','~~~','~~~text',
