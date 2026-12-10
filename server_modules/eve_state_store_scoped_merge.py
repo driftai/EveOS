@@ -1,33 +1,31 @@
 """Conservative tab/card merge gate; not a production route or authorization layer."""
 from collections import Counter
 from copy import deepcopy
-import json
 
 from server_modules.eve_state_store_transaction import require
+
+from server_modules.eve_state_store_detached import FIELD as DETACHED, exact_wire as _wire, validate_detached
 
 COLLECTIONS = (('bookmarks','links'), ('bookmarks','folders'), ('bookmarks','pins'),
                ('library','categories'), ('library','connections'))
 
 
 def _validate(state, *, full):
-    require(isinstance(state, dict) and set(state) <= {'metadata','bookmarks','library','knowledge','audioflix'}, 'Unknown state section')
+    sections = {'metadata','bookmarks','library','knowledge','audioflix'} | ({DETACHED} if full else set())
+    require(isinstance(state, dict) and set(state) <= sections, 'Unknown state section')
     require(isinstance(state.get('metadata'), dict), 'Metadata required')
     for section, fields in {'bookmarks': {'links':list,'folders':dict,'pins':list,'config':dict},
                             'library': {'categories':dict,'connections':list},
                             'knowledge': {'scopedStorage':dict}}.items():
         obj=state.get(section)
         require(isinstance(obj,dict) and set(obj)==set(fields) and all(isinstance(obj[k],t) for k,t in fields.items()), 'Incomplete or unknown section: '+section)
+    validate_detached(state)
     if full or 'audioflix' in state:
         require(isinstance(state.get('audioflix'),dict), 'Explicit AudioFlix required')
     for section,key in (('bookmarks','links'),('library','connections')):
         rows=state[section][key]
         require(all(isinstance(r,dict) and isinstance(r.get('id'),str) and r['id'] for r in rows), 'Missing record ID')
         require(len({r['id'] for r in rows})==len(rows), 'Duplicate record ID')
-
-
-def _wire(value):
-    # Python treats nested True/1 and False/0 as equal; JSON-backed ownership does not.
-    return json.dumps(value,sort_keys=True,ensure_ascii=True,allow_nan=False,separators=(',',':'))
 
 
 def _items(value):

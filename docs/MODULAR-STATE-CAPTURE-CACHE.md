@@ -38,6 +38,24 @@ The fast codec validates JSON without a whole-state replacer walk. Deep but
 native-valid snapshots use a native-validated/iterative compatibility path rather
 than silently becoming uncapturable.
 
+## Isolated Store representation for detached Constellation
+
+Existing capture and sync stay on v1. The explicit read-only
+`captureStateSections({ includeDetachedConstellation: true })` path delegates
+to the detached Constellation owner's non-repairing preview. This path produces
+Store metadata version 2 and a top-level `constellationDetachedChains` object;
+it does not establish native owner readiness or authorize selection.
+
+Legacy v1 omits this field. In v2 an explicit empty object remains represented,
+and neither an absent or malformed v2 field nor an unknown version is accepted.
+The version-aware transactional codec stores the section in
+`_meta/constellation-detached.json` alongside the existing Store version
+metadata. The staged file participates in exact readback, generation fencing
+and the existing rollback. Older writes cannot downgrade a represented root.
+Scoped writes carry the authoritative predecessor forward without exposing or
+accepting the field in scoped payloads. Native selection, adoption and terminal
+settlement remain held.
+
 ## Verification and rollback
 
 `npm run --silent smoke:modular-state-sync` covers the existing bootstrap,

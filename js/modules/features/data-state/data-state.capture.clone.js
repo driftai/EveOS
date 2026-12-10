@@ -376,12 +376,23 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
             return snapshot;
         }
 
-        function captureStateSections() {
+        // Explicit Store-v2 representation capture. Ordinary backups and sync keep
+        // their current contract; this read-only option cannot authorize selection.
+        function captureStateSections({ includeDetachedConstellation = false } = {}) {
             const source = getConfig()?.audioflix;
             const projection = window.EveAudioflixState?.durableProjectionForSerialization;
             const audioflix = source && typeof projection === 'function' ? projection(source) : cloneAudioflix();
             // All sources are sealed synchronously; no live aliases escape to the async audit.
-            return new Map(Object.entries(captureSections(audioflix)).map(([key, value]) => [key, JSON.stringify(value)]));
+            const snapshot = captureSections(audioflix);
+            if (includeDetachedConstellation === true) {
+                const owner = window.EveConstellationMap?._detached;
+                const chains = owner?.previewReviewedDetachedStore?.(window.constellationDetachedChains);
+                if (!chains || window.EveConstellationMap?._detached !== owner)
+                    throw new Error('Detached Constellation representation held');
+                snapshot.metadata.version = 2;
+                snapshot.constellationDetachedChains = chains;
+            }
+            return new Map(Object.entries(snapshot).map(([key, value]) => [key, JSON.stringify(value)]));
         }
 
         return {

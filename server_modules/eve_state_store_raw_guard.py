@@ -12,6 +12,8 @@ from pathlib import Path
 
 from server_modules.eve_state_store_transaction import CHUNK, MAX_ENTRIES, MAX_BYTES, exists, ordinary, read_stable_file, require, stamp
 
+from server_modules.eve_state_store_detached import FILENAME, protect_detached_rewrite
+
 MAX_JSON = 64 * 1024 * 1024
 FIXED = {
     ('_meta', 'store.json'): ('format', 'eveos.modular-state.v1', 'version updatedAt activeWorkspace workspaces'),
@@ -103,7 +105,9 @@ def _extensions(value, spec):
 
 def guard_rewrite(root, stage, *, full):
     if not exists(root): return
-    ordinary(root); ordinary(stage); todo = [root]; count = total = 0
+    ordinary(root); ordinary(stage)
+    protect_detached_rewrite(root, stage, full=full)
+    todo = [root]; count = total = 0
     while todo:
         folder = todo.pop(); ordinary(folder)
         with os.scandir(folder) as entries:
@@ -114,6 +118,9 @@ def guard_rewrite(root, stage, *, full):
                 total += ordinary(old, False).st_size
                 require(total <= MAX_BYTES, 'Raw guard byte budget')
                 rel = old.relative_to(root); new = stage/rel; spec = layout(rel.parts)
+                if rel.parts == ("_meta", FILENAME):
+                    # Version and exact scoped preservation were checked above.
+                    continue
                 if spec is not None:
                     extra = _extensions(_json(old), spec)
                     if extra is not None:

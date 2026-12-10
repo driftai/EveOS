@@ -190,7 +190,7 @@ def actual_case(source,case,mode):
     write(root,initial)
     def find(parent,name,field,value):return next(p.parent for p in parent.rglob(name) if json.loads(p.read_text(encoding='utf8')).get(field)==value)
     tab=find(root,'tab.json','id','main');card=find(tab,'card.json','categoryName','Fixture');other=find(root,'tab.json','id','other')
-    if mode not in ('api','settings'):
+    if mode not in ('api','settings','detached'):
         save_store_settings(root.parent,settings,1,root,requested_path=card)
         if mode=='missing':shutil.rmtree(card)
         else:
@@ -232,6 +232,63 @@ def actual_case(source,case,mode):
                 result=subprocess.run([sys.executable,'-I','-B','-c',restart_code,str(Path(__file__).resolve().parent),str(source),str(root)],cwd=case,env=os.environ.copy(),capture_output=True,text=True,timeout=40)
                 assert result.returncode==0 and 'PEER_RESTART_PASS' in result.stdout,(result.stdout,result.stderr)
                 assert scan(root)==before
+            elif mode=='detached':
+                from server_modules.eve_state_store_detached import FIELD, FILENAME, exact_wire
+                from server_modules.eve_state_store_layers import extract_layer_state
+                full=expect(200,'load');legacy=full['state'];token=full['status']['generation']
+                sidecar=root/'_meta'/FILENAME
+                assert legacy['metadata']['version']==1 and FIELD not in legacy and not sidecar.exists()
+
+                represented=copy.deepcopy(legacy)
+                represented['metadata']['version']=2
+                represented[FIELD]={}
+                expect(200,'save',represented,token)
+                full=expect(200,'load');token=full['status']['generation'];before=scan(root)
+                assert full['state']['metadata']['version']==2 and full['state'][FIELD]=={} and sidecar.is_file()
+                assert extract_layer_state(full['state'],'store')[FIELD]=={}
+                assert FIELD not in extract_layer_state(full['state'],'card',workspace_id='main',category_name='Fixture')
+
+                invalid=[legacy]
+                for version,value in ((2,None),(2,[]),(3,{}),(1,{}),(2,{'main':{'constructor':1}})):
+                    candidate=copy.deepcopy(represented);candidate['metadata']['version']=version;candidate[FIELD]=value;invalid.append(candidate)
+                omitted=copy.deepcopy(represented);omitted.pop(FIELD);invalid.append(omitted)
+                for candidate in invalid:
+                    assert req('save',candidate,token)[0]!=200
+                    assert scan(root)==before and expect(200,'load')['status']['generation']==token
+                try:write(root,legacy)
+                except ValueError as error:assert 'version-aware Store' in str(error),str(error)
+                else:raise AssertionError('Legacy in-place writer reached the v2 root')
+                assert scan(root)==before
+
+                represented[FIELD]={'main':[{'kind':'folder','id':'detached-proof','folder':{'rootId':'root',
+                    'nodes':[{'id':'root','parentId':None}], 'links':[]},'extension':{'on':True,'count':1,'ordered':[False,0,3.25]}}]}
+                expect(200,'save',represented,token)
+                observed=expect(200,'load')['state'];wire=exact_wire(represented[FIELD]);persisted=sidecar.read_bytes()
+                assert exact_wire(observed[FIELD])==wire
+                live=expect(200,'load');token=live['status']['generation'];before=scan(root)
+                service=api._TRANSACTION_FACADE.service;write_stage=service.write_raw
+                def lose_stage(target,state,progress):
+                    result=write_stage(target,state,progress)
+                    staged=target/'_meta'/FILENAME;record=json.loads(staged.read_bytes());record['state']={}
+                    staged.write_text(json.dumps(record),encoding='utf8')
+                    return result
+                with patch.object(service,'write_raw',side_effect=lose_stage):
+                    assert req('save',live['state'],token)[0]!=200
+                assert scan(root)==before and expect(200,'load')['status']['generation']==token
+                assert sidecar.read_bytes()==persisted and not service.txn.control.exists()
+                select(card);scoped=expect(200,'load');current=scoped['status']['generation'];before=scan(root)
+                assert FIELD not in scoped['state'] and scoped['state']['metadata']['version']==1
+                forbidden=copy.deepcopy(scoped['state']);forbidden[FIELD]={}
+                assert req('save',forbidden,current)[0]!=200 and scan(root)==before
+                scoped['state']['bookmarks']['links'][0]['title']='scoped detached pass-through'
+                expect(200,'save',scoped['state'],current);select(root)
+                final=expect(200,'load')['state']
+                assert exact_wire(final[FIELD])==wire and sidecar.read_bytes()==persisted
+                assert any(r['title']=='scoped detached pass-through' for r in final['bookmarks']['links'])
+                sidecar.write_bytes(b'{"schema":"unknown","state":{}}')
+                assert req('load')[0]!=200
+                sidecar.write_bytes(persisted)
+                assert exact_wire(expect(200,'load')['state'][FIELD])==wire
             elif mode=='api':
                 full=expect(200,'load');base=full['state'];token=full['status']['generation'];before=scan(root)
                 selected=select(tab/'cards');assert selected['rootPath']==str(root) and selected['selection']['layer']=='tab'
@@ -290,6 +347,7 @@ class ActualContracts(unittest.TestCase):
             bootstrap='import runpy,sys;sys.path.insert(0,sys.argv[1]);sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name="__main__")'
             result=subprocess.run([sys.executable,'-I','-B','-c',bootstrap,str(Path(__file__).resolve().parent),str(Path(__file__).resolve()),'--case',str(source),str(case),mode],cwd=case,env=env,capture_output=True,text=True,encoding='utf8',errors='replace',timeout=150)
             self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr);self.assertIn('ACTUAL_SCOPED_FACADE_PASS '+mode,result.stdout);print(result.stdout.strip(),flush=True)
+    def test_detached(self):self.run_case('detached')
     def test_api(self):self.run_case('api')
     def test_old_moved(self):self.run_case('old-moved')
     def test_new_promoted(self):self.run_case('new-promoted')

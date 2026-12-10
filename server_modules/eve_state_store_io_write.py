@@ -7,7 +7,6 @@ from server_modules.eve_state_store_files_folders import (
     normalize_bookmark_folder_tree_settings,
 )
 from server_modules.eve_state_store_files_shared import (
-    build_bookmark_filename,
     connection_entry_id,
     folder_name,
     scoped_key,
@@ -23,26 +22,12 @@ from server_modules.eve_state_store_files_pins import (
     normalize_quick_pins,
 )
 from server_modules.eve_state_store_io_shared import (
+    _write_bookmark_payload,
     normalize_bookmark_folders_map,
     normalize_workspace_meta_record,
 )
 from server_modules.eve_state_store_io_audioflix import write_audioflix_state
-
-
-def _write_bookmark_payload(bookmark_folder, link, category_name, conn, linked_entry):
-    bookmark_payload = {
-        "schema": "eveos.bookmark.v1",
-        "bookmark": link,
-        "library": {
-            "linked": linked_entry is not None,
-            "connection": conn or None,
-            "entry": linked_entry or None,
-        },
-    }
-    bookmark_file = build_bookmark_filename(link, category_name=category_name)
-    (bookmark_folder / bookmark_file).write_text(
-        json.dumps(bookmark_payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+from server_modules.eve_state_store_detached import DETACHED_VERSION, read_detached, read_store_metadata, validate_detached, write_detached
 
 
 def _write_bookmark_folder_branch(
@@ -134,9 +119,17 @@ def write_modular_state_full(
     ensure_clean_store,
     collect_status,
     progress_callback=None,
+    version_aware=False,
 ):
     if not isinstance(state, dict):
         raise ValueError("State payload must be a JSON object.")
+
+    version = validate_detached(state)
+    if not version_aware:
+        # Guard pre-transaction, in-place callers before any cleanup.
+        read_detached(meta_dir, read_store_metadata(meta_dir), version_aware=False)
+        if version == DETACHED_VERSION:
+            raise ValueError("Detached Constellation writes require a transaction")
 
     bookmarks = state.get("bookmarks") or {}
     library = state.get("library") or {}
@@ -151,6 +144,7 @@ def write_modular_state_full(
 
     ensure_clean_store()
     write_audioflix_state(meta_dir, state)
+    write_detached(meta_dir, state)
 
     workspaces = build_workspaces(config)
     workspace_map = prepare_workspace_map(links, workspaces, categories=categories, folder_trees=bookmark_folders)
@@ -170,7 +164,7 @@ def write_modular_state_full(
 
     store_meta = {
         "format": "eveos.modular-state.v1",
-        "version": format_version,
+        "version": DETACHED_VERSION if version == DETACHED_VERSION else format_version,
         "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "activeWorkspace": config.get("activeWorkspace") or "main",
         "workspaces": workspaces,

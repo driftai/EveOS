@@ -1,9 +1,11 @@
+import json
+
 from server_modules.eve_state_store_files_folders import (
     normalize_bookmark_folder_node,
     normalize_bookmark_folder_tree,
     normalize_bookmark_folder_tree_settings,
 )
-from server_modules.eve_state_store_files_shared import scoped_key
+from server_modules.eve_state_store_files_shared import build_bookmark_filename, scoped_key
 
 
 def normalize_workspace_meta_record(raw_workspace, *, fallback_id="main", fallback_name=None, fallback_icon="folder"):
@@ -48,3 +50,19 @@ def normalize_bookmark_folders_map(raw_folders):
                 "settings": settings,
             }
     return normalized
+
+
+def _write_bookmark_payload(bookmark_folder, link, category_name, conn, linked_entry):
+    bookmark_payload = {
+        "schema": "eveos.bookmark.v1",
+        "bookmark": link,
+        "library": {
+            "linked": linked_entry is not None,
+            "connection": conn or None,
+            "entry": linked_entry or None,
+        },
+    }
+    bookmark_file = build_bookmark_filename(link, category_name=category_name)
+    (bookmark_folder / bookmark_file).write_text(
+        json.dumps(bookmark_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )

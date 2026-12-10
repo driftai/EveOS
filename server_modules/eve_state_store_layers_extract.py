@@ -39,6 +39,8 @@ from server_modules.eve_state_store_layers_shared import (
     _workspace_config_entries,
 )
 
+from server_modules.eve_state_store_detached import DETACHED_VERSION, FIELD as DETACHED
+
 from server_modules.eve_state_store_layers_build import (
     _build_layer_state,
     _ensure_workspace_config_entry,
@@ -63,6 +65,9 @@ def extract_layer_state(state, layer, workspace_id="", category_name="", folder_
         result = _build_layer_state(links, config, folders, pins, categories, connections, knowledge, "store", format_version=format_version)
         if "audioflix" in normalized:
             result["audioflix"] = dict(normalized["audioflix"])
+        if DETACHED in normalized:
+            result["metadata"]["version"] = DETACHED_VERSION
+            result[DETACHED] = normalized[DETACHED]
         return result
 
     ws_id = str(workspace_id or "").strip() or str(config.get("activeWorkspace") or "").strip()

@@ -30,7 +30,7 @@ def install_scope(source):
 
 
 def payload(label):
-    return {'metadata': {'version':'fixture'}, 'bookmarks': {'links': [
+    return {'metadata': {'version':1}, 'bookmarks': {'links': [
         {'id':label+'-a','title':label,'url':'https://example.invalid/'+label,'workspace':'main','category':'Fixture'},
         {'id':label+'-b','title':label+' other','url':'https://example.invalid/'+label+'/other','workspace':'other','category':'Other'}],
         'config':{'activeWorkspace':'main','workspaces':[{'id':'main','name':'Main','icon':'home','subTabs':[]},

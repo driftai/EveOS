@@ -242,6 +242,31 @@ test('json-backup-shape-and-structural-consumer-compatibility', () => {
     assert.equal(restored.musicPlaylists[0].playlistId, 'upstream-1');
 });
 
+test('explicit-store-v2-capture-reuses-detached-owner-without-repair', () => {
+    const f = fixture();
+    const w = f.window, context = vm.createContext({ window: w, console });
+    w.EveConstellationMap = { _shared: { text: (x, fallback) => String(x ?? '').trim() || fallback } };
+    const file = path.join(root, 'js/modules/features/constellation-map/constellation-map.detached.store.js');
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+    const capture = () => f.capture.captureStateSections({ includeDetachedConstellation: true });
+    const key = 'constellationDetachedChains';
+    assert.equal(f.capture.captureStateSections().has(key), false);
+    assert.throws(capture, /representation held/);
+    w.constellationDetachedChains = {};
+    assert.equal(capture().get(key), '{}');
+    const rootNode = { id: 'root', parentId: null }, child = { id: 'child', parentId: 'root' };
+    const chain = { id: 'kept', kind: 'folder', folder: { rootId: 'root', nodes: [rootNode, child],
+        links: [{ id: 'link', folderId: 'child' }] }, extension: { values: [true, 1, false, 0] } };
+    w.constellationDetachedChains.main = [chain];
+    const raw = JSON.stringify(w.constellationDetachedChains), sections = capture();
+    assert.equal(JSON.parse(sections.get('metadata')).version, 2);
+    assert.equal(sections.get(key), raw);
+    assert.equal(JSON.stringify(w.constellationDetachedChains), raw);
+    rootNode.parentId = 'child';
+    assert.throws(capture, /representation held/);
+    assert.equal(rootNode.parentId, 'child', 'No repair in place');
+});
+
 evidence.ok = evidence.failures.length === 0;
 fs.mkdirSync(path.dirname(artifact), { recursive: true });
 fs.writeFileSync(artifact, JSON.stringify(evidence, null, 2));

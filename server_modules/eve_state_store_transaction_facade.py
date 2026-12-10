@@ -16,8 +16,10 @@ from server_modules.eve_state_store_transaction import (
 from server_modules.eve_state_store_transaction_service import TransactionalStore, parse_wire_generation
 from server_modules.eve_state_store_transaction_dispatch import legacy_startup, dispatch_get, dispatch_post
 
+from server_modules.eve_state_store_detached import FIELD as DETACHED, exact_wire, validate_detached
+
 SCOPE = ('store', '', '', '', '')
-SECTIONS = {'bookmarks', 'library', 'knowledge', 'audioflix'}
+SECTIONS = {'bookmarks', 'library', 'knowledge', 'audioflix', DETACHED}
 
 
 def preserve(expected, actual, path='state'):
@@ -60,6 +62,7 @@ def validate_payload(payload):
     require(isinstance(payload.get('audioflix'), dict), 'Explicit AudioFlix section required in full-store gate')
     metadata = payload.get('metadata', {})
     require(isinstance(metadata, dict) and all(metadata.get(k) in (None, '', 'store') for k in ('type','layer')), 'Scoped payload held')
+    validate_detached(payload)
 
     # The disk representation uses canonical workspace::category identities.
     # Do not rewrite aliases, merge colliding buckets, or resurrect empty deleted tabs.
@@ -345,7 +348,10 @@ class FullStoreFacade:
         observed = self.read_raw(root)
         for key in SECTIONS & set(payload):
             require(key in observed, 'Readback missing section: '+key)
-            preserve(payload[key], observed[key], 'state.'+key)
+            if key == DETACHED:
+                require(exact_wire(payload[key]) == exact_wire(observed[key]), 'Detached Constellation stage mismatch')
+            else:
+                preserve(payload[key], observed[key], 'state.'+key)
 
     def poll(self):
         with self.selection_operation():
@@ -399,12 +405,12 @@ class FullStoreFacade:
 def build_facade(default, settings, resolve_target, load_settings, read_io, write_io,
                  clean_io, status_io, format_version, lock, *, scoped_enabled=False):
     def read(root):
-        return read_io(store_root=root, meta_dir=root/'_meta', tabs_dir=root/'tabs', format_version=format_version, stable_metadata=True)
+        return read_io(store_root=root, meta_dir=root/'_meta', tabs_dir=root/'tabs', format_version=format_version, stable_metadata=True, version_aware=True)
     def write(root, state, progress):
         meta, tabs = root/'_meta', root/'tabs'
         return write_io(state, store_root=root, meta_dir=meta, tabs_dir=tabs,
                         format_version=format_version, ensure_clean_store=lambda: clean_io(root, meta, tabs),
-                        collect_status=lambda: status_io(root), progress_callback=progress)
+                        collect_status=lambda: status_io(root), progress_callback=progress, version_aware=True)
     from server_modules.eve_state_store_raw_guard import guard_rewrite
     facade = FullStoreFacade(default=default, settings=settings, resolve_target=resolve_target,
         load_settings=load_settings, read=read, write=write, status=status_io, lock=lock, scoped_enabled=scoped_enabled, raw_guard=guard_rewrite)

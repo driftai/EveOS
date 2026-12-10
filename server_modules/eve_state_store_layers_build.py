@@ -1,5 +1,6 @@
 import json
 import time
+from server_modules.eve_state_store_detached import FIELD as DETACHED, validate_detached
 
 from server_modules.eve_state_store_layers_folders import (
     _build_folder_tree_maps,
@@ -75,6 +76,9 @@ def _normalize_state_payload(state):
     }
     if isinstance(source.get("audioflix"), dict):
         normalized["audioflix"] = dict(source.get("audioflix") or {})
+    validate_detached(source)
+    if DETACHED in source:
+        normalized[DETACHED] = source[DETACHED]
     return normalized
 
 def _ensure_workspace_config_entry(config, workspace_id, incoming_config=None):

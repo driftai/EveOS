@@ -18,23 +18,22 @@ from server_modules.eve_state_store_files_workspaces import (
 )
 from server_modules.eve_state_store_io_read_ingest import ingest_cards_root
 from server_modules.eve_state_store_io_audioflix import read_audioflix_state
+from server_modules.eve_state_store_detached import read_detached, read_store_metadata, representation_version
 from server_modules.eve_state_store_io_shared import normalize_workspace_meta_record
 from server_modules.eve_state_store_io_write import _write_bookmark_payload  # noqa: F401
 from server_modules.eve_state_store_paths import infer_workspace_from_cards_root
 
 
-def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, stable_metadata=False):
+def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, stable_metadata=False, version_aware=False):
     if not store_root.exists():
         raise FileNotFoundError(f"Modular state store not found at: {store_root}")
 
-    store_meta = {}
+    store_meta = read_store_metadata(meta_dir)
     config = {}
-    store_file = meta_dir / "store.json"
     config_file = meta_dir / "config.json"
     pins_file = meta_dir / "pins.json"
 
-    if store_file.exists():
-        store_meta = json.loads(store_file.read_text(encoding="utf-8"))
+    detached = read_detached(meta_dir, store_meta, version_aware=version_aware)
     if config_file.exists():
         config = json.loads(config_file.read_text(encoding="utf-8"))
     audioflix = read_audioflix_state(meta_dir, config=config)
@@ -282,7 +281,7 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, st
     readback_date = (persisted_date if isinstance(persisted_date, str) else "") if stable_metadata else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     state = {
         "metadata": {
-            "version": format_version,
+            "version": representation_version(store_meta) if detached else format_version,
             "date": readback_date,
             "generator": "EveOS Modular State Loader",
             "source": "modular-state",
@@ -301,4 +300,4 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, st
     }
     if audioflix is not None:
         state["audioflix"] = audioflix
-    return state
+    return {**state, **detached}
