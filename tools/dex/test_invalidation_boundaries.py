@@ -255,6 +255,56 @@ class InvalidationRefusalTests(unittest.TestCase):
         self.assertEqual(continuity['receipts'][receipts[0][0]]['changedInputs'],[former])
         self.assertEqual(report['assessmentsReused'],0)
 
+    def test_unavailable_exact_boolean_evaluator_only_holds_affected_unit(self):
+        from cohort_packet import change_report
+        from cohort_populations import POLICY
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        path='tools/dispatch.py'
+        body=("def decide(flag, alternate):\n"
+              "    if type(flag) is not bool or type(alternate) is not bool: raise TypeError\n"
+              "    def _one(value): return not value\n"
+              "    def _two(value): return SECOND\n"
+              "    return _two(flag) if alternate else _one(flag)\n")
+        fixture.write(POLICY,Path(POLICY).read_bytes())
+        fixture.write(path,body.replace('SECOND','not value').encode())
+        fixture.git('add','tools')
+        fixture.git('commit','-qm','Exact Boolean producer evidence base')
+        base,_,entries=snapshot(fixture.root)
+        objects={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        clause=dict(subjects={'same-role':dict(path=path,closedBooleanPair=['decide','_one','_two'])})
+        packet=dict(commit=base,cells=[dict(id='boolean',path=path,clauses={'dup-code':clause})])
+        control='docs/README.md'
+        scope=dict(scopes=[dict(id='boolean',kind='dup-code',applicability='eligible',
+                                dependencies={p:objects[p] for p in (path,POLICY)}),
+                           dict(id='stable',kind='documentation-vitality',applicability='eligible',
+                                dependencies={control:objects[control]})])
+        fixture.write(path,body.replace('SECOND','value').encode())
+        fixture.git('commit','-qam','Change only a private alternative')
+        good=change_report(fixture.root,'HEAD',packet,scope)
+        self.assertEqual(good['rows'][0]['closedBooleanContinuity'][0]['observation']['result'],'PASS')
+        with patch('cohort_populations.__file__',str(fixture.root/POLICY)):
+            fixture.write(POLICY,b'# Different unstaged evaluator implementation\n')
+            held=change_report(fixture.root,'HEAD',packet,scope)
+        proof=held['rows'][0]['closedBooleanContinuity'][0]
+        self.assertEqual(proof['state'],'RECHECK_REQUIRED')
+        self.assertNotIn('observation',proof)
+        self.assertFalse(proof['wholeAssessmentCarried'])
+        self.assertEqual(held['rows'][1],good['rows'][1])
+        self.assertEqual(held['assessmentsReused'],0)
+        with patch('cohort_populations.__file__',str(fixture.root/'not-materialized'/POLICY)):
+            absent=change_report(fixture.root,'HEAD',packet,scope)
+        self.assertEqual(absent,held)
+        with patch('cohort_populations.require_evaluator',side_effect=ValueError('invalid evidence')):
+            with self.assertRaisesRegex(ValueError,'invalid evidence'):
+                change_report(fixture.root,'HEAD',packet,scope)
+        with patch('cohort_populations.require_evaluator',side_effect=CalledProcessError(128,['git','cat-file'])):
+            with self.assertRaises(CalledProcessError):
+                change_report(fixture.root,'HEAD',packet,scope)
+
     def test_literal_scope_and_changed_evaluator_refuse_on_exact_git(self):
         from test_dex import GenesisContract
 

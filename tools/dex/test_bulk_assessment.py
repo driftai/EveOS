@@ -87,6 +87,26 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(repeated['clauses'],finished['clauses'])
         self.assertEqual(sha(self.source.read_bytes()),self.registry_pin)
 
+    def test_signal_candidate_witness_reopens_only_changed_observations(self):
+        from bulk_methods import group_index,project
+        ids={'a','b','c'}
+        stable=dict(kind='boolean-signal-contract',id='stable-signal',members=['a','b'],
+                    signalSites=[dict(cell='a',role='write',line=1),dict(cell='b',role='compare',line=5)])
+        control=dict(kind='shared-api-literal',id='control',members=['b','c'])
+        changed=dict(stable,signalSites=[dict(cell='a',role='write',line=1),dict(cell='b',role='compare',line=6)])
+        previous=group_index(dict(groups=[stable,control]),ids)
+        current=group_index(dict(groups=[changed,control]),ids)
+        def result(index,cell):
+            row=dict(category='unclassified',advisory=dict(populations={}))
+            return project(row,index[cell])
+        for cell in ('a','b'):
+            first,=result(previous,cell)
+            second,=result(current,cell)
+            self.assertEqual(first[:3],('contract-divergence','CANDIDATE',0))
+            self.assertEqual(second[:3],first[:3])
+            self.assertNotEqual(first[3],second[3])
+        self.assertEqual(result(previous,'c'),result(current,'c'))
+
     def test_backlink_witnesses_require_both_revisions_and_deduplicate_sources(self):
         artifact='documentation-file-links.json'
         revision='c'*40

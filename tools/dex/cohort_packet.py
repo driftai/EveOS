@@ -410,7 +410,7 @@ def change_report(repo, target, packet, scope, *, execution=()):
         if link_checks:
             result['trackedMarkdownLinkContinuity'] = link_checks
         if row['kind']=='dup-code':
-            from cohort_populations import POLICY as evaluator, bound_boolean_observation, require_evaluator
+            from invalidation import closed_boolean_recheck
             proof_checks = []
             for unit,subject in sorted(clause.get('subjects',{}).items()):
                 anchor, names = subject['path'],subject.get('closedBooleanPair')
@@ -418,13 +418,7 @@ def change_report(repo, target, packet, scope, *, execution=()):
                     continue
                 obj = exact.get(anchor,{})
                 remapped = dict(unit=unit,path=anchor,currentObject=obj or None,wholeAssessmentCarried=False)
-                prior_evaluator = row['dependencies'].get(evaluator)
-                if not prior_evaluator or prior_evaluator!=exact.get(evaluator):
-                    remapped.update(state='RECHECK_REQUIRED',reason='Boolean evaluator changed or was not pinned.')
-                else:
-                    require_evaluator(repo,exact,evaluator)
-                    witness,observation = bound_boolean_observation(repo,obj,names)
-                    remapped.update(state='RECOMPUTED_PRODUCER_OBSERVATION',observation=observation,truthTable=witness)
+                remapped.update(closed_boolean_recheck(repo,obj,names,row['dependencies'],exact))
                 proof_checks.append(remapped)
             if proof_checks:
                 result['closedBooleanContinuity'] = proof_checks

@@ -23,6 +23,7 @@ GROUP_METHODS = {
     'multiple-state-writers':'fragmentation',
     'competing-global-owners':'fragmentation',
     'shared-api-literal':'contract-divergence',
+    'boolean-signal-contract':'contract-divergence',
 }
 
 
@@ -35,9 +36,11 @@ def group_index(candidates, known):
         members = group['members']
         require(len(set(members)) == len(members) and set(members) <= known,
                 'Bulk source group contains invalid or duplicate members')
+        # The stable group ID does not bind the current evidence observations.
+        observation_pin = sha(canonical(group))
         for cell in members:
             index[cell][GROUP_METHODS[kind]].append(
-                dict(method=kind, group=group['id'], population=len(members)))
+                dict(method=kind, group=group['id'], population=len(members), observationsSha256=observation_pin))
     return index
 
 

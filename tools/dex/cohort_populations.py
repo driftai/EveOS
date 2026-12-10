@@ -34,13 +34,21 @@ FRAGMENT_POLICY = 'tools/dex/markdown_fragments.py'
 STATEMENT_PATHS = tuple('tools/dex/'+name for name in ANALYZER_FILES)
 
 
+class PopulationEvaluatorUnavailable(ValueError):
+    """The requested evaluator is not available as the exact local source."""
+
 def require_evaluator(repo, exact, name):
     obj = exact.get(name)
-    require(obj and obj['mode'] == '100644', 'Population evaluator missing: '+name)
+    if not obj or obj['mode'] != '100644':
+        raise PopulationEvaluatorUnavailable('Population evaluator missing: '+name)
     local = Path(__file__).resolve().parents[2]/name
     committed = git(repo, 'cat-file', 'blob', obj['oid'])
-    require(local.read_bytes().replace(b'\r\n', b'\n') == committed.replace(b'\r\n', b'\n'),
-            'Population evaluator differs from the committed tree: '+name)
+    try:
+        actual = local.read_bytes()
+    except FileNotFoundError as error:
+        raise PopulationEvaluatorUnavailable('Local population evaluator missing: '+name) from error
+    if actual.replace(b'\r\n', b'\n') != committed.replace(b'\r\n', b'\n'):
+        raise PopulationEvaluatorUnavailable('Population evaluator differs from the committed tree: '+name)
     return local
 
 

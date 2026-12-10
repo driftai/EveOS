@@ -165,6 +165,18 @@ def unverified_markdown_link_evaluators(repo, prior, current):
     return unverified
 
 
+def closed_boolean_recheck(repo, obj, names, prior, current):
+    from cohort_populations import POLICY, PopulationEvaluatorUnavailable, bound_boolean_observation, require_evaluator
+    if not prior.get(POLICY) or prior[POLICY]!=current.get(POLICY):
+        return dict(state='RECHECK_REQUIRED',reason='Boolean evaluator changed or was not pinned.')
+    try:
+        require_evaluator(repo,current,POLICY)
+    except PopulationEvaluatorUnavailable:
+        return dict(state='RECHECK_REQUIRED',reason='Exact target Boolean evaluator unavailable locally.')
+    witness,observation = bound_boolean_observation(repo,obj,names)
+    return dict(state='RECOMPUTED_PRODUCER_OBSERVATION',observation=observation,truthTable=witness)
+
+
 def markdown_consumers(repo, commit, path, objects):
     """Find tracked, literal references outside the documentation formats."""
     name = Path(path).name
