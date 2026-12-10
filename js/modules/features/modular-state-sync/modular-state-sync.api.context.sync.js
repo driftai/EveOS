@@ -202,7 +202,7 @@ window.EveDataStore = window.EveDataStore || {};
         if (!journal) return selectionFail();
         state.transactionConflict = 'selection-unconfirmed';
         if (base.epoch !== state.localStateEpoch || !selectionSame(base.local, await selectionCapture())
-            || (source && (!await selectedJournalSame(journal) || !await source.verify()))
+            || (source && (!await source.verify() || !await selectedJournalSame(journal)))
             || base.epoch !== state.localStateEpoch || !current()) return selectionFail();
         const { ok, payload: r } = await selectionPost('selection-commit', { mode: 'commit-selection-v1', layer: 'store',
             targetPath: journal.targetPath, targetFingerprint: journal.targetFingerprint, confirmed: true }, journal.expected);
@@ -212,7 +212,7 @@ window.EveDataStore = window.EveDataStore || {};
         const observed = await readSelectionAuthority();
         if (classifySelection(journal, observed) !== 'target-reviewed'
             || (source && (!selectionSame(base.local, await selectionCapture())
-                || !await selectedJournalSame(journal) || !await source.verify()
+                || !await source.verify() || !await selectedJournalSame(journal)
                 || base.epoch !== state.localStateEpoch || !current()))) return selectionFail();
         // Local data is not applied. On drift, leave the journal for inspection.
         return { ok: true, selected: true, requiresReconciliation: true, id: journal.id, generation: observed.token };

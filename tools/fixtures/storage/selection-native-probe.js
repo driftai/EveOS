@@ -1,0 +1,132 @@
+(() => {
+ const journalKey='eve.modular.transaction.pending.v1', prepareKey='eve.modular.selection.prepare.v1', coreKey='eve.modular.selection.core.v1';
+ const audioKey='eveAudioflixFallbackState', hotkeyKey='eveAudioflixHotkeyAssignmentsV1', mirrorKey='audioflix-recovery-v1:'+audioKey;
+ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+ const wire=v=>JSON.stringify(canonical(v));
+ const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))),n=>n.toString(16).padStart(2,'0')).join('');
+ window.runProbe=async () => {
+  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, audio=window.EveAudioflixState, db=window.IDBStore, core=window.EveCoreStorage;
+  const request=ns.requestJson, rows=[], findings=[], requests=[];
+  const check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+  const load=async()=> (await ns.requestJson('/api/eve-state/modular/load')).payload;
+  let drift='', intervened=false;
+  ns.withOperationMonitor=async work=>work();
+  ns.requestJson=async (url,opts)=>{
+   const out=await request(url,opts);
+   requests.push({url,method:opts?.method||'GET',status:out.status});
+   if(!intervened&&(drift==='before'&&url.endsWith('/path')||drift==='after'&&url.endsWith('/selection-commit')&&out.ok&&out.payload?.selected)){
+    intervened=true;
+    const envelope=JSON.parse(localStorage.getItem(hotkeyKey));
+    localStorage.setItem(hotkeyKey,JSON.stringify({...envelope,savedAt:envelope.savedAt+1}));
+   }
+   return out;
+  };
+  const commits=()=>requests.filter(x=>x.url.endsWith('/selection-commit')).length;
+  const audioRecords=async()=>{
+   const recovery=window.EveAudioflixStateRecovery;
+   const local=[audioKey,audioKey+recovery.STRUCTURE_SUFFIX,hotkeyKey].map(key=>[key,localStorage.getItem(key)]);
+   const indexed=[];
+   for(const key of [mirrorKey,mirrorKey+':structure']){
+    const {body,...meta}=await db.get(key);
+    indexed.push({key,...meta,type:body.type,size:body.size,text:await body.text()});
+   }
+   return {legacy:local,indexed};
+  };
+  try {
+   window.seedStoreFixture();
+   window.quickPins=[];
+   const library=window.EveLibrary, projectedLibrary=library.Storage.previewReviewedLibraryPersistence(library.State.getAllLibraries(),window.config);
+   if(!projectedLibrary)throw Error('fixture Library canonicalization failed');
+   library.State.setAllLibraries(projectedLibrary.persistence);
+   audio.ensure();
+   audio.setItemHotkey('music','m1','ctrl+1');
+   const targetFlush=await audio.flush('fixture-native-target');
+   check('native-audio-owner-initialized',audio.ready&&targetFlush.mirrorWritten&&!!audio.capturePersistenceWitness());
+   check('native-target-saved',(await ns.contextSyncApi.syncNow()).ok);
+   const snapshot=await ns.backupLayer({mode:'exact-snapshot-v1',layer:'store',destinationPath:window.snapshotPaths.good});
+   window.config.marker='native-source-newer';
+   audio.setItemHotkey('music','m1','ctrl+2');
+   const sourceFlush=await audio.flush('fixture-native-source');
+   const written=await window.EveAudioflixRecoveryMirror.write(audioKey,audio.durableSnapshot());
+   if(!written.written)throw Error('ordinary IndexedDB owner refused: '+written.reason);
+   ns.invalidateLocalStateHash();
+   check('native-source-saved',snapshot.ok&&sourceFlush.mirrorWritten&&(await ns.contextSyncApi.syncNow()).ok);
+   const source=(await load()), local=core.captureOwnerPersistence(), sourceAudio=await audioRecords();
+   const combined=await store.captureReviewedAudioflixSource()?.verify();
+   if(!combined)throw Error('combined source absent: '+JSON.stringify({idle:!!audio.capturePersistenceWitness(),indexed:(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(audioKey,window.config.audioflix)).ok,legacy:window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(audioKey,window.config.audioflix).ok,hotkey:!!window.EveAudioflixHotkeyJournal.captureDestinationWitness(window.config.audioflix.portHotkeys)}));
+   const ownerFlush=await core.flushOwnerPersistence(local), ownerProof=await store.verifyReviewedStorePersistence(local,source.state.knowledge);
+   if(!ownerFlush.ok||!ownerProof.ok)throw Error('source Core/Library held: '+JSON.stringify({ownerFlush,ownerProof,changed:Object.keys(local).filter(k=>wire(local[k])!==wire(core.captureOwnerPersistence()?.[k]))}));
+   check('native-source-durable',ownerFlush.ok&&ownerProof.ok
+    &&sourceAudio.legacy.every(([,value])=>typeof value==='string')&&sourceAudio.indexed.length===2);
+   const review=await ns.reviewStoreSelection(window.snapshotPaths.good);
+   if(!review.ok)throw Error('warm reviewed target unavailable: '+JSON.stringify(review));
+   check('native-legacy-zero-write',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&!(await db.get(journalKey))?.wire);
+   const hotkeys=localStorage.getItem(hotkeyKey);
+   drift='before';intervened=false;
+   const pre=await ns.commitReviewedNativeStoreSelection(review,true);
+   drift='';localStorage.setItem(hotkeyKey,hotkeys);
+   check('native-prepost-drift-zero-write',intervened&&!pre.ok&&commits()===0&&!(await db.get(journalKey))?.wire&&(await load()).status.generation===source.status.generation);
+   drift='after';intervened=false;
+   const post=await ns.commitReviewedNativeStoreSelection(review,true);
+   drift='';
+   const saved=await db.get(journalKey), observed=await ns.inspectReviewedSelection();
+   check('native-postpost-drift-held',intervened&&!post.ok&&commits()===1&&saved?.kind==='selection'&&observed.outcome==='target-reviewed'
+    &&!(await db.get(prepareKey))&&!(await db.get(coreKey))&&(await db.get('core_eveV22Config')).marker==='native-source-newer');
+   localStorage.setItem(hotkeyKey,hotkeys);
+   const choice={confirmed:true,id:saved.id,generation:observed.generation};
+   check('native-recovered-exact-journal',observed.id===saved.id&&saved.expected===source.status.generation&&saved.targetFingerprint===snapshot.sourceFingerprint
+    &&ns.transactionEquivalent(JSON.parse(saved.wire),source.state)&&await store.captureReviewedAudioflixSource()?.verify()&&commits()===1);
+   const preview=await store.previewReviewedNativeSelection(choice);
+   if(!preview.ok){
+    const target=(await load()).state, proposal=store.previewReviewedAudioflix(target);
+    const live=core.captureOwnerPersistence(), original=JSON.parse(saved.wire);
+    throw Error('preview held: '+JSON.stringify({preview, proposal:!!proposal, projection:!!store.previewReviewedNativeCoreProjection(target,proposal,live),
+     sourceAudio:wire(original.audioflix)===wire(live.eveV22Config.audioflix), sourceAudioDiff:Object.keys(live.eveV22Config.audioflix).filter(k=>wire(original.audioflix[k])!==wire(live.eveV22Config.audioflix[k])),
+     sourceBookmarks:wire(original.bookmarks)===wire({config:Object.fromEntries(Object.entries(live.eveV22Config).filter(([key])=>key!=='audioflix')),links:live.eveV22Data,folders:live.eveV22BookmarkFolders,pins:live.eveV22QuickPins}),
+     sourceLibrary:wire(original.library)===wire({categories:live.eveLibraryData,connections:live.eveLibraryConnections}),
+     sourceProof:await store.verifyReviewedStorePersistence(live,original.knowledge)}));
+   }
+   check('native-preview-readonly',preview.ok&&preview.previewOnly&&preview.writeAuthorized===false&&preview.settlementAuthorized===false&&!await db.get(prepareKey)&&!await db.get(coreKey));
+   const prepared=await store.reserveReviewedNativeSelection({...choice,decision:'reserve-native-transition'});
+   const capsule=await db.get(prepareKey);
+   check('native-reservation-exact',prepared.ok&&prepared.prepared&&capsule?.seal?.id===saved.id&&await hash(capsule.recoveryWire)===prepared.recoveryDigest
+    &&wire(JSON.parse(capsule.recoveryWire).legacy)===wire(sourceAudio.legacy)&&wire(JSON.parse(capsule.recoveryWire).indexed)===wire(sourceAudio.indexed)&&!await db.get(coreKey));
+   const staged=await store.stageReviewedNativeCore({...choice,decision:'stage-native-core',recoveryDigest:prepared.recoveryDigest});
+   const marker=await db.get(coreKey), projected=preview.coreProjection;
+   const readback=Object.fromEntries(await Promise.all(Object.keys(projected).map(async key=>[key,await db.get('core_'+key)])));
+   check('native-core-durable',staged.ok&&staged.coreStaged&&staged.settlementAuthorized===false&&marker?.recoveryDigest===prepared.recoveryDigest
+    &&marker.projectionDigest===preview.projectionDigest&&Object.keys(readback).length===7&&wire(readback)===wire(projected)&&wire(await db.get(journalKey))===wire(saved));
+   check('native-five-audio-records-preserved',wire(await audioRecords())===wire(sourceAudio)&&wire(await db.get(prepareKey))===wire(capsule)
+    &&window.config.marker==='native-source-newer'&&commits()===1);
+   findings.push({name:'native-warm-held',coreKeys:7,audioRecords:5,selectionPosts:1,sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint,recoveryDigest:prepared.recoveryDigest});
+   return {status:'QUALIFIED',rows,findings,requests};
+  }catch(e){return {status:'FAIL',rows,findings,requests,error:String(e)};}
+  finally{ns.requestJson=request;}
+ };
+ window.runNativeColdProbe=async evidence=>{
+  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, db=window.IDBStore;
+  const rows=[], check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+  try {
+   check('native-cold-owner-not-initialized',Object.keys(window.config).length===0&&!window.EveAudioflixState.capturePersistenceWitness());
+   await loadData();
+   check('native-cold-startup-held',!!window.__eveCoreStartupHold&&Object.keys(window.config).length===0&&!store.captureReviewedAudioflixSource());
+   const snapshot=()=>db.readSelectionCoreSnapshot(), stable=wire(await snapshot());
+   const pending=await ns.inspectReviewedSelection(), options={includeOwners:true,includeKnowledgeProgress:true};
+   const ok=await store.inspectReviewedNativeReservation(options);
+   check('native-cold-durable-inspection',ok.ok&&ok.evidenceOnly&&ok.coreState==='destination-core-staged'&&ok.coreKeysVerified===7
+    &&ok.mirrorKeysVerified===2&&ok.legacyKeysVerified===3&&ok.recoveryDigest===evidence.recoveryDigest
+    &&pending.outcome==='target-reviewed'&&pending.generation.slice(68)===evidence.targetFingerprint&&ok.writeAuthorized===false&&ok.settlementAuthorized===false);
+   const raw=localStorage.getItem(hotkeyKey), v=JSON.parse(raw);
+   const beforeKnowledge=localStorage.getItem('test_wikiEntries');
+   let blocked;
+   try{
+    localStorage.setItem(hotkeyKey,JSON.stringify({...v,savedAt:v.savedAt+1}));
+    blocked=await store.inspectReviewedNativeReservation(options);
+   } finally{ localStorage.setItem(hotkeyKey,raw); }
+   check('native-cold-hotkey-drift-held',!blocked.ok&&blocked.reason==='source-owner-conflict'&&wire(await snapshot())===stable
+    &&localStorage.getItem('test_wikiEntries')===beforeKnowledge&&!await db.get('eve.modular.selection.knowledge.v1')
+    &&(await store.inspectReviewedNativeReservation(options)).ok);
+   return {status:'QUALIFIED',rows};
+  }catch(e){return {status:'FAIL',rows,error:String(e)};}
+ };
+})();

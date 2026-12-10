@@ -8,7 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from eveos_storage_fixture_inputs import browser_scripts, browser_script_phases, read_inventory
 
 source=Path(sys.argv[1]).resolve(); case=Path(sys.argv[2]).resolve(); ready=Path(sys.argv[3]).resolve(); lane=sys.argv[4] if len(sys.argv)>4 else 'synthetic'
-assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist')
+assert lane in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist','selection-native')
 assert Path.cwd().resolve()==case and source!=case and case not in source.parents and source not in case.parents
 sys.path.insert(0,str(source/'tools/smoke'))
 from modular_storage_facade_smoke import install_scope,payload
@@ -24,7 +24,7 @@ def tags(routes):
     return ''.join(f'<script src="{key}"></script>' for key in routes)
 prefix, after_engine, after_settings, probe = browser_script_phases(store_assets, lane)
 intro='<!doctype html><meta charset="utf-8"><script>window.fixture='+json.dumps(payload('initial'))+';window.fixtureLane='+json.dumps(lane)+';</script>'
-if lane in ('backup','restore','settings','selection','selection-store'):
+if lane in ('backup','restore','settings','selection','selection-store','selection-native'):
     intro+='<script>window.snapshotPaths='+json.dumps({k:str(case/('snapshot-'+k)) for k in ('good','dirty','stale','rollback','bad','lost','bad-fingerprint')})+';</script>'
 settings=''
 if lane=='settings':

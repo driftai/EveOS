@@ -232,6 +232,13 @@ and pre-journal native refusal on a missing or unverified source witness or an
 occupied selection lock. Those refusal controls do not attest real AudioFlix
 readiness, successful native staging, or recovery after a process restart.
 
+The isolated `storage.browser.selection-native` lane mounts the actual AudioFlix and
+strict Core projection owners. It verifies zero-write refusal, retained journal
+after post-commit drift, read-only preview, a genuine capsule and seven-key Core
+stage, and five preserved AudioFlix records. A controlled Chromium process restart
+checks the same disposable profile and exact durable records, including refusal
+on hotkey-only drift. It does not authorize cold owner advancement or settlement.
+
 Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
 runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,
 inventory and sorted object identities. It changes when any listed dependency changes. The receipt

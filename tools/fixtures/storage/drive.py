@@ -10,6 +10,15 @@ def check_browser_rows(report, names, error):
         raise RuntimeError(error)
 
 
+def selection_fingerprint(root):
+    files=[]
+    if not root.is_dir():raise RuntimeError('Selection witness missing')
+    for p in root.rglob('*'):
+        if p.is_symlink() or getattr(p.lstat(),'st_file_attributes',0)&0x400:raise RuntimeError('Unexpected selection link')
+        if p.is_file():files.append([p.relative_to(root).as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()])
+    files.sort();return str(len(files))+':'+hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
+
+
 def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
     case=t/('http-case-'+lane);case.mkdir();ready=t/('server-ready-'+lane+'.json')
     env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}}
@@ -64,17 +73,18 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
                     check_browser_rows(data.get(key,{}),expected_reload,'Selection journal reload/tab evidence incomplete: '+key)
                     if lane=='selection-store':
                         check_browser_rows(data.get('hydration',{}).get(key,{}),expected_hydration,'Separate target hydration evidence incomplete: '+key)
-                def fp(root):
-                    files=[]
-                    if not root.is_dir():raise RuntimeError('Selection witness missing')
-                    for p in root.rglob('*'):
-                        if p.is_symlink() or getattr(p.lstat(),'st_file_attributes',0)&0x400:raise RuntimeError('Unexpected selection link')
-                        if p.is_file():files.append([p.relative_to(root).as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()])
-                    files.sort();return str(len(files))+':'+hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
-                witness={'name':'selection-root-witness','sourceFingerprint':fp(case/'data/modular-state'),'targetFingerprint':fp(case/'snapshot-good')}
+                witness={'name':'selection-root-witness','sourceFingerprint':selection_fingerprint(case/'data/modular-state'),'targetFingerprint':selection_fingerprint(case/'snapshot-good')}
                 expected_findings=[witness] if lane=='selection' else [{'name':'real-store-application-observation','applied':True,'equivalent':True,'conflict':'selection-application-pending','sourceOnlyPresent':False},witness]
                 if data['findings']!=expected_findings or (case/'snapshot-dirty').exists():raise RuntimeError('Selection root byte witness mismatch')
                 (out/'selection-byte-witness.json').write_text(json.dumps(witness,indent=2)+'\n',encoding='utf-8')
+            if lane=='selection-native':
+                check_browser_rows(data.get('reload',{}),expected[-4:],'Cold process-restart evidence incomplete')
+                source=selection_fingerprint(case/'data/modular-state')
+                target=selection_fingerprint(case/'snapshot-good')
+                entries=data['findings']
+                if len(entries)!=1 or entries[0].get('name')!='native-warm-held' or entries[0].get('sourceFingerprint')!=source or entries[0].get('targetFingerprint')!=target:
+                    raise RuntimeError('Native selection root byte witness mismatch')
+                (out/'native-selection-byte-witness.json').write_text(json.dumps(dict(source=source,target=target),indent=2)+'\n',encoding='utf-8')
             if lane in ('backup','settings'):
                 root=case/'snapshot-good';files=[]
                 if not root.is_dir() or (case/'snapshot-dirty').exists() or (case/'snapshot-stale').exists():raise RuntimeError('Snapshot destination witness mismatch')

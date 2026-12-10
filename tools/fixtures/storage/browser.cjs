@@ -57,8 +57,11 @@ function observeInitialScripts(page, origin, bindings) {
  if(version!=='1.58.2')throw Error('PLAYWRIGHT_VERSION_MISMATCH');
  const {chromium}=require(mod); let browser, context, returnContext, timer;
  try {
-  browser=await chromium.launch({headless:true,timeout:30000});
-  context=await browser.newContext({serviceWorkers:'block'});
+  const native=lane==='selection-native';
+  const profile=path.join(process.cwd(),'native-cold-profile');
+  const openNative=()=>chromium.launchPersistentContext(profile,{headless:true,timeout:30000,serviceWorkers:'block'});
+  if(native)context=await openNative();
+  else {browser=await chromium.launch({headless:true,timeout:30000});context=await browser.newContext({serviceWorkers:'block'});}
   await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
   const page=await context.newPage(); const errors=[],take=await attach(context,page);
   page.on('pageerror',e=>errors.push(String(e).slice(0,500)));
@@ -72,8 +75,8 @@ function observeInitialScripts(page, origin, bindings) {
     dependencies.modules=mod?.sharedReady===true&&typeof window.EveModularCaptureCodec?.hashState==='function'
       &&typeof window.EveModularCaptureFull?.prepare==='function';
    }
-   if(['core-persist','selection-store'].includes(lane))dependencies.core=typeof window.EveCoreStorage?.saveJson==='function';
-   if(['store','store-apply','selection-store'].includes(lane))dependencies.store=typeof window.EveDataStore?.captureStateSections==='function';
+   if(['core-persist','selection-store','selection-native'].includes(lane))dependencies.core=typeof window.EveCoreStorage?.saveJson==='function';
+   if(['store','store-apply','selection-store','selection-native'].includes(lane))dependencies.store=typeof window.EveDataStore?.captureStateSections==='function';
    return {scriptOrder,dependencies};
   },lane);
   if(initialization.scriptOrder.at(-1)!=='/probe.js'||Object.values(initialization.dependencies).some(value=>!value)){
@@ -83,6 +86,12 @@ function observeInitialScripts(page, origin, bindings) {
   }
   const initialScriptResponses=served?await served(initialization.scriptOrder):null;
   const result=await Promise.race([page.evaluate(()=>window.runProbe()),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('PROBE_TIMEOUT')),120000);})]);
+  let chromiumVersion=browser?.version();
+  if(native){
+   const cdp=await context.newCDPSession(page);
+   try {chromiumVersion=(await cdp.send('Browser.getVersion')).product.split('/').at(-1);}
+   finally {await cdp.detach();}
+  }
   let reload=null,secondTab=null,hydration=null;
   const runHydrationControl=async (input,label)=>{
    const independent=await browser.newContext({serviceWorkers:'block'});
@@ -115,6 +124,18 @@ function observeInitialScripts(page, origin, bindings) {
   }
   await snapshot(take,'main');
   if(freshTake!==take)await snapshot(freshTake,'return');
+  if(native&&result.status==='QUALIFIED'){
+   await context.close(); // For persistent Chromium this closes the process, not just the document.
+   context=await openNative();
+   await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+   const cold=await context.newPage(), coldTake=await attach(context,cold);
+   cold.on('pageerror',e=>errors.push(String(e).slice(0,500)));
+   await cold.goto(url,{timeout:30000,waitUntil:'load'});
+   reload=await cold.evaluate(input=>window.runNativeColdProbe(input),result.findings[0]);
+   result.rows.push(...reload.rows);
+   if(reload.status!=='QUALIFIED'){result.status='FAIL';result.error=reload.error;}
+   await snapshot(coldTake,'cold-restart');
+  }
   if(['store','selection','selection-store','core-persist'].includes(lane)&&result.status==='QUALIFIED'){
    const tab=await freshContext.newPage();tab.on('pageerror',e=>errors.push(String(e).slice(0,500)));
    const tabTake=await attach(freshContext,tab);
@@ -129,7 +150,7 @@ function observeInitialScripts(page, origin, bindings) {
    }
    if(lane==='selection-store'){delete reload.hydrationInput;delete secondTab.hydrationInput;}
   }
-  const evidence={...result,reload,secondTab,...(hydration?{hydration}:{}),initialization,pageErrors:errors,node:process.version,playwright:version,chromium:browser.version(),lane};
+  const evidence={...result,reload,secondTab,...(hydration?{hydration}:{}),initialization,pageErrors:errors,node:process.version,playwright:version,chromium:chromiumVersion,lane};
   if(coverage) {
    evidence.initialScriptResponses=initialScriptResponses;
    evidence.statementExecution={schema:1,origin:'owned-loopback-http',phases:captured};

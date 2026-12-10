@@ -272,6 +272,19 @@
         "owner-flush-acknowledgement"
       ],
       "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.selection-native",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "selection-native",
+      "cost": "normal",
+      "expected": 16,
+      "capabilities": [
+        "browser",
+        "reviewed-native-warm-selection"
+      ],
+      "qualification": "strict"
     }
   ],
   "profiles": {
@@ -284,7 +297,8 @@
       "storage.browser.settings",
       "storage.browser.selection",
       "storage.browser.selection-store",
-      "storage.browser.core-persist"
+      "storage.browser.core-persist",
+      "storage.browser.selection-native"
     ],
     "quick": [
       "storage.selection.conditional",
@@ -317,7 +331,8 @@
       "storage.selection.commit",
       "storage.browser.selection",
       "storage.browser.selection-store",
-      "storage.browser.core-persist"
+      "storage.browser.core-persist",
+      "storage.browser.selection-native"
     ],
     "context": [
       "engineering.context.inventory",

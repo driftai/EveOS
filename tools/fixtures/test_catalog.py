@@ -178,8 +178,8 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(order[-1],'/probe.js')
                 keys = ['idb','probe']
                 if lane != 'core-persist': keys.append('modules')
-                if lane in ('core-persist','selection-store'): keys.append('core')
-                if lane in ('store','store-apply','selection-store'): keys.append('store')
+                if lane in ('core-persist','selection-store','selection-native'): keys.append('core')
+                if lane in ('store','store-apply','selection-store','selection-native'): keys.append('store')
                 dependencies = dict.fromkeys(keys,True)
                 check_browser_initialization(data,lane,dict(scriptOrder=order,dependencies=dependencies))
                 swapped = order[:]
@@ -234,13 +234,13 @@ class CatalogTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'absent from the source snapshot'):
                 bind_browser_inputs(repo,commit(),lane,r.git)
 
-    def test_unique(self):self.assertEqual(len(self.ids),18)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),469)
-    def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),17)
+    def test_unique(self):self.assertEqual(len(self.ids),19)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),485)
+    def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),18)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
     def test_capability(self):self.assertEqual({x['id'] for x in r.plan(self.data,self.ids,capabilities=['reload'])},{'storage.browser.store'})
-    def test_dedup(self):self.assertEqual(len(r.plan(self.data,self.ids,'browser',['storage.browser.store'])),9)
+    def test_dedup(self):self.assertEqual(len(r.plan(self.data,self.ids,'browser',['storage.browser.store'])),10)
     def test_settings(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['settings-consumers'])],[('storage.browser.settings',31)])
     def test_target_review(self):

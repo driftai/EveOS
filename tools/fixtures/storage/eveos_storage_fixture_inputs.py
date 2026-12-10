@@ -13,7 +13,7 @@ COMMON = (
     'server_modules/eve_state_store.py',
 )
 LANES = ('synthetic', 'store', 'store-apply', 'backup', 'restore', 'settings',
-         'selection', 'selection-store', 'core-persist')
+         'selection', 'selection-store', 'core-persist', 'selection-native')
 PATH = re.compile(r'(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+[.]js')
 ROUTE_GROUPS = {'modules', 'idb', 'core', 'library', 'audio', 'settings'}
 FIELDS = {'storePaths', 'browserRoutes', 'probes', 'storeSeed'}
@@ -23,8 +23,9 @@ IDB_ROUTES = {
 }
 PROBE_NAMES = dict(zip(LANES, (
     'probe.js', 'store-probe.js', 'store-probe.js', 'backup-probe.js', 'restore-probe.js',
-    'settings-probe.js', 'selection-browser-probe.js', 'selection-store-probe.js', 'core-persist-probe.js',
+    'settings-probe.js', 'selection-browser-probe.js', 'selection-store-probe.js', 'core-persist-probe.js', 'selection-native-probe.js',
 )))
+NATIVE_AUDIO_ROUTES = tuple(f"/audio-{name}.js" for name in ('schema','tree','groups','lab-config','lab-drift','lab-state','index','hotkeys','mutations','persistence','owner','pins-base','pins-store','detached','detached-store'))
 REQUIRED_ROUTES = {
     'modules': {'/module/api.store.js','/module/shared.js'},
     'core': {'/core/storage.runtime.io.js'},
@@ -61,7 +62,7 @@ def read_inventory(source, read=None):
             or not isinstance(store, list) or not store):
         raise ValueError('Storage fixture ownership groups do not match the browser lanes')
     if (any(not required <= routes[group].keys() for group, required in REQUIRED_ROUTES.items())
-            or routes['audio'].keys() != REQUIRED_ROUTES['audio']):
+            or routes['audio'].keys() != REQUIRED_ROUTES['audio'] | set(NATIVE_AUDIO_ROUTES)):
         raise ValueError('Storage fixture required routes do not match their owners')
     pairs = [(key, path) for group in routes.values() for key, path in group.items()]
     paths = [path for _, path in pairs] + store
@@ -88,15 +89,19 @@ def browser_scripts(data, lane):
     files = dict(routes['idb'])
     if lane != 'core-persist':
         files.update(routes['modules'])
-    if lane in ('core-persist', 'selection-store'):
+    if lane in ('core-persist', 'selection-store', 'selection-native'):
         files.update((route, path) for route, path in routes['core'].items()
                      if lane == 'core-persist' or route != '/core/restore-coordinator.js')
-        files.update(routes['library'])
-    if lane in ('store', 'store-apply', 'selection-store'):
+        files.update((key,path) for key,path in routes['library'].items()
+                     if lane == 'selection-native' or not (key.startswith('/library/ratings/') or key == '/library/lc-entry-lookup.js'))
+    if lane in ('store', 'store-apply', 'selection-store', 'selection-native'):
         files['/store-seed.js'] = data['storeSeed']
         files['/audio-recovery.js'] = routes['audio']['/audio-recovery.js']
-        if lane == 'selection-store':
+        if lane in ('selection-store', 'selection-native'):
             files['/audio-mirror.js'] = routes['audio']['/audio-mirror.js']
+        if lane == 'selection-native':
+            for key in NATIVE_AUDIO_ROUTES:
+                files[key] = routes['audio'][key]
         files.update((f'/store/{index}.js', path) for index, path in enumerate(data['storePaths']))
     if lane == 'settings':
         files.update(routes['settings'])
@@ -111,14 +116,14 @@ def browser_script_phases(data, lane):
     routes = data['browserRoutes']
     bindings = browser_scripts(data, lane)
     idb = list(routes['idb'])
-    core = idb + [key for key in routes['core'] if key in bindings] + list(routes['library'])
+    core = idb + [key for key in routes['core'] if key in bindings] + [key for key in routes['library'] if key in bindings]
     if lane == 'core-persist':
         phases = (core, [], [], ['/probe.js'])
     else:
-        prefix = core if lane == 'selection-store' else []
-        if lane in ('store', 'store-apply', 'selection-store'):
+        prefix = core if lane in ('selection-store', 'selection-native') else []
+        if lane in ('store', 'store-apply', 'selection-store', 'selection-native'):
             prefix += [key for key in bindings if key == '/store-seed.js' or key.startswith(('/audio-', '/store/'))]
-        if lane != 'selection-store':
+        if lane not in ('selection-store', 'selection-native'):
             prefix += idb
         prefix += [key for key in routes['modules'] if key != '/module/api.store.js']
         settings = ['/module/core.js'] + [key for key in routes['settings'] if key != '/module/core.js'] if lane == 'settings' else []
@@ -134,9 +139,9 @@ def check_browser_initialization(data, lane, initialization):
     dependencies = {'idb', 'probe'}
     if lane != 'core-persist':
         dependencies.add('modules')
-    if lane in ('core-persist', 'selection-store'):
+    if lane in ('core-persist', 'selection-store', 'selection-native'):
         dependencies.add('core')
-    if lane in ('store', 'store-apply', 'selection-store'):
+    if lane in ('store', 'store-apply', 'selection-store', 'selection-native'):
         dependencies.add('store')
     if not isinstance(initialization, dict):
         raise RuntimeError('Missing browser initialization report: ' + lane)

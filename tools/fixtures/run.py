@@ -47,7 +47,7 @@ def catalog(path=HERE/'catalog.json'):
         need(row['cost'] in ('normal','heavy') and row['capabilities'], 'INVALID_CAPABILITY')
         need(row.get('qualification') in ('strict','characterization'), 'INVALID_QUALIFICATION_ROLE')
         need(row['qualification']==('characterization' if row.get('policy')=='observed-gap' else 'strict'), 'QUALIFICATION_ROLE_DRIFT')
-        need(row['adapter']!='browser' or row.get('lane') in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist'), 'INVALID_BROWSER_LANE')
+        need(row['adapter']!='browser' or row.get('lane') in ('synthetic','store','store-apply','backup','restore','settings','selection','selection-store','core-persist','selection-native'), 'INVALID_BROWSER_LANE')
         need(row['adapter']!='selection' or row.get('policy') in ('observed-gap','conditional','review','commit'), 'INVALID_SELECTION_POLICY')
         need(row['adapter']!='profile' or row.get('count') in (120,13200), 'INVALID_PROFILE_SIZE')
         need(row['adapter']!='profile' or (row['count']==13200)==(row['cost']=='heavy'), 'INVALID_HEAVY_POLICY')

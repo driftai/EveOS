@@ -359,5 +359,23 @@
     "partial-restore-fresh-refuses-predecessor",
     "partial-restore-fresh-refuses-after-newer-edit",
     "partial-restore-fixture-reset"
+  ],
+  "selection-native": [
+    "native-audio-owner-initialized",
+    "native-target-saved",
+    "native-source-saved",
+    "native-source-durable",
+    "native-legacy-zero-write",
+    "native-prepost-drift-zero-write",
+    "native-postpost-drift-held",
+    "native-recovered-exact-journal",
+    "native-preview-readonly",
+    "native-reservation-exact",
+    "native-core-durable",
+    "native-five-audio-records-preserved",
+    "native-cold-owner-not-initialized",
+    "native-cold-startup-held",
+    "native-cold-durable-inspection",
+    "native-cold-hotkey-drift-held"
   ]
 }
