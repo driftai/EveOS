@@ -233,6 +233,8 @@
     "real-selection-already-applied-no-replay",
     "integrated-owner-refusal-held",
     "integrated-owner-refusal-wire-preserved",
+    "integrated-late-owner-request-aborts",
+    "integrated-late-owner-rollback-exact",
     "integrated-owner-acknowledged",
     "integrated-owner-target-raw",
     "integrated-library-target-restored",

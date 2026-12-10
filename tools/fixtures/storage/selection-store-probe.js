@@ -180,6 +180,28 @@ window.runProbe = async function () {
   try {check('integrated-owner-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);} finally {ownerDb.setIf=originalSetIf;}
   check('integrated-owner-refusal-wire-preserved',(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire
    &&(await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true&&!await ownerDb.hasKey(ownerArchive));
+  // Fail a real request after a different owner's target write has succeeded
+  // inside the same IDB transaction. The request success is not a commit.
+  const proto=IDBObjectStore.prototype, put=proto.put;
+  let earlier=null, fault=null;
+  proto.put=function(value,key){
+   if(key==='core_eveLibraryData'){
+    const request=this.add(value,key); // Existing key causes asynchronous ConstraintError and aborts.
+    request.addEventListener('error',()=>{fault=request.error?.name;});
+    return request;
+   }
+   const request=put.call(this,value,key);
+   if(key==='core_eveV22Data')request.addEventListener('success',()=>{earlier=value;});
+   return request;
+  };
+  try {
+   const refused=await ns.persistReviewedSelectionOwners(choice);
+   check('integrated-late-owner-request-aborts',!refused.ok&&fault==='ConstraintError'
+    &&same(earlier,expected.eveV22Data)&&!same(earlier,ownerTarget(source.state).eveV22Data));
+  } finally {proto.put=put;}
+  check('integrated-late-owner-rollback-exact',(await storage.verifyOwnerPersistence(ownerTarget(source.state))).ok===true
+   &&!await ownerDb.hasKey(ownerArchive)&&(await ns.inspectTransactionRecovery({includeWire:true})).pending?.wire===pending.wire
+   &&requests.filter(x=>x.method==='POST').length===before);
   const flushOwners=storage.flushReviewedLegacyOwners;
   let ownerQualification,flushed;
   storage.flushReviewedLegacyOwners=async function(...args){
