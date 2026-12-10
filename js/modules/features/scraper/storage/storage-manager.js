@@ -360,13 +360,14 @@ StorageManager.clearAllData = async function () {
     if (!current() || typeof runtime?.withQueuedOrdinaryFallbackGuard !== 'function') return false;
     const fields = new Set([...Object.values(this.KEYS), 'apiSearchCachePool', 'apiSearchPrefs']);
     try {
+        const keys = [...fields].flatMap(field => {
+            const key = this._getPrefixedKey(field, context);
+            return field === 'apiSearchCachePool' || field === 'apiSearchPrefs' ? [key, 'api_' + key] : [key];
+        });
+        const confirmed = keys.map(key => localStorage.getItem(key));
         return await runtime.withQueuedOrdinaryFallbackGuard(() => {
-            if (!current()) return false;
-            for (const field of fields) {
-                const key = this._getPrefixedKey(field, context);
-                localStorage.removeItem(key);
-                if (field === 'apiSearchCachePool' || field === 'apiSearchPrefs') localStorage.removeItem('api_' + key);
-            }
+            if (!current() || keys.some((key,index) => localStorage.getItem(key) !== confirmed[index])) return false;
+            for (const key of keys) localStorage.removeItem(key);
             this._emitCacheMutation('clear-context', '*', context, 'localstorage');
             return true;
         }) === true;

@@ -198,6 +198,24 @@ async function verifyCategoryResetScope() {
     await confirm();
     assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'managed owner refusal leaves local state intact');
     admitted = true;
+    const guard = sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard;
+    let resume;
+    sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard = async task => {
+        await new Promise(resolve => { resume = resolve; });
+        return guard(task);
+    };
+    sandbox.DMReset.clearData();
+    const stale = confirm(); // Enter through the supported confirmation callback before queuing.
+    assert(typeof resume==='function','confirmed clear waits for the Store guard');
+    local.setItem('api_foo_apiSearchPrefs','newer preferences');
+    local.setItem('foo_wikiCacheStore','newly present');
+    resume();
+    await stale;
+    sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard = guard;
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries')==='predecessor'
+        && local.getItem('api_foo_apiSearchPrefs')==='newer preferences' && local.getItem('foo_wikiCacheStore')==='newly present',
+        'queued clear refuses changed and newly present own bytes before any deletion');
+    sandbox.DMReset.clearData();
     const remove = local.removeItem;
     local.removeItem = () => { throw new Error('controlled read-only storage'); };
     await confirm();
@@ -206,6 +224,7 @@ async function verifyCategoryResetScope() {
     await confirm();
     assert(notices.at(-1)==='success' && delayed.length===1, 'successful local clear acknowledged');
     assert(!local.getItem('foo_wikiEntries') && !local.getItem('api_foo_apiSearchPrefs')
+        && !local.getItem('foo_wikiCacheStore')
         && local.getItem('foo_bar_wikiEntries') && local.getItem('foo_other'), 'exact scope protects overlapping categories and other storage');
     delayed[0]();
     assert(reloads===1,'successful clear reloads once');
