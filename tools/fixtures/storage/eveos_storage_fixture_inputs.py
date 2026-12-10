@@ -89,7 +89,8 @@ def browser_scripts(data, lane):
     if lane != 'core-persist':
         files.update(routes['modules'])
     if lane in ('core-persist', 'selection-store'):
-        files.update(routes['core'])
+        files.update((route, path) for route, path in routes['core'].items()
+                     if lane == 'core-persist' or route != '/core/restore-coordinator.js')
         files.update(routes['library'])
     if lane in ('store', 'store-apply', 'selection-store'):
         files['/store-seed.js'] = data['storeSeed']
@@ -110,7 +111,7 @@ def browser_script_phases(data, lane):
     routes = data['browserRoutes']
     bindings = browser_scripts(data, lane)
     idb = list(routes['idb'])
-    core = idb + list(routes['core']) + list(routes['library'])
+    core = idb + [key for key in routes['core'] if key in bindings] + list(routes['library'])
     if lane == 'core-persist':
         phases = (core, [], [], ['/probe.js'])
     else:

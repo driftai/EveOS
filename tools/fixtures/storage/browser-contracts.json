@@ -344,6 +344,11 @@
     "owner-flush-stale-raw-held",
     "owner-flush-concurrent-held",
     "owner-flush-live-drift-held",
-    "owner-flush-final"
+    "owner-flush-final",
+    "partial-restore-stops-after-core-ack",
+    "partial-restore-fresh-exact-mixed-state",
+    "partial-restore-fresh-refuses-predecessor",
+    "partial-restore-fresh-refuses-after-newer-edit",
+    "partial-restore-fixture-reset"
   ]
 }

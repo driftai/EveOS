@@ -263,7 +263,7 @@
       "adapter": "browser",
       "lane": "core-persist",
       "cost": "normal",
-      "expected": 105,
+      "expected": 110,
       "capabilities": [
         "browser",
         "core-persistence",

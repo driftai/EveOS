@@ -103,6 +103,51 @@ async function ownerFlush(check){
  const first=flush();try{await started;check('owner-flush-concurrent-held',!(await flush()).ok);window.links=[];release();check('owner-flush-live-drift-held',!(await first).ok);}finally{release();await first;lib.Storage.saveLibrary=save;window.links=expected.eveV22Data;}
  check('owner-flush-final',(await flush()).ok===true&&(await s.verifyOwnerPersistence(expected)).ok===true);
 }
+// Keep this witness in the isolated core fixture. AudioFlix is not participating.
+async function interruptedOwnerReadback(check){
+ const baseline=ownerExpected(), amended=title=>baseline.eveV22Data.map(row=>({...row,title}));
+ const restored={...baseline,eveV22Data:amended('Restored core data')};
+ const newer={...baseline,eveV22Data:amended('Newer core edit')};
+ const original=window.saveData, store=window.EveDataStore;
+ const options={immediate:true,skipRender:true,skipSuggestions:true};
+ const frame=document.createElement('iframe');frame.hidden=true;
+ let generation='fixture-baseline', coreAck=false, syncs=0;
+ try{
+  window.links=restored.eveV22Data;
+  window.config={...baseline.eveV22Config,theme:'light'};
+  window.saveData=async function(...args){
+   coreAck=await original.apply(this,args);
+   generation='fixture-competing';
+   return coreAck;
+  };
+  window.EveDataStore={...store,ModularSync:{
+   captureRestoreGeneration:()=>generation,
+   getStoreOperationMode:async()=>'transaction-v3',
+   syncNow:async()=>{syncs++;return {ok:true};}
+  }};
+  const result=await window.EveDataTransfer.persistRestoredState();
+  check('partial-restore-stops-after-core-ack',result.ok===false&&coreAck===true&&syncs===0);
+  await new Promise((resolve,reject)=>{
+   frame.onload=resolve;frame.onerror=reject;frame.src='/';document.body.appendChild(frame);
+  });
+  const fresh=frame.contentWindow, storage=fresh.EveCoreStorage;
+  const ready=await storage.canUseIndexedDb();
+  const verify=expected=>storage.verifyOwnerPersistence(fresh.JSON.parse(JSON.stringify(expected)));
+  const mixed=await verify(restored);
+  check('partial-restore-fresh-exact-mixed-state',ready&&fresh.links.length===0&&mixed.ok===true);
+  check('partial-restore-fresh-refuses-predecessor',(await verify(baseline)).reason==='owner-readback-mismatch');
+  window.links=newer.eveV22Data;
+  const changed=await original.call(window,options);
+  check('partial-restore-fresh-refuses-after-newer-edit',changed===true&&(await verify(restored)).reason==='owner-readback-mismatch'
+    &&(await verify(newer)).ok===true&&syncs===0);
+ }finally{
+  frame.remove();window.saveData=original;window.EveDataStore=store;
+  window.links=baseline.eveV22Data;window.config=baseline.eveV22Config;
+ }
+ // Reset only synthetic inputs so the established reload checks stay unchanged.
+ check('partial-restore-fixture-reset',await original.call(window,options)===true
+  &&(await window.EveCoreStorage.verifyOwnerPersistence(baseline)).ok===true);
+}
 async function bootReadback(check){
  const lib=window.EveLibrary, storage=window.EveCoreStorage, expected=coreRows();
  check('boot-core-loader-ready',typeof loadData==='function'&&!window.__eveCoreDataLoaded);
@@ -141,6 +186,7 @@ window.runProbe=async function(){
   await saveLibraryTarget(check);
   await ownerWitness(check);
   await ownerFlush(check);
+  await interruptedOwnerReadback(check);
   return {status:'QUALIFIED',rows,findings:[],requests:[],timings:[]};
  }catch(e){return {status:'FAIL',rows,findings:[],requests:[],error:String(e)};}
 };

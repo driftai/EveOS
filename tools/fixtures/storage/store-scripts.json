@@ -30,6 +30,7 @@
       "/module/api.store.js": "js/modules/features/modular-state-sync/modular-state-sync.api.store.js"
     },
     "core": {
+      "/core/restore-coordinator.js": "js/modules/features/data-transfer/data-transfer.shared.restore.js",
       "/core/storage.runtime.shared.js": "js/modules/core/storage.runtime.shared.js",
       "/core/storage.runtime.backend.js": "js/modules/core/storage.runtime.backend.js",
       "/core/storage.runtime.io.js": "js/modules/core/storage.runtime.io.js",

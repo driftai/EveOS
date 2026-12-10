@@ -211,7 +211,7 @@ class CatalogTests(unittest.TestCase):
                 bind_browser_inputs(repo,commit(),lane,r.git)
 
     def test_unique(self):self.assertEqual(len(self.ids),18)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),455)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),460)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),17)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
@@ -241,13 +241,13 @@ class CatalogTests(unittest.TestCase):
     def test_combined_audioflix_recovery(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['audioflix-combined-recovery-witness'])],[('storage.browser.selection-store',152)])
     def test_core_persistence(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-persistence'])],[('storage.browser.core-persist',105)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-persistence'])],[('storage.browser.core-persist',110)])
     def test_core_library_hydration(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-library-hydration'])],[('storage.browser.core-persist',105)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-library-hydration'])],[('storage.browser.core-persist',110)])
     def test_owner_durability_witness(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-durability-witness'])],[('storage.browser.core-persist',105)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-durability-witness'])],[('storage.browser.core-persist',110)])
     def test_owner_flush(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-flush-acknowledgement'])],[('storage.browser.core-persist',105)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-flush-acknowledgement'])],[('storage.browser.core-persist',110)])
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-owner-flush'])],[('storage.browser.selection',49)])
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError,'UNKNOWN_FIXTURE'):r.plan(self.data,self.ids,names=['unknown'])
