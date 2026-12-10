@@ -1,11 +1,7 @@
 """Evidence-only calibration: no scalar health score, supersession or admission by heuristic."""
 from collections import Counter, defaultdict
 import hashlib
-import json
-
-
-def canonical(obj):
-    return (json.dumps(obj, sort_keys=True, ensure_ascii=True, separators=(',', ':'))+'\n').encode()
+from ledger_genesis import canonical
 
 
 def fingerprint(obj):

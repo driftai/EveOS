@@ -84,4 +84,73 @@ class Tests(unittest.TestCase):
         self.assertEqual(len([g for g in self.groups if g['kind']=='python-exact-ast']),1)
 
 
+class ForwarderScopeTest(unittest.TestCase):
+    def test_exact_helper_binding_and_effects_replay_through_native_cohort(self):
+        import json
+        import uuid
+        from cohort_packet import PURPOSES, ROLE_PLAN, change_report, prepare, verified_packet
+        from cohort_populations import POLICY, SEMANTIC
+        from ledger import seed
+        from snapshot import git
+
+        wrapper = ('from OWNER import normalize\ndef quote(flag):\n'
+                   '    if type(flag) is not bool: raise TypeError\n    return normalize(flag)\n')
+        pure = 'def normalize(flag):\n    return not flag\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory).resolve()
+            repo=root/'repo'
+            repo.mkdir()
+            for args in [('init','--template='),('config','user.name','Fixture'),
+                         ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
+                git(repo,*args)
+            from cohort_packet import POLICY as FOUNDATION_POLICY
+            source=pathlib.Path(__file__).resolve().parents[2]
+            for name in (*FOUNDATION_POLICY,POLICY,'tools/dex/structural_measurement.py'):
+                dest=repo/name
+                dest.parent.mkdir(exist_ok=True,parents=True)
+                dest.write_bytes((source/name).read_bytes())
+            samples={'alpha.py':wrapper.replace('OWNER','pure_owner'),
+                     'beta.py':'# Different file revision\n'+wrapper.replace('OWNER','pure_owner'),
+                     'gamma.py':wrapper.replace('OWNER','state_owner'),
+                     'pure_owner.py':pure,
+                     'state_owner.py':'history=[]\n'+pure.replace('    return','    history.append(flag)\n    return')}
+            for name,body in samples.items():
+                (repo/name).write_text(body,encoding='utf-8')
+            git(repo,'add','.')
+            git(repo,'commit','-qm','Pinned independent forwarder bindings')
+            commit,tree,entries=snapshot(repo)
+            ledger=root/'ledger.json'
+            ledger.write_bytes(canonical(seed(commit,tree,entries,{e.path:str(uuid.uuid4()) for e in entries})))
+            cases={'same-owner':('beta.py',['pure_owner']),
+                   'side-effect':('gamma.py',['pure_owner','state_owner']),
+                   'unbound':('gamma.py',['pure_owner'])}
+            subjects={key:dict(path='alpha.py',contract='Compare bounded forwarder behavior '+key,
+                boundBooleanForwarders=dict(peer=peer,owners=owners)) for key,(peer,owners) in cases.items()}
+            clauses={name:dict(applicability='undetermined',method='unestablished-population',evidence=['alpha.py'],
+                               denominator='Out of scope.',counterevidence='No conclusion.') for name in PURPOSES}
+            clauses['dup-code']=dict(method=SEMANTIC,applicability='eligible',evidence=['alpha.py'],
+                                     denominator='Three bounded forwarding comparisons.',counterevidence='Owner substitution remains open.',
+                                     subjects=subjects)
+            plan=root/'plan.json'
+            plan.write_bytes(canonical(dict(schema=ROLE_PLAN,cohort='forwarder-fixture',producer='fixture-producer',
+                cells=[dict(path='alpha.py',role='Controlled forwarding',criticality='unreviewed',clauses=clauses)])))
+            output=root/'packet'
+            prepare(repo,commit,ledger,plan,output,None)
+            packet,scope=verified_packet(repo,commit,ledger,output,sha((output/'packet.json').read_bytes()))
+            result=packet['cells'][0]['clauses']['dup-code']
+            self.assertEqual({key:value['result'] for key,value in result['observations'].items()},
+                             {'same-owner':'UNKNOWN','side-effect':'PASS','unbound':'UNKNOWN'})
+            witness=result['measurement']
+            self.assertEqual(witness['same-owner']['forwarderComparison']['state'],'EQUIVALENT_WITHIN_MODEL')
+            self.assertEqual(witness['side-effect']['forwarderComparison']['counterexample'],
+                             dict(argument=False,returns=[True,True],appends=[False,True]))
+            self.assertEqual(witness['unbound']['forwarderComparison']['state'],'UNKNOWN')
+            self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
+            (repo/'state_owner.py').write_text(pure,encoding='utf-8')
+            git(repo,'commit','-qam','Owner revision changes without changing the forwarding cell')
+            report=change_report(repo,'HEAD',packet,scope)
+            changed=next(row for row in report['rows'] if row['kind']=='dup-code')
+            self.assertEqual(changed['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
+            self.assertEqual(report['assessmentsReused'],0)
+
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -49,6 +49,54 @@ def definitions(text):
     return units
 
 
+def boolean_forwarder_comparison(left, right, owners):
+    """Interpret only closed Boolean forwarding in an isolated, fixed import model.
+
+    The supported state witness is an append to a privately initialized list.
+    No application module is imported or executed by this evaluator.
+    """
+    def tree(raw):
+        if len(raw)>4096:
+            raise ValueError('Source exceeds the bounded model')
+        node=ast.parse(raw)
+        if sum(1 for _ in ast.walk(node))>128:
+            raise ValueError('AST exceeds the bounded model')
+        return node
+
+    def forwarding(raw):
+        node=tree(raw)
+        binding=node.body[0]
+        if not isinstance(binding,ast.ImportFrom) or binding.level or not binding.module:
+            raise ValueError('Unresolved exact helper binding')
+        name=binding.module
+        if not name.isascii() or not name.isidentifier() or name not in owners:
+            raise ValueError('Unresolved exact helper binding')
+        expected=ast.parse(f'from {name} import normalize\n'
+            'def quote(flag):\n'
+            '    if type(flag) is not bool: raise TypeError\n'
+            '    return normalize(flag)\n')
+        if ast.dump(node)!=ast.dump(expected):
+            raise ValueError('Wrapper is outside the closed model')
+        helper=ast.dump(tree(owners[name]))
+        pure='def normalize(flag):\n    return not flag\n'
+        stateful='history=[]\ndef normalize(flag):\n    history.append(flag)\n    return not flag\n'
+        if helper==ast.dump(ast.parse(pure)):
+            return name,False
+        if helper==ast.dump(ast.parse(stateful)):
+            return name,True
+        raise ValueError('Helper effects cannot be established')
+
+    try:
+        a,b=forwarding(left),forwarding(right)
+    except (ValueError,IndexError,SyntaxError,RecursionError):
+        return dict(state='UNKNOWN',reason='Exact helper closure or supported behavior is missing.')
+    if a[1]!=b[1]:
+        return dict(state='DISTINGUISHED',bindings=[a[0],b[0]],
+                    counterexample=dict(argument=False,returns=[True,True],appends=[a[1],b[1]]))
+    if a==b and not a[1]:
+        return dict(state='EQUIVALENT_WITHIN_MODEL',bindings=[a[0],b[0]])
+    return dict(state='UNKNOWN',reason='Different owners or effects are not qualified for equivalence.')
+
 def validate_rows(rows, entries, fingerprint):
     bypath = {r['path']:r for r in rows}
     if len(bypath)!=len(rows) or len({r['id'] for r in rows})!=len(rows):

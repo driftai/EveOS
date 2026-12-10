@@ -370,7 +370,7 @@ class Populations:
         paths, anchors, measured, observed = set(), set(), {}, {}
         for key,value in subjects.items():
             require(isinstance(key,str) and ARTIFACT_NAME.fullmatch(key) and isinstance(value,dict)
-                    and {'path','contract'}<=set(value)<={'path','contract','closedBooleanPair'}, 'Malformed contract subject')
+                    and {'path','contract'}<=set(value)<={'path','contract','closedBooleanPair','boundBooleanForwarders'}, 'Malformed contract subject')
             path, label = value['path'], value['contract']
             require(isinstance(path,str) and self.exact.get(path,{}).get('mode') in ('100644','100755')
                     and isinstance(label,str) and 8<=len(label.strip())<=240 and (path,label) not in anchors,
@@ -386,6 +386,36 @@ class Populations:
                     self.source.verify_policy(POLICY)
                 witness,observed[key] = bound_boolean_observation(self.repo,subject,names)
                 measured[key] = dict(value, truthTable=witness)
+            if 'boundBooleanForwarders' in value:
+                from structural_measurement import boolean_forwarder_comparison
+                config=value['boundBooleanForwarders']
+                require(kind=='dup-code' and 'closedBooleanPair' not in value and isinstance(config,dict)
+                        and set(config)=={'peer','owners'} and isinstance(config['peer'],str)
+                        and config['peer']!=path and path.endswith('.py') and config['peer'].endswith('.py')
+                        and isinstance(config['owners'],list) and len(config['owners'])<=2
+                        and all(isinstance(name,str) and name.isascii() and name.isidentifier()
+                                for name in config['owners']) and len(set(config['owners']))==len(config['owners']),
+                        'Invalid bound Boolean forwarders')
+                evaluator='tools/dex/structural_measurement.py'
+                require_evaluator(self.repo,self.exact,evaluator)
+                owner_paths={name:name+'.py' for name in config['owners']}
+                bound={config['peer'],*owner_paths.values()}
+                require(not any(name+'/__init__.py' in self.exact for name in owner_paths),
+                        'Forwarder helper has ambiguous file and package ownership')
+
+                def raw(anchor):
+                    obj=self.exact.get(anchor)
+                    require(obj and obj['mode'] in ('100644','100755'), 'Forwarder evidence is not an exact regular file')
+                    return git(self.repo,'cat-file','blob',obj['oid']) if int(git(
+                        self.repo,'cat-file','-s',obj['oid']))<=4096 else b''
+
+                proof=boolean_forwarder_comparison(raw(path),raw(config['peer']),
+                    {name:raw(anchor) for name,anchor in owner_paths.items()})
+                paths.update({evaluator,*bound})
+                measured[key]=dict(value,forwarderComparison=proof)
+                observed[key]=dict(result='PASS' if proof['state']=='DISTINGUISHED' else 'UNKNOWN',
+                    reason='A bounded side effect distinguishes the implementations.' if proof['state']=='DISTINGUISHED'
+                    else 'Behavioral comparison does not establish removable duplication or owner substitutability.')
         return dict(unit=SEMANTIC, units=sorted(subjects), observations=observed,
                     dependencies=sorted(paths), measurement={**subjects,**measured}, nativeOnly=sorted(measured),
                     semantics='Producer-bounded contract subjects. Exhaustiveness requires independent review.')

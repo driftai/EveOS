@@ -1,6 +1,6 @@
 import copy
 import unittest
-from calibration import calibrate, continuity
+from calibration import calibrate, canonical, continuity, fingerprint
 
 
 def fixture():
@@ -17,6 +17,13 @@ def fixture():
 
 
 class Contracts(unittest.TestCase):
+    def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
+        from workbench import canonical as workspace_canonical
+        value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',
+                 'map': {'\u00f6': None, 'a': [True, False, -2]}}
+        self.assertEqual(fingerprint(value), '6d6d3aabddf0667a35696f3026644360f2a3480fba9718c743b20f8140b7f6e4')
+        self.assertNotEqual(canonical(value), workspace_canonical(value))
+
     def test_bounds_not_health(self):
         r,q,s=calibrate(*fixture());self.assertEqual(r[0]['metrics']['directUnreachable']['reachableRange'],[0,8]);self.assertIsNone(r[0]['healthScore']);self.assertEqual(s['healthScoresIssued'],0)
     def test_overlap_not_obsolescence(self):

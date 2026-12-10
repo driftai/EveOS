@@ -275,6 +275,18 @@ dispatcher without the input guard, a supported counterexample can disprove
 equivalence, but sample agreement cannot confirm it. Extra owners, unsupported
 expressions, and calls are held. A finding is never a whole-clause or removal decision.
 
+For one exact-input forwarding comparison, a Dup Code artifact subject may set
+`boundBooleanForwarders: {"peer":"peer.py","owners":["pure_owner","state_owner"]}`.
+This native model checks exact committed Boolean-guarded wrappers and declared
+root-level helper bindings, without importing or executing them. It supports a
+shared pure helper and a narrowly recognized module-owned list append witness.
+Identical return values with a different append effect are distinguishable within
+the model. Missing ownership or unsupported behavior remains unknown. Even
+bounded equivalence remains unresolved for duplication: distinct consumers,
+runtime rebinding, environment, consolidation and retirement are not established.
+The evaluator, peer and supplied owners are exact scope inputs; changed owners
+require rechecking without carrying whole-clause authority.
+
 For complete semantic producer evidence, pass `--semantic-packet DIR SHA256`
 to `produce-cell-assessments`. The runner verifies the original packet
 against the current ledger, Git objects and pinned release. It can reuse
