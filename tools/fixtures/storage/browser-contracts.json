@@ -387,8 +387,10 @@
     "native-audio-foreign-held",
     "native-audio-resumed-exact",
     "native-audio-excludes-prior-phases",
+    "native-archive-conflicting-core-alias-held",
     "native-archive-exact-nonactivating",
     "native-archive-idempotent-held",
+    "native-archive-foreign-readback-held",
     "native-audio-quietness-invalidated"
   ]
 }

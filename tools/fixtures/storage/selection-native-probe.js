@@ -4,6 +4,16 @@
  const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
  const wire=v=>JSON.stringify(canonical(v));
  const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))),n=>n.toString(16).padStart(2,'0')).join('');
+ const audioRecords=async db=>{
+  const recovery=window.EveAudioflixStateRecovery;
+  const local=[audioKey,audioKey+recovery.STRUCTURE_SUFFIX,hotkeyKey].map(key=>[key,localStorage.getItem(key)]);
+  const indexed=[];
+  for(const key of [mirrorKey,mirrorKey+':structure']){
+   const {body,...meta}=await db.get(key);
+   indexed.push({key,...meta,type:body.type,size:body.size,text:await body.text()});
+  }
+  return {legacy:local,indexed};
+ };
  window.runProbe=async () => {
   const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, audio=window.EveAudioflixState, db=window.IDBStore, core=window.EveCoreStorage;
   const request=ns.requestJson, rows=[], findings=[], requests=[];
@@ -22,16 +32,7 @@
    return out;
   };
   const commits=()=>requests.filter(x=>x.url.endsWith('/selection-commit')).length;
-  const audioRecords=async()=>{
-   const recovery=window.EveAudioflixStateRecovery;
-   const local=[audioKey,audioKey+recovery.STRUCTURE_SUFFIX,hotkeyKey].map(key=>[key,localStorage.getItem(key)]);
-   const indexed=[];
-   for(const key of [mirrorKey,mirrorKey+':structure']){
-    const {body,...meta}=await db.get(key);
-    indexed.push({key,...meta,type:body.type,size:body.size,text:await body.text()});
-   }
-   return {legacy:local,indexed};
-  };
+
   try {
    window.seedStoreFixture();
    window.quickPins=[];
@@ -53,7 +54,7 @@
    if(!written.written)throw Error('ordinary IndexedDB owner refused: '+written.reason);
    ns.invalidateLocalStateHash();
    check('native-source-saved',snapshot.ok&&sourceFlush.mirrorWritten&&(await ns.contextSyncApi.syncNow()).ok);
-   const source=(await load()), local=core.captureOwnerPersistence(), sourceAudio=await audioRecords();
+   const source=(await load()), local=core.captureOwnerPersistence(), sourceAudio=await audioRecords(db);
    const combined=await store.captureReviewedAudioflixSource()?.verify();
    if(!combined)throw Error('combined source absent: '+JSON.stringify({idle:!!audio.capturePersistenceWitness(),indexed:(await window.EveAudioflixRecoveryMirror.verifyIndexedPersistence(audioKey,window.config.audioflix)).ok,legacy:window.EveAudioflixRecoveryMirror.verifyLegacyPersistence(audioKey,window.config.audioflix).ok,hotkey:!!window.EveAudioflixHotkeyJournal.captureDestinationWitness(window.config.audioflix.portHotkeys)}));
    const ownerFlush=await core.flushOwnerPersistence(local), ownerProof=await store.verifyReviewedStorePersistence(local,source.state.knowledge);
@@ -98,7 +99,7 @@
    const readback=Object.fromEntries(await Promise.all(Object.keys(projected).map(async key=>[key,await db.get('core_'+key)])));
    check('native-core-durable',staged.ok&&staged.coreStaged&&staged.settlementAuthorized===false&&marker?.recoveryDigest===prepared.recoveryDigest
     &&marker.projectionDigest===preview.projectionDigest&&Object.keys(readback).length===7&&wire(readback)===wire(projected)&&wire(await db.get(journalKey))===wire(saved));
-   check('native-five-audio-records-preserved',wire(await audioRecords())===wire(sourceAudio)&&wire(await db.get(prepareKey))===wire(capsule)
+   check('native-five-audio-records-preserved',wire(await audioRecords(db))===wire(sourceAudio)&&wire(await db.get(prepareKey))===wire(capsule)
     &&window.config.marker==='native-source-newer'&&commits()===1);
    findings.push({name:'native-warm-held',coreKeys:7,audioRecords:5,selectionPosts:1,sourceFingerprint:source.status.generation.slice(68),targetFingerprint:snapshot.sourceFingerprint,recoveryDigest:prepared.recoveryDigest});
    return {status:'QUALIFIED',rows,findings,requests};
@@ -239,6 +240,16 @@
     check('native-audio-excludes-prior-phases',!oldCore.ok&&!oldKnowledge.ok&&replay.ok&&replay.adoptionDigest===stage.adoptionDigest
      &&wire(await db.get(stagedKey))===wire(stage)&&wire(await db.get('core_eveV22Config'))===wire(config)
      &&!done.settlementAuthorized&&await protectedSame());
+    const alias='eveV22Config', aliasBefore=localStorage.getItem(alias), foreignAlias=JSON.stringify({marker:'foreign-configuration'});
+    let aliasHeld;
+    try{
+     localStorage.setItem(alias,foreignAlias);
+     aliasHeld=await archive();
+     check('native-archive-conflicting-core-alias-held',!aliasHeld.ok&&aliasHeld.reason==='archive-core-alias-conflict'
+      &&localStorage.getItem(alias)===foreignAlias&&!await db.get(archiveSlot)&&await protectedSame());
+    }finally{
+     if(aliasBefore===null)localStorage.removeItem(alias);else localStorage.setItem(alias,aliasBefore);
+    }
     const archived=await archive(), retained=await db.get(archiveSlot);
     if(!archived.ok)throw Error('held archive refused: '+JSON.stringify(archived));
     const {evidenceDigest,...archivePayload}=retained;
@@ -249,7 +260,17 @@
     const again=await archive();
     check('native-archive-idempotent-held',again.ok&&again.evidenceDigest===evidenceDigest
      &&wire(await db.get(archiveSlot))===wire(retained)&&await protectedSame());
-    const req=ns.requestJson, rawAudio=wire(await audioRecords());let initialized=false, changing;
+    const get=db.get;let offeredForeign=false, archiveConflict;
+    // Model a foreign immutable-archive readback without replacing the retained record.
+    db.get=async function(key){
+     const value=await get.call(this,key);
+     if(key===archiveSlot){offeredForeign=true;return {...value,evidenceDigest:'0'.repeat(64)};}
+     return value;
+    };
+    try {archiveConflict=await archive();} finally{db.get=get;}
+    check('native-archive-foreign-readback-held',offeredForeign&&!archiveConflict.ok&&archiveConflict.reason==='archive-foreign-evidence'
+     &&wire(await db.get(archiveSlot))===wire(retained)&&await protectedSame());
+    const req=ns.requestJson, rawAudio=wire(await audioRecords(db));let initialized=false, changing;
     ns.requestJson=async (url,opts)=>{
      const result=await req(url,opts);
      if(!initialized&&url.endsWith('/load')){window.EveAudioflixState.ensure();initialized=true;}
@@ -257,7 +278,7 @@
     };
     try{changing=await store.stageReviewedNativeAudio(choice);}finally{ns.requestJson=req;}
     check('native-audio-quietness-invalidated',initialized&&!changing.ok&&!changing.writeAuthorized
-     &&wire(await audioRecords())===rawAudio&&wire(await db.get(stagedKey))===wire(stage)
+     &&wire(await audioRecords(db))===rawAudio&&wire(await db.get(stagedKey))===wire(stage)
      &&wire(await db.get(journalKey))===wire(before)&&wire(await db.get(archiveSlot))===wire(retained)
      &&window.__eveCoreStartupHold===held&&!await db.get('eve.modular.selection.terminal.v1'));
    }

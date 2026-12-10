@@ -243,7 +243,7 @@ after a second process restart and refuses foreign bytes or a changing owner.
 The cold AudioFlix stage interrupts a real legacy write, resumes after process
 restart, verifies both mirrors and all three legacy records, and refuses foreign
 values and prior phases. The exact held archive is idempotent and refuses partial
-AudioFlix staging. Ordinary startup and journal settlement remain held.
+AudioFlix staging, an incompatible Core alias, or a modeled foreign archive readback. Ordinary startup and journal settlement remain held.
 
 Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
 runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,
