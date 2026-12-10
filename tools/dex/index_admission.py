@@ -11,6 +11,8 @@ from relationships import inspect
 from invalidation import plan
 from workbench import BASE, TREE, canonical, require, sha
 
+HISTORICAL_LITERAL_SOURCE_LIMIT = 64
+
 
 def index_delta(repo, base=BASE):
     # --cached excludes intent-to-add entries and never reads worktree content.
@@ -90,7 +92,7 @@ def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved
         changed.add(uid);events.append(dict(path=path,id=uid,kind=kind))
         if category=='unclassified':blocked.append('classification required: '+path)
     # Keep existing edges as historical candidates unless source changed; re-discover changed sources.
-    nodes={n['id']:n for n in paths.values()}; current=set(nodes)
+    nodes={n['id']:n for n in paths.values()}; current=set(nodes); path_names=set(paths)
     edges={(e['source'],e['target'],e['kind']) for e in w.graph['edges'] if e['source'] in current-changed and e['target'] in current}
     groups=defaultdict(set)
     for g in w.graph['groups']:
@@ -114,12 +116,33 @@ def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved
         if state=='observed-unqualified' and proposal!=i:
             blocked.append(('duplicate or conflicting' if proposal in marker_ids else 'unregistered')+' inline identity: '+path)
             marker_ids[proposal]=i
-        links,names,flags=inspect(path,text,set(paths),n['category'])
+        links,names,flags=inspect(path,text,path_names,n['category'])
         n['coverage']='staged-candidate-analysis';n['flags']=flags
         for target,k in links:edges.add((i,paths[target]['id'],k))
         if n['category']=='source-candidate':
             for name in names:groups['name-overlap-candidate',hashlib.sha256(name.encode()).hexdigest()].add(i)
             if size:groups['exact-blob-candidate',oid].add(i)
+    # An exact prior source with an unresolved relative reference may acquire its first edge.
+    # Recheck only that known class, and admit no claims about remaining dynamic or absent consumers.
+    historical=sorted((n for n in nodes.values() if n['id'] not in changed
+                       and 'unresolved-relative-reference' in n['flags']),key=lambda n:n['path']) if new_paths else []
+    rechecked=0
+    for n in historical[:HISTORICAL_LITERAL_SOURCE_LIMIT]:
+        mode,oid=n['mode'],n['oid']
+        size=size_blob(oid) if mode in ('100644','100755') else None
+        e=Entry(n['path'],mode,'blob',oid,size)
+        if read_reason(e,n) or read+size>budget:
+            continue
+        data=read_blob(oid);require(len(data)==size,'Truncated historical blob');read+=size
+        try:
+            text=data.decode('utf-8-sig') if b'\0' not in data else None
+        except UnicodeDecodeError:
+            text=None
+        if text is None:
+            continue
+        rechecked+=1
+        links,_,_=inspect(n['path'],text,path_names,n['category'])
+        edges.update((n['id'],paths[target]['id'],kind) for target,kind in links if target in new_paths)
     graph=dict(w.graph,nodes=list(nodes.values()),edges=[dict(source=a,target=b,kind=k) for a,b,k in sorted(edges)],
                groups=[dict(kind=k,key=v,ids=sorted(m)) for (k,v),m in sorted(groups.items()) if m],tree='index-draft:'+fingerprint)
     # Reuse existing adaptive invalidation engine, not a second propagation algorithm.
@@ -128,8 +151,11 @@ def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved
                 stagedChanges=len(delta),candidateCells=len(nodes),events=events,eventCounts=dict(Counter(e['kind'] for e in events)),
                 affectedCandidates=impact['candidates'],affectedCandidateCount=len(impact['candidates']),reviewSubsystems=impact['reviewSubsystems'],
                 bytesRead=read,additionalBlockers=sorted(set(blocked)),
+                historicalLiteralBirthRecheck=dict(eligible=len(historical),rechecked=rechecked,
+                                                    incomplete=rechecked!=len(historical)),
                 qualification='NOT_QUALIFIED',identityIssuance='DRAFT_NOT_ISSUED',
                 evidenceStatus='HISTORICAL_BASELINE_ONLY' if delta else 'BASELINE_UNQUALIFIED',
-                completeness='UNPROVEN',limitations=['Only changed staged blobs scanned; existing unresolved references may gain new targets',
+                completeness='UNPROVEN',limitations=['Changed staged blobs plus a bounded recheck of previously unresolved relative references on staged births',
                 'New asset/manifest/dynamic connections and semantic equivalence not fully reassessed',
+                'An omitted cell is not established unaffected',
                 'No score or identity issuance; no commit/push authorization'])

@@ -110,6 +110,45 @@ class Contracts(unittest.TestCase):
             r=index_delta(p,base);self.assertEqual(set(r),{'a.py'});self.assertEqual(r['a.py']['newOid'],oid)
             self.assertEqual(run('show',':a.py'),b'a=2\n')
 
+    def test_staged_birth_rechecks_only_newly_resolved_historical_literal_consumer(self):
+        from awareness import build_graph
+        from index_admission import preview_index
+        from ledger import seed
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        consumer,control,destination=('literal/consumer.js','literal/control.js','literal/workers/adapter.cjs')
+        fixture.write(consumer,b'require("./workers/adapter");\n')
+        fixture.write(control,b'require("./other/future");\n')
+        fixture.git('add',consumer,control)
+        fixture.git('commit','-qm','Unresolved literal consumers')
+        base,tree,entries=snapshot(fixture.root)
+        ids={e.path:str(uuid.uuid5(uuid.NAMESPACE_URL,e.path)) for e in entries}
+        graph=build_graph(fixture.root,base,seed(base,tree,entries,ids),None)
+        old={n['path']:n for n in graph['nodes']}
+        self.assertTrue(all('unresolved-relative-reference' in old[p]['flags'] for p in (consumer,control)))
+        self.assertFalse(any(e['source']==ids[consumer] for e in graph['edges']))
+        fixture.write(destination,b'module.exports = value => value;\n')
+        fixture.git('add',destination)
+        fixture.write(consumer,b'// Unstaged change cannot substitute for the exact Git input.\n')
+
+        view=SimpleNamespace(graph=graph)
+        result=preview_index(fixture.root,view,base,tree)
+        candidates={r['path']:r for r in result['affectedCandidates']}
+        self.assertEqual(set(candidates),{consumer,destination})
+        self.assertIn('dependent:js-module-candidate',candidates[consumer]['reasons'])
+        self.assertEqual(result['stagedChanges'],1)
+        self.assertEqual(result['historicalLiteralBirthRecheck'],dict(eligible=2,rechecked=2,incomplete=False))
+        self.assertEqual(result['identityIssuance'],'DRAFT_NOT_ISSUED')
+        self.assertEqual(result['qualification'],'NOT_QUALIFIED')
+        with patch('index_admission.HISTORICAL_LITERAL_SOURCE_LIMIT',0):
+            capped=preview_index(fixture.root,view,base,tree)
+        self.assertEqual(capped['historicalLiteralBirthRecheck'],dict(eligible=2,rechecked=0,incomplete=True))
+        self.assertEqual({r['path'] for r in capped['affectedCandidates']},{destination})
+
     def test_staged_preview_uses_current_pinned_advisory_view(self):
         from advisory import METHODS
         from cell_review import canonical
