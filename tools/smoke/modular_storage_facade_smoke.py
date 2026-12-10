@@ -317,6 +317,23 @@ def actual_case(source, case, mode):
                 for overwrite in (True,False):
                     expect(400,'backup-layer',{'layer':'store','destinationPath':str(active),'overwrite':overwrite})
                 assert core.scan(active)==owned_before and core.scan(default)==fallback
+                # The legacy process was started on a different, unowned root.
+                # It must not claim a managed destination or recreate a missing
+                # root while the guarded writer owns its interrupted promotion.
+                expect(400,'path',{'path':str(active)})
+                write(other,'interrupted original')
+                pending=core.Transaction(other)
+                pending.control.mkdir()
+                write(pending.stage,'interrupted successor')
+                pending.write_plan(pending.snapshot(other),pending.snapshot(pending.stage))
+                other.rename(pending.backup)
+                recovery=core.scan(pending.control)
+                expect(400,'path',{'path':str(other),'createIfMissing':True})
+                assert not other.exists() and core.scan(pending.control)==recovery
+                assert facade.get_active_store_root()==default and settings.exists()==(before_settings is not None)
+                if before_settings is not None:assert settings.read_bytes()==before_settings
+                assert core.scan(active)==owned_before and core.scan(default)==fallback
+                assert label(expect(200,'load')['state'])=='source'
             elif mode in ('legacy','original'):
                 expect(200,'save',payload('legacy'));loaded=expect(200,'load');assert label(loaded['state'])=='legacy'
                 assert 'generation' not in loaded['status']

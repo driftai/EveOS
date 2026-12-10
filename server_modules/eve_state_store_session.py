@@ -168,8 +168,14 @@ def load_store_settings_path(default_store_root, settings_file, resolve_raw_path
     return default_store_root, False
 
 
-def resolve_active_store_change(path_value, *, create_if_missing=False, resolve_store_target, logger):
+def resolve_active_store_change(path_value, *, create_if_missing=False, resolve_store_target, logger, reject_owned=False):
     requested, resolved, selection = resolve_store_target(path_value)
+    if reject_owned:
+        # Startup may bind an owned root so compatibility dispatch remains
+        # held, but an explicit legacy selection cannot adopt or recreate it.
+        from server_modules.eve_state_store_transaction_service import has_transaction_ownership
+        if has_transaction_ownership(resolved):
+            raise ValueError("Transactional store requires its generation-aware selection protocol.")
     if str(resolved) != str(requested):
         logger.info("Adjusted modular store root from '%s' to '%s'", requested, resolved)
     if selection.get("layer") != "store":

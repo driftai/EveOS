@@ -169,7 +169,7 @@ def set_active_store_root(path_value, create_if_missing=False, persist=True):
     requested, resolved, selection = _resolve_active_store_change(
         path_value,
         create_if_missing=create_if_missing,
-        resolve_store_target=_resolve_store_target,
+        resolve_store_target=_resolve_store_target, reject_owned=persist or create_if_missing,
         logger=logger,
     )
     _set_store_root_paths(resolved)
