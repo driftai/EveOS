@@ -160,7 +160,10 @@ class CatalogTests(unittest.TestCase):
         # leave a served script outside all ordered initialization phases.
         changed = dict(bindings, **{'/fixture-new.js':'js/fixture-new.js'})
         substituted = dict(changed)
-        del substituted['/core/restore-coordinator.js']
+        # Probe is unconditionally placed, unlike the filtered core routes.
+        # Replacing its binding leaves phase cardinality intact but changes the set.
+        del substituted['/probe.js']
+        self.assertEqual(len(substituted),len(bindings))
         for invalid in (changed,substituted):
             with patch('eveos_storage_fixture_inputs.browser_scripts',return_value=invalid):
                 with self.assertRaisesRegex(ValueError,'script phases differ from owned routes'):
