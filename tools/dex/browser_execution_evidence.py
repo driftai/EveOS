@@ -2,7 +2,6 @@
 from collections import defaultdict
 import json
 from pathlib import Path
-import sys
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
 from snapshot import git
@@ -13,26 +12,20 @@ CATALOG = 'tools/fixtures/catalog.json'
 
 
 def inventory(repo, commit, lanes):
-    from cohort_populations import require_evaluator
+    from cohort_populations import POLICY as POPULATIONS, require_evaluator, storage_inventory
     from snapshot import snapshot
     _,_,entries = snapshot(repo,commit)
     exact = {row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
-    name = 'tools/fixtures/storage/eveos_storage_fixture_inputs.py'
-    policy = require_evaluator(repo,exact,name)
-    sys.path.insert(0,str(policy.parent))
-    try:
-        from eveos_storage_fixture_inputs import (LANES, bind_browser_inputs, browser_scripts,
-                                                 check_browser_initialization, read_inventory)
-    finally:
-        sys.path.pop(0)
-    require(isinstance(lanes,list) and 0<len(lanes)<=len(LANES) and all(isinstance(lane,str) for lane in lanes)
-            and len(set(lanes))==len(lanes) and set(lanes)<=set(LANES),'Invalid browser lane inventory')
-    data = read_inventory(repo,lambda path:git(repo,'show',f'{commit}:{path}'))
-    scripts = {lane:browser_scripts(data,lane) for lane in lanes}
-    bindings = {lane:bind_browser_inputs(repo,commit,lane,git) for lane in lanes}
-    paths = {POLICY,CATALOG,*(row['path'] for value in bindings.values() for row in value['entries'])}
+    for path in (POLICY,POPULATIONS):
+        require_evaluator(repo,exact,path)
+    fixture,data = storage_inventory(repo,exact)
+    require(isinstance(lanes,list) and 0<len(lanes)<=len(fixture.LANES) and all(isinstance(lane,str) for lane in lanes)
+            and len(set(lanes))==len(lanes) and set(lanes)<=set(fixture.LANES),'Invalid browser lane inventory')
+    scripts = {lane:fixture.browser_scripts(data,lane) for lane in lanes}
+    bindings = {lane:fixture.bind_browser_inputs(repo,commit,lane,git) for lane in lanes}
+    paths = {POLICY,POPULATIONS,CATALOG,*(row['path'] for value in bindings.values() for row in value['entries'])}
     def check(lane, initialization):
-        check_browser_initialization(data,lane,initialization)
+        fixture.check_browser_initialization(data,lane,initialization)
     return scripts,bindings,paths,check
 
 
