@@ -44,7 +44,7 @@ Use a fresh output path for every run. Select one or more `--fixture` IDs or `--
 ## Profiles and outcomes
 
 - `quick`: strict conditional selection, small comparable disk profile, literal consumer inventory. The historical `storage.selection.characterize` lane is retained as an explicit historical oracle for the pre-repair backend; it must fail on repaired behavior rather than misrepresent old findings. Exit 3 indicates characterization, not a safety PASS.
-- `browser`: nine loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services. Use `python -B tools/fixtures/run.py plan --profile browser` for the current lane list and registered observation counts.
+- `browser`: registered loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services. Use `python -B tools/fixtures/run.py plan --profile browser` for the current lane list and registered observation counts.
 - `crash`: 14 abrupt-process snapshot cases against disposable synthetic datapacks using real storage code. This is not physical power-loss proof.
 - `performance`: same 120/13200 bookmark fixture and operation order; 3 MiB synthetic knowledge. Heavy work requires `--allow-heavy`; timing lanes are sequential. Phase timings overlap. Compare matching fixture version, environment, file/operation counts and scan calls; do not infer causation from a single wall-time comparison.
 - `all`: all strict current registered fixture capabilities, including conditional selection; excludes the deliberately historical characterization alternative. Any strict selection failure blocks full qualification. Other lanes still run. Additional families should be admitted through catalog, adapter and tests, not archive-local scripts.
@@ -57,7 +57,7 @@ Every existing smoke, test and qualification run should become an opportunity fo
 
 ### Storage browser inventory
 
-[store-scripts.json](storage/store-scripts.json) owns the script files and URL bindings for the nine synthetic Storage browser lanes. The [inventory reader](storage/eveos_storage_fixture_inputs.py) validates the declaration and supplies the same route map to the HTTP fixture and its Git input evidence recorder. The [case registry](storage/browser-contracts.json) declares primary case names. Reload, second-tab and hydration observations have separate ordered checks in the [fixture driver](storage/drive.py).
+[store-scripts.json](storage/store-scripts.json) owns the script files and URL bindings for the registered Storage browser lanes. The [inventory reader](storage/eveos_storage_fixture_inputs.py) validates the declaration and supplies the same route map to the HTTP fixture and its Git input evidence recorder. The [case registry](storage/browser-contracts.json) declares primary case names. Reload, second-tab and hydration observations have separate ordered checks in the [fixture driver](storage/drive.py).
 
 The inventory has four required fields.
 
