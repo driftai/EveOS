@@ -227,7 +227,7 @@
       "adapter": "browser",
       "lane": "selection",
       "cost": "normal",
-      "expected": 49,
+      "expected": 52,
       "capabilities": [
         "http",
         "browser",

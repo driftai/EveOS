@@ -189,28 +189,54 @@ window.EveDataStore = window.EveDataStore || {};
                 targetFingerprint: r.targetFingerprint, summary: r.summary };
         } catch { return selectionFail(); } finally { state.transactionBusy = false; }
     }
+    const selectedJournalSame = async journal => {
+        const entry = await readJournal();
+        return entry.ok && samePending(entry.pending, journal);
+    };
+    async function commitSelection(review, source = null) {
+        const state = ns.state, current = () => source ? source.current() : !window.EveAudioflixState;
+        const base = await cleanSelectionBaseline();
+        if (!current() || !base || base.expected !== review.expected || base.sourcePath !== review.sourcePath
+            || (source && !await source.verify()) || base.epoch !== state.localStateEpoch || !current()) return selectionFail();
+        const journal = await beginTransactionJournal(base.expected, base.local, 'selection', review);
+        if (!journal) return selectionFail();
+        state.transactionConflict = 'selection-unconfirmed';
+        if (base.epoch !== state.localStateEpoch || !selectionSame(base.local, await selectionCapture())
+            || (source && (!await selectedJournalSame(journal) || !await source.verify()))
+            || base.epoch !== state.localStateEpoch || !current()) return selectionFail();
+        const { ok, payload: r } = await selectionPost('selection-commit', { mode: 'commit-selection-v1', layer: 'store',
+            targetPath: journal.targetPath, targetFingerprint: journal.targetFingerprint, confirmed: true }, journal.expected);
+        if (!ok || !r?.ok || r.layer !== 'store' || r.selected !== true || r.requiresLoad !== true
+            || r.previousGeneration !== journal.expected || r.rootPath !== journal.targetPath || r.targetFingerprint !== journal.targetFingerprint
+            || r.selection?.layer !== 'store') return selectionFail();
+        const observed = await readSelectionAuthority();
+        if (classifySelection(journal, observed) !== 'target-reviewed'
+            || (source && (!selectionSame(base.local, await selectionCapture())
+                || !await selectedJournalSame(journal) || !await source.verify()
+                || base.epoch !== state.localStateEpoch || !current()))) return selectionFail();
+        // Local data is not applied. On drift, leave the journal for inspection.
+        return { ok: true, selected: true, requiresReconciliation: true, id: journal.id, generation: observed.token };
+    }
+    const validSelectionConfirmation = (review, confirmed) => ns.isHttpContext() && confirmed === true
+        && review?.ok === true && selectionIntent(review);
     async function commitReviewedStoreSelection(review, confirmed = false) {
         const state = ns.state;
-        if (window.EveAudioflixState || !ns.isHttpContext() || state.transactionBusy || confirmed !== true || review?.ok !== true || !selectionIntent(review)) return selectionFail();
+        if (window.EveAudioflixState || state.transactionBusy || !validSelectionConfirmation(review, confirmed)) return selectionFail();
         state.transactionBusy = true;
-        let journal = null;
-        try {
-            const base = await cleanSelectionBaseline();
-            if (window.EveAudioflixState || !base || base.expected !== review.expected || base.sourcePath !== review.sourcePath) return selectionFail();
-            journal = await beginTransactionJournal(base.expected, base.local, 'selection', review);
-            if (!journal) return selectionFail();
-            state.transactionConflict = 'selection-unconfirmed';
-            if (base.epoch !== state.localStateEpoch || !selectionSame(base.local, await selectionCapture()) || window.EveAudioflixState) return selectionFail();
-            const { ok, payload: r } = await selectionPost('selection-commit', { mode: 'commit-selection-v1', layer: 'store',
-                targetPath: journal.targetPath, targetFingerprint: journal.targetFingerprint, confirmed: true }, journal.expected);
-            if (!ok || !r?.ok || r.layer !== 'store' || r.selected !== true || r.requiresLoad !== true
-                || r.previousGeneration !== journal.expected || r.rootPath !== journal.targetPath || r.targetFingerprint !== journal.targetFingerprint
-                || r.selection?.layer !== 'store') return selectionFail();
-            const observed = await readSelectionAuthority();
-            if (classifySelection(journal, observed) !== 'target-reviewed') return selectionFail();
-            // The server selection is observed; local contents have NOT been applied.
-            return { ok: true, selected: true, requiresReconciliation: true, id: journal.id, generation: observed.token };
-        } catch { return selectionFail(); } finally { state.transactionBusy = false; }
+        try { return await commitSelection(review); } catch { return selectionFail(); } finally { state.transactionBusy = false; }
+    }
+    async function commitReviewedNativeStoreSelection(review, confirmed = false) {
+        const intent = Object.freeze({ ok: review?.ok, expected: review?.expected, sourcePath: review?.sourcePath,
+            targetPath: review?.targetPath, targetFingerprint: review?.targetFingerprint });
+        if (!validSelectionConfirmation(intent, confirmed) || !selectionLease.beforeJournal) return selectionFail();
+        const store = ns.getStore(), seal = store?.captureReviewedAudioflixSource?.();
+        if (!seal) return selectionFail();
+        // Use only an already idle owner; never flush or drain while holding this lock.
+        return selectionLease.beforeJournal(async held => {
+            const current = () => held() && ns.getStore() === store && seal.current();
+            const source = { current, verify: async () => current() && await seal.verify() && current() };
+            return await source.verify() ? commitSelection(intent, source) : selectionFail();
+        });
     }
     function classifySelection(record, observed) {
         if (!observed) return 'uncertain';
@@ -310,7 +336,7 @@ window.EveDataStore = window.EveDataStore || {};
         ns, binding, proposal, { readJournal, readAuthority: readSelectionAuthority, samePending, classify: classifySelection });
     const verifyReviewedAudioflixAuthority = async (binding, proposal) => !!binding?.sourceDigest && !!binding?.targetDigest && !!await captureReviewedAudioflixAuthority(binding, proposal);
     const preflightReviewedSelectionAudioflix = options => previewReviewedSelectionAudioflix(options, true);
-    Object.assign(ns, { isReviewedSelectionLeaseCurrent: selectionLease.current, captureReviewedAudioflixAuthority, verifyReviewedAudioflixAuthority, preflightReviewedSelectionAudioflix, reviewStoreSelection, commitReviewedStoreSelection, inspectReviewedSelection, previewReviewedSelectionAudioflix, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
+    Object.assign(ns, { isReviewedSelectionLeaseCurrent: selectionLease.current, captureReviewedAudioflixAuthority, verifyReviewedAudioflixAuthority, preflightReviewedSelectionAudioflix, reviewStoreSelection, commitReviewedStoreSelection, commitReviewedNativeStoreSelection, inspectReviewedSelection, previewReviewedSelectionAudioflix, applyReviewedSelection, persistReviewedSelectionOwners, resolveReviewedSelection });
     Object.assign(ns, { hasTransactionJournalFence, beginTransactionJournal, finishTransactionJournal,
         transactionJournalReady, inspectTransactionRecovery, resolveTransactionRecovery });
     async function syncNow(force = true, restoreGeneration = null) {

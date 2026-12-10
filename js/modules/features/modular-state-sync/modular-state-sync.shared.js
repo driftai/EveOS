@@ -57,7 +57,6 @@ window.EveDataStore = window.EveDataStore || {};
             return Promise.resolve(window.EveModularCaptureCodec.hashParts(parts));
         }
     });
-
     // A lease is private to the context API instance, not the public busy flag.
     // This is coordination among trusted owners, not a same-origin security boundary.
     function createReviewedSelectionLease(fail) {
@@ -68,17 +67,18 @@ window.EveDataStore = window.EveDataStore || {};
         async function run(options, action) {
             const state = ns.state, locks = window.navigator?.locks;
             if (state.transactionBusy || typeof locks?.request !== 'function') return fail();
-            const ticket = Object.freeze({ id: options.id, generation: options.generation, decision: options.decision, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest });
+            const ticket = options ? Object.freeze({ id: options.id, generation: options.generation, decision: options.decision, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest }) : null;
             state.transactionBusy = true;
             try {
                 return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true }, async lock => {
-                    if (!lock || ns.state !== state || !state.transactionBusy || window.navigator?.locks !== locks) return fail();
+                    const held = () => !!lock && ns.state === state && state.transactionBusy === true && window.navigator?.locks === locks;
+                    if (!ticket || !held()) return held() ? await action(held) : fail();
                     active = { ticket, state, locks };
                     try { return await action(ticket); } finally { active = null; }
                 });
             } catch { return fail(); } finally { state.transactionBusy = false; }
         }
-        return Object.freeze({ current, run });
+        return Object.freeze({ current, run, beforeJournal: action => run(null, action) });
     }
 
     function getStore() {

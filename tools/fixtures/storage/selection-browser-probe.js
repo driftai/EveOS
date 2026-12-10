@@ -26,6 +26,18 @@ window.runProbe = async function () {
   check('selection-review-bound',review.ok&&review.expected===sourceGen&&review.sourcePath===sourcePath&&review.targetFingerprint===snapshot.sourceFingerprint);
   check('selection-review-no-mutation',(await path()).payload.rootPath===sourcePath&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
   check('selection-explicit-confirm-required',!(await ns.commitReviewedStoreSelection(review,false)).ok&&commits()===0);
+  const fixtureStore=window.EveDataStore.Store, beforeNative=requests.length;
+  check('native-selection-missing-source-held',!(await ns.commitReviewedNativeStoreSelection(review,true)).ok&&requests.length===beforeNative);
+  let verifies=0;
+  fixtureStore.captureReviewedAudioflixSource=()=>({current:()=>true,verify:async()=>{verifies++;return false;}});
+  // Intentionally mock only the source port here: this checks coordination, not AudioFlix readiness.
+  try {
+   const blocked=await navigator.locks.request('eve.modular.selection-resolution.v1',async()=>ns.commitReviewedNativeStoreSelection(review,true));
+   check('native-selection-contention-does-not-await-owner',!blocked.ok&&verifies===0&&requests.length===beforeNative);
+   const quiet=await ns.commitReviewedNativeStoreSelection(review,true);
+   check('native-selection-unverified-source-held',!quiet.ok&&verifies===1&&requests.length===beforeNative
+    &&!(await ns.inspectTransactionRecovery()).pending&&ns.state.transactionBusy===false);
+  }finally{delete fixtureStore.captureReviewedAudioflixSource;}
   edit('changed-after-review');check('selection-edit-after-review-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&marker(local)==='changed-after-review');
   await canonical();check('selection-reestablish-baseline',await ns.contextSyncApi.pullNow());
   let saved=null;onCommit=async()=>{saved=(await ns.inspectTransactionRecovery({includeWire:true})).pending;};

@@ -227,7 +227,10 @@ Storage v20 verifies that the production archive helper declines a pending
 selection. The lost-acknowledgement return operation runs from a second
 disposable browser profile bound to the same synthetic backend. The original
 profile retains the exact pending wire and receives no settlement operation.
-The selection lane now requires 49 observations including reload and second tab.
+The selection lane now requires 52 observations, including reload, second tab,
+and pre-journal native refusal on a missing or unverified source witness or an
+occupied selection lock. Those refusal controls do not attest real AudioFlix
+readiness, successful native staging, or recovery after a process restart.
 
 Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
 runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,
