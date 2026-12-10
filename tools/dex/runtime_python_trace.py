@@ -103,6 +103,8 @@ def match(units, events):
         at_start[tuple(event[:2])].append(event)
         if event[4] in ('RETURN_VALUE','RETURN_CONST'):
             returns.append(event)
+    entry_spans = {(u['line'],u['column'],u['endLine'],u['endColumn']):u['entryExpression']
+                   for u in units if u.get('entryExpression')}
     result = {}
     for unit in units:
         start = (unit['line'],unit['column'])
@@ -112,11 +114,13 @@ def match(units, events):
         if unit['kind']=='Return':
             candidates.extend(event for event in returns if start<=tuple(event[:2]) and tuple(event[2:4])<=end)
         if entry := unit.get('entryExpression'):
-            # CPython can place instructions at the first expression token
-            # while emitting no instruction at the statement keyword.
-            candidates.extend(event for event in at_start[tuple(entry[:2])]
-                              if tuple(event[2:4])<=tuple(entry[2:4])
-                              and (event[4] not in ('RETURN_VALUE','RETURN_CONST') or unit['kind']=='Return'))
+            # CPython may emit no instruction at the first protected statement's keyword.
+            # Its own exact entry expression still establishes entry into this try suite.
+            support = entry_spans.get(tuple(entry)) if unit['kind']=='Try' else None
+            for span in (entry,support) if support else (entry,):
+                candidates.extend(event for event in at_start[tuple(span[:2])]
+                                  if tuple(event[2:4])<=tuple(span[2:4])
+                                  and (event[4] not in ('RETURN_VALUE','RETURN_CONST') or unit['kind']=='Return'))
         if candidates:
             result[unit['ordinal']] = min(candidates)
     return result

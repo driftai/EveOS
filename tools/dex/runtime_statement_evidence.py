@@ -177,6 +177,7 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
     exact = regular(entries)
     by_id = {row['id']:row for row in ledger['records'] if row['state']=='active'}
     witnesses = defaultdict(dict)
+    python_matcher_verified = False
     for digest,raw in receipts:
         require(sha(raw)==digest,'Runtime evidence pin mismatch')
         doc = json.loads(raw,object_pairs_hook=unique_fields)
@@ -253,6 +254,12 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                     'Statement points require a registered fixture capture')
             if cid not in measured:
                 continue
+            if expected_language=='python' and not python_matcher_verified:
+                from cohort_populations import require_evaluator
+                matcher = exact.get(PYTHON)
+                require(PYTHON in paths and matcher,'Missing exact Python statement matcher')
+                require_evaluator(repo,{PYTHON:dict(mode=matcher.mode,oid=matcher.oid)},PYTHON)
+                python_matcher_verified = True
             current = measured[cid]['measurement']
             require(row['measurementSha256']==sha(canonical(current)) and current['language']==expected_language
                     and len(row['events'])<=50000,'Runtime evidence uses a different statement population')

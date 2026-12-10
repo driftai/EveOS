@@ -105,6 +105,37 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
         self.assertEqual(set(mapped(measurement,[list(row) for row in trace.events['try-control']])),
                          {'statement-1','statement-2'})
 
+    @unittest.skipUnless(sys.version_info[:2]>=(3,11),'Requires exact CPython opcode positions')
+    def test_python_try_entry_can_use_first_protected_condition(self):
+        source = b"""def check(flag):
+    try:
+        if not flag:
+            forbidden()
+        return 3
+    finally:
+        pass
+"""
+        file = Path.cwd()/'dex-protected-condition.py'
+        trace = Trace([('protected-condition',file,source)])
+        measurement = StatementUnits._report('python',python_sites(source,include_units=True))
+
+        def observations():
+            units = mapped(measurement,[list(row) for row in trace.events['protected-condition']])
+            return {(row['line'],row['kind']) for row in measurement['units']
+                    if f"statement-{row['ordinal']}" in units}
+
+        def fixture():
+            scope = {}
+            exec(compile(source,str(file),'exec',dont_inherit=True),scope)
+            self.assertNotIn((2,'Try'),observations())
+            self.assertEqual(scope['check'](True),3)
+
+        trace.run(fixture)
+        matched = observations()
+        self.assertIn((2,'Try'),matched)
+        self.assertIn((3,'If'),matched)
+        self.assertNotIn((4,'Expr'),matched)
+
     def test_python_fixture_captures_module_initialization(self):
         with TemporaryDirectory(prefix='dex-python-startup-') as temporary:
             directory=Path(temporary).resolve()
