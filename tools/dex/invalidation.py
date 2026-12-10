@@ -125,7 +125,11 @@ def plan(old,new):
         # A changed test or doc invalidates its target's qualification/documentation evidence.
         for target,kind in sorted(forward[i]):
             if kind.startswith(('test-','documentation-')) or (a.get(i,b.get(i)) or {}).get('category')=='test-candidate':
-                reasons[target].add('supporting-evidence-changed')
+                # A traversed candidate dependency is not proof that the
+                # supporting test/document's exact relevant input changed.
+                reason=('supporting-evidence-changed' if i in changed else
+                        'supporting-evidence-impact-unverified')
+                reasons[target].add(reason)
     # Candidate groups cover newly introduced overlap even without import edges.
     for g in old['groups']+new['groups']:
         ids=set(g['ids'])

@@ -107,6 +107,16 @@ class AwarenessTests(unittest.TestCase):
     def test_test_evidence(self):
         a,t=node('a','a'),node('t','t',category='test-candidate');edges=[('t','a','python-import-candidate')]
         r=plan(graph([a,t],edges),graph([a,dict(t,oid='b')],edges));self.assertIn('supporting-evidence-changed',next(x for x in r['candidates'] if x['id']=='a')['reasons'])
+    def test_transitive_test_touch_does_not_claim_referenced_evidence_changed(self):
+        target,helper=node('target','target'),node('helper','helper')
+        test=node('test','test',category='test-candidate')
+        edges=[('test','helper','python-import-candidate'),('test','target','test-reference-candidate')]
+        result=plan(graph([target,helper,test],edges),graph([target,dict(helper,oid='b'),test],edges))
+        reasons={row['id']:row['reasons'] for row in result['candidates']}
+        self.assertIn('supporting-evidence-impact-unverified',reasons['target'])
+        self.assertNotIn('supporting-evidence-changed',reasons['target'])
+        self.assertEqual(result['qualification'],'NOT_QUALIFIED')
+
     def test_invalid_graph(self):
         with self.assertRaises(ValueError):index(graph([node('a','a')],[('a','b','import')]))
     def test_snapshot_isolation(self):
