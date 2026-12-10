@@ -117,9 +117,11 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity, *, state
         recorded={'status':'PASS','observations':count,'directInputs':binding,
                 'environment':{'python':sys.version.split()[0],'platform':platform.platform(),
                                'node':result['node'],'playwright':result['playwright'],'chromium':result['chromium']}}
+        # Seal the named browser outcomes in the ordinary lightweight run.
+        recorded['browserReportSha256']=hashlib.sha256((out/(row['lane']+'-browser.json')).read_bytes()).hexdigest()
         if statement_execution:
             need(result.get('statementExecution',{}).get('schema')==1,'BROWSER_EXECUTION_WITNESS_MISSING')
-            recorded['executionReportSha256']=hashlib.sha256((out/(row['lane']+'-browser.json')).read_bytes()).hexdigest()
+            recorded['executionReportSha256']=recorded['browserReportSha256']
         return recorded
     if adapter=='context-inventory':
         from context_inventory import inventory_from_tree

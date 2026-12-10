@@ -10,6 +10,9 @@ sys.path.insert(0,str(HERE/'storage'))
 from eveos_storage_fixture_inputs import INVENTORY, LANES, bind_browser_inputs, browser_scripts, browser_script_phases, check_browser_initialization, input_paths, read_inventory
 
 
+CORE_PERSIST_OBSERVATIONS = 116
+
+
 class CatalogTests(unittest.TestCase):
     def setUp(self):self.data,self.ids=r.catalog()
     def test_storage_fixture_refuses_conflicting_and_noncanonical_routes(self):
@@ -49,6 +52,28 @@ class CatalogTests(unittest.TestCase):
         raw = (r.ROOT / INVENTORY).read_text('utf-8').replace('"browserRoutes": {', '"browserRoutes": null, "browserRoutes": {')
         with self.assertRaisesRegex(ValueError, 'Duplicate storage fixture inventory key'):
             read_inventory(r.ROOT, lambda _: raw)
+
+    def test_light_browser_receipt_seals_named_outcomes_without_claiming_trace(self):
+        raw=b'{"rows":[{"name":"owned-probe","pass":true}]}\n'
+        digest=hashlib.sha256(raw).hexdigest()
+        row=dict(id='storage.browser.fake',adapter='browser',lane='owned',expected=1)
+        for instrumented in (False,True):
+            def lane(_deps,_source,_case,out,name,*,statement_execution):
+                self.assertIs(statement_execution,instrumented)
+                (out/(name+'-browser.json')).write_bytes(raw)
+                result=dict(rows=[{'name':'owned-probe','pass':True}],node='fixture',
+                            playwright='fixture',chromium='fixture')
+                if instrumented:
+                    result['statementExecution']={'schema':1}
+                return result
+            with tempfile.TemporaryDirectory() as temp, patch('drive.run_lane',side_effect=lane), patch(
+                    'eveos_storage_fixture_inputs.bind_browser_inputs',return_value={'digest':'bound fixture inputs'}):
+                root=Path(temp)
+                for parent in (root/'scratch',root/'evidence'): parent.mkdir()
+                sealed=r.run_fixture(row,r.ROOT,r.ROOT,root/'scratch',root/'evidence',{'commit':'fixture'},
+                                     statement_execution=instrumented)
+                self.assertEqual(sealed['browserReportSha256'],digest)
+                self.assertEqual(sealed.get('executionReportSha256'),digest if instrumented else None)
 
     def test_browser_driver_refuses_incomplete_or_inconsistent_evidence(self):
         import drive
@@ -235,7 +260,7 @@ class CatalogTests(unittest.TestCase):
                 bind_browser_inputs(repo,commit(),lane,r.git)
 
     def test_unique(self):self.assertEqual(len(self.ids),19)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),505)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),506)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),18)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
@@ -265,13 +290,13 @@ class CatalogTests(unittest.TestCase):
     def test_combined_audioflix_recovery(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['audioflix-combined-recovery-witness'])],[('storage.browser.selection-store',155)])
     def test_core_persistence(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-persistence'])],[('storage.browser.core-persist',115)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-persistence'])],[('storage.browser.core-persist',CORE_PERSIST_OBSERVATIONS)])
     def test_core_library_hydration(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-library-hydration'])],[('storage.browser.core-persist',115)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['core-library-hydration'])],[('storage.browser.core-persist',CORE_PERSIST_OBSERVATIONS)])
     def test_owner_durability_witness(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-durability-witness'])],[('storage.browser.core-persist',115)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-durability-witness'])],[('storage.browser.core-persist',CORE_PERSIST_OBSERVATIONS)])
     def test_owner_flush(self):
-        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-flush-acknowledgement'])],[('storage.browser.core-persist',115)])
+        self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['owner-flush-acknowledgement'])],[('storage.browser.core-persist',CORE_PERSIST_OBSERVATIONS)])
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-owner-flush'])],[('storage.browser.selection',52)])
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError,'UNKNOWN_FIXTURE'):r.plan(self.data,self.ids,names=['unknown'])
