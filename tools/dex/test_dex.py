@@ -270,6 +270,9 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual(parse('owner.js',['/* License',f'// @dex-id: {marker}','*/'])[1],'genesis-proposed')
         self.assertEqual(parse('owner.mjs',['#!/usr/bin/env node','// License',f'// @dex-id: {marker}'])[0],marker)
         self.assertEqual(parse('owner.rs',[f'// @dex-id: {marker}'])[1],'genesis-proposed')
+        self.assertEqual(parse('owner.bat',[f'rEm @dex-id: {marker}']),(marker,'observed-unqualified'))
+        self.assertEqual(parse('owner.ps1',['<#',f'# @dex-id: {uuid.uuid4()}','#>',
+                                          f'# @dex-id: {marker}']),(marker,'observed-unqualified'))
         for invalid in (f'/* @dex-id: {marker}',f'/* @dex-id: {marker} -->',f'// @dex-id: {marker} */'):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,'Malformed identity marker'):
                 parse('owner.js',[invalid])
@@ -288,7 +291,7 @@ class GenesisContract(unittest.TestCase):
             self.assertEqual(inspect(lines)[1],'genesis-proposed')
         with self.assertRaisesRegex(ValueError,'Multiple identity markers'):
             inspect([f'// @dex-id: {marker}',f'// @dex-id: {marker}'])
-        for marker_value in ('deadbeef','00000000-0000-0000-0000-000000000000'):
+        for marker_value in ('deadbeef','00000000-0000-0000-0000-000000000000',marker.replace('-','')):
             with self.subTest(marker_value=marker_value), self.assertRaisesRegex(ValueError,'Invalid canonical identity'):
                 inspect([f'// @dex-id: {marker_value}'])
 

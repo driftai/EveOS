@@ -21,6 +21,10 @@ class CatalogTests(unittest.TestCase):
                 data['browserRoutes']['idb'][route] = 'js/synthetic.js'
                 with self.assertRaisesRegex(ValueError, 'reserved route|ownership is malformed'):
                     read_inventory(r.ROOT, lambda _: json.dumps(data))
+        invalid_source = read_inventory(r.ROOT)
+        invalid_source['browserRoutes']['idb']['/idb.js'] = 'js/../noncanonical.js'
+        with self.assertRaisesRegex(ValueError,'^Storage fixture script ownership is malformed$'):
+            read_inventory(r.ROOT,lambda _:json.dumps(invalid_source))
         for collision in ('ordinary-source', 'cross-group-alias'):
             with self.subTest(collision=collision):
                 data = read_inventory(r.ROOT)
@@ -105,6 +109,7 @@ class CatalogTests(unittest.TestCase):
              'IndexedDB entry'),
             (lambda data: data.update(unknown=True), 'owning schema'),
             (lambda data: data['probes'].update({'core-persist':data['probes']['synthetic']}), 'probe ownership'),
+            (lambda data: data.update(storeSeed='tools/fixtures/storage/wrong-seed.js'),'probe ownership'),
         ):
             data = read_inventory(r.ROOT)
             mutate(data)
@@ -117,6 +122,7 @@ class CatalogTests(unittest.TestCase):
         for mutate, message in (
             (lambda data:data['browserRoutes']['core'].pop('/core/storage.runtime.io.js'),'required routes'),
             (lambda data:data['browserRoutes']['modules'].pop('/module/shared.js'),'required routes'),
+            (lambda data:data['browserRoutes']['audio'].update({'/audio-extra.js':'js/extra.js'}),'required routes'),
             (lambda data:data['storePaths'].reverse(),'Store owner must follow'),
         ):
             data=read_inventory(r.ROOT)
@@ -153,9 +159,12 @@ class CatalogTests(unittest.TestCase):
         # A later change to mounted-script composition must not silently
         # leave a served script outside all ordered initialization phases.
         changed = dict(bindings, **{'/fixture-new.js':'js/fixture-new.js'})
-        with patch('eveos_storage_fixture_inputs.browser_scripts',return_value=changed):
-            with self.assertRaisesRegex(ValueError,'script phases differ from owned routes'):
-                browser_script_phases(data,'core-persist')
+        substituted = dict(changed)
+        del substituted['/core/restore-coordinator.js']
+        for invalid in (changed,substituted):
+            with patch('eveos_storage_fixture_inputs.browser_scripts',return_value=invalid):
+                with self.assertRaisesRegex(ValueError,'script phases differ from owned routes'):
+                    browser_script_phases(data,'core-persist')
 
     def test_browser_initialization_requires_exact_order_for_all_lanes(self):
         data = read_inventory(r.ROOT)
