@@ -211,9 +211,30 @@ class GitRestorationContract(unittest.TestCase):
         self.assertEqual(next(r for r in actual['records'] if r['id']==sibling),
                          next(r for r in right['records'] if r['id']==sibling))
         self.assertEqual(actual['status'],'DRAFT_NOT_ISSUED')
-        self.assertEqual(json.loads((output/'summary.json').read_bytes())['restorationWitnesses'][0]
-                         ['restoredCommit'],restored_commit)
+        legacy_receipt = json.loads((output/'summary.json').read_bytes())
+        self.assertEqual(legacy_receipt['restorationWitnesses'][0]['restoredCommit'],restored_commit)
+        self.assertEqual(legacy_receipt['inputLedgerBinding'],'UNPINNED_DRAFT_INPUTS')
+        pins = {side:hashlib.sha256(path.read_bytes()).hexdigest()
+                for side,path in zip(('base','left','right'),paths)}
+        self.assertEqual(legacy_receipt['inputLedgerSha256'],pins)
+        pin_args = tuple(arg for side,digest in pins.items() for arg in ('--'+side+'-sha256',digest))
+        result,pinned = run('exact-input-pins',(*pin_args,*witness))
+        self.assertEqual(result.returncode,0,result.stderr)
+        exact_receipt = json.loads((pinned/'summary.json').read_bytes())
+        self.assertEqual(exact_receipt['inputLedgerSha256'],pins)
+        self.assertEqual(exact_receipt['inputLedgerBinding'],'VERIFIED_EXACT_PINS')
+        self.assertEqual((pinned/'identity-ledger-draft.json').read_bytes(),
+                         (output/'identity-ledger-draft.json').read_bytes())
+        right_raw = paths[2].read_bytes()
+        paths[2].write_bytes(right_raw+b' ')
+        result,rejected = run('valid-json-different-bytes',(*pin_args,*witness))
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Pinned artifact hash mismatch',result.stdout+result.stderr)
+        self.assertFalse(rejected.exists())
+        paths[2].write_bytes(right_raw)
         for label,args,error in (
+                ('partial-pins',(*pin_args[:2],*witness),'Supply all three'),
+                ('swapped-pins',(*pin_args[:3],pins['right'],*pin_args[4:],*witness),'Pinned artifact hash mismatch'),
                 ('unproven',(), 'Retired identity'),
                 ('unbound-history',binding('other-id',other_id),'bind the exact retired identity'),
                 ('wrong-tree',binding('wrong-tree-draft',dict(restored,tree=base['tree'])),'tree mismatch'),

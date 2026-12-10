@@ -16,6 +16,13 @@ changes. A competing revision, colliding birth, missing reserved ID, changed
 ancestry or novel object in the merger requires explicit review. The output
 is external draft evidence. There is no automatic issuance.
 
+For retained or independently reviewed drafts, pass all three expected pins:
+`--base-sha256 HASH --left-sha256 HASH --right-sha256 HASH`. This rejects
+substituted bytes before merge validation. The receipt records each input
+digest and whether its pin was checked. Omitting all three is supported for
+legacy draft comparisons but marks the inputs unpinned; neither path grants
+identity issuance or admission.
+
 If an exact restoration has already been revised on one side, declare it with
 `--restoration SIDE ID PATH DRAFT SHA256` (`left` or `right`). The draft check
 requires the pinned intermediate draft to bind the same identity to the

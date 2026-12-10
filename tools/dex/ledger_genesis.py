@@ -117,11 +117,22 @@ def restoration_proofs(repo, base, sides, witnesses):
     return accepted,evidence
 
 
-def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=()):
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(),
+                       input_pins=(None,None,None)):
     """Build a verified draft from compatible branch histories and a committed merge."""
-    histories = []
-    for file in (base_path,left_path,right_path):
-        draft = json.loads(file.read_bytes())
+    from cell_review_policy import read_json
+
+    if len(input_pins)!=3 or (any(pin is not None for pin in input_pins)
+                              and any(pin is None for pin in input_pins)):
+        raise ValueError('Supply all three branch draft SHA-256 pins or none')
+    histories, digests = [], {}
+    for label,file,pin in zip(('base','left','right'),(base_path,left_path,right_path),input_pins):
+        if pin is None:
+            raw = file.read_bytes()
+            draft, digest = json.loads(raw), hashlib.sha256(raw).hexdigest()
+        else:
+            draft, digest = read_json(file.absolute(),pin), pin
+        digests[label] = digest
         commit,tree,entries = snapshot(repo,draft['commit'])
         profiles_from_draft(commit,tree,entries,draft)
         histories.append(draft)
@@ -142,6 +153,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     (output/'identity-ledger-draft.json').write_bytes(canonical(ledger))
     (output/'lineage-merge-events.json').write_bytes(canonical(events))
     summary = dict(commit=commit,tree=tree,parents=parents,base=base['commit'],records=len(ledger['records']),
+                   inputLedgerSha256=digests,
+                   inputLedgerBinding='VERIFIED_EXACT_PINS' if input_pins[0] is not None else 'UNPINNED_DRAFT_INPUTS',
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
     if proofs:
         summary['restorationWitnesses'] = proofs
