@@ -60,6 +60,15 @@ both source and destination. Native selection, adoption and terminal settlement
 remain held. Do not open a v2 root to an older server with independent filesystem
 write authority.
 
+### Quick Pins representation
+
+An explicit empty pins file keeps pins empty; legacy bookmark flags supply
+pins only when the owner file is absent. Valid bookmark, card and folder pin
+records round-trip through the Store without qualifying native adoption.
+Scoped writes refuse to create a newly missing or ambiguous folder-pin target,
+but can remove the folder and its pin together. An unchanged historical orphan
+can be retained without repairing it or silently retargeting it.
+
 ## Verification and rollback
 
 `npm run --silent smoke:modular-state-sync` covers the existing bootstrap,

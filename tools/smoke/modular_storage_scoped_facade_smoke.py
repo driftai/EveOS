@@ -182,6 +182,7 @@ def actual_case(source,case,mode):
         assert wr.write_modular_state_full(state,store_root=target,meta_dir=meta,tabs_dir=tabs,format_version=1,
             ensure_clean_store=lambda:rt.ensure_clean_store(target,meta,tabs),collect_status=lambda:rt.collect_status(target))['ok']
     initial=fixture()
+    if mode=='pins':initial['bookmarks']['links'][0]['pinned']=True
     if mode=='api':
         initial['bookmarks']['config']['futureExtension']={'enabled': True}
         for record in initial['bookmarks']['links']:
@@ -190,7 +191,7 @@ def actual_case(source,case,mode):
     write(root,initial)
     def find(parent,name,field,value):return next(p.parent for p in parent.rglob(name) if json.loads(p.read_text(encoding='utf8')).get(field)==value)
     tab=find(root,'tab.json','id','main');card=find(tab,'card.json','categoryName','Fixture');other=find(root,'tab.json','id','other')
-    if mode not in ('api','settings','detached'):
+    if mode not in ('api','settings','detached','pins'):
         save_store_settings(root.parent,settings,1,root,requested_path=card)
         if mode=='missing':shutil.rmtree(card)
         else:
@@ -233,6 +234,53 @@ def actual_case(source,case,mode):
                 result=subprocess.run([sys.executable,'-I','-B','-c',restart_code,str(Path(__file__).resolve().parent),str(source),str(root)],cwd=case,env=os.environ.copy(),capture_output=True,text=True,timeout=40)
                 assert result.returncode==0 and 'PEER_RESTART_PASS' in result.stdout,(result.stdout,result.stderr)
                 assert scan(root)==before
+            elif mode=='pins':
+                initial_state=expect(200,'load')['state'];pins_path=root/'_meta'/'pins.json'
+                assert initial_state['bookmarks']['pins']==[], 'Explicit empty pins revived a legacy bookmark flag'
+                pins_path.unlink()
+                absent=expect(200,'load')
+                assert [p['targetId'] for p in absent['state']['bookmarks']['pins']]==['old-a']
+                represented=copy.deepcopy(absent['state'])
+                pins=[
+                    {'id':'card-pin','targetType':'card','targetId':'main::Fixture','scopeType':'tab','order':0},
+                    {'id':'folder-pin','targetType':'folder','targetId':'main::Fixture::folder-a','scopeType':'card','order':1},
+                    {'id':'bookmark-pin','targetType':'bookmark','targetId':'old-a','scopeType':'folder','order':2},
+                ]
+                represented['bookmarks']['folders']['main::Fixture']={'nodes':[{'id':'folder-a','name':'Witness',
+                    'parentId':None,'order':0,'createdAt':'2026-01-01T00:00:00Z','updatedAt':'2026-01-01T00:00:00Z'}]}
+                represented['bookmarks']['pins']=pins
+                expect(200,'save',represented,absent['status']['generation'])
+                full=expect(200,'load')
+                assert full['state']['bookmarks']['pins']==pins
+                assert json.loads(pins_path.read_bytes())['pins']==pins
+                select(card);scoped=expect(200,'load')
+                assert scoped['state']['bookmarks']['pins']==pins
+                before=scan(root);dangling=copy.deepcopy(scoped['state'])
+                dangling['bookmarks']['folders']={}
+                code,refused=req('save',dangling,scoped['status']['generation'])
+                assert code!=200 and 'Folder Quick Pin target' in refused.get('error',''),refused
+                assert scan(root)==before and expect(200,'load')['status']['generation']==scoped['status']['generation']
+                scoped['state']['bookmarks']['links'][0]['title']='scope edit with three canonical pins'
+                expect(200,'save',scoped['state'],scoped['status']['generation'])
+                select(root);full=expect(200,'load')
+                assert full['state']['bookmarks']['pins']==pins
+                exact=pins_path.read_bytes();pins_path.write_bytes(b'{"schema":"unsupported","pins":[]}')
+                assert req('load')[0]!=200
+                pins_path.write_bytes(exact)
+                assert expect(200,'load')['state']['bookmarks']['pins']==pins
+                select(card);remove=expect(200,'load')
+                remove['state']['bookmarks']['folders']={}
+                remove['state']['bookmarks']['pins']=[{**pin,'order':i} for i,pin in enumerate((pins[0],pins[2]))]
+                expect(200,'save',remove['state'],remove['status']['generation'])
+                assert [p['id'] for p in expect(200,'load')['state']['bookmarks']['pins']]==['card-pin','bookmark-pin']
+                # Read-only compatibility for an already orphaned historical pin.
+                pins_path.write_text(json.dumps({'schema':'eveos.quick-pins.v1','pins':pins}),encoding='utf8')
+                prior=expect(200,'load');before=scan(root)
+                retarget=copy.deepcopy(prior['state']);retarget['bookmarks']['pins'][1]['targetId']='main::Fixture::other-folder'
+                assert req('save',retarget,prior['status']['generation'])[0]!=200 and scan(root)==before
+                prior['state']['bookmarks']['links'][0]['title']='unrelated edit, historical orphan retained'
+                expect(200,'save',prior['state'],prior['status']['generation'])
+                assert expect(200,'load')['state']['bookmarks']['pins']==pins
             elif mode=='detached':
                 from server_modules.eve_state_store_detached import FIELD, FILENAME, exact_wire
                 from server_modules.eve_state_store_layers import extract_layer_state
@@ -360,6 +408,7 @@ class ActualContracts(unittest.TestCase):
             bootstrap='import runpy,sys;sys.path.insert(0,sys.argv[1]);sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name="__main__")'
             result=subprocess.run([sys.executable,'-I','-B','-c',bootstrap,str(Path(__file__).resolve().parent),str(Path(__file__).resolve()),'--case',str(source),str(case),mode],cwd=case,env=env,capture_output=True,text=True,encoding='utf8',errors='replace',timeout=150)
             self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr);self.assertIn('ACTUAL_SCOPED_FACADE_PASS '+mode,result.stdout);print(result.stdout.strip(),flush=True)
+    def test_pins(self):self.run_case('pins')
     def test_detached(self):self.run_case('detached')
     def test_api(self):self.run_case('api')
     def test_old_moved(self):self.run_case('old-moved')

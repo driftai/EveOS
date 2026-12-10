@@ -2,10 +2,7 @@ import json
 import logging
 import time
 
-from server_modules.eve_state_store_files_pins import (
-    derive_quick_pins_from_links,
-    normalize_quick_pins,
-)
+from server_modules.eve_state_store_files_pins import normalize_quick_pins
 from server_modules.eve_state_store_files_shared import (
     connection_entry_id,
     load_json_file,
@@ -38,10 +35,13 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, st
         config = json.loads(config_file.read_text(encoding="utf-8"))
     audioflix = read_audioflix_state(meta_dir, config=config)
     config.pop("audioflix", None)
-    quick_pins = []
+    raw_pins = None
     if pins_file.exists():
-        pins_payload = load_json_file(pins_file, fallback={})
-        quick_pins = normalize_quick_pins((pins_payload or {}).get("pins"), links=None)
+        pins_payload = json.loads(pins_file.read_text(encoding="utf-8"))
+        if (not isinstance(pins_payload, dict) or pins_payload.get("schema", "eveos.quick-pins.v1") != "eveos.quick-pins.v1"
+                or not isinstance(pins_payload.get("pins"), list)):
+            raise ValueError("Invalid explicit Quick Pins representation")
+        raw_pins = pins_payload["pins"]
     knowledge = {"scopedStorage": {}}
     knowledge_file = store_root / "knowledge" / "scoped-storage.json"
     if knowledge_file.exists():
@@ -259,10 +259,8 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, st
 
         workspaces = merged_workspaces
 
-    if not quick_pins:
-        quick_pins = derive_quick_pins_from_links(links)
-    else:
-        quick_pins = normalize_quick_pins(quick_pins, links=links)
+    # Only a missing owner file permits recovery from historical link flags.
+    quick_pins = normalize_quick_pins(raw_pins, links=links)
 
     if not workspaces:
         workspaces = [{"id": "main", "name": "Main", "icon": "home"}]

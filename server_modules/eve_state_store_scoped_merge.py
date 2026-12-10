@@ -56,6 +56,37 @@ def _outside_order(full, selected):
     return result
 
 
+def _check_selected_folder_pin_targets(base, result, submitted_pins):
+    """Reject new dangling references, without repairing preexisting orphaned pins."""
+    selected = [pin for pin in submitted_pins if pin.get('targetType')=='folder']
+    if not selected:
+        return
+    from server_modules.eve_state_store_layers_folders import _folder_nodes_for_tree
+    from server_modules.eve_state_store_layers_pins import _pin_target_context
+    from server_modules.eve_state_store_layers_shared import _scoped_key
+
+    prior = {_wire(pin) for pin in base['bookmarks']['pins'] if pin.get('targetType')=='folder'}
+    indexed = {}
+    def matches(state,key,folder):
+        cache_key = (id(state),key)
+        if cache_key not in indexed:
+            tree = state['bookmarks']['folders'].get(key)
+            indexed[cache_key] = Counter(node.get('id') for node in _folder_nodes_for_tree(tree))
+        return indexed[cache_key][folder]
+    for pin in selected:
+        identity = pin.get('targetId')
+        require(isinstance(identity,str) and identity.count('::')>=2, 'Folder Quick Pin target is not exact')
+        target = _pin_target_context(pin)
+        key = _scoped_key(target['workspace_id'],target['category_name'])
+        folder = target['folder_id']
+        require(folder and identity==f'{key}::{folder}', 'Folder Quick Pin target is not exact')
+        after = matches(result,key,folder)
+        if after==1:
+            continue
+        require(after==0 and _wire(pin) in prior and matches(base,key,folder)==0,
+                'Folder Quick Pin target would be missing or ambiguous')
+
+
 def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='', extract=None, merge=None):
     """Use real layer semantics, but fail closed on loss, normalization or scope widening.
 
@@ -97,6 +128,7 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     result=deepcopy(base)
     for s,k in COLLECTIONS:result[s][k]=deepcopy(merged[s][k])
     _validate(result,full=True)
+    _check_selected_folder_pin_targets(base,result,incoming["bookmarks"]["pins"])
     after=project(result)
     for s,k in COLLECTIONS:
         require(_equal(after[s][k],incoming[s][k]), 'Scoped merge lost or changed input: '+k)
