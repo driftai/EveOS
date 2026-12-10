@@ -71,6 +71,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(compare_index_signal(original,dict(contract,domain=None))['result'],'UNKNOWN')
         self.assertEqual(compare_index_signal(group(consumer=reader.replace('return i','return i+1')),contract)
                          ['result'],'UNKNOWN')
+        split=compare_index_signal(group(consumer=reader.replace('window.','globalThis.')),contract)
+        self.assertEqual(split['result'],'UNKNOWN')
+        self.assertIn('same global receiver',split['reason'])
         self.assertEqual(compare_index_signal(group(producer=writer+' function extra() {}'),contract)
                          ['result'],'UNKNOWN')
         with self.assertRaisesRegex(ValueError,'Invalid index-signal'):
@@ -88,7 +91,7 @@ class Tests(unittest.TestCase):
 
         names=original['members']
         case=dict(key='index-contract',clause='contract-divergence',candidateGroup=original['id'],
-                  cells=[dict(path=n,revision='fixture-revision') for n in names],indexSignalContract=contract,
+                  cells=[dict(path=n,revision='fixture-revision') for n in names],indexSignalContract='contract.json',
                   disposition='compatible-interface',confidence='bounded-static',criticality='unreviewed',
                   tests=[], **dict.fromkeys(('population','responsibilities','contracts','sideEffects',
                                            'platformLimits','uncertainty','nextAction'),'Bounded fixture scope.'))
@@ -98,19 +101,27 @@ class Tests(unittest.TestCase):
              incoming={n:[] for n in names},memberships={n:[] for n in names},result=lambda **kw:kw)
         with tempfile.TemporaryDirectory() as scratch:
             r=Path(scratch).resolve()
-            (r/'contract.txt').write_bytes(b'Independent fixture-defined scope')
-            case['proofs']=[dict(path='contract.txt',sha256=sha((r/'contract.txt').read_bytes()))]
+            import json
             plan=r/'plan.json'
             payload=dict(schema=SCHEMA,commit=view.commit,tree=view.tree,scorecardSha256='pin',items=[case])
-            import json
-            plan.write_text(json.dumps(payload),encoding='utf8')
-            result=build(self.root,view,plan,r)
+            premise=dict(schema='eveos.dex.index-signal-premise.v1',candidateGroup=original['id'],required=contract,
+                         cellRevisions=[dict(id=n,revision='fixture-revision') for n in sorted(names)])
+            def replay(doc):
+                raw=json.dumps(doc).encode()
+                (r/'contract.json').write_bytes(raw)
+                case['proofs']=[dict(path='contract.json',sha256=sha(raw))]
+                plan.write_text(json.dumps(payload),encoding='utf8')
+                return build(self.root,view,plan,r)
+            result=replay(premise)
             self.assertEqual(result['findings'][0]['indexSignalComparison']['result'],'COMPATIBLE')
             self.assertEqual((result['authority'],result['admission']),('PRODUCER_ADVISORY','HELD'))
-            case['indexSignalContract']=dict(contract,requiredField='otherLimit')
-            plan.write_text(json.dumps(payload),encoding='utf8')
+            with self.assertRaisesRegex(ValueError,'exact group and revisions'):
+                replay(dict(premise,cellRevisions=[]))
             with self.assertRaisesRegex(ValueError,'contradicts'):
-                build(self.root,view,plan,r)
+                replay(dict(premise,required=dict(contract,requiredField='otherLimit')))
+            case['indexSignalContract'] = contract
+            with self.assertRaisesRegex(ValueError,'must name one pinned evidence'):
+                replay(premise)
 
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()

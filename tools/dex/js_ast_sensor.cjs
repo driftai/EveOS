@@ -114,7 +114,8 @@ function closedIndexRoot(tree) {
             bound?.type!=='MemberExpression' || bound.optional || bound.computed || bound.object.type!=='Identifier' ||
             bound.object.name!==policy.name || bound.property.type!=='Identifier') return null;
         return {node,shape:{kind:'integer-index-publisher',field:bound.property.name,upperInclusive:upper.operator==='<=',
-            lower:{value:lower.right.value,inclusive:lower.operator==='>='},integerOnly:guarded}};
+            lower:{value:lower.right.value,inclusive:lower.operator==='>='},integerOnly:guarded,
+            receiver:node.left.object.name}};
     }
     if (body.length===2 && body[0].type==='IfStatement' && body[1].type==='ReturnStatement') {
         const {test:node,consequent,alternate}=body[0], signal=globalBooleanSignal(node);
@@ -122,7 +123,8 @@ function closedIndexRoot(tree) {
         if (signal?.role==='compare' && signal.operator==='===' && signal.value===true && !alternate &&
             values.length===1 && values[0].type==='ReturnStatement' && isIndex(values[0].argument) &&
             body[1].argument?.type==='Literal' && body[1].argument.value===null) {
-            return {node,shape:{kind:'integer-index-selected-by-flag'}};
+            const access=booleanLiteral(node.right) ? node.left : node.right;
+            return {node,shape:{kind:'integer-index-selected-by-flag',receiver:access.object.name}};
         }
     }
     return null;

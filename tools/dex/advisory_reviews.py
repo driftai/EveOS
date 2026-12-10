@@ -117,9 +117,11 @@ def compare_index_signal(group, binding):
     if len(writes)!=1 or len(reads)!=1 or writes[0]['cell']==reads[0]['cell']:
         return unknown('The bounded scope does not have one exact publisher and consumer.')
     produced=writes[0].get('closedIndexShape',{})
-    if produced.get('kind')!='integer-index-publisher' or reads[0].get('closedIndexShape',{}).get(
-            'kind')!='integer-index-selected-by-flag':
+    consumer=reads[0].get('closedIndexShape',{})
+    if produced.get('kind')!='integer-index-publisher' or consumer.get('kind')!='integer-index-selected-by-flag':
         return unknown('The exact wrapper, value, or consumer syntax is unsupported.')
+    if produced.get('receiver') not in ('window','globalThis') or produced['receiver']!=consumer.get('receiver'):
+        return unknown('The same global receiver is not established by the exact wrappers.')
     if produced['field']!=binding['requiredField']:
         return unknown('No proven relation between distinct configuration properties.')
     if finite:
@@ -138,6 +140,21 @@ def compare_index_signal(group, binding):
         result['witness']=dict(index='configured-limit',producerAllows=produced['upperInclusive'],
                                consumerRequires=binding['upperInclusive'])
     return result
+
+
+def index_contract_premise(root, proofs, path, group, cells):
+    """Bind required domain/predicate to the reviewed evidence, not the plan author's inline claim."""
+    matches=[proof for proof in proofs if proof['path']==path]
+    require(isinstance(path,str) and len(matches)==1,'Index-signal premise must name one pinned evidence file')
+    claim=matches[0]
+    raw=read_bounded(root/claim['path'])
+    require(sha(raw)==claim['sha256'],'Index-signal premise evidence changed')
+    data=json.loads(raw,object_pairs_hook=unique_fields)
+    expected=sorted((dict(id=row['id'],revision=row['revision']) for row in cells),key=lambda row:row['id'])
+    require(isinstance(data,dict) and set(data)=={'schema','candidateGroup','cellRevisions','required'}
+            and data['schema']=='eveos.dex.index-signal-premise.v1' and data['candidateGroup']==group
+            and data['cellRevisions']==expected,'Index-signal premise does not bind the exact group and revisions')
+    return data['required'],claim
 
 
 def build(repo, view, plan, evidence_root):
@@ -179,7 +196,8 @@ def build(repo, view, plan, evidence_root):
             require(clause=='contract-divergence' and group is not None
                     and groups[group]['kind']=='boolean-signal-contract' and not repair,
                     'Index-signal comparison needs the exact candidate group')
-            comparison=compare_index_signal(groups[group],item['indexSignalContract'])
+            premise,proof=index_contract_premise(root,proofs,item['indexSignalContract'],group,cells)
+            comparison=dict(compare_index_signal(groups[group],premise),premiseEvidence=proof)
             require(disposition=={'COMPATIBLE':'compatible-interface','DIVERGENT':'contract-divergence',
                                   'UNKNOWN':'unresolved'}[comparison['result']],
                     'Advisory disposition contradicts the bounded index-signal comparison')
