@@ -130,7 +130,7 @@ def literal_cli_options(source):
             pass
         case _:
             return None
-    parsers = {}
+    parsers, forwarding = {},set()
     for statement in steps:
         match statement:
             case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
@@ -141,12 +141,24 @@ def literal_cli_options(source):
             case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver),attr='add_argument'),
                                         args=args,keywords=keywords)) if receiver in parsers:
                 if (not args or any(not isinstance(a,ast.Constant) or not isinstance(a.value,str) for a in args)
-                        or any(k.arg is None or not isinstance(k.value,ast.Constant) for k in keywords)):
+                        or any(k.arg is None or not isinstance(k.value,ast.Constant) and not forwards_args(k)
+                               for k in keywords)):
                     return None
+                if any(forwards_args(k) for k in keywords):
+                    forwarding.add(receiver)
                 parsers[receiver].update(a.value for a in args if a.value.startswith('--'))
             case _:
                 return None
-    return parsers.get(owner)
+    return (parsers[owner],owner not in forwarding) if owner in parsers else None
+
+
+def forwards_args(keyword):
+    if keyword.arg!='nargs':
+        return False
+    match keyword.value:
+        case ast.Constant(value='...'|'A...') | ast.Attribute(value=ast.Name(id='argparse'),attr='REMAINDER'|'PARSER'):
+            return True
+    return False
 
 
 def documented_long_options(args):
@@ -191,10 +203,11 @@ def command_references(lines, exact, read):
             if options is None:
                 options, declared = set(LONG_OPTION.findall(match['args'])), None
             if options:
-                observed = options & declared if declared is not None else set()
+                declared, exhaustive = declared if declared is not None else (set(),False)
+                observed = options & declared
                 unresolved = options-observed
-                # argparse permits abbreviations by default for the bounded parser shape.
-                unknown = (unresolved if declared is None else
+                # A remainder may forward option-looking tokens; default argparse also permits prefixes.
+                unknown = (unresolved if not exhaustive else
                            {name for name in unresolved if any(flag.startswith(name) for flag in declared)})
                 results.append(dict(path=path,line=number,options=sorted(options),
                     observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))

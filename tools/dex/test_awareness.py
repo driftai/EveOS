@@ -339,6 +339,16 @@ class BrowserCaseContinuityTests(unittest.TestCase):
 
             self.assertEqual(set(produce(target,registry)['units']),
                              {row['newUnit'] for row in continuity['added']+continuity['moved']}|{'store-case-1'})
+            probe=probes['store']
+            edited=commit({registry:json.dumps(cases),probe:'// changed owned browser probe bytes\n'})
+            report=change_report(repo,edited,probe_packet,dict(scopes=[row]))
+            edited_row=report['rows'][0]
+            same_names=edited_row['registeredBrowserCaseContinuity']
+            self.assertEqual(edited_row['changedDependencies'],[probe])
+            self.assertEqual(same_names['unchangedOrdinalCount'],len(clause['measurement']))
+            self.assertFalse(same_names['wholeAssessmentCarried'] or same_names['outcomeEvidenceCarried'])
+            self.assertEqual(report['assessmentsReused'],0)
+
             damaged_lane=next(lane for lane,probe in probes.items() if probe!=probes['store'])
             damaged=commit({registry:json.dumps({**cases,damaged_lane:['duplicated','duplicated']})})
             with self.assertRaisesRegex(ValueError,'Malformed browser case population'):

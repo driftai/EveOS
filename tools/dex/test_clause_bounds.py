@@ -13,6 +13,29 @@ from role_obligations import explicit_targets, registrations
 from snapshot import snapshot
 
 
+class CommandDeclarationBounds(unittest.TestCase):
+    def test_forwarded_remainder_does_not_create_an_absent_option_finding(self):
+        import argparse
+        from documentation_observations import command_references
+
+        path='tools/launcher.py'
+        parser=argparse.ArgumentParser(exit_on_error=False)
+        parser.add_argument('--label')
+        parser.add_argument('task')
+        parser.add_argument('tail',nargs=argparse.REMAINDER)
+        self.assertEqual(parser.parse_args(['run','--draft']).tail,['--draft'])
+        self.assertIsNone(parser.parse_args(['run','--label=okay']).label)
+        self.assertEqual(parser.parse_args(['--label=--draft','run']).label,'--draft')
+        for mode in ("'...'",'argparse.REMAINDER'):
+            source=("import argparse\np=argparse.ArgumentParser()\np.add_argument('--label')\n"
+                    f"p.add_argument('task')\np.add_argument('tail',nargs={mode})\np.parse_args()")
+            lines=[f'python {path} run --draft',f'python {path} --label="--draft" run',
+                   f'python {path} --draft run',f'python {path} run -- --draft']
+            rows=command_references(lines,{path:{'mode':'100644'}},lambda _: source)
+            self.assertEqual([(r['line'],r['observed'],r['absent'],r['unconfirmed']) for r in rows],
+                             [(1,[],[],['--draft']),(2,['--label'],[],[]),(3,[],[],['--draft'])])
+
+
 def bundles(entries, commit='a'*40, tree='b'*40):
     cr=[]; rr=[]; fr=[]
     for i,e in enumerate(entries):
