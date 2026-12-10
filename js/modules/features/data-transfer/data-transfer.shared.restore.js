@@ -37,8 +37,10 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     // same owners and epoch between acknowledgements; it cannot roll back them.
     function restoreOwnerFence() {
         const pointers = () => {
-            const { EveAudioflixState: audio, EveLibrary: library, EveDataStore: store } = window;
-            return [window.EveCoreStorage, window.IDBStore, window.EveStorageRuntime, window.saveData, window.saveConfig,
+            const { EveAudioflixState: audio, EveLibrary: library, EveDataStore: store,
+                EveCoreStorage: storage, EveStorageRuntime: runtime } = window;
+            return [storage, window.IDBStore, runtime, window.saveData, window.saveConfig,
+                storage?._idbKey, runtime?.captureOrdinaryWriteIntent, runtime?.isOrdinaryWriteIntentCurrent,
                 audio, audio?.flush, library, library?.Storage, library?.Storage?.saveLibrary,
                 library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow,
                 store?.ModularSync?.captureRestoreGeneration, store?.ModularSync?.getStoreOperationMode];

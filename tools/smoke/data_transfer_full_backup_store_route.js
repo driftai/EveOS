@@ -236,6 +236,31 @@ async function checkRestoreAcknowledgements(context, metrics) {
         && configWrites === prior[0] + 1 && connectionWrites === prior[1] + 1,
         'own Store advancement after local acknowledgements permits one restore completion');
     check(seenGeneration === 'original-generation', 'restore synced using its original Store generation');
+
+    // A partial restore must not proceed under replaced lease methods even
+    // when the runtime object itself and the captured verifier still look valid.
+    const storage = {_idbKey: key => 'core_'+key};
+    const token = {};
+    const runtime = {EVE_CONFIG_KEY:'config',captureOrdinaryWriteIntent:() => token,
+        isOrdinaryWriteIntentCurrent: candidate => candidate===token};
+    window.EveCoreStorage = storage;
+    window.EveStorageRuntime = runtime;
+    for (const [owner, method] of [[storage,'_idbKey'],[runtime,'captureOrdinaryWriteIntent'],
+        [runtime,'isOrdinaryWriteIntentCurrent']]) {
+        const original = owner[method];
+        const before = [configWrites, connectionWrites, metrics.syncCalls, reloads];
+        generation = 'original-generation';
+        window.saveData = async () => { owner[method] = (...args) => original(...args); return true; };
+        try {
+            const result = await restore();
+            check(result.ok === false && configWrites === before[0] && connectionWrites === before[1]
+                && metrics.syncCalls === before[2] && reloads === before[3],
+                'replacement lease method stopped partial restore: '+method);
+        } finally { owner[method] = original; }
+    }
+    generation = 'original-generation';
+    window.saveData = async () => true;
+    check((await restore()).ok === true, 'unchanged intent methods still allow restore completion');
 }
 
 async function checkMissingRestoreCoordinator() {
