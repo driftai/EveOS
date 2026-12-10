@@ -39,27 +39,32 @@
                 const state = sync.state, review = await reviewedSelectionLocal(options);
                 if (!review) return selectionFail();
                 const { record, observed, after } = review, storage = window.EveCoreStorage;
-                if (window.EveAudioflixState || !sync.transactionEquivalent(JSON.parse(after.json), observed.state)
-                    || typeof storage?.captureOwnerPersistence !== 'function'
-                    || typeof storage?.flushReviewedLegacyOwners !== 'function') return selectionFail();
+                const capture = storage?.captureOwnerPersistence, flush = storage?.flushReviewedLegacyOwners;
+                const verify = storage?.verifyOwnerPersistence;
+                const sameOwner = () => !window.EveAudioflixState && window.EveCoreStorage === storage
+                    && sync.state === state && storage?.captureOwnerPersistence === capture
+                    && storage?.flushReviewedLegacyOwners === flush && storage?.verifyOwnerPersistence === verify;
+                if (!sameOwner() || !sync.transactionEquivalent(JSON.parse(after.json), observed.state)
+                    || [capture,flush,verify].some(method => typeof method !== 'function')) return selectionFail();
                 state.transactionConflict = 'selection-owner-persistence-pending';
-                const expected = storage.captureOwnerPersistence();
-                if (!expected) return selectionFail();
-                const acknowledged = await storage.flushReviewedLegacyOwners(expected,record,lease,
-                    () => window.EveCoreStorage === storage && sync.state === state && state.localStateEpoch === review.epoch);
-                if (acknowledged?.ok !== true || acknowledged.keysVerified !== 7 || acknowledged.passes !== 2) return selectionFail();
+                const expected = capture.call(storage);
+                if (!expected || !sameOwner()) return selectionFail();
+                const acknowledged = await flush.call(storage,expected,record,lease,
+                    () => sameOwner() && state.localStateEpoch === review.epoch);
+                if (!sameOwner() || acknowledged?.ok !== true || acknowledged.keysVerified !== 7
+                    || acknowledged.passes !== 2) return selectionFail();
                 // Owner save events may advance the local epoch. Reacquire the
                 // complete target and journal witness rather than accepting the old one.
                 const fresh = await reviewedSelectionLocal(options);
-                if (!fresh || !samePending(fresh.record, record) || !selectionSame(after, fresh.after)
+                if (!sameOwner() || !fresh || !samePending(fresh.record, record) || !selectionSame(after, fresh.after)
                     || fresh.observed.token !== observed.token
                     || !sync.transactionEquivalent(JSON.parse(fresh.after.json), fresh.observed.state)) return selectionFail();
-                const persisted = await storage.verifyOwnerPersistence(expected);
+                const persisted = await verify.call(storage,expected);
                 const final = await reviewedSelectionLocal(options);
-                if (persisted?.ok !== true || persisted.keysVerified !== 7 || persisted.passes !== 2 || !final
+                if (!sameOwner() || persisted?.ok !== true || persisted.keysVerified !== 7 || persisted.passes !== 2 || !final
                     || !samePending(final.record, record) || !selectionSame(fresh.after, final.after)
                     || final.epoch !== fresh.epoch
-                    || JSON.stringify(storage.captureOwnerPersistence()) !== JSON.stringify(expected)) return selectionFail();
+                    || JSON.stringify(capture.call(storage)) !== JSON.stringify(expected) || !sameOwner()) return selectionFail();
                 // Keep the original wire. This does not attest AudioFlix mirrors,
                 // nonparticipating tabs or complete dashboard boot hydration.
                 return { ok: true, ownersPersisted: true, requiresReconciliation: true, id: record.id, generation: observed.token };

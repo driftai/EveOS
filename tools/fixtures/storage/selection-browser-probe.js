@@ -59,11 +59,21 @@ window.runProbe = async function () {
   check('selection-already-applied-no-replay',again.ok&&again.applied===false&&applies===2&&commits()===1);
   check('selection-owner-flush-missing-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);
   // This lane tests the orchestration, not the owner implementation (core-persist owns that proof).
-  const ownerExpected={fixture:true};let mode='refuse';window.EveCoreStorage={captureOwnerPersistence:()=>ownerExpected,
-   flushReviewedLegacyOwners:async()=>{if(mode==='drift')edit('during-owner-flush');return {ok:mode!=='refuse',keysVerified:7,passes:2};},
+  const ownerExpected={fixture:true};let mode='refuse';
+  const owner=window.EveCoreStorage={captureOwnerPersistence:()=>ownerExpected,
+   flushReviewedLegacyOwners:async()=>{
+    if(mode==='drift')edit('during-owner-flush');
+    if(mode==='replace-readback')owner.verifyOwnerPersistence=async()=>({ok:true,keysVerified:7,passes:2});
+    return {ok:mode!=='refuse',keysVerified:7,passes:2};
+   },
    verifyOwnerPersistence:async()=>({ok:mode!=='readback',keysVerified:7,passes:2})};
+  const verify=owner.verifyOwnerPersistence;
   check('selection-owner-flush-refusal-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&(await ns.inspectTransactionRecovery()).pending?.id===saved.id);
-  mode='readback';check('selection-owner-flush-readback-held',!(await ns.persistReviewedSelectionOwners(choice)).ok);
+  mode='readback';const refusedReadback=!(await ns.persistReviewedSelectionOwners(choice)).ok;
+  mode='replace-readback';const refusedReplacement=!(await ns.persistReviewedSelectionOwners(choice)).ok;
+  owner.verifyOwnerPersistence=verify;
+  check('selection-owner-flush-readback-held',refusedReadback&&refusedReplacement
+   &&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire);
   mode='drift';check('selection-owner-flush-target-drift-held',!(await ns.persistReviewedSelectionOwners(choice)).ok&&marker(local)==='during-owner-flush');
   await canonical();mode='pass';const persisted=await ns.persistReviewedSelectionOwners(choice);
   check('selection-owner-flush-qualified-journal-retained',persisted.ok&&persisted.ownersPersisted&&persisted.requiresReconciliation&&(await ns.inspectTransactionRecovery({includeWire:true})).pending.wire===saved.wire&&commits()===1&&applies===2);
