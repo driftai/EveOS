@@ -383,13 +383,21 @@ def change_report(repo, target, packet, scope, *, execution=()):
         clause = cell.get('clauses',{}).get(row['kind'],{})
         if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
             result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact)
-        link_checks = []
+        link_checks, unverified = [], None
         if path in exact and row['kind'] in ('categorization','documentation-vitality','dead-file') and exact[path] == row['dependencies'].get(path):
             for unit,subject in sorted(clause.get('subjects',{}).items()):
                 guide = subject['path']
                 if (not unit.startswith('documentation-entry-') or guide == path or guide not in changed
                         or guide not in row['dependencies'] or PurePosixPath(guide).suffix.lower() != '.md'
                         or clause.get('observations',{}).get(unit,{}).get('result') != 'PASS'):
+                    continue
+                if unverified is None:
+                    from invalidation import unverified_markdown_link_evaluators
+                    unverified = unverified_markdown_link_evaluators(repo,row['dependencies'],exact)
+                if unverified:
+                    link_checks.append(dict(unit=unit,guide=guide,destination=path,currentGuide=exact.get(guide),
+                        currentLines=[],state='RECHECK_REQUIRED',changedOrUnverifiedEvaluators=unverified,
+                        originalScopeFingerprint=sha(canonical(row)),wholeAssessmentCarried=False))
                     continue
                 hits = lambda links: [hit['line'] for hit in links if hit['destination']==path
                                       and hit['result']=='PASS' and not hit.get('fragment')]

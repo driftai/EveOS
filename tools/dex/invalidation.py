@@ -140,6 +140,21 @@ def plan(old,new):
                 completeness='UNPROVEN' if changed else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
 
 
+def unverified_markdown_link_evaluators(repo, prior, current):
+    """Fence exact-link rechecks when the native Markdown method is not comparable."""
+    from cohort_populations import DOC_POLICY, FRAGMENT_POLICY, require_evaluator
+    unverified = []
+    for path in (DOC_POLICY, FRAGMENT_POLICY):
+        if not prior.get(path) or prior[path] != current.get(path):
+            unverified.append(path)
+            continue
+        try:
+            require_evaluator(repo,current,path)
+        except (ValueError,OSError,CalledProcessError):
+            unverified.append(path)
+    return unverified
+
+
 def markdown_consumers(repo, commit, path, objects):
     """Find tracked, literal references outside the documentation formats."""
     name = Path(path).name

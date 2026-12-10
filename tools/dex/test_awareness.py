@@ -134,6 +134,64 @@ class AwarenessTests(unittest.TestCase):
 
 
 class RuntimeInputContinuityTests(unittest.TestCase):
+    def test_unfamiliar_mixed_graph_prioritizes_only_affected_runtime_witness(self):
+        from cell_review import canonical, sha
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        left,right,adapter,leaf,shared=(f'mixed/{name}.js' for name in
+                                       ('weekly','monthly','adapter','calendar','currency'))
+        sources={
+            left:b'import "./adapter.js"; import "./currency.js";\n',
+            right:b'import "./currency.js";\n',
+            adapter:b'import "./calendar.js";\n',
+            leaf:b'export const cutoff = 17;\n',
+            shared:b'export const units = 100;\n',
+        }
+        for path,raw in sources.items():
+            fixture.write(path,raw)
+        fixture.git('add',*sources)
+        fixture.git('commit','-qm','Two consumers sharing one stable input')
+        base,tree,entries=snapshot(fixture.root)
+        ids={e.path:str(uuid.uuid5(uuid.NAMESPACE_URL,e.path)) for e in entries}
+        objects={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        before=build_graph(fixture.root,base,seed(base,tree,entries,ids),None)
+        closures={left: (left,adapter,leaf,shared),right: (right,shared)}
+        receipts={subject:canonical(dict(dependencies={p:objects[p]['oid'] for p in closure}))
+                  for subject,closure in closures.items()}
+        pins={subject:sha(raw) for subject,raw in receipts.items()}
+        cells=[dict(id=ids[subject],path=subject,clauses={'dead-code':dict(observations={
+            'statement-1':dict(runtimeWitnesses=[dict(receiptSha256=pins[subject])])})}) for subject in closures]
+        direct={left:(left,adapter,shared),right:(right,shared)}
+        rows=[dict(id=ids[subject],kind='dead-code',applicability='eligible',
+                   dependencies={p:objects[p] for p in paths}) for subject,paths in direct.items()]
+        fixture.write(leaf,b'export const cutoff = 18;\n')
+        fixture.git('add',leaf)
+        fixture.git('commit','-qm','Update only weekly calendar closure')
+        target,tree,entries=snapshot(fixture.root)
+        after=build_graph(fixture.root,target,seed(target,tree,entries,ids),None)
+        effect=plan(before,after)
+        self.assertEqual(effect['changedIds'],[ids[leaf]])
+        self.assertEqual({r['path'] for r in effect['candidates']},{left,adapter,leaf})
+        self.assertEqual(effect['qualification'],'NOT_QUALIFIED')
+        report=change_report(fixture.root,target,dict(commit=base,cells=cells),dict(scopes=rows),
+                             execution=[(pins[p],raw) for p,raw in receipts.items()])
+        by_id={r['id']:r for r in report['rows']}
+        self.assertEqual((report['gitEvidenceReused'],report['assessmentsReused']),(2,0))
+        for subject,expected in [(left,'RECHECK_REQUIRED'),(right,'HAS_UNCHANGED_INPUT_WITNESS')]:
+            result=by_id[ids[subject]]
+            self.assertEqual(result['changedDependencies'],[])
+            self.assertEqual(result['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
+            continuity=result['runtimeWitnessContinuity']
+            self.assertFalse(continuity['wholeAssessmentCarried'])
+            self.assertEqual(continuity['units'],{'statement-1':expected})
+            pinned=continuity['receipts'][pins[subject]]
+            self.assertEqual(pinned['changedInputs'],[leaf] if subject==left else [])
+            self.assertEqual(pinned['state'],
+                             'RECHECK_REQUIRED' if subject==left else 'EXACT_INPUT_OBJECTS_UNCHANGED')
+
     def test_changed_indirect_runtime_input_invalidates_only_its_witness(self):
         from cell_review import canonical, sha
         from test_dex import GenesisContract

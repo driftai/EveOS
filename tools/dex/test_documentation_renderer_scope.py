@@ -2,7 +2,7 @@
 import unittest
 
 import test_dex
-from snapshot import snapshot
+from snapshot import git, snapshot
 
 from documentation_observations import BACKTICK, command_references, link_destinations, observations
 from pathlib import Path
@@ -98,14 +98,17 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         guide,path='docs/index.md','docs/README.md'
+        evaluators=('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py')
+        for evaluator in evaluators:
+            fixture.write(evaluator,(Path(__file__).resolve().parents[2]/evaluator).read_bytes())
         fixture.write(guide,b'# Index\n\n[Guide](README.md)\n')
-        fixture.git('add',guide)
+        fixture.git('add',guide,*evaluators)
         fixture.git('commit','-qm','Tracked discovery')
         base,_,entries=snapshot(fixture.root)
         objects={entry.path:dict(oid=entry.oid,mode=entry.mode) for entry in entries}
         unit='documentation-entry-1'
         clause=dict(subjects={unit:dict(path=guide)},observations={unit:dict(result='PASS')})
-        row=dict(id='doc',kind='categorization',applicability='eligible',dependencies={p:objects[p] for p in (guide,path)})
+        row=dict(id='doc',kind='categorization',applicability='eligible',dependencies={p:objects[p] for p in (guide,path,*evaluators)})
         packet=dict(commit=base,cells=[dict(id='doc',path=path,clauses={'categorization':clause})])
 
         def revise(name,body):
@@ -122,10 +125,25 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         proof=stable['trackedMarkdownLinkContinuity'][0]
         self.assertEqual((proof['state'],proof['currentLines']),('LINK_RECONFIRMED',[5]))
         self.assertFalse(proof['wholeAssessmentCarried'])
+        unpinned=dict(row,dependencies={p:objects[p] for p in (guide,path)})
+        report=change_report(fixture.root,'HEAD',packet,dict(scopes=[unpinned]))
+        self.assertEqual(report['rows'][0]['trackedMarkdownLinkContinuity'][0]['state'],'RECHECK_REQUIRED')
         missing=revise(guide,b'# Index\n\n~~~text\n[Example](README.md)\n~~~\n')
         self.assertEqual(missing['trackedMarkdownLinkContinuity'][0]['state'],'RECHECK_REQUIRED')
         changed=revise(path,b'# Changed target\n')
         self.assertNotIn('trackedMarkdownLinkContinuity',changed)
+
+        evaluator=evaluators[1]
+        # Restore the exact original target and alter both a guide and its parser dependency.
+        fixture.write(path,git(fixture.root,'cat-file','blob',objects[path]['oid']))
+        fixture.write(guide,b'# Revised index\n\n[Guide](README.md)\n')
+        fixture.git('add',path,guide)
+        changed_method=revise(evaluator,b'# Changed fragment evaluator\n')
+        proof=changed_method['trackedMarkdownLinkContinuity'][0]
+        self.assertEqual(proof['state'],'RECHECK_REQUIRED')
+        self.assertEqual(proof['changedOrUnverifiedEvaluators'],[evaluator])
+        self.assertEqual(proof['currentLines'],[])
+        self.assertFalse(proof['wholeAssessmentCarried'])
 
     def test_data_exclusion_requires_exact_declaration_and_consumers(self):
         from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
