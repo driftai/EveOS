@@ -53,6 +53,8 @@ def path_object(repo, commit, path):
 
 def restoration_proofs(repo, base, sides, witnesses):
     """Prove exact revival and uninterrupted same-path, same-mode edits in draft history."""
+    from cell_review_policy import read_json
+
     accepted, chains, evidence = set(), {}, []
     original = {r['id']:r for r in base['records'] if r['state']=='retired'}
     for side, uid, path, draft_file, digest in witnesses:
@@ -78,10 +80,7 @@ def restoration_proofs(repo, base, sides, witnesses):
                 raise ValueError('Restoration witness does not reach verified branch tip')
             chains[index] = chain
         chain = chains[index]
-        raw = Path(draft_file).read_bytes()
-        if hashlib.sha256(raw).hexdigest()!=digest:
-            raise ValueError('Restoration draft SHA-256 mismatch')
-        draft = validate(json.loads(raw))
+        draft = validate(read_json(Path(draft_file).absolute(), digest))
         restored = draft['commit']
         if restored not in chain:
             raise ValueError('Restoration commit must be an exact object on the witnessed branch')

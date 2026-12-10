@@ -341,6 +341,13 @@ class GitRestorationContract(unittest.TestCase):
         self.assertFalse(output.exists())
 
         witness = binding('revival',restored)
+        ambiguous = fx.base/'ambiguous-restoration.json'
+        ambiguous.write_bytes(canonical(restored).replace(b'{',b'{"records":[],',1))
+        result,rejected = run('ambiguous-restoration',(*witness[:-2],str(ambiguous),
+                              hashlib.sha256(ambiguous.read_bytes()).hexdigest()))
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Duplicate',result.stderr+result.stdout)
+        self.assertFalse(rejected.exists())
         other_id = dict(restored,records=[dict(r,id=str(uuid.uuid4())) if r['id']==uid else r
                                           for r in restored['records']])
         result,output = run('verified',witness)
