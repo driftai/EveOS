@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from advisory import SCHEMA, candidates, storage_write_groups
 from advisory_health import aggregate, bounds, scope_bounds
@@ -165,6 +166,21 @@ class AdvisoryTests(unittest.TestCase):
             unrelated,_,_=commit('Unrelated revision')
             (repo/'dependent.py').write_bytes(b'x=2\n')
             dependent,_,_=commit('Registered input revision')
+            unchanged=SimpleNamespace(commit=unrelated,rows={'s':row},candidates={'groups':[]},
+                graph={'commit':unrelated},summary={'advisory':{'runtimeIdentity':'B'}},
+                result=lambda **fields:fields)
+            prior.graph={'commit':before}
+            prior.candidates={'groups':[]}
+            prior.summary={'advisory':{'runtimeIdentity':'A'}}
+            # Stub only graph candidate discovery; the advisory consumer and
+            # both immutable Git fixture input checks still run normally.
+            with patch('advisory_query.plan',return_value={'candidates':[]}):
+                replay=compare(repo,prior,unchanged)
+            observed=replay['nativeContractContinuity']['observations'][0]
+            self.assertEqual(observed['registeredInputCheck'],'EXACT_REGISTERED_INPUTS_UNCHANGED')
+            self.assertEqual(observed['executionComparability'],'NOT_ESTABLISHED')
+            self.assertEqual(observed['state'],'HISTORICAL_ONLY')
+            self.assertEqual(replay['semanticReuseApproved'],0)
             for target,state in [(unrelated,'EXACT_REGISTERED_INPUTS_UNCHANGED'),
                                  (dependent,'REGISTERED_INPUTS_CHANGED')]:
                 current=SimpleNamespace(commit=target,rows={'s':row})
@@ -180,6 +196,12 @@ class AdvisoryTests(unittest.TestCase):
             removed,_,_=commit('Retire fixture registration')
             self.assertEqual(native_contract_changes(prior,SimpleNamespace(commit=removed,rows={'s':row}),
                 repo=repo)['observations'][0]['registeredInputCheck'],'REGISTRATION_REMOVED')
+            (repo/'dependent.py').write_bytes(b'x=1\n')
+            (repo/CATALOG).write_bytes(canonical(dict(schema='eveos.dex.qualification-observations.v1',
+                fixtures={'demo':dict(policy,dependencies=['dependent.py','unrelated.py'])})))
+            expanded,_,_=commit('Require another already tracked input')
+            self.assertEqual(native_contract_changes(prior,SimpleNamespace(commit=expanded,rows={'s':row}),
+                repo=repo)['observations'][0]['registeredInputCheck'],'REGISTERED_INPUTS_CHANGED')
             prior.rows['s']['advisory']['nativeContracts'][0]['dependenciesSha256']='0'*64
             invalid=native_contract_changes(prior,current,repo=repo)['observations'][0]
             self.assertEqual(invalid['registeredInputCheck'],'UNVERIFIED')

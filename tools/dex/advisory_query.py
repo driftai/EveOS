@@ -208,6 +208,7 @@ def native_contract_changes(earlier, current, *, repo=None):
         else:
             state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
         changes.append(dict(currentQualificationCarried=False,
+                            executionComparability='NOT_ESTABLISHED',
                             **({'registeredInputCheck':checked[key]} if key in checked else {}),
                             id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
                             priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
