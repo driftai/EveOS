@@ -9,6 +9,27 @@ const coreRows=()=>[
  ['eveV22Config',{theme:'dark',marker:'core-durable',audioflix:{music:[{id:'core-audio',title:'Core audio'}]}}]
 ];
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+async function legacyJsonMigration(check){
+ const storage=window.EveCoreStorage,db=window.IDBStore,key='fixture-json-migration',physical='core_'+key;
+ const options={legacyKeys:[key],preferNonEmptyLegacy:true},legacy={owner:'legacy'},winner={owner:'newer'};
+ const get=db.get;
+ try {
+  localStorage.setItem(key,JSON.stringify(legacy));
+  await db.set(physical,{});
+  db.get=async function(k){
+   const observed=await get.call(this,k);
+   if(k===physical){db.get=get;await db.set(physical,winner);}
+   return observed;
+  };
+  await storage.loadJson(key,null,options);
+  await storage._writeQueue[key];
+  check('core-migration-retains-competing-owner',equal(await db.get(physical),winner)&&equal(JSON.parse(localStorage.getItem(key)),legacy));
+  await db.set(physical,{});
+  check('core-migration-uncontested-load',equal(await storage.loadJson(key,null,options),legacy));
+  await storage._writeQueue[key];
+  check('core-migration-retired-after-durable-ack',equal(await db.get(physical),legacy)&&localStorage.getItem(key)===null);
+ } finally {db.get=get;localStorage.removeItem(key);await db.remove(physical);}
+}
 async function coreReadback(check,prefix){
  const storage=window.EveCoreStorage;
  check(prefix+'-idb-ready',await storage.canUseIndexedDb());
@@ -173,6 +194,7 @@ window.runProbe=async function(){
  try{
   const storage=window.EveCoreStorage;check('core-owner-ready',!!storage&&typeof saveData==='function'&&typeof saveConfig==='function'&&await storage.canUseIndexedDb());
   check('core-fresh-no-seed',(await window.IDBStore.get('core_eveV22Data'))===undefined);
+    await legacyJsonMigration(check);
   const values=coreRows();[window.links,window.bookmarkFolders,window.quickPins,window.constellationDetachedChains,window.config]=values.map(x=>x[1]);
   const original=storage.saveJson;let attempts=0;storage.saveJson=function(key,...args){if(key==='eveV22BookmarkFolders'&&++attempts===1)return Promise.resolve(false);return original.call(this,key,...args);};
   try{

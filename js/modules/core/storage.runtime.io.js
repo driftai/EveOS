@@ -15,21 +15,35 @@
         return value !== undefined && value !== null && String(value || '').trim() !== '';
     }
 
-    function readFirstLegacyJson(storage, legacyKeys, defaultValue) {
-        for (let index = 0; index < legacyKeys.length; index += 1) {
-            const legacyKey = legacyKeys[index];
-            if (!legacyKey) continue;
+    function readFirstLegacyJson(legacyKeys, defaultValue) {
+        for (const key of legacyKeys) {
+            if (!key) continue;
             try {
-                if (localStorage.getItem(legacyKey) == null) continue;
-            } catch (error) {
-                continue;
-            }
-            return {
-                found: true,
-                value: storage._readLocalJson(legacyKey, defaultValue)
-            };
+                const raw = localStorage.getItem(key);
+                if (raw === null) continue;
+                const decoded = runtime.smartDecompress(raw, null);
+                if (typeof decoded === 'string') return {key, raw, value:JSON.parse(decoded)};
+            } catch { /* Unreadable or malformed copies must not become migration inputs. */ }
         }
-        return { found: false, value: cloneStoredValue(defaultValue) };
+        return {value:cloneStoredValue(defaultValue)};
+    }
+
+    // Migrate only the observed predecessor. A refused compare never writes
+    // to the fallback or retires its source. Unread alternative copies stay put.
+    function migrateLegacyJson(storage, storageKey, legacy, db, predecessor, options) {
+        const physical = storage._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(physical);
+        const current = () => window.IDBStore === db && runtime.isOrdinaryWriteIntentCurrent(intent,physical)
+            && localStorage.getItem(legacy.key) === legacy.raw;
+        const same = value => value === undefined || predecessor === undefined
+            ? value === predecessor : ownerWire(value) === ownerWire(predecessor);
+        return storage._enqueueWrite(storageKey, async () => {
+            if (window.__eveCoreStartupAdmissionRequired && !window.__eveCoreDataLoaded
+                && (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission())) return false;
+            if (!current() || !await db.setIf(physical,legacy.value,value=>current()&&same(value),
+                {requireSelectionAdmission:true})) return false;
+            return runtime.withAcknowledgedLocalGuard(db, () => current() && storage._finishAcknowledgedJson(
+                storageKey,[legacy.key],options.mirrorLocalKey,options.mirrorValue,options.mirrorPruneRatio || 0.1),intent,physical);
+        }).catch(() => false);
     }
 
     // Exact JSON structure, with ordered arrays and unordered object keys.
@@ -218,24 +232,14 @@
             }
 
             const canUseIdb = await this.canUseIndexedDb();
+            let db, predecessor;
             if (canUseIdb) {
                 try {
-                    const value = await window.IDBStore.get(this._idbKey(storageKey));
-                    if (value !== undefined) {
-                        if (options.preferNonEmptyLegacy && !hasStoredContent(value)) {
-                            const legacy = readFirstLegacyJson(this, legacyKeys, defaultValue);
-                            if (legacy.found && hasStoredContent(legacy.value)) {
-                                void this.saveJson(storageKey, legacy.value, {
-                                    localFallbackKey: options.localFallbackKey || storageKey,
-                                    cleanupLocalKeys: legacyKeys,
-                                    mirrorLocalKey: options.mirrorLocalKey,
-                                    mirrorValue: options.mirrorValue
-                                });
-                                return cloneStoredValue(legacy.value);
-                            }
-                        }
-                        return cloneStoredValue(value);
-                    }
+                    const owner = window.IDBStore;
+                    predecessor = await owner.get(this._idbKey(storageKey));
+                    db = owner;
+                    if (predecessor !== undefined && !(options.preferNonEmptyLegacy && !hasStoredContent(predecessor)))
+                        return cloneStoredValue(predecessor);
                 } catch (error) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -247,18 +251,12 @@
                 }
             }
 
-            const legacy = readFirstLegacyJson(this, legacyKeys, defaultValue);
-            const found = legacy.found;
-            const localValue = legacy.value;
-
-            if (found) {
-                if (canUseIdb && options.migrateLegacy !== false) {
-                    void this.saveJson(storageKey, localValue, {
-                        localFallbackKey: options.localFallbackKey || storageKey,
-                        cleanupLocalKeys: legacyKeys,
-                        mirrorLocalKey: options.mirrorLocalKey,
-                        mirrorValue: options.mirrorValue
-                    });
+            const legacy = readFirstLegacyJson(legacyKeys, defaultValue);
+            if (predecessor !== undefined && !(legacy.key && hasStoredContent(legacy.value)))
+                return cloneStoredValue(predecessor);
+            if (legacy.key) {
+                if (db && options.migrateLegacy !== false) {
+                    void migrateLegacyJson(this,storageKey,legacy,db,predecessor,options);
                 } else if (!canUseIdb) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -267,10 +265,8 @@
                         reason: this._status.reason || 'IndexedDB unavailable'
                     });
                 }
-                return cloneStoredValue(localValue);
             }
-
-            return cloneStoredValue(defaultValue);
+            return cloneStoredValue(legacy.value);
         },
 
         saveText: async function (key, value, options = {}) {
