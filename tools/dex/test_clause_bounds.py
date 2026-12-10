@@ -36,6 +36,21 @@ class CommandDeclarationBounds(unittest.TestCase):
                              [(1,[],[],['--draft']),(2,['--label'],[],[]),(3,[],[],['--draft'])])
 
 
+class SupersessionBounds(unittest.TestCase):
+    def test_deprecation_does_not_merge_successor_fallback_and_retirement_evidence(self):
+        from types import SimpleNamespace
+        from producer_methods import ProducerMethods
+
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'subject':[]},relationship_rows=lambda *_: [])
+        row=dict(id='subject',path='tools/sample.js',advisory=dict(deprecationLines=[34]))
+        clause=methods.partial(row,'outdated-code')
+        self.assertEqual(clause['applicability'],'undetermined')
+        self.assertEqual({key:item['result'] for key,item in clause['observations'].items()},
+                         {key:'UNKNOWN' for key in ('deprecation-declaration','replacement-contract',
+                                                    'fallback-necessity','whole-clause-closure')})
+
+
 def bundles(entries, commit='a'*40, tree='b'*40):
     cr=[]; rr=[]; fr=[]
     for i,e in enumerate(entries):

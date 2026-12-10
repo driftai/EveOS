@@ -53,7 +53,7 @@ NEXT = {
     'structural-hygiene':'Establish actual responsibility boundaries, coupling and any repository size-policy exception.',
     'test-vitality':'Map positive and negative outcomes to the cell contracts and their environments.',
     'dup-code':'Review candidate peers for behavior, ownership and extraction impact.',
-    'outdated-code':'Verify current consumers and any supported replacement before deciding supersession.',
+    'outdated-code':'Verify the successor, compatibility behavior and remaining consumers before deciding supersession.',
     'categorization':'Verify artifact kind, responsible owner and functional contexts beyond path classification.',
     'fragmentation':'Verify allocation and coordination of the same responsibilities across the owning cells.',
     'contract-divergence':'Compare inputs, results, failure behavior and authority against exact interface consumers.',
@@ -312,8 +312,12 @@ class ProducerMethods:
         if kind=='outdated-code':
             if lines:=advisory.get('deprecationLines'):
                 points=', '.join(map(str,lines))
-                subjects['deprecation-declaration']=(path,'Compare deprecation annotations to current callers and replacements.',
-                    observation('UNKNOWN',f"Annotations at lines {points} need a replacement and migration review."))
+                subjects['deprecation-declaration']=(path,'Bind the declared successor to this exact responsibility.',
+                    observation('UNKNOWN',f"Annotations at lines {points} identify candidates, not supersession."))
+                subjects['replacement-contract']=(path,'Compare forwarding and substitute behavior on supported runtime paths.',
+                    observation('UNKNOWN','A working forwarding path does not establish equivalent failure or fallback behavior.'))
+                subjects['fallback-necessity']=(path,'Establish whether supported loading or consumers require the retained fallback.',
+                    observation('UNKNOWN','A distinct fallback does not prove a maintained caller needs it.'))
             for number,consumer in enumerate(self.view.relationship_rows(row['id'],'consumer',8),1):
                 source=consumer['path']
                 if self.source.exact.get(source,{}).get('mode') not in ('100644','100755'):
