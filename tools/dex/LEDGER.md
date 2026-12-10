@@ -22,7 +22,8 @@ For retained or independently reviewed drafts, pass all three expected pins:
 `--base-sha256 HASH --left-sha256 HASH --right-sha256 HASH`. This rejects
 substituted bytes before merge validation. The receipt records each input
 digest and whether its pin was checked. Omitting all three is supported for
-legacy draft comparisons but marks the inputs unpinned; neither path grants
+legacy draft comparisons but marks the inputs unpinned. Both routes reject
+ambiguous JSON before validating the ledger. Neither path grants
 identity issuance or admission.
 
 If an exact restoration has already been revised on one side, declare it with

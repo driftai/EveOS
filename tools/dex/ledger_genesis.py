@@ -183,6 +183,7 @@ def branch_retirement_proofs(repo, base, branches):
 def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(),
                        input_pins=(None,None,None)):
     """Build a verified draft from compatible branch histories and a committed merge."""
+    from cell_review import read_bounded, unique_fields
     from cell_review_policy import read_json
     from cohort_packet import publish_packet
 
@@ -192,8 +193,10 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     histories, digests = [], {}
     for label,file,pin in zip(('base','left','right'),(base_path,left_path,right_path),input_pins):
         if pin is None:
-            raw = file.read_bytes()
-            draft, digest = json.loads(raw), hashlib.sha256(raw).hexdigest()
+            raw = read_bounded(file.absolute())
+            draft, digest = json.loads(raw, object_pairs_hook=unique_fields), hashlib.sha256(raw).hexdigest()
+            if not isinstance(draft, dict):
+                raise ValueError('Draft evidence must be a JSON object')
         else:
             draft, digest = read_json(file.absolute(),pin), pin
         digests[label] = digest

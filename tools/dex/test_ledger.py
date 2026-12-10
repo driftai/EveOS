@@ -199,6 +199,11 @@ class GitRetirementContract(unittest.TestCase):
         proof=json.loads((good/'summary.json').read_bytes())['retirementWitnesses']
         self.assertEqual({(item['side'],item['path'],item['retiredCommit'],item['lastPresentCommit']) for item in proof},
                          {('left',name,left['commit'],revised['commit']) for name in (path,transient)})
+        ambiguous=canonical(left).replace(b'{',b'{"records":[],',1)
+        paths[1].write_bytes(ambiguous)
+        with self.assertRaisesRegex(ValueError,'Duplicate'):
+            reconcile_branches(fx.root,*paths,merged,fx.base/'ambiguous')
+        self.assertFalse((fx.base/'ambiguous').exists())
         invented=dict(left,records=[dict(row,id=str(uuid.uuid4())) if row['path']==transient else row for row in left['records']])
         paths[1].write_bytes(canonical(invented))
         with self.assertRaisesRegex(ValueError,'Retirement of a branch-born cell'):
