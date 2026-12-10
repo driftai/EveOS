@@ -244,6 +244,16 @@ class InvalidationRefusalTests(unittest.TestCase):
         self.assertEqual(changed['receipts'][receipts[0][0]],dict(state='RECHECK_REQUIRED',changedInputs=[],
                                                                 addedRegisteredInputs=[new_member]))
         self.assertFalse(changed['wholeAssessmentCarried'])
+        former=policy['sources'][1]
+        fx.git('mv',former,'moved-outside-prefix.py')
+        fx.git('commit','-qm','Move one exact input outside its registration')
+        after={row.path:row.oid for row in snapshot(fx.root,'HEAD')[2]}
+        self.assertEqual(after['moved-outside-prefix.py'],exact[former]['oid'])
+        report=change_report(fx.root,'HEAD',packet,scope,execution=receipts)
+        continuity=report['rows'][0]['runtimeWitnessContinuity']
+        self.assertEqual(continuity['units'],dict(affected='RECHECK_REQUIRED',control='HAS_UNCHANGED_INPUT_WITNESS'))
+        self.assertEqual(continuity['receipts'][receipts[0][0]]['changedInputs'],[former])
+        self.assertEqual(report['assessmentsReused'],0)
 
     def test_literal_scope_and_changed_evaluator_refuse_on_exact_git(self):
         from test_dex import GenesisContract

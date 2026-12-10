@@ -150,6 +150,22 @@ class QualificationEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'different revision'):
             verify(wrong_id)
 
+
+    def test_callback_origin_union_retains_only_explained_statement_points(self):
+        from runtime_statement_evidence import require_callback_origins
+
+        source='()=>1;\n()=>2;'
+        a=dict(start=0,end=5,sha256=sha(b'()=>1'),points=[0])
+        b=dict(start=7,end=12,sha256=sha(b'()=>2'),points=[0])
+        first,second,node=['POINT',0,1],['POINT',7,8],['ENTRY',0,5]
+        full=dict(pageCallbacks=[a,b],nodeEvents=[node,first],events=[node,first,second])
+        require_callback_origins(full,source)
+        require_callback_origins(dict(full,pageCallbacks=[b]),source)  # first also observed by Node
+        with self.assertRaisesRegex(ValueError,'exact combined events'):
+            require_callback_origins(dict(full,pageCallbacks=[a]),source)
+        with self.assertRaisesRegex(ValueError,'Separate Node origin'):
+            require_callback_origins({k:v for k,v in full.items() if k!='nodeEvents'},source)
+
     def test_multiple_reports_do_not_duplicate_contract_units(self):
         hint={'example':{'EXAMPLE_PASS'}}
         bindings=[(Path('first'),'a'*64),(Path('second'),'b'*64)]

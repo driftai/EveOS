@@ -122,6 +122,15 @@ def callback_events(records, source):
     return events
 
 
+def require_callback_origins(row,source):
+    replay = callback_events(row['pageCallbacks'],source)
+    node = row.get('nodeEvents')
+    require(isinstance(node,list) and len(node)<=50000,'Separate Node origin evidence is required for page callbacks')
+    events = {tuple(event) for event in row['events']}
+    require(replay and {tuple(event) for event in node+replay}==events,
+            'Node and page callback origins do not cover the exact combined events')
+
+
 def canonical_callbacks(records, live, committed):
     callback_events(records,live)
     exact = committed.encode('utf-16-le')
@@ -229,9 +238,10 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                 require(not LAUNCH_FAULT.keys() & doc['environment'].keys(),
                         'Expected failure evidence requires a registered failure fixture')
         callbacks = {row['path'] for row in rows if 'pageCallbacks' in row}
-        if callbacks or doc['environment'].get('pageCallbacks'):
-            require(point_evidence and callbacks and callbacks==callback_sources(fixture) & {row['path'] for row in rows}
-                    and doc['environment']['pageCallbacks']=='chromium-default-world',
+        expected_callbacks = callback_sources(fixture) & {row['path'] for row in rows}
+        if expected_callbacks or callbacks or doc['environment'].get('pageCallbacks'):
+            require(point_evidence and callbacks and callbacks==expected_callbacks
+                    and doc['environment'].get('pageCallbacks')=='chromium-default-world',
                     'Page callbacks require a registered direct fixture source')
         paths |= {row['path'] for row in rows}
         require(paths<=exact.keys() and doc['dependencies']=={path:exact[path].oid for path in paths},
@@ -244,9 +254,7 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                     and row['sourceSha256']==sha(raw_source),
                     'Runtime evidence covers a different revision')
             if 'pageCallbacks' in row:
-                replay = callback_events(row['pageCallbacks'],raw_source.decode('utf-8-sig'))
-                require(replay and {tuple(event) for event in replay}<={tuple(event) for event in row['events']},
-                        'Page callback observations are missing from the receipt')
+                require_callback_origins(row,raw_source.decode('utf-8-sig'))
             if capture_sources is not None:
                 require(row['events']==replay_events(capture_sources[path],raw_source,policy['collector']),
                         'Runtime events differ from the pinned qualification capture')
@@ -346,18 +354,19 @@ def node_fixture(repo, fixture, sources, measured, log):
     runtime = dict(node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
     if failure:
         runtime.update(LAUNCH_FAULT)
-    callbacks = {}
+    callbacks, node_events = {}, {}
     captured = data.get('pageCallbacksByPath',{})
     require(captured.keys()==page_sources and all(captured.values()),'Missing registered page callback observations')
     for path,record in captured.items():
         _,live,committed = sources[path]
         source = committed.decode('utf-8-sig')
         records = canonical_callbacks(record,live.decode('utf-8-sig'),source)
+        node_events[path] = [list(event) for event in sorted(set(ranges[path]))]
         ranges[path].extend(map(tuple,callback_events(records,source)))
         callbacks[path] = records
     if callbacks:
         runtime['pageCallbacks'] = 'chromium-default-world'
-    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},runtime,callbacks
+    return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},runtime,callbacks,node_events
 
 
 def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
@@ -391,7 +400,7 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
             events,runtime = python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log)
             callbacks = {}
         else:
-            events,runtime,callbacks = node_fixture(repo,fixture,sources,
+            events,runtime,callbacks,node_events = node_fixture(repo,fixture,sources,
                 {path:measured[by_path[path]['id']]['measurement'] for path in selected},log)
     require(not git(repo,'status','--porcelain') and git(repo,'rev-parse','HEAD').decode().strip()==ledger['commit'],
             'Runtime source changed during collection')
@@ -405,7 +414,7 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
         rows.append(dict(id=cid,path=path,revision=exact[path].oid,sourceSha256=sha(raw),events=observed,
                          measurementSha256=sha(canonical(data)),observed=mapped(data,observed)))
         if path in callbacks:
-            rows[-1]['pageCallbacks'] = callbacks[path]
+            rows[-1].update(pageCallbacks=callbacks[path],nodeEvents=node_events[path])
     doc = dict(schema=SCHEMA,status='PASS',commit=ledger['commit'],tree=ledger['tree'],ledgerSha256=digest,fixture=fixture,
                environment=dict(platform=platform.platform(),python=platform.python_version(),**runtime),
                dependencies={path:exact[path].oid for path in dependencies},cells=rows,
