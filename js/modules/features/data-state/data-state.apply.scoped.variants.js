@@ -40,8 +40,14 @@ window.EveDataStore = window.EveDataStore || {};
     const applyConnections = ns.applyConnections;
     const applyKnowledgeState = ns.applyKnowledgeState;
 
+    function acceptsStoreV1(state) {
+        return !!state && typeof state === 'object'
+            && (state.metadata?.version === undefined || state.metadata.version === 1)
+            && !Object.hasOwn(state, 'constellationDetachedChains');
+    }
+
     function applyState(state) {
-        if (window.__eveCoreStartupHold || !state || typeof state !== 'object') return false;
+        if (window.__eveCoreStartupHold || !acceptsStoreV1(state)) return false;
         const hasIncomingPins = !!(state.bookmarks && Object.prototype.hasOwnProperty.call(state.bookmarks, 'pins'));
 
         if (state.bookmarks) {
@@ -406,6 +412,7 @@ window.EveDataStore = window.EveDataStore || {};
     });
 
     Object.assign(ns, {
+        acceptsStoreV1,
         applyState,
         applyWorkspaceState,
         applyCardState,

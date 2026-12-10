@@ -13,7 +13,7 @@ window.EveDataStore = window.EveDataStore || {};
     function reviewedShape(state) {
         const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
         const bookmarks = state?.bookmarks, library = state?.library, incoming = bookmarks?.config;
-        return state?.metadata?.source === 'modular-state' && state.metadata.type == null
+        return ns.acceptsStoreV1?.(state) === true && state?.metadata?.source === 'modular-state' && state.metadata.type == null
             && object(incoming) && !Object.prototype.hasOwnProperty.call(incoming, 'audioflix') && object(state?.audioflix)
             && Array.isArray(bookmarks?.links) && object(bookmarks?.folders) && Array.isArray(bookmarks?.pins)
             && object(library?.categories) && Array.isArray(library?.connections) && object(state?.knowledge?.scopedStorage);

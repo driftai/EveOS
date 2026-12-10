@@ -53,8 +53,12 @@ The version-aware transactional codec stores the section in
 metadata. The staged file participates in exact readback, generation fencing
 and the existing rollback. Older writes cannot downgrade a represented root.
 Scoped writes carry the authoritative predecessor forward without exposing or
-accepting the field in scoped payloads. Native selection, adoption and terminal
-settlement remain held.
+accepting the field in scoped payloads. A full v2 HTTP load requires an explicit
+`X-Eve-Store-Representation: 2` request so an older client cannot partially apply
+content it cannot represent. Exact snapshot replacement remains v1-only for
+both source and destination. Native selection, adoption and terminal settlement
+remain held. Do not open a v2 root to an older server with independent filesystem
+write authority.
 
 ## Verification and rollback
 

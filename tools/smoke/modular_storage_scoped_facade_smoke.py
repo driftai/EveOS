@@ -207,7 +207,8 @@ def actual_case(source,case,mode):
             if not api.handle_post_request(self,self.path):self.send_error(404)
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-        def req(path,body=None,token=None):return request_json(server.server_port,path,body,token)
+        def req(path,body=None,token=None):
+            return request_json(server.server_port,path,body,token,representation='2' if mode=='detached' else None)
         def expect(code,path,body=None,token=None):
             got,value=req(path,body,token);assert got==code,(path,got,value);return value
         def select(path):return expect(200,'path',{'path':str(path)},expect(200,'load')['status']['generation'])
@@ -239,12 +240,22 @@ def actual_case(source,case,mode):
                 sidecar=root/'_meta'/FILENAME
                 assert legacy['metadata']['version']==1 and FIELD not in legacy and not sidecar.exists()
 
+                old_backup=case/'legacy-before-upgrade'
+                snapshot=expect(200,'backup-layer',{'mode':'exact-snapshot-v1','layer':'store',
+                    'destinationPath':str(old_backup),'overwrite':False},token)
                 represented=copy.deepcopy(legacy)
                 represented['metadata']['version']=2
                 represented[FIELD]={}
                 expect(200,'save',represented,token)
                 full=expect(200,'load');token=full['status']['generation'];before=scan(root)
                 assert full['state']['metadata']['version']==2 and full['state'][FIELD]=={} and sidecar.is_file()
+                for old_read in (None,'1','3'):
+                    code,refused=request_json(server.server_port,'load',representation=old_read)
+                    assert code==409 and refused['code']=='STORE_REPRESENTATION_UNSUPPORTED' and 'state' not in refused
+                restore={'mode':'exact-snapshot-v1','layer':'store','sourcePath':str(old_backup),
+                    'sourceFingerprint':snapshot['sourceFingerprint'],'replaceExisting':True}
+                assert expect(400,'import-layer',restore,token)['code']=='SNAPSHOT_HELD'
+                assert scan(root)==before and expect(200,'load')['status']['generation']==token
                 assert extract_layer_state(full['state'],'store')[FIELD]=={}
                 assert FIELD not in extract_layer_state(full['state'],'card',workspace_id='main',category_name='Fixture')
 
@@ -278,6 +289,8 @@ def actual_case(source,case,mode):
                 assert sidecar.read_bytes()==persisted and not service.txn.control.exists()
                 select(card);scoped=expect(200,'load');current=scoped['status']['generation'];before=scan(root)
                 assert FIELD not in scoped['state'] and scoped['state']['metadata']['version']==1
+                code,ordinary_read=request_json(server.server_port,'load')
+                assert code==200 and FIELD not in ordinary_read['state']
                 forbidden=copy.deepcopy(scoped['state']);forbidden[FIELD]={}
                 assert req('save',forbidden,current)[0]!=200 and scan(root)==before
                 scoped['state']['bookmarks']['links'][0]['title']='scoped detached pass-through'

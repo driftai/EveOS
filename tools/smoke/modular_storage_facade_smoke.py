@@ -60,11 +60,13 @@ def check_workspace_metadata(actual, expected):
     assert actual['bookmarks']['links'] == expected['bookmarks']['links']
 
 
-def request_json(port,path,body=None,token=None,duplicate=False):
+def request_json(port,path,body=None,token=None,duplicate=False,*,representation=None):
     """Shared real loopback transport; HTTP module cannot be shadowed by server."""
     con=HTTPConnection('127.0.0.1',port,timeout=30)
     try:
-        if body is None:con.request('GET',PREFIX+path)
+        if body is None:
+            headers={} if representation is None else {'X-Eve-Store-Representation':representation}
+            con.request('GET',PREFIX+path,headers=headers)
         else:
             data=json.dumps(body).encode();con.putrequest('POST',PREFIX+path)
             con.putheader('Content-Type','application/json');con.putheader('Content-Length',str(len(data)))

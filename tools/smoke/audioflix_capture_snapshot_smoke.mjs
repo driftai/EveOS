@@ -267,6 +267,41 @@ test('explicit-store-v2-capture-reuses-detached-owner-without-repair', () => {
     assert.equal(rootNode.parentId, 'child', 'No repair in place');
 });
 
+test('store-v2-and-unversioned-detached-state-cannot-partially-apply', () => {
+    const f = fixture(), w = f.window, calls = [];
+    Object.assign(w.EveDataStore, { captureReady: true, applyReady: true, applySharedReady: true,
+        applyScopedHelpersReady: true, stripLegacyPinnedFlag: x => x, getFolderTreesObject: x => x,
+        getConfig: () => f.config, setLinks: () => calls.push('links'), setConfig: () => calls.push('config'),
+        setBookmarkFolders: () => calls.push('folders'), setQuickPins: () => calls.push('pins'),
+        applyLibraryCategories: () => calls.push('library'), applyKnowledgeState: () => calls.push('knowledge') });
+    w.EveLibrary.State.setAllLibraries = () => calls.push('library-replace');
+    w.EveLibrary.State.setCategoryLibrary = () => calls.push('library-category');
+    w.EveLibrary.ConnectionsAPI.setAll = () => calls.push('connections');
+    delete w.EveAudioflixState;
+    const context = vm.createContext({ window: w, console });
+    for (const name of ['data-state.apply.scoped.folder.js', 'data-state.apply.scoped.variants.js', 'data-state.core.js']) {
+        const file = path.join(root, 'js/modules/features/data-state', name);
+        vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+    }
+    const store = w.EveDataStore.Store, state = { metadata: { version: 2, source: 'modular-state' },
+        bookmarks: { links: [], pins: [], folders: {}, config: {} },
+        library: { categories: {}, connections: [] }, audioflix: {}, knowledge: { scopedStorage: {} },
+        constellationDetachedChains: {} };
+    for (const version of [1, 2, 3, undefined]) {
+        state.metadata.version = version;
+        assert.equal(store.isReviewedSelectionShape(state), false);
+        assert.equal(store.applyState(state), false);
+        assert.equal(store.applyReviewedState(state), false);
+    }
+    delete state.constellationDetachedChains;
+    state.metadata.version = 2;
+    assert.equal(store.applyState(state), false);
+    assert.equal(store.applyReviewedState(state), false);
+    assert.deepEqual(calls, []);
+    state.metadata.version = 1;
+    assert.equal(store.isReviewedSelectionShape(state), true);
+});
+
 evidence.ok = evidence.failures.length === 0;
 fs.mkdirSync(path.dirname(artifact), { recursive: true });
 fs.writeFileSync(artifact, JSON.stringify(evidence, null, 2));

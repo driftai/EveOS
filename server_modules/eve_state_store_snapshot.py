@@ -109,6 +109,11 @@ def restore_snapshot(facade, source, *, expected, source_fingerprint, checkpoint
     require(wanted is not None, 'Existing snapshot fingerprint required')
     with pair(facade, source) as (service, incoming):
         baseline = check_expected(service, expected)
+        if baseline is not None:
+            from server_modules.eve_state_store_detached import read_detached, read_store_metadata
+            meta = service.root / '_meta'
+            # Exact restore remains v1-only on both sides of the replacement.
+            read_detached(meta, read_store_metadata(meta), version_aware=False)
         require(incoming.snapshot(incoming.root) == wanted, 'Source fingerprint mismatch')
         canonical_snapshot(facade, incoming.root, baseline=wanted)
         service._observation = None

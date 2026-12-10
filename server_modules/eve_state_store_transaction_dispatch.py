@@ -66,7 +66,12 @@ def dispatch_get(handler, path, query, facade, lock, tlo, agent, api, deps):
                 facade.ready()
                 if path == '/api/eve-state/modular/load' and not query:
                     from server_modules.eve_state_store_api_helpers import send_json
+                    from server_modules.eve_state_store_detached import FIELD
                     state, status = facade.load()
+                    # A v1 client may partially apply a load it cannot represent.
+                    # Representation opt-in is neither a generation nor write permission.
+                    if state and FIELD in state and handler.headers.get_all('X-Eve-Store-Representation') != ['2']:
+                        return _hold(handler, HTTPStatus.CONFLICT, 'STORE_REPRESENTATION_UNSUPPORTED')
                     send_json(handler, HTTPStatus.OK, {'ok':True,'state':state,'status':status})
                     return True
                 if path not in {'/api/eve-state/modular/status','/api/eve-state/modular/path'} or query:
