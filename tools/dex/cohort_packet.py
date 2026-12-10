@@ -332,11 +332,11 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
 
 def change_report(repo, target, packet, scope, *, execution=()):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity
-    runtime_inputs = runtime_receipt_dependencies(execution)
     commit,tree,entries = snapshot(repo,target)
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    runtime_inputs = runtime_receipt_dependencies(execution,exact)
     cells = {cell['id']:cell for cell in packet.get('cells',[])}
     @lru_cache(maxsize=1)
     def old_entries():

@@ -225,10 +225,22 @@ def registered_route_continuity(path, prior, current):
                 limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
                 wholeAssessmentCarried=False)
 
-def runtime_receipt_dependencies(execution):
+def runtime_receipt_dependencies(execution, current):
     # The compare entry point supplies only receipts verified on the original snapshot.
-    return {pin:json.loads(raw,object_pairs_hook=unique_fields)['dependencies']
-            for pin,raw in execution if sha(raw)==pin}
+    if not execution:
+        return {}
+    from runtime_statement_evidence import PYTHON_FIXTURES, fixture_files
+    registered, inputs = {}, {}
+    for pin, raw in execution:
+        if sha(raw)!=pin:
+            continue
+        doc = json.loads(raw,object_pairs_hook=unique_fields)
+        fixture, deps = doc.get('fixture'), doc['dependencies']
+        if fixture in PYTHON_FIXTURES and fixture not in registered:
+            regular = {path for path,obj in current.items() if obj['mode'] in ('100644','100755')}
+            registered[fixture] = fixture_files(fixture,regular)
+        inputs[pin] = (deps, sorted(registered.get(fixture,set())-deps.keys()))
+    return inputs
 
 
 def runtime_statement_continuity(clause, receipts, prior, current):
@@ -236,14 +248,16 @@ def runtime_statement_continuity(clause, receipts, prior, current):
              for unit,finding in clause.get('observations',{}).items() if finding.get('runtimeWitnesses')}
     evidence = {}
     for pin in sorted({pin for pins in units.values() for pin in pins}):
-        deps = receipts.get(pin)
+        deps, added = receipts.get(pin, ({}, []))
         if not deps:
             evidence[pin] = dict(state='PROVENANCE_UNAVAILABLE',changedInputs=[])
             continue
         changed = sorted(path for path,oid in deps.items() if prior.get(path,{}).get('oid')!=oid
                          or current.get(path)!=prior[path])
-        evidence[pin] = dict(state='RECHECK_REQUIRED' if changed else 'EXACT_INPUT_OBJECTS_UNCHANGED',
+        evidence[pin] = dict(state='RECHECK_REQUIRED' if changed or added else 'EXACT_INPUT_OBJECTS_UNCHANGED',
                              changedInputs=changed)
+        if added:
+            evidence[pin]['addedRegisteredInputs'] = added
     return dict(units={unit:'HAS_UNCHANGED_INPUT_WITNESS'
                        if any(evidence[pin]['state']=='EXACT_INPUT_OBJECTS_UNCHANGED' for pin in pins)
                        else 'RECHECK_REQUIRED' for unit,pins in sorted(units.items())},

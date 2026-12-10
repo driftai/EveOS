@@ -144,6 +144,49 @@ class AwarenessTests(unittest.TestCase):
 
 
 class RuntimeInputContinuityTests(unittest.TestCase):
+
+    def test_runtime_coverage_rechecks_new_registered_suite_inputs_only(self):
+        from cell_review import canonical, sha
+        from runtime_statement_evidence import COLLECTOR, PYTHON, fixture_files
+        from test_dex import GenesisContract
+
+        fx=GenesisContract()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        subject='subject.py'
+        for name in (subject,COLLECTOR,PYTHON,'tools/fixtures/test_catalog.py'):
+            fx.write(name,b'pass\n')
+        fx.git('add',subject,'tools')
+        fx.git('commit','-qm','Register two Python fixture closures')
+        base,_,entries=snapshot(fx.root)
+        objects={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        def receipt(fixture):
+            paths=fixture_files(fixture,objects)|{subject} if fixture!='storage-browser' else {subject}
+            raw=canonical(dict(fixture=fixture,dependencies={p:objects[p]['oid'] for p in paths}))
+            return sha(raw),raw
+        execution=[receipt(fixture) for fixture in ('dex-native','fixture-catalog','storage-browser')]
+        observations={f'statement-{i}':dict(runtimeWitnesses=[dict(receiptSha256=pin)])
+                      for i,(pin,_) in enumerate(execution,1)}
+        cell=dict(id='cell',path=subject,clauses={'dead-code':dict(observations=observations)})
+        scope=dict(scopes=[dict(id='cell',kind='dead-code',applicability='eligible',
+                                dependencies={subject:objects[subject]})])
+        def compare(path):
+            fx.write(path,b'pass\n')
+            fx.git('add',path)
+            fx.git('commit','-qm','Add an unfamiliar path')
+            result=change_report(fx.root,'HEAD',dict(commit=base,cells=[cell]),scope,execution=execution)
+            self.assertEqual(result['assessmentsReused'],0)
+            return result['rows'][0]['runtimeWitnessContinuity']
+        stable=compare('tools/dex/guide.md')
+        self.assertEqual(set(stable['units'].values()),{'HAS_UNCHANGED_INPUT_WITNESS'})
+        new_test='tools/dex/test_fresh.py'
+        result=compare(new_test)
+        self.assertEqual(result['units'],{'statement-1':'RECHECK_REQUIRED',
+            'statement-2':'HAS_UNCHANGED_INPUT_WITNESS','statement-3':'HAS_UNCHANGED_INPUT_WITNESS'})
+        self.assertEqual(result['receipts'][execution[0][0]],dict(
+            state='RECHECK_REQUIRED',changedInputs=[],addedRegisteredInputs=[new_test]))
+        self.assertFalse(result['wholeAssessmentCarried'])
+
     def test_unfamiliar_mixed_graph_prioritizes_only_affected_runtime_witness(self):
         from cell_review import canonical, sha
         from test_dex import GenesisContract
