@@ -43,6 +43,7 @@ CATALOGS = {
 }
 GROUP_CLAUSE = {
     'shared-api-literal':'contract-divergence',
+    'boolean-signal-contract':'contract-divergence',
     'multiple-state-writers':'fragmentation',
     'competing-global-owners':'fragmentation',
 }
@@ -282,6 +283,19 @@ class ProducerMethods:
             total=len(set().union(*(group['members'] for group in groups)))
             subjects['candidate-relations']=(path,'Check the source-backed candidate groups against actual responsibilities.',
                 observation('UNKNOWN',f'{len(groups)} candidate groups across {total} tracked cells require semantic review.'))
+        if kind=='contract-divergence':
+            signals=[group for group in groups if group['kind']=='boolean-signal-contract']
+            for number,group in enumerate(signals[:8],1):
+                for side in ('write','compare'):
+                    owners=sorted({self.view.rows[site['cell']]['path'] for site in group['signalSites'] if site['role']==side})
+                    for index,owner in enumerate(owners[:8],1):
+                        if self.source.exact.get(owner,{}).get('mode') not in ('100644','100755'):
+                            continue
+                        subjects[f'signal-{number}-{side}-{index}']=(owner,
+                            f"Resolve signal {group['id'][:12]}: " +
+                            ('establish assignment timing and treatment of partial failure.' if side=='write'
+                             else 'verify consumer meaning and independent availability checks.'),
+                            observation('UNKNOWN','A parsed name and Boolean operation do not prove runtime ownership or contract agreement.'))
         if kind in ('fragmentation','contract-divergence') and (writes:=advisory.get('storageWrites')):
             dynamic=sum(witness['dynamic'] for witness in writes)
             subjects['storage-mutation-authority']=(path,'Trace the observed storage mutation sites to their owners and commitment paths.',

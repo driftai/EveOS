@@ -228,16 +228,19 @@ def compare(repo, earlier, current):
     member_fields=('path','revision','mode','category','subsystem')
     revised={cid for cid in earlier.rows.keys() & current.rows.keys()
              if any(earlier.rows[cid].get(field)!=current.rows[cid].get(field) for field in member_fields)}
-    # The relation ID binds the candidate shape and membership, not each
-    # member's full source object. Revisit stable shapes when an owner changes.
-    refreshed={key for key in old.keys() & new.keys()
-               if revised.intersection(new[key]['members'])}
+    # Group identity does not bind the member objects or supporting observations.
+    shared=old.keys() & new.keys()
+    member_changes={key for key in shared if revised.intersection(new[key]['members'])}
+    observation_changes={key for key in shared if old[key]!=new[key]}
+    refreshed=member_changes | observation_changes
     candidate_cells=defaultdict(set)
     for group in [*(old[key] for key in sorted(lost)),*(new[key] for key in sorted(gained | refreshed))]:
         for cid in group['members']:
             candidate_cells[cid].add(group['kind'])
-            if group['id'] in refreshed:
+            if group['id'] in member_changes:
                 candidate_cells[cid].add('group-member-object-changed')
+            if group['id'] in observation_changes:
+                candidate_cells[cid].add('group-observation-changed')
     return current.result(priorCommit=earlier.commit,candidateImpactCount=len(impact['candidates']),
                           candidateImpacts=impact['candidates'],changedAdvisoryGroups=len(lost)+len(gained)+len(refreshed),
                           refreshedAdvisoryGroups=len(refreshed),

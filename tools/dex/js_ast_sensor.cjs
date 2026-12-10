@@ -59,6 +59,23 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+function globalBooleanSignal(node) {
+    const boolean = value => value?.type==='Literal' && typeof value.value==='boolean';
+    let access,role,flag;
+    if (node.type==='AssignmentExpression' && node.operator==='=' && boolean(node.right)) {
+        [access,role,flag]=[node.left,'write',node.right.value];
+    } else if (node.type==='BinaryExpression' && ['===','!=='].includes(node.operator)) {
+        if (boolean(node.right)) [access,role,flag]=[node.left,'compare',node.right.value];
+        else if (boolean(node.left)) [access,role,flag]=[node.right,'compare',node.left.value];
+    }
+    if (access?.type!=='MemberExpression' || access.object.type!=='Identifier' ||
+        !['window','globalThis'].includes(access.object.name)) return null;
+    const member = access.computed ? (access.property.type==='Literal' ? access.property.value : null) :
+        (access.property.type==='Identifier' ? access.property.name : null);
+    if (typeof member!=='string' || !/^[A-Za-z_$][\w$]{0,159}$/.test(member)) return null;
+    return {key:digest(member),role,value:flag,operator:node.operator,line:node.loc.start.line,column:node.loc.start.column};
+}
+
 function browserMutation(node, sourceUsesObjectStore) {
     let access;
     if (node.type==='CallExpression') access=node.callee;
@@ -107,12 +124,15 @@ function analyze(parser, source, extension, inventory = false) {
         if (!tree) throw new Error('parse');
         size(tree);
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
-        const protocolTags = new Map(), storageWrites = [];
+        const protocolTags = new Map(), storageWrites = [], globalBooleanSignals = [];
         const sourceUsesObjectStore = inventory && /\bobjectStore\s*\(/.test(source);
-        let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0;
+        let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0, globalBooleanSignalsOmitted = 0;
         while (stack.length) {
             const { node, parent, key, enclosingDefinition } = stack.pop();
             if (inventory) {
+                const signal = globalBooleanSignal(node);
+                if (signal && globalBooleanSignals.length<256) globalBooleanSignals.push(signal);
+                else if (signal) globalBooleanSignalsOmitted++;
                 const mutation = browserMutation(node,sourceUsesObjectStore);
                 if (mutation && storageWrites.length<256) {
                     storageWrites.push({...mutation,line:node.loc.start.line,column:node.loc.start.column});
@@ -165,7 +185,7 @@ function analyze(parser, source, extension, inventory = false) {
         }
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
         if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
-            deprecationLines:[...deprecationLines].sort((a,b)=>a-b),
+            deprecationLines:[...deprecationLines].sort((a,b)=>a-b),globalBooleanSignals,globalBooleanSignalsOmitted,
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
             flow:flow.measure(parser,source,extension,true,tree)});
         return result;

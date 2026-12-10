@@ -18,6 +18,37 @@ from snapshot import git
 
 
 class AdvisoryTests(unittest.TestCase):
+    def test_parsed_boolean_signal_links_exact_sites_without_adjudicating_contract(self):
+        scripts={
+            'writer.js': "if (done) window.completed = true; window.other = false;",
+            'consumer.js': "if (true === globalThis['completed'] && missing) fallback();",
+            'unrelated.js': "const label = 'window.completed = true'; // window.completed === true",
+            'computed.js': "if (window[key] === true) fallback();",
+            'test.js': "if (window.completed !== false) fail();",
+        }
+        with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+            for path,body in scripts.items():
+                inventory.observe(path,SimpleNamespace(path=path),{},body,())
+        rows={p:dict(path=p,category='test-candidate' if p=='test.js' else 'source-candidate',
+                     subsystem='fixture') for p in scripts}
+        groups,omitted,_=candidates(rows,inventory.cells,{'groups':[]})
+        signal,=[g for g in groups if g['kind']=='boolean-signal-contract']
+        self.assertEqual(signal['members'],['consumer.js','writer.js'])
+        self.assertEqual(signal['key'],sha(b'completed'))
+        self.assertEqual([(s['role'],s['operator'],s['value']) for s in signal['signalSites']],
+                         [('compare','===',True),('write','=',True)])
+        self.assertEqual(signal['status'],'INVESTIGATE')
+        self.assertEqual(omitted,{})
+        from producer_methods import ProducerMethods
+        owner=ProducerMethods.__new__(ProducerMethods)
+        owner.view=SimpleNamespace(group_membership={'writer.js':[signal]},rows=rows)
+        owner.source=SimpleNamespace(exact={p:{'mode':'100644'} for p in rows})
+        result=owner.partial(dict(id='writer.js',path='writer.js',advisory={}), 'contract-divergence')
+        self.assertEqual(result['applicability'],'undetermined')
+        self.assertEqual(result['subjects']['signal-1-write-1']['path'],'writer.js')
+        self.assertEqual(result['subjects']['signal-1-compare-1']['path'],'consumer.js')
+        self.assertTrue(all(x['result']=='UNKNOWN' for x in result['observations'].values()))
+
     def test_storage_groups_bind_literal_scope_and_keep_computed_sites_separate(self):
         rows={cid:dict(category='source-candidate') for cid in ('a','b')}
         literal=dict(family='localStorage',operation='setItem',keySha256=sha(b'exact-key'),dynamic=False,line=1,column=0)
@@ -272,7 +303,7 @@ class AdvisorySnapshotTests(unittest.TestCase):
         git(self.repo,'commit','-qm',message)
         return git(self.repo,'rev-parse','HEAD').decode().strip()
 
-    def fixture(self,commit,names,peer=False,*,rewritten=(),stable=False):
+    def fixture(self,commit,names,peer=False,*,rewritten=(),stable=False,definition_line=None):
         directory=self.root/commit
         directory.mkdir()
         tree=git(self.repo,'rev-parse',commit+'^{tree}').decode().strip()
@@ -286,6 +317,8 @@ class AdvisorySnapshotTests(unittest.TestCase):
         contexts=dict(schema=CONTEXT_SCHEMA,contexts=[dict(id='context',label='Queue',kind='declared')],links=[],
                       memberships=[dict(context='context',cell=name,kind='declared-member') for name in names])
         groups=[dict(id='shape',kind='exact-definition',members=['scheduler','peer'])] if peer else []
+        if definition_line is not None:
+            groups[0]['definitions']=[dict(cell='scheduler',line=definition_line,endLine=8,symbol='schedule')]
         if stable: groups.append(dict(id='stable',kind='exact-definition',members=['helper','stable']))
         artifacts={'cell-scorecard.jsonl':b''.join(canonical(row) for row in rows),'graph.json':canonical(graph),
                    'contexts.json':canonical(contexts),'advisory-candidates.json':canonical(dict(groups=groups,deprecations=[]))}
@@ -313,6 +346,17 @@ class AdvisorySnapshotTests(unittest.TestCase):
         delta=compare(self.repo,older,newer)
         self.assertEqual((delta['changedAdvisoryGroups'],delta['refreshedAdvisoryGroups']),(1,1))
         self.assertEqual({row['id'] for row in delta['advisoryPeers']},{'scheduler','peer'})
+        self.assertEqual(delta['semanticReuseApproved'],0)
+
+    def test_stable_membership_rechecks_changed_observation_payload_only(self):
+        names=('scheduler','consumer','peer','helper','stable')
+        older=View(self.repo,self.old,*self.fixture(self.old,names,peer=True,stable=True,definition_line=6))
+        newer=View(self.repo,self.new,*self.fixture(self.new,names,peer=True,stable=True,definition_line=7))
+        delta=compare(self.repo,older,newer)
+        self.assertEqual((delta['candidateImpactCount'],delta['changedAdvisoryGroups'],
+                          delta['refreshedAdvisoryGroups']),(0,1,1))
+        self.assertEqual({row['id']:row['reasons'] for row in delta['advisoryPeers']},
+                         {cid:['exact-definition','group-observation-changed'] for cid in ('scheduler','peer')})
         self.assertEqual(delta['semanticReuseApproved'],0)
 
     def test_discovery_surfaces_exact_fixture_contract_without_claiming_ownership(self):

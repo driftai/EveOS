@@ -17,7 +17,7 @@ METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py',
          'qualification_evidence.py','qualification_observations.json')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
-       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'same-symbol':6}
+       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,'same-symbol':7}
 
 
 def receipt_ids(receipts):
@@ -55,7 +55,7 @@ def storage_write_groups(rows, source):
 def candidates(rows, source, graph):
     groups=defaultdict(set)
     writers=defaultdict(set)
-    shapes=defaultdict(list)
+    shapes,signals=defaultdict(list),defaultdict(list)
     omitted=Counter()
     for item in graph['groups']:
         if item['kind']=='exact-blob-candidate' and len(item['ids'])>1:
@@ -71,6 +71,10 @@ def candidates(rows, source, graph):
             if role['operation']=='write' and role['family'] in ('browser-storage','global-function'):
                 kind='multiple-state-writers' if role['family']=='browser-storage' else 'competing-global-owners'
                 writers[kind,role['key']].add(cid)
+        if rows[cid]['category']!='test-candidate':
+            for signal in facts.get('globalBooleanSignals',()):
+                if len(sites:=signals[signal['key']])<=GROUP_LIMIT:
+                    sites.append(dict(cell=cid,**{k:v for k,v in signal.items() if k!='key'}))
         for unit in facts['definitions']:
             # Test peers and production peers are separate eligible populations.
             category='test' if rows[cid]['category']=='test-candidate' else 'source'
@@ -87,6 +91,14 @@ def candidates(rows, source, graph):
         if key[0]=='binding-name-independent-definition' and len({u.get('symbol') for _,u in units})<2:
             continue
         groups[key]=members
+    for key,sites in signals.items():
+        if len(sites)>GROUP_LIMIT:
+            omitted['boolean-signal-contract']+=1
+            continue
+        writers={row['cell'] for row in sites if row['role']=='write'}
+        readers={row['cell'] for row in sites if row['role']=='compare'}
+        if writers and readers and len(writers|readers)>1:
+            groups['boolean-signal-contract',key]=writers|readers
     result=[]
     for (kind,key),cells in groups.items():
         if len(cells)<2:
@@ -98,6 +110,8 @@ def candidates(rows, source, graph):
         members=sorted(cells,key=lambda cid:rows[cid]['path'])
         group=dict(id=sha(canonical([kind,key,members])),kind=kind,key=key,members=members,
                    subsystems=domains,status='INVESTIGATE')
+        if kind=='boolean-signal-contract':
+            group['signalSites']=sorted(signals[key],key=lambda row:(row['cell'],row['line'],row['column']))
         if (kind,key) in shapes:
             group['definitions']=[dict(cell=cid,line=unit['startLine'],endLine=unit['endLine'],
                                       symbol=unit.get('symbol'))
@@ -132,7 +146,7 @@ def clause_coverage(rows, groups):
         'outdated-code':dict(cells=supporting('deprecationLines'),method='source deprecation annotations',limit='Successor, compatibility and retirement are unverified'),
         'categorization':dict(cells=len(rows),method='native physical classifier and effective context membership',limit='Logical ownership requires review'),
         'fragmentation':dict(cells=grouped('multiple-state-writers','competing-global-owners'),method='shared lexical state writers and global owners',limit='Overlap may be intentional and uses lexical reachability'),
-        'contract-divergence':dict(cells=grouped('shared-api-literal'),method='shared literal route fingerprints by cell',limit='Review method, payload, owner and error behavior to adjudicate each claim'),
+        'contract-divergence':dict(cells=grouped('shared-api-literal','boolean-signal-contract'),method='shared literal routes and parsed global Boolean signals',limit='Verify receiver scope, ownership, timing, consumer meaning and failure behavior'),
     }
 
 
@@ -184,7 +198,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             profile['useWitnesses']=[key for key,seen in (
                 ('registered-command',commands[cid]),('registered-fixture',row['clauses']['test-vitality'].get('producerFixtureObservations')),
                 ('native-contract',contracts),('exact-statement-entry',found)) if seen]
-        if facts.get('symbolsOmitted') or facts.get('literalsOmitted'):
+        if facts.get('symbolsOmitted') or facts.get('literalsOmitted') or facts.get('globalBooleanSignalsOmitted'):
             profile['facetBudgetLimited']=True
         if facts.get('definitionState'):
             profile['definitionState']=facts['definitionState']
