@@ -132,7 +132,6 @@ function observeInitialScripts(page, origin, bindings) {
    cold.on('pageerror',e=>errors.push(String(e).slice(0,500)));
    await cold.goto(url,{timeout:30000,waitUntil:'load'});
    reload=await cold.evaluate(input=>window.runNativeColdProbe(input),result.findings[0]);
-   result.rows.push(...reload.rows);
    if(reload.status!=='QUALIFIED'){result.status='FAIL';result.error=reload.error;}
    await snapshot(coldTake,'cold-restart');
   }

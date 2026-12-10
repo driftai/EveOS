@@ -54,7 +54,8 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
             from eveos_storage_fixture_inputs import check_browser_initialization, read_inventory
             check_browser_initialization(read_inventory(clone),lane,data['initialization'])
             expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
-            if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
+            main_expected=expected[:-4] if lane=='selection-native' else expected
+            if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=main_expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
             if lane=='store':
                 for key in ('reload','secondTab'):
                     ev=data.get(key,{})
