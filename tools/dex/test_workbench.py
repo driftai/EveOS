@@ -199,10 +199,16 @@ class Contracts(unittest.TestCase):
             ledger.write_bytes(canonical(seed(commit,tree,entries,ids)))
             scorecard=root/'card'
             fixture=root/'fixture-receipt.json'
+            detail=root/'owned-browser'/'sample-browser.json'
+            detail.parent.mkdir()
+            report_bytes=canonical(dict(lane='sample',status='QUALIFIED',rows=[
+                dict(name='one',passed=True),dict(name='two',passed=True)]))
+            detail.write_bytes(report_bytes)
             binding=dict(sha256='1'*64,closure='DIRECT_INPUTS_ONLY',entries=[dict(path='example.py')])
             captured=canonical(dict(schema=1,status='PASS',sourceUnchanged=True,source=dict(commit=commit,tree=tree),
                 catalogSha256=sha(catalog),results={
-                    'owned-browser':dict(status='PASS',observations=2,directInputs=binding,environment={
+                    'owned-browser':dict(status='PASS',observations=2,directInputs=binding,
+                                         browserReportSha256=sha(report_bytes),environment={
                         key:'synthetic runtime' for key in ('python','platform','node','playwright','chromium')}),
                     'owned-crash':dict(status='PASS',observations=1)}))
             fixture.write_bytes(captured)
@@ -211,9 +217,17 @@ class Contracts(unittest.TestCase):
                 with patch('eveos_storage_fixture_inputs.bind_browser_inputs',return_value=binding):
                     report=run(repo,commit,ledger,scorecard,advisory=True,parser=Path(os.environ['DEX_TEST_PARSER']),
                                fixture_binding=(fixture,sha(captured)))
+                    detail.write_bytes(b'changed named outcomes')
+                    from scorecard import fixture_observations
+                    with self.assertRaisesRegex(ValueError,'Browser detail report pin mismatch'):
+                        fixture_observations(repo,dict(commit=commit,tree=tree),(fixture,sha(captured)))
+                    detail.unlink()
+                    rows,_=fixture_observations(repo,dict(commit=commit,tree=tree),(fixture,sha(captured)))
+                    self.assertEqual(rows['example.py'][0]['browserDetail'],'DETAIL_NOT_AVAILABLE')
             finally:
                 sys.path.pop(0)
             self.assertEqual(report['producerFixtureEvidence']['fixturePassCount'],1)
+            self.assertEqual(report['producerFixtureEvidence']['fixtures'][0]['browserReportSha256'],sha(report_bytes))
             self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
             groups=json.loads((scorecard/'advisory-candidates.json').read_bytes())['groups']
             signal,=[group for group in groups if group['kind']=='boolean-signal-contract']

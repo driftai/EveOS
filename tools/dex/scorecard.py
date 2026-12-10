@@ -150,6 +150,17 @@ def fixture_observations(repo, ledger, binding):
                 'Fixture direct inputs or observations differ: '+name)
         observation = dict(fixture=name,observations=result['observations'],inputSha256=binding['sha256'],
                            closure=binding['closure'],receiptSha256=expected)
+        if 'browserReportSha256' in result:
+            receipt_root=path.absolute().parent
+            report=receipt_root/name/(definition['lane']+'-browser.json')
+            require(report.parent.parent==receipt_root and report.resolve()==report,
+                    'Browser detail path must not redirect: '+name)
+            if report.exists():
+                raw_report=read_bounded(report)
+                require(sha(raw_report)==result['browserReportSha256'],'Browser detail report pin mismatch: '+name)
+                observation['browserReportSha256']=result['browserReportSha256']
+            else:
+                observation['browserDetail']='DETAIL_NOT_AVAILABLE'
         findings.append(dict(observation,environment=environment,directInputCount=len(binding['entries'])))
         for entry in binding['entries']:
             rows[entry['path']].append(observation)
