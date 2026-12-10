@@ -212,6 +212,7 @@ class Contracts(unittest.TestCase):
         self.assertEqual({r['path'] for r in capped['affectedCandidates']},{destination})
 
     def test_staged_preview_checks_scorecard_rows_against_exact_ledger(self):
+        from advisory_query import View
         from awareness import build_graph
         from cell_review import canonical
         from interconnectivity import build as build_contexts
@@ -230,10 +231,11 @@ class Contracts(unittest.TestCase):
             graph=build_graph(repo,commit,draft,None)
             baseline=dict(id=A,path='unit.py',revision=entries[0].oid,mode=entries[0].mode)
             score=home/'score';score.mkdir()
-            def scorecard(row, graph_raw=None):
+            def scorecard(row, graph_raw=None, **overrides):
                 outputs={'graph.json':graph_raw if graph_raw is not None else canonical(graph),'contexts.json':canonical(build_contexts(graph)),
                          'advisory-candidates.json':canonical({'groups':[]}),
                          'cell-scorecard.jsonl':row if isinstance(row,bytes) else canonical(row)}
+                outputs.update(overrides)
                 for name,raw in outputs.items():(score/name).write_bytes(raw)
                 summary=canonical(dict(commit=commit,tree=tree,ledgerSha256=sha(ledger.read_bytes()),
                     activeCells=1,advisory=dict(schema='eveos.dex.advisory.v1'),
@@ -257,6 +259,14 @@ class Contracts(unittest.TestCase):
             shadow_graph=canonical(graph).replace(b'{',b'{"nodes":[],',1)
             with self.assertRaisesRegex(ValueError,'Duplicate'):
                 preview_current(repo,score,scorecard(baseline,shadow_graph),ledger)
+            duplicate_node=canonical(dict(graph,nodes=graph['nodes']*2))
+            with self.subTest(artifact='graph.json'), self.assertRaisesRegex(ValueError,'Duplicate graph identity'):
+                View(repo,'HEAD',score,scorecard(baseline,duplicate_node))
+            for artifact,key,payload in [('contexts.json',b'contexts',build_contexts(graph)),
+                                         ('advisory-candidates.json',b'groups',{'groups':[]})]:
+                ambiguous=canonical(payload).replace(b'{',b'{"'+key+b'":[],',1)
+                with self.subTest(artifact=artifact), self.assertRaisesRegex(ValueError,'Duplicate'):
+                    View(repo,'HEAD',score,scorecard(baseline,**{artifact:ambiguous}))
             self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),original)
 
     def test_staged_preview_uses_current_pinned_advisory_view(self):

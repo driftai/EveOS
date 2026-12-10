@@ -6,7 +6,7 @@ from advisory_health import MEASURES, bounds, scope_bounds
 from advisory_search import rank, terms
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, scoped_memberships
-from invalidation import plan
+from invalidation import index, plan
 from snapshot import git
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
@@ -32,10 +32,11 @@ class View:
         require(len(self.rows)==len(self.paths)==self.summary['activeCells'],'Invalid advisory scorecard census')
         self.graph=json.loads(self.artifact('graph.json'),object_pairs_hook=unique_fields)
         require((self.graph['commit'],self.graph['tree'])==(self.commit,self.tree),'Advisory graph snapshot differs')
-        self.context_view=json.loads(self.artifact('contexts.json'))
+        index(self.graph)
+        self.context_view=json.loads(self.artifact('contexts.json'),object_pairs_hook=unique_fields)
         self.contexts,self.memberships,effective,_=context_index(self.context_view)
         self.context_cells=scoped_memberships(self.context_view,self.contexts,effective)
-        self.candidates=json.loads(self.artifact('advisory-candidates.json'))
+        self.candidates=json.loads(self.artifact('advisory-candidates.json'),object_pairs_hook=unique_fields)
         self.incoming=defaultdict(list)
         self.outgoing=defaultdict(list)
         self.group_membership=defaultdict(list)
