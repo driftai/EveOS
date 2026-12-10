@@ -177,12 +177,22 @@ def compare(repo, earlier, current):
     old,new=memberships(earlier),memberships(current)
     gained=set(new)-set(old)
     lost=set(old)-set(new)
+    member_fields=('path','revision','mode','category','subsystem')
+    revised={cid for cid in earlier.rows.keys() & current.rows.keys()
+             if any(earlier.rows[cid].get(field)!=current.rows[cid].get(field) for field in member_fields)}
+    # The relation ID binds the candidate shape and membership, not each
+    # member's full source object. Revisit stable shapes when an owner changes.
+    refreshed={key for key in old.keys() & new.keys()
+               if revised.intersection(new[key]['members'])}
     candidate_cells=defaultdict(set)
-    for group in [*(old[key] for key in sorted(lost)),*(new[key] for key in sorted(gained))]:
+    for group in [*(old[key] for key in sorted(lost)),*(new[key] for key in sorted(gained | refreshed))]:
         for cid in group['members']:
             candidate_cells[cid].add(group['kind'])
+            if group['id'] in refreshed:
+                candidate_cells[cid].add('group-member-object-changed')
     return current.result(priorCommit=earlier.commit,candidateImpactCount=len(impact['candidates']),
-                          candidateImpacts=impact['candidates'],changedAdvisoryGroups=len(lost)+len(gained),
+                          candidateImpacts=impact['candidates'],changedAdvisoryGroups=len(lost)+len(gained)+len(refreshed),
+                          refreshedAdvisoryGroups=len(refreshed),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current),semanticReuseApproved=0)

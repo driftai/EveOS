@@ -185,12 +185,12 @@ class AdvisorySnapshotTests(unittest.TestCase):
         git(self.repo,'commit','-qm',message)
         return git(self.repo,'rev-parse','HEAD').decode().strip()
 
-    def fixture(self,commit,names,peer=False):
+    def fixture(self,commit,names,peer=False,*,rewritten=(),stable=False):
         directory=self.root/commit
         directory.mkdir()
         tree=git(self.repo,'rev-parse',commit+'^{tree}').decode().strip()
         identity=dict(commit=commit,tree=tree)
-        rows=[dict(id=name,path=f'fixture/{name}.js',revision='r-'+name,
+        rows=[dict(id=name,path=f'fixture/{name}.js',revision='r-'+name+('-new' if name in rewritten else ''),
                    subsystem='fixture',category='source-candidate',advisory=dict(populations={},
                    symbols=[dict(name='restorePlayback',line=6)] if name=='scheduler' else []))
               for name in names]
@@ -199,6 +199,7 @@ class AdvisorySnapshotTests(unittest.TestCase):
         contexts=dict(schema=CONTEXT_SCHEMA,contexts=[dict(id='context',label='Queue',kind='declared')],links=[],
                       memberships=[dict(context='context',cell=name,kind='declared-member') for name in names])
         groups=[dict(id='shape',kind='exact-definition',members=['scheduler','peer'])] if peer else []
+        if stable: groups.append(dict(id='stable',kind='exact-definition',members=['helper','stable']))
         artifacts={'cell-scorecard.jsonl':b''.join(canonical(row) for row in rows),'graph.json':canonical(graph),
                    'contexts.json':canonical(contexts),'advisory-candidates.json':canonical(dict(groups=groups,deprecations=[]))}
         for name,raw in artifacts.items():
@@ -217,6 +218,15 @@ class AdvisorySnapshotTests(unittest.TestCase):
         self.assertEqual(new.retirement('scheduler',6)['affected'][0]['id'],'consumer')
         self.assertEqual(new.retirement('scheduler',6)['relatedPeerCells'],1)
         self.assertEqual({row['id'] for row in compare(self.repo,old,new)['advisoryPeers']},{'scheduler','peer'})
+
+    def test_unchanged_shape_group_rechecks_only_peers_of_a_revised_member(self):
+        names=('scheduler','consumer','peer','helper','stable')
+        older=View(self.repo,self.old,*self.fixture(self.old,names,peer=True,stable=True))
+        newer=View(self.repo,self.new,*self.fixture(self.new,names,peer=True,stable=True,rewritten=('peer',)))
+        delta=compare(self.repo,older,newer)
+        self.assertEqual((delta['changedAdvisoryGroups'],delta['refreshedAdvisoryGroups']),(1,1))
+        self.assertEqual({row['id'] for row in delta['advisoryPeers']},{'scheduler','peer'})
+        self.assertEqual(delta['semanticReuseApproved'],0)
 
     def test_discovery_surfaces_exact_fixture_contract_without_claiming_ownership(self):
         view=View(self.repo,self.old,*self.fixture(self.old,('scheduler','consumer')))
