@@ -70,7 +70,8 @@ def fixture_files(fixture, exact):
 
 def working_source(repo, entry):
     local = repo/entry.path
-    require(local.resolve()==local and local.is_file(),'Runtime source is redirected: '+entry.path)
+    # Path equality folds case on Windows, but Git cells retain exact path spelling.
+    require(str(local.resolve())==str(local) and local.is_file(),'Runtime source is redirected: '+entry.path)
     committed = git(repo,'cat-file','blob',entry.oid)
     raw = local.read_bytes()
     require(raw.replace(b'\r\n',b'\n')==committed.replace(b'\r\n',b'\n'),

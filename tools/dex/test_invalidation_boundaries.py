@@ -1,0 +1,114 @@
+from copy import deepcopy
+from pathlib import Path
+from subprocess import CalledProcessError
+import sys
+import unittest
+from unittest.mock import patch
+
+from awareness import SCHEMA
+from cohort_populations import DOC_POLICY, FRAGMENT_POLICY
+from flow_evidence import python_sites
+from invalidation import (browser_case_name_change, markdown_applicability, markdown_consumers,
+                          plan, runtime_receipt_dependencies, storage_route_delta,
+                          unverified_markdown_link_evaluators)
+from review_pack_measurement import StatementUnits
+from runtime_python_trace import Trace
+from runtime_statement_evidence import mapped
+from snapshot import snapshot
+
+
+class CompoundAttributionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.version_info[:2] >= (3, 11), 'Requires exact CPython opcode positions')
+    def test_single_shared_event_only_supports_try_and_direct_first_child(self):
+        children = [
+            ('if not flag:\n            skipped()', 'If'),
+            ('value=callback()', 'Assign'),
+            ('callback()', 'Expr'),
+            ('raw=callback()', 'Assign'),
+        ]
+        for body, kind in children:
+            with self.subTest(body=body):
+                raw = ('def run(flag, callback):\n'
+                       '    try:\n'
+                       f'        {body}\n'
+                       '    except ValueError:\n'
+                       '        skipped()\n'
+                       '    finally:\n'
+                       '        pass\n'
+                       'def other(callback):\n'
+                       '    callback()\n').encode()
+                path = Path.cwd()/'dex-compound-owned.py'
+                trace = Trace([('compound',path,raw)])
+                measure = StatementUnits._report('python',python_sites(raw,include_units=True))
+
+                def execute():
+                    scope = {}
+                    exec(compile(raw,str(path),'exec',dont_inherit=True),scope)
+                    self.assertFalse(mapped(measure,[list(row) for row in trace.events['compound']]))
+                    scope['run'](True,lambda: 7)
+
+                trace.run(execute)
+                events = [list(row) for row in trace.events['compound']]
+                observations = mapped(measure,events)
+                by_key = {f"statement-{row['ordinal']}":(row['line'],row['kind']) for row in measure['units']}
+                pair = {key for key,unit in by_key.items() if unit in {(2,'Try'),(3,kind)}}
+                self.assertEqual(len(pair),2)
+                self.assertEqual(set(observations),pair)
+                self.assertEqual(len({tuple(observations[key]) for key in pair}),1)
+                selected = observations[next(iter(pair))]
+                self.assertEqual(set(mapped(measure,[selected])),pair)
+
+
+class InvalidationRefusalTests(unittest.TestCase):
+    def test_invalid_graph_inputs_refuse_and_analyzer_drift_only_marks_candidates(self):
+        nodes = [dict(id='left',path='a.py',subsystem='fixture'),dict(id='right',path='b.py',subsystem='fixture')]
+        base = dict(schema=SCHEMA,tree='old',analyzerIdentity='original',nodes=nodes,edges=[],groups=[])
+        for edit, message in (
+            (lambda graph: graph.update(schema='foreign'), 'Unsupported graph schema'),
+            (lambda graph: graph['nodes'][1].update(path='a.py'), 'Duplicate graph'),
+            (lambda graph: graph['groups'].append(dict(kind='roles',key='g',ids=['foreign'])), 'Invalid group'),
+        ):
+            changed=deepcopy(base)
+            edit(changed)
+            with self.assertRaisesRegex(ValueError,message):
+                plan(base,changed)
+        unchanged = plan(base,{**base,'tree':'new'})
+        self.assertEqual(unchanged['candidates'],[])
+        drift = plan(base,{**base,'tree':'new','analyzerIdentity':'different'})
+        self.assertEqual(drift['changedIds'],['left','right'])
+        self.assertEqual({row['state'] for row in drift['candidates']},{'reassessment-candidate'})
+        self.assertEqual((drift['qualification'],drift['completeness']),('NOT_QUALIFIED','UNPROVEN'))
+
+    def test_ambiguous_route_and_receipt_identity_are_not_reused(self):
+        route=dict(lane='browser',route='/module.js',path='module.js',object='a'*40)
+        with self.assertRaisesRegex(ValueError,'Ambiguous storage route bindings'):
+            storage_route_delta({'a':route},{'a':route,'b':{**route,'path':'other.js'}})
+        browser=dict(lane='browser',case='duplicate',probe='probe.js')
+        with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
+            browser_case_name_change({'a':browser,'b':browser},{'browser':['duplicate']})
+        self.assertEqual(runtime_receipt_dependencies([('0'*64,b'not a matching receipt')],{}),{})
+
+    def test_literal_scope_and_changed_evaluator_refuse_on_exact_git(self):
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.write(DOC_POLICY,b'# Not the reviewed evaluator\n')
+        fixture.write(FRAGMENT_POLICY,Path(FRAGMENT_POLICY).read_bytes())
+        fixture.write('docs/ordinary.md',b'# Ordinary\n')
+        fixture.write('docs/generated.md',b'---\ntitle: Risk\n---\n# Generated\n')
+        fixture.write('docs/reference.txt',b'# Not Markdown\n')
+        fixture.git('add','docs','tools')
+        fixture.git('commit','-qm','Bound Markdown and evaluator refusals')
+        commit,_,entries=snapshot(fixture.root)
+        objects={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        self.assertEqual(unverified_markdown_link_evaluators(fixture.root,objects,objects),[DOC_POLICY])
+        answers={path:markdown_applicability(fixture.root,commit,commit,path,objects,objects)
+                 for path in ('docs/ordinary.md','docs/generated.md','docs/reference.txt')}
+        self.assertEqual(answers['docs/ordinary.md']['state'],'UNCHANGED_EXCLUSION_PREMISES')
+        self.assertEqual(answers['docs/generated.md']['reason'],'Markdown may contain generated or executable inputs.')
+        self.assertEqual(answers['docs/reference.txt']['reason'],'Artifact is outside the bounded Markdown review method.')
+        with patch('invalidation.git',side_effect=CalledProcessError(128,['git','grep'])):
+            with self.assertRaises(CalledProcessError):
+                markdown_consumers(fixture.root,commit,'docs/ordinary.md',objects)

@@ -71,6 +71,85 @@ class QualificationEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'capture digest'):
                 verify(substituted)
 
+    def test_working_source_refuses_wrong_case_for_same_git_bytes(self):
+        from runtime_statement_evidence import working_source
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        path,alias='case-example.py','CASE-EXAMPLE.py'
+        fixture.write(path,b'x=1\n')
+        fixture.git('add',path)
+        oid=fixture.git('rev-parse',':'+path).decode().strip()
+        fixture.git('update-index','--add','--cacheinfo','100644',oid,alias)
+        fixture.git('commit','-qm','Distinct Git paths with identical bytes')
+        entries={entry.path:entry for entry in snapshot(fixture.root)[2]}
+        self.assertEqual(entries[path].oid,entries[alias].oid)
+        self.assertTrue(working_source(fixture.root.resolve(),entries[path]))
+        with self.assertRaisesRegex(ValueError,'redirected'):
+            working_source(fixture.root.resolve(),entries[alias])
+
+    def test_real_git_snapshot_keeps_identical_cells_and_raw_events_separate(self):
+        import uuid
+        from cohort_packet import RELEASE_MANIFEST
+        from flow_evidence import python_sites
+        from ledger import seed
+        from qualification_evidence import CATALOG, registered_dependencies
+        from review_pack_measurement import StatementUnits
+        from runtime_statement_evidence import PYTHON, mapped
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        active,dormant='first/owner.py','second/owner.py'
+        source=b'x=1\n'
+        policy=dict(self.policy,sources=[active,dormant],dependencies=[])
+        for path in registered_dependencies(policy,{})|{COLLECTOR,RELEASE_MANIFEST}:
+            fixture.write(path,(Path(__file__).resolve().parents[2]/PYTHON).read_bytes() if path==PYTHON
+                          else b'# Git fixture input\n')
+        fixture.write(CATALOG,canonical(dict(schema='eveos.dex.qualification-observations.v1',fixtures={'sample':policy})))
+        for path in (active,dormant):
+            fixture.write(path,source)
+        fixture.git('add','.')
+        fixture.git('commit','-qm','Capture bindings for identical source cells')
+        head,tree,entries=snapshot(fixture.root)
+        ids={entry.path:str(uuid.uuid5(uuid.NAMESPACE_URL,entry.path)) for entry in entries}
+        objects={entry.path:entry.oid for entry in entries}
+        self.assertEqual(objects[active],objects[dormant])
+        ledger=seed(head,tree,entries,ids)
+        ledger_hash=sha(canonical(ledger))
+        env={'python':'3.12'}
+        event=[[1,0,1,1,'STORE_NAME']]
+        capture=canonical(dict(schema='eveos.dex.qualification-capture.v1',fixture='sample',collector='python',
+            environment=env,cells=[dict(path=path,sha256=sha(source),events=points)
+                                    for path,points in ((active,event),(dormant,[]))]))
+        measurement=StatementUnits._report('python',python_sites(source,include_units=True))
+        cells=[dict(id=ids[path],path=path,revision=objects[path],sourceSha256=sha(source),events=points,
+                    measurementSha256=sha(canonical(measurement)),observed=mapped(measurement,points))
+               for path,points in ((active,event),(dormant,[]))]
+        doc=dict(schema=SCHEMA,status='PASS',commit=head,tree=tree,ledgerSha256=ledger_hash,fixture='qualification:sample',
+            environment=env,qualificationReportSha256='0'*64,qualificationCaptureSha256=sha(capture),
+            qualificationCaptureUtf8=capture.decode(),
+            dependencies={path:objects[path] for path in registered_dependencies(policy,objects)|{COLLECTOR}},cells=cells)
+        measured={ids[path]:dict(measurement=measurement) for path in (active,dormant)}
+        def verify(changed):
+            raw=canonical(changed)
+            return verify_receipts(fixture.root,entries,ledger,ledger_hash,measured,[(sha(raw),raw)])
+        self.assertEqual(set(verify(doc)),{ids[active]})
+        swapped=deepcopy(doc)
+        for row,other in zip(swapped['cells'],reversed(cells)):
+            row.update(events=other['events'],observed=other['observed'])
+        with self.assertRaisesRegex(ValueError,'events differ'):
+            verify(swapped)
+        wrong_id=deepcopy(doc)
+        wrong_id['cells'][0]['id'],wrong_id['cells'][1]['id']=ids[dormant],ids[active]
+        with self.assertRaisesRegex(ValueError,'different revision'):
+            verify(wrong_id)
+
     def test_multiple_reports_do_not_duplicate_contract_units(self):
         hint={'example':{'EXAMPLE_PASS'}}
         bindings=[(Path('first'),'a'*64),(Path('second'),'b'*64)]

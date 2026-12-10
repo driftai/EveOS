@@ -428,10 +428,10 @@ def change_report(repo, target, packet, scope, *, execution=()):
                 proof_checks.append(remapped)
             if proof_checks:
                 result['closedBooleanContinuity'] = proof_checks
-        if clause.get('populationMethod') == 'registered-storage-browser-cases' and 'tools/fixtures/storage/browser-contracts.json' in changed:
+        if clause.get('populationMethod') == 'registered-storage-browser-cases' and changed:
             from invalidation import browser_case_continuity
             result['registeredBrowserCaseContinuity'] = browser_case_continuity(
-                repo,commit,clause['measurement'],row['dependencies'],exact)
+                repo,commit,path,clause['measurement'],row['dependencies'],exact)
         if clause.get('populationMethod') == 'storage-fixture-route-bindings' and changed:
             from invalidation import storage_route_continuity
             result['storageRouteBindingContinuity'] = storage_route_continuity(repo,clause['measurement'],row['dependencies'],exact)

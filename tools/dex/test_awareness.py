@@ -290,8 +290,11 @@ class RuntimeInputContinuityTests(unittest.TestCase):
 
 class BrowserCaseContinuityTests(unittest.TestCase):
     def test_git_case_compare_fences_changed_evaluator(self):
-        registry='tools/fixtures/storage/browser-contracts.json'
-        policy='tools/dex/cohort_populations.py'
+        from cohort_populations import BROWSER_CONTRACTS as registry, INVENTORY, POLICY, ROUTE_POLICY
+        source=Path(__file__).resolve().parents[2]
+        manifests={p:(source/p).read_text(encoding='utf-8') for p in (POLICY, ROUTE_POLICY, INVENTORY)}
+        probes=json.loads(manifests[INVENTORY])['probes']
+        manifests.update({p:'// synthetic browser probe\n' for p in probes.values()})
         with tempfile.TemporaryDirectory() as scratch:
             repo=Path(scratch)
             def git(*args):
@@ -308,18 +311,29 @@ class BrowserCaseContinuityTests(unittest.TestCase):
                 git('add','--all')
                 git('commit','-qm','case registry')
                 return git('rev-parse','HEAD')
-            base=commit({registry:'{"store":["start","end"]}',policy:'# original fixture evaluator'})
+            cases={lane:['start','end'] for lane in probes}
+            base=commit({registry:json.dumps(cases),**manifests})
             objects={v.path:dict(mode=v.mode,oid=v.oid) for v in snapshot(repo,base)[2]}
             row=dict(id='fixture',kind='test-vitality',applicability='eligible',dependencies=objects)
             clause=dict(populationMethod='registered-storage-browser-cases',
-                        measurement={'store-case-1':dict(lane='store',case='start'),'store-case-2':dict(lane='store',case='end')})
+                        measurement={f'store-case-{i}':dict(lane='store',case=case,probe=probes['store'])
+                                     for i,case in enumerate(cases['store'],1)})
             packet=dict(commit=base,cells=[dict(id='fixture',path=registry,clauses={'test-vitality':clause})])
-            target=commit({registry:'{"store":["start","new","end"]}'})
+            target=commit({registry:json.dumps({**cases,'store':['start','new','end']})})
             result=change_report(repo,target,packet,dict(scopes=[row]))
             continuity=result['rows'][0]['registeredBrowserCaseContinuity']
             self.assertEqual(continuity['moved'][0]['newUnit'],'store-case-3')
+            self.assertEqual({r['lane'] for r in continuity['added']},set(probes))
             self.assertEqual(result['assessmentsReused'],0)
-            changed=commit({policy:'# changed fixture evaluator'})
+            probe_packet=dict(packet,cells=[dict(packet['cells'][0],path=probes['store'])])
+            narrow=change_report(repo,target,probe_packet,dict(scopes=[row]))['rows'][0]['registeredBrowserCaseContinuity']
+            self.assertEqual({r['lane'] for r in narrow['added']},{l for l,p in probes.items() if p==probes['store']})
+            self.assertFalse(narrow['wholeAssessmentCarried'] or narrow['outcomeEvidenceCarried'])
+            malformed=commit({registry:json.dumps({**cases,'unregistered':['out-of-policy']})})
+            result=change_report(repo,malformed,packet,dict(scopes=[row]))
+            self.assertEqual(result['rows'][0]['registeredBrowserCaseContinuity']['state'],'RECHECK_REQUIRED')
+            cases['store']=['start','end']
+            changed=commit({registry:json.dumps(cases),ROUTE_POLICY:manifests[ROUTE_POLICY]+'\n# changed route evaluator\n'})
             result=change_report(repo,changed,packet,dict(scopes=[row]))
             self.assertEqual(result['rows'][0]['registeredBrowserCaseContinuity']['state'],'RECHECK_REQUIRED')
 
@@ -337,6 +351,19 @@ class BrowserCaseContinuityTests(unittest.TestCase):
         self.assertFalse(result['outcomeEvidenceCarried'])
         with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
             browser_case_name_change(old,{'store':['start','start']})
+
+    def test_new_registry_lane_and_probe_scope_are_distinct(self):
+        old={'store-case-1':dict(lane='store',case='start',probe='old-probe.js')}
+        current={'store':['start'],'cold-new':['initial','retry']}
+        whole=browser_case_name_change(old,current)
+        self.assertEqual([x['newUnit'] for x in whole['added']],['cold-new-case-1','cold-new-case-2'])
+        with self.assertRaisesRegex(ValueError,'Ambiguous browser case registrations'):
+            browser_case_name_change(old,{**current,'cold-new':['bad','bad']})
+        narrow=browser_case_name_change(old,current,probes={'store':'new-probe.js'})
+        self.assertEqual(narrow['added'],[])
+        self.assertEqual(narrow['unchangedOrdinalCount'],0)
+        self.assertEqual(narrow['rebound'],[dict(lane='store',case='start',oldUnit='store-case-1',
+            newUnit='store-case-1',oldProbe='old-probe.js',newProbe='new-probe.js')])
 
 
 class StorageRouteContinuityTests(unittest.TestCase):
