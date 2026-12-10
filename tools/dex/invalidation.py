@@ -105,7 +105,7 @@ def index(graph):
     return nodes
 
 
-def plan(old,new):
+def plan(old,new,*,responsibility_rechecks=()):
     """Compare two independently built graphs; no claim of complete impact analysis."""
     a,b=index(old),index(new)
     changed={i for i in a.keys()|b.keys() if i not in a or i not in b or a[i]!=b[i]}
@@ -116,11 +116,15 @@ def plan(old,new):
     changed.update(i for _,_,members in group_set(old)^group_set(new) for i in members)
     if old.get('analyzerIdentity')!=new.get('analyzerIdentity'):
         changed.update(a.keys()|b.keys())
+    reviewed=set(responsibility_rechecks)
+    if not reviewed<=a.keys()|b.keys(): raise ValueError("Unknown responsibility reassessment cell")
+    affected=changed|reviewed
     reasons=defaultdict(set)
     reverse,forward=defaultdict(set),defaultdict(set)
     for src,dst,kind in ea|eb:
         reverse[dst].add((src,kind));forward[src].add((dst,kind))
-    queue=deque(sorted(changed));visited=set(changed)
+    queue=deque(sorted(affected));visited=set(affected)
+    for i in reviewed: reasons[i].add("responsibility-applicability-recheck")
     for i in changed:
         reasons[i].add('birth' if i not in a else 'retirement' if i not in b else 'changed-source-or-relationship')
     while queue:
@@ -139,15 +143,15 @@ def plan(old,new):
     # Candidate groups cover newly introduced overlap even without import edges.
     for g in old['groups']+new['groups']:
         ids=set(g['ids'])
-        if ids&changed and len(ids)>1:
+        if ids&affected and len(ids)>1:
             for i in ids: reasons[i].add(g['kind'])
     # A coarse subsystem review is required for births, removals and revisions;
     # not a proof that all neighbors are affected. Cross-subsystem gaps remain explicit.
-    affected_subsystems={n['subsystem'] for i in changed for n in (a.get(i),b.get(i)) if n}
+    affected_subsystems={n['subsystem'] for i in affected for n in (a.get(i),b.get(i)) if n}
     return dict(schema='eveos.dex.invalidation-plan.v1',oldTree=old['tree'],newTree=new['tree'],
                 changedIds=sorted(changed),reviewSubsystems=sorted(affected_subsystems),
                 candidates=[dict(id=i,path=(b.get(i) or a[i])['path'],state='reassessment-candidate' if i in b else 'retired',reasons=sorted(r)) for i,r in sorted(reasons.items())],
-                completeness='UNPROVEN' if changed else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
+                completeness='UNPROVEN' if affected else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
 
 
 def unverified_markdown_link_evaluators(repo, prior, current):

@@ -79,6 +79,54 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(registered_fixture_context_changes(SimpleNamespace(context_view={}),after)['state'],
                          'REGISTRATION_COMPARISON_UNAVAILABLE')
 
+    def test_responsibility_continuity_distinguishes_rebinding_exclusions_and_unknown(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from interconnectivity import compare_source_responsibilities
+        def claim(cid, object_id, basis='Own this gate.', limits='No writer authority.'):
+            return dict(cell=cid, context='scoped-gate',revision=object_id,path=cid+'.js',
+                        basis=dict(line=1,text=basis),limits=dict(line=2,text=limits),
+                        state='SOURCE_ANCHORED_PROPOSAL_ONLY')
+        def view(cells, claims=()):
+            return SimpleNamespace(rows={cid:dict(path=cid+'.js',revision=oid,mode='100644') for cid,oid in cells},
+                                   context_view=dict(sourceResponsibilityEvidence=dict(authority='NOT_ASSERTED',claims=claims)))
+        def compare(old,new):
+            report=compare_source_responsibilities(Path('.'),old,new)
+            self.assertFalse(report['membershipCarried'])
+            self.assertFalse(report['wholeAssessmentCarried'])
+            return report
+        old=view([('a','old')],[claim('a','old')])
+        same=compare(old,view([('a','old')],[claim('a','old')]))
+        self.assertEqual(same['proposals'][0]['state'],'EXACT_PROPOSAL_CONTINUES')
+        self.assertEqual(same['reassessmentCandidates'],[])
+        missing=compare(old,view([('a','old')]))
+        self.assertEqual(missing['proposals'][0]['state'],'EXACT_PRIOR_SOURCE_CURRENT_PROPOSAL_UNAVAILABLE')
+        self.assertEqual(missing['reassessmentCandidates'],[])
+        changed=compare(old,view([('a','new')],[claim('a','new',limits='Writer permitted here.')]))
+        self.assertIn('negative-authority-exclusion-changed',changed['proposals'][0]['reasons'])
+        self.assertEqual(changed['reassessmentCandidates'],['a'])
+        with patch('snapshot.git',side_effect=[b'48',b'Unrelated edit.\nOwn this gate.\nNo writer authority.\n']):
+            shifted=compare(old,view([('a','new')]))
+        self.assertEqual(shifted['proposals'][0]['state'],'PRIOR_ANCHORS_PRESENT_REBIND_REQUIRED')
+        self.assertIsNone(shifted['proposals'][0]['current'])
+        with patch('snapshot.git',side_effect=[b'48',b'Own this gate.\nDifferent bound.\n']):
+            lost=compare(old,view([('a','new')]))
+        self.assertIn('negative-authority-exclusion-unverified',lost['proposals'][0]['reasons'])
+        moved=compare(old,view([('b','new')],[claim('b','new')]))
+        self.assertEqual(moved['proposals'][0]['state'],'HISTORICAL_CELL_RETIRED')
+        self.assertEqual(moved['proposals'][0]['otherCurrentProposalCells'],['b'])
+        self.assertEqual(moved['authority'],'NOT_ASSERTED')
+
+    def test_responsibility_recheck_reaches_consumer_without_marking_source_changed(self):
+        from invalidation import plan
+        g=fixture();report=plan(g,g,responsibility_rechecks=['s'])
+        by_id={row['id']:row for row in report['candidates']}
+        self.assertEqual(report['changedIds'],[])
+        self.assertIn('responsibility-applicability-recheck',by_id['s']['reasons'])
+        self.assertIn('dependent:js-module-candidate',by_id['c']['reasons'])
+        self.assertEqual(report['completeness'],'UNPROVEN')
+        self.assertEqual(report['qualification'],'NOT_QUALIFIED')
+
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
     def test_global_call_membership_and_invalidation(self):

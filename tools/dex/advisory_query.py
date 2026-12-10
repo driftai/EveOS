@@ -5,7 +5,7 @@ import json
 from advisory_health import MEASURES, bounds, scope_bounds
 from advisory_search import rank, terms
 from cell_review import canonical, read_bounded, require, sha, unique_fields
-from interconnectivity import context_index, scoped_memberships
+from interconnectivity import compare_source_responsibilities, context_index, scoped_memberships
 from invalidation import plan
 from snapshot import git
 
@@ -249,7 +249,8 @@ def registered_fixture_context_changes(earlier, current):
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
-    impact=plan(earlier.graph,current.graph)
+    responsibilities=compare_source_responsibilities(repo,earlier,current)
+    impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)
@@ -278,4 +279,5 @@ def compare(repo, earlier, current):
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
+                          sourceResponsibilityContinuity=responsibilities,
                           semanticReuseApproved=0)

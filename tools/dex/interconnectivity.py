@@ -228,6 +228,89 @@ def attach_source_responsibilities(repo, view, rows, binding):
     return dict(sha256=pin,claims=len(reports),authority='NOT_ASSERTED')
 
 
+def compare_source_responsibilities(repo, before, after):
+    """Compare source-bound proposals only; missing evidence is not removal."""
+    from cell_review import require
+    from snapshot import git
+
+    def anchored(view):
+        report = view.context_view.get('sourceResponsibilityEvidence',{})
+        result = {}
+        for claim in report.get('claims',[]):
+            cid,key = claim['cell'],(claim['cell'],claim['context'])
+            cell = view.rows.get(cid)
+            if cell and (claim['path'],claim['revision']) == (cell['path'],cell['revision']):
+                require(key not in result and claim['state']=='SOURCE_ANCHORED_PROPOSAL_ONLY'
+                        and report.get('authority')=='NOT_ASSERTED','Invalid source responsibility evidence')
+                result[key] = claim
+        return result
+
+    cached = {}
+    def unique_anchor_matches(revision, claim):
+        if revision not in cached:
+            size = int(git(repo,'cat-file','-s',revision))
+            try:
+                cached[revision] = (git(repo,'cat-file','blob',revision).decode('utf-8-sig').splitlines()
+                                    if size<=262144 else [])
+            except UnicodeDecodeError:
+                cached[revision] = []
+        source = cached[revision]
+        def present(anchor):
+            excerpt = anchor['text'].splitlines()
+            first = (i for i,line in enumerate(source) if line==excerpt[0] and source[i:i+len(excerpt)]==excerpt)
+            return next(first,None) is not None and next(first,None) is None
+        return {field:present(claim[field]) for field in ('basis','limits')}
+
+    old,new = anchored(before),anchored(after)
+    new_by_context = defaultdict(list)
+    for cid,name in new.keys()-old.keys():
+        new_by_context[name].append(cid)
+    changes,rechecks = [],set()
+    for cid,name in sorted(old.keys()|new.keys()):
+        key = (cid,name)
+        prior,fresh = old.get(key),new.get(key)
+        a,b = before.rows.get(cid),after.rows.get(cid)
+        identity = lambda row: (row['path'],row['revision'],row['mode']) if row else None
+        same = identity(a)==identity(b)
+        reasons = []
+        matches = {}
+        if not prior:
+            state = 'NEW_EXACT_PROPOSAL_REVIEW'
+            reasons.append('new-proposal')
+        elif fresh:
+            for field in ('basis','limits'):
+                if prior[field]['text']!=fresh[field]['text']:
+                    reasons.append('positive-declaration-changed' if field=='basis' else 'negative-authority-exclusion-changed')
+            if not same:
+                reasons.append('source-binding-changed')
+            if any(prior[field]['line']!=fresh[field]['line'] for field in ('basis','limits')):
+                reasons.append('source-anchor-moved')
+            state = 'CURRENT_REBOUND_PROPOSAL_REVIEW' if reasons else 'EXACT_PROPOSAL_CONTINUES'
+        elif b is None:
+            state = 'HISTORICAL_CELL_RETIRED'
+            reasons.append('source-cell-retired')
+        elif same:
+            state = 'EXACT_PRIOR_SOURCE_CURRENT_PROPOSAL_UNAVAILABLE'
+        else:
+            matches = unique_anchor_matches(b['revision'],prior)
+            state = ('PRIOR_ANCHORS_PRESENT_REBIND_REQUIRED' if all(matches.values())
+                     else 'PRIOR_ANCHORS_UNVERIFIED_REVIEW_REQUIRED')
+            reasons.append('source-binding-changed')
+            if not matches['basis']: reasons.append('positive-declaration-unverified')
+            if not matches['limits']: reasons.append('negative-authority-exclusion-unverified')
+        possible = sorted(new_by_context[name]) if prior and not fresh else []
+        if possible:
+            reasons.append('possible-owner-reconciliation-not-proven')
+        if reasons:
+            rechecks.add(cid)
+        changes.append(dict(cell=cid,context=name,state=state,reasons=reasons,prior=prior,current=fresh,
+                            currentPath=b['path'] if b else None,anchorMatches=matches,
+                            otherCurrentProposalCells=possible))
+    return dict(state='PROPOSALS_COMPARED' if changes else 'NO_EXACT_PROPOSALS_TO_COMPARE',
+                proposals=changes,reassessmentCandidates=sorted(rechecks),authority='NOT_ASSERTED',
+                membershipCarried=False,wholeAssessmentCarried=False)
+
+
 def scoped_memberships(view, contexts, effective):
     """Use directory containment for physical scopes and effective participation for functional scopes."""
     members = {cid:set(effective.get(cid, ())) if context['kind']!='physical-scope' else set()

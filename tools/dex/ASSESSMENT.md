@@ -302,3 +302,14 @@ Dup Code and Outdated Code. The result retains the original producer,
 packet, assessment and scope identities. Conflicting scopes or a different
 release require reconciliation. Independent review and admission still use
 their existing authority checks.
+
+### Responsibility evidence across revisions
+
+`compare-advisory` reconciles previously validated source-backed responsibility
+proposals by stable cell and context. Exact unchanged evidence can remain visible
+as prior evidence without asserting a successor proposal. For revised cells
+without a new proposal, exact historical excerpts can be found as review clues,
+but are not rebound automatically. A changed positive declaration, changed
+negative exclusion, or possible owner transfer feeds the existing selective
+advisory impact plan. A missing claim is not removal, and neither the comparison
+nor its consumer candidates carry context authority or whole-clause decisions.
