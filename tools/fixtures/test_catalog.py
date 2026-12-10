@@ -145,6 +145,18 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(set(entries)&set(settings),set(settings) if lane=='settings' else set())
             self.assertEqual(entries['/probe.js'],inventory['probes'][lane])
 
+    def test_browser_phase_partition_refuses_unassigned_owned_script(self):
+        data = read_inventory(r.ROOT)
+        bindings = browser_scripts(data,'core-persist')
+        self.assertIn('/core/restore-coordinator.js', bindings)
+        browser_script_phases(data,'core-persist')
+        # A later change to mounted-script composition must not silently
+        # leave a served script outside all ordered initialization phases.
+        changed = dict(bindings, **{'/fixture-new.js':'js/fixture-new.js'})
+        with patch('eveos_storage_fixture_inputs.browser_scripts',return_value=changed):
+            with self.assertRaisesRegex(ValueError,'script phases differ from owned routes'):
+                browser_script_phases(data,'core-persist')
+
     def test_browser_initialization_requires_exact_order_for_all_lanes(self):
         data = read_inventory(r.ROOT)
         for lane in LANES:
