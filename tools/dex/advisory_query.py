@@ -91,13 +91,22 @@ class View:
         order=lambda edge:(edge['kind'] not in priorities,self.rows[edge[neighbor]]['path'],edge['kind'])
         return [dict(**self.locate(edge[neighbor]),relationship=edge['kind']) for edge in sorted(edges,key=order)[:limit]]
 
+    def applicability(self,cid):
+        cell=self.rows[cid]
+        anchored=self.context_view.get('sourceResponsibilityEvidence',{}).get('claims',[])
+        return dict(registeredFixtureMounts=cell.get('registeredFixtureContexts',[]),
+                    sourceResponsibilityProposals=[item for item in anchored
+                        if item['cell']==cid and item['path']==cell['path'] and item['revision']==cell['revision']],
+                    scope='REVIEW_INPUTS_ONLY_NOT_WHOLE_CLAUSE_APPLICABILITY')
+
     def profile(self,key,limit):
         cid=self.identify(key)
         profile=self.rows[cid]
         supplemental=self.candidates['deprecations']
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
                      for key,outcomes in profile['advisory']['populations'].items()}
-        return self.result(cell=profile,dependencies=self.relationship_rows(cid,'dependency',limit),
+        return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
+            dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=self.references(cid,'test-candidate',limit),
             candidateDocumentation=self.references(cid,'documentation',limit),
@@ -125,7 +134,8 @@ class View:
         related={other for group in self.group_membership[cid] for other in group['members'] if other!=cid}
         affected=sorted((row for row in report['candidates'] if row['id']!=cid),key=lambda row:row['path'])
         return self.result(cell=self.locate(cid),hypothesis='RETIREMENT_REVIEW_ONLY',candidateImpacts=len(affected),
-                           affected=affected[:limit],relatedPeerCells=len(related),closure='UNPROVEN')
+                           affected=affected[:limit],relatedPeerCells=len(related),
+                           applicabilityEvidence=self.applicability(cid),closure='UNPROVEN')
 
     def context(self,key,limit):
         cid=self.context_id(key)

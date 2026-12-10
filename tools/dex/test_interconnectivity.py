@@ -47,6 +47,19 @@ class ContextTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'excerpt differs'):
                 attach_source_responsibilities(Path('.'),v,[row],(Path('case.json'),'a'*64))
 
+    def test_advisory_applicability_keeps_limits_and_drops_stale_claims(self):
+        from advisory_query import View
+        v=View.__new__(View)
+        v.rows={'cell':dict(path='shared/scope.js',revision='exact',
+                            registeredFixtureContexts=[dict(context='fixture:one',role='mounted-dependency')])}
+        v.context_view=dict(sourceResponsibilityEvidence=dict(claims=[
+            dict(cell='cell',path='shared/scope.js',revision='exact',limits=dict(line=4,text='No writer authority.')),
+            dict(cell='cell',path='shared/scope.js',revision='stale',limits=dict(line=9,text='Unverified.'))]))
+        evidence=v.applicability('cell')
+        self.assertEqual([c['limits']['line'] for c in evidence['sourceResponsibilityProposals']],[4])
+        self.assertEqual(evidence['registeredFixtureMounts'][0]['role'],'mounted-dependency')
+        self.assertEqual(evidence['scope'],'REVIEW_INPUTS_ONLY_NOT_WHOLE_CLAUSE_APPLICABILITY')
+
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
     def test_global_call_membership_and_invalidation(self):

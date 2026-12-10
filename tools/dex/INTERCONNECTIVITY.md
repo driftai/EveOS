@@ -25,7 +25,9 @@ For a reviewed source-based proposal, use scorecard's
 `context` label, and separate `basis` and `limits` excerpts (`line` and
 exact `text`). A source match preserves evidence and the exclusion together;
 it does not authenticate the proposal, traverse it as a runtime context or
-establish applicability for a whole clause.
+establish applicability for a whole clause. `advisory-cell` and
+`advisory-impact` surface the exact mounts and proposal exclusions side by
+side as review inputs, not as a test prescription or removal decision.
 
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. Detaching a
