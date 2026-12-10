@@ -7,6 +7,7 @@ const path = require('node:path');
 const flow = require('./flow_sensor.cjs');
 const MIN = 30, MAX = 100000;
 const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
+const DEPRECATION = /^\s*\*?\s*(?:@deprecated\b|deprecated:\s+moved to [a-z_$][\w$]*(?:\.[a-z_$][\w$]*)+\s*\.?\s*$)/i;
 const STORAGE_OPERATIONS = {
     web: new Set(['setItem','removeItem','clear']),
     core: new Set(['set','setItem','remove','removeItem','clear','clearAll','save','saveJson','saveText',
@@ -92,7 +93,17 @@ function browserMutation(node, sourceUsesObjectStore) {
 function analyze(parser, source, extension, inventory = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
     try {
-        const tree = flow.parse(parser,source,extension);
+        const deprecationLines = new Set();
+        const tree = flow.parse(parser,source,extension,inventory ? () => {
+            deprecationLines.clear(); // Discard comment observations from a failed parse mode.
+            return {onComment(_block,text,_start,_end,loc) {
+                if (deprecationLines.size>=32) return;
+                for (const [offset,line] of text.split(/\r\n|[\n\r\u2028\u2029]/).entries()) {
+                    if (DEPRECATION.test(line)) deprecationLines.add(loc.line+offset);
+                    if (deprecationLines.size>=32) break;
+                }
+            }};
+        } : undefined);
         if (!tree) throw new Error('parse');
         size(tree);
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
@@ -154,6 +165,7 @@ function analyze(parser, source, extension, inventory = false) {
         }
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
         if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
+            deprecationLines:[...deprecationLines].sort((a,b)=>a-b),
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
             flow:flow.measure(parser,source,extension,true,tree)});
         return result;

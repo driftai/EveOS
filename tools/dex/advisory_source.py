@@ -104,13 +104,15 @@ class SourceInventory:
         suffix=PurePosixPath(entry.path).suffix.lower()
         routes,headings,omitted=textual_facets(text,suffix)
         facts=dict(symbols=[],protocolTags=[],apiLiterals=routes,headings=headings,literalsOmitted=omitted,
-                   deprecationLines=[index for index,line in enumerate(text.splitlines(),1) if DEPRECATION.match(line)][:32],
+                   deprecationLines=[] if suffix in EXTENSIONS else
+                       [index for index,line in enumerate(text.splitlines(),1) if DEPRECATION.match(line)][:32],
                    roles=[dict(family=family,operation=operation,key=sha(key.encode('utf-8')))
                           for family,operation,key in sorted(roles)],
                    statements=None,definitions=[])
         if suffix in EXTENSIONS:
             response=self.javascript(text,suffix)
             facts.update(symbols=response.get('symbols',[]),
+                         deprecationLines=response.get('deprecationLines',[]),
                          symbolsOmitted=response.get('symbolsOmitted',0),
                          definitionState=response['state'])
             facts['definitions']=response['units']

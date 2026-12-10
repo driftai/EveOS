@@ -104,6 +104,23 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(terms('Where does AudioFlix synchronization persist queued tracks?'),
                          {'audio','flix','sync','persistence','queue','tracks'})
 
+
+    def test_deprecation_discovery_uses_parsed_comments_not_string_contents(self):
+        from types import SimpleNamespace
+        text=(
+            'export const fixture="literal";\n'
+            'const text = `documentation example\n'
+            '// @deprecated this is only an example\n'
+            '`;\n'
+            'const former=[]; // Deprecated: Moved to Current.VALUE\n'
+            '/**\n * @deprecated Use Current.render instead.\n */\n'
+            'function previous() {}\n'
+            '// Deprecated without an explicit replacement marker\n'
+        )
+        with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+            inventory.observe('candidate',SimpleNamespace(path='subject.js'),{},text,set())
+        self.assertEqual(inventory.cells['candidate']['deprecationLines'],[5,7])
+
     def test_candidate_counterparts_require_exact_rare_parsed_tags(self):
         samples = {
             'owner.js': "const replaced = 'WORKSPACE_HOST_REPLACED'; const event = 'workspace_host_ready';",

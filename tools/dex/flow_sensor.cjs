@@ -8,11 +8,11 @@ const MAX = 100000;
 const TERMINATORS = new Set(['ReturnStatement','ThrowStatement','BreakStatement','ContinueStatement']);
 const EXCLUDED = new Set(['BlockStatement','EmptyStatement','FunctionDeclaration','ClassDeclaration','VariableDeclaration','ImportDeclaration','ExportNamedDeclaration','ExportDefaultDeclaration','ExportAllDeclaration']);
 const digest = b => crypto.createHash('sha256').update(b).digest('hex');
-function parse(parser, source, extension) {
+function parse(parser, source, extension, commentOptions = () => ({})) {
     const modes = extension === '.mjs' ? ['module'] : extension === '.cjs' ? ['script'] : ['script','module'];
     for (const mode of modes) {
         try {
-            return parser.parse(source, {ecmaVersion:'latest',sourceType:mode,locations:true,allowHashBang:true});
+            return parser.parse(source, {...commentOptions(),ecmaVersion:'latest',sourceType:mode,locations:true,allowHashBang:true});
         } catch (_) { /* unsupported code stays unmeasured */ }
     }
     return null;
