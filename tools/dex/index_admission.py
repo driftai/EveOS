@@ -48,8 +48,27 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
             and active=={tuple(row[key] for key in ('id','path','oid','mode')) for row in graph},
             'Staged preview graph and exact draft ledger differ')
     reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
-    return dict(preview_index(repo,view,view.commit,view.tree,reserved=reserved),ledgerSha256=pin,
-                scorecardSha256=view.scorecard_sha256)
+    stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
+    stage=include_historical_signal_peers(view,stage,active)
+    return dict(stage,ledgerSha256=pin,scorecardSha256=view.scorecard_sha256)
+
+
+def include_historical_signal_peers(view, result, active):
+    """Carry only a recheck hint for peers in the pinned, pre-stage evidence."""
+    paths={cid:path for cid,path,_,_ in active}
+    staged={event['id'] for event in result['events'] if event['id'] in paths}
+    groups={group['id']:group for cell in staged for group in view.group_membership.get(cell,())
+            if group['kind']=='boolean-signal-contract' and group['status']=='INVESTIGATE'}
+    if not groups:
+        return result
+    affected={row['id']:row for row in result['affectedCandidates']}
+    reason='historical-advisory-peer:boolean-signal-contract'
+    for group in groups.values():
+        require(all(cid in paths for cid in group['members']),'Historical advisory peer differs from exact draft ledger')
+        for cid in set(group['members'])-staged:
+            row=affected.setdefault(cid,dict(id=cid,path=paths[cid],state='reassessment-candidate',reasons=[]))
+            row['reasons']=sorted(set(row['reasons'])|{reason})
+    return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected))
 
 
 def preview_index(repo, view, base, tree, *, reserved=()):

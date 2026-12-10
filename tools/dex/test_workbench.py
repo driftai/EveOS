@@ -178,6 +178,10 @@ class Contracts(unittest.TestCase):
             cell=repo/'example.py'
             cell.write_bytes(b'x=1\n')
             (repo/'guide.md').write_bytes(b'[source](example.py)\n')
+            writer,consumer,unrelated='writer.js','consumer.js','unrelated.js'
+            (repo/writer).write_bytes(b'window.completed = true;\n')
+            (repo/consumer).write_bytes(b'if (window.completed === true) resume();\n')
+            (repo/unrelated).write_bytes(b'const hint = "window.completed === true";\n')
             catalog=canonical(dict(fixtures=[
                 dict(id='owned-browser',adapter='browser',lane='sample',expected=2),
                 dict(id='owned-crash',adapter='crash',expected=1)]))
@@ -208,6 +212,8 @@ class Contracts(unittest.TestCase):
             self.assertEqual(report['producerFixtureEvidence']['fixturePassCount'],1)
             self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
             groups=json.loads((scorecard/'advisory-candidates.json').read_bytes())['groups']
+            signal,=[group for group in groups if group['kind']=='boolean-signal-contract']
+            self.assertEqual(set(signal['members']),{ids[writer],ids[consumer]})
             candidates=[group for group in groups if group['kind']=='exact-definition'
                         and ids['peer_a.py'] in group['members']]
             self.assertEqual([(group['members'],group['status']) for group in candidates],
@@ -226,6 +232,24 @@ class Contracts(unittest.TestCase):
             report=preview_current(repo,scorecard,pin,ledger)
             self.assertEqual((report['base'],report['baseTree'],report['stagedChanges']),(commit,tree,1))
             self.assertEqual(report['events'],[dict(path='example.py',id=ids['example.py'],kind='revision-proposal')])
+            graph=json.loads((scorecard/'graph.json').read_bytes())
+            self.assertFalse(any({edge['source'],edge['target']}=={ids[writer],ids[consumer]}
+                                 for edge in graph['edges']))
+            self.assertNotIn(consumer,{row['path'] for row in report['affectedCandidates']})
+            (repo/writer).write_bytes(b'window.completed = false;\n')
+            git(repo,'add',writer)
+            (repo/writer).write_bytes(b'// unstaged bytes are not the proposal\n')
+            index_before=git(repo,'diff','--cached','--raw','--no-abbrev')
+            preview=self.cli('plan-index','--repo',str(repo),'--scorecard',str(scorecard),
+                             '--scorecard-sha256',pin,'--ledger',str(ledger))
+            self.assertEqual(preview.returncode,0,preview.stderr)
+            fresh=json.loads(preview.stdout)
+            candidates={row['path']:row for row in fresh['affectedCandidates']}
+            self.assertIn('historical-advisory-peer:boolean-signal-contract',candidates[consumer]['reasons'])
+            self.assertNotIn(unrelated,candidates)
+            self.assertEqual((fresh['qualification'],fresh['identityIssuance'],fresh['completeness'],fresh['evidenceStatus']),
+                             ('NOT_QUALIFIED','DRAFT_NOT_ISSUED','UNPROVEN','HISTORICAL_BASELINE_ONLY'))
+            self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),index_before)
             with self.assertRaisesRegex(ValueError,'summary digest differs'):
                 preview_current(repo,scorecard,'0'*64,ledger)
             git(repo,'commit','-qm','New baseline')
