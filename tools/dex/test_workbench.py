@@ -21,6 +21,35 @@ OID='a'*40
 
 
 class BrowserOutcomeTests(unittest.TestCase):
+    def test_assessed_and_running_evaluator_are_separately_bound(self):
+        from browser_execution_evidence import POLICY, fixture_intake_identity
+        from cohort_populations import ROUTE_POLICY
+        from snapshot import git
+        source=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            repo=Path(directory)
+            for args in [('init','--template='),('config','user.name','Fixture'),
+                         ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
+                git(repo,*args)
+            for path in (POLICY,ROUTE_POLICY,'tools/dex/scorecard.py'):
+                dst=repo/path
+                dst.parent.mkdir(parents=True,exist_ok=True)
+                dst.write_bytes((source/path).read_bytes())
+            git(repo,'add','.')
+            git(repo,'commit','-qm','Exact evaluator snapshot')
+            self.assertEqual(fixture_intake_identity(repo,'HEAD')['scope'],'SNAPSHOT_EXACT_INTERPRETATION')
+            adapter=repo/POLICY
+            adapter.write_bytes(b'# Different assessed evaluator\n'+adapter.read_bytes())
+            git(repo,'commit','-qam','Different assessed adapter')
+            outcome=fixture_intake_identity(repo,'HEAD')
+            self.assertEqual(outcome['scope'],'CROSS_REVISION_INTERPRETATION_ONLY')
+            self.assertTrue(outcome['evaluators'][ROUTE_POLICY]['matchesAssessedSnapshot'])
+            self.assertFalse(outcome['evaluators'][POLICY]['matchesAssessedSnapshot'])
+            self.assertEqual(outcome['evaluators'][POLICY]['runningSha256'],
+                             sha((source/POLICY).read_bytes().replace(b'\r\n',b'\n')))
+            self.assertEqual(outcome['evaluators'][POLICY]['assessedObject']['oid'],
+                             git(repo,'rev-parse','HEAD:'+POLICY).decode().strip())
+
     def test_phase_names_preserve_repeated_cases_without_cross_phase_credit(self):
         from browser_execution_evidence import named_outcomes
         from cell_review import canonical
@@ -184,7 +213,10 @@ class Contracts(unittest.TestCase):
                             ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
                 git(repo,*command)
             source=Path(__file__).resolve().parents[2]
-            for name in (SIZE_POLICY,*('tools/dex/'+name for name in METHODS)):
+            from browser_execution_evidence import POLICY as BROWSER_READER
+            from cohort_populations import ROUTE_POLICY
+            for name in (SIZE_POLICY,BROWSER_READER,ROUTE_POLICY,'tools/dex/scorecard.py',
+                         *('tools/dex/'+name for name in METHODS)):
                 path=repo/name
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes((source/name).read_bytes())
@@ -210,10 +242,10 @@ class Contracts(unittest.TestCase):
             catalog=canonical(dict(fixtures=[
                 dict(id='owned-browser',adapter='browser',lane='sample',expected=2),
                 dict(id='owned-crash',adapter='crash',expected=1)]))
-            (repo/'tools/fixtures').mkdir()
+            (repo/'tools/fixtures').mkdir(exist_ok=True)
             (repo/'tools/fixtures/catalog.json').write_bytes(catalog)
             contracts=repo/'tools/fixtures/storage/browser-contracts.json'
-            contracts.parent.mkdir()
+            contracts.parent.mkdir(exist_ok=True)
             contracts.write_bytes(canonical({'sample':['one','two']}))
             git(repo,'add','.')
             git(repo,'commit','-qm','Pinned exact inventory')
@@ -254,6 +286,9 @@ class Contracts(unittest.TestCase):
             fixture_row=report['producerFixtureEvidence']['fixtures'][0]
             self.assertEqual(fixture_row['browserReportSha256'],sha(report_bytes))
             self.assertEqual(fixture_row['namedBrowserOutcomes'],dict(phases={'main':['one','two']},scope='REPORTED_CASES_ONLY'))
+            identity=report['producerFixtureEvidence']['interpretation']
+            self.assertEqual(identity['scope'],'SNAPSHOT_EXACT_INTERPRETATION')
+            self.assertTrue(identity['evaluators'][BROWSER_READER]['matchesAssessedSnapshot'])
             self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
             groups=json.loads((scorecard/'advisory-candidates.json').read_bytes())['groups']
             signal,=[group for group in groups if group['kind']=='boolean-signal-contract']

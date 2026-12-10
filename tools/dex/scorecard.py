@@ -136,7 +136,7 @@ def fixture_observations(repo, ledger, binding):
         from eveos_storage_fixture_inputs import bind_browser_inputs
     finally:
         sys.path.pop(0)
-    from browser_execution_evidence import named_outcomes
+    from browser_execution_evidence import fixture_intake_identity, named_outcomes
     from cohort_populations import BROWSER_CONTRACTS
     registry = None
     rows, findings = defaultdict(list), []
@@ -176,7 +176,8 @@ def fixture_observations(repo, ledger, binding):
         for entry in binding['entries']:
             rows[entry['path']].append(observation)
     require(findings, 'Receipt has no measured browser fixture')
-    return rows,dict(receiptSha256=expected,fixturePassCount=len(findings),boundCells=len(rows),fixtures=findings)
+    return rows,dict(receiptSha256=expected,fixturePassCount=len(findings),boundCells=len(rows),fixtures=findings,
+                     interpretation=fixture_intake_identity(repo,commit))
 
 
 def render(ledger, graph, contexts, structure, documents, fixture_links,

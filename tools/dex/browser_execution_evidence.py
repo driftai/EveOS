@@ -29,6 +29,33 @@ def inventory(repo, commit, lanes):
     return scripts,bindings,paths,check
 
 
+def fixture_intake_identity(repo, commit):
+    """Distinguish a new interpretation from one by snapshot-exact tooling."""
+    from cohort_populations import PopulationEvaluatorUnavailable, ROUTE_POLICY, require_evaluator
+
+    paths = (POLICY, ROUTE_POLICY, 'tools/dex/scorecard.py')
+    exact = {}
+    for entry in git(repo,'ls-tree','-r','-z',commit,'--',*paths).split(b'\0'):
+        if entry:
+            header, name = entry.split(b'\t',1)
+            mode, kind, oid = header.decode('ascii').split()
+            if kind=='blob':
+                exact[name.decode('utf-8')] = dict(mode=mode,oid=oid)
+    base = Path(__file__).resolve().parents[2]
+    rows = {}
+    for path in paths:
+        try:
+            require_evaluator(repo,exact,path)
+            matches = True
+        except PopulationEvaluatorUnavailable:
+            matches = False
+        rows[path] = dict(runningSha256=sha((base/path).read_bytes().replace(b'\r\n',b'\n')),
+                          assessedObject=exact.get(path),matchesAssessedSnapshot=matches)
+    exact_intake = all(row['matchesAssessedSnapshot'] for row in rows.values())
+    return dict(scope='SNAPSHOT_EXACT_INTERPRETATION' if exact_intake else 'CROSS_REVISION_INTERPRETATION_ONLY',
+                digestNormalization='LF',evaluators=rows)
+
+
 def named_outcomes(raw, lane, expected_names, expected_count):
     """Present reported case names in their phases, not as semantic coverage."""
     report = json.loads(raw,object_pairs_hook=unique_fields)

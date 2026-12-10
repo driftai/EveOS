@@ -205,6 +205,10 @@ and keeps the same case in reload and second-tab evidence separate. Legacy
 count-only receipts or missing detail do not gain names. These are producer
 observations, not proof of execution for every input, complete dependency or
 supported-environment coverage, a semantic denominator, or independent qualification.
+The evidence summary also binds the running intake, route resolver and report
+adapter by normalized SHA-256 and compares them with the assessed Git objects.
+A newer interpretation of sealed older evidence is explicitly cross-revision;
+it does not replace historical qualification or renew that assessment.
 
 ## Cohort review and admission
 
