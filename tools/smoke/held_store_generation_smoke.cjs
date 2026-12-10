@@ -28,7 +28,7 @@ async function load(context,url) {
     for (const file of ['indexeddb-selection-promotion.js','indexeddb-store.js']) {
         await page.addScriptTag({path:path.join(root,'js/modules/core',file)});
     }
-    await page.evaluate(async ({lock,head}) => {
+    await page.evaluate(async ({lock,head,past}) => {
         let active = null;
         window.EveDataStore = {_modularSync:{
             isReviewedSelectionLeaseCurrent: (lease,id,generation) =>
@@ -41,7 +41,14 @@ async function load(context,url) {
                 window.__eveCoreStartupHold = {reason:'fixture-held'};
                 active = lease;
                 const original = IDBObjectStore.prototype.put;
+                const getAllKeys = IDBObjectStore.prototype.getAllKeys;
                 window.heldRequestError=null;
+                window.heldHistoryScopeObserved=false;
+                if (flags.auditHistory) IDBObjectStore.prototype.getAllKeys = function(range,limit) {
+                    window.heldHistoryScopeObserved=range?.lower===past && range?.upper===past.slice(0,-1)+'/'
+                        && !range.lowerOpen && range.upperOpen && limit===64;
+                    return getAllKeys.call(this,range,limit);
+                };
                 if (flags.abort || flags.requestError) IDBObjectStore.prototype.put = function(value,key) {
                     if (flags.requestError && key===head) {
                         const request=this.add(value,key);
@@ -62,6 +69,7 @@ async function load(context,url) {
                     return !flags.loseAck && result;
                 } finally {
                     if (flags.abort || flags.requestError) IDBObjectStore.prototype.put=original;
+                    if (flags.auditHistory) IDBObjectStore.prototype.getAllKeys=getAllKeys;
                     active=null;
                 }
             });
@@ -75,7 +83,7 @@ async function load(context,url) {
             });
         };
         await IDBStore.init();
-    },{lock,head});
+    },{lock,head,past});
     return page;
 }
 
@@ -101,9 +109,12 @@ async function exercise(browser,url,label) {
             [terminal]:{schema:1,kind:'native-selection-terminal',id,epoch:1,archiveDigest:identity.archiveDigest,coreDigest:identity.coreDigest},
             [archive]:{schema:1,kind:'native-selection-archived',id,evidenceDigest:identity.archiveDigest,
                 seal:{id,generation:identity.backendGeneration},capsule:{recoveryDigest:identity.recoveryDigest}},
-            [journal]:{schema:1,kind:'clear',id}
+            [journal]:{schema:1,kind:'clear',id},
+            'unrelated-owned-fixture':'preserve'
         });
-        assert.equal(await submit(a,identity,'reserve-native-terminal-admission'),true);
+        assert.equal(await submit(a,identity,'reserve-native-terminal-admission',{auditHistory:true}),true);
+        assert.equal(await a.evaluate(()=>window.heldHistoryScopeObserved),true);
+        assert.equal(await raw(b,'unrelated-owned-fixture'),'preserve');
         cases.push('exact-initial-head');
         const third=await next(a,identity,'12345678-1234-4123-8123-123456789abd');
         const fourth=await next(a,third,'12345678-1234-4123-8123-123456789abe');

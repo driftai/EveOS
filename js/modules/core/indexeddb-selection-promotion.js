@@ -159,6 +159,8 @@
                 && lease.id===sealed.id && lease.generation===sealed.backendGeneration
                 && sync?.isReviewedSelectionLeaseCurrent?.(lease,sealed.id,sealed.backendGeneration)===true && stillCurrent()===true;
             if (!current()) return false;
+            const historyRange=admissionHistoryRange();
+            if (!historyRange) return false;
             const db=await owner.init();
             if (!current()) return false;
             return await new Promise(resolve => {
@@ -167,7 +169,10 @@
                 tx.oncomplete=()=>resolve(written);
                 tx.onabort=tx.onerror=()=>resolve(false);
                 const rows=keys.map(key=>({key,count:store.count(key),read:store.get(key)}));
-                const allKeys=store.getAllKeys(), count=store.count(admissionSlot), read=store.get(admissionSlot);
+                // Read only the owned history. The cap is above every valid history
+                // length, so overflow still fails the exact-length check below.
+                const historyKeys=store.getAllKeys(historyRange,maxHeldEpoch),
+                    count=store.count(admissionSlot), read=store.get(admissionSlot);
                 read.onsuccess=()=>{
                     try {
                         if (count.result!==(needsHead?1:0) || !current() || rows.some(r=>![0,1].includes(r.count.result))) return;
@@ -175,7 +180,7 @@
                         if ((needsHead && !existing) || (reconciling && JSON.stringify(existing)!==JSON.stringify(sealed))) return;
                         const view=Object.fromEntries(rows.map(r=>[r.key,r.count.result===1?{present:true,value:r.read.result}:{present:false}]));
                         if (!exactPredecessor(view[terminal].value,view[archive].value,sealed)) return;
-                        const historical=allKeys.result.filter(key=>typeof key==='string' && key.startsWith(admissionHistory));
+                        const historical=historyKeys.result;
                         if (historical.length!==(existing?existing.epoch-2:0)) return;
                         const ordered=Array.from({length:historical.length},(_,index)=>admissionHistory+(index+2));
                         if (!ordered.every(key=>historical.includes(key))) return;
