@@ -373,18 +373,6 @@
             }
         },
 
-        _readLocalText: function (key, defaultValue = '') {
-            try {
-                const raw = localStorage.getItem(key);
-                if (raw == null) return String(defaultValue || '');
-                const decoded = smartDecompress(raw, defaultValue);
-                return typeof decoded === 'string' ? decoded : String(defaultValue || '');
-            } catch (error) {
-                console.warn(`Core Storage: Failed to read local text key [${key}]`, error);
-                return String(defaultValue || '');
-            }
-        },
-
         _enqueueWrite: function (key, task) {
             const queueKey = String(key || 'core');
             const previous = this._writeQueue[queueKey] || Promise.resolve();

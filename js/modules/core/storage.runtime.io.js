@@ -30,7 +30,7 @@
 
     // Migrate only the observed predecessor. A refused compare never writes
     // to the fallback or retires its source. Unread alternative copies stay put.
-    function migrateLegacyJson(storage, storageKey, legacy, db, predecessor, options) {
+    function migrateLegacyRecord(storage, storageKey, legacy, db, predecessor, options = {}) {
         const physical = storage._idbKey(storageKey), intent = runtime.captureOrdinaryWriteIntent(physical);
         const current = () => window.IDBStore === db && runtime.isOrdinaryWriteIntentCurrent(intent,physical)
             && localStorage.getItem(legacy.key) === legacy.raw;
@@ -256,7 +256,7 @@
                 return cloneStoredValue(predecessor);
             if (legacy.key) {
                 if (db && options.migrateLegacy !== false) {
-                    void migrateLegacyJson(this,storageKey,legacy,db,predecessor,options);
+                    void migrateLegacyRecord(this,storageKey,legacy,db,predecessor,options);
                 } else if (!canUseIdb) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -336,19 +336,23 @@
 
         loadText: async function (key, defaultValue = '', options = {}) {
             const storageKey = String(key || '').trim();
-            if (!storageKey) return String(defaultValue || '');
+            const fallback = String(defaultValue || '');
+            if (!storageKey) return fallback;
 
             if (Object.prototype.hasOwnProperty.call(this._memoryFallback, storageKey)) {
                 return String(this._memoryFallback[storageKey] || '');
             }
 
             const canUseIdb = await this.canUseIndexedDb();
+            let db;
             if (canUseIdb) {
                 try {
-                    const value = await window.IDBStore.get(this._idbKey(storageKey));
+                    const owner = window.IDBStore;
+                    const value = await owner.get(this._idbKey(storageKey));
                     if (value !== undefined) {
                         return String(value || '');
                     }
+                    db = owner;
                 } catch (error) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -361,19 +365,13 @@
             }
 
             const legacyKey = String(options.localFallbackKey || storageKey).trim();
-            let hasLegacy = false;
             try {
-                hasLegacy = localStorage.getItem(legacyKey) != null;
-            } catch (error) {
-                hasLegacy = false;
-            }
-
-            if (hasLegacy) {
-                const textValue = this._readLocalText(legacyKey, defaultValue);
-                if (canUseIdb && options.migrateLegacy !== false) {
-                    void this.saveText(storageKey, textValue, {
-                        localFallbackKey: legacyKey
-                    });
+                const raw = localStorage.getItem(legacyKey);
+                if (raw === null) return fallback;
+                const value = runtime.smartDecompress(raw, null);
+                if (typeof value !== 'string') return fallback;
+                if (db && options.migrateLegacy !== false) {
+                    void migrateLegacyRecord(this,storageKey,{key:legacyKey,raw,value},db,undefined);
                 } else if (!canUseIdb) {
                     this._setStatus({
                         backend: 'localstorage',
@@ -382,10 +380,8 @@
                         reason: this._status.reason || 'IndexedDB unavailable'
                     });
                 }
-                return textValue;
-            }
-
-            return String(defaultValue || '');
+                return value;
+            } catch { return fallback; }
         },
 
         getThemeBootConfig: function (nextConfig) {
