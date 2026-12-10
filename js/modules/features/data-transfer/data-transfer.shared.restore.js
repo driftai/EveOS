@@ -83,8 +83,9 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             // own acknowledged sync may legitimately advance the generation.
             const beforeSync = () => currentPlan() && (!shouldSync || readGeneration() === restoreGeneration);
             if (!beforeSync()) return held();
+            let mode;
             if (shouldSync) {
-                const mode = await sync.getStoreOperationMode();
+                mode = await sync.getStoreOperationMode();
                 if (!beforeSync()) return held();
                 if ((mode === 'transaction-v3' && !restoreGeneration)
                     || (mode === 'legacy' && restoreGeneration) || !['transaction-v3','legacy'].includes(mode))
@@ -127,6 +128,14 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 const result = await sync.syncNow(true, restoreGeneration);
                 if (result?.ok !== true)
                     return {ok:false,error:result?.error || 'Failed to sync restored state to the active data pack.'};
+                if (!currentPlan()) return held();
+                // Own advancement is allowed, but only while that exact acknowledged generation still owns Store.
+                const settledGeneration = readGeneration();
+                if (mode === 'transaction-v3') {
+                    const receipt = result.status;
+                    if (receipt?.protocol !== mode || !settledGeneration
+                        || receipt.generation !== settledGeneration || settledGeneration === restoreGeneration) return held();
+                } else if (settledGeneration) return held();
             }
             return currentPlan() ? {ok:true} : held();
         } catch {

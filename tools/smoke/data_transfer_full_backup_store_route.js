@@ -205,11 +205,13 @@ async function checkRestoreAcknowledgements(context, metrics) {
     let release, generation = 'original-generation', seenGeneration;
     sync.captureRestoreGeneration = () => generation;
     sync.getStoreOperationMode = async () => 'transaction-v3';
-    sync.syncNow = (force, expected) => {
+    const acknowledgedSync = async (force, expected) => {
         seenGeneration = expected;
         generation = 'advanced-by-own-sync';
-        return normalSync(force);
+        const result = await normalSync(force);
+        return {...result,status:{protocol:'transaction-v3',generation}};
     };
+    sync.syncNow = acknowledgedSync;
     window.saveData = () => new Promise(resolve => { release = resolve; });
     window.saveConfig = async () => { configWrites++; return true; };
     const prior = [configWrites, connectionWrites];
@@ -236,6 +238,26 @@ async function checkRestoreAcknowledgements(context, metrics) {
         && configWrites === prior[0] + 1 && connectionWrites === prior[1] + 1,
         'own Store advancement after local acknowledgements permits one restore completion');
     check(seenGeneration === 'original-generation', 'restore synced using its original Store generation');
+
+    const completedReloads = reloads;
+    for (const variant of ['missing','competing']) {
+        generation = 'original-generation';
+        sync.syncNow = async (force, expected) => {
+            const result = await acknowledgedSync(force,expected);
+            if (variant === 'missing') return {ok:true};
+            generation = 'competing-after-ack';
+            return result;
+        };
+        check((await restore()).ok === false && reloads === completedReloads,
+            'transaction success without current receipt must not reload: '+variant);
+    }
+    generation = '';
+    sync.getStoreOperationMode = async () => 'legacy';
+    sync.syncNow = async () => { generation = 'became-transactional'; return {ok:true}; };
+    check((await restore()).ok === false && reloads === completedReloads,
+        'legacy completion cannot acknowledge a transaction handover during sync');
+    sync.getStoreOperationMode = async () => 'transaction-v3';
+    sync.syncNow = acknowledgedSync;
 
     // A partial restore must not proceed under replaced lease methods even
     // when the runtime object itself and the captured verifier still look valid.
