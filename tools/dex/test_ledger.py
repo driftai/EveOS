@@ -399,7 +399,7 @@ class GitRestorationContract(unittest.TestCase):
                 ('unbound-history',binding('other-id',other_id),'bind the exact retired identity'),
                 ('wrong-tree',binding('wrong-tree-draft',dict(restored,tree=base['tree'])),'tree mismatch'),
                 ('wrong-branch',binding('other-branch',restored,'right'),'witnessed branch'),
-                ('wrong-hash',(*witness[:-1],'0'*64),'SHA-256 mismatch')):
+                ('wrong-hash',(*witness[:-1],'0'*64),'Pinned artifact hash mismatch')):
             with self.subTest(label=label):
                 result,output = run(label,args)
                 self.assertNotEqual(result.returncode,0)
