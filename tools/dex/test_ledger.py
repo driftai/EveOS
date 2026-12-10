@@ -170,7 +170,7 @@ class GitDraftBootstrapContract(unittest.TestCase):
 class GitRetirementContract(unittest.TestCase):
     def test_new_tombstones_bind_exact_retirement_edge(self):
         import json
-        from ledger_genesis import canonical, reconcile_branches
+        from ledger_genesis import branch_active_birth_proofs, canonical, reconcile_branches
         from snapshot import snapshot
         from test_dex import GenesisContract
         fx=GenesisContract();self.addCleanup(fx.doCleanups);fx.setUp()
@@ -185,8 +185,11 @@ class GitRetirementContract(unittest.TestCase):
         left,_=transition(revised,*snapshot(fx.root))
         fx.git('switch','-q','--detach',base['commit'])
         fx.write('tools/demo/b.js',b'export const changed = 2;\n')
-        fx.git('commit','-qam','Evolve separate cell')
-        right,_=transition(base,*snapshot(fx.root))
+        native='tools/demo/new.js'; fx.write(native,b'export const child = 1;\n')
+        fx.git('add','--','tools/demo/b.js',native);fx.git('commit','-qm','Birth on right')
+        born,_=transition(base,*snapshot(fx.root))
+        fx.write(native,b'export const child = 2;\n');fx.git('commit','-qam','Revise branch birth')
+        right,_=transition(born,*snapshot(fx.root))
         fx.git('merge','--no-ff','-qm','Reconcile histories',left['commit'])
         merged=snapshot(fx.root)[0]
         paths=[fx.base/(label+'.json') for label in ('base','left','right')]
@@ -196,7 +199,18 @@ class GitRetirementContract(unittest.TestCase):
         reconcile_branches(fx.root,*paths,merged,good)
         rows=json.loads((good/'identity-ledger-draft.json').read_bytes())['records']
         self.assertEqual({row['path'] for row in rows if row['state']=='retired'},{path,transient})
-        proof=json.loads((good/'summary.json').read_bytes())['retirementWitnesses']
+        summary=json.loads((good/'summary.json').read_bytes()); proof=summary['retirementWitnesses']
+        newborn=next(row for row in right['records'] if row['path']==native)
+        self.assertEqual([(r['id'],r['bornCommit'],r['tipCommit']) for r in summary['activeBirthWitnesses']],
+                         [(newborn['id'],born['commit'],right['commit'])])
+        for i,change in enumerate(({'id':str(uuid.uuid4())},{'born':right['commit']},
+                                   {'parents':[base['records'][0]['id']]})):
+            modified=dict(right,records=[dict(r,**change) if r['path']==native else r for r in right['records']])
+            paths[2].write_bytes(canonical(modified)); output=fx.base/f'bad-birth-{i}'
+            with self.subTest(active_birth=change), self.assertRaisesRegex(ValueError,'Active branch identity'):
+                reconcile_branches(fx.root,*paths,merged,output)
+            self.assertFalse(output.exists())
+        paths[2].write_bytes(canonical(right))
         self.assertEqual({(item['side'],item['path'],item['retiredCommit'],item['lastPresentCommit']) for item in proof},
                          {('left',name,left['commit'],revised['commit']) for name in (path,transient)})
         ambiguous=canonical(left).replace(b'{',b'{"records":[],',1)
@@ -217,6 +231,14 @@ class GitRetirementContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Retirement'):
                     reconcile_branches(fx.root,*paths,merged,output)
                 self.assertFalse(output.exists())
+
+        fx.git('switch','-q','--detach',right['commit'])
+        fx.git('rm','-q','--',native);fx.git('commit','-qm','Remove branch birth')
+        fx.write(native,b'export const child = 2;\n');fx.git('add','--',native)
+        fx.git('commit','-qm','Independently recreate same bytes')
+        tip,tree,_=snapshot(fx.root)
+        with self.assertRaisesRegex(ValueError,'Active birth path history'):
+            branch_active_birth_proofs(fx.root,base,(left,dict(right,commit=tip,tree=tree)))
 
 
 class GitRestorationContract(unittest.TestCase):

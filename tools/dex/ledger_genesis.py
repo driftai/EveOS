@@ -116,6 +116,64 @@ def restoration_proofs(repo, base, sides, witnesses):
     return accepted,evidence
 
 
+def branch_history(repo, common, tip, label):
+    previous, chain = common, {}
+    for line in git(repo,'log','--reverse','--first-parent','--format=%H %P',common+'..'+tip).decode().splitlines():
+        step,*parents = line.split()
+        if parents[:1]!=[previous]:
+            raise ValueError(label+' requires the exact common first-parent history')
+        chain[step] = previous, len(parents)==1
+        previous = step
+    if previous!=tip:
+        raise ValueError(label+' history does not reach the exact branch tip')
+    return chain
+
+
+def simple_branch_birth(row, chain, object_at, label):
+    uid,path,start = row['id'],row['path'],row.get('born')
+    if (not isinstance(start,str) or start not in chain or row.get('parents')
+            or str(uuid.uuid5(NAMESPACE,start+'\0'+path))!=uid):
+        raise ValueError(label+' lacks an exact simple birth: '+uid)
+    parent,single = chain[start]
+    obj = object_at(start,path)
+    if not single or object_at(parent,path) is not None or not obj or obj[0]!=row['mode']:
+        raise ValueError(label+' birth object or mode is unsupported: '+uid)
+    return start
+
+
+def require_continuous_branch_path(repo, row, start, stop, chain, object_at, label):
+    if stop==start:
+        return
+    path = row['path']
+    changes = git(repo,'log','--reverse','--full-history','--no-renames','--format=%H',
+                  start+'..'+stop,'--',':(literal)'+path).decode().splitlines()
+    for rev in changes:
+        obj = object_at(rev,path)
+        if rev not in chain or not chain[rev][1] or not obj or obj[0]!=row['mode']:
+            raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
+
+
+def branch_active_birth_proofs(repo, base, branches):
+    """Prove simple new active identities, not explicit complex lineage."""
+    prior = {row['id'] for row in base['records']}
+    proofs = []
+    def object_at(commit,path):
+        return path_object(repo,commit,path)
+
+    for side, draft in zip(('left','right'),branches):
+        fresh = [row for row in draft['records'] if row['state']=='active' and row['id'] not in prior]
+        if not fresh:
+            continue
+        tip = draft['commit']
+        chain = branch_history(repo,base['commit'],tip,'Active birth')
+        for row in fresh:
+            start = simple_branch_birth(row,chain,object_at,'Active branch identity')
+            require_continuous_branch_path(repo,row,start,tip,chain,object_at,'Active birth')
+            proofs.append(dict(side=side,id=row['id'],path=row['path'],bornCommit=start,
+                               tipCommit=tip,mode=row['mode'],oid=row['oid']))
+    return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
+
+
 def branch_retirement_proofs(repo, base, branches):
     """Verify new tombstones; absent rows cannot be checked against a tip tree."""
     prior = {row['id']:row for row in base['records']}
@@ -132,16 +190,7 @@ def branch_retirement_proofs(repo, base, branches):
         if not retired:
             continue
         common = base['commit']
-        chain = {}
-        previous = common
-        for line in git(repo,'log','--reverse','--first-parent','--format=%H %P',common+'..'+draft['commit']).decode().splitlines():
-            step,*parents = line.split()
-            if previous not in parents[:1]:
-                raise ValueError('Retirement requires a branch rooted in the exact common first-parent history')
-            chain[step] = previous, len(parents)==1
-            previous = step
-        if previous!=draft['commit']:
-            raise ValueError('Retirement history does not reach the exact branch tip')
+        chain = branch_history(repo,common,draft['commit'],'Retirement')
         order = {rev:i for i,rev in enumerate(chain)}
         for row in retired:
             uid,path,stop = row['id'],row['path'],row.get('retired')
@@ -157,23 +206,10 @@ def branch_retirement_proofs(repo, base, branches):
                 if (path,row['mode'])!=(established['path'],established['mode']):
                     raise ValueError('Retirement after a move or type change requires exact lineage review: '+uid)
             else:
-                start = row.get('born')
-                if (not isinstance(start,str) or start not in chain or order[start]>=order[stop]
-                        or row.get('parents') or str(uuid.uuid5(NAMESPACE,start+'\0'+path))!=uid):
+                start = simple_branch_birth(row,chain,object_at,'Retirement of a branch-born cell')
+                if order[start]>=order[stop]:
                     raise ValueError('Retirement of a branch-born cell lacks an exact simple birth: '+uid)
-                birth_parent,birth_single = chain[start]
-                obj = object_at(start,path)
-                if not birth_single or object_at(birth_parent,path) is not None or not obj or obj[0]!=row['mode']:
-                    raise ValueError('Retirement birth object or mode is unsupported: '+uid)
-            # A disappearance/reintroduction is a new lineage event, not a mere revision.
-            # Only inspect Git commits touching this literal path between birth/base and removal.
-            if parent != start:
-                changed = git(repo,'log','--reverse','--full-history','--no-renames','--format=%H',
-                              start+'..'+parent,'--',':(literal)'+path).decode().splitlines()
-                for rev in changed:
-                    obj = object_at(rev,path)
-                    if rev not in chain or not chain[rev][1] or not obj or obj[0]!=row['mode']:
-                        raise ValueError('Retirement path history needs explicit lineage review: '+uid)
+            require_continuous_branch_path(repo,row,start,parent,chain,object_at,'Retirement')
             proofs.append(dict(side=label,id=uid,path=path,retiredCommit=stop,lastPresentCommit=parent,
                                mode=row['mode'],oid=row['oid']))
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
@@ -210,6 +246,7 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
+    birth_evidence = branch_active_birth_proofs(repo,base,(left,right))
     retirement_evidence = branch_retirement_proofs(repo,base,(left,right))
     verified,proofs = restoration_proofs(repo,base,(left,right),restorations)
     ledger,events = reconcile(*histories,commit,tree,entries,verified_restorations=verified)
@@ -222,6 +259,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
     if proofs:
         summary['restorationWitnesses'] = proofs
+    if birth_evidence:
+        summary['activeBirthWitnesses'] = birth_evidence
     if retirement_evidence:
         summary['retirementWitnesses'] = retirement_evidence
     publish_packet(output,{'identity-ledger-draft.json':canonical(ledger),
