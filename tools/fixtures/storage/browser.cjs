@@ -145,6 +145,19 @@ function observeInitialScripts(page, origin, bindings) {
     reload.rows.push(...resumed.rows);
     if(resumed.status!=='QUALIFIED'){reload.status='FAIL';result.status='FAIL';result.error=resumed.error;}
     await snapshot(retryTake,'cold-knowledge-resume');
+    for(const resume of [false,true]){
+     if(reload.status!=='QUALIFIED')break;
+     await context.close();
+     context=await openNative();
+     await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+     const audio=await context.newPage(), audioTake=await attach(context,audio);
+     audio.on('pageerror',e=>errors.push(String(e).slice(0,500)));
+     await audio.goto(url,{timeout:30000,waitUntil:'load'});
+     const report=await audio.evaluate(({input,resume})=>window.runNativeAudio(input,resume),{input:result.findings[0],resume});
+     reload.rows.push(...report.rows);
+     if(report.status!=='QUALIFIED'){reload.status='FAIL';result.status='FAIL';result.error=report.error;}
+     await snapshot(audioTake,resume?'cold-audio-resume':'cold-audio-interrupt');
+    }
    }
   }
   if(['store','selection','selection-store','core-persist'].includes(lane)&&result.status==='QUALIFIED'){

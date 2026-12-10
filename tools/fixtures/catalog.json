@@ -279,7 +279,7 @@
       "adapter": "browser",
       "lane": "selection-native",
       "cost": "normal",
-      "expected": 20,
+      "expected": 29,
       "capabilities": [
         "browser",
         "reviewed-native-warm-selection"

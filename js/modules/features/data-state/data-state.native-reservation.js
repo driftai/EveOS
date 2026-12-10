@@ -90,10 +90,15 @@
         const store = sync.getStore(), state = sync.state, epoch = state.localStateEpoch;
         const promote = options.decision === 'promote-native-terminal';
         const archive = promote || options.decision === 'archive-native-selection';
+        const owner = window.EveAudioflixState, hold = window.__eveCoreStartupHold, reason = hold?.reason;
+        const ownerToken = !archive && owner?.capturePersistenceWitness?.('cold-native-selection');
+        const coldCurrent = () => ['selection-pending','selection-preparation-retained'].includes(reason)
+            && window.__eveCoreStartupHold === hold && hold?.reason === reason && window.EveAudioflixState === owner
+            && !!ownerToken && owner.isPersistenceWitnessCurrent(ownerToken);
         const current = () => ns._modularSync === sync && sync.getStore() === store && sync.state === state
             && state.localStateEpoch === epoch && sync.requestJson === request && ns._nativeAudio === helper
             && window.IDBStore === db && sync.isReviewedSelectionLeaseCurrent(lease,options.id,options.generation)
-            && (archive || options.decision === 'stage-native-audio')
+            && (archive || (options.decision === 'stage-native-audio' && coldCurrent()))
             && lease.decision === options.decision && lease.recoveryDigest === options.recoveryDigest;
         const verify = async (seal,digest,targetWire) => {
             if (!current() || lease.id !== seal.id || lease.generation !== seal.generation || lease.recoveryDigest !== digest) return false;

@@ -131,6 +131,8 @@
    check('native-cold-hotkey-drift-held',!blocked.ok&&blocked.writeAuthorized===false&&wire(await snapshot())===stable
     &&localStorage.getItem('test_wikiEntries')===beforeKnowledge&&!await db.get('eve.modular.selection.knowledge.v1')
     &&(await store.reconcileReviewedNativeCore(choice)).ok);
+   const earlyAudio=await store.stageReviewedNativeAudio({...choice,decision:'stage-native-audio'});
+   check('native-audio-before-knowledge-held',!earlyAudio.ok&&!await db.get('eve.modular.selection.audio.v1')&&wire(await snapshot())===stable);
    const remove=Storage.prototype.removeItem;
    let interrupted=false;
    Storage.prototype.removeItem=function(key){
@@ -183,5 +185,83 @@
     &&wire(await db.get('eve.modular.selection.knowledge.v1'))===wire(started)&&!await db.get('eve.modular.selection.audio.v1'));
    return {status:'QUALIFIED',rows};
   }catch(e){return {status:'FAIL',rows,error:String(e)};}
+ };
+ window.runNativeAudio=async (evidence,resume)=>{
+  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, db=window.IDBStore;
+  const rows=[], check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+  try{
+   await loadData();
+   const pending=await ns.inspectReviewedSelection(), capsule=await db.get(prepareKey);
+   const choice={confirmed:true,id:pending.id,generation:pending.generation,decision:'stage-native-audio',recoveryDigest:evidence.recoveryDigest};
+   const payload=JSON.parse(capsule.recoveryWire), source=payload.legacy, stagedKey='eve.modular.selection.audio.v1';
+   const before=await db.get(journalKey), held=window.__eveCoreStartupHold;
+   const protectedSame=async()=>wire(await db.get(journalKey))===wire(before)&&wire(await db.get(prepareKey))===wire(capsule)
+    &&window.__eveCoreStartupHold===held&&Object.keys(window.config).length===0&&!await db.get('eve.modular.selection.terminal.v1');
+   const archiveSlot='eve.modular.transaction.archive.v1.'+choice.id;
+   const archive=()=>store.archiveReviewedNativeSelection({...choice,decision:'archive-native-selection'});
+   if(!resume){
+    const set=Storage.prototype.setItem;let interrupted=false,partial;
+    Storage.prototype.setItem=function(key,value){
+     if(this===localStorage&&key===source[1][0]){interrupted=true;return;}
+     return set.call(this,key,value);
+    };
+    try{partial=await store.stageReviewedNativeAudio(choice);}finally{Storage.prototype.setItem=set;}
+    const stage=await db.get(stagedKey), config=await db.get('core_eveV22Config');
+    if(!interrupted)throw Error('audio stage did not reach interruption: '+JSON.stringify(partial));
+    const mirrors=await Promise.all(payload.indexed.map(row=>db.get(row.key)));
+    check('native-audio-partial-retained',!partial.ok&&partial.requiresReconciliation&&stage?.kind==='native-audio-core-staged'
+     &&config.audioflix.durabilityRevision===stage.localRevision&&mirrors.every(m=>m.revision===stage.localRevision)
+     &&localStorage.getItem(source[0][0])!==source[0][1]&&localStorage.getItem(source[1][0])===source[1][1]
+     &&localStorage.getItem(source[2][0])===source[2][1]&&await protectedSame());
+    const early=await archive();
+    check('native-archive-refuses-partial-audio',!early.ok&&!await db.get(archiveSlot)
+     &&wire(await db.get(stagedKey))===wire(stage)&&localStorage.getItem(source[1][0])===source[1][1]&&await protectedSame());
+   }else{
+    const stage=await db.get(stagedKey), raw=localStorage.getItem(source[1][0]), bad='{"ownedBy":"newer-fixture-state"}';
+    let drift;
+    try{
+     localStorage.setItem(source[1][0],bad);drift=await store.stageReviewedNativeAudio(choice);
+     check('native-audio-foreign-held',!drift.ok&&localStorage.getItem(source[1][0])===bad
+      &&wire(await db.get(stagedKey))===wire(stage)&&await protectedSame());
+    }finally{localStorage.setItem(source[1][0],raw);}
+    const done=await store.stageReviewedNativeAudio(choice);
+    if(!done.ok)throw Error('audio resume held: '+JSON.stringify(done));
+    const config=await db.get('core_eveV22Config'), audio=config.audioflix;
+    const mirror=await window.EveAudioflixRecoveryMirror.verifyCombinedPersistence(audioKey,audio);
+    check('native-audio-resumed-exact',done.audioStaged&&done.adoptionDigest===stage.adoptionDigest&&done.recoveryDigest===choice.recoveryDigest
+     &&done.legacyKeysVerified===3&&done.mirrorKeysVerified===2&&mirror.ok&&mirror.keysVerified===4
+     &&!!window.EveAudioflixHotkeyJournal.captureDestinationWitness(audio.portHotkeys)&&audio.portHotkeys.m1==='ctrl+1'
+     &&audio.durabilityRevision===stage.localRevision&&audio.durabilityRevision>JSON.parse(source[0][1]).durabilityRevision
+     &&await protectedSame());
+    const oldCore=await store.reconcileReviewedNativeCore({...choice,decision:'reconcile-native-core-cold'});
+    const oldKnowledge=await store.stageReviewedNativeKnowledge({...choice,decision:'stage-native-knowledge-cold'});
+    const replay=await store.stageReviewedNativeAudio(choice);
+    check('native-audio-excludes-prior-phases',!oldCore.ok&&!oldKnowledge.ok&&replay.ok&&replay.adoptionDigest===stage.adoptionDigest
+     &&wire(await db.get(stagedKey))===wire(stage)&&wire(await db.get('core_eveV22Config'))===wire(config)
+     &&!done.settlementAuthorized&&await protectedSame());
+    const archived=await archive(), retained=await db.get(archiveSlot);
+    if(!archived.ok)throw Error('held archive refused: '+JSON.stringify(archived));
+    const {evidenceDigest,...archivePayload}=retained;
+    check('native-archive-exact-nonactivating',archived.archived&&archived.evidenceDigest===evidenceDigest
+     &&await hash(wire(archivePayload))===evidenceDigest&&wire(retained.capsule)===wire(capsule)
+     &&wire(retained.audio)===wire(stage)&&wire(retained.journal)===wire(before)&&retained.pendingRetained===true
+     &&archived.settlementAuthorized===false&&await protectedSame());
+    const again=await archive();
+    check('native-archive-idempotent-held',again.ok&&again.evidenceDigest===evidenceDigest
+     &&wire(await db.get(archiveSlot))===wire(retained)&&await protectedSame());
+    const req=ns.requestJson, rawAudio=wire(await audioRecords());let initialized=false, changing;
+    ns.requestJson=async (url,opts)=>{
+     const result=await req(url,opts);
+     if(!initialized&&url.endsWith('/load')){window.EveAudioflixState.ensure();initialized=true;}
+     return result;
+    };
+    try{changing=await store.stageReviewedNativeAudio(choice);}finally{ns.requestJson=req;}
+    check('native-audio-quietness-invalidated',initialized&&!changing.ok&&!changing.writeAuthorized
+     &&wire(await audioRecords())===rawAudio&&wire(await db.get(stagedKey))===wire(stage)
+     &&wire(await db.get(journalKey))===wire(before)&&wire(await db.get(archiveSlot))===wire(retained)
+     &&window.__eveCoreStartupHold===held&&!await db.get('eve.modular.selection.terminal.v1'));
+   }
+   return {status:'QUALIFIED',rows};
+  }catch(error){return {status:'FAIL',rows,error:String(error)};}
  };
 })();
