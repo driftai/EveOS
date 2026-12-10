@@ -49,6 +49,25 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(result['subjects']['signal-1-compare-1']['path'],'consumer.js')
         self.assertTrue(all(x['result']=='UNKNOWN' for x in result['observations'].values()))
 
+    def test_predicate_shaped_signal_does_not_promote_value_or_arbitrary_calls(self):
+        scripts = {
+            'writer.js':'window.reviewed = Array.isArray(values) && values.length > 0; '
+                        'window.partial = valid && payload; window.optional = Number?.isFinite(value);',
+            'reader.js':'if (window.reviewed === true) consume(); '
+                        'if (window.partial === true || window.optional === true) another();',
+        }
+        with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+            for path,body in scripts.items():
+                inventory.observe(path,SimpleNamespace(path=path),{},body,())
+        rows={p:dict(path=p,category='source-candidate',subsystem='fixture') for p in scripts}
+        groups,_,_=candidates(rows,inventory.cells,{'groups':[]})
+        signal,=[g for g in groups if g['kind']=='boolean-signal-contract']
+        self.assertEqual(signal['key'],sha(b'reviewed'))
+        writer,=[site for site in signal['signalSites'] if site['role']=='write']
+        self.assertIsNone(writer['value'])
+        self.assertRegex(writer['predicateSha256'],r'^[0-9a-f]{64}$')
+        self.assertEqual(signal['status'],'INVESTIGATE')
+
     def test_storage_groups_bind_literal_scope_and_keep_computed_sites_separate(self):
         rows={cid:dict(category='source-candidate') for cid in ('a','b')}
         literal=dict(family='localStorage',operation='setItem',keySha256=sha(b'exact-key'),dynamic=False,line=1,column=0)

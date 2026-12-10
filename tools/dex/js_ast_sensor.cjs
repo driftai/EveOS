@@ -59,21 +59,35 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+const booleanLiteral = node => node?.type==='Literal' && typeof node.value==='boolean';
+function predicateShape(node, depth = 0) {
+    if (!node || depth>12) return false;
+    if (booleanLiteral(node)) return true;
+    if (node.type==='BinaryExpression') return ['===','!==','==','!=','<','<=','>','>=','in','instanceof'].includes(node.operator);
+    if (node.type==='UnaryExpression') return node.operator==='!';
+    if (node.type==='LogicalExpression' && ['&&','||'].includes(node.operator)) {
+        return predicateShape(node.left,depth+1) && predicateShape(node.right,depth+1);
+    }
+    // A syntactically recognizable builtin is a discovery hint, not proof of runtime binding.
+    return node.type==='CallExpression' && !node.optional && !node.callee.optional &&
+        ['Number.isInteger','Number.isFinite','Number.isSafeInteger','Number.isNaN','Array.isArray'].includes(nameOf(node.callee));
+}
+
 function globalBooleanSignal(node) {
-    const boolean = value => value?.type==='Literal' && typeof value.value==='boolean';
     let access,role,flag;
-    if (node.type==='AssignmentExpression' && node.operator==='=' && boolean(node.right)) {
-        [access,role,flag]=[node.left,'write',node.right.value];
+    if (node.type==='AssignmentExpression' && node.operator==='=' && predicateShape(node.right)) {
+        [access,role,flag]=[node.left,'write',booleanLiteral(node.right) ? node.right.value : null];
     } else if (node.type==='BinaryExpression' && ['===','!=='].includes(node.operator)) {
-        if (boolean(node.right)) [access,role,flag]=[node.left,'compare',node.right.value];
-        else if (boolean(node.left)) [access,role,flag]=[node.right,'compare',node.left.value];
+        if (booleanLiteral(node.right)) [access,role,flag]=[node.left,'compare',node.right.value];
+        else if (booleanLiteral(node.left)) [access,role,flag]=[node.right,'compare',node.left.value];
     }
     if (access?.type!=='MemberExpression' || access.object.type!=='Identifier' ||
         !['window','globalThis'].includes(access.object.name)) return null;
     const member = access.computed ? (access.property.type==='Literal' ? access.property.value : null) :
         (access.property.type==='Identifier' ? access.property.name : null);
     if (typeof member!=='string' || !/^[A-Za-z_$][\w$]{0,159}$/.test(member)) return null;
-    return {key:digest(member),role,value:flag,operator:node.operator,line:node.loc.start.line,column:node.loc.start.column};
+    return {key:digest(member),role,value:flag,operator:node.operator,line:node.loc.start.line,column:node.loc.start.column,
+        ...(flag===null ? {predicateSha256:digest(stable(node.right))} : {})};
 }
 
 function browserMutation(node, sourceUsesObjectStore) {
