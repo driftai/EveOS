@@ -60,15 +60,19 @@ def include_historical_signal_peers(view, result, active):
     groups={group['id']:group for cell in staged for group in view.group_membership.get(cell,())
             if group['kind']=='boolean-signal-contract' and group['status']=='INVESTIGATE'}
     if not groups:
-        return result
+        return dict(result,historicalPeerReviewSubsystems=[])
     affected={row['id']:row for row in result['affectedCandidates']}
+    subsystems={node['id']:node['subsystem'] for node in view.graph['nodes']}
+    peer_subsystems=set()
     reason='historical-advisory-peer:boolean-signal-contract'
     for group in groups.values():
         require(all(cid in paths for cid in group['members']),'Historical advisory peer differs from exact draft ledger')
         for cid in set(group['members'])-staged:
             row=affected.setdefault(cid,dict(id=cid,path=paths[cid],state='reassessment-candidate',reasons=[]))
             row['reasons']=sorted(set(row['reasons'])|{reason})
-    return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected))
+            peer_subsystems.add(subsystems[cid])
+    return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
+                historicalPeerReviewSubsystems=sorted(peer_subsystems))
 
 
 def preview_index(repo, view, base, tree, *, reserved=()):

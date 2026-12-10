@@ -178,9 +178,13 @@ class Contracts(unittest.TestCase):
             cell=repo/'example.py'
             cell.write_bytes(b'x=1\n')
             (repo/'guide.md').write_bytes(b'[source](example.py)\n')
-            writer,consumer,unrelated='writer.js','consumer.js','unrelated.js'
+            writer,consumer,unrelated='signal-writers/writer.js','signal-readers/consumer.js','unrelated.js'
+            support='signal-support/helper.js'
+            for path in (writer,consumer,support):
+                (repo/path).parent.mkdir()
             (repo/writer).write_bytes(b'window.completed = true;\n')
-            (repo/consumer).write_bytes(b'if (window.completed === true) resume();\n')
+            (repo/consumer).write_bytes(b'import "../signal-support/helper.js"; if (window.completed === true) resume();\n')
+            (repo/support).write_bytes(b'export const support = 1;\n')
             (repo/unrelated).write_bytes(b'const hint = "window.completed === true";\n')
             catalog=canonical(dict(fixtures=[
                 dict(id='owned-browser',adapter='browser',lane='sample',expected=2),
@@ -236,6 +240,7 @@ class Contracts(unittest.TestCase):
             self.assertFalse(any({edge['source'],edge['target']}=={ids[writer],ids[consumer]}
                                  for edge in graph['edges']))
             self.assertNotIn(consumer,{row['path'] for row in report['affectedCandidates']})
+            self.assertEqual(report.get('historicalPeerReviewSubsystems'),[])
             (repo/writer).write_bytes(b'window.completed = false;\n')
             git(repo,'add',writer)
             (repo/writer).write_bytes(b'// unstaged bytes are not the proposal\n')
@@ -250,6 +255,18 @@ class Contracts(unittest.TestCase):
             self.assertEqual((fresh['qualification'],fresh['identityIssuance'],fresh['completeness'],fresh['evidenceStatus']),
                              ('NOT_QUALIFIED','DRAFT_NOT_ISSUED','UNPROVEN','HISTORICAL_BASELINE_ONLY'))
             self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),index_before)
+            self.assertEqual(fresh['historicalPeerReviewSubsystems'],['signal-readers'])
+            self.assertIn('signal-writers',fresh['reviewSubsystems'])
+            self.assertNotIn('signal-readers',fresh['reviewSubsystems'])
+
+            (repo/support).write_bytes(b'export const support = 2;\n')
+            git(repo,'add',support)
+            dual=preview_current(repo,scorecard,pin,ledger)
+            peer,=[row for row in dual['affectedCandidates'] if row['path']==consumer]
+            self.assertIn('dependent:js-module-candidate',peer['reasons'])
+            self.assertIn('historical-advisory-peer:boolean-signal-contract',peer['reasons'])
+            self.assertEqual(dual['historicalPeerReviewSubsystems'],['signal-readers'])
+            self.assertNotIn('signal-readers',dual['reviewSubsystems'])
             with self.assertRaisesRegex(ValueError,'summary digest differs'):
                 preview_current(repo,scorecard,'0'*64,ledger)
             git(repo,'commit','-qm','New baseline')
