@@ -184,7 +184,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                         and excludes_executable_scope(path,cell['mode'],reason,exact),
                         'Unsupported cohort exclusion')
             sources = proposed.get('evidence')
-            require(isinstance(sources,list) and 0<len(sources)<=32 and len(set(sources))==len(sources)
+            require(isinstance(sources,list) and 0<len(sources)<=(64 if populations else 32) and len(set(sources))==len(sources)
                     and all(anchor in exact and exact[anchor]['mode'] in ('100644','100755') for anchor in sources),
                     'Cohort evidence must reference exact tracked regular files')
             gates = proposed.get('releaseGates',[])

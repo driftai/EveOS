@@ -9,6 +9,51 @@ from pathlib import Path
 
 
 class MarkdownRendererScopeTest(unittest.TestCase):
+
+    def test_wide_exact_documentation_dependencies_invalidate_without_carried_review(self):
+        from cell_review import canonical
+        from cohort_packet import POLICY, PURPOSES, ROLE_PLAN, change_report, packet_for
+        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC
+        from ledger import seed
+        from uuid import uuid4
+
+        fixture = test_dex.GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        source = Path(__file__).resolve().parents[2]
+        for name in (*POLICY, POPULATION_POLICY):
+            fixture.write(name, (source/name).read_bytes())
+        paths = [f"docs/inputs/anchor-{i:02d}.md" for i in range(65)]
+        for name in paths:
+            fixture.write(name, b"# Exact dependence\n")
+        fixture.git("add", "tools", "docs")
+        fixture.git("commit", "-qm", "Wide exact evidence")
+        commit, tree, entries = snapshot(fixture.root)
+        ledger_path = fixture.base/"wide-ledger.json"
+        ledger_path.write_bytes(canonical(seed(commit, tree, entries, {e.path:str(uuid4()) for e in entries})))
+        guide = "docs/README.md"
+        coverage = dict(applicability="eligible", method=SEMANTIC, evidence=paths[:64],
+                        denominator="One documentation behavior with multiple exact inputs.",
+                        counterevidence="An independently relevant input may change.",
+                        subjects={"documented-contract":dict(path=guide, contract="Check the exact documented behavior.")})
+        clauses = {k:dict(applicability="undetermined", method="unestablished-population",
+                          evidence=[guide], denominator="Out of scope.", counterevidence="No conclusion.") for k in PURPOSES}
+        clauses["documentation-vitality"] = coverage
+        plan = dict(schema=ROLE_PLAN, cohort="wide-evidence", producer="fixture-producer",
+                    cells=[dict(path=guide, role="Synthetic operator guide", criticality="unreviewed", clauses=clauses)])
+        packet, scope = packet_for(fixture.root, commit, ledger_path, plan)
+        self.assertTrue(set(paths[:64]) <= scope["scopes"][0]["dependencies"].keys())
+        for invalid in (paths, [*paths[:63], paths[0]], [*paths[:63], "missing.md"]):
+            coverage["evidence"] = invalid
+            with self.assertRaisesRegex(ValueError, "exact tracked regular files"):
+                packet_for(fixture.root, commit, ledger_path, plan)
+        fixture.write(paths[63], b"# Changed exact input\n")
+        fixture.git("commit", "-qam", "Revise a wide evidence input")
+        report = change_report(fixture.root, "HEAD", packet, scope)
+        row, = report["rows"]
+        self.assertEqual(row["changedDependencies"], [paths[63]])
+        self.assertEqual((row["semanticAssessment"], report["assessmentsReused"]), ("STALE_CLOSURE_UNPROVEN", 0))
+
     def test_documentation_exclusion_continuity_holds_for_new_code_consumers(self):
         from cell_review import canonical, sha
         from cohort_packet import change_report
