@@ -75,6 +75,14 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(sealed['browserReportSha256'],digest)
                 self.assertEqual(sealed.get('executionReportSha256'),digest if instrumented else None)
 
+    def test_browser_driver_refuses_duplicate_case_registry_before_startup(self):
+        import drive
+        duplicate = b'{"store":["one"],"store":["two"]}'
+        with patch.object(Path,'read_bytes',return_value=duplicate), patch.object(drive.subprocess,'Popen') as start:
+            with self.assertRaisesRegex(ValueError,'Duplicate.*key: store'):
+                drive.run_lane(r.ROOT,r.ROOT,Path('must-not-create'),Path('must-not-create'),'store')
+        start.assert_not_called()
+
     def test_browser_driver_refuses_incomplete_or_inconsistent_evidence(self):
         import drive
         source = read_inventory(r.ROOT)

@@ -20,6 +20,8 @@ def selection_fingerprint(root):
 
 
 def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
+    from eveos_storage_fixture_inputs import unique_fields
+    expected = json.loads((H/'browser-contracts.json').read_bytes(),object_pairs_hook=unique_fields)[lane]
     case=t/('http-case-'+lane);case.mkdir();ready=t/('server-ready-'+lane+'.json')
     env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}}
     env.update(PYTHONDONTWRITEBYTECODE='1')
@@ -53,7 +55,6 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
             data=json.loads((out/(lane+'-browser.json')).read_bytes())
             from eveos_storage_fixture_inputs import check_browser_initialization, read_inventory
             check_browser_initialization(read_inventory(clone),lane,data['initialization'])
-            expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
             main_expected=expected[:-22] if lane=='selection-native' else expected
             if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=main_expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
             if lane=='store':
