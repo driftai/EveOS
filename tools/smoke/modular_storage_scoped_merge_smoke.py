@@ -42,6 +42,23 @@ class GuardContracts(unittest.TestCase):
         self.incoming['bookmarks']['links'][0]['id']=self.base['bookmarks']['links'][1]['id'];self.assertRaises(ValueError,self.call)
     def test_global_edit_rejected(self):
         self.incoming['knowledge']['scopedStorage']['test']='unsafe';self.assertRaises(ValueError,self.call)
+    def test_nested_global_json_type_change_refused(self):
+        self.base['bookmarks']['config']['futureExtension']={'enabled': True}
+        self.incoming['bookmarks']['config']['futureExtension']={'enabled': 1}
+        with self.assertRaisesRegex(ValueError,'Global configuration or knowledge change held'):
+            self.call()
+    def test_nested_unrelated_map_json_type_change_refused(self):
+        self.base['library']['categories']['Other']=[{'futureExtension':{'enabled':True}}]
+        def scoped(state,**scope):
+            result=project(state,**scope)
+            result['library']['categories']={}
+            return result
+        def changed(base,incoming,**scope):
+            result=merge(base,incoming,**scope)
+            result['library']['categories']['Other'][0]['futureExtension']['enabled']=1
+            return result
+        with self.assertRaisesRegex(ValueError,'Scoped merge changed unrelated data: categories'):
+            merge_scoped_state(self.base,self.incoming,**self.scope,extract=scoped,merge=changed)
     def test_wrong_selection_rejected(self):
         self.incoming['metadata']['categoryName']='Other';self.assertRaises(ValueError,self.call)
     def test_unrelated_loss_rejected(self):

@@ -25,17 +25,22 @@ def _validate(state, *, full):
         require(len({r['id'] for r in rows})==len(rows), 'Duplicate record ID')
 
 
+def _wire(value):
+    # Python treats nested True/1 and False/0 as equal; JSON-backed ownership does not.
+    return json.dumps(value,sort_keys=True,ensure_ascii=True,allow_nan=False,separators=(',',':'))
+
+
 def _items(value):
-    return Counter(json.dumps(x,sort_keys=True,ensure_ascii=True,allow_nan=False) for x in value)
+    return Counter(map(_wire,value))
 
 
 def _equal(a,b):
-    return _items(a)==_items(b) if isinstance(a,list) and isinstance(b,list) else a==b
+    return _items(a)==_items(b) if isinstance(a,list) and isinstance(b,list) else _wire(a)==_wire(b)
 
 
 def _outside(full, selected):
     if isinstance(full,dict):
-        require(isinstance(selected,dict) and all(k in full and full[k]==v for k,v in selected.items()), 'Projection differs from source map')
+        require(isinstance(selected,dict) and all(k in full and _wire(full[k])==_wire(v) for k,v in selected.items()), 'Projection differs from source map')
         return {k:v for k,v in full.items() if k not in selected}
     require(isinstance(full,list) and isinstance(selected,list), 'Invalid collection projection')
     total, subset = _items(full), _items(selected)
@@ -47,7 +52,7 @@ def _outside_order(full, selected):
     remaining = _items(selected)
     result = []
     for record in full:
-        key = json.dumps(record,sort_keys=True,ensure_ascii=True,allow_nan=False)
+        key = _wire(record)
         if remaining[key]: remaining[key] -= 1
         else: result.append(key)
     return result
@@ -58,6 +63,9 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
 
     Only tab/card content is admitted. Global config/hierarchy, knowledge, AudioFlix
     and metadata are retained from base, never modified through a scoped save.
+    Compare logical JSON values without collapsing Boolean and number types.
+    Submitted selected records are replacements, not patches for omitted fields.
+    Raw envelopes and opaque files have a separate stage-write guard.
     Caller must obtain base and commit result under one authoritative lock/token.
     """
     require(layer in ('tab','card') and isinstance(workspace_id,str) and workspace_id and workspace_id==workspace_id.strip(), 'Unsupported scope')
@@ -72,8 +80,9 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     identity={'type':'workspace' if layer=='tab' else 'card','workspaceId':workspace_id}
     if layer=='card':identity['categoryName']=category_name
     require(all(incoming['metadata'].get(k)==v for k,v in identity.items()) and not any(incoming['metadata'].get(k) for k in ('folderId','bookmarkId')), 'Payload selection mismatch')
-    require(incoming['bookmarks']['config']==old['bookmarks']['config'] and incoming['knowledge']==old['knowledge'], 'Global configuration or knowledge change held')
-    require('audioflix' not in incoming or incoming['audioflix']==base['audioflix'], 'Global AudioFlix change held')
+    require(_equal(incoming['bookmarks']['config'],old['bookmarks']['config'])
+            and _equal(incoming['knowledge'],old['knowledge']), 'Global configuration or knowledge change held')
+    require('audioflix' not in incoming or _equal(incoming['audioflix'],base['audioflix']), 'Global AudioFlix change held')
     # Projection must contain every submitted item; filtering must never silently
     # discard a record that belongs to another workspace/card.
     for section,key in COLLECTIONS:
@@ -93,7 +102,8 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     after=project(result)
     for s,k in COLLECTIONS:
         require(_equal(after[s][k],incoming[s][k]), 'Scoped merge lost or changed input: '+k)
-        require(_outside(result[s][k],after[s][k])==outside[s,k], 'Scoped merge changed unrelated data: '+k)
+        after_outside = _outside(result[s][k],after[s][k])
+        require(_equal(after_outside,outside[s,k]), 'Scoped merge changed unrelated data: '+k)
         if isinstance(base[s][k], list):
             require(_outside_order(base[s][k],old[s][k])==_outside_order(result[s][k],after[s][k]), 'Scoped merge reordered unrelated data: '+k)
     return result

@@ -181,7 +181,13 @@ def actual_case(source,case,mode):
         meta,tabs=target/'_meta',target/'tabs'
         assert wr.write_modular_state_full(state,store_root=target,meta_dir=meta,tabs_dir=tabs,format_version=1,
             ensure_clean_store=lambda:rt.ensure_clean_store(target,meta,tabs),collect_status=lambda:rt.collect_status(target))['ok']
-    initial=fixture();write(root,initial)
+    initial=fixture()
+    if mode=='api':
+        initial['bookmarks']['config']['futureExtension']={'enabled': True}
+        for record in initial['bookmarks']['links']:
+            if record['id'] in ('old-a','sibling-a','old-b'):
+                record['futureExtension']={'rules':[{'enabled': True,'weight': 1}]}
+    write(root,initial)
     def find(parent,name,field,value):return next(p.parent for p in parent.rglob(name) if json.loads(p.read_text(encoding='utf8')).get(field)==value)
     tab=find(root,'tab.json','id','main');card=find(tab,'card.json','categoryName','Fixture');other=find(root,'tab.json','id','other')
     if mode not in ('api','settings'):
@@ -233,7 +239,13 @@ def actual_case(source,case,mode):
                 selected=select(card/'entries');assert selected['activePath']==str(card) and selected['rootPath']==str(root) and selected['selection']['layer']=='card'
                 loaded=expect(200,'load');state=loaded['state'];current=loaded['status']['generation'];assert len(state['bookmarks']['links'])==2 and scan(root)==before
                 expect(428,'save',state);expect(409,'save',state,token);expect(409,'save',state,workspace['status']['generation'])
-                state['bookmarks']['links'][0]['title']='edited';state['bookmarks']['links'].pop()
+                wrong=copy.deepcopy(state);wrong['bookmarks']['config']['futureExtension']['enabled']=1
+                refused,reason=req('save',wrong,current)
+                assert refused!=200 and 'Global configuration or knowledge change held' in reason.get('error',''),reason
+                assert scan(root)==before and expect(200,'load')['status']['generation']==current
+                assert {record['id'] for record in state['bookmarks']['links']}=={'old-a','extra-a'}
+                next(r for r in state['bookmarks']['links'] if r['id']=='old-a')['title']='edited'
+                state['bookmarks']['links']=[r for r in state['bookmarks']['links'] if r['id']!='extra-a']
                 saved=expect(200,'save',state,current);assert saved['status']['generation']!=current
                 expect(409,'save',state,current);observed=expect(200,'load');assert len(observed['state']['bookmarks']['links'])==1
                 stale=observed['status']['generation'];select(other);select(card);expect(409,'save',observed['state'],stale)
@@ -255,6 +267,10 @@ def actual_case(source,case,mode):
                 for key in ('audioflix','knowledge'):assert after[key]==base[key]
                 assert after['bookmarks']['config']==base['bookmarks']['config']
                 assert next(r['title'] for r in after['bookmarks']['links'] if r['id']=='sibling-a')=='workspace edit'
+                extension={'rules':[{'enabled': True,'weight': 1}]}
+                preserved={r['id']:r.get('futureExtension') for r in after['bookmarks']['links']}
+                for identifier in ('old-a','sibling-a','old-b'):
+                    assert json.dumps(preserved.get(identifier),sort_keys=True)==json.dumps(extension,sort_keys=True), (identifier,preserved)
                 assert [r for r in after['bookmarks']['links'] if r['workspace']=='other']==[r for r in base['bookmarks']['links'] if r['workspace']=='other']
                 assert not any(root.rglob('*.dex-lock'))
             else:raise ValueError(mode)
