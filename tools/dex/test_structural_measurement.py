@@ -91,6 +91,8 @@ class ForwarderScopeTest(unittest.TestCase):
         from cohort_packet import PURPOSES, ROLE_PLAN, change_report, prepare, verified_packet
         from cohort_populations import POLICY, SEMANTIC
         from ledger import seed
+        from scorecard import SIZE_POLICY, run
+        import sys
         from snapshot import git
 
         wrapper = ('from OWNER import normalize\ndef quote(flag):\n'
@@ -105,13 +107,14 @@ class ForwarderScopeTest(unittest.TestCase):
                 git(repo,*args)
             from cohort_packet import POLICY as FOUNDATION_POLICY
             source=pathlib.Path(__file__).resolve().parents[2]
-            for name in (*FOUNDATION_POLICY,POLICY,'tools/dex/structural_measurement.py'):
+            for name in (*FOUNDATION_POLICY,POLICY,SIZE_POLICY,'tools/dex/structural_measurement.py'):
                 dest=repo/name
                 dest.parent.mkdir(exist_ok=True,parents=True)
                 dest.write_bytes((source/name).read_bytes())
             samples={'alpha.py':wrapper.replace('OWNER','pure_owner'),
                      'beta.py':'# Different file revision\n'+wrapper.replace('OWNER','pure_owner'),
                      'gamma.py':wrapper.replace('OWNER','state_owner'),
+                     'rebound.py':wrapper.replace('OWNER','pure_owner')+'normalize = lambda flag: flag\n',
                      'pure_owner.py':pure,
                      'state_owner.py':'history=[]\n'+pure.replace('    return','    history.append(flag)\n    return')}
             for name,body in samples.items():
@@ -123,28 +126,48 @@ class ForwarderScopeTest(unittest.TestCase):
             ledger.write_bytes(canonical(seed(commit,tree,entries,{e.path:str(uuid.uuid4()) for e in entries})))
             cases={'same-owner':('beta.py',['pure_owner']),
                    'side-effect':('gamma.py',['pure_owner','state_owner']),
-                   'unbound':('gamma.py',['pure_owner'])}
+                   'unbound':('gamma.py',['pure_owner']),'rebound':('rebound.py',['pure_owner'])}
             subjects={key:dict(path='alpha.py',contract='Compare bounded forwarder behavior '+key,
                 boundBooleanForwarders=dict(peer=peer,owners=owners)) for key,(peer,owners) in cases.items()}
             clauses={name:dict(applicability='undetermined',method='unestablished-population',evidence=['alpha.py'],
                                denominator='Out of scope.',counterevidence='No conclusion.') for name in PURPOSES}
             clauses['dup-code']=dict(method=SEMANTIC,applicability='eligible',evidence=['alpha.py'],
-                                     denominator='Three bounded forwarding comparisons.',counterevidence='Owner substitution remains open.',
+                                     denominator='Bounded forwarding comparisons.',counterevidence='Owner substitution remains open.',
                                      subjects=subjects)
+            only=dict(clauses)
+            only['dup-code']=dict(clauses['dup-code'],subjects={'bounded-distinction':dict(
+                path='gamma.py',contract='Confirm bounded effect contrast only.',
+                boundBooleanForwarders=dict(peer='alpha.py',owners=['pure_owner','state_owner']))})
             plan=root/'plan.json'
             plan.write_bytes(canonical(dict(schema=ROLE_PLAN,cohort='forwarder-fixture',producer='fixture-producer',
-                cells=[dict(path='alpha.py',role='Controlled forwarding',criticality='unreviewed',clauses=clauses)])))
+                cells=[dict(path='alpha.py',role='Controlled forwarding',criticality='unreviewed',clauses=clauses),
+                       dict(path='gamma.py',role='Controlled contrast',criticality='unreviewed',clauses=only)])))
             output=root/'packet'
             prepare(repo,commit,ledger,plan,output,None)
             packet,scope=verified_packet(repo,commit,ledger,output,sha((output/'packet.json').read_bytes()))
             result=packet['cells'][0]['clauses']['dup-code']
             self.assertEqual({key:value['result'] for key,value in result['observations'].items()},
-                             {'same-owner':'UNKNOWN','side-effect':'PASS','unbound':'UNKNOWN'})
+                             {'same-owner':'UNKNOWN','side-effect':'PASS','unbound':'UNKNOWN','rebound':'UNKNOWN'})
             witness=result['measurement']
             self.assertEqual(witness['same-owner']['forwarderComparison']['state'],'EQUIVALENT_WITHIN_MODEL')
             self.assertEqual(witness['side-effect']['forwarderComparison']['counterexample'],
                              dict(argument=False,returns=[True,True],appends=[False,True]))
             self.assertEqual(witness['unbound']['forwarderComparison']['state'],'UNKNOWN')
+            self.assertEqual(witness['rebound']['forwarderComparison']['state'],'UNKNOWN')
+            probe=('import json,sys; sys.path.insert(0,sys.argv[1]); '
+                   'import alpha,beta,gamma,rebound,state_owner; '
+                   'print(json.dumps([alpha.quote(False),beta.quote(False),gamma.quote(False),'
+                   'rebound.quote(False),state_owner.history]))')
+            runtime=json.loads(subprocess.check_output([sys.executable,'-I','-B','-c',probe,str(repo)],timeout=10))
+            self.assertEqual(runtime,[True,True,True,False,[False]])
+            producer=next(cell for cell in packet['cells'] if cell['path']=='gamma.py')
+            self.assertEqual(producer['clauses']['dup-code']['disposition'],'READY_FOR_REVIEW')
+            scorecard=root/'scorecard'
+            report=run(repo,commit,ledger,scorecard,cohort_bindings=[(output,sha((output/'packet.json').read_bytes()))])
+            rows=[json.loads(line) for line in (scorecard/'cell-scorecard.jsonl').read_bytes().splitlines()]
+            measured=next(row for row in rows if row['path']=='gamma.py')['clauses']['dup-code']
+            self.assertEqual((measured['wholeClause'],measured['score'],report['completeWholeClauses']),
+                             ('UNKNOWN',None,0))
             self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
             (repo/'state_owner.py').write_text(pure,encoding='utf-8')
             git(repo,'commit','-qam','Owner revision changes without changing the forwarding cell')
