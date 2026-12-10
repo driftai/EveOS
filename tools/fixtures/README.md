@@ -187,7 +187,12 @@ evidence intact. Clean target controls copy exact synthetic owner values into
 empty profiles and provide a terminal fixture tombstone. The earlier hydration
 assertions still run against real owner loaders. This covers the startup
 boundary and does not prove that a production selection can reach settlement.
-The selection-store lane now requires 152 observations.
+The selection-store lane now requires 154 observations. In its held
+legacy-reviewed path, a late Library owner request fails after a changed
+bookmark write request succeeds. The transaction abort preserves all seven
+durable owner values and the exact pending journal, creates no owner archive,
+and makes no extra backend write. The separately reviewed retry succeeds.
+This is atomic rollback of one IndexedDB batch, not rollback across phases.
 
 
 The held native knowledge stage accepts an explicit stage-native-knowledge
@@ -199,6 +204,17 @@ source-only keys, preserving unrelated storage. An exact checkpoint permits
 resumption across known partial writes. Foreign bytes, early deletions and
 missing authority hold. This is a cooperating-owner protocol across separate
 storage systems. AudioFlix adoption and terminal settlement remain separate.
+
+The current browser lanes do not create the held native capsule through the
+real reviewed Store route and then interrupt this stage. The knowledge-plan
+unit test checks exact mixed-state classification, not durable recovery.
+The missing browser witness needs a real reviewed synthetic selection, the
+matching native capsule and staged core, then a fault on the second knowledge
+write after the first has landed. Cold readback must preserve the journal,
+capsule, marker and completed exact write. Retry the same decision under the
+same generation; a foreign/newer owned copy must instead hold without
+overwriting or deleting it. Do not infer whole-Store rollback or production
+admission from this bounded recovery path.
 
 
 Storage v20 verifies that the production archive helper declines a pending
