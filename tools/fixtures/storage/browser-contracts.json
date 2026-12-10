@@ -213,6 +213,7 @@
     "real-selection-reviewed-target",
     "audio-owner-commit-preflight-held",
     "audio-owner-direct-replacement-held",
+    "audio-owner-appearing-during-baseline-held",
     "real-selection-commit-preserves-local",
     "real-selection-pending-source-wire",
     "real-selection-target-observed",

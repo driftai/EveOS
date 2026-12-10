@@ -144,6 +144,27 @@ window.runProbe = async function () {
    check('audio-owner-commit-preflight-held',!(await ns.commitReviewedStoreSelection(review,true)).ok&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending);
    check('audio-owner-direct-replacement-held',store.applyReviewedState(original.state)===false&&ns.transactionEquivalent(await capture(),local));
   }finally{delete window.EveAudioflixState;}
+  // Start without the owner, then let it appear during the awaited backend baseline.
+  // A stale entry-time observation must not grant a legacy selection.
+  const requestBeforeOwnerRace=ns.requestJson, lateAudioOwner={ready:false};
+  let ownerAppeared=false;
+  ns.requestJson=async(url,opts)=>{
+   const response=await requestBeforeOwnerRace(url,opts);
+   if(!ownerAppeared&&url==='/api/eve-state/modular/path'){
+    ownerAppeared=true;window.EveAudioflixState=lateAudioOwner;
+   }
+   return response;
+  };
+  try {
+   const held=await ns.commitReviewedStoreSelection(review,true);
+   const stayed=await load();
+   check('audio-owner-appearing-during-baseline-held',ownerAppeared&&!held.ok
+    &&window.EveAudioflixState===lateAudioOwner&&commits()===0&&!(await ns.inspectTransactionRecovery()).pending
+    &&stayed.payload.status.generation===source.status.generation&&ns.transactionEquivalent(await capture(),local));
+  }finally{
+   ns.requestJson=requestBeforeOwnerRace;
+   if(window.EveAudioflixState===lateAudioOwner)delete window.EveAudioflixState;
+  }
   const selected=await ns.commitReviewedStoreSelection(review,true);
   const pending=(await ns.inspectTransactionRecovery({includeWire:true})).pending;
   check('real-selection-commit-preserves-local',selected.ok&&commits()===1&&ns.transactionEquivalent(await capture(),local));

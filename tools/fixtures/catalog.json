@@ -243,7 +243,7 @@
       "adapter": "browser",
       "lane": "selection-store",
       "cost": "normal",
-      "expected": 154,
+      "expected": 155,
       "capabilities": [
         "http",
         "browser",

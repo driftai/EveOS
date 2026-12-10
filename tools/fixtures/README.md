@@ -187,7 +187,13 @@ evidence intact. Clean target controls copy exact synthetic owner values into
 empty profiles and provide a terminal fixture tombstone. The earlier hydration
 assertions still run against real owner loaders. This covers the startup
 boundary and does not prove that a production selection can reach settlement.
-The selection-store lane now requires 154 observations. In its held
+The selection-store lane now requires 155 observations. Legacy selection
+refuses an AudioFlix owner both at entry and if it appears during the
+async source baseline; the latter check preserves the source generation,
+local state and empty selection journal. The separately guarded native
+staging entrypoints require a real, unchanged AudioFlix owner and a reviewed
+pending selection. The legacy refusal is not authorization to manufacture a
+journal or hide the owner for native staging. In the held
 legacy-reviewed path, a late Library owner request fails after a changed
 bookmark write request succeeds. The transaction abort preserves all seven
 durable owner values and the exact pending journal, creates no owner archive,
