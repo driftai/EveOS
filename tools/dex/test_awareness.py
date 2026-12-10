@@ -133,6 +133,50 @@ class AwarenessTests(unittest.TestCase):
 
 
 
+class RuntimeInputContinuityTests(unittest.TestCase):
+    def test_changed_indirect_runtime_input_invalidates_only_its_witness(self):
+        from cell_review import canonical, sha
+        from test_dex import GenesisContract
+        fx=GenesisContract()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        fx.write('subject.py',b'value = 1\n')
+        fx.write('fixture.py',b'first = 1\n')
+        fx.write('other.py',b'second = 2\n')
+        fx.git('add','.')
+        fx.git('commit','-qm','runtime inputs')
+        base=fx.git('rev-parse','HEAD')
+        base=base.strip().decode() if isinstance(base,bytes) else base.strip()
+        objects={e.path:dict(mode=e.mode,oid=e.oid) for e in snapshot(fx.root,base)[2]}
+        raw=[canonical(dict(dependencies={name:objects[name]['oid'],'subject.py':objects['subject.py']['oid']}))
+             for name in ('fixture.py','other.py','subject.py')]
+        pins=[sha(item) for item in raw]
+        def witness(*indices):
+            return dict(runtimeWitnesses=[dict(receiptSha256=pins[i]) for i in indices])
+        dead=dict(observations={'statement-1':witness(0,1),'statement-2':witness(0),'statement-3':witness(1)})
+        packet=dict(commit=base,executionReceipts=sorted(pins),cells=[dict(id='cell',path='subject.py',
+                    clauses={'dead-code':dead})])
+        scope=dict(scopes=[dict(id='cell',kind='dead-code',applicability='eligible',
+                     dependencies={'subject.py':objects['subject.py']})])
+        fx.write('fixture.py',b'first = 3\n')
+        fx.git('add','fixture.py')
+        fx.git('commit','-qm','change one indirect runtime dependency')
+        report=change_report(fx.root,'HEAD',packet,scope,execution=tuple(zip(pins,raw)))
+        row,=report['rows']
+        self.assertEqual(row['changedDependencies'],[])
+        self.assertEqual(row['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
+        self.assertEqual(report['assessmentsReused'],0)
+        runtime=row['runtimeWitnessContinuity']
+        self.assertEqual(runtime['units']['statement-1'],'HAS_UNCHANGED_INPUT_WITNESS')
+        self.assertEqual(runtime['units']['statement-2'],'RECHECK_REQUIRED')
+        self.assertEqual(runtime['units']['statement-3'],'HAS_UNCHANGED_INPUT_WITNESS')
+        self.assertEqual(runtime['receipts'][pins[0]]['changedInputs'],['fixture.py'])
+        self.assertNotIn(pins[2],runtime['receipts'])
+        missing=change_report(fx.root,'HEAD',packet,scope)['rows'][0]['runtimeWitnessContinuity']
+        self.assertEqual(missing['units']['statement-3'],'RECHECK_REQUIRED')
+        self.assertEqual(missing['receipts'][pins[1]]['state'],'PROVENANCE_UNAVAILABLE')
+
+
 class BrowserCaseContinuityTests(unittest.TestCase):
     def test_git_case_compare_fences_changed_evaluator(self):
         registry='tools/fixtures/storage/browser-contracts.json'

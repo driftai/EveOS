@@ -142,7 +142,7 @@ class MarkdownRendererScopeTest(unittest.TestCase):
 
     def test_route_applicability_uses_correlated_exact_versions(self):
         from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
-        from cohort_packet import registered_route_continuity
+        from invalidation import registered_route_continuity
 
         resolver='tools/fixtures/storage/eveos_storage_fixture_inputs.py'
         server='tools/fixtures/storage/server.py'
@@ -163,7 +163,7 @@ class MarkdownRendererScopeTest(unittest.TestCase):
 
     def test_route_continuity_checks_only_the_reviewed_premises_not_whole_closure(self):
         from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_PINS
-        from cohort_packet import registered_route_continuity
+        from invalidation import registered_route_continuity
 
         rule='tools/dex/cell_review_policy.py'
         prior={p:dict(mode='100644',oid=oid) for p,oid in ROUTE_DATA_PINS.items()}

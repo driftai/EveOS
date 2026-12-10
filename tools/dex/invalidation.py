@@ -8,8 +8,8 @@ import re
 from subprocess import CalledProcessError
 
 from awareness import SCHEMA
-from cell_review import unique_fields
-from cell_review_policy import DOC_FORMATS
+from cell_review import sha, unique_fields
+from cell_review_policy import DOC_FORMATS, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope
 from documentation_observations import ATX, CAP, document_lines
 from snapshot import git
 
@@ -192,6 +192,43 @@ def markdown_applicability(repo, base, target, path, old, current):
     return dict(state='UNCHANGED_EXCLUSION_PREMISES' if before==after else 'REVIEW_REQUIRED',
                 trackedLiteralConsumersBefore=before,trackedLiteralConsumersAfter=after,
                 limits='Computed, indirect, wildcard, and external consumers require separate evidence.')
+
+
+def registered_route_continuity(path, prior, current):
+    reason = ROUTE_DATA_EXCLUSION
+    policy = 'tools/dex/cell_review_policy.py'
+    premises = set(ROUTE_DATA_PINS)|{policy}
+    mismatches = sorted(name for name in premises if name not in prior or prior[name]!=current.get(name))
+    retained = not mismatches and excludes_executable_scope(path,prior.get(path,{}).get('mode'),reason,prior)
+    return dict(state='UNCHANGED_EXCLUSION_PREMISES' if retained else 'REVIEW_REQUIRED',
+                currentApplicability='NON_EXECUTABLE_WITHIN_REGISTERED_ROUTE_SCOPE' if retained else 'REVIEW_REQUIRED',
+                recheckedPremises=sorted(premises),changedPremises=mismatches,
+                limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
+                wholeAssessmentCarried=False)
+
+def runtime_receipt_dependencies(execution):
+    # The compare entry point supplies only receipts verified on the original snapshot.
+    return {pin:json.loads(raw,object_pairs_hook=unique_fields)['dependencies']
+            for pin,raw in execution if sha(raw)==pin}
+
+
+def runtime_statement_continuity(clause, receipts, prior, current):
+    units = {unit:sorted({w['receiptSha256'] for w in finding.get('runtimeWitnesses',[])})
+             for unit,finding in clause.get('observations',{}).items() if finding.get('runtimeWitnesses')}
+    evidence = {}
+    for pin in sorted({pin for pins in units.values() for pin in pins}):
+        deps = receipts.get(pin)
+        if not deps:
+            evidence[pin] = dict(state='PROVENANCE_UNAVAILABLE',changedInputs=[])
+            continue
+        changed = sorted(path for path,oid in deps.items() if prior.get(path,{}).get('oid')!=oid
+                         or current.get(path)!=prior[path])
+        evidence[pin] = dict(state='RECHECK_REQUIRED' if changed else 'EXACT_INPUT_OBJECTS_UNCHANGED',
+                             changedInputs=changed)
+    return dict(units={unit:'HAS_UNCHANGED_INPUT_WITNESS'
+                       if any(evidence[pin]['state']=='EXACT_INPUT_OBJECTS_UNCHANGED' for pin in pins)
+                       else 'RECHECK_REQUIRED' for unit,pins in sorted(units.items())},
+                receipts=evidence,wholeAssessmentCarried=False)
 
 
 if __name__=='__main__':

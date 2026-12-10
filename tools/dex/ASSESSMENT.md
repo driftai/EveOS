@@ -248,6 +248,11 @@ and publication require their own decisions.
 Compare-cohort traces the listed exact Git dependencies against a subsequent commit.
 Unchanged object observations can be reused within those explicit inputs. Whole
 semantic assessments become stale until dependency closure is independently established.
+For runtime statement observations it also checks each referenced receipt's
+direct and indirect Git inputs, independently of the declared review paths.
+An unchanged alternative receipt can preserve exact input evidence; a changed
+or unavailable receipt requires targeted rechecking. No runtime environment
+or whole-clause authority is carried by this comparison.
 
 For Markdown Dead Code exclusions, compare-cohort also checks the original
 scope fingerprint, exact source object, Markdown role, and any changed

@@ -208,13 +208,12 @@ def cli(args):
         result = replay(*bundle,args.review_evidence,args.review_sha256,args.authority,args.authority_sha256,
                         args.receipt,args.receipt_sha256,flow_parser=args.flow_parser)
     else:
-        packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
         if args.command=='compare-cohort':
-            result = change_report(args.repo,args.target,packet,scope)
-        elif args.command=='inspect-cohort':
-            result = inspect(packet,scope,args.packet_sha256)
+            packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
+            result = change_report(args.repo,args.target,packet,scope,execution=execution)
         else:
-            result = packet
+            packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
+            result = inspect(packet,scope,args.packet_sha256) if args.command=='inspect-cohort' else packet
     target = external(args.out,args.repo)
     if args.command=='inspect-cohort' and args.worksheet:
         content = worksheet(args.repo,packet,scope,args.packet_sha256,args.clause).encode('utf-8')

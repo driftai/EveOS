@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
-from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope
+from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
@@ -309,7 +309,7 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     return packet
 
 
-def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None):
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False):
     from cell_review_policy import read_json
     from cell_review import HEX
     from runtime_statement_evidence import read_receipts
@@ -327,22 +327,12 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
     require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source)==(packet,scope),
             'Cohort source, evidence or assessment differs')
-    return packet,scope
+    return (packet,scope,execution) if include_execution else (packet,scope)
 
 
-def registered_route_continuity(path, prior, current):
-    reason = ROUTE_DATA_EXCLUSION
-    policy = 'tools/dex/cell_review_policy.py'
-    premises = set(ROUTE_DATA_PINS)|{policy}
-    mismatches = sorted(name for name in premises if name not in prior or prior[name]!=current.get(name))
-    retained = not mismatches and excludes_executable_scope(path,prior.get(path,{}).get('mode'),reason,prior)
-    return dict(state='UNCHANGED_EXCLUSION_PREMISES' if retained else 'REVIEW_REQUIRED',
-                currentApplicability='NON_EXECUTABLE_WITHIN_REGISTERED_ROUTE_SCOPE' if retained else 'REVIEW_REQUIRED',
-                recheckedPremises=sorted(premises),changedPremises=mismatches,
-                limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
-                wholeAssessmentCarried=False)
-
-def change_report(repo, target, packet, scope):
+def change_report(repo, target, packet, scope, *, execution=()):
+    from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity
+    runtime_inputs = runtime_receipt_dependencies(execution)
     commit,tree,entries = snapshot(repo,target)
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
@@ -391,6 +381,8 @@ def change_report(repo, target, packet, scope):
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
+        if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
+            result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact)
         link_checks = []
         if path in exact and row['kind'] in ('categorization','documentation-vitality','dead-file') and exact[path] == row['dependencies'].get(path):
             for unit,subject in sorted(clause.get('subjects',{}).items()):
