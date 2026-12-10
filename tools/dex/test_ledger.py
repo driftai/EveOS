@@ -223,6 +223,18 @@ class GitRestorationContract(unittest.TestCase):
         exact_receipt = json.loads((pinned/'summary.json').read_bytes())
         self.assertEqual(exact_receipt['inputLedgerSha256'],pins)
         self.assertEqual(exact_receipt['inputLedgerBinding'],'VERIFIED_EXACT_PINS')
+        stable = {child.name:child.read_bytes() for child in pinned.iterdir()}
+        retry,_ = run('exact-input-pins',(*pin_args,*witness))
+        self.assertEqual(retry.returncode,0,retry.stderr)
+        self.assertEqual({child.name:child.read_bytes() for child in pinned.iterdir()},stable)
+        interrupted = pinned.parent/'partial-matching-output'
+        interrupted.mkdir()
+        partial = interrupted/'summary.json'
+        partial.write_bytes(stable['summary.json'])
+        held,_ = run(interrupted.name,(*pin_args,*witness))
+        self.assertNotEqual(held.returncode,0)
+        self.assertEqual({child.name:child.read_bytes() for child in interrupted.iterdir()},
+                         {'summary.json':stable['summary.json']})
         self.assertEqual((pinned/'identity-ledger-draft.json').read_bytes(),
                          (output/'identity-ledger-draft.json').read_bytes())
         right_raw = paths[2].read_bytes()

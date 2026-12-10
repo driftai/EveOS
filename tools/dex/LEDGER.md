@@ -14,7 +14,9 @@ exact three ledgers against Git, verifies the single merge base and both
 parents of the candidate merge, and preserves recorded IDs for compatible
 changes. A competing revision, colliding birth, missing reserved ID, changed
 ancestry or novel object in the merger requires explicit review. The output
-is external draft evidence. There is no automatic issuance.
+is external draft evidence. The ledger, events and receipt publish as one
+exact bundle; retries reuse an identical completed bundle and refuse a
+partial or conflicting directory. There is no automatic issuance.
 
 For retained or independently reviewed drafts, pass all three expected pins:
 `--base-sha256 HASH --left-sha256 HASH --right-sha256 HASH`. This rejects

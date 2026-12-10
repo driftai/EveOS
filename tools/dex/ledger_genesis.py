@@ -121,6 +121,7 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
                        input_pins=(None,None,None)):
     """Build a verified draft from compatible branch histories and a committed merge."""
     from cell_review_policy import read_json
+    from cohort_packet import publish_packet
 
     if len(input_pins)!=3 or (any(pin is not None for pin in input_pins)
                               and any(pin is None for pin in input_pins)):
@@ -149,16 +150,14 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):
         raise ValueError('Draft merge evidence must be outside the checkout')
-    output.mkdir(parents=True,exist_ok=False)
-    (output/'identity-ledger-draft.json').write_bytes(canonical(ledger))
-    (output/'lineage-merge-events.json').write_bytes(canonical(events))
     summary = dict(commit=commit,tree=tree,parents=parents,base=base['commit'],records=len(ledger['records']),
                    inputLedgerSha256=digests,
                    inputLedgerBinding='VERIFIED_EXACT_PINS' if input_pins[0] is not None else 'UNPINNED_DRAFT_INPUTS',
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
     if proofs:
         summary['restorationWitnesses'] = proofs
-    (output/'summary.json').write_bytes(canonical(summary))
+    publish_packet(output,{'identity-ledger-draft.json':canonical(ledger),
+                           'lineage-merge-events.json':canonical(events),'summary.json':canonical(summary)})
     print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
     return summary
 
