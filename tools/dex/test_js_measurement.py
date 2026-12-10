@@ -47,6 +47,60 @@ class Tests(unittest.TestCase):
         cls.records,cls.groups,cls.summary=measure(cls.root,cls.rows,cls.prior,cls.parser)
         cls.by={p['path']:p for p in cls.records}
 
+    def test_index_signal_replays_exact_bounded_predicate_with_separate_contract(self):
+        from types import SimpleNamespace
+        from advisory import candidates
+        from advisory_reviews import build, compare_index_signal, INDEX_DOMAIN, SCHEMA
+        writer = 'function publish(i,p) { window.indexGate = Number.isInteger(i) && i >= 0 && i < p.limit; }'
+        reader = 'function receive(i,p) { if (window.indexGate === true) return i; return null; }'
+        def group(producer=writer,consumer=reader):
+            scripts={'writer.js':producer,'reader.js':consumer}
+            with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+                for path,body in scripts.items():
+                    inventory.observe(path,SimpleNamespace(path=path),{},body,())
+            rows={p:dict(path=p,category='source-candidate',subsystem='fixture') for p in scripts}
+            groups,_,_=candidates(rows,inventory.cells,{'groups':[]})
+            return next(g for g in groups if g['kind']=='boolean-signal-contract')
+        contract=dict(domain=INDEX_DOMAIN,requiredField='limit',upperInclusive=False)
+        original=group()
+        self.assertEqual(compare_index_signal(original,contract)['result'],'COMPATIBLE')
+        diverges=compare_index_signal(group(writer.replace('<','<=')),contract)
+        self.assertEqual((diverges['result'],diverges['witness']),
+                         ('DIVERGENT',dict(index='configured-limit',producerAllows=True,consumerRequires=False)))
+        self.assertEqual(compare_index_signal(original,dict(contract,requiredField='otherLimit'))['result'],'UNKNOWN')
+        self.assertEqual(compare_index_signal(original,dict(contract,domain=None))['result'],'UNKNOWN')
+        self.assertEqual(compare_index_signal(group(consumer=reader.replace('return i','return i+1')),contract)
+                         ['result'],'UNKNOWN')
+        self.assertEqual(compare_index_signal(group(producer=writer+' function extra() {}'),contract)
+                         ['result'],'UNKNOWN')
+        with self.assertRaisesRegex(ValueError,'Invalid index-signal'):
+            compare_index_signal(original,dict(contract,upperInclusive='false'))
+        names=original['members']
+        case=dict(key='index-contract',clause='contract-divergence',candidateGroup=original['id'],
+                  cells=[dict(path=n,revision='fixture-revision') for n in names],indexSignalContract=contract,
+                  disposition='compatible-interface',confidence='bounded-static',criticality='unreviewed',
+                  tests=[], **dict.fromkeys(('population','responsibilities','contracts','sideEffects',
+                                           'platformLimits','uncertainty','nextAction'),'Bounded fixture scope.'))
+        view=SimpleNamespace(commit='fixture',tree='fixture-tree',scorecard_sha256='pin',
+             candidates={'groups':[original]},identify=lambda n:n,
+             locate=lambda n:dict(id=n,revision='fixture-revision'),
+             incoming={n:[] for n in names},memberships={n:[] for n in names},result=lambda **kw:kw)
+        with tempfile.TemporaryDirectory() as scratch:
+            r=Path(scratch).resolve()
+            (r/'contract.txt').write_bytes(b'Independent fixture-defined scope')
+            case['proofs']=[dict(path='contract.txt',sha256=sha((r/'contract.txt').read_bytes()))]
+            plan=r/'plan.json'
+            payload=dict(schema=SCHEMA,commit=view.commit,tree=view.tree,scorecardSha256='pin',items=[case])
+            import json
+            plan.write_text(json.dumps(payload),encoding='utf8')
+            result=build(self.root,view,plan,r)
+            self.assertEqual(result['findings'][0]['indexSignalComparison']['result'],'COMPATIBLE')
+            self.assertEqual((result['authority'],result['admission']),('PRODUCER_ADVISORY','HELD'))
+            case['indexSignalContract']=dict(contract,requiredField='otherLimit')
+            plan.write_text(json.dumps(payload),encoding='utf8')
+            with self.assertRaisesRegex(ValueError,'contradicts'):
+                build(self.root,view,plan,r)
+
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()
 

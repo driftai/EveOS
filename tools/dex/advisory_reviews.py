@@ -46,6 +46,44 @@ def qualified_remediation(repo, view, root, repair, tests):
     return dict(fixture=name,gate=policy['gate'],profile=profile,report=claim,scope=policy['scope'])
 
 
+INDEX_DOMAIN='ordered-same-index-stable-data-property-intrinsic-number-safe-limit-v1'
+
+
+def compare_index_signal(group, binding):
+    """Compare bounded evidence, never infer a contract from a flag name.
+
+    The domain is producer then consumer with identical inputs, no intervening
+    writes, a writable Boolean global, an ordinary stable policy property with
+    a positive safe integer value, and the standard Number.isInteger intrinsic.
+    """
+    require(isinstance(binding,dict) and set(binding)=={'domain','requiredField','upperInclusive'}
+            and binding['domain'] in (None,INDEX_DOMAIN)
+            and isinstance(binding['requiredField'],str)
+            and re.fullmatch(r'[A-Za-z_$][\w$]{0,159}',binding['requiredField'],re.ASCII)
+            and type(binding['upperInclusive']) is bool,'Invalid index-signal contract premise')
+    unknown=lambda reason:dict(result='UNKNOWN',reason=reason,required=binding)
+    if binding['domain'] is None:
+        return unknown('The supported runtime/input domain is not established.')
+    writes=[s for s in group['signalSites'] if s['role']=='write']
+    reads=[s for s in group['signalSites'] if s['role']=='compare']
+    if len(writes)!=1 or len(reads)!=1 or writes[0]['cell']==reads[0]['cell']:
+        return unknown('The bounded scope does not have one exact publisher and consumer.')
+    produced=writes[0].get('closedIndexShape',{})
+    if produced.get('kind')!='integer-index-publisher' or reads[0].get('closedIndexShape',{}).get(
+            'kind')!='integer-index-selected-by-flag':
+        return unknown('The exact wrapper, value, or consumer syntax is unsupported.')
+    if produced['field']!=binding['requiredField']:
+        return unknown('No proven relation between distinct configuration properties.')
+    same=produced['upperInclusive']==binding['upperInclusive']
+    result=dict(result='COMPATIBLE' if same else 'DIVERGENT',producer=produced,required=binding,
+                reason='Same integer lower/upper conditions for every bound in scope.' if same else
+                       'For every permitted positive limit, index equal to that limit yields different results.')
+    if not same:
+        result['witness']=dict(index='configured-limit',producerAllows=produced['upperInclusive'],
+                               consumerRequires=binding['upperInclusive'])
+    return result
+
+
 def build(repo, view, plan, evidence_root):
     root=evidence_root.absolute()
     require(root.is_dir() and root.resolve()==root,'Use an exact external evidence directory')
@@ -80,6 +118,15 @@ def build(repo, view, plan, evidence_root):
         require(item['confidence']!='observed-fixture' or tests,'Fixture claims require exact tracked test sources')
         repair=item.get('remediation')
         disposition=item['disposition']
+        comparison=None
+        if 'indexSignalContract' in item:
+            require(clause=='contract-divergence' and group is not None
+                    and groups[group]['kind']=='boolean-signal-contract' and not repair,
+                    'Index-signal comparison needs the exact candidate group')
+            comparison=compare_index_signal(groups[group],item['indexSignalContract'])
+            require(disposition=={'COMPATIBLE':'compatible-interface','DIVERGENT':'contract-divergence',
+                                  'UNKNOWN':'unresolved'}[comparison['result']],
+                    'Advisory disposition contradicts the bounded index-signal comparison')
         if disposition=='compatible-interface':
             require(clause=='contract-divergence' and len(cells)>=2
                     and item['confidence']!='unknown' and not repair
@@ -109,6 +156,7 @@ def build(repo, view, plan, evidence_root):
         output.append(dict(id=stable,key=label,clause=clause,cells=cells,candidateGroup=group,proofs=proofs,
             tests=tests,disposition=item['disposition'],confidence=item['confidence'],criticality=item['criticality'],
             state=state,remediation=repair,consumerCandidates=[view.locate(cid) for cid in sorted(consumers)],
+            **(dict(indexSignalComparison=comparison) if comparison is not None else {}),
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')

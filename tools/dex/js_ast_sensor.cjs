@@ -90,6 +90,41 @@ function globalBooleanSignal(node) {
         ...(flag===null ? {predicateSha256:digest(stable(node.right))} : {})};
 }
 
+// Only closed wrappers are eligible for comparison. Runtime and consumer
+// requirements are separate premises even when this exact shape is recognized.
+function closedIndexRoot(tree) {
+    if (tree.body.length!==1) return null;
+    const fn=tree.body[0], [index,policy]=fn.params||[], body=fn.body?.body;
+    if (fn.type!=='FunctionDeclaration' || fn.async || fn.generator || fn.params.length!==2 ||
+        index?.type!=='Identifier' || policy?.type!=='Identifier' || index.name===policy.name ||
+        [fn.id?.name,index.name,policy.name].some(n=>['Number','window','globalThis'].includes(n))) return null;
+    const isIndex=n=>n?.type==='Identifier' && n.name===index.name;
+    if (body.length===1 && body[0].type==='ExpressionStatement') {
+        const node=body[0].expression, signal=globalBooleanSignal(node), term=node.right;
+        if (signal?.role!=='write' || node.left.optional || term?.type!=='LogicalExpression' || term.operator!=='&&' ||
+            term.left.type!=='LogicalExpression' || term.left.operator!=='&&') return null;
+        const lower=term.left.right, integer=term.left.left, upper=term.right, bound=upper.right;
+        if (integer.type!=='CallExpression' || integer.optional || integer.callee.optional ||
+            nameOf(integer.callee)!=='Number.isInteger' || integer.arguments.length!==1 || !isIndex(integer.arguments[0]) ||
+            lower.type!=='BinaryExpression' || lower.operator!=='>=' ||
+            !isIndex(lower.left) || lower.right.type!=='Literal' || lower.right.value!==0 ||
+            upper.type!=='BinaryExpression' || !['<','<='].includes(upper.operator) || !isIndex(upper.left) ||
+            bound?.type!=='MemberExpression' || bound.optional || bound.computed || bound.object.type!=='Identifier' ||
+            bound.object.name!==policy.name || bound.property.type!=='Identifier') return null;
+        return {node,shape:{kind:'integer-index-publisher',field:bound.property.name,upperInclusive:upper.operator==='<='}};
+    }
+    if (body.length===2 && body[0].type==='IfStatement' && body[1].type==='ReturnStatement') {
+        const {test:node,consequent,alternate}=body[0], signal=globalBooleanSignal(node);
+        const values=consequent.type==='BlockStatement' ? consequent.body : [consequent];
+        if (signal?.role==='compare' && signal.operator==='===' && signal.value===true && !alternate &&
+            values.length===1 && values[0].type==='ReturnStatement' && isIndex(values[0].argument) &&
+            body[1].argument?.type==='Literal' && body[1].argument.value===null) {
+            return {node,shape:{kind:'integer-index-selected-by-flag'}};
+        }
+    }
+    return null;
+}
+
 function browserMutation(node, sourceUsesObjectStore) {
     let access;
     if (node.type==='CallExpression') access=node.callee;
@@ -139,13 +174,17 @@ function analyze(parser, source, extension, inventory = false) {
         size(tree);
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
         const protocolTags = new Map(), storageWrites = [], globalBooleanSignals = [];
+        const closedIndex = inventory ? closedIndexRoot(tree) : null;
         const sourceUsesObjectStore = inventory && /\bobjectStore\s*\(/.test(source);
         let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0, globalBooleanSignalsOmitted = 0;
         while (stack.length) {
             const { node, parent, key, enclosingDefinition } = stack.pop();
             if (inventory) {
                 const signal = globalBooleanSignal(node);
-                if (signal && globalBooleanSignals.length<256) globalBooleanSignals.push(signal);
+                if (signal && globalBooleanSignals.length<256) {
+                    if (closedIndex?.node===node) signal.closedIndexShape=closedIndex.shape;
+                    globalBooleanSignals.push(signal);
+                }
                 else if (signal) globalBooleanSignalsOmitted++;
                 const mutation = browserMutation(node,sourceUsesObjectStore);
                 if (mutation && storageWrites.length<256) {
