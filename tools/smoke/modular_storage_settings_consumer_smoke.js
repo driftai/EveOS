@@ -46,6 +46,21 @@ test('legacy blank path uses server picker not local activation',async()=>{const
 test('HTTP selection cancellation does not dispatch selection',async()=>{const h=fixture();h.setAccepted(false);await h.ctx.applyModularStorePath();assert.equal(h.posts().length,0);assert.equal(h.saved,0);});
 test('HTTP fallback does not run when API absent',async()=>{const h=fixture();h.ctx.EveDataStore.ModularSync=undefined;await h.ctx.applyModularStorePath();await h.ctx.pullModularStateNow();assert.equal(h.picker,0);assert.equal(h.posts().length,0);});
 test('file mode retains local picker and path preference behavior',async()=>{const h=fixture();h.ctx.location.protocol='file:';h.ctx.saveSettingsModularStorePathDraft();h.ctx.saveSettingsModularLayerPathDraft();assert.equal(h.config.modularStateRootPath,'new-root');assert.equal(h.config.modularLayerPath,'new-backup');assert.equal(h.saved,2);await h.ctx.applyModularStorePath();assert.equal(h.picker,1);});
+test('file-mode Store sync does not start or dispatch HTTP work', async () => {
+    const h=fixture(), dispatch=()=>assert.fail('file mode attempted remote work');
+    h.ctx.location.protocol='file:';
+    Object.assign(h.ns,{ensureConfigDefaults(){},isEnabled:()=>true,getRemoteStatus:dispatch,requestJson:dispatch});
+    Object.assign(h.ctx,{setInterval:dispatch,addEventListener:dispatch});
+    for (const owner of ['engine.runtime.js','api.context.sync.js']) {
+        const file=storeBase+owner;
+        vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),h.ctx,{filename:file});
+    }
+    await h.ns.init();
+    h.ns.startPolling();
+    assert.equal(await h.ns.contextSyncApi.syncNow(),false);
+    assert.equal(await h.ns.contextSyncApi.pullNow(),false);
+    assert.equal(h.saved,0);
+});
 test('boolean and structured successes are distinguished from failures',async()=>{for(const [v,ok] of [[true,true],[{ok:true},true],[false,false],[{ok:false,error:'held'},false],[{},false],[null,false],[new Error('lost ACK'),false]]){const h=fixture();h.setSync(v);await h.ctx.syncModularStateNow();assert.equal(h.last(),ok?'success':'error');}});
 test('held load does not imply success or an unchanged remote',async()=>{const h=fixture();h.setPull(false);await h.ctx.pullModularStateNow();assert.equal(h.last(),'warning');assert.match(h.toasts.at(-1).message,/unverified|not verified|No verified/);});
 test('HTTP root and destination drafts never persist config',async()=>{const h=fixture();h.ctx.saveSettingsModularStorePathDraft();h.ctx.saveSettingsModularLayerPathDraft();await h.ctx.refreshModularStorePathFromServer();assert.equal(h.saved,0);assert.equal(h.config.modularStateRootPath,'old-root');assert.equal(h.config.modularLayerPath,'old-backup');});

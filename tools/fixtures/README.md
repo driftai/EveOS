@@ -44,7 +44,7 @@ Use a fresh output path for every run. Select one or more `--fixture` IDs or `--
 ## Profiles and outcomes
 
 - `quick`: strict conditional selection, small comparable disk profile, literal consumer inventory. The historical `storage.selection.characterize` lane is retained as an explicit historical oracle for the pre-repair backend; it must fail on repaired behavior rather than misrepresent old findings. Exit 3 indicates characterization, not a safety PASS.
-- `browser`: registered loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second tab use a fresh test browser profile. The runner does not start EveOS production services. Use `python -B tools/fixtures/run.py plan --profile browser` for the current lane list and registered observation counts.
+- `browser`: registered loopback lanes, independent evidence; actual Store facade uses fixture globals, not full UI. Reload and second-tab checks reopen a document in the active disposable context so origin storage survives. The selection return starts in a separate context, selection-store runs additional clean-target controls in independent contexts, and selection-native reopens a persistent disposable profile after Chromium exits. The runner does not start EveOS production services. Use `python -B tools/fixtures/run.py plan --profile browser` for the current lane list and registered observation counts.
 - `crash`: 14 abrupt-process snapshot cases against disposable synthetic datapacks using real storage code. This is not physical power-loss proof.
 - `performance`: same 120/13200 bookmark fixture and operation order; 3 MiB synthetic knowledge. Heavy work requires `--allow-heavy`; timing lanes are sequential. Phase timings overlap. Compare matching fixture version, environment, file/operation counts and scan calls; do not infer causation from a single wall-time comparison.
 - `all`: all strict current registered fixture capabilities, including conditional selection; excludes the deliberately historical characterization alternative. Any strict selection failure blocks full qualification. Other lanes still run. Additional families should be admitted through catalog, adapter and tests, not archive-local scripts.
@@ -211,16 +211,14 @@ resumption across known partial writes. Foreign bytes, early deletions and
 missing authority hold. This is a cooperating-owner protocol across separate
 storage systems. AudioFlix adoption and terminal settlement remain separate.
 
-The current browser lanes do not create the held native capsule through the
-real reviewed Store route and then interrupt this stage. The knowledge-plan
-unit test checks exact mixed-state classification, not durable recovery.
-The missing browser witness needs a real reviewed synthetic selection, the
-matching native capsule and staged core, then a fault on the second knowledge
-write after the first has landed. Cold readback must preserve the journal,
-capsule, marker and completed exact write. Retry the same decision under the
-same generation; a foreign/newer owned copy must instead hold without
-overwriting or deleting it. Do not infer whole-Store rollback or production
-admission from this bounded recovery path.
+The knowledge-plan unit test checks exact mixed-state classification, not
+durable recovery. The selection-native browser lane creates the held capsule
+through the real reviewed Store route and interrupts removal of a source-only
+key after the first target write. It verifies the journal, capsule, marker and
+completed write, then reopens the same disposable profile. The same decision
+resumes under the same generation; a foreign copy instead holds without being
+overwritten or deleted. This is not whole-Store rollback or production
+admission.
 
 
 Storage v20 verifies that the production archive helper declines a pending
