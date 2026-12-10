@@ -136,6 +136,54 @@ class AdvisoryTests(unittest.TestCase):
         changed=next(item for item in result['observations'] if item['id']=='changed')
         self.assertEqual((changed['priorRevision'],changed['revision'],changed['inputs']),('a','b',None))
 
+    def test_historical_native_fixture_checks_registered_inputs_without_reusing_authority(self):
+        from pathlib import Path
+        from qualification_evidence import CATALOG, registered_dependencies
+        from snapshot import git, snapshot
+        with tempfile.TemporaryDirectory() as directory:
+            repo=Path(directory).resolve()
+            for options in [('init','-q'),('config','user.name','Fixture'),('config','user.email','fixture@example.invalid')]:
+                git(repo,*options)
+            policy=dict(entry='fixture.py',sources=['source.py'],dependencies=['dependent.py'])
+            files=registered_dependencies(policy,{})|{'unrelated.py'}
+            for path in sorted(files):
+                dest=repo/path
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(canonical(dict(schema='eveos.dex.qualification-observations.v1',
+                    fixtures={'demo':policy})) if path==CATALOG else b'x=1\n')
+            def commit(message):
+                git(repo,'add','.')
+                git(repo,'commit','-qm',message)
+                return snapshot(repo)
+            before,_,entries=commit('Pinned fixture')
+            pins={e.path:e.oid for e in entries}
+            digest=sha(canonical({path:pins[path] for path in registered_dependencies(policy,pins)}))
+            row=dict(id='s',path='source.py',revision=pins['source.py'],advisory={})
+            prior=SimpleNamespace(commit=before,rows={'s':dict(row,advisory=dict(
+                nativeContracts=[dict(fixture='demo',dependenciesSha256=digest)]))})
+            (repo/'unrelated.py').write_bytes(b'x=2\n')
+            unrelated,_,_=commit('Unrelated revision')
+            (repo/'dependent.py').write_bytes(b'x=2\n')
+            dependent,_,_=commit('Registered input revision')
+            for target,state in [(unrelated,'EXACT_REGISTERED_INPUTS_UNCHANGED'),
+                                 (dependent,'REGISTERED_INPUTS_CHANGED')]:
+                current=SimpleNamespace(commit=target,rows={'s':row})
+                report=native_contract_changes(prior,current,repo=repo)['observations'][0]
+                self.assertEqual(report['state'],'HISTORICAL_ONLY')
+                self.assertEqual(report['registeredInputCheck'],state)
+                self.assertFalse(report['currentQualificationCarried'])
+            (repo/'dependent.py').unlink()
+            missing,_,_=commit('Missing registered input')
+            self.assertEqual(native_contract_changes(prior,SimpleNamespace(commit=missing,rows={'s':row}),
+                repo=repo)['observations'][0]['registeredInputCheck'],'UNVERIFIED')
+            (repo/CATALOG).write_bytes(canonical(dict(schema='eveos.dex.qualification-observations.v1',fixtures={})))
+            removed,_,_=commit('Retire fixture registration')
+            self.assertEqual(native_contract_changes(prior,SimpleNamespace(commit=removed,rows={'s':row}),
+                repo=repo)['observations'][0]['registeredInputCheck'],'REGISTRATION_REMOVED')
+            prior.rows['s']['advisory']['nativeContracts'][0]['dependenciesSha256']='0'*64
+            invalid=native_contract_changes(prior,current,repo=repo)['observations'][0]
+            self.assertEqual(invalid['registeredInputCheck'],'UNVERIFIED')
+
     def test_scope_populations_match_nested_overlapping_membership(self):
         def context(cid,kind='declared-context'):
             return dict(id=cid,label=cid,kind=kind)

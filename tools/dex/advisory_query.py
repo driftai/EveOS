@@ -4,7 +4,7 @@ import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
 from advisory_search import rank, terms
-from cell_review import read_bounded, require, sha, unique_fields
+from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import context_index, scoped_memberships
 from invalidation import plan
 from snapshot import git
@@ -138,12 +138,57 @@ class View:
                            closure='UNPROVEN')
 
 
-def native_contract_changes(earlier, current):
+def registered_input_checks(repo, earlier, current, before, after):
+    """Explain missing fresh receipts with exact Git inputs, never reused authority."""
+    from qualification_evidence import CATALOG, catalog, registered_dependencies
+    from snapshot import snapshot
+
+    def inventory(view):
+        _,_,entries=snapshot(repo,view.commit)
+        exact={entry.path:entry for entry in entries}
+        if CATALOG not in exact or exact[CATALOG].mode not in ('100644','100755'):
+            return exact,None
+        try:
+            policies=catalog(repo,view.commit)
+        except (KeyError,TypeError,ValueError):
+            return exact,None
+        return exact,policies if isinstance(policies,dict) else None
+
+    def objects(policy, exact):
+        paths=registered_dependencies(policy,exact)
+        require(all(path in exact and exact[path].kind=='blob' and exact[path].mode in ('100644','100755')
+                    for path in paths),'Registered inputs are not complete regular files')
+        return {path:(exact[path].mode,exact[path].oid) for path in paths}
+
+    def reconcile(fixture):
+        try:
+            if old_policy is None or new_policy is None or fixture not in old_policy:
+                return None
+            prior=objects(old_policy[fixture],old)
+            digest=sha(canonical({path:obj[1] for path,obj in prior.items()}))
+            if fixture not in new_policy:
+                return digest,'REGISTRATION_REMOVED'
+            checked=objects(new_policy[fixture],new)
+            return digest,('EXACT_REGISTERED_INPUTS_UNCHANGED' if prior==checked else 'REGISTERED_INPUTS_CHANGED')
+        except (KeyError,TypeError,ValueError):
+            return None
+
+    if not (missing:=before.keys()-after.keys()):
+        return {}
+    old,old_policy=inventory(earlier)
+    new,new_policy=inventory(current)
+    fixtures={name:reconcile(name) for name in {name for _,name in missing}}
+    return {key:(matched[1] if (matched:=fixtures[key[1]])
+                 and before[key][1].get('dependenciesSha256')==matched[0] else 'UNVERIFIED') for key in missing}
+
+
+def native_contract_changes(earlier, current, *, repo=None):
     def fixture_rows(view):
         return {(cell['id'],contract['fixture']): (cell,contract)
                 for cell in view.rows.values() for contract in cell['advisory'].get('nativeContracts', ())}
 
     before, after = fixture_rows(earlier), fixture_rows(current)
+    checked=registered_input_checks(repo,earlier,current,before,after) if repo is not None else {}
     changes = []
     for key in sorted(before.keys() | after.keys()):
         prior_cell, prior = before.get(key, ({},{}))
@@ -162,7 +207,9 @@ def native_contract_changes(earlier, current):
             state = 'FRESH_OBSERVATION_SAME_INPUTS'
         else:
             state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
-        changes.append(dict(id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
+        changes.append(dict(currentQualificationCarried=False,
+                            **({'registeredInputCheck':checked[key]} if key in checked else {}),
+                            id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
                             priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
                             priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))
     return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
@@ -195,4 +242,4 @@ def compare(repo, earlier, current):
                           refreshedAdvisoryGroups=len(refreshed),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
-                          nativeContractContinuity=native_contract_changes(earlier,current),semanticReuseApproved=0)
+                          nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),semanticReuseApproved=0)
