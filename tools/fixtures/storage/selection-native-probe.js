@@ -285,4 +285,52 @@
    return {status:'QUALIFIED',rows};
   }catch(error){return {status:'FAIL',rows,error:String(error)};}
  };
+ window.runNativeArchiveCold=async evidence=>{
+  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, db=window.IDBStore;
+  const rows=[], check=(name,value)=>{rows.push({name,pass:!!value});if(!value)throw Error(name);};
+  try {
+   await loadData();
+   const pending=await ns.inspectReviewedSelection(), key='eve.modular.transaction.archive.v1.'+pending.id;
+   const read=()=>db.readSelectionCoreSnapshot({includeKnowledge:true,includeAudio:true});
+   const archive=await db.get(key), before=wire(await read()), rawAudio=wire(await audioRecords(db));
+   const hold=window.__eveCoreStartupHold, capsule=await db.get(prepareKey), journal=await db.get(journalKey);
+   const choice={confirmed:true,id:pending.id,generation:pending.generation,decision:'archive-native-selection',recoveryDigest:evidence.recoveryDigest};
+   const known=await store.archiveReviewedNativeSelection(choice);
+   check('native-archive-cold-continuity',known.ok&&known.evidenceDigest===archive?.evidenceDigest&&wire(await db.get(key))===wire(archive)
+    &&archive.pendingRetained===true&&wire(archive.capsule)===wire(capsule)&&wire(archive.journal)===wire(journal)
+    &&pending.outcome==='target-reviewed'&&hold&&window.__eveCoreStartupHold===hold&&Object.keys(window.config).length===0);
+   const knowledgeKey='test_wikiEntries', knowledge=localStorage.getItem(knowledgeKey);
+   const config=await window.EveCoreStorage.saveJson('eveV22Config',{marker:'ordinary-write-must-refuse'});
+   const audio=await window.EveAudioflixState.flush('ordinary-audio-must-refuse');
+   const knowledgeWrite=await db.setKnowledgeBatch([{key:knowledgeKey,value:['ordinary-write-must-refuse'],intent:window.EveStorageRuntime.captureOrdinaryWriteIntent(knowledgeKey)}]);
+   let legacyCalled=false;
+   const legacy=await window.EveStorageRuntime.withOrdinaryLocalMirrorGuard(()=>{legacyCalled=true;return true;});
+   const wipe=await db.clear();
+   check('native-archive-cold-ordinary-writers-held',config===false&&audio.written===false&&knowledgeWrite===false&&legacy===false&&!legacyCalled
+    &&wipe===false&&localStorage.getItem(knowledgeKey)===knowledge&&wire(await read())===before&&wire(await audioRecords(db))===rawAudio
+    &&wire(await db.get(key))===wire(archive)&&window.__eveCoreStartupHold===hold);
+   const checker=ns.isReviewedSelectionLeaseCurrent, helper=window.EveIndexedDbSelectionPromotion;
+   let sawArchiveLease=false, terminalRejected=false;
+   const configState=await db.get('core_eveV22Config'), projection=JSON.parse(JSON.parse(capsule.recoveryWire).projectionWire);
+   const marker={schema:1,kind:'native-selection-terminal',epoch:1,id:choice.id,archiveDigest:archive.evidenceDigest,
+    coreDigest:await hash(wire({...projection,eveV22Config:configState}))};
+   const stages=['prepare','core','knowledge','audio'].map(s=>'eve.modular.selection.'+s+'.v1');
+   const blobKeys=new Set([mirrorKey,mirrorKey+':structure']);
+   const witnesses=[journalKey,...stages,key,...Object.keys(projection).map(k=>'core_'+k),...blobKeys].map(key=>({key}));
+   ns.isReviewedSelectionLeaseCurrent=function(lease,...binding){
+    const owns=checker.call(this,lease,...binding);
+    if(owns&&lease.decision===choice.decision&&!sawArchiveLease){
+     sawArchiveLease=true;
+     // Pure authority check only: never enter the promotion transaction or invoke commit().
+     terminalRejected=helper.prepare(marker,lease,{insertOnly:true,writes:[],absentKeys:[],witnesses,
+      blobWitnesses:[{},{}],blobKeys,stages})===null;
+    }
+    return owns;
+   };
+   let replay;try{replay=await store.archiveReviewedNativeSelection(choice);}finally{ns.isReviewedSelectionLeaseCurrent=checker;}
+   check('native-archive-only-lease-excludes-terminal',sawArchiveLease&&terminalRejected&&replay.ok
+    &&wire(await read())===before&&wire(await db.get(key))===wire(archive)&&!await db.get('eve.modular.selection.terminal.v1'));
+   return {status:'QUALIFIED',rows};
+  }catch(error){return {status:'FAIL',rows,error:String(error)};}
+ };
 })();

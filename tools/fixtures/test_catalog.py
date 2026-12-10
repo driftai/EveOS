@@ -235,7 +235,7 @@ class CatalogTests(unittest.TestCase):
                 bind_browser_inputs(repo,commit(),lane,r.git)
 
     def test_unique(self):self.assertEqual(len(self.ids),19)
-    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),500)
+    def test_browser(self):self.assertEqual(sum(x['expected'] for x in r.plan(self.data,self.ids,'browser')),503)
     def test_all(self):self.assertEqual(len(r.plan(self.data,self.ids,'all')),18)
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])

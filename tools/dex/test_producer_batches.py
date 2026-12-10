@@ -20,7 +20,7 @@ from producer_methods import CATALOGS, CONSUMER_REVISIONS, POLICY, ProducerMetho
 from review_pack_measurement import ANALYZER_FILES
 from runtime_statement_evidence import COLLECTOR, PYTHON, acquire
 from scorecard import SIZE_POLICY, run
-from snapshot import snapshot
+from snapshot import git, snapshot
 
 
 class ProducerScopeRulesTest(unittest.TestCase):
@@ -184,7 +184,7 @@ class ProducerBatchTest(unittest.TestCase):
         source=Path(__file__).resolve().parents[2]
         for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
                      'tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
-            fixture.write(path,(source/path).read_bytes())
+            fixture.write(path,git(source,'show','c95c3566^:'+path) if path.startswith('tools/fixtures/') else (source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
         fixture.write(RELEASE_MANIFEST,canonical(manifest))
         fixture.git('add','tools')

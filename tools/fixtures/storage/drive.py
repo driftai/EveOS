@@ -54,7 +54,7 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
             from eveos_storage_fixture_inputs import check_browser_initialization, read_inventory
             check_browser_initialization(read_inventory(clone),lane,data['initialization'])
             expected=json.loads((H/'browser-contracts.json').read_bytes())[lane]
-            main_expected=expected[:-19] if lane=='selection-native' else expected
+            main_expected=expected[:-22] if lane=='selection-native' else expected
             if data.get('status')!='QUALIFIED' or [x.get('name') for x in data.get('rows',[])]!=main_expected or any(x.get('pass') is not True for x in data['rows']) or data.get('pageErrors')!=[]:raise RuntimeError('Browser evidence incomplete: '+lane)
             if lane=='store':
                 for key in ('reload','secondTab'):
@@ -79,7 +79,7 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
                 if data['findings']!=expected_findings or (case/'snapshot-dirty').exists():raise RuntimeError('Selection root byte witness mismatch')
                 (out/'selection-byte-witness.json').write_text(json.dumps(witness,indent=2)+'\n',encoding='utf-8')
             if lane=='selection-native':
-                check_browser_rows(data.get('reload',{}),expected[-19:],'Cold process-restart evidence incomplete')
+                check_browser_rows(data.get('reload',{}),expected[-22:],'Cold process-restart evidence incomplete')
                 source=selection_fingerprint(case/'data/modular-state')
                 target=selection_fingerprint(case/'snapshot-good')
                 entries=data['findings']

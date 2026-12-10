@@ -391,6 +391,9 @@
     "native-archive-exact-nonactivating",
     "native-archive-idempotent-held",
     "native-archive-foreign-readback-held",
-    "native-audio-quietness-invalidated"
+    "native-audio-quietness-invalidated",
+    "native-archive-cold-continuity",
+    "native-archive-cold-ordinary-writers-held",
+    "native-archive-only-lease-excludes-terminal"
   ]
 }

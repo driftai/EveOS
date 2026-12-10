@@ -145,7 +145,7 @@ function observeInitialScripts(page, origin, bindings) {
     reload.rows.push(...resumed.rows);
     if(resumed.status!=='QUALIFIED'){reload.status='FAIL';result.status='FAIL';result.error=resumed.error;}
     await snapshot(retryTake,'cold-knowledge-resume');
-    for(const resume of [false,true]){
+    for(const phase of ['audio-interrupt','audio-resume','archive-cold']){
      if(reload.status!=='QUALIFIED')break;
      await context.close();
      context=await openNative();
@@ -153,10 +153,11 @@ function observeInitialScripts(page, origin, bindings) {
      const audio=await context.newPage(), audioTake=await attach(context,audio);
      audio.on('pageerror',e=>errors.push(String(e).slice(0,500)));
      await audio.goto(url,{timeout:30000,waitUntil:'load'});
-     const report=await audio.evaluate(({input,resume})=>window.runNativeAudio(input,resume),{input:result.findings[0],resume});
+     const report=await audio.evaluate(({input,phase})=>phase==='archive-cold'
+      ? window.runNativeArchiveCold(input) : window.runNativeAudio(input,phase==='audio-resume'),{input:result.findings[0],phase});
      reload.rows.push(...report.rows);
      if(report.status!=='QUALIFIED'){reload.status='FAIL';result.status='FAIL';result.error=report.error;}
-     await snapshot(audioTake,resume?'cold-audio-resume':'cold-audio-interrupt');
+     await snapshot(audioTake,'cold-'+phase);
     }
    }
   }
