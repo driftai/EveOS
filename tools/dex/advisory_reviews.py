@@ -192,6 +192,17 @@ def build(repo, view, plan, evidence_root):
         repair=item.get('remediation')
         disposition=item['disposition']
         comparison=None
+        prerequisite=None
+        if 'consumerPrerequisite' in item:
+            relation=item['consumerPrerequisite']
+            require(isinstance(relation,dict) and set(relation)=={'producer','consumer'}
+                    and all(isinstance(path,str) for path in relation.values())
+                    and len(cells)==2 and set(relation.values())=={cell['path'] for cell in cells}
+                    and clause=='contract-divergence' and disposition=='compatible-interface'
+                    and 'indexSignalContract' not in item,
+                    'Consumer prerequisite must bind two exact compatible interface roles')
+            prerequisite=dict(relation,kind='necessary-prerequisite',dependentExecution='NOT_INFERRED',
+                              durableAcknowledgement='NOT_INFERRED')
         if 'indexSignalContract' in item:
             require(clause=='contract-divergence' and group is not None
                     and groups[group]['kind']=='boolean-signal-contract' and not repair,
@@ -231,6 +242,7 @@ def build(repo, view, plan, evidence_root):
             tests=tests,disposition=item['disposition'],confidence=item['confidence'],criticality=item['criticality'],
             state=state,remediation=repair,consumerCandidates=[view.locate(cid) for cid in sorted(consumers)],
             **(dict(indexSignalComparison=comparison) if comparison is not None else {}),
+            **(dict(consumerPrerequisite=prerequisite) if prerequisite is not None else {}),
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')

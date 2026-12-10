@@ -97,7 +97,7 @@ class Tests(unittest.TestCase):
                                            'platformLimits','uncertainty','nextAction'),'Bounded fixture scope.'))
         view=SimpleNamespace(commit='fixture',tree='fixture-tree',scorecard_sha256='pin',
              candidates={'groups':[original]},identify=lambda n:n,
-             locate=lambda n:dict(id=n,revision='fixture-revision'),
+             locate=lambda n:dict(id=n,path=n,revision='fixture-revision'),
              incoming={n:[] for n in names},memberships={n:[] for n in names},result=lambda **kw:kw)
         with tempfile.TemporaryDirectory() as scratch:
             r=Path(scratch).resolve()
@@ -121,6 +121,14 @@ class Tests(unittest.TestCase):
                 replay(dict(premise,required=dict(contract,requiredField='otherLimit')))
             case['indexSignalContract'] = contract
             with self.assertRaisesRegex(ValueError,'must name one pinned evidence'):
+                replay(premise)
+            del case['indexSignalContract']
+            case['consumerPrerequisite']=dict(producer='writer.js',consumer='reader.js')
+            relation=replay(premise)['findings'][0]['consumerPrerequisite']
+            self.assertEqual((relation['kind'],relation['dependentExecution'],relation['durableAcknowledgement']),
+                             ('necessary-prerequisite','NOT_INFERRED','NOT_INFERRED'))
+            case['consumerPrerequisite']['consumer']='other.js'
+            with self.assertRaisesRegex(ValueError,'two exact compatible interface roles'):
                 replay(premise)
 
     @classmethod
