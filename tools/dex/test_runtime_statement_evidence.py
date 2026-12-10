@@ -260,6 +260,55 @@ const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
         with self.assertRaisesRegex(ValueError,'uniquely match'):
             callback_events(verified,source.replace('n+2','n+3'))
 
+    def test_callback_preserves_evaluation_and_collection_error_ownership(self):
+        repo=Path(__file__).resolve().parents[2]
+        source = r'''const assert=require('node:assert/strict');
+const {createRequire}=require('node:module');
+const {createHash}=require('node:crypto');
+const {readFileSync}=require('node:fs');
+const req=createRequire(process.cwd()+'/package.json');
+const helper=req('./tools/fixtures/storage/statement_callbacks.cjs');
+const sha256=createHash('sha256').update(readFileSync(__filename)).digest('hex');
+helper.begin([{absolute:__filename,path:'error-owners.cjs',sha256}]);
+(async () => {
+    const evaluationError=new Error('fixture evaluation failed');
+    const collectionError=new Error('recorder resume failed');
+    for (const [evaluationFault, collectionFault] of [[false,false],[true,false],[false,true],[true,true]]) {
+        const listeners=new Map();
+        const cdp={
+            on:(name,handler)=>listeners.set(name,handler),
+            send:async name=>{
+                if (name==='Debugger.resume' && collectionFault) throw collectionError;
+                return {};
+            }
+        };
+        const rawPage={evaluate:async fn=>{
+            if (collectionFault) listeners.get('Debugger.paused')({callFrames:[]});
+            if (evaluationFault) throw evaluationError;
+            return fn();
+        }};
+        const page=await helper.fixturePage({newPage:async()=>rawPage,newCDPSession:async()=>cdp});
+        let result, error;
+        try { result=await page.evaluate(() => 42); }
+        catch (caught) { error=caught; }
+        if (evaluationFault && collectionFault) {
+            assert(error instanceof AggregateError);
+            assert.deepEqual(error.errors,[evaluationError,collectionError]);
+            assert.equal(error.cause,evaluationError);
+        } else if (evaluationFault || collectionFault) {
+            assert.equal(error,evaluationFault ? evaluationError : collectionError);
+        } else {
+            assert.equal(error,undefined);
+            assert.equal(result,42);
+        }
+    }
+})().catch(error=>{console.error(error);process.exitCode=1;});'''
+        with TemporaryDirectory(prefix='dex-callback-error-owners-') as root:
+            fixture=Path(root)/'error-owners.cjs'
+            fixture.write_bytes(source.encode())
+            run=subprocess.run(['node',str(fixture)],cwd=repo,capture_output=True,timeout=15)
+        self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
+
     def test_nested_await_call_points_do_not_credit_callback_bodies(self):
         source="async function open(app) { return await app.get(() => { forbidden(); }); }"
         parser=Path(os.environ['DEX_TEST_PARSER']).resolve()

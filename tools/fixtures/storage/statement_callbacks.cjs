@@ -81,12 +81,22 @@ async function fixturePage(context) {
         observed.set(found.start,found);
         const invocation={path,callback:found};
         pending.set(callback,[...(pending.get(callback) || []),invocation]);
+        let evaluationFailed=false, evaluationError;
         try { return await evaluate(fn,arg); }
-        finally {
+        catch (error) {
+            evaluationFailed=true;
+            evaluationError=error;
+            throw error;
+        } finally {
             const remaining=pending.get(callback).filter(entry=>entry!==invocation);
             if (remaining.length) pending.set(callback,remaining);
             else pending.delete(callback);
-            await collect();
+            try { await collect(); }
+            catch (error) {
+                if (!evaluationFailed) throw error;
+                throw new AggregateError([evaluationError,error],
+                    'Fixture evaluation and statement collection both failed',{cause:evaluationError});
+            }
         }
     };
     return page;
