@@ -111,6 +111,18 @@ class Contracts(unittest.TestCase):
                     r=self.cli(name,'--repo',d,'--diagnostics',d,*extra)
                     self.assertEqual(r.returncode,1,r.stderr)
                     self.assertIn('Missing receipt:',r.stderr)
+    def test_cli_plan_index_enforces_input_route(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=('plan-index','--repo',d)
+            for auxiliary in [('--ledger',d),('--scorecard-sha256','0'*64)]:
+                with self.subTest(auxiliary=auxiliary[0]):
+                    r=self.cli(*base,'--diagnostics',d,*auxiliary)
+                    self.assertEqual(r.returncode,2,r.stderr)
+                    self.assertIn('Historical staged preview does not accept',r.stderr)
+                    r=self.cli(*base,'--scorecard',d,*auxiliary)
+                    self.assertEqual(r.returncode,2,r.stderr)
+                    self.assertIn('Current staged preview requires',r.stderr)
+
     def test_cli_legacy_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'repo'; root.mkdir(); out=Path(d)/'inventory'
@@ -218,10 +230,10 @@ class Contracts(unittest.TestCase):
             graph=build_graph(repo,commit,draft,None)
             baseline=dict(id=A,path='unit.py',revision=entries[0].oid,mode=entries[0].mode)
             score=home/'score';score.mkdir()
-            def scorecard(row):
-                outputs={'graph.json':canonical(graph),'contexts.json':canonical(build_contexts(graph)),
+            def scorecard(row, graph_raw=None):
+                outputs={'graph.json':graph_raw if graph_raw is not None else canonical(graph),'contexts.json':canonical(build_contexts(graph)),
                          'advisory-candidates.json':canonical({'groups':[]}),
-                         'cell-scorecard.jsonl':canonical(row)}
+                         'cell-scorecard.jsonl':row if isinstance(row,bytes) else canonical(row)}
                 for name,raw in outputs.items():(score/name).write_bytes(raw)
                 summary=canonical(dict(commit=commit,tree=tree,ledgerSha256=sha(ledger.read_bytes()),
                     activeCells=1,advisory=dict(schema='eveos.dex.advisory.v1'),
@@ -235,6 +247,16 @@ class Contracts(unittest.TestCase):
             for field,value in [('revision','f'*40),('mode','100755'),('path','peer.py'),('id',B)]:
                 with self.subTest(field=field), self.assertRaisesRegex(ValueError,'scorecard rows'):
                     preview_current(repo,score,scorecard({**baseline,field:value}),ledger)
+            exact=canonical(baseline)
+            duplicate_key=exact.replace(b'{',b'{"revision":"stale",',1)
+            for name,raw in [('repeat',exact+exact),
+                             ('shadow',canonical({**baseline,'revision':'f'*40})+exact),
+                             ('duplicate-field',duplicate_key)]:
+                with self.subTest(ambiguity=name), self.assertRaisesRegex(ValueError,'scorecard census|Duplicate'):
+                    preview_current(repo,score,scorecard(raw),ledger)
+            shadow_graph=canonical(graph).replace(b'{',b'{"nodes":[],',1)
+            with self.assertRaisesRegex(ValueError,'Duplicate'):
+                preview_current(repo,score,scorecard(baseline,shadow_graph),ledger)
             self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),original)
 
     def test_staged_preview_uses_current_pinned_advisory_view(self):

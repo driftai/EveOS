@@ -23,10 +23,14 @@ class View:
         self.tree=git(repo,'rev-parse',self.commit+'^{tree}').decode().strip()
         require((self.commit,self.tree)==(self.summary['commit'],self.summary['tree']),'Advisory scorecard is stale for this ref')
         self.scorecard_sha256=sha(raw)
-        self.rows={row['id']:row for row in (json.loads(line) for line in self.artifact('cell-scorecard.jsonl').splitlines())}
+        self.rows={}
+        for line in self.artifact('cell-scorecard.jsonl').splitlines():
+            row=json.loads(line,object_pairs_hook=unique_fields)
+            require(row['id'] not in self.rows,'Duplicate advisory scorecard identity')
+            self.rows[row['id']]=row
         self.paths={row['path']:cid for cid,row in self.rows.items()}
         require(len(self.rows)==len(self.paths)==self.summary['activeCells'],'Invalid advisory scorecard census')
-        self.graph=json.loads(self.artifact('graph.json'))
+        self.graph=json.loads(self.artifact('graph.json'),object_pairs_hook=unique_fields)
         require((self.graph['commit'],self.graph['tree'])==(self.commit,self.tree),'Advisory graph snapshot differs')
         self.context_view=json.loads(self.artifact('contexts.json'))
         self.contexts,self.memberships,effective,_=context_index(self.context_view)

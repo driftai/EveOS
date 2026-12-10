@@ -299,6 +299,8 @@ def main():
     else:
         from workbench import Workbench
         from index_admission import preview
+        if args.command=='plan-index' and (args.scorecard_sha256 is not None or args.ledger is not None):
+            p.error('Historical staged preview does not accept --scorecard-sha256 or --ledger')
         w = Workbench(args.diagnostics)
         w.verify_repo(args.repo)
         if args.command == 'status': result = w.status()
