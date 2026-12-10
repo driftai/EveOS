@@ -69,6 +69,11 @@ Scoped writes refuse to create a newly missing or ambiguous folder-pin target,
 but can remove the folder and its pin together. An unchanged historical orphan
 can be retained without repairing it or silently retargeting it.
 
+The read-only native Connections preview requires an exact string entry ID in
+the selected bucket. Numeric or padded aliases do not establish a reference;
+mixed or ambiguous IDs are held for owner-reviewed migration. The preview
+does not rewrite legacy records.
+
 ## Verification and rollback
 
 `npm run --silent smoke:modular-state-sync` covers the existing bootstrap,

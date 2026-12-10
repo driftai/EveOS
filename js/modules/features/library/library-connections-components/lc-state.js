@@ -277,8 +277,10 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
                     || row.workspace.includes('::') || row.categoryName.includes('::')) return null;
                 const key = row.workspace + '::' + row.categoryName;
                 const bucket = Object.hasOwn(buckets, key) ? buckets[key] : null;
-                if (!object(bucket) || !Array.isArray(bucket.entries)
-                    || bucket.entries.filter(e => String(e?.id) === row.libraryEntryId).length !== 1) return null;
+                if (!object(bucket) || !Array.isArray(bucket.entries)) return null;
+                // Coercion can identify an ambiguity, but cannot prove a typed reference.
+                const matches = bucket.entries.filter(e => String(e?.id).trim() === row.libraryEntryId);
+                if (matches.length !== 1 || matches[0]?.id !== row.libraryEntryId) return null;
                 ids.add(row.id); seenLinks.add(row.linkId);
             }
             return clone;
