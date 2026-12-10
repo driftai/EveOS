@@ -101,17 +101,20 @@ function closedIndexRoot(tree) {
     const isIndex=n=>n?.type==='Identifier' && n.name===index.name;
     if (body.length===1 && body[0].type==='ExpressionStatement') {
         const node=body[0].expression, signal=globalBooleanSignal(node), term=node.right;
-        if (signal?.role!=='write' || node.left.optional || term?.type!=='LogicalExpression' || term.operator!=='&&' ||
-            term.left.type!=='LogicalExpression' || term.left.operator!=='&&') return null;
-        const lower=term.left.right, integer=term.left.left, upper=term.right, bound=upper.right;
-        if (integer.type!=='CallExpression' || integer.optional || integer.callee.optional ||
-            nameOf(integer.callee)!=='Number.isInteger' || integer.arguments.length!==1 || !isIndex(integer.arguments[0]) ||
-            lower.type!=='BinaryExpression' || lower.operator!=='>=' ||
-            !isIndex(lower.left) || lower.right.type!=='Literal' || lower.right.value!==0 ||
+        if (signal?.role!=='write' || node.left.optional || term?.type!=='LogicalExpression' || term.operator!=='&&') return null;
+        const guarded=term.left.type==='LogicalExpression' && term.left.operator==='&&';
+        const lower=guarded ? term.left.right : term.left, upper=term.right, bound=upper.right;
+        const integer=guarded ? term.left.left : null;
+        if (guarded && (integer.type!=='CallExpression' || integer.optional || integer.callee.optional ||
+            nameOf(integer.callee)!=='Number.isInteger' || integer.arguments.length!==1 || !isIndex(integer.arguments[0]))) return null;
+        if (lower.type!=='BinaryExpression' || !['>','>='].includes(lower.operator) ||
+            !isIndex(lower.left) || lower.right.type!=='Literal' || !Number.isSafeInteger(lower.right.value) ||
+            Math.abs(lower.right.value)>1000000 ||
             upper.type!=='BinaryExpression' || !['<','<='].includes(upper.operator) || !isIndex(upper.left) ||
             bound?.type!=='MemberExpression' || bound.optional || bound.computed || bound.object.type!=='Identifier' ||
             bound.object.name!==policy.name || bound.property.type!=='Identifier') return null;
-        return {node,shape:{kind:'integer-index-publisher',field:bound.property.name,upperInclusive:upper.operator==='<='}};
+        return {node,shape:{kind:'integer-index-publisher',field:bound.property.name,upperInclusive:upper.operator==='<=',
+            lower:{value:lower.right.value,inclusive:lower.operator==='>='},integerOnly:guarded}};
     }
     if (body.length===2 && body[0].type==='IfStatement' && body[1].type==='ReturnStatement') {
         const {test:node,consequent,alternate}=body[0], signal=globalBooleanSignal(node);

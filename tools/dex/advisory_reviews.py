@@ -49,6 +49,39 @@ def qualified_remediation(repo, view, root, repair, tests):
 INDEX_DOMAIN='ordered-same-index-stable-data-property-intrinsic-number-safe-limit-v1'
 
 
+def finite_index_difference(producer, required, domain):
+    """Check one representative of each Boolean region and integer subdomain.
+
+    All cut points are bounded integers. Half steps are exactly representable.
+    Outside the cuts, inequalities are constant. Inside each interval, they
+    are constant except for the optional integer guard.
+    """
+    def matches(predicate, index, limit):
+        low=predicate['lower']
+        return ((not predicate['integerOnly'] or index % 1 == 0)
+                and (index >= low['value'] if low['inclusive'] else index > low['value'])
+                and (index <= limit if predicate['upperInclusive'] else index < limit))
+
+    unresolved=False
+    for limit in range(domain['limits'][0],domain['limits'][1]+1):
+        cuts={producer['lower']['value'],required['lower']['value'],limit}
+        for index in sorted({x+d for x in cuts for d in (-1,-0.5,0,0.5,1)}):
+            integer=index % 1 == 0
+            if not integer and domain['numeric']=='integer':
+                continue
+            left,right=matches(producer,index,limit),matches(required,index,limit)
+            if left==right:
+                continue
+            if not integer and domain['numeric']=='fraction-unestablished':
+                unresolved=True
+                continue
+            return ('DIVERGENT','A supported index and limit disagree.',
+                    dict(index=index,limit=limit,producerAllows=left,consumerRequires=right))
+    if unresolved:
+        return 'UNKNOWN','Fractional disagreement found, but its admissibility is not established.',None
+    return 'COMPATIBLE','No disagreement in any supported numeric region.',None
+
+
 def compare_index_signal(group, binding):
     """Compare bounded evidence, never infer a contract from a flag name.
 
@@ -56,11 +89,26 @@ def compare_index_signal(group, binding):
     writes, a writable Boolean global, an ordinary stable policy property with
     a positive safe integer value, and the standard Number.isInteger intrinsic.
     """
-    require(isinstance(binding,dict) and set(binding)=={'domain','requiredField','upperInclusive'}
-            and binding['domain'] in (None,INDEX_DOMAIN)
+    simple={'domain','requiredField','upperInclusive'}
+    require(isinstance(binding,dict) and simple<=binding.keys()
             and isinstance(binding['requiredField'],str)
             and re.fullmatch(r'[A-Za-z_$][\w$]{0,159}',binding['requiredField'],re.ASCII)
             and type(binding['upperInclusive']) is bool,'Invalid index-signal contract premise')
+    domain=binding['domain']
+    finite=isinstance(domain,dict)
+    if finite:
+        limits=domain.get('limits')
+        lower=binding.get('lower')
+        require(set(binding)==simple|{'lower','integerOnly'} and set(domain)=={'numeric','limits'}
+                and domain['numeric'] in ('integer','finite-number','fraction-unestablished')
+                and isinstance(limits,list) and len(limits)==2 and all(type(n) is int for n in limits)
+                and 1<=limits[0]<=limits[1]<=1000000 and limits[1]-limits[0]<256
+                and isinstance(lower,dict) and set(lower)=={'value','inclusive'}
+                and type(lower['value']) is int and abs(lower['value'])<=1000000
+                and type(lower['inclusive']) is bool and type(binding['integerOnly']) is bool,
+                'Invalid bounded numeric producer-consumer domain')
+    else:
+        require(set(binding)==simple and domain in (None,INDEX_DOMAIN),'Invalid index-signal contract premise')
     unknown=lambda reason:dict(result='UNKNOWN',reason=reason,required=binding)
     if binding['domain'] is None:
         return unknown('The supported runtime/input domain is not established.')
@@ -74,6 +122,14 @@ def compare_index_signal(group, binding):
         return unknown('The exact wrapper, value, or consumer syntax is unsupported.')
     if produced['field']!=binding['requiredField']:
         return unknown('No proven relation between distinct configuration properties.')
+    if finite:
+        if 'lower' not in produced or 'integerOnly' not in produced:
+            return unknown('Current numeric comparison requires a pinned predicate-shape measurement.')
+        status,reason,witness=finite_index_difference(produced,binding,domain)
+        result=dict(result=status,producer=produced,required=binding,reason=reason)
+        return dict(result,witness=witness) if witness else result
+    if produced.get('lower',{'value':0,'inclusive':True})!={'value':0,'inclusive':True} or not produced.get('integerOnly',True):
+        return unknown('The simple bound requires the exact nonnegative integer guard.')
     same=produced['upperInclusive']==binding['upperInclusive']
     result=dict(result='COMPATIBLE' if same else 'DIVERGENT',producer=produced,required=binding,
                 reason='Same integer lower/upper conditions for every bound in scope.' if same else

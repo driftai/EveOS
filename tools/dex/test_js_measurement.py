@@ -75,6 +75,17 @@ class Tests(unittest.TestCase):
                          ['result'],'UNKNOWN')
         with self.assertRaisesRegex(ValueError,'Invalid index-signal'):
             compare_index_signal(original,dict(contract,upperInclusive='false'))
+        interval = group('function offerShade(i,p) { window.indexGate = i >= 2 && i < p.limit; }')
+        bounded = dict(requiredField='limit',upperInclusive=False,integerOnly=False,
+                       lower=dict(value=1,inclusive=False),domain=dict(numeric='integer',limits=[3,7]))
+        self.assertEqual(compare_index_signal(interval,bounded)['result'],'COMPATIBLE')
+        self.assertEqual(compare_index_signal(interval,dict(bounded,domain=dict(numeric='fraction-unestablished',
+                         limits=[3,7])))['result'],'UNKNOWN')
+        numeric=compare_index_signal(interval,dict(bounded,domain=dict(numeric='finite-number',limits=[3,7])))
+        self.assertEqual((numeric['result'],numeric['witness']['index']),('DIVERGENT',1.5))
+        with self.assertRaisesRegex(ValueError,'Invalid bounded numeric'):
+            compare_index_signal(interval,dict(bounded,domain=dict(numeric='finite-number',limits=[1,300])))
+
         names=original['members']
         case=dict(key='index-contract',clause='contract-divergence',candidateGroup=original['id'],
                   cells=[dict(path=n,revision='fixture-revision') for n in names],indexSignalContract=contract,
