@@ -44,20 +44,30 @@ async function fixturePage(context) {
     cdp.on('Debugger.scriptParsed',event=>{ if (eligible(event)) scripts.set(event.scriptId,event); });
     await cdp.send('Debugger.enable');
 
+    const ownsActiveInvocation = binding => {
+        const active=pending.get(binding.text);
+        return active?.length===1 && active[0]===binding.invocation && !binding.invocation.ambiguous;
+    };
     const collect=await exactStatementPoints(cdp,async id=>{
-        if (bindings.has(id)) return bindings.get(id);
+        if (bindings.has(id)) {
+            const cached=bindings.get(id);
+            return ownsActiveInvocation(cached) ? cached : null;
+        }
         const event=scripts.get(id);
         if (!event || !pending.size) return null;
         const {scriptSource}=await cdp.send('Debugger.getScriptSource',{scriptId:id});
         const wrapped=scriptSource.startsWith('(') && scriptSource.endsWith(')');
         const direct=pending.get(scriptSource);
         const matches=direct || (wrapped && pending.get(scriptSource.slice(1,-1)));
-        if (matches?.length!==1) return null;
-        const [{path,callback}]=matches;
-        const binding={path,sha256:sha(scriptSource),callback,shift:direct ? 0 : 1};
+        if (matches?.length!==1 || matches[0].ambiguous) return null;
+        const [invocation]=matches;
+        const {path,callback}=invocation;
+        const binding={path,sha256:sha(scriptSource),callback,invocation,
+            text:direct?scriptSource:scriptSource.slice(1,-1),shift:direct?0:1};
         bindings.set(id,binding);
         return binding;
     },null,(binding,offset)=>{
+        if (!ownsActiveInvocation(binding)) return;
         const {callback,shift}=binding;
         const relative=offset-shift;
         if (relative>=0 && relative<callback.end-callback.start) callback.points.add(relative);
@@ -79,8 +89,11 @@ async function fixturePage(context) {
         if (!span) return evaluate(fn,arg);
         const found=observed.get(span.start) || span;
         observed.set(found.start,found);
-        const invocation={path,callback:found};
-        pending.set(callback,[...(pending.get(callback) || []),invocation]);
+        const peers=pending.get(callback) || [];
+        const invocation={path,callback:found,ambiguous:peers.length!==0};
+        // A delayed debugger event must not become attributable when overlap ends.
+        for (const peer of peers) peer.ambiguous=true;
+        pending.set(callback,[...peers,invocation]);
         let evaluationFailed=false, evaluationError;
         try { return await evaluate(fn,arg); }
         catch (error) {

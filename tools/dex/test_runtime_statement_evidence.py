@@ -309,6 +309,59 @@ helper.begin([{absolute:__filename,path:'error-owners.cjs',sha256}]);
             run=subprocess.run(['node',str(fixture)],cwd=repo,capture_output=True,timeout=15)
         self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
 
+    def test_cached_callback_points_require_a_unique_active_invocation(self):
+        repo=Path(__file__).resolve().parents[2]
+        program=r'''const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {readFileSync}=require('node:fs');
+const {createRequire}=require('node:module');
+const helper=createRequire(process.cwd()+'/package.json')('./tools/fixtures/storage/statement_callbacks.cjs');
+const [first,second]=process.argv.slice(2);
+const observations=helper.begin([first,second].map((absolute,index)=>({
+    absolute,path:'bound-'+index,sha256:createHash('sha256').update(readFileSync(absolute)).digest('hex')
+})));
+(async ()=>{
+    for (const mode of ['overlap','overlap-settled','completed','unique']) {
+        const listeners=new Map(), gates=[];
+        const location={scriptId:'same-id',lineNumber:0,columnNumber:8};
+        let scriptSource, resumed;
+        const cdp={on:(name,fn)=>listeners.set(name,fn),send:async (name)=>{
+            if (name==='Debugger.getScriptSource') return {scriptSource};
+            if (name==='Debugger.getPossibleBreakpoints') return {locations:[location]};
+            if (name==='Debugger.setBreakpoint') return {breakpointId:'bp',actualLocation:location};
+            if (name==='Debugger.resume') resumed();
+            return {};
+        }};
+        const rawPage={evaluate:fn=>new Promise(resolve=>{
+            scriptSource=fn.toString();
+            gates.push(()=>resolve(fn()));
+        })};
+        const page=await helper.fixturePage({newPage:async()=>rawPage,newCDPSession:async()=>cdp});
+        const send=event=>new Promise(resolve=>{resumed=resolve;listeners.get('Debugger.paused')({
+            callFrames:[{location}],...event
+        });});
+        const one=require(first)(page);
+        listeners.get('Debugger.scriptParsed')({scriptId:location.scriptId,url:'',executionContextAuxData:{isDefault:true}});
+        await send({reason:'instrumentation',hitBreakpoints:[]});
+        const two=mode.startsWith('overlap')?require(second)(page):null;
+        if (mode==='overlap-settled') {gates[1]();assert.equal(await two,42);}
+        if (mode==='completed') {gates[0]();assert.equal(await one,42);}
+        await send({reason:'other',hitBreakpoints:['bp']});
+        if (mode!=='completed') {gates[0]();assert.equal(await one,42);}
+        if (mode==='overlap') {gates[1]();assert.equal(await two,42);}
+        const found=observations();
+        assert.equal(found['bound-1'].length,0,mode+' must not misattribute to the second owner');
+        assert.equal(found['bound-0'].length,mode==='unique'?1:0,mode+' cached callback attribution');
+    }
+})().catch(error=>{console.error(error);process.exitCode=1;});'''
+        with TemporaryDirectory(prefix='dex-callback-owner-lifetime-') as root:
+            d=Path(root); runner=d/'control.cjs'; first=d/'a.cjs'; second=d/'b.cjs'
+            runner.write_bytes(program.encode())
+            for path in (first,second):
+                path.write_bytes(b'module.exports = page => page.evaluate(() => { return 42; });\n')
+            run=subprocess.run(['node',str(runner),str(first),str(second)],cwd=repo,capture_output=True,timeout=15)
+        self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
+
     def test_nested_await_call_points_do_not_credit_callback_bodies(self):
         source="async function open(app) { return await app.get(() => { forbidden(); }); }"
         parser=Path(os.environ['DEX_TEST_PARSER']).resolve()
