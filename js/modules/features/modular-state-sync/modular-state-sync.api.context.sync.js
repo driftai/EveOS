@@ -275,6 +275,10 @@ window.EveDataStore = window.EveDataStore || {};
                 const a=await readSelectionAuthority(), b=await readSelectionAuthority();
                 return [a,b].every(v=>classifySelection(journal,v)==='target-reviewed'&&v.token===lease.generation&&JSON.stringify(v.state)===wire);
             }) ?? selectionFail();
+            if (['reconcile-native-core-cold', 'stage-native-knowledge-cold'].includes(options.decision)) return requireSource === 'native-reconcile'
+                ? window.EveDataStore._nativeReservation?.reconcileColdCore(ns, options, lease,
+                    { readJournal, readAuthority: readSelectionAuthority, classify: classifySelection, samePending }) ?? selectionFail()
+                : selectionFail();
             if (requireSource === 'native-reconcile') return ns.getStore()?.reconcileReviewedNativeOwners?.(options, lease) ?? selectionFail();
             if (requireSource === 'native-audio') return window.EveDataStore._nativeReservation?.advanceAudio(ns,options,lease,
                 { readJournal, readAuthority:readSelectionAuthority, classify:classifySelection }) ?? selectionFail();

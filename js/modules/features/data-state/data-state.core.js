@@ -323,14 +323,14 @@ window.EveDataStore = window.EveDataStore || {};
 
     function reconcileReviewedNativeCore(options) {
         const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
-        return options?.decision === 'reconcile-native-core' && options.confirmed === true
+        return ['reconcile-native-core', 'reconcile-native-core-cold'].includes(options?.decision) && options.confirmed === true
             && /^[a-f0-9]{64}$/.test(options.recoveryDigest || '') && typeof preview === 'function'
             ? preview(options, 'native-reconcile') : Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
     }
 
     function stageReviewedNativeKnowledge(options) {
         const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
-        if (options?.decision !== 'stage-native-knowledge' || options.confirmed !== true
+        if (!['stage-native-knowledge', 'stage-native-knowledge-cold'].includes(options?.decision) || options.confirmed !== true
             || !/^[a-f0-9]{64}$/.test(options.recoveryDigest || '') || typeof preview !== 'function')
             return Promise.resolve({ ok: false, writeAuthorized: false, settlementAuthorized: false });
         return preview(Object.freeze({ ...options }), 'native-reconcile');

@@ -237,7 +237,10 @@ strict Core projection owners. It verifies zero-write refusal, retained journal
 after post-commit drift, read-only preview, a genuine capsule and seven-key Core
 stage, and five preserved AudioFlix records. A controlled Chromium process restart
 checks the same disposable profile and exact durable records, including refusal
-on hotkey-only drift. It does not authorize cold owner advancement or settlement.
+on hotkey-only drift. The explicit cold Knowledge route requires a quiet owner,
+current lease, exact backend and capsule evidence; it resumes partial progress
+after a second process restart and refuses foreign bytes or a changing owner.
+AudioFlix remains unactivated, and no settlement is authorized.
 
 Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
 runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,

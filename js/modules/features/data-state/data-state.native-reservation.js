@@ -147,7 +147,7 @@
     async function advanceReviewedKnowledge({db, snapshot, full, record, seal, target, payload, journal,
         plan, guard, authority, inspectKnowledge, knowledgeWitness, held}) {
         const storage = window.localStorage, sync = ns._modularSync, lease = authority.lease;
-        const current = () => ns._modularSync === sync && lease?.decision === 'stage-native-knowledge'
+        const current = () => ns._modularSync === sync && lease?.decision === (authority.knowledgeDecision || 'stage-native-knowledge')
             && lease.recoveryDigest === record.recoveryDigest
             && sync?.isReviewedSelectionLeaseCurrent?.(lease,seal.id,seal.generation) === true
             && authority.current() === true && window.localStorage === storage && window.IDBStore === db
@@ -274,6 +274,44 @@
         } catch { return held('reservation-unverified'); }
     }
 
+    // A restart has no warm source object. Use only the held cold-owner token
+    // and the reservation's durable records, not terminal admission.
+    async function reconcileColdCore(sync, options, lease, readers) {
+        const held = { ok:false, reason:'cold-reconciliation-held', writeAuthorized:false, settlementAuthorized:false };
+        const owner = window.EveAudioflixState, storage = window.EveCoreStorage, db = window.IDBStore;
+        const state = sync.state, store = sync.getStore(), request = sync.requestJson, hold = window.__eveCoreStartupHold;
+        const leaseCurrent = sync.isReviewedSelectionLeaseCurrent, epoch = state.localStateEpoch, ownerEpoch = storage?._writeEpoch;
+        const decision = options.decision, holdReason = hold?.reason, advanceKnowledge = decision === 'stage-native-knowledge-cold';
+        const token = owner?.capturePersistenceWitness?.('cold-native-selection');
+        const digest = options.recoveryDigest, shape = store?.isReviewedSelectionShape;
+        const current = () => !!token && window.EveAudioflixState === owner && owner.isPersistenceWitnessCurrent(token)
+            && window.IDBStore === db && window.EveCoreStorage === storage && storage._writeEpoch === ownerEpoch && window.__eveCoreStartupHold === hold && hold.reason === holdReason
+            && ns._modularSync === sync && sync.state === state && sync.getStore() === store && sync.requestJson === request
+            && state.localStateEpoch === epoch && leaseCurrent === sync.isReviewedSelectionLeaseCurrent
+            && store.isReviewedSelectionShape === shape && leaseCurrent(lease,options.id,options.generation)
+            && lease.decision === decision && lease.recoveryDigest === digest
+            && options.confirmed === true && /^[a-f0-9]{64}$/.test(digest || '');
+        if (!storage || !store || typeof shape !== 'function' || !['selection-pending','selection-preparation-retained'].includes(holdReason)
+            || (!advanceKnowledge && decision !== 'reconcile-native-core-cold') || !current()) return held;
+        const { readJournal, readAuthority, classify, samePending } = readers;
+        const result = await inspect(shape, {includeOwners:true, includeKnowledgeProgress:true}, {
+            current, advanceKnowledge, lease, knowledgeDecision: 'stage-native-knowledge-cold',
+            async verify(seal, recoveryDigest, target) {
+                if (!current() || digest !== recoveryDigest || seal.id !== lease.id || seal.generation !== lease.generation) return false;
+                const before = await readJournal(), record = before.pending;
+                if (!before.ok || record?.kind !== 'selection' || record.id !== seal.id || record.targetPath !== seal.destinationRoot
+                    || record.sourcePath !== seal.sourceRoot || record.targetFingerprint !== seal.targetFingerprint
+                    || await digestWire(record.wire) !== seal.sourceDigest) return false;
+                const targetWire = JSON.stringify(target);
+                const exact = observed => classify(record,observed) === 'target-reviewed'
+                    && observed.token === seal.generation && JSON.stringify(observed.state) === targetWire;
+                const a = await readAuthority(), b = await readAuthority(), after = await readJournal();
+                return after.ok && samePending(after.pending, record) && exact(a) && exact(b) && current();
+            }
+        });
+        return result.ok && current() && (advanceKnowledge ? result.knowledgeStaged === true : result.coreState === 'destination-core-staged') ? result : result.ok ? held : result;
+    }
+
     function dispatchReviewedNativeAction(options, decision) {
         const preview = ns._modularSync?.previewReviewedSelectionAudioflix;
         const admission = ['inspect-native-terminal-admission','hydrate-native-terminal-held','reserve-native-terminal-admission',
@@ -289,5 +327,5 @@
         return preview(Object.freeze({ ...options }), terminal ? 'native-terminal-inspect' : 'native-audio');
     }
 
-    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, dispatchReviewedNativeAction });
+    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, reconcileColdCore, dispatchReviewedNativeAction });
 })();

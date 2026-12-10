@@ -134,6 +134,18 @@ function observeInitialScripts(page, origin, bindings) {
    reload=await cold.evaluate(input=>window.runNativeColdProbe(input),result.findings[0]);
    if(reload.status!=='QUALIFIED'){result.status='FAIL';result.error=reload.error;}
    await snapshot(coldTake,'cold-restart');
+   if(reload.status==='QUALIFIED'){
+    await context.close();
+    context=await openNative();
+    await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+    const retry=await context.newPage(), retryTake=await attach(context,retry);
+    retry.on('pageerror',e=>errors.push(String(e).slice(0,500)));
+    await retry.goto(url,{timeout:30000,waitUntil:'load'});
+    const resumed=await retry.evaluate(input=>window.runNativeColdResume(input),result.findings[0]);
+    reload.rows.push(...resumed.rows);
+    if(resumed.status!=='QUALIFIED'){reload.status='FAIL';result.status='FAIL';result.error=resumed.error;}
+    await snapshot(retryTake,'cold-knowledge-resume');
+   }
   }
   if(['store','selection','selection-store','core-persist'].includes(lane)&&result.status==='QUALIFIED'){
    const tab=await freshContext.newPage();tab.on('pageerror',e=>errors.push(String(e).slice(0,500)));

@@ -376,6 +376,10 @@
     "native-cold-owner-not-initialized",
     "native-cold-startup-held",
     "native-cold-durable-inspection",
-    "native-cold-hotkey-drift-held"
+    "native-cold-hotkey-drift-held",
+    "native-cold-knowledge-partial-retained",
+    "native-cold-knowledge-foreign-held",
+    "native-cold-knowledge-resumed",
+    "native-cold-knowledge-quietness-invalidated"
   ]
 }

@@ -440,8 +440,8 @@ window.EveAudioflixState = window.EveAudioflixState || {};
         getRevision: function () { return revision; },
         capturePersistenceWitness(mode) {
             const root = getConfigRoot(), state = cachedState, stamp = revision, volume = mutations.volumeWitness?.(), cold = mode === 'terminal-admission';
-            const hold = window.__eveCoreStartupHold, cache = cachedRoot, raw = root?.audioflix, fallback = fallbackState, intent = replacementIntent;
-            const current = () => window.EveAudioflixState === ns && !!root && root === getConfigRoot() && state === cachedState && stamp === revision && Number.isSafeInteger(volume) && mutations.volumeWitness?.() === volume && (cold ? !!hold && window.__eveCoreStartupHold === hold && cache === cachedRoot && raw === root.audioflix && fallback === fallbackState && !intent && !replacementIntent : root === cachedRoot && !!state && root.audioflix === state);
+            const hold = window.__eveCoreStartupHold, cache = cachedRoot, raw = root?.audioflix, fallback = fallbackState, intent = replacementIntent, coldSelection = mode === 'cold-native-selection' && ['selection-pending', 'selection-preparation-retained'].includes(hold?.reason);
+            const current = () => window.EveAudioflixState === ns && !!root && root === getConfigRoot() && state === cachedState && stamp === revision && Number.isSafeInteger(volume) && mutations.volumeWitness?.() === volume && (coldSelection ? window.__eveCoreStartupHold === hold && !cache && !cachedRoot && !state && !raw && !root.audioflix && !fallback && !fallbackState && !intent && !replacementIntent : cold ? !!hold && window.__eveCoreStartupHold === hold && cache === cachedRoot && raw === root.audioflix && fallback === fallbackState && !intent && !replacementIntent : root === cachedRoot && !!state && root.audioflix === state);
             return persistence.captureIdleWitness?.(current) || null;
         },
         isPersistenceWitnessCurrent: token => persistence.isIdleWitnessCurrent?.(token) === true,

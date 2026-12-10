@@ -45,6 +45,8 @@
    check('native-target-saved',(await ns.contextSyncApi.syncNow()).ok);
    const snapshot=await ns.backupLayer({mode:'exact-snapshot-v1',layer:'store',destinationPath:window.snapshotPaths.good});
    window.config.marker='native-source-newer';
+   localStorage.setItem('test_wikiEntries',JSON.stringify([{id:'source-only'}]));
+   localStorage.setItem('sourceonly_wikiEntries',JSON.stringify([{id:'source-cleanup'}]));
    audio.setItemHotkey('music','m1','ctrl+2');
    const sourceFlush=await audio.flush('fixture-native-source');
    const written=await window.EveAudioflixRecoveryMirror.write(audioKey,audio.durableSnapshot());
@@ -111,9 +113,12 @@
    await loadData();
    check('native-cold-startup-held',!!window.__eveCoreStartupHold&&Object.keys(window.config).length===0&&!store.captureReviewedAudioflixSource());
    const snapshot=()=>db.readSelectionCoreSnapshot(), stable=wire(await snapshot());
-   const pending=await ns.inspectReviewedSelection(), options={includeOwners:true,includeKnowledgeProgress:true};
-   const ok=await store.inspectReviewedNativeReservation(options);
-   check('native-cold-durable-inspection',ok.ok&&ok.evidenceOnly&&ok.coreState==='destination-core-staged'&&ok.coreKeysVerified===7
+   const pending=await ns.inspectReviewedSelection();
+   const choice={confirmed:true,id:pending.id,generation:pending.generation,decision:'reconcile-native-core-cold',recoveryDigest:evidence.recoveryDigest};
+   const ok=await store.reconcileReviewedNativeCore(choice);
+   const wrong=await store.reconcileReviewedNativeCore({...choice,recoveryDigest:'0'.repeat(64)});
+   if(!ok.ok||wrong.ok)throw Error('cold bound inspection held: '+JSON.stringify({ok,wrong,startup:window.__eveCoreStartupHold}));
+   check('native-cold-durable-inspection',ok.ok&&ok.evidenceOnly&&ok.rootAuthorityVerified===true&&ok.coreState==='destination-core-staged'&&ok.coreKeysVerified===7
     &&ok.mirrorKeysVerified===2&&ok.legacyKeysVerified===3&&ok.recoveryDigest===evidence.recoveryDigest
     &&pending.outcome==='target-reviewed'&&pending.generation.slice(68)===evidence.targetFingerprint&&ok.writeAuthorized===false&&ok.settlementAuthorized===false);
    const raw=localStorage.getItem(hotkeyKey), v=JSON.parse(raw);
@@ -121,11 +126,61 @@
    let blocked;
    try{
     localStorage.setItem(hotkeyKey,JSON.stringify({...v,savedAt:v.savedAt+1}));
-    blocked=await store.inspectReviewedNativeReservation(options);
+    blocked=await store.reconcileReviewedNativeCore(choice);
    } finally{ localStorage.setItem(hotkeyKey,raw); }
-   check('native-cold-hotkey-drift-held',!blocked.ok&&blocked.reason==='source-owner-conflict'&&wire(await snapshot())===stable
+   check('native-cold-hotkey-drift-held',!blocked.ok&&blocked.writeAuthorized===false&&wire(await snapshot())===stable
     &&localStorage.getItem('test_wikiEntries')===beforeKnowledge&&!await db.get('eve.modular.selection.knowledge.v1')
-    &&(await store.inspectReviewedNativeReservation(options)).ok);
+    &&(await store.reconcileReviewedNativeCore(choice)).ok);
+   const remove=Storage.prototype.removeItem;
+   let interrupted=false;
+   Storage.prototype.removeItem=function(key){
+    if(this===localStorage&&key==='sourceonly_wikiEntries'){interrupted=true;throw Error('fixture interruption after first Knowledge change');}
+    return remove.call(this,key);
+   };
+   let partial;
+   try { partial=await store.stageReviewedNativeKnowledge({...choice,decision:'stage-native-knowledge-cold'}); }
+   finally { Storage.prototype.removeItem=remove; }
+   const started=await db.get('eve.modular.selection.knowledge.v1');
+   check('native-cold-knowledge-partial-retained',interrupted&&!partial.ok&&partial.requiresReconciliation&&started?.kind==='native-knowledge-started'
+    &&started.recoveryDigest===choice.recoveryDigest&&JSON.parse(localStorage.getItem('test_wikiEntries'))[0].id==='k1'
+    &&JSON.parse(localStorage.getItem('sourceonly_wikiEntries'))[0].id==='source-cleanup'&&wire(await snapshot())===stable);
+   return {status:'QUALIFIED',rows};
+  }catch(e){return {status:'FAIL',rows,error:String(e)};}
+ };
+ window.runNativeColdResume=async evidence=>{
+  const ns=window.EveDataStore._modularSync, store=window.EveDataStore.Store, db=window.IDBStore;
+  const rows=[], check=(name,v)=>{rows.push({name,pass:!!v});if(!v)throw Error(name);};
+  try {
+   await loadData();
+   const pending=await ns.inspectReviewedSelection(), started=await db.get('eve.modular.selection.knowledge.v1');
+   const choice={confirmed:true,id:pending.id,generation:pending.generation,decision:'stage-native-knowledge-cold',recoveryDigest:evidence.recoveryDigest};
+   const slot='sourceonly_wikiEntries', raw=localStorage.getItem(slot), stable=wire(await db.readSelectionCoreSnapshot());
+   if(!raw||!started||!window.__eveCoreStartupHold)throw Error('partial state not recovered');
+   const foreign=JSON.stringify([{id:'newer-independent-knowledge'}]);
+   let held;
+   try {
+    localStorage.setItem(slot,foreign);
+    held=await store.stageReviewedNativeKnowledge(choice);
+    check('native-cold-knowledge-foreign-held',!held.ok&&held.writeAuthorized===false&&localStorage.getItem(slot)===foreign
+     &&wire(await db.readSelectionCoreSnapshot())===stable&&wire(await db.get('eve.modular.selection.knowledge.v1'))===wire(started));
+   } finally {localStorage.setItem(slot,raw);}
+   const completed=await store.stageReviewedNativeKnowledge(choice);
+   check('native-cold-knowledge-resumed',completed.ok&&completed.knowledgeStaged&&completed.knowledgeProgress.destinationExact
+    &&completed.settlementAuthorized===false&&localStorage.getItem(slot)===null&&JSON.parse(localStorage.getItem('test_wikiEntries'))[0].id==='k1'
+    &&wire(await db.readSelectionCoreSnapshot())===stable&&wire(await db.get('eve.modular.selection.knowledge.v1'))===wire(started)
+    &&!await db.get('eve.modular.selection.audio.v1')&&window.__eveCoreStartupHold&&Object.keys(window.config).length===0);
+   const request=ns.requestJson, durable=localStorage.getItem('test_wikiEntries');
+   let initialized=false, drift;
+   ns.requestJson=async (url,opts)=>{
+    const result=await request(url,opts);
+    if(!initialized&&url.endsWith('/load')){window.EveAudioflixState.ensure();initialized=true;}
+    return result;
+   };
+   try { drift=await store.stageReviewedNativeKnowledge(choice); }
+   finally { ns.requestJson=request; }
+   check('native-cold-knowledge-quietness-invalidated',initialized&&!drift.ok&&drift.writeAuthorized===false
+    &&localStorage.getItem('test_wikiEntries')===durable&&localStorage.getItem(slot)===null&&wire(await db.readSelectionCoreSnapshot())===stable
+    &&wire(await db.get('eve.modular.selection.knowledge.v1'))===wire(started)&&!await db.get('eve.modular.selection.audio.v1'));
    return {status:'QUALIFIED',rows};
   }catch(e){return {status:'FAIL',rows,error:String(e)};}
  };
