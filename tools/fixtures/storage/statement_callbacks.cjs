@@ -59,7 +59,7 @@ async function fixturePage(context) {
         const wrapped=scriptSource.startsWith('(') && scriptSource.endsWith(')');
         const direct=pending.get(scriptSource);
         const matches=direct || (wrapped && pending.get(scriptSource.slice(1,-1)));
-        if (matches?.length!==1 || matches[0].ambiguous) return null;
+        if (matches?.length!==1 || matches[0].ambiguous || !matches[0].callback) return null;
         const [invocation]=matches;
         const {path,callback}=invocation;
         const binding={path,sha256:sha(scriptSource),callback,invocation,
@@ -83,14 +83,12 @@ async function fixturePage(context) {
         const call=site.match(/^\s*at .+? \((.+):(\d+):(\d+)\)$/) ||
             site.match(/^\s*at (?:async )?(.+):(\d+):(\d+)$/);
         const fixture=call && fixtures.get(resolve(call[1]));
-        if (!fixture) return evaluate(fn,arg);
-        const {text,path,observed}=fixture;
-        const span=sourceSpan(text,callback,Number(call[2]));
-        if (!span) return evaluate(fn,arg);
-        const found=observed.get(span.start) || span;
-        observed.set(found.start,found);
+        const span=fixture && sourceSpan(fixture.text,callback,Number(call[2]));
+        const found=span && (fixture.observed.get(span.start) || span);
+        if (found) fixture.observed.set(found.start,found);
         const peers=pending.get(callback) || [];
-        const invocation={path,callback:found,ambiguous:peers.length!==0};
+        // Unattributable callers cannot earn evidence, but can make identical text ambiguous.
+        const invocation={path:fixture?.path,callback:found,ambiguous:peers.length!==0};
         // A delayed debugger event must not become attributable when overlap ends.
         for (const peer of peers) peer.ambiguous=true;
         pending.set(callback,[...peers,invocation]);
@@ -104,11 +102,13 @@ async function fixturePage(context) {
             const remaining=pending.get(callback).filter(entry=>entry!==invocation);
             if (remaining.length) pending.set(callback,remaining);
             else pending.delete(callback);
-            try { await collect(); }
-            catch (error) {
-                if (!evaluationFailed) throw error;
-                throw new AggregateError([evaluationError,error],
-                    'Fixture evaluation and statement collection both failed',{cause:evaluationError});
+            if (found) {
+                try { await collect(); }
+                catch (error) {
+                    if (!evaluationFailed) throw error;
+                    throw new AggregateError([evaluationError,error],
+                        'Fixture evaluation and statement collection both failed',{cause:evaluationError});
+                }
             }
         }
     };

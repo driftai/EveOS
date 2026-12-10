@@ -316,12 +316,12 @@ const {createHash}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {createRequire}=require('node:module');
 const helper=createRequire(process.cwd()+'/package.json')('./tools/fixtures/storage/statement_callbacks.cjs');
-const [first,second]=process.argv.slice(2);
+const [first,second,unregistered]=process.argv.slice(2);
 const observations=helper.begin([first,second].map((absolute,index)=>({
     absolute,path:'bound-'+index,sha256:createHash('sha256').update(readFileSync(absolute)).digest('hex')
 })));
 (async ()=>{
-    for (const mode of ['overlap','overlap-settled','completed','unique']) {
+    for (const mode of ['overlap','overlap-settled','unregistered-after','unregistered-before','completed','unique']) {
         const listeners=new Map(), gates=[];
         const location={scriptId:'same-id',lineNumber:0,columnNumber:8};
         let scriptSource, resumed;
@@ -340,26 +340,30 @@ const observations=helper.begin([first,second].map((absolute,index)=>({
         const send=event=>new Promise(resolve=>{resumed=resolve;listeners.get('Debugger.paused')({
             callFrames:[{location}],...event
         });});
+        const early=mode==='unregistered-before'?require(unregistered)(page):null;
+        const firstGate=early?1:0;
         const one=require(first)(page);
         listeners.get('Debugger.scriptParsed')({scriptId:location.scriptId,url:'',executionContextAuxData:{isDefault:true}});
         await send({reason:'instrumentation',hitBreakpoints:[]});
-        const two=mode.startsWith('overlap')?require(second)(page):null;
+        const two=mode.startsWith('overlap')?require(second)(page)
+            : mode==='unregistered-after'?require(unregistered)(page):null;
         if (mode==='overlap-settled') {gates[1]();assert.equal(await two,42);}
-        if (mode==='completed') {gates[0]();assert.equal(await one,42);}
+        if (mode==='completed') {gates[firstGate]();assert.equal(await one,42);}
         await send({reason:'other',hitBreakpoints:['bp']});
-        if (mode!=='completed') {gates[0]();assert.equal(await one,42);}
-        if (mode==='overlap') {gates[1]();assert.equal(await two,42);}
+        if (mode!=='completed') {gates[firstGate]();assert.equal(await one,42);}
+        if (mode==='overlap'||mode==='unregistered-after') {gates[1]();assert.equal(await two,42);}
+        if (early) {gates[0]();assert.equal(await early,42);}
         const found=observations();
         assert.equal(found['bound-1'].length,0,mode+' must not misattribute to the second owner');
         assert.equal(found['bound-0'].length,mode==='unique'?1:0,mode+' cached callback attribution');
     }
 })().catch(error=>{console.error(error);process.exitCode=1;});'''
         with TemporaryDirectory(prefix='dex-callback-owner-lifetime-') as root:
-            d=Path(root); runner=d/'control.cjs'; first=d/'a.cjs'; second=d/'b.cjs'
+            d=Path(root); runner=d/'control.cjs'; first,second,unregistered=(d/(label+'.cjs') for label in ('a','b','unregistered'))
             runner.write_bytes(program.encode())
-            for path in (first,second):
+            for path in (first,second,unregistered):
                 path.write_bytes(b'module.exports = page => page.evaluate(() => { return 42; });\n')
-            run=subprocess.run(['node',str(runner),str(first),str(second)],cwd=repo,capture_output=True,timeout=15)
+            run=subprocess.run(['node',str(runner),str(first),str(second),str(unregistered)],cwd=repo,capture_output=True,timeout=15)
         self.assertEqual(run.returncode,0,run.stderr.decode(errors='replace'))
 
     def test_nested_await_call_points_do_not_credit_callback_bodies(self):
