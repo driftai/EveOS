@@ -18,6 +18,7 @@ DOC_LINKS = 'literal-relative-markdown-file-destination'
 FIXTURE_ROUTES = 'storage-fixture-route-bindings'
 BROWSER_CASES = 'registered-storage-browser-cases'
 STRUCTURE = 'first-party-physical-line-limit'
+STRUCTURAL_CONTRACTS = 'first-party-size-and-structure-contracts'
 ASSET_DECLARATION = 'registered-literal-asset-declaration'
 ASSET_CLAUSES = frozenset({'categorization','structural-hygiene','dead-file','contract-divergence',
                           'dup-code','fragmentation','outdated-code','test-vitality','documentation-vitality'})
@@ -180,9 +181,11 @@ class Populations:
         if method == BROWSER_CASES:
             require(kind == 'test-vitality', 'Registered browser cases require a test-vitality scope')
             return self.browser_cases(path)
-        if method == STRUCTURE:
+        if method in (STRUCTURE,STRUCTURAL_CONTRACTS):
             require(kind == 'structural-hygiene', 'Physical line limit requires a structural-hygiene scope')
-            return self.structural(path)
+            if method == STRUCTURE:
+                return self.structural(path)
+            return self.structural_contracts(path,proposed.get('subjects'),criteria)
         if method == ASSET_DECLARATION:
             require(kind in ASSET_CLAUSES,'Unsupported clause for a literal asset declaration')
             return self.asset_declaration(path,kind)
@@ -283,6 +286,20 @@ class Populations:
                     dependencies=(SIZE_POLICY,'tools/dex/scorecard.py','tools/dex/snapshot.py'),
                     observations={'first-party-size':dict(result=row['result'],reason='Exact repository line-limit check.')},
                     semantics='The first-party line limit is measurable. Responsibility and coupling require independent review.')
+
+    def structural_contracts(self, path, subjects, criteria):
+        size = self.structural(path)
+        if 'populationHold' in size:
+            return self.held(STRUCTURAL_CONTRACTS,size['populationHold'])
+        proof = self.semantic(subjects,criteria,'structural-hygiene')
+        require(not (set(size['units']) & set(proof['units'])), 'Structural subject shadows a native size unit')
+        return dict(unit=STRUCTURAL_CONTRACTS,units=[*size['units'],*proof['units']],
+            dependencies=sorted(set(size['dependencies'])|set(proof['dependencies'])),
+            observations={**size['observations'],**proof['observations']},
+            measurement=dict(physicalLimit=size['measurement'],subjects=proof['measurement']),
+            nativeOnly=[*size['units'],*proof['nativeOnly']],
+            semantics='Exact physical line policy plus anchored structural responsibilities. '
+                      'Neither the size result nor producer assertions substitute for independent semantic closure.')
 
     def asset_declaration(self, path, kind):
         from manifest_observations import ENTRY_PAGE, POLICY as MANIFEST_POLICY

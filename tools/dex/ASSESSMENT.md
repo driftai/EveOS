@@ -85,6 +85,13 @@ memberships and clause evidence. Independent scope counts and comparable
 unit bounds come from the native review gate. Whole-clause and lifecycle
 admission stay held until their own denominators and gates are established.
 
+For structural hygiene, a role plan can use
+`first-party-size-and-structure-contracts` with tracked, named responsibility
+subjects. The owning size guard supplies the separate `first-party-size` unit;
+producer evidence cannot override it or reuse its name. Layout, cohesion and
+coupling still require independently reviewed evidence, even if the file fits
+within the limit.
+
 An independent v2 scope can use `unit: "direct-suite-statement-sites"` for
 `dead-code` and a `basis` object with `kind: "direct-suite-statement-sites"`,
 `analyzerSha256` over the canonical `summary.statementAnalyzer` object, and

@@ -24,6 +24,32 @@ class PinnedReviewContract(unittest.TestCase):
         for kind in sorted(CLAUSES):
             self.observe(self.entries[0],kind,['PASS']*17+['FAIL']*3)
 
+    def test_structural_contracts_keep_native_size_and_semantic_evidence_separate(self):
+        from cohort_packet import bind_population
+        from cohort_populations import STRUCTURAL_CONTRACTS, Populations
+        from scorecard import SIZE_POLICY
+
+        evaluator = Populations.__new__(Populations)
+        owner = 'tools/dex/ledger.py'
+        evaluator.exact = {owner:dict(mode='100644',oid='a'*40)}
+        size = dict(units=['first-party-size'], measurement=dict(result='FAIL',lines=451),
+                    dependencies=(SIZE_POLICY,),observations={'first-party-size':dict(result='FAIL',reason='Physical line limit.')})
+        evaluator.structural = lambda path:size
+        criteria = ('size-policy','responsibility')
+        subjects = {'owner-boundary':dict(path=owner,contract='Explicit identity owner boundary.')}
+        proposed=dict(method=STRUCTURAL_CONTRACTS,applicability='eligible',subjects=subjects)
+        population=evaluator.build(owner,'cell','structural-hygiene',proposed,criteria)
+        self.assertEqual(population['unit'],STRUCTURAL_CONTRACTS)
+        self.assertEqual(set(population['dependencies']),{SIZE_POLICY,owner})
+        result=bind_population(proposed,population)['observations']
+        self.assertEqual({k:v['result'] for k,v in result.items()},{'first-party-size':'FAIL','owner-boundary':'UNKNOWN'})
+        with self.assertRaisesRegex(ValueError,'native evaluator'):
+            bind_population(dict(proposed,observations={'first-party-size':dict(result='PASS')}),population)
+        with self.assertRaisesRegex(ValueError,'shadows'):
+            evaluator.structural_contracts(owner,{'first-party-size':subjects['owner-boundary']},criteria)
+        evaluator.structural = lambda path:evaluator.held('first-party-physical-line-limit','No exact size')
+        self.assertIn('populationHold',evaluator.build(owner,'cell','structural-hygiene',proposed,criteria))
+
     def observe(self, entry, kind, results, reason=None):
         cid = next(r['id'] for r in self.ledger['records'] if r['path']==entry.path)
         key = 'observations.json',cid,kind
