@@ -221,6 +221,24 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('missing generation fails closed',async()=>{const h=fixture({initial:true,token:'bad'});await h.ns.bootstrap();assert.equal(h.writes.length,0);assert.equal(h.applies.length,0);});
  test('remote selection change not rebound',async()=>{const h=fixture();h.setToken(gen(2,'b'));await h.ns.pullRemoteState(true);assert.equal(h.state.transactionGeneration,gen());assert.equal(h.state.transactionConflict,'selection-changed');});
  test('protocol downgrade blocks writes',async()=>{const h=fixture({local:'edit'});h.poll({signature:'legacy'});await h.ns.syncCycle();assert.equal(h.writes.length,0);});
+ test('unreadable downgrade fence is held without inventing a transaction',async()=>{
+    const h=fixture({initial:true,local:'edit'}), storage=h.recovery.storage, read=storage.getItem;
+    h.poll({signature:'legacy'});
+    const fault=()=>{throw Object.assign(Error('Synthetic storage unavailable'),{name:'SecurityError'});};
+    storage.getItem=fault;
+    assert.equal(await h.ns.getStoreOperationMode(),'held');
+    assert.equal((await h.ns.contextSyncApi.syncNow()).ok,false);
+    assert.deepEqual(h.requests,[]);
+    assert.equal(h.state.transactionProtocol,false);
+    storage.getItem=read;
+    assert.equal(await h.ns.getStoreOperationMode(),'legacy');
+    h.ns.withOperationMonitor=async fn=>{storage.getItem=fault;return fn();};
+    assert.equal(await h.ns.contextSyncApi.syncNow(),false);
+    assert.deepEqual(h.requests,[]);
+    storage.getItem=read;
+    storage.setItem('eve.modular.transaction.v3-seen','1');
+    assert.equal(await h.ns.getStoreOperationMode(),'held');
+ });
  test('clean remote apply',async()=>{const h=fixture({remote:'new',token:gen(2)});await h.ns.syncCycle();assert.equal(h.value(),'new');assert.equal(h.state.lastSyncedLocalHash,'new');assert.equal(h.state.transactionGeneration,gen(2));});
  test('save in-flight newer edit retained',async()=>{const h=fixture({local:'edit'});h.saveHook(()=>h.edit('newer'));await h.ns.syncCycle();assert.equal(h.state.lastSyncedLocalHash,'edit');assert.equal(h.value(),'newer');});
  test('missing save acknowledgement blocks retry',async()=>{const h=fixture({local:'edit'});h.badAck();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.state.lastSyncedLocalHash,'base');});

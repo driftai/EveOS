@@ -86,11 +86,11 @@ window.EveDataStore = window.EveDataStore || {};
     async function captureLocalHash(options = {}) {
         return (await captureLocalPayload(options))?.hash || '';
     }
-    // Transaction-v3 is opt-in. Poll hints never authorize writes, and a
-    // previously observed v3 server cannot silently fall back to legacy saves.
+    // An unreadable fence holds legacy actions without inventing a v3 observation.
     function isTransactionStatus(status) {
-        if (status?.protocol === 'transaction-v3' || ns.hasTransactionJournalFence?.()) state.transactionProtocol = true;
-        return !!state.transactionProtocol;
+        const fence = status?.protocol === 'transaction-v3' || ns.hasTransactionJournalFence?.();
+        if (fence === true) state.transactionProtocol = true;
+        return !!state.transactionProtocol || fence === null;
     }
     function generation(status) {
         const token = status?.generation;
@@ -233,7 +233,7 @@ window.EveDataStore = window.EveDataStore || {};
         const body = typeof window.EveCooperativeWork?.jsonBody === 'function'
             ? await window.EveCooperativeWork.jsonBody(snapshot.json)
             : typeof window.Blob === 'function' ? new window.Blob([snapshot.json], { type: 'application/json' }) : snapshot.json;
-        if (!await guardSelectionRecovery()) return false;
+        if (!await guardSelectionRecovery() || isTransactionStatus(null)) return false;
         const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
             method: 'POST',
             // Blob-backed upload avoids Chromium's synchronous large inline-body
@@ -307,7 +307,7 @@ window.EveDataStore = window.EveDataStore || {};
             return false;
         }
 
-        if (!await guardSelectionRecovery()) return false;
+        if (!await guardSelectionRecovery() || isTransactionStatus(null)) return false;
         state.applyingRemoteState = true;
         try {
             const applied = !!store.applyState(incomingState);

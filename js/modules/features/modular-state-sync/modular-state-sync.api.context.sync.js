@@ -34,7 +34,7 @@ window.EveDataStore = window.EveDataStore || {};
         && a.expected === b.expected && a.wire === b.wire && (a.kind !== 'selection' ||
             (a.sourcePath === b.sourcePath && a.targetPath === b.targetPath && a.targetFingerprint === b.targetFingerprint));
     function hasTransactionJournalFence() {
-        try { return window.localStorage.getItem(FENCE) === '1'; } catch { return false; }
+        try { return window.localStorage.getItem(FENCE) === '1'; } catch { return null; }
     }
     async function readJournal(key = JOURNAL) {
         const db = window.IDBStore;
@@ -362,7 +362,7 @@ window.EveDataStore = window.EveDataStore || {};
         }
 
         return ns.withOperationMonitor(async () => {
-            if (!await ns.guardSelectionRecovery()) return false;
+            if (!await ns.guardSelectionRecovery() || ns.isTransactionStatus(null)) return false;
             const { ok, payload } = await ns.requestJson('/api/eve-state/modular/save', {
                 method: 'POST',
                 body: JSON.stringify(currentState)
