@@ -136,6 +136,9 @@ def fixture_observations(repo, ledger, binding):
         from eveos_storage_fixture_inputs import bind_browser_inputs
     finally:
         sys.path.pop(0)
+    from browser_execution_evidence import named_outcomes
+    from cohort_populations import BROWSER_CONTRACTS
+    registry = None
     rows, findings = defaultdict(list), []
     for name, result in sorted(receipt['results'].items()):
         definition = definitions[name]
@@ -150,18 +153,26 @@ def fixture_observations(repo, ledger, binding):
                 'Fixture direct inputs or observations differ: '+name)
         observation = dict(fixture=name,observations=result['observations'],inputSha256=binding['sha256'],
                            closure=binding['closure'],receiptSha256=expected)
-        if 'browserReportSha256' in result:
+        named = {}
+        report_pin = result.get('browserReportSha256',result.get('executionReportSha256'))
+        if 'browserReportSha256' in result or 'executionReportSha256' in result:
+            require(result.get('executionReportSha256',report_pin)==report_pin,
+                    'Browser detail and execution report pins differ: '+name)
             receipt_root=path.absolute().parent
             report=receipt_root/name/(definition['lane']+'-browser.json')
             require(report.parent.parent==receipt_root and report.resolve()==report,
                     'Browser detail path must not redirect: '+name)
             if report.exists():
                 raw_report=read_bounded(report)
-                require(sha(raw_report)==result['browserReportSha256'],'Browser detail report pin mismatch: '+name)
-                observation['browserReportSha256']=result['browserReportSha256']
+                require(sha(raw_report)==report_pin,'Browser detail report pin mismatch: '+name)
+                observation['browserReportSha256']=report_pin
+                if registry is None:
+                    registry = json.loads(git(repo,'show',commit+':'+BROWSER_CONTRACTS),object_pairs_hook=unique_fields)
+                named['namedBrowserOutcomes'] = named_outcomes(raw_report,definition['lane'],
+                    registry[definition['lane']],definition['expected'])
             else:
                 observation['browserDetail']='DETAIL_NOT_AVAILABLE'
-        findings.append(dict(observation,environment=environment,directInputCount=len(binding['entries'])))
+        findings.append(dict(observation,environment=environment,directInputCount=len(binding['entries']),**named))
         for entry in binding['entries']:
             rows[entry['path']].append(observation)
     require(findings, 'Receipt has no measured browser fixture')

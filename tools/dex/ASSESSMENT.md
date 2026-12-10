@@ -199,9 +199,12 @@ have their own gates.
 
 To link browser fixture results to Test Vitality, supply the fixture runner's final summary with
 `--fixture-receipt` and `--fixture-receipt-sha256`. The scorecard checks the Git commit, tree,
-catalog, fixture counts and exact direct input objects. The result is producer evidence associated
-with those input cells. Test execution for every input, complete dependency coverage and
-independent qualification require separate evidence.
+catalog, fixture counts and exact direct input objects. With sealed detail,
+the summary lists reported case names by phase, verifies the registered names,
+and keeps the same case in reload and second-tab evidence separate. Legacy
+count-only receipts or missing detail do not gain names. These are producer
+observations, not proof of execution for every input, complete dependency or
+supported-environment coverage, a semantic denominator, or independent qualification.
 
 ## Cohort review and admission
 

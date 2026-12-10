@@ -29,6 +29,35 @@ def inventory(repo, commit, lanes):
     return scripts,bindings,paths,check
 
 
+def named_outcomes(raw, lane, expected_names, expected_count):
+    """Present reported case names in their phases, not as semantic coverage."""
+    report = json.loads(raw,object_pairs_hook=unique_fields)
+    require(isinstance(report,dict) and report.get('lane')==lane and report.get('pageErrors')==[],
+            'Browser outcome lane or error status differs')
+    phases = {'main':report}
+    for phase in ('reload','secondTab'):
+        if report.get(phase) is not None:
+            phases[phase] = report[phase]
+    hydration = report.get('hydration',{})
+    require(isinstance(hydration,dict) and hydration.keys()<={'reload','secondTab'},
+            'Unknown browser hydration phase')
+    phases.update(('hydration:'+phase,record) for phase,record in sorted(hydration.items()))
+    named = {}
+    for phase,record in phases.items():
+        require(isinstance(record,dict) and record.get('status')=='QUALIFIED'
+                and isinstance(record.get('rows'),list) and record['rows']
+                and all(isinstance(row,dict) and row.get('pass') is True
+                        and isinstance(row.get('name'),str) and row['name'] for row in record['rows']),
+                'Incomplete browser outcome phase: '+phase)
+        named[phase] = [row['name'] for row in record['rows']]
+        require(len(set(named[phase]))==len(named[phase]),'Duplicate browser outcome within '+phase)
+    # Native selection declares restart cases in the same registry as warm cases.
+    registered = named['main'] + (named.get('reload',[]) if lane=='selection-native' else [])
+    require(registered==expected_names and sum(map(len,named.values()))==expected_count,
+            'Browser outcome names or observation count differ')
+    return dict(phases=named, scope='REPORTED_CASES_ONLY')
+
+
 def running_text(raw, digest):
     require(isinstance(digest,str) and HEX.fullmatch(digest),'Browser source digest is malformed')
     text = raw.decode('utf-8')

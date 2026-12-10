@@ -20,6 +20,27 @@ B='00000000-0000-4000-8000-000000000002'
 OID='a'*40
 
 
+class BrowserOutcomeTests(unittest.TestCase):
+    def test_phase_names_preserve_repeated_cases_without_cross_phase_credit(self):
+        from browser_execution_evidence import named_outcomes
+        from cell_review import canonical
+        def outcome(*names):
+            return dict(status='QUALIFIED',rows=[{'name':name,'pass':True} for name in names])
+        report=dict(lane='store',pageErrors=[],**outcome('save'),
+                    reload=outcome('pending'),secondTab=outcome('pending'))
+        parsed=named_outcomes(canonical(report),'store',['save'],3)
+        self.assertEqual(parsed['phases'],dict(main=['save'],reload=['pending'],secondTab=['pending']))
+        for invalid in (dict(report,lane='other'),dict(report,rows=outcome('wrong')['rows']),
+                        dict(report,secondTab=outcome('pending','pending')),
+                        dict(report,reload=dict(status='QUALIFIED',rows=[{'name':'pending','pass':False}]))):
+            with self.assertRaises(ValueError):
+                named_outcomes(canonical(invalid),'store',['save'],3)
+        native=dict(lane='selection-native',pageErrors=[],**outcome('warm'),reload=outcome('restart'))
+        self.assertEqual(named_outcomes(canonical(native),'selection-native',['warm','restart'],2)['phases'],
+                         dict(main=['warm'],reload=['restart']))
+
+
+
 def model():
     nodes=[dict(id=i,path=p,oid=OID,mode='100644',category='source-candidate',subsystem='root',coverage='candidate-analysis',flags=[]) for i,p in [(A,'a.py'),(B,'b.py')]]
     group=dict(kind='name-overlap-candidate',key=sha(b'sharedcapability'),ids=[A])
@@ -191,6 +212,9 @@ class Contracts(unittest.TestCase):
                 dict(id='owned-crash',adapter='crash',expected=1)]))
             (repo/'tools/fixtures').mkdir()
             (repo/'tools/fixtures/catalog.json').write_bytes(catalog)
+            contracts=repo/'tools/fixtures/storage/browser-contracts.json'
+            contracts.parent.mkdir()
+            contracts.write_bytes(canonical({'sample':['one','two']}))
             git(repo,'add','.')
             git(repo,'commit','-qm','Pinned exact inventory')
             commit,tree,entries=snapshot(repo)
@@ -201,8 +225,8 @@ class Contracts(unittest.TestCase):
             fixture=root/'fixture-receipt.json'
             detail=root/'owned-browser'/'sample-browser.json'
             detail.parent.mkdir()
-            report_bytes=canonical(dict(lane='sample',status='QUALIFIED',rows=[
-                dict(name='one',passed=True),dict(name='two',passed=True)]))
+            report_bytes=canonical(dict(lane='sample',status='QUALIFIED',pageErrors=[],rows=[
+                {'name':'one','pass':True},{'name':'two','pass':True}]))
             detail.write_bytes(report_bytes)
             binding=dict(sha256='1'*64,closure='DIRECT_INPUTS_ONLY',entries=[dict(path='example.py')])
             captured=canonical(dict(schema=1,status='PASS',sourceUnchanged=True,source=dict(commit=commit,tree=tree),
@@ -227,7 +251,9 @@ class Contracts(unittest.TestCase):
             finally:
                 sys.path.pop(0)
             self.assertEqual(report['producerFixtureEvidence']['fixturePassCount'],1)
-            self.assertEqual(report['producerFixtureEvidence']['fixtures'][0]['browserReportSha256'],sha(report_bytes))
+            fixture_row=report['producerFixtureEvidence']['fixtures'][0]
+            self.assertEqual(fixture_row['browserReportSha256'],sha(report_bytes))
+            self.assertEqual(fixture_row['namedBrowserOutcomes'],dict(phases={'main':['one','two']},scope='REPORTED_CASES_ONLY'))
             self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
             groups=json.loads((scorecard/'advisory-candidates.json').read_bytes())['groups']
             signal,=[group for group in groups if group['kind']=='boolean-signal-contract']
