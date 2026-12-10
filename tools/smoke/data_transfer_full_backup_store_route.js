@@ -238,6 +238,54 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check(seenGeneration === 'original-generation', 'restore synced using its original Store generation');
 }
 
+async function checkMissingRestoreCoordinator() {
+    const { context, metrics } = createContext();
+    const { window } = context;
+    let applies = 0, reads = 0, pending;
+    window.EveDataStore.Store.applyState = () => { applies++; return true; };
+    const ns = window.EveDataTransfer;
+    ns.importActionsReady = false;
+    ns.importParseReady = true;
+    ns.robustParseJson = JSON.parse;
+    ns.parseFullStateFromFolder = async () => ({});
+    context.showConfirm = async () => true;
+    context.HTMLInputElement = class {};
+    context.FileReader = class {
+        readAsText() {
+            pending = this.onload({target:{result:'{"metadata":{},"bookmarks":{},"library":{}}'}});
+        }
+    };
+    window.showDirectoryPicker = async () => { reads++; return {}; };
+    const base = 'js/modules/features/data-transfer/data-transfer.';
+    for (const name of ['import-actions.js','folder-import.restore.js'])
+        vm.runInContext(readModule(base + name), context, {filename:base + name});
+
+    const input = new context.HTMLInputElement();
+    input.files = [{}];
+    window.importData(input);
+    await pending;
+    await window.importDataFolderBrowserOnly();
+    if (applies !== 0 || reads !== 0 || metrics.toasts.length !== 2
+        || !metrics.toasts.every(([message, type]) => type === 'error' && /persistence.*unavailable/i.test(message))) {
+        throw new Error('Missing restore coordinator must block both import entrypoints before applying state.');
+    }
+
+    let persists = 0;
+    ns.persistAndReloadAfterRestore = async () => { persists++; };
+    window.importData(input);
+    await pending;
+    if (applies !== 1 || persists !== 1 || metrics.toasts.at(-1)?.[1] !== 'error')
+        throw new Error('An undefined acknowledgement cannot count as a completed restore.');
+
+    ns.persistAndReloadAfterRestore = async () => { persists++; return {ok:true}; };
+    ns.parseFullStateFromFolder = async () => {
+        delete ns.persistAndReloadAfterRestore;
+        return {};
+    };
+    await window.importDataFolderBrowserOnly();
+    if (applies !== 1 || persists !== 1 || !/persistence changed/i.test(metrics.toasts.at(-1)?.[0]))
+        throw new Error('A replaced restore coordinator must stop folder restore before applying state.');
+}
 async function main() {
     const { context, metrics } = createContext();
     vm.runInContext(
@@ -275,6 +323,7 @@ async function main() {
     }
 
     await checkRestoreAcknowledgements(context, metrics);
+    await checkMissingRestoreCoordinator();
 
     console.log(`DATA_TRANSFER_FULL_BACKUP_STORE_ROUTE_OK ${JSON.stringify({
         syncCalls: metrics.syncCalls,

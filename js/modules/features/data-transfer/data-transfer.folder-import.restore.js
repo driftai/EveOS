@@ -18,6 +18,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     async function importFullDataFromFolderBrowserOnly() {
+        const persist = ns.persistAndReloadAfterRestore;
+        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
         const pickDirectory = getDirectoryPicker();
         if (typeof pickDirectory !== 'function') return showToast('Folder restore needs browser directory picker support', 'error');
         const dataStore = typeof ns.getDataStore === 'function' ? ns.getDataStore() : null;
@@ -26,14 +28,13 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             const rootHandle = await pickDirectory({ mode: 'read' });
             if (!(await confirmDialog('Restore data from selected backup folder? (Overwrites bookmarks & library)'))) return;
             const state = await ns.parseFullStateFromFolder(rootHandle);
+            if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
             const ok = dataStore.applyState(state);
             if (!ok) return showToast('Folder restore could not be applied.', 'error');
             showToast('Folder backup restored! Saving...', 'success');
-            const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                ? await ns.persistAndReloadAfterRestore()
-                : { ok: true };
-            if (persisted?.ok === false) {
-                showToast(`Folder restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+            const persisted = await persist.call(ns);
+            if (persisted?.ok !== true) {
+                showToast(`Folder restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
             }
         } catch (error) {
             if (error?.name === 'AbortError') return showToast('Folder restore canceled.', 'info');
@@ -42,6 +43,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     async function importWorkspaceFromFolderBrowserOnly() {
+        const persist = ns.persistAndReloadAfterRestore;
+        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
         const pickDirectory = getDirectoryPicker();
         if (typeof pickDirectory !== 'function') return showToast('Folder restore needs browser directory picker support', 'error');
         const dataStore = typeof ns.getDataStore === 'function' ? ns.getDataStore() : null;
@@ -59,14 +62,13 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 const remappedState = typeof ns.remapWorkspaceStateForRestore === 'function'
                     ? ns.remapWorkspaceStateForRestore(directWorkspaceState, selectedWorkspaceId)
                     : directWorkspaceState;
+                if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
                 const ok = dataStore.applyWorkspaceState(remappedState);
                 if (!ok) return showToast('Tab folder restore could not be applied.', 'error');
                 showToast('Tab folder restored! Saving...', 'success');
-                const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                    ? await ns.persistAndReloadAfterRestore()
-                    : { ok: true };
-                if (persisted?.ok === false) {
-                    showToast(`Tab folder restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                const persisted = await persist.call(ns);
+                if (persisted?.ok !== true) {
+                    showToast(`Tab folder restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                 }
                 return;
             }
@@ -98,14 +100,13 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             workspaceState.metadata.workspaceId = chosen.workspaceId;
             workspaceState.metadata.workspaceName = chosen.workspaceName;
             workspaceState.metadata.type = 'workspace';
+            if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
             const ok = dataStore.applyWorkspaceState(workspaceState);
             if (!ok) return showToast('Tab folder restore could not be applied.', 'error');
             showToast('Tab folder restored! Saving...', 'success');
-            const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                ? await ns.persistAndReloadAfterRestore()
-                : { ok: true };
-            if (persisted?.ok === false) {
-                showToast(`Tab folder restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+            const persisted = await persist.call(ns);
+            if (persisted?.ok !== true) {
+                showToast(`Tab folder restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
             }
         } catch (error) {
             console.error('[DataTransfer] Workspace restore failed:', error);
@@ -115,6 +116,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     async function importCardFromFolderBrowserOnly() {
+        const persist = ns.persistAndReloadAfterRestore;
+        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
         const pickDirectory = getDirectoryPicker();
         if (typeof pickDirectory !== 'function') return showToast('Folder restore needs browser directory picker support', 'error');
         const dataStore = typeof ns.getDataStore === 'function' ? ns.getDataStore() : null;
@@ -137,16 +140,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                         createUniqueCategory: true
                     })
                     : directCardState;
+                if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
                 const ok = dataStore.applyCardState(remappedState);
                 if (!ok) return showToast('Card folder restore could not be applied.', 'error');
                 showToast('Card folder restored! Saving...', 'success');
-                const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                    ? await ns.persistAndReloadAfterRestore({
-                        reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(remappedState?.metadata?.workspaceId || selectedWorkspaceId)
-                    })
-                    : { ok: true };
-                if (persisted?.ok === false) {
-                    showToast(`Card folder restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                const persisted = await persist.call(ns, {
+                    reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(remappedState?.metadata?.workspaceId || selectedWorkspaceId)
+                });
+                if (persisted?.ok !== true) {
+                    showToast(`Card folder restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                 }
                 return;
             }
@@ -196,16 +198,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             cardState.metadata.categoryName = finalCategoryName;
             cardState.metadata.type = 'card';
             
+            if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
             const ok = dataStore.applyCardState(cardState);
             if (!ok) return showToast('Card folder restore could not be applied.', 'error');
             showToast(`Card "${finalCategoryName}" restored! Saving...`, 'success');
-            const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                ? await ns.persistAndReloadAfterRestore({
-                    reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(chosen.workspaceId)
-                })
-                : { ok: true };
-            if (persisted?.ok === false) {
-                showToast(`Card folder restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+            const persisted = await persist.call(ns, {
+                reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(chosen.workspaceId)
+            });
+            if (persisted?.ok !== true) {
+                showToast(`Card folder restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
             }
         } catch (error) {
             console.error('[DataTransfer] Card restore failed:', error);
@@ -215,6 +216,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     async function importFolderFromFolderBrowserOnly() {
+        const persist = ns.persistAndReloadAfterRestore;
+        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
         const pickDirectory = getDirectoryPicker();
         if (typeof pickDirectory !== 'function') return showToast('Folder restore needs browser directory picker support', 'error');
         const dataStore = typeof ns.getDataStore === 'function' ? ns.getDataStore() : null;
@@ -269,14 +272,13 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                     : fullCardState;
             }
 
+            if (ns.persistAndReloadAfterRestore !== persist) return showToast('Restore persistence changed. No data was applied.', 'error');
             const ok = dataStore.applyFolderState(folderState);
             if (!ok) return showToast('Folder subtree restore could not be applied.', 'error');
             showToast('Folder subtree restored! Saving...', 'success');
-            const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                ? await ns.persistAndReloadAfterRestore()
-                : { ok: true };
-            if (persisted?.ok === false) {
-                showToast(`Folder subtree restore applied but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+            const persisted = await persist.call(ns);
+            if (persisted?.ok !== true) {
+                showToast(`Folder subtree restore applied but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
             }
         } catch (error) {
             if (error?.name === 'AbortError') return showToast('Folder subtree restore canceled.', 'info');

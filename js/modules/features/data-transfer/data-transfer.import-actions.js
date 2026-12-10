@@ -54,51 +54,51 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                         return;
                     }
                     if (await showConfirm('Restore Unified Backup? (Overwrites bookmarks & library)')) {
+                        const persist = ns.persistAndReloadAfterRestore;
+                        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                         const applied = dataStore.applyState(json);
                         if (!applied) {
                             showToast('Unified backup could not be applied.', 'error');
                             return;
                         }
                         showToast('Unified Backup Restored! Saving...', 'success');
-                        const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                            ? await ns.persistAndReloadAfterRestore()
-                            : { ok: true };
-                        if (persisted?.ok === false) {
-                            showToast(`Unified backup saved in memory but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                        const persisted = await persist.call(ns);
+                        if (persisted?.ok !== true) {
+                            showToast(`Unified backup saved in memory but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                         }
                     }
                 } else if (json.links && !json.config) {
                     if (await showConfirm('Restore Organized Backup? (Overwrites Everything)')) {
+                        const persist = ns.persistAndReloadAfterRestore;
+                        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                         setLegacyLinks(json.links);
                         if (json.date) console.log('Backup Date:', json.date);
                         showToast('Organized Backup Restored! Saving...', 'success');
-                        const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                            ? await ns.persistAndReloadAfterRestore()
-                            : { ok: true };
-                        if (persisted?.ok === false) {
-                            showToast(`Organized backup saved in memory but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                        const persisted = await persist.call(ns);
+                        if (persisted?.ok !== true) {
+                            showToast(`Organized backup saved in memory but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                         }
                     }
                 } else if (json.links && json.config) {
                     if (await showConfirm('Restore Full Backup? (Overwrites Settings & Workspaces)')) {
+                        const persist = ns.persistAndReloadAfterRestore;
+                        if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                         setLegacyLinks(json.links);
                         setLegacyConfig(json.config);
                         showToast('Full Backup Restored! Saving...', 'success');
-                        const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                            ? await ns.persistAndReloadAfterRestore()
-                            : { ok: true };
-                        if (persisted?.ok === false) {
-                            showToast(`Full backup saved in memory but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                        const persisted = await persist.call(ns);
+                        if (persisted?.ok !== true) {
+                            showToast(`Full backup saved in memory but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                         }
                     }
                 } else if (Array.isArray(json)) {
+                    const persist = ns.persistAndReloadAfterRestore;
+                    if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                     setLegacyLinks(json);
                     showToast('Backup Restored! Saving...', 'success');
-                    const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                        ? await ns.persistAndReloadAfterRestore()
-                        : { ok: true };
-                    if (persisted?.ok === false) {
-                        showToast(`Backup saved in memory but failed to persist: ${persisted.error || 'unknown error'}`, 'error');
+                    const persisted = await persist.call(ns);
+                    if (persisted?.ok !== true) {
+                        showToast(`Backup saved in memory but failed to persist: ${persisted?.error || 'unknown error'}`, 'error');
                     }
                 } else if (json.children || json.title) {
                     showToast('Importing bookmarks structure...', 'info');
@@ -165,15 +165,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                     ? remapWorkspaceStateForRestore(json, selectedWorkspaceId)
                     : json;
                 const isWorkspace = remappedState?.metadata?.type === 'workspace';
+                const persist = ns.persistAndReloadAfterRestore;
+                if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                 const success = isWorkspace && dataStore ? dataStore.applyWorkspaceState(remappedState) : false;
                 if (success) {
                     resetFileInput(inputElement);
                     showToast('Workspace restored! Saving...', 'success');
-                    const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                        ? await ns.persistAndReloadAfterRestore()
-                        : { ok: true };
-                    if (persisted?.ok === false) {
-                        return showToast(`Workspace restore persisted locally failed: ${persisted.error || 'unknown error'}`, 'error');
+                    const persisted = await persist.call(ns);
+                    if (persisted?.ok !== true) {
+                        return showToast(`Workspace restore persisted locally failed: ${persisted?.error || 'unknown error'}`, 'error');
                     }
                     return;
                 }
@@ -211,17 +211,17 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                     })
                     : json;
                 const isCard = remappedState?.metadata?.type === 'card';
+                const persist = ns.persistAndReloadAfterRestore;
+                if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                 const success = isCard && dataStore?.applyCardState ? dataStore.applyCardState(remappedState) : false;
                 if (success) {
                     resetFileInput(inputElement);
                     showToast('Card restored! Saving...', 'success');
-                    const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                        ? await ns.persistAndReloadAfterRestore({
-                            reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(remappedState?.metadata?.workspaceId || selectedWorkspaceId)
-                        })
-                        : { ok: true };
-                    if (persisted?.ok === false) {
-                        return showToast(`Card restore persisted locally failed: ${persisted.error || 'unknown error'}`, 'error');
+                    const persisted = await persist.call(ns, {
+                        reloadUrl: window.location.pathname + '?ws=' + encodeURIComponent(remappedState?.metadata?.workspaceId || selectedWorkspaceId)
+                    });
+                    if (persisted?.ok !== true) {
+                        return showToast(`Card restore persisted locally failed: ${persisted?.error || 'unknown error'}`, 'error');
                     }
                     return;
                 }
@@ -244,15 +244,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             try {
                 const json = ns.robustParseJson(e.target.result);
                 const isBookmark = json.metadata?.type === 'bookmark';
+                const persist = ns.persistAndReloadAfterRestore;
+                if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                 const success = isBookmark && dataStore?.applyBookmarkState ? dataStore.applyBookmarkState(json) : false;
                 if (success) {
                     resetFileInput(inputElement);
                     showToast('Bookmark restored! Saving...', 'success');
-                    const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                        ? await ns.persistAndReloadAfterRestore()
-                        : { ok: true };
-                    if (persisted?.ok === false) {
-                        return showToast(`Bookmark restore persisted locally failed: ${persisted.error || 'unknown error'}`, 'error');
+                    const persisted = await persist.call(ns);
+                    if (persisted?.ok !== true) {
+                        return showToast(`Bookmark restore persisted locally failed: ${persisted?.error || 'unknown error'}`, 'error');
                     }
                     return;
                 }
@@ -293,15 +293,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                     })
                     : json;
                 const isFolder = remappedState?.metadata?.type === 'folder';
+                const persist = ns.persistAndReloadAfterRestore;
+                if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
                 const success = isFolder && dataStore?.applyFolderState ? dataStore.applyFolderState(remappedState) : false;
                 if (success) {
                     resetFileInput(inputElement);
                     showToast('Folder subtree restored! Saving...', 'success');
-                    const persisted = typeof ns.persistAndReloadAfterRestore === 'function'
-                        ? await ns.persistAndReloadAfterRestore()
-                        : { ok: true };
-                    if (persisted?.ok === false) {
-                        return showToast(`Folder restore persisted locally failed: ${persisted.error || 'unknown error'}`, 'error');
+                    const persisted = await persist.call(ns);
+                    if (persisted?.ok !== true) {
+                        return showToast(`Folder restore persisted locally failed: ${persisted?.error || 'unknown error'}`, 'error');
                     }
                     return;
                 }
