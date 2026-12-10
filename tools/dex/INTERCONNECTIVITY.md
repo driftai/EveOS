@@ -19,6 +19,13 @@ tracked catalog and route owner. A probe or mounted dependency can identify
 which registered lanes to inspect after a change; lane capability tags are
 not inherited by every mounted file. These records do not expand runtime
 contexts, assert execution or settle production ownership/applicability.
+For a reviewed source-based proposal, use scorecard's
+`--responsibility-evidence FILE SHA256` with exact `commit`, `tree` and
+`claims`. Each claim gives tracked `path`, Git blob `revision`, proposed
+`context` label, and separate `basis` and `limits` excerpts (`line` and
+exact `text`). A source match preserves evidence and the exclusion together;
+it does not authenticate the proposal, traverse it as a runtime context or
+establish applicability for a whole clause.
 
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. Detaching a

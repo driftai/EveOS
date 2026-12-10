@@ -28,6 +28,25 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(all(set(r)=={'context','role','route'} for r in rows[0]['registeredFixtureContexts']))
         self.assertNotIn('registeredFixtureContexts',rows[1])
 
+    def test_responsibility_excerpt_and_exclusion_are_bound_without_context_authority(self):
+        from pathlib import Path
+        from interconnectivity import attach_source_responsibilities
+        v=build(fixture())
+        row=dict(id='s',path='shared/state.js',revision='a'*40,mode='100644')
+        packet=dict(commit=v['commit'],tree=v['tree'],claims=[
+            dict(path=row['path'],revision=row['revision'],context='metadata-preservation',
+                 basis=dict(line=1,text='// Own the scoped mirror.'),
+                 limits=dict(line=2,text='// No bookmark writes.'))])
+        with patch('cell_review_policy.read_json',return_value=packet), patch('snapshot.git',
+                side_effect=[b'48',b'// Own the scoped mirror.\n// No bookmark writes.\n']):
+            self.assertEqual(attach_source_responsibilities(Path('.'),v,[row],(Path('case.json'),'a'*64))['authority'],'NOT_ASSERTED')
+        self.assertIn('metadata-preservation',row['sourceResponsibilityCandidates'])
+        self.assertNotIn('metadata-preservation',context_index(v)[1]['s'])
+        with patch('cell_review_policy.read_json',return_value=packet), patch('snapshot.git',
+                side_effect=[b'48',b'// Own the scoped mirror.\n// Bookmark writes now allowed.\n']):
+            with self.assertRaisesRegex(ValueError,'excerpt differs'):
+                attach_source_responsibilities(Path('.'),v,[row],(Path('case.json'),'a'*64))
+
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
     def test_global_call_membership_and_invalidation(self):

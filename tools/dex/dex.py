@@ -120,6 +120,8 @@ def main():
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
+    scorecard.add_argument('--responsibility-evidence',nargs=2,metavar=('FILE','SHA256'),
+                           help='Exact source-backed context proposals, never context registration')
     scorecard.add_argument('--qualification-receipt',type=Path)
     scorecard.add_argument('--qualification-receipt-sha256')
     scorecard.add_argument('--qualification-run',action='append',nargs=2,default=[],metavar=('REPORT','SHA256'))
@@ -256,7 +258,9 @@ def main():
             qualification=qualification if all(qualification) else None,
             admission_trust=trust,
             qualification_runs=[(Path(path),pin) for path,pin in args.qualification_run],
-            markdown_reference_pwsh=renderer)
+            markdown_reference_pwsh=renderer,
+            responsibility_binding=(Path(args.responsibility_evidence[0]),args.responsibility_evidence[1])
+                                    if args.responsibility_evidence else None)
         if args.require_complete_admission and not report['signedAdmissionCoverage']['complete']:
             raise ValueError('Snapshot has incomplete signed admission coverage')
     elif args.command in advisory_commands:

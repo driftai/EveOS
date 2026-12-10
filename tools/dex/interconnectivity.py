@@ -186,6 +186,48 @@ def attach_fixture_participation(view, rows, evidence):
             row['registeredFixtureContexts'] = by_path[row['path']]
 
 
+def attach_source_responsibilities(repo, view, rows, binding):
+    """Bind a scoped capability proposal to immutable source, without authority."""
+    from cell_review import ARTIFACT_NAME, require
+    from cell_review_policy import read_json
+    from snapshot import git
+
+    path,pin = binding
+    data = read_json(path,pin)
+    require(data.get('commit')==view['commit'] and data.get('tree')==view['tree'],
+            'Responsibility evidence belongs to another snapshot')
+    claims = data.get('claims')
+    require(isinstance(claims,list) and 0<len(claims)<=64,'Invalid responsibility claim population')
+    cells = {entry['path']:entry for entry in rows}
+    seen, reports = set(), []
+    for item in claims:
+        require(isinstance(item,dict) and set(item)=={'path','context','revision','basis','limits'},
+                'Invalid scoped responsibility claim')
+        require(isinstance(item['path'],str),'Invalid responsibility source path')
+        cell = cells.get(item['path'])
+        name = item['context']
+        require(cell and cell['mode'] in ('100644','100755') and cell['revision']==item['revision']
+                and isinstance(name,str) and ARTIFACT_NAME.fullmatch(name),'Stale or invalid responsibility binding')
+        key = (cell['id'],name)
+        require(key not in seen,'Duplicate responsibility claim')
+        seen.add(key)
+        require(int(git(repo,'cat-file','-s',cell['revision']))<=262144,'Responsibility source exceeds budget')
+        source = git(repo,'cat-file','blob',cell['revision']).decode('utf-8-sig').splitlines()
+        for anchor in (item['basis'],item['limits']):
+            require(isinstance(anchor,dict) and set(anchor)=={'line','text'}
+                    and type(anchor['line']) is int and 1<=anchor['line']<=len(source)
+                    and isinstance(anchor['text'],str) and 8<=len(anchor['text'])<=1200,
+                    'Invalid responsibility source excerpt')
+            excerpt = anchor['text'].splitlines()
+            start = anchor['line']-1
+            require(source[start:start+len(excerpt)]==excerpt,'Responsibility source excerpt differs')
+        report = dict(**item,cell=cell['id'],state='SOURCE_ANCHORED_PROPOSAL_ONLY')
+        reports.append(report)
+        cell.setdefault('sourceResponsibilityCandidates',[]).append(name)
+    view['sourceResponsibilityEvidence'] = dict(sha256=pin,claims=reports,authority='NOT_ASSERTED')
+    return dict(sha256=pin,claims=len(reports),authority='NOT_ASSERTED')
+
+
 def scoped_memberships(view, contexts, effective):
     """Use directory containment for physical scopes and effective participation for functional scopes."""
     members = {cid:set(effective.get(cid, ())) if context['kind']!='physical-scope' else set()

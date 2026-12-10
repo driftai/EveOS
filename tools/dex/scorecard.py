@@ -308,7 +308,7 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
-        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None):
+        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
@@ -404,6 +404,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)
     from interconnectivity import attach_fixture_participation, registered_fixture_participation
     attach_fixture_participation(context,rows,registered_fixture_participation(repo,entries))
+    if responsibility_binding:
+        from interconnectivity import attach_source_responsibilities
+        summary['sourceResponsibilities'] = attach_source_responsibilities(repo,context,rows,responsibility_binding)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
