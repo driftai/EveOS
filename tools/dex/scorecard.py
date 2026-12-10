@@ -402,6 +402,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         qualifications=(*([qualification] if qualification else []),*qualification_runs)
         summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualifications)
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)
+    from interconnectivity import attach_fixture_participation, registered_fixture_participation
+    attach_fixture_participation(context,rows,registered_fixture_participation(repo,entries))
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),

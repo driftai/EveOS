@@ -12,6 +12,22 @@ def fixture():
 
 
 class ContextTests(unittest.TestCase):
+    def test_fixture_mounts_are_separate_from_functional_membership(self):
+        from interconnectivity import attach_fixture_participation
+        v=build(fixture())
+        rows=[dict(path='tools/test.js'),dict(path='shared/state.js')]
+        evidence=dict(state='EXACT_DECLARED_BROWSER_MOUNTS',contexts=[
+            dict(id='fixture:storage.one',declaredLaneCapabilities=['indexeddb'],
+                 mounts=[dict(path='tools/test.js',role='probe',route='/probe.js')]),
+            dict(id='fixture:storage.two',declaredLaneCapabilities=['reload'],
+                 mounts=[dict(path='tools/test.js',role='probe',route='/probe.js')])])
+        attach_fixture_participation(v,rows,evidence)
+        self.assertFalse(context_index(v)[1]['t'])
+        self.assertEqual([r['context'] for r in rows[0]['registeredFixtureContexts']],
+                         ['fixture:storage.one','fixture:storage.two'])
+        self.assertTrue(all(set(r)=={'context','role','route'} for r in rows[0]['registeredFixtureContexts']))
+        self.assertNotIn('registeredFixtureContexts',rows[1])
+
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
     def test_global_call_membership_and_invalidation(self):

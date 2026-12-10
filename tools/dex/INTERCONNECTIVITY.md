@@ -14,6 +14,11 @@ semantic memberships. A declaration API supports multiple roots and explicit
 parent links; production declaration persistence and authorization are pending.
 Reachability keeps a witness edge; the original graph retains all candidate edges.
 Tests and documentation references do not establish functional membership.
+The scorecard separately projects exact browser fixture mounts from the
+tracked catalog and route owner. A probe or mounted dependency can identify
+which registered lanes to inspect after a change; lane capability tags are
+not inherited by every mounted file. These records do not expand runtime
+contexts, assert execution or settle production ownership/applicability.
 
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. Detaching a

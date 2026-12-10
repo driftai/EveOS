@@ -140,6 +140,52 @@ def context_review(old,new,changed_ids):
                 qualification='NOT_QUALIFIED')
 
 
+def registered_fixture_participation(repo, entries):
+    """Exact mounted browser consumers, separate from runtime ownership."""
+    import json
+    from cell_review import require, unique_fields
+    from cohort_populations import INVENTORY, ROUTE_POLICY, PopulationEvaluatorUnavailable, storage_inventory
+    from snapshot import git
+
+    catalog = 'tools/fixtures/catalog.json'
+    anchors = (catalog,INVENTORY,ROUTE_POLICY)
+    exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    if any(exact.get(path,{}).get('mode')!='100644' for path in anchors):
+        return dict(state='REGISTRATION_UNAVAILABLE',contexts=[])
+    try:
+        reader,manifest = storage_inventory(repo,exact)
+    except PopulationEvaluatorUnavailable:
+        return dict(state='EVALUATOR_NOT_EXACT',contexts=[])
+    raw = git(repo,'cat-file','blob',exact[catalog]['oid'])
+    data = json.loads(raw,object_pairs_hook=unique_fields)
+    browser = [row for row in data['fixtures'] if row.get('adapter')=='browser']
+    require(data['schema']==1 and len(browser)==len(reader.LANES)==len({row['id'] for row in browser})
+            and {row['lane'] for row in browser}==set(reader.LANES),'Fixture context lane registration differs')
+    contexts = []
+    for row in sorted(browser,key=lambda item:item['id']):
+        mounted = []
+        for route,path in sorted(reader.browser_scripts(manifest,row['lane']).items()):
+            obj = exact.get(path)
+            require(obj and obj['mode'] in ('100644','100755'),'Fixture context source is not tracked regular code')
+            mounted.append(dict(route=route,path=path,object=obj,
+                                role='probe' if route=='/probe.js' else 'mounted-dependency'))
+        contexts.append(dict(id='fixture:'+row['id'],lane=row['lane'],
+                             declaredLaneCapabilities=row['capabilities'],mounts=mounted))
+    return dict(state='EXACT_DECLARED_BROWSER_MOUNTS',contexts=contexts,
+                anchors={path:exact[path] for path in anchors},scope='REGISTRATION_NOT_EXECUTION_OR_PRODUCTION_OWNERSHIP')
+
+
+def attach_fixture_participation(view, rows, evidence):
+    view['fixtureParticipation'] = evidence
+    by_path = defaultdict(list)
+    for context in evidence['contexts']:
+        for mount in context['mounts']:
+            by_path[mount['path']].append(dict(context=context['id'],role=mount['role'],route=mount['route']))
+    for row in rows:
+        if row['path'] in by_path:
+            row['registeredFixtureContexts'] = by_path[row['path']]
+
+
 def scoped_memberships(view, contexts, effective):
     """Use directory containment for physical scopes and effective participation for functional scopes."""
     members = {cid:set(effective.get(cid, ())) if context['kind']!='physical-scope' else set()
