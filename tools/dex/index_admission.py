@@ -47,6 +47,8 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
     require(view.summary['ledgerSha256']==pin and len(graph)==len(active)==len(view.rows)
             and active=={tuple(row[key] for key in ('id','path','oid','mode')) for row in graph},
             'Staged preview graph and exact draft ledger differ')
+    require(active=={(row.get('id'),row.get('path'),row.get('revision'),row.get('mode'))
+                     for row in view.rows.values()}, 'Staged preview scorecard rows and exact draft ledger differ')
     reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
     stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
     stage=include_historical_signal_peers(view,stage,active)

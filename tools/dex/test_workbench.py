@@ -199,6 +199,44 @@ class Contracts(unittest.TestCase):
         self.assertEqual(capped['historicalLiteralBirthRecheck'],dict(eligible=2,rechecked=0,incomplete=True))
         self.assertEqual({r['path'] for r in capped['affectedCandidates']},{destination})
 
+    def test_staged_preview_checks_scorecard_rows_against_exact_ledger(self):
+        from awareness import build_graph
+        from cell_review import canonical
+        from interconnectivity import build as build_contexts
+        from ledger import seed
+        from snapshot import git,snapshot
+        with tempfile.TemporaryDirectory() as d:
+            home=Path(d).resolve();repo=home/'case';repo.mkdir()
+            for args in [('init','--template='),('config','user.name','Fixture'),
+                         ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
+                git(repo,*args)
+            file=repo/'unit.py';file.write_bytes(b'value = 1\n')
+            git(repo,'add','unit.py');git(repo,'commit','-qm','Baseline')
+            commit,tree,entries=snapshot(repo)
+            draft=seed(commit,tree,entries,{'unit.py':A})
+            ledger=home/'ledger.json';ledger.write_bytes(canonical(draft))
+            graph=build_graph(repo,commit,draft,None)
+            baseline=dict(id=A,path='unit.py',revision=entries[0].oid,mode=entries[0].mode)
+            score=home/'score';score.mkdir()
+            def scorecard(row):
+                outputs={'graph.json':canonical(graph),'contexts.json':canonical(build_contexts(graph)),
+                         'advisory-candidates.json':canonical({'groups':[]}),
+                         'cell-scorecard.jsonl':canonical(row)}
+                for name,raw in outputs.items():(score/name).write_bytes(raw)
+                summary=canonical(dict(commit=commit,tree=tree,ledgerSha256=sha(ledger.read_bytes()),
+                    activeCells=1,advisory=dict(schema='eveos.dex.advisory.v1'),
+                    artifactHashes={name:sha(raw) for name,raw in outputs.items()}))
+                (score/'summary.json').write_bytes(summary)
+                return sha(summary)
+            file.write_bytes(b'value = 2\n');git(repo,'add','unit.py')
+            original=git(repo,'diff','--cached','--raw','--no-abbrev')
+            report=preview_current(repo,score,scorecard(baseline),ledger)
+            self.assertEqual(report['events'],[dict(path='unit.py',id=A,kind='revision-proposal')])
+            for field,value in [('revision','f'*40),('mode','100755'),('path','peer.py'),('id',B)]:
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError,'scorecard rows'):
+                    preview_current(repo,score,scorecard({**baseline,field:value}),ledger)
+            self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),original)
+
     def test_staged_preview_uses_current_pinned_advisory_view(self):
         from advisory import METHODS
         from cell_review import canonical

@@ -12,7 +12,7 @@ Use one entry point to inspect the pinned baseline's existing evidence:
 
 All five required evidence receipts are pinned by full SHA-256. This genesis workbench refuses a different HEAD rather than treating historical measurements as current. The staged preview uses a bounded static scan of changed blobs and historical candidate relationships; it cannot prove complete semantic impact. Any changed index needs fresh qualification. The existing qualification hooks remain unchanged. Formal publication requires exact admission and a current authorized release. Repository diagnostics stay external.
 
-For a current checkout, run `python -B tools/dex/dex.py plan-index --repo . --scorecard <directory> --scorecard-sha256 <pin> --ledger <draft-ledger>`. The pinned advisory graph and exact Git ledger must match HEAD. The preview reads the staged objects, preserves known IDs and reserves retired IDs. It proposes affected work and reports unproven dependency coverage.
+For a current checkout, run `python -B tools/dex/dex.py plan-index --repo . --scorecard <directory> --scorecard-sha256 <pin> --ledger <draft-ledger>`. The pinned advisory graph and scorecard rows must agree with the exact HEAD ledger for cell identity, path, revision and mode. The preview reads the staged objects, preserves known IDs and reserves retired IDs. It proposes affected work and reports unproven dependency coverage.
 
 ## Current capability
 
