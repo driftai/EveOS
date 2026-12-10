@@ -256,6 +256,11 @@ def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restoratio
 
 
 def build(root, ref, dbpath, out):
+    from cohort_packet import publish_packet
+
+    out = Path(out).resolve()
+    if out.is_relative_to(Path(root).resolve()):
+        raise ValueError('Draft bootstrap evidence must be outside the checkout')
     commit,tree,entries = snapshot(root,ref)
     if not entries: raise ValueError('Empty snapshot')
     with closing(sqlite3.connect(Path(dbpath).resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
@@ -280,16 +285,14 @@ def build(root, ref, dbpath, out):
         profiles.append(dict(id=expected,path=e.path,category=category,placement=placement,
                              basis=basis,subsystem=r['subsystem'],assessment='not-assessed'))
     draft=seed(commit,tree,entries,ids)
-    out=Path(out);out.mkdir(parents=True,exist_ok=False)
     ledger_bytes=canonical(draft)
-    (out/'identity-ledger-draft.json').write_bytes(ledger_bytes)
-    with (out/'profiles.jsonl').open('xb') as f:
-        for r in profiles: f.write(canonical(r))
     report=dict(status='DEX02_LEDGER_DRAFT_PASS',commit=commit,tree=tree,inventoryCount=len(entries),
                 preservedIds=len(ids),categories=dict(counts),unclassified=counts['unclassified'],
                 ledgerSha256=hashlib.sha256(ledger_bytes).hexdigest(),qualification='NOT_QUALIFIED',
                 issuance='DRAFT_NOT_ISSUED',healthScore=None)
-    (out/'summary.json').write_bytes(canonical(report))
+    publish_packet(out,{'identity-ledger-draft.json':ledger_bytes,
+                        'profiles.jsonl':b''.join(map(canonical,profiles)),
+                        'summary.json':canonical(report)})
     print('DEX02_LEDGER_DRAFT_PASS',json.dumps(report),flush=True)
     return report
 

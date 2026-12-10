@@ -105,6 +105,58 @@ class LedgerContract(unittest.TestCase):
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 
+class GitDraftBootstrapContract(unittest.TestCase):
+    def test_draft_bootstrap_publishes_only_exact_external_evidence(self):
+        import hashlib
+        import json
+        import shutil
+        import sqlite3
+        import subprocess
+        import sys
+        from pathlib import Path
+        from test_dex import GenesisContract
+        fx=GenesisContract();self.addCleanup(fx.doCleanups);fx.setUp()
+        fx.scan()
+        original=fx.base/'result'/'registry.sqlite3'
+        original_hash=hashlib.sha256(original.read_bytes()).hexdigest()
+        def bootstrap(registry,out):
+            return subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('ledger_genesis.py')),
+                '--repo',str(fx.root),'--registry',str(registry),'--out',str(out)],capture_output=True,text=True)
+        denied=fx.root/'must-not-write-draft'
+        held=bootstrap(original,denied)
+        self.assertNotEqual(held.returncode,0)
+        self.assertIn('outside the checkout',held.stderr);self.assertFalse(denied.exists())
+
+        out=fx.base/'fresh-draft'
+        result=bootstrap(original,out)
+        self.assertEqual(result.returncode,0,result.stderr)
+        files={f.name:f.read_bytes() for f in out.iterdir()}
+        self.assertEqual(set(files),{'identity-ledger-draft.json','profiles.jsonl','summary.json'})
+        summary=json.loads(files['summary.json']);ledger=json.loads(files['identity-ledger-draft.json'])
+        self.assertEqual(summary['ledgerSha256'],hashlib.sha256(files['identity-ledger-draft.json']).hexdigest())
+        self.assertEqual((ledger['status'],summary['qualification'],summary['issuance']),
+                         ('DRAFT_NOT_ISSUED','NOT_QUALIFIED','DRAFT_NOT_ISSUED'))
+        self.assertEqual(len(ledger['records']),summary['inventoryCount'])
+        self.assertEqual(bootstrap(original,out).returncode,0)
+        self.assertEqual({f.name:f.read_bytes() for f in out.iterdir()},files)
+        partial=fx.base/'partial';partial.mkdir();(partial/'summary.json').write_bytes(files['summary.json'])
+        held=bootstrap(original,partial)
+        self.assertNotEqual(held.returncode,0)
+        self.assertEqual([f.name for f in partial.iterdir()],['summary.json'])
+        for label,table,column,value,where,error in (
+                ('wrong-snapshot','snapshot','tree_id','f'*40,'1=1','Registry snapshot mismatch'),
+                ('wrong-blob','cells','oid','f'*40,"path='tools/demo/a.js'",'Registry object mismatch'),
+                ('wrong-id','cells','id',str(uuid.uuid4()),"path='tools/demo/a.js'",'Genesis identity mismatch')):
+            duplicate=fx.base/(label+'.sqlite3');shutil.copyfile(original,duplicate)
+            with sqlite3.connect(duplicate) as conn:
+                conn.execute(f'UPDATE {table} SET {column}=? WHERE {where}',(value,))
+            target=fx.base/label;held=bootstrap(duplicate,target)
+            with self.subTest(control=label):
+                self.assertNotEqual(held.returncode,0)
+                self.assertIn(error,held.stderr);self.assertFalse(target.exists())
+        self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(),original_hash)
+
+
 class GitRetirementContract(unittest.TestCase):
     def test_new_tombstones_bind_exact_retirement_edge(self):
         import json
