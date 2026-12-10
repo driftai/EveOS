@@ -26,6 +26,23 @@ async function legacyTextMigration(check){
   const visible=await storage.loadText(key);
   await storage._writeQueue[key];
   check('core-text-migration-retires-exact-acknowledged-source',visible===legacy&&await db.get(physical)===legacy&&localStorage.getItem(key)===null);
+  await db.remove(physical);
+  localStorage.setItem(key,legacy);
+  const setIf=db.setIf,changeSource=()=>localStorage.setItem(key,winner);
+  db.setIf=async function(k,...args){
+   const saved=await setIf.call(this,k,...args);
+   if(k===physical&&saved){
+    storage._setStatus({backend:'localstorage',degraded:true});
+    window.addEventListener('eve:storage-backend',changeSource,{once:true});
+   }
+   return saved;
+  };
+  try {
+   await storage.loadText(key);
+   await storage._writeQueue[key];
+   check('core-text-migration-preserves-source-changed-by-status-listener',
+    await db.get(physical)===legacy&&localStorage.getItem(key)===winner);
+  } finally {db.setIf=setIf;window.removeEventListener('eve:storage-backend',changeSource);}
  } finally {db.get=get;localStorage.removeItem(key);await db.remove(physical);}
 }
 async function legacyJsonMigration(check){

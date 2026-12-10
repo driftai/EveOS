@@ -42,7 +42,7 @@
             if (!current() || !await db.setIf(physical,legacy.value,value=>current()&&same(value),
                 {requireSelectionAdmission:true})) return false;
             return runtime.withAcknowledgedLocalGuard(db, () => current() && storage._finishAcknowledgedJson(
-                storageKey,[legacy.key],options.mirrorLocalKey,options.mirrorValue,options.mirrorPruneRatio || 0.1),intent,physical);
+                storageKey,[legacy.key],options.mirrorLocalKey,options.mirrorValue,options.mirrorPruneRatio || 0.1,current),intent,physical);
         }).catch(() => false);
     }
 

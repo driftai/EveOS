@@ -208,10 +208,14 @@
             } catch { return held('legacy-owner-unavailable'); }
         },
 
-        _finishAcknowledgedJson: function (storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, pruneRatio) {
+        _finishAcknowledgedJson: function (storageKey, cleanupLocalKeys, mirrorLocalKey, mirrorValue, pruneRatio, stillCurrent) {
             this._setStatus({ backend:'indexeddb', indexeddbAvailable:true, degraded:false, reason:'' });
-            delete this._memoryFallback[storageKey];
+            // Status listeners and mirror quota recovery can run synchronously.
+            if (stillCurrent && !stillCurrent()) return false;
+            if (!stillCurrent) delete this._memoryFallback[storageKey];
             if (mirrorLocalKey) this._writeLocalJson(mirrorLocalKey, mirrorValue, pruneRatio);
+            if (stillCurrent && !stillCurrent()) return false;
+            if (stillCurrent) delete this._memoryFallback[storageKey];
             this._removeLocalKeys(cleanupLocalKeys.filter(key => key && key !== mirrorLocalKey));
             return true;
         },

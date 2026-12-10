@@ -303,6 +303,7 @@
     "core-migration-retired-after-durable-ack",
     "core-text-migration-retains-competing-owner",
     "core-text-migration-retires-exact-acknowledged-source",
+    "core-text-migration-preserves-source-changed-by-status-listener",
     "core-reject-partial",
     "core-failed-section-absent",
     "core-identical-retry",
