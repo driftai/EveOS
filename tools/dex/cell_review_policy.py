@@ -24,13 +24,23 @@ ROUTE_DATA_PINS = {
 }
 
 
+# Both reviewed versions are correlated: never accept a mix of their blobs.
+_ROUTE_DATA_PIN_SETS = (
+    ROUTE_DATA_PINS,
+    {**ROUTE_DATA_PINS,
+     ROUTE_DATA_PATH:'d7bee60b9800eec7c7077a5252f1869055cb1f8c',
+     'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'35a9c5ec23439da2c46e338203dec7b20291fa56'},
+)
+
+
 def excludes_executable_scope(path, mode, reason, dependencies):
     if mode not in ('100644','100755'):
         return False
     if reason=='documentation-excluded-from-executable-scope':
         return Path(path).suffix.lower() in DOC_FORMATS
     return (mode=='100644' and reason==ROUTE_DATA_EXCLUSION and path==ROUTE_DATA_PATH
-            and all(dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in ROUTE_DATA_PINS.items()))
+            and any(all(dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in pins.items())
+                    for pins in _ROUTE_DATA_PIN_SETS))
 HARD_FINDINGS = {'authority-violation','data-loss','privacy-violation','broken-required-contract'}
 MAX_UNITS = 100000
 
