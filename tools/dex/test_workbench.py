@@ -128,6 +128,14 @@ class Contracts(unittest.TestCase):
                 path=repo/name
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes((source/name).read_bytes())
+            implementation = b'def total(values):\n    result = 0\n    for value in values:\n        if value > 0:\n            result += value * 2\n        else:\n            result -= value\n    return result\n'
+            (repo/'peer_a.py').write_bytes(implementation)
+            (repo/'peer_b.py').write_bytes(b'# offset\n'+implementation)
+            (repo/'contrast.py').write_bytes(implementation.replace(b'* 2',b'* 3'))
+            (repo/'optional_worker.py').write_bytes(b'def run():\n    return "configured worker"\n')
+            (repo/'dispatcher.py').write_bytes(
+                b'import importlib\nimport os\n\ndef dispatch():\n'
+                b'    return importlib.import_module(os.environ["ACTIVE_WORKER"]).run()\n')
             cell=repo/'example.py'
             cell.write_bytes(b'x=1\n')
             (repo/'guide.md').write_bytes(b'[source](example.py)\n')
@@ -160,6 +168,18 @@ class Contracts(unittest.TestCase):
                 sys.path.pop(0)
             self.assertEqual(report['producerFixtureEvidence']['fixturePassCount'],1)
             self.assertEqual(report['documentationFileLinks']['passedLinks'],1)
+            groups=json.loads((scorecard/'advisory-candidates.json').read_bytes())['groups']
+            candidates=[group for group in groups if group['kind']=='exact-definition'
+                        and ids['peer_a.py'] in group['members']]
+            self.assertEqual([(group['members'],group['status']) for group in candidates],
+                             [([ids['peer_a.py'],ids['peer_b.py']],'INVESTIGATE')])
+            self.assertEqual(report['advisory']['instrument']['sourceHashes']['structural_measurement.py'],
+                             sha((source/'tools/dex/structural_measurement.py').read_bytes().replace(b'\r\n',b'\n')))
+            rows=[json.loads(row) for row in (scorecard/'cell-scorecard.jsonl').read_bytes().splitlines()]
+            dynamic=next(row for row in rows if row['path']=='optional_worker.py')
+            self.assertEqual(dynamic['relationshipObservations']['incomingFunctionalCandidates'],0)
+            self.assertEqual(dynamic['advisory']['populations']['registered-functional-use'],{'unknown':1})
+            self.assertEqual(dynamic['clauses']['dead-file'],dict(wholeClause='UNKNOWN',denominator=None,score=None))
             pin=sha((scorecard/'summary.json').read_bytes())
             cell.write_bytes(b'x=2\n')
             git(repo,'add','example.py')

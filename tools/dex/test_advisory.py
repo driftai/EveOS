@@ -69,6 +69,36 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(inventory.cells['a.js']['statements']['directlyUnreachable'],1)
         self.assertEqual(set(inventory.measurements),{'a.js'})
 
+    def test_python_definition_candidates_stay_partitioned_and_nonsemantic(self):
+        source = """def settle_total(values):
+    total = 0
+    for value in values:
+        if value > 0:
+            total += value * 2
+        else:
+            total -= value
+    return total
+"""
+        samples = {'alpha.py':source,'beta.py':'# unrelated header\n'+source,
+                   'different.py':source.replace('value * 2','value * 3'),
+                   'test_alpha.py':source,'unsupported.py':'def incomplete(:\n',
+                   'small.py':'def brief():\n    return 1\n'}
+        with SourceInventory(None) as inventory:
+            for name, body in samples.items():
+                inventory.observe(name,SimpleNamespace(path=name),{},body,())
+        rows = {name:dict(path=name,subsystem='fixture',category='test-candidate'
+                          if name.startswith('test_') else 'source-candidate') for name in samples}
+        groups, omitted, counts = candidates(rows,inventory.cells,{'groups':[]})
+        matches = [group for group in groups if group['kind']=='exact-definition']
+        self.assertEqual([(g['members'],g['status']) for g in matches],
+                         [(['alpha.py','beta.py'],'INVESTIGATE')])
+        self.assertEqual([d['line'] for d in matches[0]['definitions']],[1,2])
+        self.assertEqual(dict(counts),{'alpha.py':1,'beta.py':1})
+        self.assertFalse(omitted)
+        self.assertEqual(inventory.cells['different.py']['definitionState'],'MEASURED')
+        self.assertEqual(inventory.cells['unsupported.py']['definitionState'],'PARSE_OR_BUDGET_UNAVAILABLE')
+        self.assertEqual(inventory.cells['small.py']['definitionState'],'NO_ELIGIBLE_DEFINITIONS')
+
     def test_capability_terms_support_synchronization_alias(self):
         self.assertEqual(terms('Where does AudioFlix synchronization persist queued tracks?'),
                          {'audio','flix','sync','persistence','queue','tracks'})

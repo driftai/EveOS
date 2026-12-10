@@ -12,7 +12,7 @@ from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'markdown_fragments.py',
-         'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py',
+         'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
          'qualification_evidence.py','qualification_observations.json')
 GROUP_LIMIT=96
