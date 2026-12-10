@@ -13,12 +13,15 @@ from ledger_genesis import canonical, profiles_from_draft
 from relationships import connected_browser_roles, inspect, literal_browser_roles
 
 SCHEMA = 'eveos.dex.awareness.v1'
+# Graph construction and its identity/classification inputs, not consumers of a built graph.
+GRAPH_ANALYZERS = ('awareness.py','relationships.py','snapshot.py','classification.py','taxonomy.py',
+                   'ledger_genesis.py','ledger.py','identity.py')
+
 
 def analyzer_identity():
     folder=Path(__file__).resolve().parent
-    return hashlib.sha256(canonical({n:hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in (
-        'awareness.py','relationships.py','snapshot.py','invalidation.py','classification.py','taxonomy.py','ledger_genesis.py'
-    )})).hexdigest()
+    return hashlib.sha256(canonical({n:hashlib.sha256((folder/n).read_bytes()).hexdigest()
+                                   for n in GRAPH_ANALYZERS})).hexdigest()
 ALLOWED = {'source-candidate','test-candidate','documentation','configuration',
            'source-fragment','script-candidate','git-hook','legal-document'}
 LIMIT = 512 * 1024

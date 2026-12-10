@@ -145,6 +145,47 @@ class InvalidationRefusalTests(unittest.TestCase):
         self.assertEqual({row['state'] for row in drift['candidates']},{'reassessment-candidate'})
         self.assertEqual((drift['qualification'],drift['completeness']),('NOT_QUALIFIED','UNPROVEN'))
 
+
+    def test_graph_producer_identity_is_not_the_comparator_revision(self):
+        from awareness import GRAPH_ANALYZERS, build_graph
+        from ledger import seed, transition
+        from test_dex import GenesisContract
+        from uuid import uuid5, NAMESPACE_URL
+
+        fx=GenesisContract()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        directory='tools/dex/'
+        files={directory+name for name in (*GRAPH_ANALYZERS,'invalidation.py')}
+        for path in files:
+            fx.write(path,('# Evidence input '+path+'\n').encode())
+        fx.write('left.py',b'left = 1\n')
+        fx.write('right.py',b'right = 2\n')
+        fx.git('add','.')
+        fx.git('commit','-qm','Bound producer and separate consumer')
+        head,tree,entries=snapshot(fx.root,'HEAD')
+        draft=seed(head,tree,entries,{item.path:str(uuid5(NAMESPACE_URL,item.path)) for item in entries})
+
+        def advance(previous,path):
+            fx.write(path,('# Changed '+path+'\n').encode())
+            fx.git('commit','-qam','One cell revision')
+            current,tree,entries=snapshot(fx.root,'HEAD')
+            return transition(previous,current,tree,entries)[0]
+
+        with patch('awareness.__file__',str(fx.root/directory/'awareness.py')):
+            first=build_graph(fx.root,head,draft,None)
+            next_draft=advance(draft,directory+'invalidation.py')
+            next_graph=build_graph(fx.root,'HEAD',next_draft,None)
+            self.assertEqual(first['analyzerIdentity'],next_graph['analyzerIdentity'])
+            change=plan(first,next_graph)
+            self.assertEqual([r['path'] for r in change['candidates']],[directory+'invalidation.py'])
+            latest=advance(next_draft,directory+'ledger.py')
+            latest_graph=build_graph(fx.root,'HEAD',latest,None)
+            self.assertNotEqual(next_graph['analyzerIdentity'],latest_graph['analyzerIdentity'])
+            change=plan(next_graph,latest_graph)
+            self.assertEqual(len(change['changedIds']),len(latest_graph['nodes']))
+            self.assertEqual((change['qualification'],change['completeness']),('NOT_QUALIFIED','UNPROVEN'))
+
     def test_ambiguous_route_and_receipt_identity_are_not_reused(self):
         route=dict(lane='browser',route='/module.js',path='module.js',object='a'*40)
         with self.assertRaisesRegex(ValueError,'Ambiguous storage route bindings'):
