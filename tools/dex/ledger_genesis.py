@@ -269,7 +269,12 @@ def build(root, ref, dbpath, out):
         if db.execute('PRAGMA integrity_check').fetchall()[0][0]!='ok': raise ValueError('Registry integrity failed')
         meta=[tuple(x) for x in db.execute('SELECT commit_id,tree_id,schema_version FROM snapshot')]
         if meta!=[(commit,tree,1)]: raise ValueError('Registry snapshot mismatch')
-        rows={r['path']:dict(r) for r in db.execute('SELECT * FROM cells')}
+        rows = {}
+        for row in db.execute('SELECT * FROM cells'):
+            path = row['path']
+            if path in rows:
+                raise ValueError('Duplicate raw registry path: '+path)
+            rows[path] = dict(row)
     if set(rows)!={e.path for e in entries}: raise ValueError('Registry path coverage mismatch')
     ids, profiles, counts = {}, [], Counter()
     for e in entries:

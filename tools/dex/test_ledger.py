@@ -154,6 +154,16 @@ class GitDraftBootstrapContract(unittest.TestCase):
             with self.subTest(control=label):
                 self.assertNotEqual(held.returncode,0)
                 self.assertIn(error,held.stderr);self.assertFalse(target.exists())
+        duplicate=fx.base/'duplicate-path.sqlite3';shutil.copyfile(original,duplicate)
+        with sqlite3.connect(duplicate) as conn:
+            conn.executescript("CREATE TABLE evidence AS SELECT * FROM cells; "
+                "INSERT INTO evidence SELECT * FROM cells WHERE path='tools/demo/a.js'; "
+                "DROP TABLE cells; ALTER TABLE evidence RENAME TO cells;")
+            self.assertEqual(conn.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+        target=fx.base/'duplicate-path'
+        held=bootstrap(duplicate,target)
+        self.assertNotEqual(held.returncode,0)
+        self.assertIn('Duplicate raw registry path',held.stderr);self.assertFalse(target.exists())
         self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(),original_hash)
 
 
