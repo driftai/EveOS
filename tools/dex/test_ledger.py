@@ -105,6 +105,53 @@ class LedgerContract(unittest.TestCase):
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 
+class GitRetirementContract(unittest.TestCase):
+    def test_new_tombstones_bind_exact_retirement_edge(self):
+        import json
+        from ledger_genesis import canonical, reconcile_branches
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+        fx=GenesisContract();self.addCleanup(fx.doCleanups);fx.setUp()
+        path='tools/demo/a.js'; transient='tools/demo/transient.js'
+        genesis=snapshot(fx.root)
+        base=seed(*genesis,{e.path:str(uuid.uuid4()) for e in genesis[2]})
+        fx.write(path,b'export const evolved = 4;\n')
+        fx.write(transient,b'export const temporary = 1;\n')
+        fx.git('add','--',path,transient);fx.git('commit','-qm','Revise and create cells')
+        revised,_=transition(base,*snapshot(fx.root))
+        fx.git('rm','-q','--',path,transient);fx.git('commit','-qm','Retire both cells')
+        left,_=transition(revised,*snapshot(fx.root))
+        fx.git('switch','-q','--detach',base['commit'])
+        fx.write('tools/demo/b.js',b'export const changed = 2;\n')
+        fx.git('commit','-qam','Evolve separate cell')
+        right,_=transition(base,*snapshot(fx.root))
+        fx.git('merge','--no-ff','-qm','Reconcile histories',left['commit'])
+        merged=snapshot(fx.root)[0]
+        paths=[fx.base/(label+'.json') for label in ('base','left','right')]
+        for file,draft in zip(paths,(base,left,right)):
+            file.write_bytes(canonical(draft))
+        good=fx.base/'good'
+        reconcile_branches(fx.root,*paths,merged,good)
+        rows=json.loads((good/'identity-ledger-draft.json').read_bytes())['records']
+        self.assertEqual({row['path'] for row in rows if row['state']=='retired'},{path,transient})
+        proof=json.loads((good/'summary.json').read_bytes())['retirementWitnesses']
+        self.assertEqual({(item['side'],item['path'],item['retiredCommit'],item['lastPresentCommit']) for item in proof},
+                         {('left',name,left['commit'],revised['commit']) for name in (path,transient)})
+        invented=dict(left,records=[dict(row,id=str(uuid.uuid4())) if row['path']==transient else row for row in left['records']])
+        paths[1].write_bytes(canonical(invented))
+        with self.assertRaisesRegex(ValueError,'Retirement of a branch-born cell'):
+            reconcile_branches(fx.root,*paths,merged,fx.base/'invented')
+        self.assertFalse((fx.base/'invented').exists())
+        uid=next(row['id'] for row in base['records'] if row['path']==path)
+        for i,changes in enumerate(({'oid':'f'*40},{'retired':right['commit']},{'path':'tools/demo/untracked.js'},{'mode':'100755'})):
+            bad=dict(left,records=[dict(r,**changes) if r['id']==uid else r for r in left['records']])
+            paths[1].write_bytes(canonical(bad));output=fx.base/f'bad-{i}'
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError,'Retirement'):
+                    reconcile_branches(fx.root,*paths,merged,output)
+                self.assertFalse(output.exists())
+
+
 class GitRestorationContract(unittest.TestCase):
     def test_reconcile_accepts_only_continuous_exact_restoration_before_revision(self):
         import hashlib
@@ -179,6 +226,33 @@ class GitRestorationContract(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         evolved=(latest/'identity-ledger-draft.json').read_bytes()
         self.assertEqual(json.loads(evolved),left)
+        summary=json.loads((latest/'summary.json').read_bytes())
+        self.assertEqual((summary['parent'],summary['priorLedgerSha256'],summary['ledgerSha256']),
+                         (restored_commit,restored_pin,hashlib.sha256(evolved).hexdigest()))
+        self.assertEqual(summary['events'],{'revise':1})
+        self.assertEqual((summary['identityIssuance'],summary['publicationQualification']),('DRAFT_NOT_ISSUED','HELD'))
+        self.assertEqual([row['kind'] for row in json.loads((latest/'lineage-advance-events.json').read_bytes())],['revise'])
+        # Test completeness of the supported method, not broader admission or Genesis scope.
+        invalid=fx.base/'invalid-prior.json'
+        for label,change,error in (
+                ('wrong-object',{'oid':'f'*40},'Ledger object mismatch'),
+                ('wrong-mode',{'mode':'100755'},'Ledger object mismatch'),
+                ('missing-active',None,'Ledger path coverage mismatch')):
+            candidate=dict(restored,records=[(dict(row,**change) if row['id']==uid else row)
+                for row in restored['records'] if change is not None or row['id']!=uid])
+            raw=canonical(candidate);invalid.write_bytes(raw)
+            bad,artifact=advance(label,invalid,left['commit'],hashlib.sha256(raw).hexdigest())
+            self.assertNotEqual(bad.returncode,0);self.assertIn(error,bad.stderr+bad.stdout)
+            self.assertFalse(artifact.exists())
+        duplicate=('--restore',uid,new,'--restore',uid,new)
+        bad,artifact=advance('duplicate-lineage',paths[0],restored_commit,prior_pin,duplicate)
+        self.assertNotEqual(bad.returncode,0)
+        self.assertIn('Duplicate explicit transition source',bad.stderr+bad.stdout)
+        self.assertFalse(artifact.exists())
+        bad,artifact=advance(fx.root/'not-an-external-draft',verified_restore,left['commit'],restored_pin)
+        self.assertNotEqual(bad.returncode,0)
+        self.assertIn('evidence must be outside the checkout',bad.stderr+bad.stdout)
+        self.assertFalse(artifact.exists())
         result,_ = advance('draft-evolved',verified_restore,left['commit'],restored_pin)
         self.assertEqual(result.returncode,0,result.stderr)
         result,_ = advance('draft-evolved',paths[0],restored_commit,prior_pin,('--restore',uid,new))

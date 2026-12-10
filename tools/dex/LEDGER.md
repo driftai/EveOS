@@ -35,6 +35,13 @@ A final match without this history, intervening removal, move or mode change,
 and competing revisions remain held. Git verifies file history, not owner
 approval or durable identity authority.
 
+A retirement first claimed on one side must bind that branch's exact removal
+commit, previous file mode and blob, and uninterrupted path history since the
+common record or deterministic branch birth. A tombstone is absent from the
+tip tree, so a matching tip inventory alone does not verify it. Complex
+retirement histories after moves, type changes or split/merge births remain
+held for explicit lineage evidence.
+
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
 external draft. Explicit `--move FROM TO` and `--restore ID PATH` use the same
