@@ -397,6 +397,19 @@ class AdvisorySnapshotTests(unittest.TestCase):
         self.assertEqual(result['authority'],'PRODUCER_ADVISORY')
         self.assertEqual(result['findings'][0]['consumerCandidates'][0]['id'],'consumer')
         self.assertEqual(result,review(self.repo,view,plan,self.root))
+        interface=dict(item,key='fixture-interface',clause='contract-divergence',disposition='compatible-interface',
+                       confidence='bounded-static',cells=[binding,dict(path='fixture/consumer.js',revision='r-consumer')])
+        interface_scope=dict(scope,items=[interface])
+        plan.write_bytes(canonical(interface_scope))
+        compared=review(self.repo,view,plan,self.root)
+        self.assertEqual(compared['findings'][0]['state'],'SUPPORTED_FINDING')
+        self.assertEqual((compared['authority'],compared['admission']),('PRODUCER_ADVISORY','HELD'))
+        for invalid in (dict(interface,cells=[binding]),dict(interface,confidence='unknown'),
+                        dict(interface,clause='dup-code')):
+            plan.write_bytes(canonical(dict(scope,items=[invalid])))
+            with self.assertRaisesRegex(ValueError,'Bounded compatibility'):
+                review(self.repo,view,plan,self.root)
+        plan.write_bytes(canonical(scope))
         evidence.write_bytes(b'{"altered": true}')
         with self.assertRaisesRegex(ValueError,'digest differs'):
             review(self.repo,view,plan,self.root)

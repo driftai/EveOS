@@ -8,7 +8,7 @@ from snapshot import git
 
 SCHEMA='eveos.dex.advisory-review-plan.v1'
 DISPOSITIONS={'intentional-redundancy','complementary','compatibility-preservation','avoidable-duplication',
-              'confirmed-supersession','fragmented-ownership','contract-divergence','unresolved'}
+              'confirmed-supersession','fragmented-ownership','contract-divergence','compatible-interface','unresolved'}
 CONFIDENCE={'bounded-static','observed-fixture','unknown'}
 SUPPORTED_FINDINGS={'avoidable-duplication','confirmed-supersession','fragmented-ownership','contract-divergence'}
 
@@ -80,6 +80,11 @@ def build(repo, view, plan, evidence_root):
         require(item['confidence']!='observed-fixture' or tests,'Fixture claims require exact tracked test sources')
         repair=item.get('remediation')
         disposition=item['disposition']
+        if disposition=='compatible-interface':
+            require(clause=='contract-divergence' and len(cells)>=2
+                    and item['confidence']!='unknown' and not repair
+                    and (group is None or groups[group]['kind'] in ('shared-api-literal','boolean-signal-contract')),
+                    'Bounded compatibility requires an exact interface comparison, not whole-clause closure')
         state=('REMEDIATION_REQUIRED' if disposition in SUPPORTED_FINDINGS else
                'INVESTIGATED_UNRESOLVED' if disposition=='unresolved' else 'SUPPORTED_FINDING')
         if repair:
