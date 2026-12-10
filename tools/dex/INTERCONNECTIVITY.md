@@ -28,6 +28,9 @@ it does not authenticate the proposal, traverse it as a runtime context or
 establish applicability for a whole clause. `advisory-cell` and
 `advisory-impact` surface the exact mounts and proposal exclusions side by
 side as review inputs, not as a test prescription or removal decision.
+`compare-advisory` compares registered mounts and lane declarations only when
+both snapshots expose exact registration. It does not carry runtime outcomes or
+interpret missing registration evidence as a removed dependency.
 
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. Detaching a

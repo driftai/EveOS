@@ -60,6 +60,25 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(evidence['registeredFixtureMounts'][0]['role'],'mounted-dependency')
         self.assertEqual(evidence['scope'],'REVIEW_INPUTS_ONLY_NOT_WHOLE_CLAUSE_APPLICABILITY')
 
+    def test_fixture_context_continuity_reopens_changed_mount_not_unrelated_lane(self):
+        from advisory_query import registered_fixture_context_changes
+        from types import SimpleNamespace
+        def snapshot(revision, caps):
+            first=dict(lane='store',id='fixture:store',declaredLaneCapabilities=caps,
+                       mounts=[dict(route='/probe.js',path='shared/probe.js',object=dict(mode='100644',oid=revision))])
+            second=dict(lane='backup',id='fixture:backup',declaredLaneCapabilities=['backup'],
+                       mounts=[dict(route='/probe.js',path='shared/backup.js',object=dict(mode='100644',oid='steady'))])
+            return SimpleNamespace(context_view=dict(fixtureParticipation=
+                dict(state='EXACT_DECLARED_BROWSER_MOUNTS',contexts=[first,second])))
+        before, after=snapshot('old',['browser']),snapshot('new',['browser','reload'])
+        delta=registered_fixture_context_changes(before,after)
+        self.assertEqual([item['lane'] for item in delta['changed']],['store'])
+        self.assertEqual(delta['changedLaneDeclarations'],['store'])
+        self.assertEqual(delta['unchangedCount'],1)
+        self.assertFalse(delta['outcomeEvidenceCarried'])
+        self.assertEqual(registered_fixture_context_changes(SimpleNamespace(context_view={}),after)['state'],
+                         'REGISTRATION_COMPARISON_UNAVAILABLE')
+
     def test_shared_cell(self):
         _,bycell,_,_=context_index(build(fixture()));self.assertEqual(bycell['s'],{'entry:a','entry:b','entry:c'})
     def test_global_call_membership_and_invalidation(self):

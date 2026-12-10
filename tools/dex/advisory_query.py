@@ -226,6 +226,26 @@ def native_contract_changes(earlier, current, *, repo=None):
     return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
 
 
+def registered_fixture_context_changes(earlier, current):
+    """Reuse exact route continuity; fixture registration does not carry qualification."""
+    from invalidation import storage_route_delta
+    reports = [view.context_view.get('fixtureParticipation',{}) for view in (earlier,current)]
+    if any(report.get('state')!='EXACT_DECLARED_BROWSER_MOUNTS' for report in reports):
+        return dict(state='REGISTRATION_COMPARISON_UNAVAILABLE',outcomeEvidenceCarried=False)
+    def bindings(report):
+        return {f"{context['lane']}-route-{index}":
+                dict(lane=context['lane'],route=mount['route'],path=mount['path'],object=mount['object'])
+                for context in report['contexts'] for index,mount in enumerate(context['mounts'],1)}
+    before,after = reports
+    delta = storage_route_delta(bindings(before),bindings(after))
+    def labels(report):
+        return {item['lane']:(item['id'], sorted(item['declaredLaneCapabilities'])) for item in report['contexts']}
+    old,new = labels(before),labels(after)
+    delta['changedLaneDeclarations'] = sorted(lane for lane in old.keys()|new.keys()
+                                               if old.get(lane)!=new.get(lane))
+    return delta
+
+
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
@@ -256,4 +276,6 @@ def compare(repo, earlier, current):
                           refreshedAdvisoryGroups=len(refreshed),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
-                          nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),semanticReuseApproved=0)
+                          nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
+                          registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
+                          semanticReuseApproved=0)
