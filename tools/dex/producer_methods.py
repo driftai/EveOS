@@ -112,6 +112,8 @@ def load_documents(view):
 class ProducerMethods:
     def __init__(self, source, view):
         self.source,self.view=source,view
+        self.python_sizes={e.path:e.size for e in source.entries if e.path.endswith('.py')
+                           and e.mode in ('100644','100755') and e.size is not None}
         paths={path for candidate,rule in CATALOGS.items() for path in (candidate,rule[0])}
         entries=[entry for entry in source.entries if entry.path in paths
                  and entry.mode in ('100644','100755')]
@@ -190,7 +192,7 @@ class ProducerMethods:
                     or consumer.suffix!='.py' or consumer.parent!=parts.parent):
                 continue
             oid=self.source.exact.get(path,{}).get('oid')
-            if not oid or oid!=candidate['revision'] or int(git(self.source.arguments[0],'cat-file','-s',oid))>262144:
+            if not oid or oid!=candidate['revision'] or self.python_sizes.get(path,262145)>262144:
                 continue
             for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True):
                 key=f'local-use-{len(subjects)+1}'
@@ -227,8 +229,8 @@ class ProducerMethods:
         subjects.update(call_roles)
         owners=(*owners,*call_policy)
         if path.endswith('.py') and hasattr(self,'source') and (obj:=self.source.exact.get(path,{})).get('mode') in ('100644','100755'):
-            repo=self.source.arguments[0] if hasattr(self.source,'arguments') else None
-            if repo is not None and int(git(repo,'cat-file','-s',obj['oid']))<=262144:
+            if self.python_sizes.get(path,262145)<=262144:
+                repo=self.source.arguments[0]
                 from relationships import explicit_unittest_methods
                 tests=explicit_unittest_methods(git(repo,'cat-file','blob',obj['oid']))
                 if tests:
@@ -237,8 +239,7 @@ class ProducerMethods:
                         observation('PASS',f'{len(tests)} written unittest method(s), examples: {examples}. '
                                     'Test discovery, execution, outcomes and responsibility remain separate.'))
                     owners=(*owners,'tools/dex/relationships.py')
-        docs = PurePosixPath(path).suffix.lower()=='.md'
-        if docs:
+        if docs:=PurePosixPath(path).suffix.lower()=='.md':
             subjects.update(self.documentation_discovery(path))
         return proposed(path,'categorization',*owners,*(DOCUMENTATION_POLICY if docs else ()),subjects=subjects)
 

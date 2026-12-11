@@ -297,17 +297,17 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertTrue(completed['complete'])
         self.assertEqual(completed['obligationsStillMissing'],0)
         self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
-        # The fixture catalog's owner is pinned; the current qualification adapter is not.
+        # Both actual catalog relationships are pinned; neither establishes execution or admission.
         for kind in ('categorization','structural-hygiene'):
             ready={cell['path'] for row in completed['packets'] for cell in
                    json.loads((self.output/row['path']/'packet.json').read_bytes())['cells']
                    if cell['clauses'][kind]['disposition']=='READY_FOR_REVIEW'}
-            self.assertEqual(ready,{'tools/fixtures/catalog.json'})
+            self.assertEqual(ready,{'tools/fixtures/catalog.json','tools/dex/qualification_observations.json'})
         self.assertEqual(completed['dispositionsByClause']['dead-code']['UNRESOLVED'],completed['activeCells'])
         new=build(self.repo,self.head,self.ledger,sha(self.ledger.read_bytes()),self.root/'updated.sqlite3',
                   producer_runs=[(self.output,completed['producerManifestSha256'])])
         self.assertEqual(new['unassessedClauses'],0)
-        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],2)
+        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],4)
         self.assertEqual(new['independentlyAdmittedCells'],0)
         replay=self.execute()
         self.assertFalse(any(row['created'] for row in replay['packets']))

@@ -273,6 +273,32 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'is not fresh'):
             qualified_release(canonical(dict(completed,gates=completed['gates'][::-1])),head,tree,chain)
 
+    def test_producer_python_scope_reuses_exact_git_size_and_refuses_large_or_foreign_sources(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from producer_methods import ProducerMethods
+        from snapshot import git
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root)
+            for path,contents in (('selector.py','def select(): return 1'),
+                                  ('caller.py','from selector import select\ndef run(): return select()'),
+                                  ('large.py','#'+'x'*262145)):
+                (root/path).write_text(contents)
+            git(root,'add','selector.py','caller.py','large.py');git(root,'commit','-qm','Python source sizes')
+            _,_,entries=snapshot(root)
+            exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+            relation=lambda name,revision:dict(path=name,revision=revision,relationship='python-import-candidate')
+            view=SimpleNamespace(artifact=lambda _:b'{}',relationship_rows=lambda *args:[
+                relation('caller.py',exact['caller.py']['oid']),relation('large.py',exact['large.py']['oid']),
+                relation('caller.py','f'*40),relation('missing.py','x'*40)])
+            methods=ProducerMethods(SimpleNamespace(entries=entries,exact=exact,arguments=(root,),asset_manifest={}),view)
+            with patch('producer_methods.git',wraps=git) as read:
+                subjects,_=methods.categorical_call_observations(dict(id='cell',path='selector.py'))
+            self.assertEqual([(unit,data[0],data[2]['result']) for unit,data in subjects.items()],
+                             [('local-use-1','caller.py','PASS')])
+            self.assertEqual([call.args for call in read.call_args_list],
+                             [(root,'cat-file','blob',exact['caller.py']['oid'])])
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch
