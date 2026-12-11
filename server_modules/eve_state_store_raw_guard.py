@@ -156,9 +156,8 @@ def _layout_record(raw, spec):
     return raw if isinstance(raw, dict) and raw.get(spec[0]) == spec[1] else {}
 
 
-def _bookmark_location(parts, rows, counts):
+def _owner_location(cursor, rows, counts):
     # Physical containment and the writer's declared owner data both matter.
-    cursor = Path(*parts).parent.parent
     folders = []
     while cursor.parent.name == 'folders':
         folders.append(cursor)
@@ -198,7 +197,28 @@ def _bookmark_location(parts, rows, counts):
     return ws,cat,parent
 
 
-def observe_bookmark_targets(detached, expected_fingerprint):
+def _physical_card_folder_observations(rows, counts, untyped):
+    # Keep component tuples; never concatenate a legacy Quick Pins key.
+    markers = defaultdict(list)
+    for path,record in rows.items():
+        spec = layout(path.parts)
+        if spec not in (CARD,FOLDER):
+            continue
+        ws,cat = _exact_text(record.get('workspaceId')), _exact_text(record.get('categoryName'))
+        fid = _exact_text(record.get('id')) if spec==FOLDER else None
+        if ws and cat and (spec==CARD or fid):
+            markers[('folder' if spec==FOLDER else 'card',ws,cat,fid)].append(path)
+    result=[]
+    for (kind,ws,cat,fid),paths in sorted(markers.items()):
+        state='AMBIGUOUS' if len(paths)>1 else 'UNRESOLVED'
+        if len(paths)==1 and not untyped and _owner_location(paths[0].parent,rows,counts)==(ws,cat,fid):
+            state='OBSERVED'
+        result.append(dict(targetType=kind,workspaceId=ws,categoryName=cat,folderId=fid,
+                           state=state,recognizedPhysicalRecords=len(paths)))
+    return result
+
+
+def observe_detached_target_owners(detached, expected_fingerprint):
     """Inspect exact physical owner evidence from an already detached Store copy.
 
     No selection, repair, write, or target authority. A returned location is an
@@ -230,13 +250,13 @@ def observe_bookmark_targets(detached, expected_fingerprint):
                 key=_exact_text(bookmark.get('id')) if isinstance(bookmark,dict) else None
                 if key and _extensions(record,BOOKMARK) is not None: targets[key].append((rel,bookmark))
                 else: untyped+=1
-            elif spec is None and rel.parts[0]=='tabs':
+            elif spec is None and rel.parts[0].casefold()=='tabs':
                 untyped+=1  # Unsupported owner layout, never an inferred target.
         result={}
         for target,records in sorted(targets.items()):
             locations=[]
             for rel,bookmark in records:
-                location=_bookmark_location(rel.parts,parents,counts)
+                location=_owner_location(rel.parent.parent,parents,counts)
                 if (location is not None
                         and (bookmark.get('workspace'),bookmark.get('category'),bookmark.get('folderId'))==location
                         and rel.name==build_bookmark_filename(bookmark,category_name=location[1])):
@@ -249,4 +269,6 @@ def observe_bookmark_targets(detached, expected_fingerprint):
             result[target]=dict(state=state,recognizedPhysicalRecords=len(records),locations=locations)
         require(not exists(txn.control) and txn.snapshot(detached)==expected_fingerprint,
                 'Detached bookmark observation changed')
-        return dict(fingerprint=expected_fingerprint,targets=result,untypedRecords=untyped,authority='NOT_ASSERTED')
+        owners=_physical_card_folder_observations(parents,counts,untyped)
+        return dict(fingerprint=expected_fingerprint,targets=result,typedPhysicalOwners=owners,
+                    legacyKeyCompatibility='NOT_EVALUATED',untypedRecords=untyped,authority='NOT_ASSERTED')

@@ -82,6 +82,10 @@ record with contradictory ancestry remains unresolved and is not discarded.
 An unsupported legacy layout withholds affirmative identity. A pin ID cannot
 supply a bookmark ID. This is an isolated observation, not authority to select,
 adopt, repair or settle a Store.
+Card and folder observations expose physical workspace, category and folder
+components separately, including supported empty cards and bookmark-free folders.
+A name containing the legacy delimiter can still describe a physical owner; this
+view does not decide whether the current Quick Pins key represents it.
 
 ## Verification and rollback
 

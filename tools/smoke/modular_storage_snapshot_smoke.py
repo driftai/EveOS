@@ -192,7 +192,7 @@ class RawGuardContracts(unittest.TestCase):
     def test_detached_bookmark_observation_keeps_global_id_ambiguity(self):
         from modular_storage_transaction_smoke import fixture
         from server_modules import eve_state_store_io_write as writer, eve_state_store_runtime as runtime
-        from server_modules.eve_state_store_raw_guard import observe_bookmark_targets
+        from server_modules.eve_state_store_raw_guard import observe_detached_target_owners
         from server_modules.eve_state_store_snapshot import copy_verified
         from server_modules.eve_state_store_transaction import Transaction, root_lock
 
@@ -205,7 +205,9 @@ class RawGuardContracts(unittest.TestCase):
         links[3].update(id=links[2]['id'],category=links[2]['category'])
         links[6].update(id=links[5]['id'],workspace='other',category=links[5]['category'])
         data['config']['workspaces'].append({'id':'other','name':'Other','icon':'O','subTabs':[]})
-        data['folders']={'main::Card 0':{'nodes':[{'id':'inner','name':'Inner','parentId':None,'order':0}]}}
+        node={'id':'inner','name':'Inner','parentId':None,'order':0}
+        data['folders']={'main::Card 0':{'nodes':[node]},'main::Folder::Only':{'nodes':[dict(node)]}}
+        payload['library']['categories']={'main::Empty Card':{'entries':[]}}
         data['pins']=[{'id':'pin-only','targetType':'bookmark','targetId':links[4]['id'],'scopeType':'tab'}]
         root=self.root
         writer.write_modular_state_full(payload,store_root=root,meta_dir=root/'_meta',tabs_dir=root/'tabs',
@@ -215,9 +217,16 @@ class RawGuardContracts(unittest.TestCase):
         with root_lock(root):
             txn=Transaction(root); source=txn.snapshot(root)
             copy_verified(root,detached,source,txn)
-        observed=observe_bookmark_targets(detached,source)
+        observed=observe_detached_target_owners(detached,source)
         targets=observed['targets']
         self.assertEqual(observed['authority'],'NOT_ASSERTED')
+        self.assertEqual(observed['legacyKeyCompatibility'],'NOT_EVALUATED')
+        typed={(v['targetType'],v['workspaceId'],v['categoryName'],v['folderId']):v['state']
+               for v in observed['typedPhysicalOwners']}
+        self.assertEqual(typed['card','main','Empty Card',None],'OBSERVED')
+        self.assertEqual(typed['card','main','Folder::Only',None],'OBSERVED')
+        self.assertEqual(typed['folder','main','Folder::Only','inner'],'OBSERVED')
+        self.assertEqual(typed['folder','main','Card 0','inner'],'OBSERVED')
         self.assertNotIn('pin-only',targets)
         self.assertEqual((targets['typed-0']['state'],targets['typed-0']['recognizedPhysicalRecords']),('AMBIGUOUS',2))
         self.assertEqual({(p['categoryName'],p['folderId']) for p in targets['typed-0']['locations']},
@@ -232,7 +241,7 @@ class RawGuardContracts(unittest.TestCase):
         original_folder=inner.read_bytes(); invalid=json.loads(original_folder)
         invalid['parentId']='not-the-physical-parent'
         inner.write_text(json.dumps(invalid),encoding='utf-8')
-        invalid_ancestry=observe_bookmark_targets(detached,scan(detached))['targets']['typed-0']
+        invalid_ancestry=observe_detached_target_owners(detached,scan(detached))['targets']['typed-0']
         self.assertEqual((invalid_ancestry['state'],invalid_ancestry['recognizedPhysicalRecords']),('UNRESOLVED',2))
         self.assertEqual([v['categoryName'] for v in invalid_ancestry['locations']],['Card 1'])
         inner.write_bytes(original_folder)
@@ -241,18 +250,19 @@ class RawGuardContracts(unittest.TestCase):
         contradiction['bookmark']['folderId']='inner'
         unique.write_text(json.dumps(contradiction),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'fingerprint changed'):
-            observe_bookmark_targets(detached,source)
-        conflict=observe_bookmark_targets(detached,scan(detached))['targets']['typed-4']
+            observe_detached_target_owners(detached,source)
+        conflict=observe_detached_target_owners(detached,scan(detached))['targets']['typed-4']
         self.assertEqual((conflict['state'],conflict['locations']),('UNRESOLVED',[]))
         unique.write_bytes(prior)
         unsupported=self.file(detached,'tabs/competing-unsupported/tab.json',
             {'schema':'legacy-or-future','id':'main','name':'Main'})
-        unclear=observe_bookmark_targets(detached,scan(detached))
+        unclear=observe_detached_target_owners(detached,scan(detached))
         self.assertEqual(unclear['untypedRecords'],1)
         self.assertEqual(unclear['targets']['typed-4']['state'],'UNRESOLVED')
+        self.assertFalse(any(owner['state']=='OBSERVED' for owner in unclear['typedPhysicalOwners']))
         unsupported.unlink()
         self.file(detached,unique.relative_to(detached).with_name('old-key.json'),{'id':'legacy-owner-id'})
-        legacy=observe_bookmark_targets(detached,scan(detached))
+        legacy=observe_detached_target_owners(detached,scan(detached))
         self.assertEqual(legacy['untypedRecords'],1)
         self.assertNotIn('legacy-owner-id',legacy['targets'])
         self.assertEqual(legacy['targets']['typed-4']['state'],'UNRESOLVED')
