@@ -134,6 +134,12 @@ Inspect the matching continuity observation for units and affected inputs.
 A comparison without a pinned predecessor may lack an obligation digest.
 An interpretation on a reader cell grants no runtime credit to the fixture.
 
+When a prior scorecard is pinned, the native scorecard uses its verified
+graph for impact comparison. A changed graph analyzer reopens every cell
+with `graph-analyzer-changed`. This alone supplies no evidence that the
+supporting tests changed. Without a prior scorecard, both ledger endpoints
+are inspected by the installed analyzer and historical analyzer drift is unknown.
+
 Staged candidates list `stagedReviewInputs` for each review touched by
 the index, including the exact paths and available prior review pins.
 `priorObligationSha256` refers only to the predecessor. Obtain the successor

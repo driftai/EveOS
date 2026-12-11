@@ -1,4 +1,5 @@
 import copy
+import json
 from pathlib import Path
 import unittest
 from review_workbench import adjudicate, summarize_cells
@@ -214,6 +215,37 @@ class Tests(unittest.TestCase):
         project_reassessments(dict(observations=[dict(pending,prior={})]),legacy,current)
         self.assertIsNone(legacy[0]['independentReassessments'][0]['reviewSha256'])
 
+    def test_bound_graph_and_scorecard_must_agree_with_active_ledger_objects(self):
+        from advisory_query import View
+        from types import SimpleNamespace
+        entry=dict(id='id',path='a.py',mode='100644',oid='a',state='active')
+        draft=dict(records=[entry])
+        view=SimpleNamespace(summary=dict(ledgerSha256='pin'),graph=dict(nodes=[entry]),
+                             rows={'id':dict(entry,revision='a')})
+        self.assertEqual(View.verify_ledger(view,draft,'pin','Test'),{('id','a.py','a','100644')})
+        for field,value in [('path','other.py'),('mode','100755'),('oid','new'),('id','replacement')]:
+            view.graph['nodes']=[dict(entry,**{field:value})]
+            with self.assertRaisesRegex(ValueError,'graph and exact draft'):
+                View.verify_ledger(view,draft,'pin','Test')
+        view.graph['nodes']=[entry]
+        view.rows['id']['revision']='new'
+        with self.assertRaisesRegex(ValueError,'scorecard rows'):
+            View.verify_ledger(view,draft,'pin','Test')
+
+    def test_analyzer_change_alone_does_not_change_test_source(self):
+        from test_awareness import node,graph
+        from invalidation import plan
+        target=node('target','target')
+        test=node('test','test',category='test-candidate')
+        base=graph([test,target],[('test','target','test-reference-candidate')])
+        result=plan(dict(base,analyzerIdentity='earlier'),dict(base,analyzerIdentity='later'))
+        self.assertEqual(set(result['changedIds']),{'target','test'})
+        reasons={row['id']:row['reasons'] for row in result['candidates']}
+        self.assertIn('graph-analyzer-changed',reasons['test'])
+        self.assertNotIn('changed-source-or-relationship',reasons['test'])
+        self.assertNotIn('supporting-evidence-changed',reasons['target'])
+        self.assertIn('supporting-evidence-impact-unverified',reasons['target'])
+
     def test_valid(self):
         self.assertEqual(adjudicate([self.p],[self.c])[0]['reviewState'],'TRIAGED_NOT_PROVEN')
     def test_stale(self):
@@ -287,8 +319,10 @@ class IndependentReviewLifecycle(unittest.TestCase):
         for name,doc in (('scope',scope),('review',review),('authority',authority),('observations',witness)):
             (bundle/(name+'.json')).write_bytes(canonical(doc))
         card=fx.base/'A'
-        run(fx.root,head,ledger,card,advisory=True,
-            review_binding=(bundle,review_pin,bundle/'authority.json',sha(canonical(authority))))
+        from unittest.mock import patch
+        with patch('awareness.analyzer_identity',return_value='a'*64):
+            run(fx.root,head,ledger,card,advisory=True,
+                review_binding=(bundle,review_pin,bundle/'authority.json',sha(canonical(authority))))
 
         def edge(label,restorations=(),*,with_proof=True):
             nonlocal ledger,card
@@ -312,6 +346,9 @@ class IndependentReviewLifecycle(unittest.TestCase):
         fx.write(dependency,b'export const a = 2;\n')
         (fx.root/other).unlink();fx.git('add','--',other)
         pending,_=edge('B');self.assertEqual(pending['reassessmentCandidates'],[cid])
+        impact=json.loads((card/'impact.json').read_bytes())
+        self.assertEqual(set(impact['changedIds']),set(ids.values()))
+        self.assertTrue(all('graph-analyzer-changed' in row['reasons'] for row in impact['candidates']))
         concurrent=historical(pending,ids[other])
         self.assertEqual((concurrent['state'],concurrent['changedDependencies']),
                          ('HISTORICAL_REASSESSMENT_DORMANT',[dependency]))

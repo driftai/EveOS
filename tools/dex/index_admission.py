@@ -78,13 +78,7 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
     require(scorecard_pin,'Current staged preview requires a pinned advisory scorecard')
     view=View(repo,'HEAD',scorecard,scorecard_pin)
     ledger,_,pin=exact_ledger(repo,view.commit,ledger_path)
-    active={(row['id'],row['path'],row['oid'],row['mode']) for row in ledger['records'] if row['state']=='active'}
-    graph=view.graph['nodes']
-    require(view.summary['ledgerSha256']==pin and len(graph)==len(active)==len(view.rows)
-            and active=={tuple(row[key] for key in ('id','path','oid','mode')) for row in graph},
-            'Staged preview graph and exact draft ledger differ')
-    require(active=={(row.get('id'),row.get('path'),row.get('revision'),row.get('mode'))
-                     for row in view.rows.values()}, 'Staged preview scorecard rows and exact draft ledger differ')
+    active=view.verify_ledger(ledger,pin,'Staged preview')
     reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
     stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
     stage=include_historical_contract_peers(view,stage,active)

@@ -69,17 +69,18 @@ def cohort_change_events(previous,current):
     return [dict(path=path) for path in sorted(old.keys()|new.keys()) if old.get(path)!=new.get(path)]
 
 
-def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=None, current_pin=None):
-    """Keep only independently separable historical review hints across scorecards."""
-    if not binding:
-        return dict(state='PREDECESSOR_SCORECARD_NOT_SUPPLIED',hintsRetained=0)
+def predecessor_view(repo,prior,prior_pin,directory,pin):
     from advisory_query import View
-    directory,pin=binding
     require(isinstance(pin,str) and bool(pin),'Predecessor scorecard needs exact digest')
     view=View(repo,prior['commit'],directory,pin)
-    bound={(x['id'],x['path'],x['oid'],x['mode']) for x in prior['records'] if x['state']=='active'}
-    require(view.summary['ledgerSha256']==prior_pin and bound=={cohort_object(row) for row in view.rows.values()},
-            'Predecessor scorecard and exact prior ledger differ')
+    view.verify_ledger(prior,prior_pin,'Predecessor scorecard')
+    return view
+
+
+def inherit_historical_cohorts(view, prior_pin, rows, impacts=None, current_pin=None):
+    if view is None:
+        return dict(state='PREDECESSOR_SCORECARD_NOT_SUPPLIED',hintsRetained=0)
+    pin=view.scorecard_sha256
     events=cohort_change_events(view.rows.values(),rows)
     verified=cohort_lifecycle_events(impacts,prior_pin,current_pin)
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
@@ -93,9 +94,8 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
             row['candidateImpactReasons']=sorted(reasons|set(row.get('candidateImpactReasons',())))
     from cell_review_policy import project_reassessments
     project_reassessments(reviews,rows,current)
-    active=current.keys()
     retired_pending=sum(any(hint.get('pendingChanges',{}).values()) for cid,kinds in verified.items()
-        if cid in view.rows and cid not in active and 'retire' in kinds
+        if cid in view.rows and cid not in current and 'retire' in kinds
         for clause in view.rows[cid]['clauses'].values() for hint in historical_cohort_sources(clause))
     compared=include_historical_cohort_dependencies(view,dict(events=events,affectedCandidates=[]),revised_subjects=True)
     changes={(r['id'],r['clause'],r['scopeFingerprint']):r for r in compared.get('historicalCohortRechecks',())}

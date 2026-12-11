@@ -123,11 +123,11 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
     changed.update(i for e in ea^eb for i in e[:2])
     group_set=lambda g:{(x['kind'],x['key'],tuple(sorted(x['ids']))) for x in g['groups']}
     changed.update(i for _,_,members in group_set(old)^group_set(new) for i in members)
-    if old.get('analyzerIdentity')!=new.get('analyzerIdentity'):
-        changed.update(a.keys()|b.keys())
+    supporting_changed=changed.copy()
+    drift=old.get('analyzerIdentity')!=new.get('analyzerIdentity')
+    if drift: changed.update(ids)
     reviewed=set(responsibility_rechecks)
     if not reviewed<=a.keys()|b.keys(): raise ValueError("Unknown responsibility reassessment cell")
-    supporting_changed=changed.copy()
     reasons=defaultdict(set)
     for i in sorted(ids):
         before,after = [g.get(i,{}).get('declaredParentLineage',[]) for g in (a,b)]
@@ -147,7 +147,8 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
     for i in reviewed: reasons[i].add("responsibility-applicability-recheck")
     for i in history: reasons[i].add("verified-linear-lifecycle-impact")
     for i in changed:
-        reasons[i].add('birth' if i not in a else 'retirement' if i not in b else 'changed-source-or-relationship')
+        if drift: reasons[i].add('graph-analyzer-changed')
+        if i in supporting_changed: reasons[i].add('birth' if i not in a else 'retirement' if i not in b else 'changed-source-or-relationship')
     while queue:
         i=queue.popleft()
         for consumer,kind in sorted(reverse[i]):
@@ -166,8 +167,7 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
         ids=set(g['ids'])
         if ids&affected and len(ids)>1:
             for i in ids: reasons[i].add(g['kind'])
-    # A coarse subsystem review is required for births, removals and revisions;
-    # not a proof that all neighbors are affected. Cross-subsystem gaps remain explicit.
+    # A subsystem review is a candidate hint only. Cross-subsystem gaps remain explicit.
     affected_subsystems={n['subsystem'] for i in affected for n in (a.get(i),b.get(i)) if n}
     return dict(schema='eveos.dex.invalidation-plan.v1',oldTree=old['tree'],newTree=new['tree'],
                 comparisonScope='ENDPOINTS_ONLY',

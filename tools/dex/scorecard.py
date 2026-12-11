@@ -322,9 +322,12 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         raw_graph=build_graph(repo,ledger['commit'],ledger,None)
     graph,assets=enrich(repo,raw_graph)
     context = build_contexts(graph)
-    impacts=None
+    impacts=predecessor=None
     if prior:
-        graphs=(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph)
+        if prior_scorecard_binding:
+            from advisory import predecessor_view
+            predecessor=predecessor_view(repo,prior,prior_hash,*prior_scorecard_binding)
+        graphs=(predecessor.graph if predecessor else enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph)
         if prior_merge:
             from ledger_branch_replay import scorecard_merge_impact
             impacts=scorecard_merge_impact(repo,prior_merge,prior_path,prior_hash,ledger_hash,graphs)
@@ -405,7 +408,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if advisory:
         from advisory import attach, inherit_historical_cohorts
         summary['historicalCohortContinuity']=inherit_historical_cohorts(
-            repo,prior,prior_hash if prior is not None else None,rows,prior_scorecard_binding,impacts,ledger_hash)
+            predecessor,prior_hash if prior is not None else None,rows,impacts,ledger_hash)
         reviews=summary['historicalCohortContinuity'].get('independentReviewContinuity',{})
         if reviews.get('reassessmentCandidates'):
             queues['historical-independent-reassessment']=reviews['reassessmentCandidates']

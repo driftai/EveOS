@@ -13,6 +13,16 @@ MAX_SCORECARD_BYTES=96 * 1024 * 1024
 
 
 class View:
+    def verify_ledger(self,ledger,pin,label):
+        active={(row['id'],row['path'],row['oid'],row['mode']) for row in ledger['records'] if row['state']=='active'}
+        graph=self.graph['nodes']
+        require(self.summary['ledgerSha256']==pin and len(graph)==len(active)==len(self.rows)
+                and active=={tuple(row[key] for key in ('id','path','oid','mode')) for row in graph},
+                label+' graph and exact draft ledger differ')
+        require(active=={(row.get('id'),row.get('path'),row.get('revision'),row.get('mode'))
+                         for row in self.rows.values()}, label+' scorecard rows and exact draft ledger differ')
+        return active
+
     def __init__(self, repo, ref, directory, pin=None):
         self.repo=repo
         self.root=directory.absolute()
