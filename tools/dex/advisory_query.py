@@ -369,8 +369,11 @@ def compare(repo, earlier, current):
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     reviews=independent_review_continuity(earlier.rows,current.rows)
     if predecessor_pin:=getattr(earlier,'scorecard_sha256',None):
+        continuity=getattr(current,'summary',{}).get('historicalCohortContinuity',{})
+        same_predecessor=(continuity.get('priorCommit'),continuity.get('priorScorecardSha256'))==(earlier.commit,predecessor_pin)
+        restored=continuity.get('independentReviewContinuity',{}).get('verifiedRestoredTargets',()) if same_predecessor else ()
         reviews=retain_pending_independent_reviews(reviews,earlier.summary,current.rows,
-                                                   commit=earlier.commit,scorecard=predecessor_pin)
+                                                   commit=earlier.commit,scorecard=predecessor_pin,verified_restorations=restored)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())

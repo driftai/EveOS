@@ -125,7 +125,9 @@ def reviewed_scopes(rows):
 
 
 def independent_review_impact_reasons(observation):
-    if observation['state']=='HISTORICAL_REASSESSMENT_REQUIRED':
+    if observation['state']==INDEPENDENT_PENDING:
+        if observation.get('verifiedTargetRestoration'):
+            yield 'historical-independent-review-restored-target:'+observation['clause']
         for field,reason in (('changedDependencies','input'),('verifiedPresenceInputs','presence')):
             if observation.get(field):
                 yield 'historical-independent-review-'+reason+':'+observation['clause']
@@ -140,10 +142,16 @@ def merge_review_reassessments(candidates, rechecks, *, exact_reasons=False):
     return [queue[cid] for cid in sorted(queue)]
 
 
-def pending_independent_review_rows(summary):
+INDEPENDENT_PENDING='HISTORICAL_REASSESSMENT_REQUIRED'
+INDEPENDENT_DORMANT='HISTORICAL_REASSESSMENT_DORMANT'
+INDEPENDENT_UNVERIFIED='HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED'
+
+
+def pending_independent_review_rows(summary, *, include_dormant=False):
     continuity=summary.get('historicalCohortContinuity',{}).get('independentReviewContinuity',{})
+    states=(INDEPENDENT_PENDING,INDEPENDENT_DORMANT,INDEPENDENT_UNVERIFIED) if include_dormant else (INDEPENDENT_PENDING,)
     return (row for row in continuity.get('observations',())
-            if row.get('state')=='HISTORICAL_REASSESSMENT_REQUIRED' and row.get('reviewCarried') is False)
+            if row.get('state') in states and row.get('reviewCarried') is False)
 
 
 def staged_review_reassessments(rows, events, *, summary=None):
@@ -220,11 +228,13 @@ def reassessment_covers_obligation(row, evidence, link):
             and impacted<=(evidence['dependencies'].keys()|set(evidence['absentPaths'])))
 
 
-def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard, verified_presence_inputs=()):
-    """Retain queue evidence, never a claim, across an explicitly pinned successor."""
+def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard, verified_presence_inputs=(),
+                                       verified_restorations=()):
+    """Retain unresolved history; only an exact restored identity can reenter the active queue."""
     from cell_review_policy import REASSESSMENT_PINS, reassessment_pins
-    pending='HISTORICAL_REASSESSMENT_REQUIRED'
+    pending=INDEPENDENT_PENDING
     active=current.keys()
+    restored=set()
     def scope_key(row):
         if pins:=reassessment_pins(row.get('prior') or {}):
             return row['cell'],row['clause'],*pins
@@ -232,19 +242,29 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
 
     unique={}
     exact=None
-    for row in pending_independent_review_rows(predecessor):
-        if row.get('cell') not in active:
-            continue
+    for row in pending_independent_review_rows(predecessor,include_dormant=True):
+        cid=row['cell']
         # A pre-provenance report binds its observation, not any unavailable earlier packet.
-        if key:=scope_key(row):
-            if exact is None:
-                exact=review_source_objects(current)
-            changed,unavailable,interrupted=review_input_changes(exact,row['prior'],verified_presence_inputs)
-            unique[key]=dict(row,origin=row.get('origin',dict(commit=commit,scorecardSha256=scorecard,
-                                                            binding='FIRST_AVAILABLE_PENDING_SCORECARD')),
-                             changedDependencies=sorted(set(row['changedDependencies'])|set(changed)),
-                             unavailableDependencies=unavailable,
-                             verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
+        if not (key:=scope_key(row)):
+            continue
+        retained=dict(row,origin=row.get('origin',dict(commit=commit,scorecardSha256=scorecard,
+                                                       binding='FIRST_AVAILABLE_PENDING_SCORECARD')))
+        unique[key]=retained
+        if cid not in active:
+            retained.update(state=INDEPENDENT_DORMANT)
+            continue
+        if row['state']!=pending:
+            if cid not in verified_restorations:
+                retained.update(state=INDEPENDENT_UNVERIFIED)
+                continue
+            restored.add(cid)
+            retained.update(state=pending,verifiedTargetRestoration=True)
+        if exact is None:
+            exact=review_source_objects(current)
+        changed,unavailable,interrupted=review_input_changes(exact,row['prior'],verified_presence_inputs)
+        retained.update(changedDependencies=sorted(set(row['changedDependencies'])|set(changed)),
+                        unavailableDependencies=unavailable,
+                        verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
     for row in report['observations']:
         if row['state']==pending and (key:=scope_key(row)):
             previous_row=unique.pop(key,None)
@@ -254,6 +274,8 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
             row['origin']=(previous_row or {}).get('origin',dict(commit=commit,scorecardSha256=scorecard,
                                                                binding='REVIEW_SOURCE_SCORECARD'))
     report['observations'].extend(row for _,row in sorted(unique.items()))
+    if restored:
+        report['verifiedRestoredTargets']=sorted(restored)
     unresolved={key:row for row in report['observations'] if row['state']==pending and (key:=scope_key(row))}
     if unresolved and exact is None:
         exact=review_source_objects(current)

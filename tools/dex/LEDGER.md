@@ -125,8 +125,13 @@ it changes when verified reasons or unavailable evidence change. Resolution
 requires the same draft identity, clause and declared population, and a current
 positive or absence pin for every impacted path. Matching names and units do
 not prove unchanged meaning; the independent rationale must address it.
-Missing/partial scope or an unrelated link cannot close it. Resolved
-history and its successor witness stay visible. A complete current finding
+Missing/partial scope or an unrelated link cannot close it. An unresolved
+independent review becomes dormant when its target retires. Pinned scorecard
+successors retain the dormant record outside the active review queue. Only a
+verified native restoration of that same ID reopens it; a replacement at the
+same path receives nothing, and a same-ID endpoint without a replay witness
+stays explicitly unverified. A resolved obligation does not reopen merely
+because the target returns. Resolved history and its successor witness stay visible. A complete current finding
 may still be adverse; resolution neither grants correction authority nor
 carries qualification, whole-clause approval, or admission.
 

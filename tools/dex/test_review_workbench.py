@@ -1,4 +1,5 @@
 import copy
+from pathlib import Path
 import unittest
 from review_workbench import adjudicate, summarize_cells
 from clause_evidence import canonical, sha
@@ -37,5 +38,103 @@ class Tests(unittest.TestCase):
         self.cells['a']['evidence']['groups']=[];self.assertRaises(ValueError,summarize_cells,self.cells,[self.p],[])
     def test_determinism(self):
         self.assertEqual(adjudicate([self.p],[self.c]),adjudicate([self.p],[copy.deepcopy(self.c)]))
+
+class IndependentReviewLifecycle(unittest.TestCase):
+    def test_pending_review_survives_target_retirement_without_transferring_by_path(self):
+        import uuid
+        from advisory import METHODS
+        from cell_review import canonical, sha
+        from cell_review_policy import AUTHORITY, SCHEMA, SCOPE
+        from ledger import seed
+        from ledger_genesis import advance_draft
+        from scorecard import SIZE_POLICY, run
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fx=GenesisContract(); fx.setUp(); self.addCleanup(fx.doCleanups)
+        path,dependency='docs/README.md','tools/demo/a.js'
+        guide=(fx.root/path).read_bytes()
+        own=Path(__file__).resolve().parent
+        for name in (*(f'tools/dex/{part}' for part in METHODS),SIZE_POLICY):
+            fx.write(name,(own.parents[1]/name).read_bytes())
+        fx.git('add','tools');fx.git('commit','-qm','Pin advisory evaluators')
+        head,tree,entries=snapshot(fx.root)
+        ids={e.path:str(uuid.uuid4()) for e in entries}; cid=ids[path]; kind='structural-hygiene'
+        ledger=fx.base/'initial.json';ledger.write_bytes(canonical(seed(head,tree,entries,ids)))
+        common=dict(commit=head,tree=tree,ledgerSha256=sha(ledger.read_bytes()))
+        exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries if e.path in (path,dependency)}
+        scoped=dict(id=cid,kind=kind,unit='artifact-contract-subjects',applicability='eligible',
+                    analyzer=path,dependencies=exact,units=['role'])
+        scope=dict(common,schema=SCOPE,scopes=[scoped]); scope_pin=sha(canonical(scope))
+        observation=dict(id=cid,kind=kind,scopeFingerprint=sha(canonical(scoped)),results={'role':'PASS'},disqualifying={})
+        witness=dict(schema='eveos.dex.review-observations.v1',scopeSha256=scope_pin,observations=[observation])
+        review=dict(common,schema=SCHEMA,producer='fixture-producer',reviewer='fixture-reviewer',
+                    scopeSha256=scope_pin,witnesses={'observations.json':sha(canonical(witness))},
+                    cells=[dict(id=cid,criticality='normal',clauses=[dict(kind=kind,witness='observations.json',
+                        claimSha256=sha(canonical(observation)))])])
+        review_pin=sha(canonical(review))
+        authority=dict(common,schema=AUTHORITY,producer=review['producer'],reviewer=review['reviewer'],
+                       scopeSha256=scope_pin,reviewSha256=review_pin)
+        bundle=fx.base/'review';bundle.mkdir()
+        for name,doc in (('scope',scope),('review',review),('authority',authority),('observations',witness)):
+            (bundle/(name+'.json')).write_bytes(canonical(doc))
+        card=fx.base/'A'
+        run(fx.root,head,ledger,card,advisory=True,
+            review_binding=(bundle,review_pin,bundle/'authority.json',sha(canonical(authority))))
+
+        def edge(label,restorations=(),*,with_proof=True):
+            nonlocal ledger,card
+            fx.git('add','--',path,dependency);fx.git('commit','-qm',label)
+            transition=fx.base/(label+'-packet')
+            advance_draft(fx.root,ledger,sha(ledger.read_bytes()),'HEAD',transition,restorations=restorations)
+            next_ledger=transition/'identity-ledger-draft.json'; next_card=fx.base/label
+            binding=(card,sha((card/'summary.json').read_bytes()))
+            unproved=None
+            if not with_proof:
+                unproved=run(fx.root,'HEAD',next_ledger,fx.base/(label+'-unproved'),advisory=True,prior_path=ledger,
+                             prior_scorecard_binding=binding)['historicalCohortContinuity']['independentReviewContinuity']
+            receipt=run(fx.root,'HEAD',next_ledger,next_card,advisory=True,prior_path=ledger,
+                        prior_scorecard_binding=binding,prior_replay=[(transition,sha((transition/'summary.json').read_bytes()))])
+            ledger,card=next_ledger,next_card
+            return receipt['historicalCohortContinuity']['independentReviewContinuity'],unproved
+
+        fx.write(dependency,b'export const a = 2;\n')
+        pending,_=edge('B');self.assertEqual(pending['reassessmentCandidates'],[cid])
+        (fx.root/path).unlink()
+        retired,_=edge('C')
+        self.assertEqual(retired['reassessmentCandidates'],[])
+        self.assertEqual([r['state'] for r in retired['observations']],['HISTORICAL_REASSESSMENT_DORMANT'])
+        fx.write(path,guide)
+        replacement,_=edge('D');self.assertEqual(replacement['reassessmentCandidates'],[])
+        self.assertEqual([r['cell'] for r in replacement['observations']],[cid])
+        (fx.root/path).unlink()
+        dormant,_=edge('E');self.assertEqual(dormant['observations'][0]['prior']['reviewSha256'],review_pin)
+        from advisory_query import View, compare
+        def view(ref,directory):
+            return View(fx.root,ref,directory,sha((directory/'summary.json').read_bytes()))
+        previous=view('HEAD',card)
+        fx.write(path,guide)
+        restored,unproved=edge('F',[(cid,path)],with_proof=False)
+        self.assertEqual(unproved['reassessmentCandidates'],[])
+        self.assertEqual(unproved['observations'][0]['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
+        self.assertEqual(restored['reassessmentCandidates'],[cid])
+        reopened,=restored['observations']
+        self.assertEqual((reopened['state'],reopened['prior']['reviewSha256'],reopened['reviewCarried']),
+                         ('HISTORICAL_REASSESSMENT_REQUIRED',review_pin,False))
+        self.assertEqual(reopened['correctionAuthority'],'NOT_GRANTED_BY_REVIEW')
+        compared=compare(fx.root,previous,view('HEAD',card))['independentReviewContinuity']
+        self.assertEqual(compared['reassessmentCandidates'],[cid])
+        self.assertEqual(compared['verifiedRestoredTargets'],[cid])
+        foreign_prior=compare(fx.root,view('HEAD~2',fx.base/'D'),view('HEAD',card))['independentReviewContinuity']
+        self.assertEqual(foreign_prior['reassessmentCandidates'],[])
+        self.assertEqual(foreign_prior['observations'][0]['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
+        from advisory_health import retain_pending_independent_reviews
+        resolved=dict(observations=[dict(reopened,state='HISTORICAL_REASSESSMENT_RESOLVED')])
+        predecessor=dict(historicalCohortContinuity=dict(independentReviewContinuity=resolved))
+        no_reopening=retain_pending_independent_reviews(dict(observations=[]),predecessor,
+            view('HEAD',card).rows,commit=previous.commit,scorecard=previous.scorecard_sha256,verified_restorations={cid})
+        self.assertEqual(no_reopening['reassessmentCandidates'],[])
+
+
 
 if __name__=='__main__':unittest.main(verbosity=2)

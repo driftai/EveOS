@@ -85,7 +85,8 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
     current={row['id']:row for row in rows}
     reviews=retain_pending_independent_reviews(independent_review_continuity(view.rows,current,verified_presence_inputs=interrupted),
-                                               view.summary,current,commit=view.commit,scorecard=pin,verified_presence_inputs=interrupted)
+                                               view.summary,current,commit=view.commit,scorecard=pin,verified_presence_inputs=interrupted,
+                                               verified_restorations={cid for cid,kinds in verified.items() if 'restore' in kinds})
     for observation in reviews['observations']:
         if reasons:=set(independent_review_impact_reasons(observation)):
             row=current[observation['cell']]
