@@ -139,6 +139,23 @@ class BulkAssessmentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'exact source revision'):
             view.definition_peer_review('a',1)
 
+    def test_boolean_acknowledgment_is_not_completion(self):
+        from structural_measurement import completion_signal_observation
+        def row(ack,post,claim):
+            return dict(acknowledged=ack,postcondition=post,completionClaim=claim)
+        cases=dict(pending=row(True,False,False),completed=row(True,True,True),
+                   refused=row(False,False,False),failed=row(True,False,False),missing=row(None,False,False))
+        self.assertEqual(completion_signal_observation(cases)['state'],'UNKNOWN')
+        result=completion_signal_observation(cases,same_operation=True)
+        self.assertEqual(result['state'],'COMPATIBLE_WITHIN_OBSERVED_PHASES')
+        self.assertFalse(result['wholeContractEstablished'])
+        collapsed=dict(cases,pending=row(True,False,True))
+        self.assertEqual(completion_signal_observation(collapsed,same_operation=True)['counterexample'],'pending')
+        no_receipt=dict(cases,missing=row(None,False,True))
+        self.assertEqual(completion_signal_observation(no_receipt,same_operation=True)['counterexample'],'missing')
+        incomplete=dict(cases); incomplete.pop('refused')
+        self.assertEqual(completion_signal_observation(incomplete,same_operation=True)['state'],'UNKNOWN')
+
     def test_signal_candidate_witness_reopens_only_changed_observations(self):
         from bulk_methods import group_index,project
         ids={'a','b','c'}

@@ -132,26 +132,29 @@ class View:
         reports=documented_operator_uses(self.repo,self._file_use_entries.values(),documents,selected=target.path)
         return reports.get(target.path,[])[:limit]
 
+    def _source_span(self,site,cache):
+        identity=site['cell']
+        record=self.locate(identity)
+        if identity not in cache:
+            path=record['path']
+            oid=git(self.repo,'rev-parse',f'{self.commit}:{path}').decode().strip()
+            require(oid==record['revision'],'Review site differs from the exact source revision')
+            require(int(git(self.repo,'cat-file','-s',oid))<=1024*1024,'Review site exceeds the source bound')
+            cache[identity]=git(self.repo,'cat-file','blob',oid).splitlines(keepends=True)
+        lines=cache[identity]
+        start=site['line']
+        end=site.get('endLine',start)
+        require(type(start) is int and type(end) is int and 1<=start<=end<=len(lines),
+                'Review span lies outside the exact source')
+        return dict(record,line=start,endLine=end,spanSha256=sha(b''.join(lines[start-1:end])))
+
     def definition_peer_review(self,cid,limit):
         """Return exact, bounded source spans for the existing structural shortlist."""
         if limit<=0:
             return []
         cache,pairs={},[]
         def anchored(site):
-            identity=site['cell']
-            record=self.locate(identity)
-            if identity not in cache:
-                path=record['path']
-                oid=git(self.repo,'rev-parse',f'{self.commit}:{path}').decode().strip()
-                require(oid==record['revision'],'Definition peer differs from the exact source revision')
-                require(int(git(self.repo,'cat-file','-s',oid))<=1024*1024,'Definition peer exceeds the source bound')
-                cache[identity]=git(self.repo,'cat-file','blob',oid).splitlines(keepends=True)
-            lines=cache[identity]
-            start,end=site['line'],site['endLine']
-            require(type(start) is int and type(end) is int and 1<=start<=end<=len(lines),
-                    'Definition peer span lies outside the exact source')
-            return dict(record,symbol=site['symbol'],line=start,endLine=end,
-                        spanSha256=sha(b''.join(lines[start-1:end])))
+            return dict(self._source_span(site,cache),symbol=site['symbol'])
 
         for group in self.group_membership[cid]:
             if group['kind'] not in ('exact-definition','binding-name-independent-definition'):
@@ -170,6 +173,29 @@ class View:
                         return pairs
         return pairs
 
+    def signal_contract_review(self,cid,limit):
+        """Keep write and comparison sites distinct; a shared name proves neither timing nor linkage."""
+        if limit<=0:
+            return []
+        result,cache=[],{}
+        groups=(group for group in self.group_membership[cid] if group['kind']=='boolean-signal-contract')
+        for group in groups:
+            sites=group['signalSites']
+            require({site['cell'] for site in sites}==set(group['members'])
+                    and {site['role'] for site in sites}=={'write','compare'}
+                    and all(type(site['value']) is bool and type(site['column']) is int and site['column']>=0 for site in sites),
+                    'Signal sites do not bind the exact candidate membership')
+            if len(sites)>limit:
+                # Do not present a truncated producer or consumer population as complete.
+                result.append(dict(groupId=group['id'],state='SIGNAL_SITE_BUDGET_EXCEEDED',siteCount=len(sites)))
+            else:
+                bindings=[dict(self._source_span(site,cache),**{key:site[key] for key in ('role','column','operator','value')})
+                          for site in sites]
+                result.append(dict(groupId=group['id'],state='SIGNAL_BINDING_AND_TIMING_UNREVIEWED',sites=bindings))
+            if len(result)>=limit:
+                break
+        return result
+
     def profile(self,key,limit):
         cid=self.identify(key)
         profile=self.rows[cid]
@@ -178,6 +204,7 @@ class View:
                      for key,outcomes in profile['advisory']['populations'].items()}
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
             fileUseReview=self.file_use(cid,limit),definitionPeerReview=self.definition_peer_review(cid,limit),
+            signalContractReview=self.signal_contract_review(cid,limit),
             dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=self.references(cid,'test-candidate',limit),

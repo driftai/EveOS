@@ -100,6 +100,26 @@ def boolean_forwarder_comparison(left, right, owners):
         return dict(state='EQUIVALENT_WITHIN_MODEL',bindings=[a[0],b[0]])
     return dict(state='UNKNOWN',reason='Different owners or effects are not qualified for equivalence.')
 
+def completion_signal_observation(cases, *, same_operation=False):
+    """Interpret exact observed phases, not a guessed binding or a whole contract."""
+    expected={'pending':(True,False),'completed':(True,True),'refused':(False,False),'failed':(True,False),'missing':(None,False)}
+    if same_operation is not True or not isinstance(cases,dict):
+        return dict(state='UNKNOWN',reason='Producer, consumer and postcondition must bind the same operation.')
+    seen={}
+    for stage,values in expected.items():
+        row=cases.get(stage)
+        if (not isinstance(row,dict) or row.get('acknowledged',object()) is not values[0]
+                or row.get('postcondition') is not values[1] or type(row.get('completionClaim')) is not bool):
+            return dict(state='UNKNOWN',reason='An exact pending, completion, refusal, failed-operation or missing-result control is absent.')
+        seen[stage]=row['completionClaim']
+    for stage in ('pending','refused','failed','missing'):
+        if seen[stage]:
+            return dict(state='BOUNDED_DIVERGENCE',counterexample=stage,meaning='Completion was claimed before or without its postcondition.')
+    if not seen['completed']:
+        return dict(state='UNKNOWN',reason='The completed positive control did not exercise the completion claim.')
+    return dict(state='COMPATIBLE_WITHIN_OBSERVED_PHASES',wholeContractEstablished=False)
+
+
 def canonical_json_representation(raw, name):
     """Recognize exact sorted compact JSON + LF + UTF-8 forms without importing code."""
     if len(raw)>1024*1024:
