@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
             pin='a' if commit=='source' else 'b'
             input_pins=dict(reviewSha256=pin*64,scopeFingerprint='c'*64,claimSha256='d'*64,
                 reviewCommit=commit,witnessSha256='e'*64,dependencies={owner+'.py':dict(mode='100644',oid='original')},
-                absentPaths=[],subjectPopulationEvidenceSha256='7'*64,
+                absentPaths=[],subjectPopulationEvidenceSha256='7'*64,subjectPopulationMeasured=True,
                 reviewPopulation=dict(unit='artifact-contract-subjects',units=['observed'],applicability='eligible'))
             scope=dict(reviewedInputs=input_pins,subjectReview=dict(subjects=dict(observed=result)))
             if result=='FAIL': scope['adverseReview']=input_pins
@@ -68,6 +68,8 @@ class Tests(unittest.TestCase):
         bound=renewal['first']['clauses'][kind]['independentScope']['reviewedInputs']
         self.assertTrue(reassessment_covers_obligation(pending,bound,link))
         self.assertFalse(reassessment_covers_obligation(pending,dict(bound,subjectPopulationEvidenceSha256='8'*64),link))
+        without_pin=lambda row:{k:v for k,v in row.items() if k!='subjectPopulationEvidenceSha256'}
+        self.assertFalse(reassessment_covers_obligation(dict(pending,prior=without_pin(pending['prior'])),without_pin(bound),link))
         incomplete=dict(baseline,first=review('first','owner-a','UNKNOWN','successor'))
         self.assertEqual(by_id(advance(baseline,incomplete,first))['first']['state'],'HISTORICAL_ADVERSE_NOT_RENEWED')
         self.assertEqual(advance(stale,{**stale,'first':renewal['first']},change)['reassessmentCandidates'],['first'])

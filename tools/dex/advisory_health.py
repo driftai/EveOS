@@ -40,6 +40,8 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                 scopeFingerprint=observation['scopeFingerprint'],reviewSha256=review_pin,
                 witness=witness_name,witnessSha256=review['witnesses'][witness_name],claimSha256=ref['claimSha256'])
             dependency_inputs=dict(**pins,dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]))
+            if bound.get('populationMethod')=='artifact-contract-subjects':
+                dependency_inputs['subjectPopulationMeasured']=True
             if bound.get('unit')=='artifact-contract-subjects' and bound.get('populationEvidenceSha256'):
                 dependency_inputs['subjectPopulationEvidenceSha256']=bound['populationEvidenceSha256']
             if 'applicability' in bound:
@@ -238,6 +240,8 @@ def reassessment_covers_obligation(row, evidence, link):
     prior=row['prior']
     impacted=set(row['changedDependencies'])|set(row['verifiedPresenceInputs'])
     subject_pin=prior.get('subjectPopulationEvidenceSha256')
+    if not subject_pin and any(item.get('subjectPopulationMeasured') is True for item in (prior,evidence)):
+        return False
     return (subject_pin==evidence.get('subjectPopulationEvidenceSha256')
             and link['obligationSha256']==row['obligationSha256'] and not row['unavailableDependencies']
             and prior.get('reviewPopulation') is not None and prior['reviewPopulation']==evidence.get('reviewPopulation')
