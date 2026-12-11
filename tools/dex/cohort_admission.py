@@ -3,7 +3,7 @@ import os
 import tempfile
 
 from cell_review import CLAUSES, canonical, require, sha, ARTIFACT_NAME
-from cell_review_policy import assess, load_review, read_json
+from cell_review_policy import reviewed_denominators, assess, load_review, read_json
 from cohort_packet import ROLE_PACKET, verified_packet, external
 from cohort_populations import ASSET_DECLARATION, DOC_LINKS, EXECUTED_FILE, FIXTURE_ROUTES, STRUCTURE
 from review_pack_measurement import measure_review_scopes
@@ -23,21 +23,7 @@ def authorize(packet, scope, reviewed, results, authority, packet_hash, review_h
             and authority.get('releaseSha256')==packet['releaseSha256'] and packet['releaseSha256'] is not None
             and authority.get('decision')=='ADMIT_EXACT_COHORT_ONLY', 'Authority does not bind the exact cohort and fresh release')
     scope_keys = {(r['id'],r['kind']):r for r in scope['scopes']}
-    approval_rows = reviewed.get('denominatorApprovals',[])
-    approvals = {(row['id'],row['kind']):row for row in approval_rows}
-    require(len(approvals)==len(approval_rows) and approvals.keys()==scope_keys.keys(),
-            'Every cohort clause requires one independent denominator approval')
-    for key,row in approvals.items():
-        observed_scope = scope_keys[key]
-        require(row.get('scopeFingerprint')==sha(canonical(observed_scope))
-                and isinstance(row.get('closureRationale'),str) and len(row['closureRationale'].strip())>=24
-                and row.get('disposition')=='WHOLE_CLAUSE_DENOMINATOR'
-                and row.get('openObjections')==[], 'Whole-clause closure or objections require review')
-        if observed_scope.get('semantics'):
-            closure = row.get('closureEvidence')
-            require(isinstance(closure,list) and closure and all(isinstance(path,str) for path in closure)
-                    and len(set(closure))==len(closure) and set(closure)<=observed_scope['dependencies'].keys(),
-                    'Whole-clause approval needs exact evidence beyond the measured population')
+    approvals = reviewed_denominators(reviewed,scope_keys,require_all=True)
     claimed = {row['id']:row for row in reviewed['cells']}
     require(claimed.keys()=={row['id'] for row in packet['cells']}, 'Review covers a different cohort')
     indexed = {row['id']:row for row in results}

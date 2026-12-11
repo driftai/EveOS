@@ -56,13 +56,13 @@ class GenesisContract(unittest.TestCase):
         from cell_review_policy import AUTHORITY, SCHEMA, WITNESS
         from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit, inspect, replay, write_result
         from cohort_packet import ROLE_PLAN, POLICY, PURPOSES, RELEASE_MANIFEST, prepare, verified_packet, change_report
-        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC
+        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC, DOC_POLICY, FRAGMENT_POLICY
         from ledger import seed
         from scorecard import SIZE_POLICY, run
         from snapshot import snapshot
 
         source = Path(__file__).resolve().parents[2]
-        for name in (*POLICY,POPULATION_POLICY,SIZE_POLICY):
+        for name in (*POLICY,POPULATION_POLICY,SIZE_POLICY,DOC_POLICY,FRAGMENT_POLICY,'tools/dex/invalidation.py'):
             self.write(name,(source/name).read_bytes())
         manifest = {'schema':'eveos.qualification-manifest.v3','gates':[{'id':'fixture-check'}]}
         self.write(RELEASE_MANIFEST,canonical(manifest))

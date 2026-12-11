@@ -246,6 +246,29 @@ def population(rows, entries):
                    units=units)
 
 
+def reviewed_denominators(review, scope_keys, *, require_all=False):
+    """Exact per-clause declaration, never signed admission or an outcome."""
+    approval_rows = objects(review.get('denominatorApprovals',[]), 'denominator approval')
+    require(all(isinstance(row.get('id'),str) and isinstance(row.get('kind'),str) for row in approval_rows),
+            'Unsupported denominator approval identity')
+    approvals = {(row.get('id'),row.get('kind')):row for row in approval_rows}
+    require(len(approvals)==len(approval_rows) and approvals.keys()<=scope_keys.keys()
+            and (not require_all or approvals.keys()==scope_keys.keys()),
+            'Every cohort clause requires one independent denominator approval')
+    for key,row in approvals.items():
+        observed_scope = scope_keys[key]
+        require(row.get('scopeFingerprint')==sha(canonical(observed_scope))
+                and isinstance(row.get('closureRationale'),str) and len(row['closureRationale'].strip())>=24
+                and row.get('disposition')=='WHOLE_CLAUSE_DENOMINATOR'
+                and row.get('openObjections')==[], 'Whole-clause closure or objections require review')
+        if observed_scope.get('semantics'):
+            closure = row.get('closureEvidence')
+            require(isinstance(closure,list) and closure and all(isinstance(path,str) for path in closure)
+                    and len(set(closure))==len(closure) and set(closure)<=observed_scope['dependencies'].keys(),
+                    'Whole-clause approval needs exact evidence beyond the measured population')
+    return approvals
+
+
 def review_disposition(clauses, criticality):
     holds = []
     if criticality=='unreviewed' or any(row['coverage'] not in ('COMPLETE','NOT_APPLICABLE') for row in clauses.values()):
@@ -272,6 +295,7 @@ def assess(entries, ledger, scope, review, witnesses, *, measured_scopes=None):
             'Ledger does not cover exact snapshot')
     measured_scopes = measured_scopes or {}
     scopes = index_scopes(scope,records,exact,measured_scopes)
+    denominators = reviewed_denominators(review,scopes)
     claims = {row['id']:row for row in objects(review['cells'], 'cell review')}
     require(len(claims)==len(review['cells']) and claims.keys()<=records.keys(), 'Duplicate or foreign review identity')
     rows = []
@@ -295,6 +319,11 @@ def assess(entries, ledger, scope, review, witnesses, *, measured_scopes=None):
         clauses = {kind:(score_scope(scopes[cid,kind],refs.get(kind)) if (cid,kind) in scopes else
                          {'coverage':'UNSCOPED','range':[0,100]}) for kind in sorted(CLAUSES)}
         for kind, result in clauses.items():
+            if closure:=denominators.get((cid,kind)):
+                require(kind in refs,'Denominator declaration lacks an independent scoped clause claim')
+                result['reviewedDenominator']=dict(state='EXACT_REVIEW_DECLARATION',
+                    scopeFingerprint=closure['scopeFingerprint'],closureRationale=closure['closureRationale'],
+                    closureEvidence=closure.get('closureEvidence',[]),wholeQualificationCarried=False)
             if (cid,kind) in scopes and scopes[cid,kind].get('basis') is not None:
                 result['basis'] = scopes[cid,kind]['basis']
         rows.append(dict(id=cid,path=cell['path'],revision=cell['oid'],mode=cell['mode'],criticality=criticality,

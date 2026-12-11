@@ -142,6 +142,23 @@ class PinnedReviewContract(unittest.TestCase):
         self.assertEqual(summary['applicabilityUnknownCells'],1)
         self.assertEqual(report['heldCells'],2)
 
+    def test_denominator_declaration_stays_separate_from_admission(self):
+        scope=next(row for row in self.scope['scopes'] if row['kind']=='structural-hygiene')
+        approval=dict(id=scope['id'],kind=scope['kind'],scopeFingerprint=sha(canonical(scope)),
+            disposition='WHOLE_CLAUSE_DENOMINATOR',openObjections=[],
+            closureRationale='The reviewer explicitly established the fixture population bounds.',
+            closureEvidence=['a.js'])
+        self.review['denominatorApprovals']=[approval]
+        rows,_=self.assess()
+        cell=next(row for row in rows if row['id']==scope['id'])
+        evidence=cell['clauses'][scope['kind']]['reviewedDenominator']
+        self.assertEqual((evidence['state'],cell['admission']),('EXACT_REVIEW_DECLARATION','HELD'))
+        self.assertFalse(evidence['wholeQualificationCarried'])
+        self.assertIn('CLAUSE_DENOMINATOR_UNVERIFIED',cell['holds'])
+        approval['openObjections']=['Unresolved population']
+        with self.assertRaisesRegex(ValueError,'closure or objections'):
+            self.assess()
+
     def test_token_pass_scope_cannot_issue_admission(self):
         for scope in self.scope['scopes']:
             scope['units']=['u0']
