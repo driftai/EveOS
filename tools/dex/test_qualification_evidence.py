@@ -236,6 +236,29 @@ class QualificationEvidenceTests(unittest.TestCase):
 
 
 class QualificationUseDeclarationsTests(unittest.TestCase):
+    def test_operator_recipes_require_exact_target_near_same_section_link(self):
+        from role_obligations import operator_invocations
+
+        path='tools/ops/prepare.ps1'
+        command=f'./{path} -Input <public-key.pub>'
+        cases=[
+            (['### Operator','[Tool](ops/prepare.ps1)','```powershell',command,'```'],[2],True),
+            (['[Tool](ops/prepare.ps1)',command],[1],False),
+            (['[Tool](ops/prepare.ps1)','```text',command,'```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','### Other','```pwsh',command,'```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh',command.replace('ops/','decoy/'),'```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh',command+' -input duplicate','```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh',command+' ; write','```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh',command,'```'],[],False),
+        ]
+        for lines,links,eligible in cases:
+            with self.subTest(lines=lines,links=links):
+                evidence=list(operator_invocations(lines,path,links))
+                if eligible:
+                    self.assertEqual(evidence,[dict(commandLine=4,linkLine=2,writtenOptions=['Input'])])
+                else:
+                    self.assertFalse(evidence)
+
     def test_qualification_declarations_bind_exact_paths_without_executing(self):
         from cohort_packet import RELEASE_MANIFEST
         from qualification_evidence import CATALOG

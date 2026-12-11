@@ -46,7 +46,7 @@ SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
 SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 
 
-def document_lines(lines, *, command_examples=False):
+def document_lines(lines, *, command_examples=False, only_fences=None):
     fence = None
     language = ''
     comment = False
@@ -57,7 +57,7 @@ def document_lines(lines, *, command_examples=False):
         if fence:
             if match and match[1][0]==fence[0] and len(match[1])>=len(fence) and not line[match.end():].strip():
                 fence = None
-            elif command_examples and language in COMMAND_FENCES:
+            elif command_examples and language in (COMMAND_FENCES if only_fences is None else only_fences):
                 yield number,line
             continue
         if comment:
@@ -90,7 +90,8 @@ def document_lines(lines, *, command_examples=False):
             continue
         if line.startswith(('    ',chr(9))):
             continue
-        yield number,line
+        if only_fences is None:
+            yield number,line
 
 
 def inline_code_mask(line):
@@ -338,6 +339,15 @@ def link_destinations(lines):
                 yield number,target
 
 
+def resolve_destination(document, value):
+    literal,_,fragment=value.partition('#')
+    literal=literal.replace('%20',' ')
+    # GitHub resolves a leading slash against the repository root for tracked Markdown files.
+    base='' if literal.startswith('/') else posixpath.dirname(document)
+    destination=posixpath.normpath(posixpath.join(base,literal.lstrip('/'))) if literal else document
+    return destination,fragment
+
+
 def observations(repo, entries, selected=None, *, reference=None):
     paths = {entry.path:entry for entry in entries}
     docs = [entry for entry in entries if (selected is None or entry.path in selected)
@@ -355,11 +365,7 @@ def observations(repo, entries, selected=None, *, reference=None):
         counts['documentsRead'] += 1
         links = []
         for number,value in link_destinations(lines):
-            literal,_,fragment=value.partition('#')
-            literal=literal.replace('%20',' ')
-            # GitHub resolves a leading slash against the repository root for tracked Markdown files.
-            base = '' if literal.startswith('/') else posixpath.dirname(document.path)
-            destination = posixpath.normpath(posixpath.join(base,literal.lstrip('/'))) if literal else document.path
+            destination,fragment=resolve_destination(document.path,value)
             if destination.startswith('../') or destination=='..':
                 continue
             target = paths.get(destination)

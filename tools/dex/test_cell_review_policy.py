@@ -35,13 +35,18 @@ class PinnedReviewContract(unittest.TestCase):
         fixture=GenesisContract()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
-        sources={'tools/dex/dex.py':b'pass\n','tools/dex/support.py':b'approved = True\n',
+        fixture.git('config','core.autocrlf','false')
+        verifier=(b'from pathlib import Path\nimport sys\n'
+                  b'out=Path(sys.argv[sys.argv.index("--out")+1])\n'
+                  b'packet=Path(sys.argv[sys.argv.index("--packet")+1])\n'
+                  b'out.write_bytes((packet/"packet.json").read_bytes())\n')
+        sources={'tools/dex/dex.py':verifier,'tools/dex/support.py':b'approved = True\n',
                  'tools/smoke/first_party_file_size_smoke.js':b'// tracked size policy\n'}
         for path,content in sources.items():
             fixture.write(path,content)
         fixture.git('add','--',*sources)
         fixture.git('commit','-qm','Pin historical evaluator and its supporting source')
-        commit,tree,_=snapshot(fixture.root)
+        commit,tree,entries=snapshot(fixture.root)
         archive=io.BytesIO()
         with tarfile.open(fileobj=archive,mode='w') as handle:
             for path,content in sources.items():
@@ -52,12 +57,25 @@ class PinnedReviewContract(unittest.TestCase):
                 handle.addfile(member,io.BytesIO(content))
         packet=fixture.base/'historical-packet'
         packet.mkdir()
-        raw=canonical(dict(commit=commit,tree=tree))
+        scope=canonical(dict(example=True))
+        (packet/'scope.json').write_bytes(scope)
+        raw=canonical(dict(commit=commit,tree=tree,scopeSha256=sha(scope),executionReceipts=[]))
         (packet/'packet.json').write_bytes(raw)
         with mock.patch('cohort_admission.git',return_value=archive.getvalue()):
             with self.assertRaisesRegex(ValueError,'does not match Git: tools/dex/support.py'):
                 verify_historical_cohort(fixture.root,commit,fixture.base/'ledger.json',packet,sha(raw),
                                          flow_parser=None,scratch_parent=fixture.base)
+        self.assertFalse(list(fixture.base.glob('.dex-historical-*')))
+        result,scope_result,execution,dependencies=verify_historical_cohort(
+            fixture.root,commit,fixture.base/'ledger.json',packet,sha(raw),flow_parser=None,scratch_parent=fixture.base)
+        self.assertEqual(canonical(result),raw)
+        self.assertEqual(canonical(scope_result),scope)
+        self.assertFalse(execution)
+        objects={entry.path:entry.oid for entry in entries}
+        self.assertEqual([(w['role'],w['path'],w['revision'],w['state']) for w in dependencies],
+            [(role,path,objects[path],'HISTORICAL_REPRODUCIBILITY_DEPENDENCY') for role,path in (
+                ('invoked-entrypoint','tools/dex/dex.py'),
+                ('verified-archive-support','tools/smoke/first_party_file_size_smoke.js'))])
         self.assertFalse(list(fixture.base.glob('.dex-historical-*')))
 
     def test_structural_contracts_keep_native_size_and_semantic_evidence_separate(self):

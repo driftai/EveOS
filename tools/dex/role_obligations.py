@@ -90,6 +90,30 @@ def registrations(raw, manifest, bypath):
 
 
 CAPTURE='tools/dex/qualification_capture.py'
+OPERATOR_SCRIPT=re.compile(r'\./tools/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1')
+OPERATOR_FLAG=re.compile(r'-[A-Za-z][A-Za-z0-9]*')
+OPERATOR_VALUE=re.compile(r'(?:<[A-Za-z0-9][A-Za-z0-9_.-]*>|[A-Za-z0-9][A-Za-z0-9_./-]*)')
+
+
+def operator_invocations(lines, target, link_lines):
+    """Recognize only direct written PowerShell recipes, not parameter validity or use."""
+    from documentation_observations import ATX, document_lines
+    for number,line in document_lines(lines,command_examples=True,only_fences={'powershell','pwsh'}):
+        if len(line)>4096:
+            continue
+        command=line.split()
+        if (len(command)<3 or len(command)%2==0 or not OPERATOR_SCRIPT.fullmatch(command[0])
+                or command[0][2:]!=target):
+            continue
+        flags=command[1::2]
+        if (len({flag.casefold() for flag in flags})!=len(flags)
+                or not all(OPERATOR_FLAG.fullmatch(flag) for flag in flags)
+                or not all(OPERATOR_VALUE.fullmatch(value) for value in command[2::2])):
+            continue
+        links=[point for point in link_lines if 0<number-point<=24
+               and not any(ATX.match(item) for item in lines[point:number-1])]
+        if links:
+            yield dict(commandLine=number,linkLine=max(links),writtenOptions=[flag[1:] for flag in flags])
 
 
 def declared_file_uses(repo, commit, entries):

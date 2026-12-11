@@ -139,6 +139,12 @@ without recognized wiring does not establish a functioning fixture. The query
 does not infer file use from a capture prefix, a similar basename, or a general
 script reference. Missing evidence, including for external operators or
 historical consumers, remains unknown and cannot authorize retirement.
+An exact tracked file link near a direct PowerShell recipe can establish a
+documented operator invocation. It does not verify parameters, execution, or
+operator authority. For a successful historical cohort replay, the comparison
+report separately identifies the invoked historical entrypoint and the named
+support blob whose archive bytes were verified. Neither witness implies that
+other archived files executed or that the current revision is required.
 This affirmative observation is tied to the registered fixture and exact file
 revision. Unobserved execution alone leaves file usage unresolved.
 

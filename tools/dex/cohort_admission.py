@@ -208,6 +208,7 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
     require(not any(p.is_relative_to(repo) for p in (ledger,directory)),
             'Historical evidence must be outside the checkout')
     support='tools/smoke/first_party_file_size_smoke.js'
+    entrypoint='tools/dex/dex.py'
     expected={e.path:e for e in entries if e.path.startswith('tools/dex/') or e.path==support}
     blob_hash=hashlib.sha1 if len(commit)==40 else hashlib.sha256
     archive_bytes=git(repo,'archive','--format=tar',commit,'tools/dex',support)
@@ -225,7 +226,7 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
                 require(blob_hash(f'blob {len(raw)}\0'.encode()+raw).hexdigest()==expected[member.name].oid,
                         'Historical evaluator export does not match Git: '+member.name)
             archive.extractall(stage,filter='data')
-        entry=stage/'tools/dex/dex.py'
+        entry=stage/entrypoint
         verified=stage/'verified.json'
         runner='import runpy,sys; from pathlib import Path; p=sys.argv.pop(1); sys.path.insert(0,str(Path(p).parent)); runpy.run_path(p,run_name="__main__")'
         command=[sys.executable,'-I','-B','-c',runner,str(entry),'verify-cohort','--repo',str(repo),
@@ -244,7 +245,10 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
     require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
             'Invalid execution receipt digest')
     execution=read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
-    return packet,scope,execution
+    reproducibility=[dict(path=path,mode=expected[path].mode,revision=expected[path].oid,
+                         state='HISTORICAL_REPRODUCIBILITY_DEPENDENCY',role=role)
+                     for path,role in ((entrypoint,'invoked-entrypoint'),(support,'verified-archive-support'))]
+    return packet,scope,execution,reproducibility
 
 
 def compare_history(repo, target, old_path, old_pin, target_ledger, steps):
@@ -289,7 +293,8 @@ def cli(args):
         if args.command=='compare-cohort':
             if args.historical_evaluator:
                 scratch=external(args.out,args.repo).parent
-                packet,scope,execution=verify_historical_cohort(*bundle,flow_parser=args.flow_parser,scratch_parent=scratch)
+                packet,scope,execution,reproducibility=verify_historical_cohort(
+                    *bundle,flow_parser=args.flow_parser,scratch_parent=scratch)
             else:
                 packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
             history=None
@@ -300,7 +305,8 @@ def cli(args):
                                    execution=execution,lifecycle_history=history)
             if args.historical_evaluator:
                 result['historicalVerification']=dict(commit=packet['commit'],tree=packet['tree'],packetSha256=args.packet_sha256,
-                    scopeSha256=packet['scopeSha256'],executionReceiptCount=len(execution),currentAuthorityCarried=False)
+                    scopeSha256=packet['scopeSha256'],executionReceiptCount=len(execution),currentAuthorityCarried=False,
+                    reproducibilityDependencies=reproducibility)
         else:
             packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
             result = inspect(packet,scope,args.packet_sha256) if args.command=='inspect-cohort' else packet
