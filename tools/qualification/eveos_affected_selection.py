@@ -224,8 +224,10 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
     if dex:
         owned.update(dex)
         classes.add('dex-contracts')
+        # Native discovery includes the Chromium page-callback replay contract.
         selected.append(gate('dex-contracts', [sys.executable, '-B', '-m', 'unittest', 'discover',
-                                              '-s', 'tools/dex', '-q'], depends=('guardrails',), category='pure'))
+                                              '-s', 'tools/dex', '-q'], resources=('playwright',),
+                             depends=('guardrails',), category='browser-owned'))
     if synchronized:
         classes.add('asset-version-only')
 

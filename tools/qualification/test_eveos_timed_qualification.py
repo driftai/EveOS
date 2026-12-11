@@ -124,6 +124,7 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/ledger.py','tools/dex/LEDGER.md'],'fixture')
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
+        self.assertEqual((gates[1]['category'],gates[1]['resources']),('browser-owned',['playwright']))
         for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py',
                      'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py',
                      'tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py',
