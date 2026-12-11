@@ -18,7 +18,11 @@ COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
 PYTHON = 'tools/dex/runtime_python_trace.py'
 NODE = 'tools/dex/runtime_js_runner.cjs'
 PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures'}
+QUICK_PINS = 'quick-pins-live-first-context'
+QUICK_PINS_VM = frozenset('js/modules/features/quick-pins/quick-pins.'+name for name in
+    ('core.base.js','core.store.js','core.context.js','core.actions.js','core.js','main.presentation.js','main.collection.js','main.js'))
 NODE_FIXTURES = {
+    QUICK_PINS:'tools/smoke/quick_pins_live_first_context_smoke.js',
     'held-store-generation':'tools/smoke/held_store_generation_smoke.cjs',
     'active-store-generation':'tools/smoke/active_store_generation_smoke.cjs',
     'workspace-metadata-settlement':'tools/smoke/workspace_metadata_settlement_smoke.cjs',
@@ -63,6 +67,9 @@ def fixture_files(fixture, exact):
         paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
         return paths|{COLLECTOR,PYTHON}
     require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
+    if fixture==QUICK_PINS:
+        require(getattr(exact.get(NODE_FIXTURES[fixture]),'oid',None)=='8e58b6d3cb1bcb3cfaaecdc33d12f8287fe01752','Quick Pins VM manifest owner changed')
+        return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*QUICK_PINS_VM}
     fixture = NODE_LAUNCH_FAILURES.get(fixture,(fixture,None))[0]
     return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),
             *CALLBACK_INPUTS.get(fixture,())}
@@ -230,6 +237,9 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
         else:
             paths = fixture_files(fixture,exact)
             point_evidence=fixture in NODE_FIXTURES and doc['environment'].get('statementPoints')=='node-main-thread'
+            if fixture==QUICK_PINS:
+                require({row['path'] for row in rows}<=QUICK_PINS_VM and not point_evidence
+                        and doc['environment'].get('captureMode')=='owned-node-vm', 'Quick Pins capture scope differs')
             if fixture in NODE_LAUNCH_FAILURES:
                 require({row['path'] for row in rows}=={NODE_FIXTURES[fixture]} and
                         all(doc['environment'].get(key)==value for key,value in LAUNCH_FAULT.items()),
@@ -324,11 +334,13 @@ def node_fixture(repo, fixture, sources, measured, log):
         output, spec = tmp/'result.json',tmp/'request.json'
         fixture_path = NODE_FIXTURES[fixture]
         failure = NODE_LAUNCH_FAILURES.get(fixture)
+        local_vm = fixture==QUICK_PINS
         page_sources = callback_sources(fixture) & sources.keys()
-        spec.write_bytes(canonical(dict(fixture=str(repo/fixture_path),out=str(output),statementPoints=True,
+        spec.write_bytes(canonical(dict(fixture=str(repo/fixture_path),out=str(output),statementPoints=not local_vm,
             expectedExitCode=int(failure is not None),
             pageCallbackPaths=sorted(page_sources),
             sources=[dict(path=path,absolute=str(local),sha256=sha(live.decode('utf-8-sig').encode('utf-8')),
+                          **({'virtualName':path} if local_vm else {}),
                           pointLocations=statement_locations(measured[path]['units']))
                      for path,(local,live,_) in sources.items()])))
         env = {key:value for key,value in os.environ.items() if key.upper() not in ('NODE_OPTIONS','NODE_V8_COVERAGE')}
@@ -345,13 +357,14 @@ def node_fixture(repo, fixture, sources, measured, log):
             require(failure[1].encode() in raw.stdout and b"Executable doesn't exist" in raw.stdout,
                     'Node fixture did not fail at the registered missing-browser boundary')
         data = json.loads(read_bounded(output))
-        require(data.get('statementPoints') is True,'Missing Node statement point acquisition')
+        require(data.get('statementPoints') is (not local_vm),'Unexpected Node statement point mode')
     ranges = defaultdict(list)
     for row in data['rows']:
         _,live,committed = sources[row['path']]
         translated = convert_ranges(row['ranges'],live.decode('utf-8-sig'),committed.decode('utf-8-sig'))
         ranges[row['path']].extend(translated)
-    runtime = dict(node=data['node'],v8=data['v8'],statementPoints='node-main-thread')
+    runtime = dict(node=data['node'],v8=data['v8'],**({'captureMode':'owned-node-vm'} if local_vm else
+                                                    {'statementPoints':'node-main-thread'}))
     if failure:
         runtime.update(LAUNCH_FAULT)
     callbacks, node_events = {}, {}
@@ -381,6 +394,8 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     require(0<len(selected)<=48 and set(selected)<=exact.keys(),'Unrecognized or unbounded runtime source population')
     if fixture in NODE_LAUNCH_FAILURES:
         require(selected==[NODE_FIXTURES[fixture]],'Launch refusal capture requires the registered smoke entry')
+    if fixture==QUICK_PINS:
+        require(set(selected)<=QUICK_PINS_VM,'Quick Pins capture requires its exact owned VM sources')
     dependencies = fixture_files(fixture,exact)|set(selected)
     require(dependencies<=exact.keys(),'Registered fixture inputs are absent')
     sources = {path:working_source(repo,exact[path]) for path in selected}

@@ -7,6 +7,16 @@ from interconnectivity import build
 
 
 class BootAssetUseTests(unittest.TestCase):
+    def test_quick_pins_capture_requires_exact_owned_fixture_and_no_browser_inputs(self):
+        from types import SimpleNamespace
+        from runtime_statement_evidence import COLLECTOR, NODE, NODE_FIXTURES, QUICK_PINS, QUICK_PINS_VM, fixture_files
+        entry=NODE_FIXTURES[QUICK_PINS]
+        bound=SimpleNamespace(oid='8e58b6d3cb1bcb3cfaaecdc33d12f8287fe01752')
+        self.assertEqual(len(QUICK_PINS_VM),8)
+        self.assertEqual(fixture_files(QUICK_PINS,{entry:bound}),{entry,COLLECTOR,NODE,*QUICK_PINS_VM})
+        with self.assertRaisesRegex(ValueError,'VM manifest owner changed'):
+            fixture_files(QUICK_PINS,{entry:SimpleNamespace(oid='0'*40)})
+
     def test_file_use_keeps_written_boot_candidates_out_of_execution_evidence(self):
         from types import SimpleNamespace
         from advisory_query import View
