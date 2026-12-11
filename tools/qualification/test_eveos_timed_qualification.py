@@ -323,6 +323,7 @@ class TimedQualificationTests(unittest.TestCase):
             reused = invoke()
             self.assertEqual(reused['evidenceDisposition'], 'REUSED_PASS')
             self.assertEqual(invoke()['sourceReceiptSha256'], reused['sourceReceiptSha256'])
+            self.assertIsNone(cache.lookup(check, cache.fingerprint({**check, 'dependsOn': ['different']})))
             (root/'unrelated-spotify.js').write_text('unrelated')
             self.assertEqual(invoke()['execution'], 'reused')
             (root/reused['log']).write_text('corrupted')
@@ -340,7 +341,6 @@ class TimedQualificationTests(unittest.TestCase):
             fresh = AffectedPasses(root, root/'passes', reuse=False)
             self.assertEqual(invoke(fresh, lambda *args: execute(*args, status='FAIL'))['status'], 'FAIL')
             self.assertEqual(invoke()['cacheDecision'], 'previous outcome was ineligible')
-
             def mutate(*args):
                 (root/WORLD_BOOK_CLIENT).write_text('changed mid-run')
                 return execute(*args)

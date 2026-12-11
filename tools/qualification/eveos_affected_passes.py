@@ -63,7 +63,8 @@ class AffectedPasses:
     def retain(self, spec, result, evidence):
         # Only the orchestration owner can establish that a result was retained.
         key = result.get('inputFingerprint')
-        if key and result.get('execution') == 'executed' and result.get('status') != 'INTERRUPTED':
+        if (key and result.get('execution') == 'executed' and result.get('status') != 'INTERRUPTED'
+                and self.fingerprint(spec) == key):
             self.record(spec, key, result, evidence)
 
     def fingerprint(self, spec):
@@ -98,7 +99,8 @@ class AffectedPasses:
                     return None
                 inputs[name] = [stat.S_IMODE(info.st_mode), _sha_file(source)]
             # Only the digest is persisted. The executable, argv and inherited environment affect execution.
-            material = [str(self.root), platform.platform(), node, _sha_file(node), argv, inputs, dict(os.environ)]
+            material = [str(self.root), platform.platform(), node, _sha_file(node), argv,
+                        spec.get('dependsOn', []), inputs, dict(os.environ)]
             return {'key': hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(),
                     'paths': list(inputs)}
         except OSError:
