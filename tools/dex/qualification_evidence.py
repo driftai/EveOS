@@ -23,11 +23,10 @@ def sensitivity_observation(*, reference, changed, contract_effect):
         return 'NO_WITNESS'
     if contract_effect=='VIOLATED':
         return 'DETECTED' if changed=='EXACT_ASSERTION_FAILURE' else 'NOT_DETECTED'
-    if changed=='PASS':
-        if contract_effect=='EQUIVALENT':
-            return 'EQUIVALENT_CONTROL'
-        if contract_effect=='UNRELATED':
-            return 'OUTSIDE_CONTRACT'
+    if contract_effect=='UNRELATED':
+        return 'OUTSIDE_CONTRACT'
+    if changed=='PASS' and contract_effect=='EQUIVALENT':
+        return 'EQUIVALENT_CONTROL'
     return 'UNCONFIRMED'
 
 

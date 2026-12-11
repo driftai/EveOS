@@ -28,6 +28,7 @@ class QualificationEvidenceTests(unittest.TestCase):
             ('PASS','PASS','VIOLATED','NOT_DETECTED'),
             ('PASS','PASS','EQUIVALENT','EQUIVALENT_CONTROL'),
             ('PASS','PASS','UNRELATED','OUTSIDE_CONTRACT'),
+            ('PASS','EXACT_ASSERTION_FAILURE','UNRELATED','OUTSIDE_CONTRACT'),
             ('PASS','IMPORT_ERROR','VIOLATED','NO_WITNESS'),
             ('PASS','SETUP_ERROR','VIOLATED','NO_WITNESS'),
             ('PASS','UNATTRIBUTED_ASSERTION','VIOLATED','NO_WITNESS'),

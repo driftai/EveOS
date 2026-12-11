@@ -225,6 +225,9 @@ an independently established effect on the named contract, and attribution to
 the selected test assertion. An import, setup, or unattributed failure provides
 no witness. A passing test on violated behavior does not detect that change;
 equivalent and unrelated controls do not qualify a test or close the clause.
+If an independently checked unrelated effect still triggers an assertion, retain
+that failing assertion as an observation, but do not count it as sensitivity to
+the named contract. A diagnostic string can change without changing refusal.
 
 Use verify-cohort with the independently obtained packet SHA-256. The validator
 rebuilds the packet and scope from the exact committed source and included plan
