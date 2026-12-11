@@ -58,7 +58,7 @@ class DiscoveryTests(unittest.TestCase):
         guard=dict(ran,gate='guardrails',dependencies=[])
         report=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',
                     status='PASS',releaseEligible=False,qualificationScope='partial',dependencyClosureComplete=True,
-                    expectedGates=2,observedGates=2,inputSourceMaterial=dict(head=ledger['commit'],tree=ledger['tree'],status=[],workingChanges={}),
+                    expectedGates=2,observedGates=2,executedChecks=2,reusedChecks=0,skippedChecks=[],inputSourceMaterial=dict(head=ledger['commit'],tree=ledger['tree'],status=[],workingChanges={}),
                     metadata=dict(affectedClasses=['dex-contracts'],dexContractInputs=['tools/dex/snapshot.py'],
                                   changedFiles=['tools/dex/snapshot.py'],unclassifiedFiles=[]),gates=[guard,gate])
         with patch('qualification_evidence.git',return_value=canonical({'gates':[]})):
@@ -75,6 +75,10 @@ class DiscoveryTests(unittest.TestCase):
                 no_outcome={}
                 parse_report(Path('.'),ledger,canonical(dict(report,gates=[replacement_guard,replacement_gate])),
                              engineering=no_outcome)
+                self.assertEqual(no_outcome,{})
+            for change in (dict(expectedGates=2.0),dict(executedChecks=1),dict(reusedChecks=False),
+                           dict(gates=[gate,guard]),dict(skippedChecks=[dict(gate='dex-contracts')])):
+                parse_report(Path('.'),ledger,canonical(dict(report,**change)),engineering=no_outcome)
                 self.assertEqual(no_outcome,{})
 
     def test_dex_command_projection_requires_real_git_selector_and_change_pins(self):
@@ -106,7 +110,7 @@ class DiscoveryTests(unittest.TestCase):
                       unclassifiedFiles=[],comparisonBaseCommit=base,dexSelectorRevision=selector)
             report=dict(schema='eveos.timed-qualification.v3',profile='affected',releaseEligible=False,
                         status='PASS',inputSourceStable=True,qualificationScope='partial',
-                        expectedGates=2,observedGates=2,dependencyClosureComplete=True,metadata=meta,
+                        expectedGates=2,observedGates=2,executedChecks=2,reusedChecks=0,skippedChecks=[],dependencyClosureComplete=True,metadata=meta,
                         inputSourceMaterial=source,inputSourceFingerprint=sha(canonical(source).rstrip(b'\n')),
                         gates=[guard,gate])
 

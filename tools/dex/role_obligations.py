@@ -150,9 +150,10 @@ def recorded_affected_dex_gate(report):
     from math import isfinite
     from ledger import valid_path
 
+    counts=tuple(report.get(k) for k in ('expectedGates','observedGates','executedChecks','reusedChecks'))
     if (report.get('profile')!='affected' or report.get('status')!='PASS'
             or report.get('qualificationScope')!='partial' or report.get('dependencyClosureComplete') is not True
-            or report.get('observedGates')!=2 or report.get('expectedGates')!=2):
+            or any(type(n) is not int for n in counts) or counts!=(2,2,2,0)):
         return None
     gates=report.get('gates')
     meta=report.get('metadata')
@@ -162,9 +163,12 @@ def recorded_affected_dex_gate(report):
                and row.get('status')=='PASS' and row.get('execution')=='executed'
                and type(row.get('exitCode')) is int and row['exitCode']==0 for row in gates):
         return None
-    by_name={row['gate']:row for row in gates}
-    gate=by_name.get('dex-contracts')
-    if (by_name.get('guardrails',{}).get('dependencies')!=[] or not gate
+    guard,gate=gates
+    skipped=report.get('skippedChecks')
+    if (not isinstance(skipped,list) or any(not isinstance(row,dict) or not isinstance(row.get('gate'),str)
+            or row['gate'] in ('guardrails','dex-contracts') for row in skipped)):
+        return None
+    if (guard['gate']!='guardrails' or gate['gate']!='dex-contracts' or guard.get('dependencies')!=[]
             or gate.get('dependencies')!=['guardrails']
             or gate.get('qualificationNpmScript') is not None
             or (gate.get('category'),gate.get('resources')) not in (('pure',[]),('browser-owned',['playwright']))):
