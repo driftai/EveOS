@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-
+from advisory_health import attach_independent_adverse, independent_adverse_work_queue
 from assessment import assess as assess_candidates
 from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
@@ -94,10 +94,10 @@ def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
     require(review['ledgerSha256']==ledger_hash, 'Independent review refers to a different scorecard ledger')
     measured = measure_review_scopes(repo,entries,ledger,scope,parser)
     rows, report = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
+    attach_independent_adverse(rows,scope,review,witnesses,review_hash)
     return {row['id']:row for row in rows}, dict(producer=review['producer'],reviewer=review['reviewer'],
             reviewSha256=review_hash,authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],
             declaredScopeAggregates=report['aggregates'])
-
 
 def command_roles(repo, entries, graph):
     manifest = next((entry for entry in entries if entry.path=='package.json'),None)
@@ -263,7 +263,6 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
                    multiContextCells=sum(len(values)>1 for values in memberships.values()),
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
 
-
 def admitted_cohorts(repo, commit, ledger, parser, bindings, trust):
     from admission_registry import verify_registration
     from cohort_admission import admit, read_json
@@ -348,6 +347,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
     reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser)
     candidates, queues, _ = assess_candidates(graph,context,assets,analyzer=graph['analyzerIdentity'])
+    queues.update(independent_adverse_work_queue(reviewed))
     roles, role_stats = command_roles(repo,entries,graph)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))

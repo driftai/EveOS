@@ -354,7 +354,9 @@ def registered_fixture_context_changes(earlier, current):
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
+    from advisory_health import independent_adverse_continuity
     responsibilities=compare_source_responsibilities(repo,earlier,current)
+    adverse=independent_adverse_continuity(earlier.rows,current.rows)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
@@ -393,4 +395,5 @@ def compare(repo, earlier, current):
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
                           sourceResponsibilityContinuity=responsibilities,
+                          independentAdverseContinuity=adverse,
                           semanticReuseApproved=0)

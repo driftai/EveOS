@@ -16,6 +16,34 @@ from registry import build, connect_readonly
 from snapshot import Entry
 
 
+class IndependentAdverseProjectionTests(unittest.TestCase):
+    def test_named_adverse_obligations_remain_distinct_and_revision_bound(self):
+        from advisory_health import attach_independent_adverse, independent_adverse_work_queue, independent_adverse_continuity
+        ref=dict(kind='contract-divergence',witness='observations.json',claimSha256='claim')
+        review=dict(commit='reviewed',scopeSha256='scope',cells=[dict(id='consumer',clauses=[ref])],
+                    witnesses={'observations.json':'witness'})
+        outcomes=dict(results={'refused-visit':'FAIL','accepted-retry':'FAIL','durable':'UNKNOWN','signal':'PASS'},
+                      scopeFingerprint='row')
+        producer=dict(path='core.js',mode='100644',revision='original',clauses={})
+        consumer=dict(id='consumer',path='visit.js',mode='100644',revision='fixed-id',clauses={'contract-divergence':{}})
+        scope=dict(scopes=[dict(id='consumer',kind='contract-divergence',dependencies={'core.js':dict(mode='100644',oid='original')})])
+        attach_independent_adverse([consumer],scope,review,{('observations.json','consumer','contract-divergence'):outcomes},'review')
+        self.assertEqual(independent_adverse_work_queue({'consumer':consumer}),{'independently-reviewed-adverse-work':['consumer']})
+        copied=dict(consumer,clauses={'contract-divergence':{'independentScope':consumer['clauses']['contract-divergence']}})
+        evidence=copied['clauses']['contract-divergence']['independentScope']['adverseReview']
+        self.assertEqual(evidence['subjects'],['accepted-retry','refused-visit'])
+        self.assertEqual((evidence['witnessSha256'],evidence['correctionAuthority']),('witness','NOT_GRANTED_BY_REVIEW'))
+        before={'consumer':copied,'core':producer}
+        for after,state,recheck in (
+                (before,'HISTORICAL_ADVERSE_NOT_RENEWED',[]),
+                ({**before,'core':dict(producer,revision='edited')},'HISTORICAL_REASSESSMENT_REQUIRED',['consumer']),
+                ({'different-id':copied,'core':producer},'HISTORICAL_TARGET_NOT_ACTIVE',[])):
+            projected=independent_adverse_continuity(before,after)
+            prior,=projected['observations']
+            self.assertEqual((prior['state'],projected['reassessmentCandidates']),(state,recheck))
+            self.assertFalse(prior['reviewCarried'])
+
+
 class BulkAssessmentTest(unittest.TestCase):
     def test_presence_hints_require_the_verified_scorecard_lifecycle_scope(self):
         from types import SimpleNamespace

@@ -24,6 +24,55 @@ MEASURES = {
 }
 
 
+def attach_independent_adverse(rows, scope, review, witnesses, review_pin):
+    """Project already-validated adverse subjects; do not grant remediation or admission."""
+    scopes={(row['id'],row['kind']):row for row in scope['scopes']}
+    cells={row['id']:row['clauses'] for row in rows}
+    for cell in review['cells']:
+        cid=cell['id']
+        for ref in cell['clauses']:
+            kind, witness_name=ref['kind'],ref['witness']
+            observation=witnesses[witness_name,cid,kind]
+            failed=sorted(unit for unit,result in observation['results'].items() if result=='FAIL')
+            if not failed:
+                continue
+            bound=scopes[cid,kind]
+            cells[cid][kind]['adverseReview']=dict(subjects=failed,reviewCommit=review['commit'],
+                scopeSha256=review['scopeSha256'],scopeFingerprint=observation['scopeFingerprint'],
+                reviewSha256=review_pin,witness=witness_name,witnessSha256=review['witnesses'][witness_name],
+                claimSha256=ref['claimSha256'],dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]),
+                state='INDEPENDENT_BOUNDED_ADVERSE',correctionAuthority='NOT_GRANTED_BY_REVIEW')
+
+
+def independent_adverse_work_queue(reviewed):
+    cells=sorted(cid for cid,row in reviewed.items()
+                 if any('adverseReview' in clause for clause in row['clauses'].values()))
+    return {'independently-reviewed-adverse-work':cells} if cells else {}
+
+
+def independent_adverse_continuity(before, after):
+    """Keep prior adverse evidence visible without treating it as a successor review."""
+    exact={row['path']:dict(mode=row['mode'],oid=row['revision']) for row in after.values()}
+    observations,recheck = [],set()
+    for cid,row in sorted(before.items()):
+        for kind,clause in sorted(row['clauses'].items()):
+            evidence=clause.get('independentScope',{}).get('adverseReview')
+            if not evidence:
+                continue
+            changed=sorted({path for path,obj in evidence['dependencies'].items() if exact.get(path)!=obj}
+                           | {path for path in evidence['absentPaths'] if path in exact})
+            if cid not in after:
+                state='HISTORICAL_TARGET_NOT_ACTIVE'
+            elif changed:
+                state='HISTORICAL_REASSESSMENT_REQUIRED'
+                recheck.add(cid)
+            else:
+                state='HISTORICAL_ADVERSE_NOT_RENEWED'
+            observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,
+                                     reviewCarried=False,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
+    return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
+
+
 def band(value,total):
     if value==total:
         return 'fully-fresh'
