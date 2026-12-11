@@ -120,7 +120,8 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual((observed,captures),({},{}))
                 return next(iter(projected.values()))
 
-            self.assertEqual(outcome(report)['commandAttestation'],'BOUND_RECORDED_LOGICAL_COMMAND')
+            value=outcome(report); self.assertEqual(value['commandAttestation'],'BOUND_RECORDED_LOGICAL_COMMAND')
+            self.assertEqual(value['commandEvidence']['selectionAttestation'],'UNVERIFIED_AFFECTED_SELECTION')
             for change in (
                     dict(report,inputSourceFingerprint='f'*64),
                     dict(report,metadata=dict(meta,dexSelectorRevision='f'*40)),

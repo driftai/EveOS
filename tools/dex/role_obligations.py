@@ -220,8 +220,52 @@ def affected_dex_command(repo, head, report):
             or sorted(os.fsdecode(path) for path in changes.split(b'\0') if path)!=sorted(meta['changedFiles'])
             or re.findall(rb"(?m)^PARSER_SHA = '([0-9a-f]{64})'\r?$",parser_owner)!=[digest.encode()]):
         return None
-    return dict(logicalArgv=argv,verifiedParserSha256=digest,comparisonBaseCommit=base,
-                selectorRevision=selector)
+    witness=dict(logicalArgv=argv,verifiedParserSha256=digest,comparisonBaseCommit=base,selectorRevision=selector)
+    return dict(witness,selectionAttestation=affected_dex_selection(repo,head,report,witness))
+
+
+AFFECTED_PLAN_ENTRY='tools/qualification/eveos_timed_qualification.py'
+
+
+def affected_dex_selection(repo, head, report, command):
+    """Replay the installed exact plan only; never execute a gate or assume historical parity."""
+    import os
+    import sys
+    from subprocess import PIPE, SubprocessError, run
+
+    unknown='UNVERIFIED_AFFECTED_SELECTION'
+    root=Path(__file__).resolve().parents[2]
+    if not command or repo.resolve()!=root:
+        return unknown
+    base=command['comparisonBaseCommit']
+    index=report['inputSourceMaterial'].get('indexSha256')
+    sources=(AFFECTED_PLAN_ENTRY,'tools/qualification/eveos_affected_selection.py')
+    def anchored():
+        return (git(root,'rev-parse','HEAD').strip()==head.encode()
+                and not git(root,'status','--porcelain=v1','-z','--untracked-files=all','--no-renames')
+                and sha(git(root,'ls-files','--stage','-z'))==index
+                and all((root/rel).read_bytes().replace(b'\r\n',b'\n')==git(root,'show',head+':'+rel).replace(b'\r\n',b'\n')
+                        for rel in sources))
+
+    try:
+        if not anchored():
+            return unknown
+        env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
+        result=run([sys.executable,'-E','-s','-B',str(root/AFFECTED_PLAN_ENTRY),'--profile','affected','--base',base,'--plan'],
+                   cwd=root,env=env,stdout=PIPE,stderr=PIPE,check=True,timeout=30)
+        plan=json.loads(result.stdout)
+        if not anchored():
+            return unknown
+        metadata=plan['metadata']
+        keys=('comparisonBaseCommit','changedFiles','affectedClasses','dexContractInputs','unclassifiedFiles')
+        planned=[(g['label'],g['dependsOn'],g['category'],g['resources']) for g in plan['gates']]
+        reported=[(g['gate'],g.get('dependencies'),g.get('category'),g.get('resources')) for g in report['gates']]
+        if (plan['profile']!='affected' or planned!=reported
+                or any(metadata[k]!=report['metadata'][k] for k in keys)):
+            return 'CONTRADICTED_AFFECTED_SELECTION'
+    except (KeyError, OSError, SubprocessError, TypeError, ValueError):
+        return unknown
+    return 'VERIFIED_AFFECTED_SELECTION'
 
 
 QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'

@@ -64,4 +64,60 @@ class Tests(unittest.TestCase):
         g,_=group_reconstruction({'a':r},'javascript-exact-ast-candidate','eligibleJSDefinitions','matchedJSDefinitions','jsStructuralOverlapPercent','jsState');self.assertEqual(g,[])
 
 
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from role_obligations import affected_dex_selection
+
+
+class AffectedSelectionReceiptTests(unittest.TestCase):
+    def test_only_the_exact_installed_plan_can_bind_receipt_selection(self):
+        from subprocess import TimeoutExpired
+        root=Path(__file__).resolve().parents[2]
+        head,base='a'*40,'b'*40
+        path='tools/dex/ledger.py'
+        second='tools/dex/snapshot.py'
+        unknown='tools/dex/new_edge.py'
+        resolution={'comparisonBaseCommit':base,'dexContractInputs':[path,second],
+                    'changedFiles':[path,second],'affectedClasses':['dex-contracts'],'unclassifiedFiles':[]}
+        guard=dict(label='guardrails',dependsOn=[],category='build-dependent',resources=['build-output'])
+        dex=dict(label='dex-contracts',dependsOn=['guardrails'],category='browser-owned',resources=['playwright'])
+        plan=dict(profile='affected',metadata=resolution,gates=[guard,dex])
+        reported=[dict(gate=g['label'],dependencies=g['dependsOn'],category=g['category'],resources=g['resources']) for g in plan['gates']]
+        receipt=dict(metadata=deepcopy(resolution),gates=reported,inputSourceMaterial={'indexSha256':sha(b'index')})
+        command=dict(comparisonBaseCommit=base)
+        def git(repo,*args):
+            self.assertEqual(repo,root)
+            if args[0]=='rev-parse': return head.encode()
+            if args[0]=='status': return b''
+            if args[0]=='ls-files': return b'index'
+            if args[0]=='show': return (root/args[1].split(':',1)[1]).read_bytes()
+            self.fail(args)
+        def bind(candidate, response=plan, *, requested_head=head):
+            with patch('role_obligations.git',side_effect=git), patch('subprocess.run',
+                    return_value=SimpleNamespace(stdout=canonical(response))) as execute:
+                result=affected_dex_selection(root,requested_head,candidate,command)
+                if requested_head==head:
+                    execute.assert_called_once()
+                    self.assertEqual(execute.call_args.args[0][-5:],['--profile','affected','--base',base,'--plan'])
+                else:
+                    execute.assert_not_called()
+                return result
+        self.assertEqual(bind(receipt),'VERIFIED_AFFECTED_SELECTION')
+        omit=deepcopy(receipt);omit['metadata']['dexContractInputs']=[path]
+        self.assertEqual(bind(omit),'CONTRADICTED_AFFECTED_SELECTION')
+        added=deepcopy(receipt);additional=deepcopy(plan)
+        added['metadata']['changedFiles'].append(unknown)
+        added['metadata']['dexContractInputs'].append(unknown)
+        additional['metadata'].update(changedFiles=[path,second,unknown],unclassifiedFiles=[unknown],
+                                       affectedClasses=['dex-contracts','fast-fallback'])
+        additional['gates'].append(dict(guard,label='fast'))
+        self.assertEqual(bind(added,additional),'CONTRADICTED_AFFECTED_SELECTION')
+        self.assertEqual(bind(receipt,additional),'CONTRADICTED_AFFECTED_SELECTION')
+        self.assertEqual(bind(receipt,requested_head='f'*40),'UNVERIFIED_AFFECTED_SELECTION')
+        with patch('role_obligations.git',side_effect=git), patch('subprocess.run',side_effect=TimeoutExpired('plan',30)):
+            self.assertEqual(affected_dex_selection(root,head,receipt,command),'UNVERIFIED_AFFECTED_SELECTION')
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
