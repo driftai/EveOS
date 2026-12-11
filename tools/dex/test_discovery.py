@@ -299,6 +299,41 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual([call.args for call in read.call_args_list],
                              [(root,'cat-file','blob',exact['caller.py']['oid'])])
 
+    def test_qualification_deadline_keeps_completed_but_not_late_result(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock, patch
+        from tools.qualification import eveos_timed_qualification_execution as execution
+
+        for finish,already_observed in ((1,False),(3,True)):
+            with self.subTest(finish=finish):
+                tick=[0]
+                pool=Mock()
+                def submit(target,*args,**kwargs):
+                    future=Future()
+                    future.set_result(target(*args,**kwargs))
+                    return future
+                pool.submit.side_effect=submit
+
+                def run(spec,*args,**kwargs):
+                    tick[0]=finish
+                    return dict(gate=spec['label'],status='PASS',seconds=finish)
+
+                def observed(futures,**kwargs):
+                    tick[0]=3
+                    return (set(futures) if already_observed else set()),set()
+
+                gate=dict(label='isolated',argv=[],dependsOn=[],resources=[])
+                with patch.object(execution,'ThreadPoolExecutor',return_value=pool), patch.object(
+                        execution.time,'monotonic',side_effect=lambda:tick[0]), patch.object(execution,'wait',side_effect=observed):
+                    results,skipped,interrupted=execution.run_dag([gate],None,jobs=1,heartbeat=5,slow_warning=60,
+                        runner=run,quiet=True,wall_deadline=2)
+                if finish<2:
+                    self.assertEqual([(row['gate'],row['status']) for row in results],[('isolated','PASS')])
+                    self.assertEqual((skipped,interrupted),([],False))
+                else:
+                    self.assertEqual((results,interrupted),([],True))
+                    self.assertEqual(skipped,[{'gate':'isolated','reason':'wall budget expired without a completed result'}])
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch

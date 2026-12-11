@@ -251,12 +251,35 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
     ready_since, resource_blocked_since, dependency_wait, begun = {}, {}, {}, time.monotonic()
     resources, registry, interruption = ResourceCoordinator(), ProcessRegistry(), None
     futures = {}
+    def execute(item):
+        result=runner(item,evidence,registry=registry,heartbeat=heartbeat,slow_warning=slow_warning,quiet=quiet)
+        return result,time.monotonic()
+
+    def retain(done):
+        for future in done:
+            result, finished_at = future.result()
+            if wall_deadline is not None and finished_at>wall_deadline:
+                continue
+            item = futures.pop(future); resources.release(item['label'], item.get('resources', ()))
+            for wait_key in ('queueWaitSeconds','resourceWaitSeconds','workerWaitSeconds','dependencyWaitSeconds'):
+                result[wait_key]=item.get(wait_key,0)
+            results.append(result); completed[item['label']] = result
+            if not quiet: say('PROGRESS', len(results), '/', len(gates), 'active', len(futures), '/', jobs)
+            if stop_on_failure and result['status'] != 'PASS':
+                for label in list(pending):
+                    reason = ('dependency failed' if item['label'] in pending[label].get('dependsOn', ())
+                              else f"release stopped after {item['label']} failed")
+                    skipped.append({'gate': label, 'reason': reason})
+                    pending.pop(label)
+
     pool = ThreadPoolExecutor(max_workers=jobs)
     try:
         while pending or futures:
             now = time.monotonic()
             if wall_deadline is not None and now >= wall_deadline:
-                interruption = WALL_EXPIRED
+                retain([future for future in futures if future.done()])
+                if pending or futures:
+                    interruption = WALL_EXPIRED
                 break
             pending_before = len(pending)
             for label, item in list(pending.items()):
@@ -281,8 +304,7 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
                         now-resource_blocked_since.get(label, now), 3)
                     item['workerWaitSeconds'] = round(max(
                         0, item['queueWaitSeconds']-item['resourceWaitSeconds']), 3)
-                    future = pool.submit(runner, item, evidence, registry=registry,
-                                         heartbeat=heartbeat, slow_warning=slow_warning, quiet=quiet)
+                    future = pool.submit(execute,item)
                     futures[future] = item; pending.pop(label); capacity -= 1
             if not futures:
                 if pending and len(pending) < pending_before:
@@ -291,20 +313,7 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
                 break
             poll = .5 if wall_deadline is None else max(0, min(.5, wall_deadline-time.monotonic()))
             done, _ = wait(futures, timeout=poll, return_when=FIRST_COMPLETED)
-            for future in done:
-                item = futures.pop(future); resources.release(item['label'], item.get('resources', ()))
-                result = future.result(); result['queueWaitSeconds'] = item.get('queueWaitSeconds', 0)
-                result['resourceWaitSeconds'] = item.get('resourceWaitSeconds', 0)
-                result['workerWaitSeconds'] = item.get('workerWaitSeconds', 0)
-                result['dependencyWaitSeconds'] = dependency_wait.get(item['label'], 0)
-                results.append(result); completed[item['label']] = result
-                if not quiet: say('PROGRESS', len(results), '/', len(gates), 'active', len(futures), '/', jobs)
-                if stop_on_failure and result['status'] != 'PASS':
-                    for label in list(pending):
-                        reason = ('dependency failed' if item['label'] in pending[label].get('dependsOn', ())
-                                  else f"release stopped after {item['label']} failed")
-                        skipped.append({'gate': label, 'reason': reason})
-                        pending.pop(label)
+            retain(done)
     except KeyboardInterrupt:
         interruption = 'operator interruption'
     finally:
