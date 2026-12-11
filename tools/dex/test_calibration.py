@@ -254,11 +254,11 @@ class Contracts(unittest.TestCase):
         scope=dict(scopes=[dict(id='effect',kind='contract-divergence',dependencies={
             'source.py':dict(oid='s0',mode='100644'),'helper.py':dict(oid='h',mode='100644')})])
         review=dict(commit='old',ledgerSha256='ledger-pin',scopeSha256='scope-pin',cells=[
-            dict(id='effect',clauses=[dict(kind='contract-divergence',witness='finding')])])
+            dict(id='effect',clauses=[dict(kind='contract-divergence',witness='finding',claimSha256='adverse-claim')])])
         witness={('finding','effect','contract-divergence'):dict(results={'exact-issue':'FAIL'})}
         held=[dict(id='effect',path='effect.py',admission='HELD')]
         desc=dict(source='source.py',testPath='test.py',effectPath='effect.py',subject='exact-issue',
-                  bindingHelper='helper.py',function='op',caseAnchor='known-defect',testName='Tests.test_op')
+                  bindingHelper='helper.py',function='op',exactCase='known-defect',testName='Tests.test_op')
         doc=dict(commit='new',tree='newtree',scope='ISOLATED_METHOD_REPLACEMENT_DIAGNOSTIC_NO_FORMAL_QUALIFICATION',
                  priorDiagnostic=dict(historicalDefectCommit='old',test='test_op'),sourceObject='s1',oldObject='s0',
                  testObject='t',bindingHelperObject='h',currentFunctionSha256=sha(contents['s1']),
@@ -267,9 +267,15 @@ class Contracts(unittest.TestCase):
         def check(data,descriptor=desc):
             raw=canonical(data)
             return verify_historical_test_contrast(None,raw,sha(raw),'current-ledger',
-                 ('old-ledger','evidence','review-pin','authority','authority-pin'),descriptor=descriptor)
+                 ('old-ledger','evidence','review-pin','authority','authority-pin'),descriptor=descriptor,
+                 mapping_binding='independently-selected-case')
+        def approved_case(repo,mapping,binding):
+            if binding!='independently-selected-case' or mapping['case']['case']!='known-defect':
+                raise ValueError('effect-case mapping differs')
+            return {'mappingSha256':'selected'}
         with ExitStack() as stack:
             for path,kwargs in (
+                ('clause_evidence.check_historical_effect_case',dict(side_effect=approved_case)),
                 ('scorecard.exact_ledger',dict(side_effect=lambda repo,ref,p:prior if ref=='old' else current)),
                 ('cell_review_policy.load_review',dict(return_value=(scope,review,witness))),
                 ('cell_review_policy.assess',dict(return_value=(held,{}))),
@@ -285,6 +291,9 @@ class Contracts(unittest.TestCase):
                 check(dict(doc,exactAssertionFailures=[dict(doc['exactAssertionFailures'][0],line=2)]))
             with self.assertRaisesRegex(ValueError,'exact adverse verdict'):
                 check(doc,dict(desc,subject='different'))
+            alternate=dict(doc,exactAssertionFailures=[dict(doc['exactAssertionFailures'][0],case='different-assertion-cause')])
+            with self.assertRaisesRegex(ValueError,'effect-case mapping differs'):
+                check(alternate,dict(desc,exactCase='different-assertion-cause'))
 
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical

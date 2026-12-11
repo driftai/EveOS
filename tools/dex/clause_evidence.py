@@ -24,7 +24,29 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_binding, *, descriptor, target=None):
+def check_historical_effect_case(repo, mapping, binding):
+    """Require a separately verified exact mapping; historical FAIL alone is insufficient."""
+    from cell_review_policy import assess, load_review
+    from scorecard import exact_ledger
+    from snapshot import git
+
+    require(binding is not None,'Independent effect-to-case mapping is required')
+    ledger_path,directory,review_pin,authority,authority_pin=binding
+    scope,review,witnesses=load_review(directory,review_pin,authority,authority_pin)
+    ledger,entries,pin=exact_ledger(repo,review['commit'],ledger_path)
+    require(pin==review['ledgerSha256'],'Effect-case mapping ledger differs')
+    git(repo,'merge-base','--is-ancestor',mapping['referenceCommit'],review['commit'])
+    assess(entries,ledger,scope,review,witnesses)
+    digest=sha(canonical(mapping))
+    expected='Historical effect-case mapping SHA-256: '+digest+'.'
+    referenced={(claim['witness'],cell['id'],claim['kind']) for cell in review['cells'] for claim in cell['clauses']}
+    matches=[row for key,row in witnesses.items() if key in referenced
+             and row['kind']=='contract-divergence' and row.get('interpretation')==expected
+             and row['results'].get('bind-import-alias-effect-to-recorded-case')=='PASS']
+    require(len(matches)==1,'Independently reviewed effect-case mapping does not match the exact experiment')
+    return dict(mappingSha256=digest,reviewSha256=review_pin,scopeSha256=review['scopeSha256'])
+
+def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_binding, *, descriptor, mapping_binding=None, target=None):
     """Check a recorded function contrast and exact adverse witness without running tests."""
     from advisory_source import historical_python_contrast, written_unittest_assertion
     from cell_review import unique_fields
@@ -72,13 +94,20 @@ def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_bi
     contrast=historical_python_contrast(content(doc['sourceObject']),content(doc['oldObject']),descriptor['function'],
                                           doc['currentFunctionSha256'],doc['historicalFunctionSha256'])
     require(contrast is not None,'Historical function substitution does not reproduce from Git')
-    hits=[row for row in doc['exactAssertionFailures'] if descriptor['caseAnchor'] in row['case']]
+    hits=[row for row in doc['exactAssertionFailures'] if descriptor['exactCase']==row['case']]
     require(len(hits)==1 and doc['priorDiagnostic']['test']==descriptor['testName'].split('.')[-1],
             'Expected one exact independently identified defect case')
     line,assertion=hits[0]['line'],hits[0]['assertion']
     require(written_unittest_assertion(content(doc['testObject']),descriptor['testName'],line,assertion)
             and sensitivity_observation(reference=doc['reference'],changed=doc['change'],contract_effect='VIOLATED')=='DETECTED',
             'Healthy and exact assertion failure evidence is missing or incompatible')
+    mapping=dict(schema='eveos.dex.historical-effect-case-binding.v1',diagnosticSha256=pin,
+        effect=dict(commit=old,tree=prior['tree'],reviewSha256=review_pin,scopeSha256=review['scopeSha256'],
+                    authoritySha256=authority_pin,claimSha256=ref_claims[0]['claimSha256']),
+        descriptor=descriptor,case=hits[0],referenceCommit=ref,referenceTree=ledger['tree'],
+        sourceObjects={key:doc[key] for key in ('sourceObject','oldObject','testObject','bindingHelperObject',
+                                               'currentFunctionSha256','historicalFunctionSha256')})
+    mapping_proof=check_historical_effect_case(repo,mapping,mapping_binding)
     head,_,target_entries=snapshot(repo,target or ref)
     if head!=ref: git(repo,'merge-base','--is-ancestor',ref,head)
     current={e.path:dict(mode=e.mode,oid=e.oid) for e in target_entries}
@@ -86,7 +115,7 @@ def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_bi
     changed=sorted({p for p in deps if original.get(p)!=current.get(p)}
                    | (fixture_files('dex-native',current)^fixture_files('dex-native',original)))
     return dict(reportSha256=pin,referenceCommit=ref,targetCommit=head,reviewSha256=review_pin,
-                scopeSha256=review['scopeSha256'],assertionLine=line,recordedSensitivity='DETECTED',
+                scopeSha256=review['scopeSha256'],assertionLine=line,recordedSensitivity='DETECTED',effectCaseMapping=mapping_proof,
                 effectScope='ONE_INDEPENDENT_ADVERSE_FAMILY',changedDependencies=changed,
                 boundedApplicability=sensitivity_applicability(ref,head,ledger_pin,deps,changed,None),
                 wholeQualificationCarried=False,executedDuringVerification=False)
