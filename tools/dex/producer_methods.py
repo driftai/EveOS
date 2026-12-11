@@ -281,8 +281,8 @@ class ProducerMethods:
             uncertain=', '.join(command['unconfirmed']) or 'none'
             absent=', '.join(command['absent']) or 'none'
             status='FAIL' if command['absent'] else 'UNKNOWN' if command['unconfirmed'] else 'PASS'
-            subjects[f'cli-documentation-{number}']=(command['path'],
-                f"Check argparse options for command {number} at Markdown line {command['line']}.",
+            subjects[command.get('subject',f'cli-documentation-{number}')]=(command['path'],
+                command.get('contract',f"Check argparse options for command {number} at Markdown line {command['line']}."),
                 observation(status,f'Bounded literal declarations: {statements}. '
                     f'Absent exact declarations: {absent}. Unconfirmed options: {uncertain}.'))
         subjects.update(self.documentation_discovery(path))
@@ -295,7 +295,7 @@ class ProducerMethods:
             if self.blob_sizes.get(anchor,128*1024+1)>128*1024:
                 return ''
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
-        return command_references(read(path).splitlines(),self.source.exact,read)
+        return command_references(read(path).splitlines(),self.source.exact,read,document=path)
 
     def clause(self, row, kind, *, executed=False):
         path=row['path']

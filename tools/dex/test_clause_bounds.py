@@ -127,6 +127,65 @@ class CommandDeclarationBounds(unittest.TestCase):
         _,limited=evidence(too_large=True)
         self.assertEqual(limited['observations']['cli-documentation-1']['result'],'UNKNOWN')
 
+    def test_command_observation_cap_reports_omissions_and_pins_unparsed_owners(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from cohort_populations import Populations
+        from producer_methods import ProducerMethods
+        from snapshot import git
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        first,deferred,guide='tools/first.py','tools/deferred.py','docs/commands.md'
+        parser=b"import argparse\np=argparse.ArgumentParser()\np.add_argument('--valid')\np.parse_args()\n"
+        fixture.write(first,parser); fixture.write(deferred,parser)
+        valid=(f'python {first} --valid yes\n'*12).encode()
+        fixture.write(guide,valid)
+        fixture.git('add','--',first,deferred,guide)
+        fixture.git('commit','-qm','Exactly twelve eligible references')
+        def collect():
+            _,_,entries=snapshot(fixture.root)
+            source=SimpleNamespace(arguments=(fixture.root,),entries=entries,asset_manifest={},
+                exact={e.path:dict(oid=e.oid,mode=e.mode) for e in entries})
+            methods=ProducerMethods(source,SimpleNamespace(artifact=lambda _:b'{}'))
+            with patch('producer_methods.git',wraps=git) as reads:
+                commands=methods.document_commands(guide)
+            self.assertEqual([call.args[-1] for call in reads.call_args_list],
+                             [source.exact[name]['oid'] for name in (guide,first)])
+            return source,methods.documentation(dict(path=guide),commands=commands)
+
+        _,complete=collect()
+        self.assertNotIn('cli-documentation-population',complete['observations'])
+        fixture.write(guide,valid+f'python {deferred} --unknown yes\n'.encode())
+        fixture.git('commit','-qam','A thirteenth contradictory option is not measured')
+        before,bounded=collect()
+        outcomes=bounded['observations']
+        self.assertEqual([outcomes[f'cli-documentation-{i}']['result'] for i in range(1,13)],['PASS']*12)
+        self.assertEqual(outcomes['cli-documentation-population']['result'],'UNKNOWN')
+        self.assertIn('1 eligible references were not assessed',outcomes['cli-documentation-population']['reason'])
+        self.assertEqual(outcomes['cli-documentation-deferred-owner-1']['result'],'UNKNOWN')
+        scope=Populations.__new__(Populations);scope.exact=before.exact
+        self.assertIn(deferred,scope.semantic(bounded['subjects'],('independent-closure',),'documentation-vitality')['dependencies'])
+        fixture.write(deferred,parser.replace(b'--valid',b'--unknown'))
+        fixture.git('commit','-qam','Revise a known but unassessed command owner')
+        after,still_bounded=collect()
+        self.assertNotEqual(before.exact[deferred],after.exact[deferred])
+        self.assertEqual(still_bounded['observations'],outcomes)
+
+        from documentation_observations import command_references
+        owners=[f'tools/deferred_{n:02}.py' for n in range(13)]
+        available={path:dict(mode='100644') for path in [first,*owners]}
+        lines=[f'python {first} --valid yes']*12+[f'python {owner} --bad yes' for owner in owners]
+        reads=[]
+        with_prior=command_references(lines,available,lambda p:reads.append(p) or parser.decode(),document=guide)
+        self.assertEqual(reads,[first])
+        held=[row for row in with_prior if row.get('subject','').startswith('cli-documentation-deferred-owner')]
+        self.assertEqual([row['path'] for row in held],owners[:12])
+        aggregate,=[row for row in with_prior if row.get('subject')=='cli-documentation-population']
+        self.assertIn('12 of 13 deferred owners are bound',aggregate['unconfirmed'][0])
+
     def test_subcommand_declarations_resolve_by_selected_owner_only(self):
         from documentation_observations import command_references
 

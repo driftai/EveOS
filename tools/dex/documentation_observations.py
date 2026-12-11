@@ -5,11 +5,13 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 
-from markdown_fragments import anchors, fragment_result
+from markdown_fragments import apply_fragments
 from snapshot import blob_prefixes
 
 UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
+COMMAND_LIMIT = 12
+DEFERRED_OWNER_LIMIT = 12
 BACKTICK = chr(96)
 FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
 FRAGMENT = r'#(?:[\w.:-]|%[0-9A-Fa-f]{2}){1,120}'
@@ -287,9 +289,9 @@ def documented_long_options(args):
     return options
 
 
-def command_references(lines, exact, read):
+def command_references(lines, exact, read, *, document=None):
     """Find literal command documentation and verify bounded argparse declarations."""
-    results, declarations, sources = [], {}, {}
+    results, declarations, sources, deferred, omitted = [], {}, {}, {}, 0
     for number,line in document_lines(lines,command_examples=True):
         if '<!--' in line:
             continue
@@ -300,15 +302,20 @@ def command_references(lines, exact, read):
             path=match['path']
             if exact.get(path,{}).get('mode') not in ('100644','100755'):
                 continue
+            literal=documented_long_options(match['args'])
+            options=literal if literal is not None else set(LONG_OPTION.findall(match['args']))
+            if not options:
+                continue
+            if len(results)>=COMMAND_LIMIT:
+                omitted+=1
+                deferred.setdefault(path,number)
+                continue
             key=(path,selector_chain(match['args']))
             if key not in declarations:
                 if path not in sources:
                     sources[path]=read(path)
                 declarations[key]=literal_cli_options(sources[path],key[1])
-            options = documented_long_options(match['args'])
-            declared = declarations[key]
-            if options is None:
-                options, declared = set(LONG_OPTION.findall(match['args'])), None
+            declared=declarations[key] if literal is not None else None
             if options:
                 declared, exhaustive, abbrev = declared if declared is not None else (set(),False,True)
                 observed = options & declared
@@ -318,8 +325,16 @@ def command_references(lines, exact, read):
                            {name for name in unresolved if abbrev and any(flag.startswith(name) for flag in declared)})
                 results.append(dict(path=path,line=number,options=sorted(options),
                     observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))
-            if len(results)>=12:
+            if document is None and len(results)==COMMAND_LIMIT:
                 return results
+    if omitted:
+        for index,(path,line) in enumerate(sorted(deferred.items())[:DEFERRED_OWNER_LIMIT],1):
+            results.append(dict(path=path,line=line,observed=[],absent=[],subject=f'cli-documentation-deferred-owner-{index}',
+                contract='Bind an exact owner of one or more unassessed documented commands.',unconfirmed=['command assessment limit']))
+        results.append(dict(path=document,line=0,observed=[],absent=[],subject='cli-documentation-population',
+            contract='Expose deferred literal command references and any unbound deferred owners.',
+            unconfirmed=[f'{omitted} eligible references were not assessed after {COMMAND_LIMIT} command observations; '
+                         f'{min(len(deferred),DEFERRED_OWNER_LIMIT)} of {len(deferred)} deferred owners are bound']))
     return results
 
 
@@ -414,27 +429,9 @@ def observations(repo, entries, selected=None, *, reference=None):
             counts['documentsWithEligibleLinks'] += 1
             counts['eligibleLinks'] += len(links)
             report[document.path] = dict(unit=UNIT,revision=document.oid,links=links)
-    apply_fragments(repo,paths,text,report,counts)
+    apply_fragments(repo,paths,text,report,counts,document_lines,CAP)
     totals = dict(counts)
     if reference is not None:
         from markdown_reference_evidence import compare
         totals['referenceRenderer'] = compare(repo,paths,text,docs,report,reference)
     return report, totals
-
-
-def apply_fragments(repo, paths, text, report, counts):
-    links=[link for row in report.values() for link in row['links'] if 'fragment' in link]
-    targets={link['destination'] for link in links if link['result']=='PASS'
-             and PurePosixPath(link['destination']).suffix.lower()=='.md'}
-    missing=[paths[path] for path in sorted(targets) if paths[path].oid not in text]
-    text.update(blob_prefixes(repo,missing,limit=CAP,prefix_lines=None) if missing else {})
-    indexes={}
-    for path in sorted(targets):
-        lines=text.get(paths[path].oid,(None,))[0]
-        if lines is not None:
-            indexes[path]=anchors(lines,document_lines(lines))
-    for status in ('passedFragments','failedFragments','unresolvedFragments'):
-        counts[status]=0
-    for link in links:
-        link.update(fragment_result(link['fragment'],indexes.get(link['destination'])))
-        counts[dict(PASS='passedFragments',FAIL='failedFragments',UNASSESSED='unresolvedFragments')[link['fragmentStatus']]]+=1

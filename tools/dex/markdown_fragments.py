@@ -1,7 +1,10 @@
 """Bounded GitHub fragment evidence over renderer-visible Markdown lines."""
+from pathlib import PurePosixPath
 import re
 import unicodedata
 from urllib.parse import unquote
+
+from snapshot import blob_prefixes
 
 ATX_START = re.compile(r'^ {0,3}#{1,6}(?:[ \t]+|$)')
 CLOSING = re.compile(r'[ \t]+#+[ \t]*$')
@@ -67,3 +70,21 @@ def fragment_result(fragment, index):
         if complete:
             return dict(fragmentStatus='FAIL')
     return dict(fragmentStatus='UNASSESSED')
+
+
+def apply_fragments(repo, paths, text, report, counts, document_lines, cap):
+    links=[link for row in report.values() for link in row['links'] if 'fragment' in link]
+    targets={link['destination'] for link in links if link['result']=='PASS'
+             and PurePosixPath(link['destination']).suffix.lower()=='.md'}
+    missing=[paths[path] for path in sorted(targets) if paths[path].oid not in text]
+    text.update(blob_prefixes(repo,missing,limit=cap,prefix_lines=None) if missing else {})
+    indexes={}
+    for path in sorted(targets):
+        lines=text.get(paths[path].oid,(None,))[0]
+        if lines is not None:
+            indexes[path]=anchors(lines,document_lines(lines))
+    for status in ('passedFragments','failedFragments','unresolvedFragments'):
+        counts[status]=0
+    for link in links:
+        link.update(fragment_result(link['fragment'],indexes.get(link['destination'])))
+        counts[dict(PASS='passedFragments',FAIL='failedFragments',UNASSESSED='unresolvedFragments')[link['fragmentStatus']]]+=1
