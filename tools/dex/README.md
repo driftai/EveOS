@@ -128,6 +128,12 @@ adjudication. The existing producer-assessment and signed-admission contracts
 control review readiness. Resuming with changed input or evaluator pins
 requires a fresh working copy.
 
+For the maintained bulk-counting Test Vitality control, `compare-cohort
+--sensitivity-report <report.json> <sha256>` verifies the recorded original
+source, dependency inventory and exact assertion failure. Missing reports
+remain unresolved; changed inputs stay historical. This check neither
+reexecutes the test nor carries current qualification.
+
 ### Authenticated local admission registry
 
 Run [Prepare-AdmissionTrust.ps1](Prepare-AdmissionTrust.ps1) with independently

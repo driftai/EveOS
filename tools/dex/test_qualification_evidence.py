@@ -311,3 +311,56 @@ class QualificationUseDeclarationsTests(unittest.TestCase):
         self.assertEqual(witness['gateCommands'],{})
         self.assertNotIn(CAPTURE,witness['bindings'])
         self.assertEqual(declared_file_uses(repo,commit,entries),uses)
+
+
+class ProducerSensitivityBindingTests(unittest.TestCase):
+    def test_report_bytes_setup_failure_and_revision_are_separate_boundaries(self):
+        from pathlib import Path
+        import tempfile
+        from qualification_evidence import (SENSITIVITY_METHOD, SENSITIVITY_SOURCE, SENSITIVITY_TEST,
+            SENSITIVITY_SUBJECT, SENSITIVITY_TEST_PATH, verify_producer_sensitivity)
+        from snapshot import Entry
+
+        a,b,t='a'*40,'b'*40,'c'*40
+        names=(SENSITIVITY_SOURCE,SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD)
+        entries=[Entry(path,'100644','blob',str(i)*40,1) for i,path in enumerate(names,1)]
+        deps={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        source=b"def method_coverage():\n    stats['candidateSightings']+=count*cells\n"
+        old="stats['candidateSightings']+=count*cells"
+        new="stats['candidateSightings']+=cells"
+        assertion="assert report['candidate:source-bound-file-use']"
+        test=f'class BulkAssessmentTest:\n    def {SENSITIVITY_TEST.split(".")[1]}(self):\n        {assertion}\n'
+        witness=dict(result='PASS')
+        packet=dict(commit=a,tree=t,cells=[dict(id='cell',path=names[0],clauses={
+            'test-vitality':dict(observations={SENSITIVITY_SUBJECT:witness})})])
+        scope=dict(scopes=[dict(id='cell',kind='test-vitality',units=[SENSITIVITY_SUBJECT],dependencies=deps)])
+        report=dict(schema='eveos.dex.bounded-test-sensitivity-observation.v1',commit=a,tree=t,test=SENSITIVITY_TEST,
+            objects=deps,dependencies=deps,dependenciesSha256=sha(canonical(deps)),
+            environment=dict(python='3.12',platform='Windows',sqlite='3'),
+            control=dict(path=names[0],changeFrom=old,changeTo=new,originalFunctionSha256=sha(source),
+                         changedFunctionSha256=sha(source.replace(old.encode(),new.encode()))),
+            probes=dict(healthy=dict(result='PASS'),**{'collapse-repeated-sightings':dict(
+                result='EXACT_ASSERTION_FAILURE',line=3,assertion=assertion,failure="'candidateSightings': 1 != 'candidateSightings': 2")}))
+        def snap(_,ref):
+            current=[Entry(names[0],'100644','blob','4'*40,1),*entries[1:]] if ref==b else entries
+            return ref,t,current
+        with (tempfile.TemporaryDirectory() as tmp, patch('snapshot.snapshot',side_effect=snap),
+              patch('runtime_statement_evidence.fixture_files',return_value=set(names)),
+              patch('qualification_evidence.git',side_effect=lambda _,*args:source if args[-1]=='1'*40 else test.encode())):
+            p=Path(tmp)/'sensitivity.json'
+            def put():
+                raw=canonical(report)
+                p.write_bytes(raw)
+                witness['reason']='Bound proof SHA-256 '+sha(raw)+'.'
+                return p,sha(raw)
+            binding=put()
+            self.assertEqual(verify_producer_sensitivity(Path(tmp),packet,scope,a,binding)['state'],
+                             'VERIFIED_RECORDED_OBSERVATION')
+            self.assertEqual(verify_producer_sensitivity(Path(tmp),packet,scope,b,binding)['changedDependencies'],[names[0]])
+            self.assertEqual(verify_producer_sensitivity(Path(tmp),packet,scope,a)['state'],'UNRESOLVED_MISSING_REPORT')
+            p.write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError,'pinned producer'):
+                verify_producer_sensitivity(Path(tmp),packet,scope,a,binding)
+            report['probes']['collapse-repeated-sightings']['result']='SETUP_FAILURE'
+            with self.assertRaisesRegex(ValueError,'maintained counting assertion'):
+                verify_producer_sensitivity(Path(tmp),packet,scope,a,put())

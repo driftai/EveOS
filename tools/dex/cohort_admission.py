@@ -303,6 +303,10 @@ def cli(args):
                 history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
             result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
                                    execution=execution,lifecycle_history=history)
+            from qualification_evidence import verify_producer_sensitivity
+            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],getattr(args,'sensitivity_report',None))
+            if sensitivity is not None:
+                result['testSensitivityEvidence']=sensitivity
             if args.historical_evaluator:
                 result['historicalVerification']=dict(commit=packet['commit'],tree=packet['tree'],packetSha256=args.packet_sha256,
                     scopeSha256=packet['scopeSha256'],executionReceiptCount=len(execution),currentAuthorityCarried=False,
@@ -340,6 +344,8 @@ def add_arguments(sub):
             cmd.add_argument('--clause',action='append',choices=sorted(CLAUSES),default=[])
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
+            cmd.add_argument('--sensitivity-report',nargs=2,metavar=('PATH','SHA256'),
+                             help='Verify the recorded bounded bulk Test Vitality control without executing it')
             cmd.add_argument('--historical-evaluator',action='store_true',
                              help='Isolate and verify the exact pinned historical Git evaluator before comparing')
             cmd.add_argument('--target-ledger',nargs=2,metavar=('PATH','SHA256'))

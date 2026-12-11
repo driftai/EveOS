@@ -233,3 +233,85 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
         verify_receipts(repo,entries,ledger,ledger_digest,measured,[(sha(doc),doc)])
         (output/f'{name}.json').write_bytes(doc)
     print('DEX_QUALIFICATION_BOUND',len(captures),total)
+
+
+SENSITIVITY_TEST = 'BulkAssessmentTest.test_file_use_candidate_never_represents_execution_or_displaces_producer'
+SENSITIVITY_SUBJECT = 'separate-obligations-from-sightings'
+SENSITIVITY_SOURCE = 'tools/dex/bulk_assessment.py'
+SENSITIVITY_TEST_PATH = 'tools/dex/test_bulk_assessment.py'
+SENSITIVITY_METHOD = 'tools/dex/bulk_methods.py'
+
+
+def verify_producer_sensitivity(repo, packet, scope, target, binding=None):
+    """Verify the one maintained bulk-counting control without executing the report or a test."""
+    import ast
+    import re
+    from runtime_statement_evidence import fixture_files
+    from snapshot import snapshot
+
+    cell = next((item for item in packet['cells'] if item['path']==SENSITIVITY_SOURCE),None)
+    witness = cell and cell['clauses']['test-vitality']['observations'].get(SENSITIVITY_SUBJECT)
+    if witness is None or not witness:
+        require(binding is None,'Sensitivity report has no matching producer observation')
+        return None
+    ref = re.search(r'\bBound proof SHA-256 ([0-9a-f]{64})\.',witness.get('reason',''))
+    if binding is None:
+        return dict(unit=SENSITIVITY_SUBJECT,state='UNRESOLVED_MISSING_REPORT',currentQualificationCarried=False)
+    path,pin=binding
+    raw=read_bounded(Path(path).absolute())
+    require(ref and pin==ref[1] and sha(raw)==pin,'Sensitivity report differs from the pinned producer observation')
+    report=json.loads(raw,object_pairs_hook=unique_fields)
+    require(report.get('schema')=='eveos.dex.bounded-test-sensitivity-observation.v1'
+            and report.get('test')==SENSITIVITY_TEST and witness.get('result')=='PASS'
+            and (report.get('commit'),report.get('tree'))==(packet['commit'],packet['tree']),
+            'Sensitivity observation or source snapshot differs')
+    commit,tree,entries=snapshot(repo,packet['commit'])
+    require((commit,tree)==(packet['commit'],packet['tree']),'Sensitivity snapshot differs from Git')
+    original={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    owners=(SENSITIVITY_SOURCE,SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD)
+    expected={name:original[name] for name in sorted(fixture_files('dex-native',original))}
+    require(report['objects']=={name:original[name] for name in owners}
+            and report['dependencies']==expected and report['dependenciesSha256']==sha(canonical(expected)),
+            'Sensitivity control dependencies differ from exact Git objects')
+    row=next((item for item in scope['scopes'] if (item['id'],item['kind'])==(cell['id'],'test-vitality')),None)
+    require(row is not None and SENSITIVITY_SUBJECT in row['units']
+            and all(row['dependencies'].get(name)==original[name] for name in owners),
+            'Sensitivity control differs from its exact Test Vitality scope')
+    require(all(isinstance(report['environment'].get(key),str) and report['environment'][key].strip()
+                for key in ('python','platform','sqlite')),'Missing reported sensitivity environment')
+
+    control=report['control']
+    source=git(repo,'cat-file','blob',original[SENSITIVITY_SOURCE]['oid']).decode().replace('\r\n','\n')
+    definition=next((node for node in ast.parse(source).body
+                     if isinstance(node,ast.FunctionDef) and node.name=='method_coverage'),None)
+    require(definition is not None,'Sensitivity source function is unavailable')
+    function=''.join(source.splitlines(keepends=True)[definition.lineno-1:definition.end_lineno])
+    old="stats['candidateSightings']+=count*cells"
+    new="stats['candidateSightings']+=cells"
+    require(control['path']==SENSITIVITY_SOURCE and control['changeFrom']==old and control['changeTo']==new
+            and function.count(old)==1 and sha(function.encode())==control['originalFunctionSha256']
+            and sha(function.replace(old,new).encode())==control['changedFunctionSha256'],
+            'Sensitivity change differs from the recorded one-line control')
+    probes=report['probes']
+    failure=probes.get('collapse-repeated-sightings',{})
+    test=git(repo,'cat-file','blob',original[SENSITIVITY_TEST_PATH]['oid']).decode()
+    cls,name=SENSITIVITY_TEST.split('.')
+    method=next((member for node in ast.parse(test).body if isinstance(node,ast.ClassDef) and node.name==cls
+                 for member in node.body if isinstance(member,ast.FunctionDef) and member.name==name),None)
+    line=failure.get('line')
+    require(set(probes)=={'healthy','collapse-repeated-sightings'} and probes['healthy']=={'result':'PASS'}
+            and failure.get('result')=='EXACT_ASSERTION_FAILURE' and method is not None
+            and type(line) is int and method.lineno<=line<=method.end_lineno
+            and test.splitlines()[line-1].strip()==failure.get('assertion')
+            and "['candidate:source-bound-file-use']" in failure['assertion']
+            and "'candidateSightings': 1" in failure.get('failure','')
+            and "'candidateSightings': 2" in failure['failure'],
+            'Sensitivity result does not identify the maintained counting assertion')
+    head,_,current=snapshot(repo,target)
+    current={e.path:dict(mode=e.mode,oid=e.oid) for e in current}
+    changed=sorted({name for name,before in {**row['dependencies'],**expected}.items() if current.get(name)!=before}
+                   | (fixture_files('dex-native',current)^expected.keys()))
+    return dict(unit=SENSITIVITY_SUBJECT,reportSha256=pin,originalCommit=commit,targetCommit=head,
+                state='VERIFIED_HISTORICAL_ONLY_CHANGED_INPUTS' if changed else 'VERIFIED_RECORDED_OBSERVATION',
+                changedDependencies=changed,assertionLine=line,environment=report['environment'],
+                recordedSensitivity='DETECTED',currentQualificationCarried=False,executedDuringVerification=False)
