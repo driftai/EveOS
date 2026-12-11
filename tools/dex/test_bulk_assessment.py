@@ -17,6 +17,18 @@ from snapshot import Entry
 
 
 class BulkAssessmentTest(unittest.TestCase):
+    def test_presence_hints_require_the_verified_scorecard_lifecycle_scope(self):
+        from types import SimpleNamespace
+        from advisory import cohort_presence_inputs
+        view=SimpleNamespace(rows={'cell':dict(path='restored.py'),'other':dict(path='other.py')})
+        proof=dict(comparisonScope='VERIFIED_LINEAR_REPLAY',oldLedgerSha256='prior',newLedgerSha256='tip',
+                   lifecycleEventKinds={'cell':['retire','restore'],'other':['revise'],'new':['birth']})
+        self.assertEqual(cohort_presence_inputs(view,proof,'prior','tip'),{'restored.py'})
+        self.assertEqual(cohort_presence_inputs(view,{'cells':proof},'prior','tip'),{'restored.py'})
+        self.assertFalse(cohort_presence_inputs(view,dict(proof,comparisonScope='ENDPOINTS_ONLY'),'prior','tip'))
+        with self.assertRaisesRegex(ValueError,'does not bind'):
+            cohort_presence_inputs(view,proof,'older','tip')
+
     def test_staged_receipt_only_and_assessment_only_dependencies_reopen_different_premises(self):
         from types import SimpleNamespace
         from advisory import cohort_reassessment_inputs, include_historical_cohort_dependencies

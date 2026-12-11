@@ -105,7 +105,11 @@ On regeneration, supply the exact `--prior-ledger` and
 `--prior-scorecard DIRECTORY SHA256` to retain these historical hints for
 unchanged cells. This preserves known pending review paths without carrying
 current results. If the predecessor scorecard was not supplied, provenance
-is reported as not supplied rather than presumed unchanged.
+is reported as not supplied rather than presumed unchanged. A verified
+retirement or restoration of a bound input persists as a review reason
+distinct from an endpoint object change. Narrower or unresolved successor
+producer scopes do not discard outstanding historical scopes. Equivalent
+input hints can be deduplicated, but a producer result does not close review.
 
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an

@@ -411,7 +411,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if advisory:
         from advisory import attach, inherit_historical_cohorts
         summary['historicalCohortContinuity']=inherit_historical_cohorts(
-            repo,prior,prior_hash if prior is not None else None,rows,prior_scorecard_binding)
+            repo,prior,prior_hash if prior is not None else None,rows,prior_scorecard_binding,impacts,ledger_hash)
         qualifications=(*([qualification] if qualification else []),*qualification_runs)
         summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualifications)
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)

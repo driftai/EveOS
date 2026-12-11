@@ -271,8 +271,9 @@ class ForwarderScopeTest(unittest.TestCase):
             middle_view=View(repo,mid_commit,mid_card)
             evidence=middle_view.rows[identities['gamma.py']]['clauses']['dup-code']
             self.assertFalse(evidence.get('producerCohort'))
-            self.assertEqual(evidence['historicalProducerCohort']['sourceCommit'],commit)
-            self.assertFalse(evidence['historicalProducerCohort']['wholeAssessmentCarried'])
+            carried,=evidence['historicalProducerCohorts']
+            self.assertEqual(carried['sourceCommit'],commit)
+            self.assertFalse(carried['wholeAssessmentCarried'])
             # B -> C: an ordinary staged change still selects the unchanged candidate.
             (repo/'state_owner.py').write_text(pure,encoding='utf-8')
             from index_admission import preview_current
@@ -300,6 +301,38 @@ class ForwarderScopeTest(unittest.TestCase):
             changed=next(row for row in report['rows'] if row['kind']=='dup-code')
             self.assertEqual(changed['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
             self.assertEqual(report['assessmentsReused'],0)
+            # D: a genuine new-but-narrower verified producer packet is not a resolution.
+            (repo/'unrelated.md').write_text('# Another unrelated change\n',encoding='utf-8')
+            git(repo,'commit','-qam','Prepare narrower successor without resolving original scope')
+            tip,tip_tree,tip_entries=snapshot(repo)
+            tip_ledger=root/'tip-ledger.json'
+            tip_ledger.write_bytes(canonical(seed(tip,tip_tree,tip_entries,identities)))
+            narrow_plan=root/'narrow-plan.json'
+            narrow=dict(clauses)
+            narrow['dup-code']=dict(method=SEMANTIC,applicability='eligible',evidence=['gamma.py'],
+                denominator='One narrower reconsideration only.',counterevidence='Original owner remains pending.',
+                subjects={'small-scope':dict(path='gamma.py',contract='Review only the exact forwarding cell.')},
+                observations={'small-scope':dict(result='UNKNOWN',reason='Not independently resolved.')})
+            narrow_plan.write_bytes(canonical(dict(schema=ROLE_PLAN,cohort='narrow-successor',producer='fixture-producer',
+                cells=[dict(path='gamma.py',role='Controlled contrast',criticality='unreviewed',clauses=narrow)])))
+            narrow_packet=root/'narrow-packet'
+            prepare(repo,tip,tip_ledger,narrow_plan,narrow_packet,None)
+            tip_card=root/'tip-card'
+            tip_summary=run(repo,tip,tip_ledger,tip_card,advisory=True,prior_path=successor,
+                cohort_bindings=[(narrow_packet,sha((narrow_packet/'packet.json').read_bytes()))],
+                prior_scorecard_binding=(new_card,sha((new_card/'summary.json').read_bytes())))
+            self.assertGreater(tip_summary['historicalCohortContinuity']['pendingReviewHints'],0)
+            tip_view=View(repo,tip,tip_card)
+            retained=tip_view.rows[identities['gamma.py']]['clauses']['dup-code']
+            self.assertEqual(retained['producerCohort']['disposition'],'UNRESOLVED')
+            old,=retained['historicalProducerCohorts']
+            self.assertIn('state_owner.py',old['pendingChanges']['assessmentInputs'])
+            self.assertNotIn('state_owner.py',retained['producerCohort']['reassessmentInputs']['assessmentPaths'])
+            (repo/'state_owner.py').write_text(pure+'# Subsequent owner edit\n',encoding='utf-8')
+            git(repo,'add','state_owner.py')
+            next_stage=preview_current(repo,tip_card,sha((tip_card/'summary.json').read_bytes()),tip_ledger)
+            self.assertTrue(any(x['path']=='gamma.py' and x['changedAssessmentInputs']==['state_owner.py']
+                                for x in next_stage['historicalCohortRechecks']))
 
 class SharedPythonSourceShapeTests(unittest.TestCase):
     def test_shared_shape_preserves_separate_sensors_and_compile_guard(self):
