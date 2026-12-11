@@ -276,7 +276,8 @@ selector, or resolve dynamic, ambiguous, or forwarded argument shapes.
 
 Run `inspect-cohort --worksheet` with the same exact packet, ledger, revision and
 parser arguments to generate a Markdown worksheet. Repeat `--clause` to narrow
-the worksheet. Each included clause retains the full unit list, individual
+the worksheet. Copy exact subject IDs from its plain-text block into the review
+request; a paraphrase cannot be recorded. Each scope retains its individual
 observations, scope fingerprint, counterevidence, source anchors and verification
 command. Partial decisions retain their exact scope fingerprint and witness
 digest. Reuse them only against that scope after validating their authority.

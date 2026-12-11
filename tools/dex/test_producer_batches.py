@@ -375,9 +375,9 @@ class ProducerBatchTest(unittest.TestCase):
             self.assertEqual(actual['cells'][0]['clauses'][kind]['disposition'],'UNRESOLVED')
         from cohort_admission import worksheet
         sheet=worksheet(self.repo,actual,scope,sha(canonical(packet)),('contract-divergence',))
-        self.assertIn(actual['cells'][0]['clauses']['contract-divergence']['scopeFingerprint'],sheet)
-        self.assertIn('### contract-divergence',sheet)
-        self.assertNotIn('### test-vitality',sheet)
+        cell=actual['cells'][0]; review=cell['clauses']['contract-divergence']
+        for literal in (review['scopeFingerprint'],sha(canonical(cell)),'### contract-divergence','```text\n'+'\n'.join(review['units'])+'\n```'):
+            self.assertTrue(literal in sheet and '### test-vitality' not in sheet,literal)
         fixture.write(stylesheet,b'body {color: blue}\n')
         fixture.git('add',stylesheet)
         fixture.git('commit','-qm','Change a manifest dependency')

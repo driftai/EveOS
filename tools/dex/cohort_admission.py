@@ -109,8 +109,9 @@ def worksheet(repo, packet, scope, digest, clauses=()):
              'Record individual decisions through the existing review scope and witness artifacts. '
              'Use review-cells for partial technical review and retain the separately authorized digest. '
              'Permanent registry admission has a separate authorization step.','']
-    for cell in queue['cells']:
+    for cell, packet_cell in zip(queue['cells'],packet['cells'],strict=True):
         lines.extend([f"## `{cell['path']}`",'',f"Identity `{cell['id']}` · Git blob `{cell['revision']}`",
+                      f"Packet cell row SHA-256 `{sha(canonical(packet_cell))}`",
                       f"Criticality `{cell['criticality']}` · {cell['role']}",''])
         if int(git(repo,'cat-file','-s',cell['revision']))<=64*1024:
             source = git(repo,'cat-file','blob',cell['revision']).decode('utf-8-sig',errors='replace').splitlines()
@@ -136,6 +137,9 @@ def worksheet(repo, packet, scope, digest, clauses=()):
                 lines.extend(['Required release gates '+', '.join(decision['releaseGates']), ''])
             if decision.get('missingReleaseGates'):
                 lines.extend(['Missing release gates '+', '.join(decision['missingReleaseGates']), ''])
+            if native_scope and units:
+                lines.extend(['Exact review subjects (copy literally; do not paraphrase):','',
+                              '```text',*units,'```',''])
             for unit in units:
                 observation = decision['observations'][unit]
                 subject = (decision.get('subjects') or {}).get(unit)
