@@ -195,6 +195,19 @@ def reassessment_pins(value):
     return pins if all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins) else None
 
 
+def stable_adverse_replacement(prior, scope):
+    """A complete verified successor population may supersede an unchanged adverse watch."""
+    new=scope.get('reviewedInputs') or {}
+    population=prior.get('reviewPopulation')
+    subjects=scope.get('subjectReview',{}).get('subjects',{})
+    if (not population or population!=new.get('reviewPopulation') or not reassessment_pins(new)
+            or new.get('reviewCommit')==prior.get('reviewCommit')
+            or subjects.keys()!=set(population['units']) or not set(subjects.values())<={'PASS','FAIL'}
+            or not (prior['dependencies'].keys()|set(prior['absentPaths']))<=(new['dependencies'].keys()|set(new['absentPaths']))):
+        return None
+    return {key:new[key] for key in (*REASSESSMENT_PINS,'reviewCommit','witnessSha256')}
+
+
 def validate_reassessment_links(observation, units):
     """An exact claim may explicitly address earlier review obligations, not authorize changes."""
     links=objects(observation.get('reassesses',[]), 'historical reassessment link')

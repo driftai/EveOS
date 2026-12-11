@@ -159,6 +159,24 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'gates': results, 'dynamicResultsCached': False, 'publicationPerformed': False}
 
 
+def validate_dex_runtime(gates):
+    dex=next((gate for gate in gates if gate['label']=='dex-contracts'),None)
+    if dex is None:
+        return
+    from inspect import signature
+    from tarfile import TarFile
+    python=dex['argv'][0]
+    missing=[]
+    if Path(python).resolve()!=Path(sys.executable).resolve():
+        missing.append('exact runner interpreter binding')
+    if sys.implementation.name!='cpython' or sys.version_info[:2]<(3,11):
+        missing.append('CPython 3.11+ opcode positions')
+    if 'filter' not in signature(TarFile.extractall).parameters:
+        missing.append('safe tar extraction filter')
+    if missing:
+        raise ValueError(f"DEX contracts cannot run with {python}: missing {', '.join(missing)}. Select the qualified CPython 3.12 runtime.")
+
+
 def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False,
         impact=None, wall_limit=None):
     begun = time.monotonic()
@@ -167,6 +185,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     fingerprint, fingerprint_material = source_fingerprint(validated)
     gates, metadata = gate_plan(profile, base, validated, impact)
     validate_gate_graph(gates)
+    validate_dex_runtime(gates)
     if profile=='affected' and any(item['label']=='dex-contracts' for item in gates):
         pin=f"{fingerprint_material['head']}:tools/qualification/eveos_affected_selection.py"
         metadata['dexSelectorRevision']=subprocess.check_output(
@@ -283,6 +302,12 @@ def _self_test(evidence):
     assert validated['legacyObligations'] == validated['optimizedObligations'] == 41
     assert validated['optimizedDuplicates'] == [] and validated['deduplications']
     validate_affected_selection(gate, npm)
+    from unittest.mock import patch
+    with patch.object(sys,'version_info',(3,10,0)):
+        validate_dex_runtime([gate('guardrails',[])])
+        try: validate_dex_runtime([gate('dex-contracts',[sys.executable])])
+        except ValueError as error: assert 'qualified CPython 3.12' in str(error)
+        else: raise AssertionError('unsupported DEX runtime reached execution')
     partial = make_report('verify', evidence, [sleeper('bad', code=7), sleeper('blocked', depends=('bad',))],
                           failed, skipped, time.monotonic(),
                           datetime.datetime.now(datetime.timezone.utc).isoformat(), 2,

@@ -10,6 +10,58 @@ class Tests(unittest.TestCase):
         self.p=dict(groupId='g',kind='exact-object',partition='source',priority=True,members=[dict(id='a',path='a.js',revision='r1'),dict(id='b',path='b.js',revision='r2')]);self.p['packetFingerprint']=sha(canonical(self.p))
         self.c=dict(groupId='g',packetFingerprint=self.p['packetFingerprint'],disposition='EXTRACTION_CANDIDATE',reviewer='fixture',rationale='Review needed for all consumers before extraction.',sources=[dict(path='a.js',revision='r1'),dict(path='b.js',revision='r2')])
         self.cells={i:dict(id=i,path=i+'.js',revision='r'+str(j),mode='100644',category='source-candidate',evidenceFingerprint='ev'+i,evidence={'groups':['g'] if i!='c' else []}) for j,i in enumerate('abc',1)}
+    def test_stable_adverse_watch_survives_unchanged_successor_and_reopens_only_changed_owner(self):
+        from advisory_health import independent_review_continuity, retain_pending_independent_reviews
+        kind='contract-divergence'
+        def row(name,revision='original',**fields):
+            return dict(id=name,path=name+'.py',mode='100644',revision=revision,clauses={},**fields)
+        baseline={k:row(k) for k in ('first','second','owner-a','owner-b')}
+        def review(target,owner,result='FAIL',commit='source'):
+            pin='a' if commit=='source' else 'b'
+            input_pins=dict(reviewSha256=pin*64,scopeFingerprint='c'*64,claimSha256='d'*64,
+                reviewCommit=commit,witnessSha256='e'*64,dependencies={owner+'.py':dict(mode='100644',oid='original')},
+                absentPaths=[],reviewPopulation=dict(unit='artifact-contract-subjects',units=['observed'],applicability='eligible'))
+            scope=dict(reviewedInputs=input_pins,subjectReview=dict(subjects=dict(observed=result)))
+            if result=='FAIL': scope['adverseReview']=input_pins
+            return dict(baseline[target],clauses={kind:dict(independentScope=scope)})
+        reviewed=dict(baseline,first=review('first','owner-a'),second=review('second','owner-b'))
+        def advance(before,after,prior=None,**kw):
+            summary=dict(historicalCohortContinuity=dict(independentReviewContinuity=prior)) if prior else {}
+            return retain_pending_independent_reviews(independent_review_continuity(before,after),summary,after,
+                                                      commit='source',scorecard='source-pin',**kw)
+        def by_id(x): return {v['cell']:v for v in x['observations']}
+        first=advance(reviewed,baseline)
+        self.assertEqual(first['reassessmentCandidates'],[])
+        self.assertEqual({v['state'] for v in first['observations']},{'HISTORICAL_ADVERSE_NOT_RENEWED'})
+        stale={**baseline,'owner-a':row('owner-a',revision='later')}
+        change=advance(baseline,stale,first)
+        self.assertEqual(change['reassessmentCandidates'],['first'])
+        self.assertEqual(by_id(change)['first']['changedDependencies'],['owner-a.py'])
+        self.assertEqual(by_id(change)['second']['state'],'HISTORICAL_ADVERSE_NOT_RENEWED')
+        self.assertEqual(by_id(change)['first']['origin']['scorecardSha256'],'source-pin')
+        self.assertTrue(all(not v['reviewCarried'] for v in change['observations']))
+        missing={**baseline,'owner-a':row('owner-a',revision=None)}
+        unavailable=advance(baseline,missing,first)
+        self.assertEqual(by_id(unavailable)['first']['state'],'HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE')
+        self.assertEqual(advance(missing,baseline,unavailable)['reassessmentCandidates'],[])
+        self.assertEqual(advance(missing,stale,unavailable)['reassessmentCandidates'],['first'])
+        # A replacement at the same path is no authority for the retired identity.
+        gone={k:v for k,v in baseline.items() if k!='first'}
+        gone['replacement']=dict(row('replacement'),path='first.py')
+        inactive_watch=advance(baseline,gone,first)
+        self.assertEqual(by_id(inactive_watch)['first']['state'],'HISTORICAL_TARGET_NOT_ACTIVE')
+        changed_gone={**gone,'owner-a':stale['owner-a']}
+        inactive=advance(gone,changed_gone,inactive_watch)
+        self.assertEqual(inactive['reassessmentCandidates'],[])
+        self.assertEqual(by_id(inactive)['first']['state'],'HISTORICAL_REASSESSMENT_DORMANT')
+        self.assertEqual(by_id(advance(changed_gone,stale,inactive))['first']['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
+        self.assertEqual(advance(gone,stale,inactive,verified_restorations={'first'})['reassessmentCandidates'],['first'])
+        renewal=dict(baseline,first=review('first','owner-a','PASS','successor'))
+        self.assertEqual(by_id(advance(baseline,renewal,first))['first']['state'],'HISTORICAL_ADVERSE_SUPERSEDED')
+        incomplete=dict(baseline,first=review('first','owner-a','UNKNOWN','successor'))
+        self.assertEqual(by_id(advance(baseline,incomplete,first))['first']['state'],'HISTORICAL_ADVERSE_NOT_RENEWED')
+        self.assertEqual(advance(stale,{**stale,'first':renewal['first']},change)['reassessmentCandidates'],['first'])
+
     def test_valid(self):
         self.assertEqual(adjudicate([self.p],[self.c])[0]['reviewState'],'TRIAGED_NOT_PROVEN')
     def test_stale(self):
