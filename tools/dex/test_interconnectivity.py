@@ -190,6 +190,14 @@ class ProducerCategorization(unittest.TestCase):
                          (('directly','op',3),('locally','next_op',9)))
         self.assertNotIn(('directly','op',3),explicit_python_calls(source+b'\nfrom arbitrary import *\n','scoped'))
 
+    def test_class_constructor_delegation_requires_explicit_opt_in_and_call(self):
+        from relationships import explicit_python_calls
+        data=(b'from owner import check\nclass Reader:\n'
+              b'    def __init__(self, raw):\n        self.contents = raw\n        check(raw)\n'
+              b'    def reference(self):\n        return check\n')
+        self.assertEqual(explicit_python_calls(data,'owner'),())
+        self.assertEqual(explicit_python_calls(data,'owner',class_methods=True),(('Reader.__init__','check',5),))
+
     def test_guard_withholds_pattern_and_exception_captures(self):
         from relationships import explicit_python_calls
         prefix=b'def use(value):\n    from scoped import op as run\n'

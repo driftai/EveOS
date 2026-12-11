@@ -263,6 +263,46 @@ def compare_representation(repo, root, proofs, premise_path, cells, commit, tree
                 premiseEvidence=proof,runtimeBindingEstablished=False,wholeClauseClosed=False)
 
 
+def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
+    from relationships import explicit_python_calls
+
+    matches=[proof for proof in proofs if proof['path']==premise_path]
+    require(len(matches)==1,'Delegation must name one pinned evidence file')
+    proof=matches[0]
+    raw=read_bounded(root/proof['path'])
+    require(sha(raw)==proof['sha256'],'Delegation premise evidence changed')
+    claim=json.loads(raw,object_pairs_hook=unique_fields)
+    revisions={row['path']:row['revision'] for row in cells}
+    require(isinstance(claim,dict) and set(claim)=={'schema','commit','tree','revisions','owner','consumer','symbol','caller'}
+            and claim['schema']=='eveos.dex.delegation-premise.v1'
+            and (claim['commit'],claim['tree'],claim['revisions'])==(commit,tree,revisions),
+            'Delegation must bind the exact snapshot and cells')
+    owner,consumer,symbol,caller=(claim[key] for key in ('owner','consumer','symbol','caller'))
+    require(all(isinstance(x,str) for x in (owner,consumer,symbol,caller)) and owner!=consumer
+            and {owner,consumer}<=revisions.keys()
+            and PurePosixPath(owner).parent==PurePosixPath(consumer).parent
+            and owner.endswith('.py') and consumer.endswith('.py')
+            and re.fullmatch(r'[A-Za-z_]\w{0,159}',symbol,re.ASCII)
+            and re.fullmatch(r'[A-Za-z_]\w{0,159}(?:\.[A-Za-z_]\w{0,159})?',caller,re.ASCII),
+            'Invalid bounded Python delegation anchors')
+    def source(path):
+        oid=revisions[path]
+        return (git(repo,'cat-file','blob',oid)
+                if int(git(repo,'cat-file','-s',oid))<=262144 else b'')
+    target=source(owner)
+    try:
+        owners=sum(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==symbol
+                   for node in ast.parse(target).body)
+    except (SyntaxError,ValueError,RecursionError):
+        owners=0
+    calls=explicit_python_calls(source(consumer),PurePosixPath(owner).stem,class_methods=True)
+    lines=[line for name,target_symbol,line in calls if (name,target_symbol)==(caller,symbol)]
+    return dict(result='WRITTEN_DELEGATION' if owners==1 and lines else 'UNKNOWN',
+                owner=owner,consumer=consumer,symbol=symbol,caller=caller,
+                lines=lines if owners==1 else [],premiseEvidence=proof,
+                effectiveBindingEstablished=False,wholeClauseClosed=False)
+
+
 def build(repo, view, plan, evidence_root):
     root=evidence_root.absolute()
     require(root.is_dir() and root.resolve()==root,'Use an exact external evidence directory')
@@ -301,6 +341,7 @@ def build(repo, view, plan, evidence_root):
         prerequisite=None
         supersession=None
         representation=None
+        delegation=None
         if 'consumerPrerequisite' in item:
             relation=item['consumerPrerequisite']
             require(isinstance(relation,dict) and set(relation)=={'producer','consumer'}
@@ -332,6 +373,10 @@ def build(repo, view, plan, evidence_root):
                     'Representation comparison needs a bounded Contract Divergence investigation')
             representation=compare_representation(repo,root,proofs,item['representationContract'],
                                                   cells,view.commit,view.tree)
+        if 'delegatedDecision' in item:
+            require(clause=='fragmentation' and disposition=='unresolved' and not repair,
+                    'A written delegation is a bounded Fragmentation investigation, not clause closure')
+            delegation=compare_delegation(repo,root,proofs,item['delegatedDecision'],cells,view.commit,view.tree)
         if disposition=='compatible-interface':
             require(clause=='contract-divergence' and len(cells)>=2
                     and item['confidence']!='unknown' and not repair
@@ -365,6 +410,7 @@ def build(repo, view, plan, evidence_root):
             **(dict(consumerPrerequisite=prerequisite) if prerequisite is not None else {}),
             **(dict(supersessionComparison=supersession) if supersession is not None else {}),
             **(dict(representationComparison=representation) if representation is not None else {}),
+            **(dict(delegationComparison=delegation) if delegation is not None else {}),
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')

@@ -134,7 +134,7 @@ def explicit_unittest_methods(text):
     return tuple(sorted(set(cases)))
 
 
-def explicit_python_calls(text, module):
+def explicit_python_calls(text, module, *, class_methods=False):
     """Literal from-import plus a direct written call line; no runtime dispatch claims."""
     if len(text)>262144:
         return ()
@@ -167,9 +167,13 @@ def explicit_python_calls(text, module):
 
     found=set()
     globals_=imports(tree.body)
-    for caller in tree.body:
-        if not isinstance(caller,(ast.FunctionDef,ast.AsyncFunctionDef)):
-            continue
+    functions=(ast.FunctionDef,ast.AsyncFunctionDef)
+    callers=[(node.name,node) for node in tree.body if isinstance(node,functions)]
+    if class_methods:
+        callers.extend((f'{cls.name}.{node.name}',node) for cls in tree.body
+                       if isinstance(cls,ast.ClassDef) and not cls.decorator_list
+                       for node in cls.body if isinstance(node,functions) and not node.decorator_list)
+    for caller_name,caller in callers:
         pending=[(caller.body,0)]
         while pending:
             body,depth=pending.pop()
@@ -187,7 +191,7 @@ def explicit_python_calls(text, module):
                     call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
                     if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
                             and call.lineno>origin.lineno):
-                        found.add((caller.name,name,call.lineno))
+                        found.add((caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):
                     pending.extend((arm,depth+1) for arm in (stmt.body,stmt.orelse) if arm)

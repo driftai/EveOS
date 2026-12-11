@@ -333,6 +333,15 @@ packet, assessment and scope identities. Conflicting scopes or a different
 release require reconciliation. Independent review and admission still use
 their existing authority checks.
 
+### Written delegation in a Fragmentation investigation
+
+A pinned `delegatedDecision` in `review-advisory` compares an exact Python
+consumer and shared owner from the same directory. The observation requires
+a unique top-level owner function and a literal import with a direct written
+call in the named consumer function or class method. Missing evidence remains
+unknown, not bypass. The result does not prove runtime routing, exhaustive
+delegation, redundant responsibilities or whole-clause closure.
+
 ### Bounded JSON representation evidence
 
 A Contract Divergence item can name a pinned `representationContract` proof
