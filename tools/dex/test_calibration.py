@@ -209,6 +209,21 @@ class Contracts(unittest.TestCase):
         self.assertEqual(list(compare_written_delegations(view(records,[registration]),view(records,[]))),[])
         self.assertEqual(list(compare_written_delegations(view(previous,[dict(registration,fingerprint='stale')]),view(records,[]))),[])
 
+    def test_named_assertion_anchor_rejects_deceptive_and_ambiguous_source(self):
+        from advisory_source import written_unittest_assertion
+        text='self.assertIsNone(value)'
+        prefix='class Suite:\n    def test_item(self):\n'
+        def inspect(source,line=3,first=text):
+            return written_unittest_assertion(source,'Suite.test_item',line,first)
+        good=prefix+'        '+text+'\n'
+        self.assertEqual(inspect(good)['assertion'],'assertIsNone')
+        self.assertIsNone(inspect(good+good))
+        self.assertIsNone(inspect(prefix+'        "'+text+'"\n',first='"'+text+'"'))
+        self.assertIsNone(inspect(prefix+'        def inner():\n            '+text+'\n',line=4))
+        self.assertIsNone(inspect(prefix+'        self = other\n        '+text+'\n',line=4))
+        self.assertEqual(inspect(prefix+'        self.assertEqual(value,\n                         2)\n',
+                                 first='self.assertEqual(value,')['endLine'],4)
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

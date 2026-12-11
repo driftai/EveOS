@@ -413,14 +413,11 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
     probes=report['probes']
     failure=probes.get('collapse-repeated-sightings',{})
     test=git(repo,'cat-file','blob',original[SENSITIVITY_TEST_PATH]['oid']).decode()
-    cls,name=SENSITIVITY_TEST.split('.')
-    method=next((member for node in ast.parse(test).body if isinstance(node,ast.ClassDef) and node.name==cls
-                 for member in node.body if isinstance(member,ast.FunctionDef) and member.name==name),None)
+    from advisory_source import written_unittest_assertion
     line=failure.get('line')
     require(set(probes)=={'healthy','collapse-repeated-sightings'} and probes['healthy']=={'result':'PASS'}
-            and failure.get('result')=='EXACT_ASSERTION_FAILURE' and method is not None
-            and type(line) is int and method.lineno<=line<=method.end_lineno
-            and test.splitlines()[line-1].strip()==failure.get('assertion')
+            and failure.get('result')=='EXACT_ASSERTION_FAILURE'
+            and written_unittest_assertion(test,SENSITIVITY_TEST,line,failure.get('assertion'))
             and "['candidate:source-bound-file-use']" in failure['assertion']
             and "'candidateSightings': 1" in failure.get('failure','')
             and "'candidateSightings': 2" in failure['failure'],

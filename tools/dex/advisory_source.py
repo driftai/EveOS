@@ -180,6 +180,44 @@ def summary_flow(measured):
                 directlyUnreachable=measured['provenUnreachableSites'],limitation=measured['limitation'])
 
 
+def written_unittest_assertion(source, test_name, line, text):
+    """Bind one literal unittest assertion to a unique written class and method."""
+    from relationships import python_binding_obscured
+    if (len(source)>262144 or type(line) is not int or not isinstance(text,str)
+            or not re.fullmatch(r'[A-Za-z_]\w*\.test_[A-Za-z0-9_]+',test_name,re.ASCII)):
+        return None
+    lines=source.splitlines()
+    if not 1<=line<=len(lines) or lines[line-1].strip()!=text:
+        return None
+    try:
+        tree=ast.parse(source)
+    except (ValueError,SyntaxError,RecursionError):
+        return None
+    cls,member=test_name.split('.')
+    classes=[x for x in tree.body if isinstance(x,ast.ClassDef) and x.name==cls]
+    if len(classes)!=1 or classes[0].decorator_list: return None
+    methods=[x for x in classes[0].body if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name==member]
+    if len(methods)!=1 or methods[0].decorator_list: return None
+    method=methods[0]
+    if not method.args.args or method.args.args[0].arg!='self': return None
+    if python_binding_obscured(method,'self',parameter=method.args.args[0]): return None
+    pending=list(method.body)
+    sites=[]
+    while pending:
+        node=pending.pop()
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.Lambda)):continue
+        if isinstance(node,ast.Assert) and node.lineno==line:
+            sites.append(('assert',node.end_lineno))
+        if isinstance(node,ast.Expr) and node.lineno==line and isinstance(node.value,ast.Call):
+            call=node.value.func
+            if (isinstance(call,ast.Attribute) and isinstance(call.value,ast.Name) and call.value.id=='self'
+                    and re.fullmatch(r'assert[A-Z][A-Za-z0-9]+',call.attr)):
+                sites.append((call.attr,node.end_lineno))
+        pending.extend(ast.iter_child_nodes(node))
+    if len(sites)==1:
+        return dict(test=test_name,line=line,endLine=sites[0][1],assertion=sites[0][0],
+                    writtenAnchorOnly=True)
+
 def bind_written_node_children(facts, rows, roles):
     """Project a written child to its tracked row without inheriting execution."""
     from collections import defaultdict
