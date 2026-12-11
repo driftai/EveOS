@@ -19,6 +19,24 @@ from snapshot import snapshot
 
 
 class ReviewedDependencyComparisonTests(unittest.TestCase):
+    def test_separate_reviews_merge_only_disjoint_current_scopes(self):
+        from advisory_health import independent_scopes
+        def bundle(key,scope,criticality='unreviewed'):
+            row=dict(id='cell',criticality=criticality,clauses={scope:{'witness':key}})
+            return {'cell':row},{('cell',scope)},{'cell'},{'reviewSha256':key}
+        pick='advisory_health.verified_independent_scope'
+        def load(left,right):
+            with patch(pick,side_effect=[left,right]):
+                return independent_scopes(None,[],{},'head',object(),None,additional=[object()])
+        first=bundle('first','test-vitality')
+        rows,summary=load(first,bundle('second','contract-divergence'))
+        self.assertEqual(rows['cell']['clauses'],{'test-vitality':{'witness':'first'},'contract-divergence':{'witness':'second'}})
+        self.assertEqual(summary['admissionAuthority'],'NOT_GRANTED')
+        with self.assertRaisesRegex(ValueError,'Overlapping independent review scopes'):
+            load(bundle('first','test-vitality'),bundle('second','test-vitality'))
+        with self.assertRaisesRegex(ValueError,'Inconsistent independent criticality'):
+            load(bundle('first','test-vitality','critical'),bundle('second','contract-divergence','normal'))
+
     def test_current_storage_data_scope_binds_ancillary_callers(self):
         from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS
         from cell_review_policy import excludes_executable_scope, registered_route_premises

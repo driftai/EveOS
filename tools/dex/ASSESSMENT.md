@@ -131,6 +131,10 @@ to their tracked source. This supplies evidence about option spelling.
 A uniquely bound, guarded main with a straight-line argparse prefix supplies positive option declarations only; missing or unsupported flags there remain unconfirmed. Command execution, dynamic registration and instruction accuracy retain separate scope.
 
 A verified statement witness can also establish an active file use for Dead File.
+Pass repeatable `--independent-review DIRECTORY REVIEW_SHA256 AUTHORITY AUTHORITY_SHA256`
+to the same scorecard to show separately verified exact reviews together.
+Overlapping scopes or conflicting criticality are refused; no combined authority
+or signed admission is created.
 For an exact independently reviewed named-subject scope, the cell view shows the
 subject outcomes, bound witness and reviewer note separately from the whole clause.
 The view limits the named preview and reports omissions. A note about historical

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from advisory_health import attach_independent_subjects, independent_adverse_work_queue
+from advisory_health import independent_scopes, independent_adverse_work_queue
 from assessment import assess as assess_candidates
 from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
@@ -83,21 +83,6 @@ def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
                                   unresolvedReachability=len(row['units'])-unreachable)
             indexed[key] = population
     return indexed
-
-def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
-    if binding is None:
-        return {}, None
-    from cell_review_policy import assess, load_review
-    from review_pack_measurement import measure_review_scopes
-    directory, review_hash, authority, authority_hash = binding
-    scope, review, witnesses = load_review(directory.resolve(),review_hash,authority,authority_hash)
-    require(review['ledgerSha256']==ledger_hash, 'Independent review refers to a different scorecard ledger')
-    measured = measure_review_scopes(repo,entries,ledger,scope,parser)
-    rows, report = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
-    attach_independent_subjects(rows,scope,review,witnesses,review_hash)
-    return {row['id']:row for row in rows}, dict(producer=review['producer'],reviewer=review['reviewer'],
-            reviewSha256=review_hash,authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],
-            declaredScopeAggregates=report['aggregates'])
 
 def command_roles(repo, entries, graph):
     manifest = next((entry for entry in entries if entry.path=='package.json'),None)
@@ -297,7 +282,7 @@ def apply_admissions(rows, summary, admitted, receipts):
                 counts['wholeClauseUnknown'] -= 1
                 counts['independentlyAdmittedWholeClauses'] += 1
 
-def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
+def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, additional_review_bindings=(),
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
         qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None,
         prior_replay=(), prior_merge=None, prior_scorecard_binding=None):
@@ -345,7 +330,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         else:
             impacts=plan(*graphs)
     proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
-    reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser)
+    reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser,
+                                             additional=additional_review_bindings)
     candidates, queues, _ = assess_candidates(graph,context,assets,analyzer=graph['analyzerIdentity'])
     queues.update(independent_adverse_work_queue(reviewed))
     roles, role_stats = command_roles(repo,entries,graph)

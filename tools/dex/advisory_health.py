@@ -52,6 +52,53 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                     correctionAuthority='NOT_GRANTED_BY_REVIEW')
 
 
+def verified_independent_scope(repo, entries, ledger, ledger_hash, binding, parser):
+    from cell_review_policy import assess, load_review
+    from review_pack_measurement import measure_review_scopes
+    directory, review_hash, authority, authority_hash = binding
+    scope, review, witnesses = load_review(directory.resolve(),review_hash,authority,authority_hash)
+    require(review['ledgerSha256']==ledger_hash, 'Independent review refers to a different scorecard ledger')
+    measured = measure_review_scopes(repo,entries,ledger,scope,parser)
+    rows, report = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
+    attach_independent_subjects(rows,scope,review,witnesses,review_hash)
+    by_cell={row['id']:row for row in rows}
+    scopes={(row['id'],row['kind']) for row in scope['scopes']}
+    claimed={row['id'] for row in review['cells']}
+    meta=dict(producer=review['producer'],reviewer=review['reviewer'],reviewSha256=review_hash,
+              authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],declaredScopeAggregates=report['aggregates'])
+    return by_cell,scopes,claimed,meta
+
+
+def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser, *, additional=()):
+    bindings=([binding] if binding is not None else [])+list(additional)
+    require(len(bindings)<=8, 'Independent scorecard review bundle limit exceeded')
+    if not bindings:
+        return {}, None
+    joined, seen, authorities = {},set(),[]
+    for item in bindings:
+        rows,scopes,claimed,meta=verified_independent_scope(repo,entries,ledger,ledger_hash,item,parser)
+        if len(bindings)==1:
+            return rows,meta
+        require(not seen.intersection(scopes),'Overlapping independent review scopes are not merged')
+        require(not any(old['reviewSha256']==meta['reviewSha256'] for old in authorities),
+                'Duplicate independent review bundle')
+        authorities.append(meta)
+        for cid in claimed|{cid for cid,_ in scopes}:
+            row=rows[cid]
+            if cid not in joined:
+                joined[cid]=row
+            else:
+                prior=joined[cid]['criticality']
+                current=row['criticality']
+                require(prior==current or 'unreviewed' in (prior,current),'Inconsistent independent criticality')
+                if prior=='unreviewed':
+                    joined[cid]['criticality']=current
+        for cid,kind in scopes:
+            joined[cid]['clauses'][kind]=rows[cid]['clauses'][kind]
+        seen.update(scopes)
+    return joined,dict(state='SEPARATELY_BOUND_REVIEWS',reviews=authorities,admissionAuthority='NOT_GRANTED')
+
+
 def independent_adverse_work_queue(reviewed):
     cells=sorted(cid for cid,row in reviewed.items()
                  if any('adverseReview' in clause for clause in row['clauses'].values()))

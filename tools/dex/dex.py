@@ -127,6 +127,9 @@ def main():
     scorecard.add_argument('--prior-allow-partial-history',action='store_true')
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
+    scorecard.add_argument('--independent-review',action='append',nargs=4,default=[],
+                           metavar=('DIRECTORY','REVIEW_SHA256','AUTHORITY','AUTHORITY_SHA256'),
+                           help='Add a separately verified exact, non-overlapping independent review')
     scorecard.add_argument('--fixture-receipt-sha256')
     scorecard.add_argument('--responsibility-evidence',nargs=2,metavar=('FILE','SHA256'),
                            help='Exact source-backed context proposals, never context registration')
@@ -266,6 +269,8 @@ def main():
             renderer=Path(configured)
         report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,prior_replay=args.prior_replay_step,
+            additional_review_bindings=[(Path(directory),pin,Path(authority),authority_pin)
+                                        for directory,pin,authority,authority_pin in args.independent_review],
             prior_merge=prior_merge,
             prior_scorecard_binding=(Path(args.prior_scorecard[0]),args.prior_scorecard[1]) if args.prior_scorecard else None,
             fixture_binding=fixture if all(fixture) else None,
