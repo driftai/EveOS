@@ -38,6 +38,41 @@ def cohort_reassessment_inputs(packet, scope, execution):
     return result
 
 
+def include_historical_cohort_dependencies(view, result):
+    """Use the pinned scorecard's verified scope and receipt dependencies for targeted review."""
+    changed={event['path'] for event in result['events']}
+    if not changed:
+        return result
+    affected={row['id']:dict(row,reasons=list(row['reasons'])) for row in result['affectedCandidates']}
+    rechecks,unavailable=[],[]
+    for cid,row in sorted(view.rows.items()):
+        path=row['path']
+        if path in changed:
+            continue
+        for kind,clause in sorted(row.get('clauses',{}).items()):
+            cohort=clause.get('producerCohort',{})
+            inputs=cohort.get('reassessmentInputs')
+            if not inputs:
+                explicitly_scoped=(cohort.get('assessmentId') and cohort.get('populationEstablished')
+                                   and (cohort.get('eligible') or cohort.get('applicability')=='not-applicable'))
+                if explicitly_scoped or cohort.get('observedUnits') or cohort.get('runtimeObservedUnits'):
+                    unavailable.append(dict(id=cid,path=path,clause=kind,state='PROVENANCE_UNAVAILABLE'))
+                continue
+            assessment=sorted(changed.intersection(inputs['assessmentPaths']))
+            runtime={pin:sorted(changed.intersection(paths)) for pin,paths in inputs['runtimePaths'].items()
+                     if changed.intersection(paths)}
+            if not (assessment or runtime):
+                continue
+            target=affected.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))
+            target['reasons']=sorted(set(target['reasons'])
+                | ({'historical-assessment-input:'+kind} if assessment else set())
+                | ({'historical-runtime-input:'+kind} if runtime else set()))
+            rechecks.append(dict(id=cid,path=path,clause=kind,scopeFingerprint=inputs['scopeFingerprint'],
+                changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False))
+    return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
+                historicalCohortRechecks=rechecks,historicalCohortProvenanceUnavailable=unavailable)
+
+
 def receipt_ids(receipts):
     ids=set()
     for _,raw in receipts:

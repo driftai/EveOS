@@ -159,7 +159,12 @@ class View:
         for group in self.group_membership[cid]:
             if group['kind'] not in ('exact-definition','binding-name-independent-definition'):
                 continue
-            definitions=group['definitions']
+            definitions=group.get('definitions')
+            if definitions is None:
+                pairs.append(dict(groupId=group['id'],method=group['kind'],state='DEFINITION_SITE_PROVENANCE_UNAVAILABLE'))
+                if len(pairs)>=limit:
+                    return pairs
+                continue
             require({site['cell'] for site in definitions}==set(group['members']),
                     'Definition peer sites do not bind the candidate membership')
             own=[site for site in definitions if site['cell']==cid]
@@ -351,6 +356,13 @@ def compare(repo, earlier, current):
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
+    from advisory import include_historical_cohort_dependencies
+    def objects(view):
+        return {row['path']:(cid,row['revision'],row.get('mode')) for cid,row in view.rows.items()}
+    previous_objects,current_objects=objects(earlier),objects(current)
+    changes=[dict(path=path) for path in sorted(previous_objects.keys()|current_objects.keys())
+             if previous_objects.get(path)!=current_objects.get(path)]
+    cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)
@@ -372,8 +384,11 @@ def compare(repo, earlier, current):
                 candidate_cells[cid].add('group-member-object-changed')
             if group['id'] in observation_changes:
                 candidate_cells[cid].add('group-observation-changed')
-    return current.result(priorCommit=earlier.commit,candidateImpactCount=len(impact['candidates']),
-                          candidateImpacts=impact['candidates'],changedAdvisoryGroups=len(lost)+len(gained)+len(refreshed),
+    return current.result(priorCommit=earlier.commit,candidateImpactCount=len(cohort['affectedCandidates']),
+                          candidateImpacts=cohort['affectedCandidates'],
+                          historicalCohortRechecks=cohort.get('historicalCohortRechecks',[]),
+                          historicalCohortProvenanceUnavailable=cohort.get('historicalCohortProvenanceUnavailable',[]),
+                          changedAdvisoryGroups=len(lost)+len(gained)+len(refreshed),
                           refreshedAdvisoryGroups=len(refreshed),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],

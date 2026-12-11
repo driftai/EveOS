@@ -19,8 +19,7 @@ from snapshot import Entry
 class BulkAssessmentTest(unittest.TestCase):
     def test_staged_receipt_only_and_assessment_only_dependencies_reopen_different_premises(self):
         from types import SimpleNamespace
-        from advisory import cohort_reassessment_inputs
-        from index_admission import include_historical_cohort_dependencies
+        from advisory import cohort_reassessment_inputs, include_historical_cohort_dependencies
         cell=dict(id='resolver',path='resolver.py',clauses={'dead-code':dict(observations={
             'statement-1':dict(runtimeWitnesses=[dict(receiptSha256='receipt')])})})
         scope=dict(scopes=[dict(id='resolver',kind='dead-code',dependencies={'resolver.py':{},'guide.md':{}},
@@ -45,6 +44,12 @@ class BulkAssessmentTest(unittest.TestCase):
         old=preview('catalog.json')
         self.assertEqual(old['historicalCohortProvenanceUnavailable'][0]['state'],'PROVENANCE_UNAVAILABLE')
         self.assertFalse(old['affectedCandidates'])
+        cohort.update(assessmentId='semantic-review',populationEstablished=True,eligible=1,runtimeObservedUnits=0)
+        semantic=preview('catalog.json')
+        self.assertEqual(semantic['historicalCohortProvenanceUnavailable'][0]['state'],'PROVENANCE_UNAVAILABLE')
+        self.assertFalse(semantic['affectedCandidates'])
+        cohort.update(populationEstablished=False,eligible=0)
+        self.assertFalse(preview('catalog.json')['historicalCohortProvenanceUnavailable'])
 
     def test_staged_owner_change_selects_only_the_unchanged_predecessor(self):
         from types import SimpleNamespace

@@ -258,6 +258,16 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertTrue(any(x['path']=='gamma.py' and not x['wholeAssessmentCarried']
                                 for x in stage['historicalCohortRechecks']))
             git(repo,'commit','-qam','Owner revision changes without changing the forwarding cell')
+            from advisory_query import View, compare
+            new_commit,new_tree,new_entries=snapshot(repo)
+            successor=root/'successor-ledger.json'
+            identities={row['path']:row['id'] for row in rows}
+            successor.write_bytes(canonical(seed(new_commit,new_tree,new_entries,identities)))
+            new_card=root/'successor-scorecard'
+            run(repo,new_commit,successor,new_card,advisory=True)
+            impact=compare(repo,View(repo,commit,scorecard),View(repo,new_commit,new_card))
+            self.assertTrue(any(x['path']=='gamma.py' and not x['wholeAssessmentCarried']
+                                for x in impact['historicalCohortRechecks']))
             report=change_report(repo,'HEAD',packet,scope)
             changed=next(row for row in report['rows'] if row['kind']=='dup-code')
             self.assertEqual(changed['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')

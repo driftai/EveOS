@@ -4,7 +4,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-
 from advisory import SCHEMA, candidates, storage_write_groups
 from advisory_health import aggregate, bounds, scope_bounds
 from advisory_query import View, compare, native_contract_changes, terms
@@ -15,7 +14,6 @@ from awareness import SCHEMA as GRAPH_SCHEMA
 from cell_review import canonical, sha
 from interconnectivity import SCHEMA as CONTEXT_SCHEMA, context_index, scoped_memberships
 from snapshot import git
-
 
 class AdvisoryTests(unittest.TestCase):
     def test_parsed_boolean_signal_links_exact_sites_without_adjudicating_contract(self):
@@ -352,7 +350,9 @@ class AdvisorySnapshotTests(unittest.TestCase):
         old=View(self.repo,self.old,*self.fixture(self.old,('scheduler','consumer')))
         new=View(self.repo,self.new,*self.fixture(self.new,('scheduler','consumer','peer'),peer=True))
         self.assertEqual(new.search('Where is playback restored?',context='Queue')['results'][0]['id'],'scheduler')
-        self.assertEqual(new.profile('fixture/scheduler.js',6)['consumers'][0]['id'],'consumer')
+        profile=new.profile('fixture/scheduler.js',6)
+        self.assertEqual(profile['consumers'][0]['id'],'consumer')
+        self.assertEqual(profile['definitionPeerReview'][0]['state'],'DEFINITION_SITE_PROVENANCE_UNAVAILABLE')
         self.assertEqual(new.context('Queue',6)['members'],3)
         self.assertEqual(new.retirement('scheduler',6)['affected'][0]['id'],'consumer')
         self.assertEqual(new.retirement('scheduler',6)['relatedPeerCells'],1)

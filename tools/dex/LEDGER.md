@@ -97,8 +97,8 @@ birth and an uninterrupted same-path, same-mode history to the verified tip.
 Asserted ancestry or unsupported lineage requires explicit review, even with
 pinned draft bytes. A verified simple birth remains draft-only.
 
-When a pinned scorecard includes verified producer cohorts, staged preview
-lists unchanged cells whose declared assessment inputs or bundled runtime
+When a pinned scorecard includes verified producer cohorts, staged preview and
+committed advisory comparison list unchanged cells whose declared assessment inputs or bundled runtime
 receipt inputs changed. A historical row lacking projected provenance is
 reported as unavailable; a hint is not a carried result or an admission.
 
