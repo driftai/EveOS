@@ -128,7 +128,7 @@ Renderer evidence resolves references and fragments within its measured surface.
 Documented behavior and maintenance instructions still need their own evidence.
 Producer assessments also bind recognized inline Python CLI option declarations
 to their tracked source. This supplies evidence about option spelling.
-Command execution, dynamic registration and instruction accuracy retain separate scope.
+A uniquely bound, guarded main with a straight-line argparse prefix supplies positive option declarations only; missing or unsupported flags there remain unconfirmed. Command execution, dynamic registration and instruction accuracy retain separate scope.
 
 A verified statement witness can also establish an active file use for Dead File.
 The advisory cell and retirement queries also show exact tracked qualification

@@ -14,6 +14,43 @@ from snapshot import snapshot
 
 
 class CommandDeclarationBounds(unittest.TestCase):
+    def test_guarded_main_declarations_are_positive_only(self):
+        from documentation_observations import command_references
+
+        path='tools/fixtures/run.py'
+        exact={path:{'mode':'100644'}}
+        # Check the maintained runner's real source without importing it or executing a fixture.
+        root=Path(__file__).resolve().parents[2]
+        real=(root/path).read_text(encoding='utf-8')
+        line=f'python -B {path} plan --profile browser --unregistered'
+        row,=command_references([line],exact,lambda _:real)
+        self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),
+                         (['--profile'],[],['--unregistered']))
+
+        head="import argparse\ndef main():\n    p=argparse.ArgumentParser()\n"
+        option="    p.add_argument('--profile')\n"
+        parse="    args=p.parse_args()\n"
+        guard="if __name__ == '__main__':\n    main()\n"
+        positives=[head+option+parse+guard]
+        unknown=[
+            head+option+parse, head+parse+option+guard, head+option+parse+"    yield None\n"+guard,
+            head+"    other=argparse.ArgumentParser()\n    other.add_argument('--profile')\n"+parse+guard,
+            head+option+"    p=argparse.ArgumentParser()\n"+parse+guard,
+            head+option+parse+'main=other\n'+guard,
+            head+option+parse+'argparse=other\n'+guard,
+            head+option+parse+'argparse.ArgumentParser=other\n'+guard,
+            head+"    if condition:\n    "+option+parse+guard,
+            head+option+parse+'from unrelated import *\n'+guard,
+            head+option+parse+"if __name__ == '__main__':\n    other()\n",
+        ]
+        for observed,sources in ((['--profile'],positives),([],unknown)):
+            for source in sources:
+                with self.subTest(source=source):
+                    row,=command_references([line],exact,lambda _:source)
+                    self.assertEqual(row['observed'],observed)
+                    self.assertEqual(row['absent'],[])
+                    self.assertEqual(row['unconfirmed'],sorted({'--profile','--unregistered'}-set(observed)))
+
     def test_nested_owner_and_explicit_argparse_abbreviation_policy(self):
         from documentation_observations import command_references
 

@@ -22,8 +22,6 @@ REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$
 REFERENCE_USE = re.compile(r'(?<![!\\])\[([^\[\]\\<>^]{1,120})\]\[([^\[\]\\<>^]{0,120})\]')
 TARGET = re.compile(DESTINATION+TITLE)
 ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
-
-
 RAW_HTML_START = re.compile(r'^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
 # GFM type 6 starts at a block tag and ends at the first blank line.
 BLOCK_TAGS = (
@@ -135,14 +133,42 @@ def selector_chain(args):
     return tuple(selectors)
 
 
+def main_cli_prefix(body):
+    """Recognize declarations in the exact guarded main, before the first parse."""
+    mains=[n for n in body if getattr(n,'name',None)=='main']
+    imports={ast.unparse(n):n for n in body if isinstance(n,(ast.Import,ast.ImportFrom))}
+    if (len(mains)!=1 or not isinstance(main:=mains[0],ast.FunctionDef)
+            or main.decorator_list or ast.unparse(main.args) or 'import argparse' not in imports): return [],False
+    if any(isinstance(n,(ast.Yield,ast.YieldFrom)) for n in ast.walk(main)): return [],False
+    names={'main','argparse','Path','sys','__name__'}
+    nodes=list(ast.walk(ast.Module(body=body,type_ignores=[])))
+    aliases=Counter(n.asname or n.name for n in nodes if isinstance(n,ast.alias))
+    if aliases['*'] or any(aliases[n]>int(n not in ('main','__name__')) for n in names): return [],False
+    for n in nodes:
+        if (isinstance(n,ast.Name) and n.id in names and not isinstance(n.ctx,ast.Load)
+                or n is not main and getattr(n,'name',None) in names and not isinstance(n,ast.alias)
+                or isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name)
+                and n.value.id in names and not isinstance(n.ctx,ast.Load)): return [],False
+    match body[-1]:
+        case ast.If(test=test,body=[call],orelse=[]) if ast.unparse(test)=="__name__ == '__main__'":
+            if isinstance(call,ast.Try) and len(call.body)==1 and not (call.orelse or call.finalbody): call=call.body[0]
+            if ast.unparse(call)!='main()' and (ast.unparse(call)!='sys.exit(main())' or 'import sys' not in imports): return [],False
+        case _: return [],False
+    for index,node in enumerate(main.body):
+        if isinstance(node,(ast.Assign,ast.Expr)) and re.fullmatch(r'[A-Za-z_]\w*\.parse_args\(\)',ast.unparse(node.value)):
+            return [imports['import argparse'],*main.body[:index],ast.Expr(value=node.value)],'from pathlib import Path' in imports
+    return [],False
+
 def literal_cli_options(source, selectors=()):
     # An exhaustive negative requires a complete literal parser population.
     try:
         body = ast.parse(source).body
+        if body and isinstance(body[0],ast.Expr) and isinstance(body[0].value,ast.Constant):
+            body = body[1:]
+        partial=bool(body and not isinstance(body[-1],ast.Expr))
+        body,path_type=main_cli_prefix(body) if partial else (body,False)
     except (ValueError,SyntaxError,UnicodeError,RecursionError):
         return None
-    if body and isinstance(body[0],ast.Expr) and isinstance(body[0].value,ast.Constant):
-        body = body[1:]
     match body:
         case [ast.Import(names=[ast.alias(name='argparse',asname=None)]), *steps,
               ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=owner),attr='parse_args'),
@@ -167,7 +193,8 @@ def literal_cli_options(source, selectors=()):
         match statement:
             case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
                     func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'),args=[],keywords=keywords)):
-                if taken(name) or any(not is_abbrev(k) for k in keywords):
+                if taken(name) or any(not (is_abbrev(k) or partial and k.arg=='description'
+                        and isinstance(k.value,ast.Name) and k.value.id=='__doc__') for k in keywords):
                     return None
                 add_parser(name,keywords)
                 roots.add(name)
@@ -191,7 +218,7 @@ def literal_cli_options(source, selectors=()):
             case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver),attr='add_argument'),
                                         args=args,keywords=keywords)) if receiver in parsers:
                 if (not args or any(not isinstance(a,ast.Constant) or not isinstance(a.value,str) for a in args)
-                        or any(not literal_argument_keyword(k) for k in keywords)):
+                        or any(not literal_argument_keyword(k,path_type,partial) for k in keywords)):
                     return None
                 flags=[a.value for a in args if a.value.startswith('-')]
                 if len(flags)!=len(set(flags)) or registered[receiver].intersection(flags):
@@ -215,15 +242,16 @@ def literal_cli_options(source, selectors=()):
         owner=grouped[owner][selector]
     if owner in grouped:
         return None
-    return parsers[owner],owner not in forwarding,abbrev[owner]
+    return parsers[owner],not partial and owner not in forwarding,abbrev[owner]
 
 
-def literal_argument_keyword(k):
+def literal_argument_keyword(k,path_type=False,partial=False):
     if k.arg is None:
         return False
     if k.arg=='type':
-        return isinstance(k.value,ast.Name) and k.value.id in BASIC_ARG_TYPES
+        return isinstance(k.value,ast.Name) and (k.value.id in BASIC_ARG_TYPES or path_type and k.value.id=='Path')
     return (isinstance(k.value,ast.Constant) or forwards_args(k) or
+            partial and k.arg=='default' and isinstance(k.value,ast.List) and not k.value.elts or
             k.arg=='choices' and isinstance(k.value,(ast.List,ast.Tuple))
             and all(isinstance(item,ast.Constant) for item in k.value.elts))
 
