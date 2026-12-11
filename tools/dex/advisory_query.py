@@ -380,7 +380,7 @@ def compare(repo, earlier, current):
     summary=getattr(current,'summary',{})
     continuity=summary.get('historicalCohortContinuity',{})
     same_predecessor=(continuity.get('priorCommit'),continuity.get('priorScorecardSha256'))==(earlier.commit,predecessor_pin)
-    restored,presence=set(),set()
+    restored,presence,verified=set(),set(),{}
     if predecessor_pin and same_predecessor and 'impact.json' in summary.get('artifactHashes',{}):
         from invalidation import cohort_lifecycle_events, cohort_presence_inputs
         impacts=json.loads(current.artifact('impact.json'),object_pairs_hook=unique_fields)
@@ -399,7 +399,7 @@ def compare(repo, earlier, current):
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
     from advisory_source import compare_written_delegations
-    queue=merge_review_reassessments(cohort['affectedCandidates'],(*rechecks,*compare_written_delegations(earlier,current)),exact_reasons=True)
+    queue=merge_review_reassessments(cohort['affectedCandidates'],(*rechecks,*compare_written_delegations(earlier,current,lifecycle=verified)),exact_reasons=True)
     from cell_review_policy import project_reassessments
     project_reassessments(reviews,queue,current.rows)
     def memberships(view):

@@ -208,6 +208,16 @@ class Contracts(unittest.TestCase):
             self.assertEqual(list(compare_written_delegations(old,view(records,data))),expected)
         self.assertEqual(list(compare_written_delegations(view(records,[registration]),view(records,[]))),[])
         self.assertEqual(list(compare_written_delegations(view(previous,[dict(registration,fingerprint='stale')]),view(records,[]))),[])
+        current=view(records,[registration])
+        interrupted=['retire','restore']
+        reason='historical-written-delegation-parent-lifecycle-recheck'
+        for history,expected in (({},[]),({'parent':['restore']},[]),({'other':interrupted},[]),
+                                 ({'parent':interrupted},[('child','c.cjs',(reason,))])):
+            self.assertEqual(list(compare_written_delegations(old,current,lifecycle=history)),expected)
+        replacement=view({**{k:v for k,v in records.items() if k!='parent'},
+                          'new':dict(records['parent'],id='new')},[])
+        self.assertEqual(list(compare_written_delegations(old,replacement,lifecycle={'new':interrupted})),
+                         [('child','c.cjs',('historical-written-delegation-parent-recheck',))])
 
     def test_named_assertion_anchor_rejects_deceptive_and_ambiguous_source(self):
         from advisory_source import written_unittest_assertion

@@ -337,7 +337,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     roles, role_stats = command_roles(repo,entries,graph)
     if predecessor is not None:
         from advisory_source import include_written_delegation_impact
-        impacts=include_written_delegation_impact(impacts,predecessor,graph,roles)
+        from invalidation import cohort_lifecycle_events
+        events=cohort_lifecycle_events(impacts,prior_hash,ledger_hash)
+        impacts=include_written_delegation_impact(impacts,predecessor,graph,roles,lifecycle=events)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
     reference = None

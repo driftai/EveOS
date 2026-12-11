@@ -270,7 +270,7 @@ def bind_written_node_children(facts, rows, roles):
                 childRegistrationEstablished=False,executionEstablished=False,testEffectiveness='UNKNOWN'))
     return {cid:sorted(items,key=lambda x:(x['parent']['path'],x['line'])) for cid,items in evidence.items()}
 
-def written_delegation_rechecks(prior, current, *, role_recheck=None):
+def written_delegation_rechecks(prior, current, *, role_recheck=None, lifecycle=None):
     """Changed parent source reopens a known lead; missing evidence is not removal."""
     def source(row):
         return (row['path'],row['revision'],row.get('mode')) if row else None
@@ -288,24 +288,27 @@ def written_delegation_rechecks(prior, current, *, role_recheck=None):
                 continue
             if source(old_parent)!=source(current.get(pid)):
                 reasons.add('historical-written-delegation-parent-recheck')
-            elif role_recheck and hit.get('parentRegistration'):
-                if reason:=role_recheck(parent,hit['parentRegistration']): reasons.add(reason)
+            else:
+                if lifecycle and {'retire','restore'}<=set(lifecycle.get(pid,())):
+                    reasons.add('historical-written-delegation-parent-lifecycle-recheck')
+                if role_recheck and hit.get('parentRegistration'):
+                    if reason:=role_recheck(parent,hit['parentRegistration']): reasons.add(reason)
         if reasons:
             yield cid,child['path'],tuple(sorted(reasons))
 
-def compare_written_delegations(before, after):
+def compare_written_delegations(before, after, *, lifecycle=None):
     from role_obligations import recorded_registration_roles, written_delegation_role_recheck
     roles=written_delegation_role_recheck(lambda:recorded_registration_roles(before),
                                         lambda:recorded_registration_roles(after))
-    return written_delegation_rechecks(before.rows,after.rows,role_recheck=roles)
+    return written_delegation_rechecks(before.rows,after.rows,role_recheck=roles,lifecycle=lifecycle)
 
-def include_written_delegation_impact(impact, predecessor, graph, roles):
+def include_written_delegation_impact(impact, predecessor, graph, roles, *, lifecycle=None):
     """Surface endpoint leads without feeding them back into graph propagation or gate routing."""
     from role_obligations import recorded_registration_roles, written_delegation_role_recheck
     from advisory_health import merge_review_reassessments
     current={n['id']:dict(n,revision=n['oid']) for n in graph['nodes']}
     compare_roles=written_delegation_role_recheck(lambda:recorded_registration_roles(predecessor),lambda:roles)
-    changes=list(written_delegation_rechecks(predecessor.rows,current,role_recheck=compare_roles))
+    changes=list(written_delegation_rechecks(predecessor.rows,current,role_recheck=compare_roles,lifecycle=lifecycle))
     if not changes:
         return impact
     return dict(impact,completeness='UNPROVEN',candidates=merge_review_reassessments(impact['candidates'],changes,exact_reasons=True),
