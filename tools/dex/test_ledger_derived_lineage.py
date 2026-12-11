@@ -434,7 +434,7 @@ class DerivedLineage(unittest.TestCase):
                          [sha(p / 'lineage-advance-events.json') for p in (born,retired)])
         self.assertNotIn(uid,{r['id'] for r in history['candidates']})
         self.assertEqual(history['oldTree'],history['newTree'])
-        self.assertEqual(history['qualification'],'NOT_QUALIFIED')
+        self.assertEqual((history['qualification'],history['predecessorAnalyzerEvidence']),('NOT_QUALIFIED','HISTORICAL_ANALYZER_UNVERIFIED'))
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

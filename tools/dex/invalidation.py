@@ -214,10 +214,10 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
     result.update(comparisonScope=scope,oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
                   lifecycleSteps=witnessed_steps,
                   lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})
+    if _graphs is None: result['predecessorAnalyzerEvidence']='HISTORICAL_ANALYZER_UNVERIFIED'
     if observed:
         result['completeness']='UNPROVEN'
     return result
-
 
 def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False, _graphs=None):
     """Select advisory reassessment from a fully recomputed, pinned range."""
