@@ -250,10 +250,6 @@ class PinnedReviewContract(unittest.TestCase):
                 load_review(root,review_hash,root/'authority.json',forged)
 
 
-if __name__=='__main__':
-    unittest.main()
-
-
 class BoundedSensitivityContinuity(unittest.TestCase):
     def test_endpoint_objects_are_not_a_lifecycle_witness(self):
         from qualification_evidence import sensitivity_applicability
@@ -399,3 +395,7 @@ class NativeProducerFixtureEvidence(unittest.TestCase):
         vitality['observations']['current-fixture-2']=vitality['observations'][unit]
         with self.assertRaisesRegex(ValueError,'reserved producer units'):
             verify('duplicate-fixture',['EXAMPLE_PASS'])
+
+
+if __name__=='__main__':
+    unittest.main()

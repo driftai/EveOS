@@ -42,6 +42,8 @@ CATALOGS = {
         ('legacyScript','defaultWorkers','deduplications','gates'),'qualification gate scheduling and release coverage'),
 }
 GROUP_CLAUSE = {
+    'exact-definition':'dup-code',
+    'binding-name-independent-definition':'dup-code',
     'shared-api-literal':'contract-divergence',
     'boolean-signal-contract':'contract-divergence',
     'multiple-state-writers':'fragmentation',
@@ -379,8 +381,7 @@ class ProducerMethods:
                 'Compare the registered route declaration with its validating and resolving consumer.',
                 observation('PASS','The declaration owns route data; the resolver owns validation and lane assembly. '
                             'Shared literals enforce the contract; these roles are not interchangeable.'))
-        if kind=='dup-code' and advisory.get('definitionOverlap'):
-            shape=advisory['definitionOverlap']
+        if kind=='dup-code' and (shape:=advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
                 observation('UNKNOWN',f"{shape['withExactPeer']} of {shape['eligible']} parsed definitions share an exact "
                             'shape with a peer. Behavior, ownership, and extraction impact need review.'))

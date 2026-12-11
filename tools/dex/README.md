@@ -215,4 +215,4 @@ Use repeatable `--qualification-run <report> <sha256>` arguments to combine comp
 3. Add typed relationship/capability graph and adaptive invalidation; then calibrated assessment adapters, criticality, score bounds, evidence expiry and coverage checks. Validate false positives and preserve behavior.
 4. Perform genesis review/repair in bounded scopes, then activate mandatory commit/push qualification with existing guards intact. Periodic reconciliation catches missed edges. Do not require runtime network calls for core admission.
 
-The registered DEX and fixture tests run through existing repository guardrails. Repository-wide health and permanent admission require independently established scope and evidence.
+The registered DEX and fixture tests run through existing repository guardrails. The affected dex-contracts gate inherits DEX_TEST_PARSER; set it to the existing Acorn 8.15.0 file with the SHA-256 pinned in js_measurement.py before running the native parser-dependent tests. Repository-wide health and permanent admission require independently established scope and evidence.

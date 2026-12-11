@@ -135,6 +135,10 @@ def clause_coverage(rows, groups):
     def population(name):
         return sum(name in row['advisory']['populations'] for row in rows)
 
+    definition_candidates={row['id'] for row in rows if row['advisory'].get('definitionOverlap',{}).get('withExactPeer',0)>0}
+    definition_candidates.update(cid for group in groups if group['kind'] in
+                                 ('exact-definition','binding-name-independent-definition') for cid in group['members'])
+
     return {
         'dead-file':dict(cells=population('registered-functional-use'),method='registered commands, exact fixture inputs and runtime entry',
                         limit='Unknown source cells may have indirect or dormant use'),
@@ -142,7 +146,8 @@ def clause_coverage(rows, groups):
         'documentation-vitality':dict(cells=population('tracked-markdown-destinations'),method='literal link destination census',limit='Meaning and documentation coverage require review'),
         'structural-hygiene':dict(cells=population('first-party-line-policy'),method='native first-party line policy',limit='Responsibility splits require review'),
         'test-vitality':dict(cells=population('direct-fixture-results'),method='exact fixture and direct input pairs',limit='Behavior coverage requires exact assertions and interfaces'),
-        'dup-code':dict(cells=supporting('definitionOverlap'),method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
+        'dup-code':dict(cells=len(definition_candidates),scannedCells=supporting('definitionOverlap'),
+                        method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
         'outdated-code':dict(cells=supporting('deprecationLines'),method='source deprecation annotations',limit='Successor, compatibility and retirement are unverified'),
         'categorization':dict(cells=len(rows),method='native physical classifier and effective context membership',limit='Logical ownership requires review'),
         'fragmentation':dict(cells=grouped('multiple-state-writers','competing-global-owners'),method='shared lexical state writers and global owners',limit='Overlap may be intentional and uses lexical reachability'),

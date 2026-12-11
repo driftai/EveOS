@@ -95,6 +95,22 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(repeated['clauses'],finished['clauses'])
         self.assertEqual(sha(self.source.read_bytes()),self.registry_pin)
 
+    def test_parsed_without_a_peer_is_not_a_dup_code_candidate(self):
+        from advisory import clause_coverage
+        from bulk_methods import group_index,project
+        def row(cell,peers):
+            return dict(id=cell,category='unclassified',advisory=dict(populations={},
+                definitionOverlap=dict(eligible=3,withExactPeer=peers)))
+        rows=[row('shape-only',0),row('renamed-a',0),row('renamed-b',0),row('exact',1)]
+        group=dict(kind='binding-name-independent-definition',id='rename-group',members=['renamed-a','renamed-b'])
+        by_cell=group_index(dict(groups=[group]),{item['id'] for item in rows})
+        self.assertEqual(project(rows[0],by_cell['shape-only']),[])
+        for item in rows[1:]:
+            projected,=project(item,by_cell[item['id']])
+            self.assertEqual(projected[:3],('dup-code','CANDIDATE',0))
+        self.assertEqual(clause_coverage(rows,[group])['dup-code']['scannedCells'],4)
+        self.assertEqual(clause_coverage(rows,[group])['dup-code']['cells'],3)
+
     def test_signal_candidate_witness_reopens_only_changed_observations(self):
         from bulk_methods import group_index,project
         ids={'a','b','c'}

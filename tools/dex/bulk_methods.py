@@ -20,6 +20,8 @@ NEXT_EVIDENCE = {
 assert NEXT_EVIDENCE.keys() == CLAUSES
 
 GROUP_METHODS = {
+    'exact-definition':'dup-code',
+    'binding-name-independent-definition':'dup-code',
     'multiple-state-writers':'fragmentation',
     'competing-global-owners':'fragmentation',
     'shared-api-literal':'contract-divergence',
@@ -93,8 +95,8 @@ def project(row, groups, backlinks=(), file_uses=()):
     if row['category'] != 'unclassified':
         candidates['categorization'] = [dict(method='native-classification',category=row['category'],
             functionalMemberships=row['functionalMemberships'])]
-    if shape := advisory.get('definitionOverlap'):
-        candidates['dup-code'] = [dict(method='parsed-definition-overlap',**shape)]
+    if (shape := advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
+        candidates.setdefault('dup-code',[]).append(dict(method='parsed-definition-overlap',**shape))
     if deprecated := advisory.get('deprecationLines'):
         candidates['outdated-code'] = [dict(method='source-deprecation-annotation',lines=deprecated)]
     records = []
