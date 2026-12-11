@@ -183,7 +183,7 @@ class ProducerBatchTest(unittest.TestCase):
         source=Path(__file__).resolve().parents[2]
         for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
                      'tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
-            fixture.write(path,git(source,'show','c95c3566^:'+path) if path.startswith('tools/fixtures/') else (source/path).read_bytes())
+            fixture.write(path,git(source,'show',CONSUMER_REVISIONS.get(path,'HEAD:'+path)) if path.startswith('tools/fixtures/') else (source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
         fixture.write(RELEASE_MANIFEST,canonical(manifest))
         fixture.git('add','tools')
@@ -200,10 +200,10 @@ class ProducerBatchTest(unittest.TestCase):
         self.scorecard_pin=sha((self.scorecard/'summary.json').read_bytes())
         self.release=self.root/'release.json'
         self.release.write_bytes(canonical(dict(schema='eveos.timed-qualification.v3',profile='release',
-            releaseEligible=True,status='PASS',reusedChecks=0,expectedGates=1,executedChecks=1,
-            coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
-            gates=[dict(gate='fixture-gate',status='PASS',execution='fresh')],
-            inputSourceMaterial=dict(head=head,tree=tree,workingChanges=[]))))
+            releaseEligible=True,status='PASS',reusedChecks=0,expectedGates=1,executedChecks=1,observedGates=1,skippedChecks=[],
+            coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),qualificationScope='full-release',
+            dependencyClosureComplete=True,inputSourceStable=True,gates=[dict(gate='fixture-gate',status='PASS',execution='executed',exitCode=0)],
+            inputSourceMaterial=dict(head=head,tree=tree,status=[],workingChanges={}))))
         self.release_pin=sha(self.release.read_bytes())
         self.output=self.root/'producer'
 

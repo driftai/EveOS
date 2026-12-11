@@ -42,17 +42,17 @@ def qualified_release(raw, commit, tree, manifest):
     receipt = json.loads(raw,object_pairs_hook=unique_fields)
     source = receipt.get('inputSourceMaterial',{})
     gates = receipt.get('gates',[])
-    names = [row['gate'] for row in gates]
-    required = {row['id'] for row in manifest['gates']}
-    require(manifest.get('schema')=='eveos.qualification-manifest.v3'
-            and set(names)==required and len(required)==len(manifest['gates'])
-            and receipt.get('coverageManifestIdentity')==sha(canonical(manifest).rstrip(b'\n'))
-            and receipt.get('schema')=='eveos.timed-qualification.v3'
-            and receipt.get('profile') in ('verify','release') and receipt.get('releaseEligible') is True
-            and receipt.get('status')=='PASS' and receipt.get('reusedChecks')==0 and not receipt.get('skippedChecks')
-            and len(set(names))==len(gates)==receipt.get('expectedGates')==receipt.get('executedChecks')>0
-            and all(row['status']=='PASS' and row.get('execution')!='reused' for row in gates)
-            and (source.get('head'),source.get('tree'))==(commit,tree) and not source.get('workingChanges'),
+    names, required = [row['gate'] for row in gates], {row['id'] for row in manifest['gates']}
+    require(manifest.get('schema')=='eveos.qualification-manifest.v3' and set(names)==required
+            and len(required)==len(manifest['gates']) and receipt.get('coverageManifestIdentity')==sha(canonical(manifest).rstrip(b'\n'))
+            and receipt.get('schema')=='eveos.timed-qualification.v3' and receipt.get('profile') in ('verify','release')
+            and receipt.get('qualificationScope')=='full-release' and receipt.get('releaseEligible') is True
+            and receipt.get('status')=='PASS' and receipt.get('dependencyClosureComplete') is True
+            and receipt.get('reusedChecks')==0 and receipt.get('skippedChecks')==[] and receipt.get('inputSourceStable') is True
+            and len(set(names))==len(gates)==receipt.get('expectedGates')==receipt.get('observedGates')==receipt.get('executedChecks')>0
+            and all(row['status']=='PASS' and row.get('execution')=='executed' and type(row.get('exitCode')) is int
+                    and row['exitCode']==0 for row in gates)
+            and (source.get('head'),source.get('tree'))==(commit,tree) and source.get('status')==[] and source.get('workingChanges')=={},
             'Release evidence is not fresh, complete and bound to the cohort source')
     return names
 

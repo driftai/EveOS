@@ -88,9 +88,10 @@ class GenesisContract(unittest.TestCase):
         scope_dir, review_dir, release = self.base/'packet', self.base/'review', self.base/'release.json'
         release.write_bytes(canonical(dict(schema='eveos.timed-qualification.v3',profile='release',
             status='PASS',releaseEligible=True,reusedChecks=0,skippedChecks=[],expectedGates=1,executedChecks=1,
+            observedGates=1,qualificationScope='full-release',dependencyClosureComplete=True,inputSourceStable=True,
             coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
-            inputSourceMaterial=dict(head=commit,tree=tree,workingChanges=[]),
-            gates=[dict(gate='fixture-check',status='PASS',execution='fresh')])))
+            inputSourceMaterial=dict(head=commit,tree=tree,status=[],workingChanges={}),
+            gates=[dict(gate='fixture-check',status='PASS',execution='executed',exitCode=0)])))
         packet=prepare(self.root,commit,ledger_path,plan_path,scope_dir,release)
         self.assertEqual(packet['readyForReviewCells'],1)
         packet_pin=sha((scope_dir/'packet.json').read_bytes())

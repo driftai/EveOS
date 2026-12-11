@@ -387,8 +387,9 @@ class NativeProducerFixtureEvidence(unittest.TestCase):
             cells=[dict(path=source,role='Bounded producer fixture.',criticality='normal',clauses=clauses)])
         report=dict(schema='eveos.timed-qualification.v3',profile='release',status='PASS',releaseEligible=True,
             reusedChecks=0,skippedChecks=[],expectedGates=1,executedChecks=1,inputSourceStable=True,
+            observedGates=1,qualificationScope='full-release',dependencyClosureComplete=True,
             coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
-            inputSourceMaterial=dict(head=commit,tree=tree,workingChanges=[]),
+            inputSourceMaterial=dict(head=commit,tree=tree,status=[],workingChanges={}),
             gates=[dict(gate='example',status='PASS',execution='executed',exitCode=0,qualificationNpmScript='example')])
 
         def verify(name, markers=None):

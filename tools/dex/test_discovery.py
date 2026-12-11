@@ -239,6 +239,26 @@ class DiscoveryTests(unittest.TestCase):
         documents[path]=[json.dumps(body)]
         self.assertIsNone(catalog_rule(path,spec,documents,exact))
 
+    def test_release_evidence_requires_stable_source_and_actually_executed_gates(self):
+        from cohort_packet import qualified_release
+        from qualification_evidence import sha
+        manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture')])
+        head,tree='1'*40,'2'*40
+        gate=dict(gate='fixture',status='PASS',execution='executed',exitCode=0)
+        source=dict(head=head,tree=tree,status=[],workingChanges={})
+        report=dict(schema='eveos.timed-qualification.v3',profile='release',qualificationScope='full-release',
+                    status='PASS',releaseEligible=True,reusedChecks=0,skippedChecks=[],expectedGates=1,
+                    observedGates=1,executedChecks=1,inputSourceStable=True,dependencyClosureComplete=True,
+                    coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),inputSourceMaterial=source,gates=[gate])
+        self.assertEqual(qualified_release(canonical(report),head,tree,manifest),['fixture'])
+        for variant in (
+                dict(gates=[dict(gate,execution='not-executed',exitCode=None)]),
+                dict(gates=[dict(gate,exitCode=False)]),dict(gates=[dict(gate,exitCode=1)]),
+                dict(inputSourceStable=False),dict(dependencyClosureComplete=False),dict(observedGates=0),
+                dict(qualificationScope='partial'),dict(inputSourceMaterial=dict(source,status=[' M source.py']))):
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError,'is not fresh'):
+                qualified_release(canonical(dict(report,**variant)),head,tree,manifest)
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch
