@@ -97,6 +97,60 @@ def boolean_forwarder_comparison(left, right, owners):
         return dict(state='EQUIVALENT_WITHIN_MODEL',bindings=[a[0],b[0]])
     return dict(state='UNKNOWN',reason='Different owners or effects are not qualified for equivalence.')
 
+def canonical_json_representation(raw, name):
+    """Recognize exact sorted compact JSON + LF + UTF-8 forms without importing code."""
+    if len(raw)>1024*1024:
+        return None
+    try:
+        tree=ast.parse(raw)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    targets=[node for node in tree.body
+             if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==name]
+    if len(targets)!=1 or not isinstance(targets[0],ast.FunctionDef):
+        return None
+    actual=targets[0]
+    if actual.decorator_list or len(actual.args.args)!=1 or len(actual.body)!=1:
+        return None
+    if not any(isinstance(node,ast.Import) and any(a.name=='json' and a.asname is None for a in node.names)
+               for node in tree.body):
+        return None
+    for statement in tree.body:
+        if isinstance(statement,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
+            if statement.name=='json':
+                return None
+            continue
+        for node in ast.walk(statement):
+            if isinstance(node,ast.Name) and node.id=='json' and isinstance(node.ctx,(ast.Store,ast.Del)):
+                return None
+            if isinstance(node,(ast.Import,ast.ImportFrom)) and any(
+                    (alias.asname or alias.name.split('.')[0])=='json'
+                    and not (isinstance(node,ast.Import) and alias.name=='json' and alias.asname is None)
+                    for alias in node.names):
+                return None
+    statement=actual.body[0]
+    if not isinstance(statement,ast.Return) or not isinstance(statement.value,ast.Call):
+        return None
+    value=statement.value
+    if not isinstance(value.func,ast.Attribute) or not isinstance(value.func.value,ast.BinOp):
+        return None
+    dumps=value.func.value.left
+    if not isinstance(dumps,ast.Call) or any(k.arg is None for k in dumps.keywords):
+        return None
+    dumps.keywords.sort(key=lambda k:k.arg)
+    param=actual.args.args[0].arg
+    if not name.isascii() or not param.isascii() or not name.isidentifier() or not param.isidentifier():
+        return None
+    for escape in (True,False):
+        for encoding in ('','"utf-8"'):
+            reference=ast.parse(f'def {name}({param}):\n'
+                f'    return (json.dumps({param},ensure_ascii={escape},separators=(",",":"),sort_keys=True)'
+                f'+"\\n").encode({encoding})\n').body[0]
+            if ast.dump(actual)==ast.dump(reference):
+                return escape
+    return None
+
+
 def validate_rows(rows, entries, fingerprint):
     bypath = {r['path']:r for r in rows}
     if len(bypath)!=len(rows) or len({r['id'] for r in rows})!=len(rows):

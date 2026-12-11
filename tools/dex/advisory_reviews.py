@@ -227,6 +227,54 @@ def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
                 retirementAuthorized=False,**(dict(history=history) if history is not None else {}))
 
 
+def compare_representation(repo, root, proofs, premise_path, cells, commit, tree):
+    from structural_measurement import canonical_json_representation
+
+    matches=[proof for proof in proofs if proof['path']==premise_path]
+    require(len(matches)==1,'Representation comparison must name one pinned evidence file')
+    proof=matches[0]
+    raw=read_bounded(root/proof['path'])
+    require(sha(raw)==proof['sha256'],'Representation premise evidence changed')
+    premise=json.loads(raw,object_pairs_hook=unique_fields)
+    expected={row['path']:row['revision'] for row in cells}
+    require(isinstance(premise,dict) and set(premise)=={'schema','commit','tree','revisions','anchors','consumer',
+            'relationship','domain'} and premise['schema']=='eveos.dex.json-representation-premise.v1'
+            and (premise['commit'],premise['tree'],premise['revisions'])==(commit,tree,expected),
+            'Representation must bind the exact snapshot and cells')
+    domain,relationship=premise['domain'],premise['relationship']
+    anchors=premise['anchors']
+    require(domain in ('ascii-json','unicode-scalar-json','unknown')
+            and relationship in ('same-bytes-required','separate-protocols','unknown')
+            and isinstance(premise['consumer'],str) and premise['consumer'] in expected
+            and isinstance(anchors,list) and len(anchors)==2,'Invalid representation comparison scope')
+    forms=[]
+    for anchor in anchors:
+        require(isinstance(anchor,dict) and set(anchor)=={'path','function'}
+                and isinstance(anchor['path'],str) and anchor['path'].endswith('.py') and anchor['path'] in expected
+                and isinstance(anchor['function'],str) and re.fullmatch(r'[a-zA-Z_][a-zA-Z_0-9]{0,159}',anchor['function']),
+                'Invalid representation function anchor')
+        oid=expected[anchor['path']]
+        size=int(git(repo,'cat-file','-s',oid).decode())
+        source=git(repo,'cat-file','blob',oid) if size<=1024*1024 else b''
+        forms.append(canonical_json_representation(source,anchor['function']))
+    require(anchors[0]!=anchors[1],'Representation comparison needs two distinct anchors')
+    witness=None
+    if None in forms or relationship=='unknown' or domain=='unknown':
+        result='UNKNOWN'
+    elif relationship=='separate-protocols':
+        result='NO_SHARED_BYTE_CONTRACT'
+    elif domain=='ascii-json' or forms[0]==forms[1]:
+        result='COMPATIBLE_IN_MODEL'
+    else:
+        result='BYTE_DIVERGENCE'
+        value={'label':'\u00e9'}
+        outputs=[(json.dumps(value,ensure_ascii=escape,separators=(',',':'),sort_keys=True)+'\n').encode()
+                 for escape in forms]
+        witness=dict(input=value,bytesHex=[b.hex() for b in outputs],sha256=[sha(b) for b in outputs])
+    return dict(result=result,domain=domain,relationship=relationship,escapeNonAscii=forms,counterexample=witness,
+                premiseEvidence=proof,runtimeBindingEstablished=False,wholeClauseClosed=False)
+
+
 def build(repo, view, plan, evidence_root):
     root=evidence_root.absolute()
     require(root.is_dir() and root.resolve()==root,'Use an exact external evidence directory')
@@ -264,6 +312,7 @@ def build(repo, view, plan, evidence_root):
         comparison=None
         prerequisite=None
         supersession=None
+        representation=None
         if 'consumerPrerequisite' in item:
             relation=item['consumerPrerequisite']
             require(isinstance(relation,dict) and set(relation)=={'producer','consumer'}
@@ -289,6 +338,12 @@ def build(repo, view, plan, evidence_root):
             supersession=compare_supersession(repo,root,proofs,item['supersessionContract'],cells,view.commit,view.tree)
             require(disposition=='unresolved',
                     'Bounded supersession evidence does not issue a finding or retirement decision')
+        if 'representationContract' in item:
+            require(clause=='contract-divergence' and disposition=='unresolved'
+                    and not repair and comparison is None and prerequisite is None,
+                    'Representation comparison needs a bounded Contract Divergence investigation')
+            representation=compare_representation(repo,root,proofs,item['representationContract'],
+                                                  cells,view.commit,view.tree)
         if disposition=='compatible-interface':
             require(clause=='contract-divergence' and len(cells)>=2
                     and item['confidence']!='unknown' and not repair
@@ -321,6 +376,7 @@ def build(repo, view, plan, evidence_root):
             **(dict(indexSignalComparison=comparison) if comparison is not None else {}),
             **(dict(consumerPrerequisite=prerequisite) if prerequisite is not None else {}),
             **(dict(supersessionComparison=supersession) if supersession is not None else {}),
+            **(dict(representationComparison=representation) if representation is not None else {}),
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')

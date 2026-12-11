@@ -333,6 +333,22 @@ packet, assessment and scope identities. Conflicting scopes or a different
 release require reconciliation. Independent review and admission still use
 their existing authority checks.
 
+### Bounded JSON representation evidence
+
+A Contract Divergence item can name a pinned `representationContract` proof
+in `review-advisory`. It binds two exact Python function objects and a named
+consumer. DEX recognizes compact sorted Python JSON plus LF and UTF-8, without
+executing the source. It models the ASCII-escape difference on the declared JSON
+domain and emits exact conflicting bytes and SHA-256 when the named contract
+requires byte equality. The domain is JSON objects with unique string keys,
+Unicode scalars (or ASCII only), and ordinary finite JSON values. Other source
+forms and unknown domains or relationships are unresolved.
+
+A separate-protocol premise is not a conflict. This model assumes ordinary
+standard-library operation; it neither proves runtime invocation nor validates
+caller-supplied scope or relationship premises. Actual consumer and decoding
+behavior must be independently checked. The result never closes the clause.
+
 ### Bounded supersession evidence
 
 An Outdated Code item in `review-advisory` can name a `supersessionContract`

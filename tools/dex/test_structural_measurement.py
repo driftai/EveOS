@@ -176,4 +176,23 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertEqual(changed['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
             self.assertEqual(report['assessmentsReused'],0)
 
+class CanonicalRepresentationTests(unittest.TestCase):
+    def test_recognizes_only_exact_source_forms(self):
+        from structural_measurement import canonical_json_representation as identify
+        raw=(b'import json\n'
+             b'def serialize(x):\n'
+             b'    return (json.dumps(x, sort_keys=True, separators=(",", ":"), '
+             b'ensure_ascii=True)+"\\n").encode()\n')
+        self.assertIs(identify(raw,'serialize'),True)
+        self.assertIs(identify(raw.replace(b'ensure_ascii=True',b'ensure_ascii=False')
+                               .replace(b'.encode()',b'.encode("utf-8")'),'serialize'),False)
+        for changed in (raw.replace(b'sort_keys=True',b'sort_keys=False'),
+                        raw.replace(b'.encode()',b'.encode("utf-16")'),
+                        raw+b'\njson = replacement\n',raw+b'\nimport alternate as json\n',
+                        raw+b'\ndef serialize(x): return x\n',
+                        raw.replace(b'import json\n',b'from other import json\n')):
+            with self.subTest(changed=changed):
+                self.assertIsNone(identify(changed,'serialize'))
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
