@@ -15,7 +15,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/performance-monitor.js?v=297f2c614a35",
     "js/modules/core/cooperative-work.js?v=7b891aefa450",
     "js/modules/core/indexeddb-selection-promotion.js?v=80243554ff94",
-    "js/modules/core/indexeddb-store.js?v=ec8e2e28516b",
+    "js/modules/core/indexeddb-store.js?v=b9c2f93b0af1",
     "js/modules/core/storage.runtime.shared.js?v=7e548478fa15",
     "js/modules/core/storage.runtime.backend.js?v=bc27af9f47b7",
     "js/modules/core/storage.runtime.io.js?v=b46f7eb651ad",

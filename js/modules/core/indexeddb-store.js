@@ -49,13 +49,13 @@
         };
     }
 
-    function inspectHeldBoundary(store, finish) {
+    function inspectHeldBoundary(store, finish, detachedStage) {
         const terminal = store.count(TERMINAL_STAGE), admission = store.count(ADMISSION);
         const history = window.EveIndexedDbSelectionPromotion?.countAdmissionHistory?.(store), journal = store.get(JOURNAL);
         journal.onsuccess = () => {
             const allowed = terminal.result + admission.result + (history?.result ?? 0) === 0;
             if (!allowed) window.__eveCoreStartupHold = {reason:'terminal-epoch-requires-admission'};
-            finish(allowed && journal.result?.kind !== 'restore-prepared');
+            finish(allowed && (journal.result?.kind !== 'restore-prepared' || detachedStage?.matches(journal.result) === true));
         };
     }
 
@@ -70,7 +70,7 @@
     }
 
     async function mutateRecord(owner, key, options, write, method, value) {
-        if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
+        if (protectedArchive(key) || key === TERMINAL_STAGE || value?.kind === 'native-detached-core-staged') return false;
         const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined || options.preparedIntent !== undefined;
         try {
             const db = await owner.init();
@@ -243,6 +243,8 @@
                 if (companions !== undefined && (companion !== undefined || insertOnly !== true || !Array.isArray(companions)
                     || !companions.length || companions.length > 16)) return false;
                 const writes = companions === undefined ? (companion === undefined ? [] : [companion]) : companions;
+                const detached = options.detachedStage === undefined ? null : window.EveDataTransfer?.claimDetachedCoreStage?.(key,value,accept,options);
+                if ((options.detachedStage !== undefined || value?.kind === 'native-detached-core-staged') && !detached) return false;
                 if (writes.some(w => !w || !Object.prototype.hasOwnProperty.call(w, 'value'))) return false;
                 const witnesses = [...readWitnesses, ...writes];
                 const blobKeys = new Set([AUDIO_MIRROR,AUDIO_MIRROR+':structure']);
@@ -279,7 +281,7 @@
                     tx.onabort = () => reject(tx.error || new Error('IndexedDB conditional write aborted'));
                     tx.onerror = () => reject(tx.error || new Error('IndexedDB conditional write failed'));
                     const accepted = () => (!requireSelectionAdmission || !window.__eveCoreStartupHold)
-                        && (!promotion || promotion.current()) && (!legacyCurrent || legacyCurrent())
+                        && (!promotion || promotion.current()) && (!legacyCurrent || legacyCurrent()) && (!detached || detached.current())
                         && accept(previous) === true && witnesses.every((w,i) => w.accept(observed[i]) === true);
                     const commit = () => {
                         try {
@@ -308,7 +310,7 @@
                         try { allowed = allowed && admitOrdinaryWrite(result); ready(); }
                         catch (error) { tx.abort(); reject(error); }
                     });
-                    else inspectHeldBoundary(store, ok => { allowed = ok && allowed; ready(); });
+                    else inspectHeldBoundary(store, ok => { allowed = ok && allowed; ready(); },detached);
                     const request = store.get(key);
                     request.onsuccess = () => { previous = request.result; ready(); };
                     witnesses.forEach((w, i) => {

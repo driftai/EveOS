@@ -155,6 +155,11 @@ window.EveDataTransfer = window.EveDataTransfer || {};
 
     // Cold inspection of a held reservation. No live hydration or lease recovery.
     async function inspectHeldCanonicalPreparedRestore(id) {
+        const result = await captureHeldCanonicalPreparedRestore(id);
+        return result.observation || result;
+    }
+
+    async function captureHeldCanonicalPreparedRestore(id) {
         const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
         const root = window.EveDataStore, store = root?.Store, sync = root?._modularSync, db = window.IDBStore;
         const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire, keys = runtime?.reviewedOwnerKeys;
@@ -207,9 +212,87 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 || !live || wire(live) !== wire(predecessor) || !(await mirror.verifyCombinedPersistence(audioKey,audio)).ok
                 || !knowledge.current() || hotkeys.captureDestinationWitness(audio.portHotkeys) !== hot || !current())
                 return held('detached-observation-changed');
-            return {ok:true,id,generation:pending.expected,kind:'exact-held-detached-reservation',
-                ...proof,writeAuthorized:false,settlementAuthorized:false};
+            return {observation:{ok:true,id,generation:pending.expected,kind:'exact-held-detached-reservation',
+                ...proof,writeAuthorized:false,settlementAuthorized:false},pending,predecessor,projected,
+                current:() => current() && knowledge.current() && hotkeys.captureDestinationWitness(audio.portHotkeys) === hot,
+                passThrough:async () => knowledge.current() && (await mirror.verifyCombinedPersistence(audioKey,audio)).ok
+                    && hotkeys.captureDestinationWitness(audio.portHotkeys) === hot,
+                checkAuthority:async () => { const seen = await load(); return !!seen && wire(seen) === wire(source); }};
         } catch { return held('held-detached-observation-unavailable'); }
+    }
+
+    const detachedStageLeases = new WeakMap(), detachedCoreSlot = 'eve.modular.selection.core.v1';
+    const detachedCoreKeys = new Set(['eveV22Data','eveLibraryData','eveLibraryConnections']);
+    function claimDetachedCoreStage(key, value, accept, options) {
+        const entry = detachedStageLeases.get(options?.detachedStage);
+        if (!entry || entry.claimed || !entry.current() || key !== detachedCoreSlot
+            || value !== entry.marker || accept !== entry.accept || options !== entry.options) return null;
+        entry.claimed = true;
+        return Object.freeze({current:entry.current,matches:entry.matches});
+    }
+
+    // Internal isolated candidate: explicit same-record intent only, never a
+    // continuation of a read-only observation or a normal restore invocation.
+    async function stageHeldCanonicalPreparedRestore(choice) {
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        const db = window.IDBStore, runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
+        const sync = window.EveDataStore?._modularSync, state = sync?.state, locks = window.navigator?.locks;
+        if (choice?.decision !== 'stage-detached-idb-owners' || choice.confirmed !== true || typeof wire !== 'function'
+            || typeof locks?.request !== 'function' || !state || state.transactionBusy || !Array.isArray(choice.changedKeys))
+            return held('detached-stage-authority-required');
+        let sealed, retained;
+        try { sealed = wire(choice); } catch { return held('detached-stage-authority-required'); }
+        state.transactionBusy = true;
+        try {
+            return await locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive',ifAvailable:true},async lock => {
+                if (!lock || (window.__eveCoreStartupHold && window.__eveCoreStartupHold.reason !== 'restore-prepared')) return held('detached-stage-owner-held');
+                const plan = await captureHeldCanonicalPreparedRestore(choice.id);
+                const observed = plan.observation;
+                if (!observed?.ok || !observed.changedKeys.length || observed.changedKeys.some(key => !detachedCoreKeys.has(key))
+                    || ['generation','sourceSha256','targetSha256','predecessorProjectionSha256','projectionSha256']
+                        .some(key => choice[key] !== observed[key]) || wire(choice.changedKeys) !== wire(observed.changedKeys))
+                    return held(plan.reason || 'detached-stage-scope-held');
+                const {pending,predecessor,projected} = plan, changed = observed.changedKeys;
+                const journal = 'eve.modular.transaction.pending.v1';
+                const current = () => window.navigator?.locks === locks && sync.state === state && state.transactionBusy
+                    && window.IDBStore === db && wire(choice) === sealed && plan.current();
+                const matches = row => row?.schema === 1 && row.kind === pending.kind && row.id === pending.id
+                    && row.expected === pending.expected && row.wire === pending.wire && wire(row.detached) === wire(pending.detached);
+                const exact = (value,expected) => { try { return wire(value) === expected; } catch { return false; } };
+                const priorWire = Object.fromEntries(Object.keys(predecessor).map(key => [key,wire(predecessor[key])]));
+                const nextWire = Object.fromEntries(Object.keys(projected).map(key => [key,wire(projected[key])]));
+                const changedSet = new Set(changed), keyWitness = key => ({key:'core_'+key,accept:value => exact(value,priorWire[key])});
+                const witness = Object.freeze({key:journal,accept:matches});
+                const witnesses = Object.freeze([witness,...Object.keys(predecessor).filter(key => !changedSet.has(key)).map(key => Object.freeze(keyWitness(key)))]);
+                const companions = Object.freeze(changed.map(key => Object.freeze({...keyWitness(key),value:JSON.parse(nextWire[key])})));
+                const marker = {schema:1,kind:'native-detached-core-staged',id:pending.id,expected:pending.expected,
+                    detached:JSON.parse(wire(pending.detached)),predecessor:Object.fromEntries(changed.map(key => [key,JSON.parse(priorWire[key])]))};
+                const markerWire = wire(marker), budget = window.EveDataStore?._nativeReservation?.recoveryLimit;
+                if (!Number.isSafeInteger(budget) || new TextEncoder().encode(markerWire).length > budget)
+                    return held('detached-stage-retention-budget-held');
+                const token = Object.freeze({});
+                const accept = prior => prior === undefined && current() && exact(marker,markerWire)
+                    && companions.every(row => exact(row.value,nextWire[row.key.slice(5)]));
+                const options = Object.freeze({insertOnly:true,witnesses,companions,detachedStage:token,
+                    absentKeys:Object.freeze(['prepare','knowledge','audio'].map(k=>'eve.modular.selection.'+k+'.v1'))});
+                if (!await plan.checkAuthority() || !await plan.passThrough() || !current()) return held('detached-stage-predecessor-held');
+                let saved;
+                detachedStageLeases.set(token,{marker,current,matches,accept,options,claimed:false});
+                try { saved = await db.setIf(detachedCoreSlot,marker,accept,options); }
+                finally { detachedStageLeases.delete(token); }
+                if (!saved) return held('detached-stage-not-acknowledged');
+                const stamped = retained = {stageRetained:true,id:pending.id,generation:pending.expected};
+                const readback = async () => {
+                    const view = await db.readSelectionCoreSnapshot();
+                    return view?.[journal]?.present && matches(view[journal].value) && view[detachedCoreSlot]?.present
+                        && exact(view[detachedCoreSlot].value,markerWire)
+                        && Object.keys(projected).every(key => view['core_'+key]?.present && exact(view['core_'+key].value,nextWire[key]));
+                };
+                if (!await readback() || !await plan.checkAuthority() || !await plan.passThrough() || !current() || !await readback())
+                    return {...held('detached-stage-retained-held'),...stamped};
+                return {ok:true,...stamped,kind:'detached-idb-stage-observed',writeAuthorized:false,settlementAuthorized:false};
+            });
+        } catch { return {...held(retained ? 'detached-stage-retained-held' : 'detached-stage-unavailable'),...retained}; } finally { state.transactionBusy = false; }
     }
 
     async function persistRestoredState(options = {}) {
@@ -330,6 +413,9 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         inspectCanonicalPreparedRestore,
         reserveCanonicalPreparedRestore,
         inspectHeldCanonicalPreparedRestore,
+        stageHeldCanonicalPreparedRestore,
+        inspectHeldDetachedCoreStage: id => window.EveDataStore?._nativeReservation?.inspectDetachedCoreStage(id),
+        claimDetachedCoreStage,
         persistRestoredState,
         persistAndReloadAfterRestore
     });
