@@ -161,6 +161,8 @@ Storage v17 extends the integrated lane to 117 observations (417 browser total).
 Storage v18 extends the integrated lane to 140 observations (440 browser total). A combined read-only witness brackets two independent IndexedDB verifications with raw legacy checks and local write-epoch checks. Explicit isolated owner writes exercise empty-target transition, split copies, stale topology, drift during verification, full-source backup and fresh recovery. Production AudioFlix selection and settlement remain fenced; this is not atomic cross-tab exclusion, a large-library quota migration or an authorized live replacement.
 
 
+## Held Store ownership and recovery
+
 ### Held native reservation reconciliation
 
 The Store facade loads its native reservation helper before the public Store.
@@ -180,6 +182,8 @@ or destination-core-staged only while the noncore owners still match source.
 Browser storage and HTTP remain separate samples. Startup, adoption, replay,
 owner hydration and settlement have their own admission boundaries.
 
+
+### Selection fixture coverage
 
 Storage v19 runs the pending selection fence and clean target hydration in
 independent profiles. Reload and second-tab checks leave the journal and source
@@ -243,12 +247,18 @@ restart, verifies both mirrors and all three legacy records, and refuses foreign
 values and prior phases. The exact held archive is idempotent and refuses partial
 AudioFlix staging, an incompatible Core alias, or a modeled foreign archive readback. An archive restart verifies ordinary writer exclusion and archive lease isolation without invoking terminal promotion.
 
+### Browser evidence and reuse
+
 Browser PASS receipts record the exact Git object and mode for every served script, plus the declared
 runner, catalog, browser assertion and facade entry files. The direct-input digest covers the lane,
 inventory and sorted object identities. It changes when any listed dependency changes. The receipt
-also records the Python, Node, Playwright and Chromium versions. Dynamic imports and backend
+also records the Python, Node, Playwright and Chromium versions. The ordinary runner seals the named browser
+outcomes as `browserReportSha256`. It supplies `executionReportSha256` only for a statement-instrumented
+run; the lightweight outcome report does not establish statement execution. Dynamic imports and backend
 transitive dependencies still require semantic review, and this digest alone cannot authorize test
 reuse or replace a required fresh gate.
+
+## Separate Store and workspace qualification
 
 The held and active Store generation smokes run together with
 `npm run --silent smoke:held-store-generation`. The held smoke exercises
