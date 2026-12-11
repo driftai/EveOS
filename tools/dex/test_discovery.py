@@ -334,6 +334,16 @@ class DiscoveryTests(unittest.TestCase):
                     self.assertEqual((results,interrupted),([],True))
                     self.assertEqual(skipped,[{'gate':'isolated','reason':'wall budget expired without a completed result'}])
 
+        tick[0]=0
+        gate=dict(label='parent',argv=[],dependsOn=[],resources=[])
+        child=dict(gate,label='child',dependsOn=['parent'])
+        with patch.object(execution,'ThreadPoolExecutor',return_value=pool), patch.object(
+                execution.time,'monotonic',side_effect=lambda:tick[0]):
+            results,skipped,interrupted=execution.run_dag([gate,child],None,jobs=1,heartbeat=5,
+                slow_warning=60,runner=run,quiet=True)
+        self.assertEqual([(row['gate'],row['dependencyWaitSeconds']) for row in results],[('parent',0),('child',3)])
+        self.assertEqual((skipped,interrupted),([],False))
+
     def test_registered_file_uses_follow_pinned_literal_command_trails_but_not_unknown_evaluators(self):
         from cohort_packet import RELEASE_MANIFEST
         from qualification_evidence import CATALOG

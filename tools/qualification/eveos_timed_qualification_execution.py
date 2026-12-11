@@ -248,7 +248,7 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
     for item in gates:
         if previous_times.get(item['label']): item['estimateSeconds'] = previous_times[item['label']]
     pending = {item['label']: item for item in gates}; completed, results, skipped = {}, [], []
-    ready_since, resource_blocked_since, dependency_wait, begun = {}, {}, {}, time.monotonic()
+    ready_since, resource_blocked_since, begun = {}, {}, time.monotonic()
     resources, registry, interruption = ResourceCoordinator(), ProcessRegistry(), None
     futures = {}
     def execute(item):
@@ -298,7 +298,7 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
                     if not resources.acquire(label, item.get('resources', ())):
                         resource_blocked_since.setdefault(label, now)
                         continue
-                    dependency_wait[label] = round(ready_since[label]-begun, 3)
+                    item['dependencyWaitSeconds'] = round(ready_since[label]-begun, 3)
                     item['queueWaitSeconds'] = round(now-ready_since[label], 3)
                     item['resourceWaitSeconds'] = round(
                         now-resource_blocked_since.get(label, now), 3)
