@@ -159,5 +159,45 @@ class ReviewPackTest(unittest.TestCase):
                 prepare(repo,commit,ledger_path,plan_path,root/'false-producer',None,flow_parser=parser)
 
 
+    def test_native_doc_exclusion_rejects_literal_executable_consumer(self):
+        from cohort_packet import POLICY, ROLE_PLAN, packet_for
+        from cohort_populations import POLICY as POPULATION_POLICY
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        own=Path(__file__).resolve().parents[2]
+        for path in set(POLICY)|{POPULATION_POLICY,'tools/dex/invalidation.py','tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py'}:
+            fixture.write(path,(own/path).read_bytes())
+        guide='docs/README.md'
+        selected=dict(applicability='not-applicable',reason='documentation-excluded-from-executable-scope',
+                       evidence=[guide],denominator='This plain document has no executable statement population.',
+                       counterevidence='A source consumer or embedded executable content requires a separate scope.')
+        clauses={kind:dict(method='unestablished-population',applicability='undetermined',evidence=[guide],
+                           denominator='Outside this applicability scope.',counterevidence='No independent result.') for kind in CLAUSES}
+        clauses['dead-code']=selected
+        plan=dict(schema=ROLE_PLAN,cohort='native-markdown-applicability',producer='fixture-producer',
+                  cells=[dict(path=guide,role='Documentation applicability',criticality='unreviewed',clauses=clauses)])
+        ledger=fixture.base/'exact-ledger.json'
+        def current(label):
+            fixture.git('add','.')
+            fixture.git('commit','-qm',label)
+            commit,tree,entries=snapshot(fixture.root)
+            ledger.write_bytes(canonical(seed(commit,tree,entries,{e.path:str(uuid.uuid4()) for e in entries})))
+            return commit
+        baseline=current('Plain document and exact policies')
+        _,scope=packet_for(fixture.root,baseline,ledger,plan)
+        self.assertEqual(scope['scopes'][0]['applicability'],'not-applicable')
+        self.assertIn('tools/dex/invalidation.py',scope['scopes'][0]['dependencies'])
+        fixture.write(guide,b'---\nexecutable: unknown\n---\n# Heading\n')
+        generated=current('Unsupported generated Markdown content')
+        with self.assertRaisesRegex(ValueError,'Markdown exclusion premises'):
+            packet_for(fixture.root,generated,ledger,plan)
+        fixture.write(guide,b'# Docs\n')
+        fixture.write('tools/compile_input.py',b"compile_markdown('../docs/README.md')\n")
+        active=current('Literal reference in executable source')
+        with self.assertRaisesRegex(ValueError,'Markdown exclusion premises'):
+            packet_for(fixture.root,active,ledger,plan)
+
+
 if __name__=='__main__':
     unittest.main()

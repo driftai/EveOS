@@ -28,7 +28,7 @@ See [the draft identity ledger](LEDGER.md) for the transition, reconciliation an
 
 Use `dex.py prepare-cohort --repo . --ref <commit> --ledger <ledger> --plan <plan.json> --flow-parser <pinned Acorn> --release <fresh receipt> --out <external directory>`. A plan with schema `eveos.dex.cohort-plan.v2` names its producer, cohort and 1–48 cells. Each cell supplies an exact path, criticality, role, and all ten clauses. Each clause supplies applicability, denominator rationale, counterevidence, and exact tracked evidence paths.
 
-- Supported Python and JavaScript Dead Code populations enumerate statement sites from Git. A native unreachable control remains a finding. The other sites require evidence of reachability.
+- Supported Python and JavaScript Dead Code populations enumerate statement sites from Git. A native unreachable control remains a finding. The other sites require evidence of reachability. A current native Markdown exclusion additionally requires the pinned plain-document check and no detected tracked literal consumer; a suffix alone is not evidence.
 - `literal-relative-markdown-file-destination`, `storage-fixture-route-bindings`, `registered-storage-browser-cases`, and `first-party-physical-line-limit` construct bounded populations from their owning analyzers or registries. The packet records source hashes, observed units and remaining semantic questions. Registered tests alone provide no outcome evidence.
 - `artifact-contract-subjects` takes concrete unit IDs mapped to a tracked `path` and a specific `contract`. A separate `observations` map can supply producer results for those units. Unknown units and an absent population remain held. A reviewer must substantiate whole-clause closure and resolve objections before any admission.
 

@@ -45,6 +45,22 @@ def registered_route_premises(dependencies):
         dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in pins.items())), ())
 
 
+def documented_exclusion_population(repo, commit, path, exact):
+    # A suffix is a structural eligibility check, not a justification for a
+    # current executable-population exclusion in a native cohort.
+    from invalidation import markdown_applicability
+    from cohort_populations import DOC_POLICY, FRAGMENT_POLICY, require_evaluator
+
+    analyzers=('tools/dex/invalidation.py',DOC_POLICY,FRAGMENT_POLICY)
+    for name in analyzers:
+        require_evaluator(repo,exact,name)
+    proof=markdown_applicability(repo,commit,commit,path,exact,exact)
+    require(proof['state']=='UNCHANGED_EXCLUSION_PREMISES' and not proof['trackedLiteralConsumersAfter'],
+            'Markdown exclusion premises are not established; review the artifact and its consumers')
+    return dict(unit='documented-exclusion',units=[],observations={},dependencies=analyzers,
+                semantics='No executable material or tracked literal consumer in the bounded Markdown scope. '+proof['limits'])
+
+
 def excludes_executable_scope(path, mode, reason, dependencies):
     if mode not in ('100644','100755'):
         return False
