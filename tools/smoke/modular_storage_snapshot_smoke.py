@@ -219,13 +219,13 @@ class RawGuardContracts(unittest.TestCase):
         targets=observed['targets']
         self.assertEqual(observed['authority'],'NOT_ASSERTED')
         self.assertNotIn('pin-only',targets)
-        self.assertEqual((targets['typed-0']['state'],targets['typed-0']['physicalRecords']),('AMBIGUOUS',2))
+        self.assertEqual((targets['typed-0']['state'],targets['typed-0']['recognizedPhysicalRecords']),('AMBIGUOUS',2))
         self.assertEqual({(p['categoryName'],p['folderId']) for p in targets['typed-0']['locations']},
                          {('Card 0','inner'),('Card 1',None)})
-        self.assertEqual((targets['typed-2']['state'],targets['typed-2']['physicalRecords']),('AMBIGUOUS',2))
+        self.assertEqual((targets['typed-2']['state'],targets['typed-2']['recognizedPhysicalRecords']),('AMBIGUOUS',2))
         self.assertEqual(targets['typed-5']['state'],'AMBIGUOUS')
         self.assertEqual({v['workspaceId'] for v in targets['typed-5']['locations']},{'main','other'})
-        self.assertEqual(targets['typed-4'],dict(state='OBSERVED',physicalRecords=1,
+        self.assertEqual(targets['typed-4'],dict(state='OBSERVED',recognizedPhysicalRecords=1,
             locations=[dict(workspaceId='main',categoryName='Card 4',folderId=None)]))
         self.assertEqual(scan(detached),source)
         inner=next(detached.rglob('folder.json'))
@@ -233,7 +233,7 @@ class RawGuardContracts(unittest.TestCase):
         invalid['parentId']='not-the-physical-parent'
         inner.write_text(json.dumps(invalid),encoding='utf-8')
         invalid_ancestry=observe_bookmark_targets(detached,scan(detached))['targets']['typed-0']
-        self.assertEqual((invalid_ancestry['state'],invalid_ancestry['physicalRecords']),('UNRESOLVED',2))
+        self.assertEqual((invalid_ancestry['state'],invalid_ancestry['recognizedPhysicalRecords']),('UNRESOLVED',2))
         self.assertEqual([v['categoryName'] for v in invalid_ancestry['locations']],['Card 1'])
         inner.write_bytes(original_folder)
         unique=next(p for p in detached.rglob('typed-4*.json'))
@@ -245,6 +245,12 @@ class RawGuardContracts(unittest.TestCase):
         conflict=observe_bookmark_targets(detached,scan(detached))['targets']['typed-4']
         self.assertEqual((conflict['state'],conflict['locations']),('UNRESOLVED',[]))
         unique.write_bytes(prior)
+        unsupported=self.file(detached,'tabs/competing-unsupported/tab.json',
+            {'schema':'legacy-or-future','id':'main','name':'Main'})
+        unclear=observe_bookmark_targets(detached,scan(detached))
+        self.assertEqual(unclear['untypedRecords'],1)
+        self.assertEqual(unclear['targets']['typed-4']['state'],'UNRESOLVED')
+        unsupported.unlink()
         self.file(detached,unique.relative_to(detached).with_name('old-key.json'),{'id':'legacy-owner-id'})
         legacy=observe_bookmark_targets(detached,scan(detached))
         self.assertEqual(legacy['untypedRecords'],1)

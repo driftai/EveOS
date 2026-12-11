@@ -223,6 +223,7 @@ def observe_bookmark_targets(detached, expected_fingerprint):
                 own=(record.get('id'),) if spec==TAB else (record.get('workspaceId'),record.get('categoryName'))
                 if spec==FOLDER: own+= (record.get('id'),)
                 if all(_exact_text(value) for value in own): counts[(spec,*own)]+=1
+                else: untyped+=1  # An unrecognized owner marker cannot prove uniqueness.
             elif spec==BOOKMARK:
                 record=_layout_record(_json(file),BOOKMARK)
                 bookmark=record.get('bookmark')
@@ -245,7 +246,7 @@ def observe_bookmark_targets(detached, expected_fingerprint):
             state = 'UNRESOLVED'
             if len(locations) == len(records):
                 state = 'AMBIGUOUS' if len(records)>1 else 'OBSERVED' if not untyped else 'UNRESOLVED'
-            result[target]=dict(state=state,physicalRecords=len(records),locations=locations)
+            result[target]=dict(state=state,recognizedPhysicalRecords=len(records),locations=locations)
         require(not exists(txn.control) and txn.snapshot(detached)==expected_fingerprint,
                 'Detached bookmark observation changed')
         return dict(fingerprint=expected_fingerprint,targets=result,untypedRecords=untyped,authority='NOT_ASSERTED')
