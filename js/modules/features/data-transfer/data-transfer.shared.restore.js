@@ -256,9 +256,10 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 const journal = 'eve.modular.transaction.pending.v1';
                 const current = () => window.navigator?.locks === locks && sync.state === state && state.transactionBusy
                     && window.IDBStore === db && wire(choice) === sealed && plan.current();
-                const matches = row => row?.schema === 1 && row.kind === pending.kind && row.id === pending.id
-                    && row.expected === pending.expected && row.wire === pending.wire && wire(row.detached) === wire(pending.detached);
+                const {chars:ignored,...recordFields} = pending;
+                const journalWire = wire({schema:1,...recordFields});
                 const exact = (value,expected) => { try { return wire(value) === expected; } catch { return false; } };
+                const matches = row => exact(row,journalWire);
                 const priorWire = Object.fromEntries(Object.keys(predecessor).map(key => [key,wire(predecessor[key])]));
                 const nextWire = Object.fromEntries(Object.keys(projected).map(key => [key,wire(projected[key])]));
                 const changedSet = new Set(changed), keyWitness = key => ({key:'core_'+key,accept:value => exact(value,priorWire[key])});

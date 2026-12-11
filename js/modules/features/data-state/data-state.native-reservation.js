@@ -320,7 +320,7 @@
     // Observe an exact supported IDB-only stage. This cannot hydrate, resume,
     // roll back, or establish exclusion of older nonparticipating raw clients.
     async function inspectDetachedCoreStage(id) {
-        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false,rollbackAuthorized:false});
         const db = window.IDBStore, sync = ns._modularSync, store = ns.Store, runtime = window.EveStorageRuntime;
         const keys = runtime?.reviewedOwnerKeys, wire = runtime?.ownerWire, request = sync?.requestJson;
         const journal = 'eve.modular.transaction.pending.v1', slot = 'eve.modular.selection.core.v1';
@@ -328,12 +328,13 @@
         const history = window.EveIndexedDbSelectionPromotion?.admissionHistoryRange?.();
         const current = () => window.IDBStore === db && window.EveStorageRuntime === runtime && ns._modularSync === sync
             && ns.Store === store && sync.requestJson === request;
+        const boundariesClear = async () => (await Promise.all([...blockers,history].map(key=>db.hasKey(key)))).every(present=>present===false);
         try {
-            if (!/^[a-f0-9]{32}$/.test(id ?? '') || typeof wire !== 'function' || keys?.length !== 7 || !history
-                || (await Promise.all([...blockers,history].map(key=>db.hasKey(key)))).some(present=>present!==false))
+            if (!/^[a-f0-9]{32}$/.test(id ?? '') || typeof wire !== 'function' || keys?.length !== 7 || !history || !await boundariesClear())
                 return held('detached-stage-other-boundary-held');
             const snapshot = await db.readSelectionCoreSnapshot(), record = snapshot?.[journal]?.value, stage = snapshot?.[slot]?.value;
-            if (record?.schema !== 1 || record.kind !== 'restore-prepared' || record.id !== id || !record.detached || stage?.schema !== 1
+            if (record?.schema !== 1 || Object.keys(record).length !== 6 || record.kind !== 'restore-prepared'
+                || record.id !== id || !record.detached || stage?.schema !== 1
                 || Object.keys(stage).length !== 6
                 || stage.kind !== 'native-detached-core-staged' || stage.id !== id || stage.expected !== record.expected
                 || !sync.validateDetachedRestoreBinding(record.detached) || wire(stage.detached) !== wire(record.detached)
@@ -351,22 +352,31 @@
             if (!projected || await digest(predecessor)!==proof.predecessorProjectionSha256 || await digest(projected)!==proof.projectionSha256
                 || wire(projected)!==wire(physical) || wire(keys.filter(key=>wire(predecessor[key])!==wire(physical[key])).sort())!==wire(changed))
                 return held('detached-stage-physical-drift');
+            const unchangedLocal = async () => await boundariesClear()
+                && wire(await db.readSelectionCoreSnapshot()) === wire(snapshot) && current();
             const load = async () => {
-                const {ok,payload} = await request('/api/eve-state/modular/load');
-                return ok && payload?.ok === true && payload.status?.protocol === 'transaction-v3'
-                    && payload.status.generation === record.expected && await digest(payload.state) === proof.sourceSha256
-                    ? payload.state : null;
+                try {
+                    const {ok,payload} = await request('/api/eve-state/modular/load');
+                    if (!ok || payload?.ok !== true || payload.status?.protocol !== 'transaction-v3'
+                        || !/^v3:[0-9a-f]{64}:(?:absent|[0-9]{1,18}:[0-9a-f]{64})$/.test(payload.status.generation ?? '') || !payload.state) return {authority:'unavailable'};
+                    return payload.status.generation === record.expected && await digest(payload.state) === proof.sourceSha256
+                        ? {authority:'source-observed',state:payload.state} : {authority:'source-mismatch',generation:payload.status.generation};
+                } catch { return {authority:'unavailable'}; }
             };
-            const source = await load();
-            if (!source) return held('detached-stage-store-authority-held');
+            const observed = await load(), source = observed.state;
+            if (!source) return await unchangedLocal() ? {
+                ...held('detached-stage-store-authority-held'), storeAuthority:observed.authority,
+                localStage:'retained-predecessors-verified', id, generation:record.expected, observedGeneration:observed.generation ?? null,
+                projectionSha256:proof.projectionSha256, predecessorProjectionSha256:proof.predecessorProjectionSha256, changedKeys:changed
+            } : held('detached-stage-observation-changed');
             const knowledge = ns.captureKnowledgePersistenceWitness(source.knowledge);
             const mirror = window.EveAudioflixRecoveryMirror, hotkeys = window.EveAudioflixHotkeyJournal;
             const hot = hotkeys?.captureDestinationWitness(audio.portHotkeys);
             if (!knowledge || hot == null || !(await mirror?.verifyCombinedPersistence('eveAudioflixFallbackState',audio))?.ok
-                || !(await load()) || wire(await db.readSelectionCoreSnapshot())!==wire(snapshot) || !knowledge.current()
+                || (await load()).authority!=='source-observed' || !await unchangedLocal() || !knowledge.current()
                 || hotkeys.captureDestinationWitness(audio.portHotkeys)!==hot || !current()) return held('detached-stage-observation-changed');
             return {ok:true,id,generation:record.expected,kind:'detached-idb-stage-observed',
-                changedKeys:changed,writeAuthorized:false,settlementAuthorized:false};
+                changedKeys:changed,writeAuthorized:false,settlementAuthorized:false,rollbackAuthorized:false};
         } catch { return held('detached-stage-observation-unavailable'); }
     }
 
