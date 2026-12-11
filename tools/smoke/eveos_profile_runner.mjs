@@ -13,7 +13,7 @@ const MAX_FAILURE_LINES = 38;
 const MAX_FAILURE_LINE_CHARS = 700;
 const MAX_CAPTURE_CHARS = 3 * 1024 * 1024;
 // Docs-only edits should not invalidate a reusable fast code-smoke pass.
-const CODE_EXTENSIONS = new Set(['.js', '.mjs', '.py', '.html', '.css', '.json', '.bat', '.ps1']);
+const CODE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.py', '.html', '.css', '.json', '.bat', '.ps1']);
 const FINGERPRINT_FILES = new Set(['requirements.txt', 'package.json', 'package-lock.json', 'config/eveos-ports.json']);
 const SKIP_PARTS = ['/node_modules/', '/data/runtime/', '/test-results/', '/.git/', '/js/vendor/', '/public/vendor/'];
 
