@@ -372,6 +372,15 @@ new top-level Python function names. DEX verifies ancestry, both source blobs
 and the two declared anchors without executing the historical source. That
 verifies identity, not behavioral equivalence.
 
+### Functional categorization inputs
+
+The producer can record exact declared browser probe and mounted-dependency
+roles separately, with the existing fixture catalog, route inventory and
+resolver pinned. A cell can carry both roles. A changed input withholds
+the declaration observation. A fixture mount does not decide the artifact's
+physical class, prove execution, or establish production ownership. Source
+responsibility proposals and candidate contexts still require review.
+
 ### Responsibility evidence across revisions
 
 `compare-advisory` reconciles previously validated source-backed responsibility

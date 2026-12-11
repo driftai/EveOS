@@ -167,4 +167,34 @@ class ContextTests(unittest.TestCase):
         g=fixture();old=build(g);g['edges']=[e for e in g['edges'] if e['source']!='b'];new=build(g);self.assertIn('s',context_review(old,new,set())['reviewCellCandidates']);self.assertIn('entry:a',context_index(new)[1]['s'])
 
 
+class ProducerCategorization(unittest.TestCase):
+    def test_registered_role_is_distinct_from_physical_kind_and_functional_ownership(self):
+        from types import SimpleNamespace
+        from producer_methods import ProducerMethods
+        from cohort_populations import INVENTORY, ROUTE_POLICY
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.catalogs={}
+        anchors={path:dict(mode='100644',oid=str(i)*40) for i,path in enumerate(
+                 ('tools/fixtures/catalog.json',INVENTORY,ROUTE_POLICY),1)}
+        paths=dict(anchors)
+        roles=[dict(id='fixture:mount',mounts=[
+            dict(path='assets/shared.js',role='probe',route='/probe.js',object=dict(mode='100644',oid='f'*40)),
+            dict(path='assets/shared.js',role='mounted-dependency',route='/dep.js',object=dict(mode='100644',oid='f'*40))])]
+        evidence=dict(state='EXACT_DECLARED_BROWSER_MOUNTS',anchors=anchors,contexts=roles)
+        methods.view=SimpleNamespace(context_view={'fixtureParticipation':evidence})
+        methods.source=SimpleNamespace(exact=paths)
+        row=dict(path='assets/shared.js',category='source-candidate',functionalMemberships=[],mode='100644',revision='f'*40)
+        scope=methods.categorization(row)
+        self.assertTrue(anchors.keys()<=set(scope['evidence']))
+        self.assertEqual({name:item['result'] for name,item in scope['observations'].items()},
+                         {'inventory-classification':'UNKNOWN','functional-ownership':'UNKNOWN',
+                          'fixture-mounted-dependency':'PASS','fixture-probe':'PASS'})
+        with self.assertRaisesRegex(ValueError,'exact mounted source'):
+            methods.categorization(dict(row,revision='a'*40))
+        paths[ROUTE_POLICY]=dict(mode='100644',oid='a'*40)
+        stale=methods.categorization(row)['observations']
+        self.assertNotIn('fixture-probe',stale)
+        self.assertEqual(stale['functional-ownership']['result'],'UNKNOWN')
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

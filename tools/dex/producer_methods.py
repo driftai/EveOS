@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
 from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
-from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
+from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
 from manifest_observations import POLICY as MANIFEST_POLICY
@@ -149,6 +149,32 @@ class ProducerMethods:
                 observation('UNKNOWN',NEXT['structural-hygiene']))
         return proposed(path,'structural-hygiene',*owners,subjects=subjects)
 
+    def declared_fixture_roles(self, row):
+        """Expose declared mounts without upgrading them to functional ownership."""
+        context=getattr(self.view,'context_view',{}).get('fixtureParticipation',{})
+        anchors={'tools/fixtures/catalog.json',INVENTORY,ROUTE_POLICY}
+        pinned=context.get('anchors',{})
+        if (context.get('state')!='EXACT_DECLARED_BROWSER_MOUNTS' or pinned.keys()!=anchors
+                or any(self.source.exact.get(path)!=obj for path,obj in pinned.items())):
+            return {},()
+        exact=dict(mode=row['mode'],oid=row['revision'])
+        found=defaultdict(set)
+        for fixture in context['contexts']:
+            for mount in fixture['mounts']:
+                if mount['path']!=row['path']:
+                    continue
+                require(mount['object']==exact and mount['role'] in ('probe','mounted-dependency'),
+                        'Fixture categorization must bind the exact mounted source and declared role')
+                found[mount['role']].add((fixture['id'],mount['route']))
+        subjects={}
+        for role,mounts in sorted(found.items()):
+            contexts=', '.join(sorted({name for name,_ in mounts}))
+            subjects['fixture-'+role]=('tools/fixtures/catalog.json',
+                f'Check that the exact source is registered as a browser fixture {role}.',
+                observation('PASS',f'{len(mounts)} declared {role} mounts in {contexts}. '
+                            'Registration is not execution or production ownership.'))
+        return subjects,tuple(sorted(anchors|{'tools/dex/interconnectivity.py'})) if subjects else ()
+
     def categorization(self, row):
         path=row['path']
         known=self.catalogs.get(path)
@@ -166,10 +192,12 @@ class ProducerMethods:
             'functional-ownership':(path,'Verify the owner and distinguish declared and candidate memberships.',
                 observation('UNKNOWN',f"The graph lists {row['functionalMemberships']} candidate memberships. {NEXT['categorization']}")),
         }
+        fixture_roles,owners=self.declared_fixture_roles(row)
+        subjects.update(fixture_roles)
         docs = PurePosixPath(path).suffix.lower()=='.md'
         if docs:
             subjects.update(self.documentation_discovery(path))
-        return proposed(path,'categorization',*(DOCUMENTATION_POLICY if docs else ()),subjects=subjects)
+        return proposed(path,'categorization',*owners,*(DOCUMENTATION_POLICY if docs else ()),subjects=subjects)
 
     def documentation_discovery(self, path):
         parents=sorted(self.incoming_documents.get(path,()))[:12]
