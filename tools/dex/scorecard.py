@@ -23,7 +23,6 @@ SCOPE_COUNTERS = ('wholeClauseUnknown','proposedScopes','declaredApplicability',
                   'declaredScopeComplete','declaredScopeIncomplete','declaredScopeNotApplicable',
                   'passUnits','failUnits','unresolvedUnits','policyPass','policyFail','policyUnresolved')
 
-
 def exact_ledger(repo, ref, path):
     commit, tree, entries = snapshot(repo, ref)
     raw = read_bounded(path.absolute())
@@ -59,7 +58,6 @@ def structural_observations(repo, entries):
                               policyPath=SIZE_POLICY,policyRevision=policy.oid,revision=entry.oid)
     return evidence
 
-
 def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
     if proposal_path is None:
         return {}
@@ -86,7 +84,6 @@ def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
                                   unresolvedReachability=len(row['units'])-unreachable)
             indexed[key] = population
     return indexed
-
 
 def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
     if binding is None:
@@ -305,7 +302,6 @@ def apply_admissions(rows, summary, admitted, receipts):
                 counts['wholeClauseUnknown'] -= 1
                 counts['independentlyAdmittedWholeClauses'] += 1
 
-
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
         qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None,
@@ -375,11 +371,14 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         activeCells=summary['activeCells'],signedCells=summary['completeCells'],missingSignedCells=missing_signed,
         missingWholeClauses=missing_clauses,unclassifiedCells=unclassified)
     if cohort_bindings:
+        from advisory import cohort_reassessment_inputs
         from cohort_packet import verified_packet
-        recorded = {}
+        recorded, reassessment = {}, {}
         cohort_summaries = {}
         for directory,digest in cohort_bindings:
-            packet,_ = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,flow_parser=parser)
+            packet,scope,execution = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,
+                                                       flow_parser=parser,include_execution=True)
+            reassessment.update(cohort_reassessment_inputs(packet,scope,execution))
             require(packet['cohort'] not in cohort_summaries,'Duplicate producer cohort')
             cohort_summaries[packet['cohort']] = digest
             for item in packet['cells']:
@@ -393,7 +392,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
             for kind,clause in item['clauses'].items():
                 state = clause['disposition']
                 row['clauses'][kind]['producerCohort'] = dict(assessmentId=clause['assessmentId'],
-                    applicability=clause['applicability'],eligible=len(clause['units']),disposition=state)
+                    applicability=clause['applicability'],eligible=len(clause['units']),disposition=state,
+                    reassessmentInputs=reassessment.get((row['id'],kind)))
                 if 'populationMethod' in clause:
                     row['clauses'][kind]['producerCohort'].update(method=clause['populationMethod'],
                         populationEstablished='populationHold' not in clause and clause['applicability']!='undetermined',

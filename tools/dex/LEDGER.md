@@ -97,6 +97,11 @@ birth and an uninterrupted same-path, same-mode history to the verified tip.
 Asserted ancestry or unsupported lineage requires explicit review, even with
 pinned draft bytes. A verified simple birth remains draft-only.
 
+When a pinned scorecard includes verified producer cohorts, staged preview
+lists unchanged cells whose declared assessment inputs or bundled runtime
+receipt inputs changed. A historical row lacking projected provenance is
+reported as unavailable; a hint is not a carried result or an admission.
+
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
 external draft. Explicit `--move FROM TO` and `--restore ID PATH` use the same

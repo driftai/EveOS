@@ -21,6 +21,23 @@ ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition'
        'guarded-owner-route':7,'same-symbol':8}
 
 
+def cohort_reassessment_inputs(packet, scope, execution):
+    """Project verified native input references; never transfer assessment authority."""
+    by_cell={cell['id']:cell['clauses'] for cell in packet['cells']}
+    receipts={pin:sorted(json.loads(raw)['dependencies']) for pin,raw in execution}
+    result={}
+    for row in scope['scopes']:
+        cid,kind=row['id'],row['kind']
+        clause=by_cell[cid][kind]
+        pins={w['receiptSha256'] for observation in clause.get('observations',{}).values()
+              for w in observation.get('runtimeWitnesses',())}
+        require(pins<=receipts.keys(),'Verified cohort runtime inputs unavailable')
+        result[cid,kind]=dict(scopeFingerprint=sha(canonical(row)),
+            assessmentPaths=sorted(row['dependencies'].keys()|set(row.get('absentPaths',()))),
+            runtimePaths={pin:receipts[pin] for pin in sorted(pins)})
+    return result
+
+
 def receipt_ids(receipts):
     ids=set()
     for _,raw in receipts:

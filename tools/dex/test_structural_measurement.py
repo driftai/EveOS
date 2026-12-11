@@ -184,9 +184,10 @@ class ForwarderScopeTest(unittest.TestCase):
             for args in [('init','--template='),('config','user.name','Fixture'),
                          ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
                 git(repo,*args)
+            from advisory import METHODS
             from cohort_packet import POLICY as FOUNDATION_POLICY
             source=pathlib.Path(__file__).resolve().parents[2]
-            for name in (*FOUNDATION_POLICY,POLICY,SIZE_POLICY,'tools/dex/structural_measurement.py'):
+            for name in dict.fromkeys((*FOUNDATION_POLICY,POLICY,SIZE_POLICY,*('tools/dex/'+method for method in METHODS))):
                 dest=repo/name
                 dest.parent.mkdir(exist_ok=True,parents=True)
                 dest.write_bytes((source/name).read_bytes())
@@ -242,13 +243,20 @@ class ForwarderScopeTest(unittest.TestCase):
             producer=next(cell for cell in packet['cells'] if cell['path']=='gamma.py')
             self.assertEqual(producer['clauses']['dup-code']['disposition'],'READY_FOR_REVIEW')
             scorecard=root/'scorecard'
-            report=run(repo,commit,ledger,scorecard,cohort_bindings=[(output,sha((output/'packet.json').read_bytes()))])
+            report=run(repo,commit,ledger,scorecard,advisory=True,
+                       cohort_bindings=[(output,sha((output/'packet.json').read_bytes()))])
             rows=[json.loads(line) for line in (scorecard/'cell-scorecard.jsonl').read_bytes().splitlines()]
             measured=next(row for row in rows if row['path']=='gamma.py')['clauses']['dup-code']
             self.assertEqual((measured['wholeClause'],measured['score'],report['completeWholeClauses']),
                              ('UNKNOWN',None,0))
             self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
             (repo/'state_owner.py').write_text(pure,encoding='utf-8')
+            # Ordinary stage selection consumes the producer scope already attached to the row.
+            from index_admission import preview_current
+            git(repo,'add','state_owner.py')
+            stage=preview_current(repo,scorecard,sha((scorecard/'summary.json').read_bytes()),ledger)
+            self.assertTrue(any(x['path']=='gamma.py' and not x['wholeAssessmentCarried']
+                                for x in stage['historicalCohortRechecks']))
             git(repo,'commit','-qam','Owner revision changes without changing the forwarding cell')
             report=change_report(repo,'HEAD',packet,scope)
             changed=next(row for row in report['rows'] if row['kind']=='dup-code')

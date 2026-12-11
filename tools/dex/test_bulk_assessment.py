@@ -17,6 +17,35 @@ from snapshot import Entry
 
 
 class BulkAssessmentTest(unittest.TestCase):
+    def test_staged_receipt_only_and_assessment_only_dependencies_reopen_different_premises(self):
+        from types import SimpleNamespace
+        from advisory import cohort_reassessment_inputs
+        from index_admission import include_historical_cohort_dependencies
+        cell=dict(id='resolver',path='resolver.py',clauses={'dead-code':dict(observations={
+            'statement-1':dict(runtimeWitnesses=[dict(receiptSha256='receipt')])})})
+        scope=dict(scopes=[dict(id='resolver',kind='dead-code',dependencies={'resolver.py':{},'guide.md':{}},
+                                absentPaths=['new-entry.py'])])
+        inputs=cohort_reassessment_inputs(dict(cells=[cell]),scope,[('receipt',b'{"dependencies":{"catalog.json":"o"}}')])
+        cohort=dict(runtimeObservedUnits=1,reassessmentInputs=inputs['resolver','dead-code'])
+        row=dict(cell,clauses={'dead-code':dict(producerCohort=cohort)})
+        view=SimpleNamespace(rows={'resolver':row})
+        def preview(path):
+            return include_historical_cohort_dependencies(view,dict(events=[dict(path=path)],
+                affectedCandidates=[],affectedCandidateCount=0))
+        receipt,=preview('catalog.json')['historicalCohortRechecks']
+        self.assertEqual((receipt['changedAssessmentInputs'],receipt['changedRuntimeInputs']),
+                         ([],{'receipt':['catalog.json']}))
+        scope_only,=preview('guide.md')['historicalCohortRechecks']
+        self.assertEqual((scope_only['changedAssessmentInputs'],scope_only['changedRuntimeInputs']),(['guide.md'],{}))
+        self.assertFalse(receipt['wholeAssessmentCarried'])
+        self.assertTrue(preview('new-entry.py')['historicalCohortRechecks'])
+        self.assertFalse(preview('unrelated.py')['affectedCandidates'])
+        self.assertFalse(preview('resolver.py')['historicalCohortRechecks'])
+        cohort.pop('reassessmentInputs')
+        old=preview('catalog.json')
+        self.assertEqual(old['historicalCohortProvenanceUnavailable'][0]['state'],'PROVENANCE_UNAVAILABLE')
+        self.assertFalse(old['affectedCandidates'])
+
     def test_staged_owner_change_selects_only_the_unchanged_predecessor(self):
         from types import SimpleNamespace
         from index_admission import include_historical_contract_peers

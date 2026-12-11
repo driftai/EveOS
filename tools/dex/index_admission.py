@@ -52,6 +52,7 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
     reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
     stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
     stage=include_historical_contract_peers(view,stage,active)
+    stage=include_historical_cohort_dependencies(view,stage)
     return dict(stage,ledgerSha256=pin,scorecardSha256=view.scorecard_sha256)
 
 
@@ -85,6 +86,39 @@ def include_historical_contract_peers(view, result, active):
             peer_subsystems.add(subsystems[cid])
     return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
                 historicalPeerReviewSubsystems=sorted(peer_subsystems))
+
+
+def include_historical_cohort_dependencies(view, result):
+    """Use the pinned scorecard's verified scope and receipt dependencies for targeted review."""
+    changed={event['path'] for event in result['events']}
+    if not changed:
+        return result
+    affected={row['id']:dict(row,reasons=list(row['reasons'])) for row in result['affectedCandidates']}
+    rechecks,unavailable=[],[]
+    for cid,row in sorted(view.rows.items()):
+        path=row['path']
+        if path in changed:
+            continue
+        for kind,clause in sorted(row.get('clauses',{}).items()):
+            cohort=clause.get('producerCohort',{})
+            inputs=cohort.get('reassessmentInputs')
+            if not inputs:
+                if cohort.get('runtimeObservedUnits'):
+                    unavailable.append(dict(id=cid,path=path,clause=kind,state='PROVENANCE_UNAVAILABLE'))
+                continue
+            assessment=sorted(changed.intersection(inputs['assessmentPaths']))
+            runtime={pin:sorted(changed.intersection(paths)) for pin,paths in inputs['runtimePaths'].items()
+                     if changed.intersection(paths)}
+            if not (assessment or runtime):
+                continue
+            target=affected.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))
+            target['reasons']=sorted(set(target['reasons'])
+                | ({'historical-assessment-input:'+kind} if assessment else set())
+                | ({'historical-runtime-input:'+kind} if runtime else set()))
+            rechecks.append(dict(id=cid,path=path,clause=kind,scopeFingerprint=inputs['scopeFingerprint'],
+                changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False))
+    return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
+                historicalCohortRechecks=rechecks,historicalCohortProvenanceUnavailable=unavailable)
 
 
 def preview_index(repo, view, base, tree, *, reserved=()):
