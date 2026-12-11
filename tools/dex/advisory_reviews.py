@@ -228,7 +228,7 @@ def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
 
 
 def compare_representation(repo, root, proofs, premise_path, cells, commit, tree):
-    from structural_measurement import canonical_json_representation
+    from structural_measurement import canonical_json_byte_contract, canonical_json_representation
 
     matches=[proof for proof in proofs if proof['path']==premise_path]
     require(len(matches)==1,'Representation comparison must name one pinned evidence file')
@@ -243,7 +243,7 @@ def compare_representation(repo, root, proofs, premise_path, cells, commit, tree
             'Representation must bind the exact snapshot and cells')
     domain,relationship=premise['domain'],premise['relationship']
     anchors=premise['anchors']
-    require(domain in ('ascii-json','unicode-scalar-json','unknown')
+    require(domain in ('printable-ascii-json','ascii-json','unicode-scalar-json','unknown')
             and relationship in ('same-bytes-required','separate-protocols','unknown')
             and isinstance(premise['consumer'],str) and premise['consumer'] in expected
             and isinstance(anchors,list) and len(anchors)==2,'Invalid representation comparison scope')
@@ -258,20 +258,8 @@ def compare_representation(repo, root, proofs, premise_path, cells, commit, tree
         source=git(repo,'cat-file','blob',oid) if size<=1024*1024 else b''
         forms.append(canonical_json_representation(source,anchor['function']))
     require(anchors[0]!=anchors[1],'Representation comparison needs two distinct anchors')
-    witness=None
-    if None in forms or relationship=='unknown' or domain=='unknown':
-        result='UNKNOWN'
-    elif relationship=='separate-protocols':
-        result='NO_SHARED_BYTE_CONTRACT'
-    elif domain=='ascii-json' or forms[0]==forms[1]:
-        result='COMPATIBLE_IN_MODEL'
-    else:
-        result='BYTE_DIVERGENCE'
-        value={'label':'\u00e9'}
-        outputs=[(json.dumps(value,ensure_ascii=escape,separators=(',',':'),sort_keys=True)+'\n').encode()
-                 for escape in forms]
-        witness=dict(input=value,bytesHex=[b.hex() for b in outputs],sha256=[sha(b) for b in outputs])
-    return dict(result=result,domain=domain,relationship=relationship,escapeNonAscii=forms,counterexample=witness,
+    comparison=canonical_json_byte_contract(forms,domain,relationship)
+    return dict(**comparison,domain=domain,relationship=relationship,escapeNonAscii=forms,
                 premiseEvidence=proof,runtimeBindingEstablished=False,wholeClauseClosed=False)
 
 

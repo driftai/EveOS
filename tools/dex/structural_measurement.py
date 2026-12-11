@@ -154,6 +154,23 @@ def canonical_json_representation(raw, name):
     return None
 
 
+def canonical_json_byte_contract(forms, domain, relationship):
+    witness=None
+    if None in forms or relationship=='unknown' or domain=='unknown':
+        result='UNKNOWN'
+    elif relationship=='separate-protocols':
+        result='NO_SHARED_BYTE_CONTRACT'
+    elif domain=='printable-ascii-json' or forms[0]==forms[1]:
+        result='COMPATIBLE_IN_MODEL'
+    else:
+        result='BYTE_DIVERGENCE'
+        value={'label':'\x7f' if domain=='ascii-json' else '\u00e9'}
+        outputs=[(json.dumps(value,ensure_ascii=flag,separators=(',',':'),sort_keys=True)+'\n').encode()
+                 for flag in forms]
+        witness=dict(input=value,bytesHex=[raw.hex() for raw in outputs],sha256=[sha(raw) for raw in outputs])
+    return dict(result=result,counterexample=witness)
+
+
 def validate_rows(rows, entries, fingerprint):
     bypath = {r['path']:r for r in rows}
     if len(bypath)!=len(rows) or len({r['id'] for r in rows})!=len(rows):

@@ -341,7 +341,9 @@ consumer. DEX recognizes compact sorted Python JSON plus LF and UTF-8, without
 executing the source. It models the ASCII-escape difference on the declared JSON
 domain and emits exact conflicting bytes and SHA-256 when the named contract
 requires byte equality. The domain is JSON objects with unique string keys,
-Unicode scalars (or ASCII only), and ordinary finite JSON values. Other source
+Unicode scalars, ASCII, or printable ASCII, and ordinary finite JSON values.
+Printable ASCII means U+0020 through U+007E within every string. Full ASCII
+includes DEL (U+007F), which these serializers escape differently. Other source
 forms and unknown domains or relationships are unresolved.
 
 A separate-protocol premise is not a conflict. This model assumes ordinary

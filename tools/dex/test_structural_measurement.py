@@ -197,4 +197,19 @@ class CanonicalRepresentationTests(unittest.TestCase):
                 self.assertIsNone(identify(changed,'serialize'))
 
 
+    def test_del_is_ascii_but_is_not_printable_and_bytes_differ(self):
+        import json
+        from structural_measurement import canonical_json_byte_contract
+        compare=lambda domain:canonical_json_byte_contract([True,False],domain,'same-bytes-required')
+        report=compare('ascii-json')
+        self.assertEqual(report['result'],'BYTE_DIVERGENCE')
+        diff=report['counterexample']
+        self.assertEqual(diff['input']['label'],'\x7f')
+        a,b=map(bytes.fromhex,diff['bytesHex'])
+        self.assertNotEqual(a,b)
+        self.assertEqual(json.loads(a),json.loads(b))
+        self.assertEqual(compare('printable-ascii-json')['result'],'COMPATIBLE_IN_MODEL')
+        self.assertEqual(compare('unknown')['result'],'UNKNOWN')
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
