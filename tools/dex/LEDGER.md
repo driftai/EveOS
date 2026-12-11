@@ -127,8 +127,9 @@ positive or absence pin for every impacted path. Matching names and units do
 not prove unchanged meaning; the independent rationale must address it.
 Missing/partial scope or an unrelated link cannot close it. An unresolved
 independent review becomes dormant when its target retires. Pinned scorecard
-successors retain the dormant record outside the active review queue. Only a
-verified native restoration of that same ID reopens it; a replacement at the
+successors retain the dormant record and its verified bound dependency changes
+outside the active review queue. Mere target removal is not a dependency change.
+Only a verified native restoration of that same ID reopens it; a replacement at the
 same path receives nothing, and a same-ID endpoint without a replay witness
 stays explicitly unverified. A resolved obligation does not reopen merely
 because the target returns. Resolved history and its successor witness stay visible. A complete current finding

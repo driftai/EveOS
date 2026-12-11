@@ -367,13 +367,22 @@ def compare(repo, earlier, current):
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
     responsibilities=compare_source_responsibilities(repo,earlier,current)
-    reviews=independent_review_continuity(earlier.rows,current.rows)
-    if predecessor_pin:=getattr(earlier,'scorecard_sha256',None):
-        continuity=getattr(current,'summary',{}).get('historicalCohortContinuity',{})
-        same_predecessor=(continuity.get('priorCommit'),continuity.get('priorScorecardSha256'))==(earlier.commit,predecessor_pin)
-        restored=continuity.get('independentReviewContinuity',{}).get('verifiedRestoredTargets',()) if same_predecessor else ()
-        reviews=retain_pending_independent_reviews(reviews,earlier.summary,current.rows,
-                                                   commit=earlier.commit,scorecard=predecessor_pin,verified_restorations=restored)
+    predecessor_pin=getattr(earlier,'scorecard_sha256',None)
+    summary=getattr(current,'summary',{})
+    continuity=summary.get('historicalCohortContinuity',{})
+    same_predecessor=(continuity.get('priorCommit'),continuity.get('priorScorecardSha256'))==(earlier.commit,predecessor_pin)
+    restored,presence=set(),set()
+    if predecessor_pin and same_predecessor and 'impact.json' in summary.get('artifactHashes',{}):
+        from invalidation import cohort_lifecycle_events, cohort_presence_inputs
+        impacts=json.loads(current.artifact('impact.json'),object_pairs_hook=unique_fields)
+        old_pin,new_pin=earlier.summary['ledgerSha256'],summary['ledgerSha256']
+        verified=cohort_lifecycle_events(impacts,old_pin,new_pin)
+        restored={cid for cid,kinds in verified.items() if 'restore' in kinds}
+        presence=cohort_presence_inputs(earlier,impacts,old_pin,new_pin)
+    reviews=independent_review_continuity(earlier.rows,current.rows,verified_presence_inputs=presence)
+    if predecessor_pin:
+        reviews=retain_pending_independent_reviews(reviews,earlier.summary,current.rows,commit=earlier.commit,
+            scorecard=predecessor_pin,verified_restorations=restored,verified_presence_inputs=presence)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())

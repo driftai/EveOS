@@ -194,10 +194,13 @@ def independent_review_continuity(before, after, *, verified_presence_inputs=())
     """Select only exact review dependency changes; retain evidence without renewing it."""
     exact=review_source_objects(after)
     observations,recheck = [],set()
-    for cid,_,kind,evidence,is_adverse in reviewed_scopes(before):
+    for cid,prior_row,kind,evidence,is_adverse in reviewed_scopes(before):
         changed,unavailable,interrupted=review_input_changes(exact,evidence,verified_presence_inputs)
         if cid not in after:
-            state='HISTORICAL_TARGET_NOT_ACTIVE'
+            subject=prior_row['path']
+            changed=[p for p in changed if p!=subject]
+            interrupted=[p for p in interrupted if p!=subject]
+            state=INDEPENDENT_DORMANT if evidence and (changed or interrupted) else 'HISTORICAL_TARGET_NOT_ACTIVE'
         elif not evidence:
             state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'
         elif changed or interrupted:
@@ -209,6 +212,7 @@ def independent_review_continuity(before, after, *, verified_presence_inputs=())
             state='HISTORICAL_ADVERSE_NOT_RENEWED' if is_adverse else 'HISTORICAL_REVIEW_NOT_RENEWED'
         observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,
                                  unavailableDependencies=unavailable,verifiedPresenceInputs=interrupted,reviewCarried=False,isAdverse=is_adverse,
+                                 subjectPath=prior_row['path'],
                                  correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
@@ -250,6 +254,16 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
         retained=dict(row,origin=row.get('origin',dict(commit=commit,scorecardSha256=scorecard,
                                                        binding='FIRST_AVAILABLE_PENDING_SCORECARD')))
         unique[key]=retained
+        if exact is None:
+            exact=review_source_objects(current)
+        changed,unavailable,interrupted=review_input_changes(exact,row['prior'],verified_presence_inputs)
+        if cid not in active:
+            subject=row.get('subjectPath')
+            changed=[p for p in changed if p!=subject]
+            interrupted=[p for p in interrupted if p!=subject]
+        retained.update(changedDependencies=sorted(set(row['changedDependencies'])|set(changed)),
+                        unavailableDependencies=unavailable,
+                        verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
         if cid not in active:
             retained.update(state=INDEPENDENT_DORMANT)
             continue
@@ -259,14 +273,8 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
                 continue
             restored.add(cid)
             retained.update(state=pending,verifiedTargetRestoration=True)
-        if exact is None:
-            exact=review_source_objects(current)
-        changed,unavailable,interrupted=review_input_changes(exact,row['prior'],verified_presence_inputs)
-        retained.update(changedDependencies=sorted(set(row['changedDependencies'])|set(changed)),
-                        unavailableDependencies=unavailable,
-                        verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
     for row in report['observations']:
-        if row['state']==pending and (key:=scope_key(row)):
+        if row['state'] in (pending,INDEPENDENT_DORMANT) and (key:=scope_key(row)):
             previous_row=unique.pop(key,None)
             if previous_row:
                 for field in ('changedDependencies','verifiedPresenceInputs'):

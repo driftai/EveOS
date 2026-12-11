@@ -54,6 +54,8 @@ class IndependentReviewLifecycle(unittest.TestCase):
         fx=GenesisContract(); fx.setUp(); self.addCleanup(fx.doCleanups)
         path,dependency='docs/README.md','tools/demo/a.js'
         guide=(fx.root/path).read_bytes()
+        other,second,absent='tools/demo/tests/a.test.js','tools/demo/b.js','tools/demo/override.py'
+        original=(fx.root/second).read_bytes()
         own=Path(__file__).resolve().parent
         for name in (*(f'tools/dex/{part}' for part in METHODS),SIZE_POLICY):
             fx.write(name,(own.parents[1]/name).read_bytes())
@@ -62,16 +64,18 @@ class IndependentReviewLifecycle(unittest.TestCase):
         ids={e.path:str(uuid.uuid4()) for e in entries}; cid=ids[path]; kind='structural-hygiene'
         ledger=fx.base/'initial.json';ledger.write_bytes(canonical(seed(head,tree,entries,ids)))
         common=dict(commit=head,tree=tree,ledgerSha256=sha(ledger.read_bytes()))
-        exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries if e.path in (path,dependency)}
+        exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
         scoped=dict(id=cid,kind=kind,unit='artifact-contract-subjects',applicability='eligible',
-                    analyzer=path,dependencies=exact,units=['role'])
-        scope=dict(common,schema=SCOPE,scopes=[scoped]); scope_pin=sha(canonical(scope))
-        observation=dict(id=cid,kind=kind,scopeFingerprint=sha(canonical(scoped)),results={'role':'PASS'},disqualifying={})
-        witness=dict(schema='eveos.dex.review-observations.v1',scopeSha256=scope_pin,observations=[observation])
+                    analyzer=path,dependencies={p:exact[p] for p in (path,dependency,second)},units=['role'],absentPaths=[absent])
+        concurrent=dict(scoped,id=ids[other],analyzer=other,dependencies={p:exact[p] for p in (other,dependency)},absentPaths=[])
+        scope=dict(common,schema=SCOPE,scopes=[scoped,concurrent]); scope_pin=sha(canonical(scope))
+        observations=[dict(id=s['id'],kind=kind,scopeFingerprint=sha(canonical(s)),results={'role':'PASS'},disqualifying={})
+                      for s in scope['scopes']]
+        witness=dict(schema='eveos.dex.review-observations.v1',scopeSha256=scope_pin,observations=observations)
         review=dict(common,schema=SCHEMA,producer='fixture-producer',reviewer='fixture-reviewer',
                     scopeSha256=scope_pin,witnesses={'observations.json':sha(canonical(witness))},
-                    cells=[dict(id=cid,criticality='normal',clauses=[dict(kind=kind,witness='observations.json',
-                        claimSha256=sha(canonical(observation)))])])
+                    cells=[dict(id=o['id'],criticality='normal',clauses=[dict(kind=kind,witness='observations.json',
+                        claimSha256=sha(canonical(o)))]) for o in observations])
         review_pin=sha(canonical(review))
         authority=dict(common,schema=AUTHORITY,producer=review['producer'],reviewer=review['reviewer'],
                        scopeSha256=scope_pin,reviewSha256=review_pin)
@@ -98,17 +102,30 @@ class IndependentReviewLifecycle(unittest.TestCase):
             ledger,card=next_ledger,next_card
             return receipt['historicalCohortContinuity']['independentReviewContinuity'],unproved
 
+        def historical(report,id=cid):
+            result,=(x for x in report['observations'] if x['cell']==id)
+            return result
         fx.write(dependency,b'export const a = 2;\n')
+        (fx.root/other).unlink();fx.git('add','--',other)
         pending,_=edge('B');self.assertEqual(pending['reassessmentCandidates'],[cid])
+        concurrent=historical(pending,ids[other])
+        self.assertEqual((concurrent['state'],concurrent['changedDependencies']),
+                         ('HISTORICAL_REASSESSMENT_DORMANT',[dependency]))
         (fx.root/path).unlink()
         retired,_=edge('C')
         self.assertEqual(retired['reassessmentCandidates'],[])
-        self.assertEqual([r['state'] for r in retired['observations']],['HISTORICAL_REASSESSMENT_DORMANT'])
-        fx.write(path,guide)
+        self.assertEqual(historical(retired)['state'],'HISTORICAL_REASSESSMENT_DORMANT')
+        fx.write(path,guide);fx.write(second,b'export const b = 3;\n');fx.write(absent,b'# transient\n')
+        fx.git('add','--',second,absent)
         replacement,_=edge('D');self.assertEqual(replacement['reassessmentCandidates'],[])
-        self.assertEqual([r['cell'] for r in replacement['observations']],[cid])
-        (fx.root/path).unlink()
-        dormant,_=edge('E');self.assertEqual(dormant['observations'][0]['prior']['reviewSha256'],review_pin)
+        self.assertEqual({r['cell'] for r in replacement['observations']},{cid,ids[other]})
+        (fx.root/path).unlink();(fx.root/absent).unlink()
+        fx.write(second,original);fx.git('add','--',second,absent)
+        dormant,_=edge('E'); retained=historical(dormant)
+        self.assertEqual(retained['prior']['reviewSha256'],review_pin)
+        self.assertIn(second,retained['changedDependencies'])
+        self.assertIn(absent,retained['verifiedPresenceInputs'])
+        self.assertEqual(historical(dormant,ids[other])['changedDependencies'],[dependency])
         from advisory_query import View, compare
         def view(ref,directory):
             return View(fx.root,ref,directory,sha((directory/'summary.json').read_bytes()))
@@ -116,18 +133,21 @@ class IndependentReviewLifecycle(unittest.TestCase):
         fx.write(path,guide)
         restored,unproved=edge('F',[(cid,path)],with_proof=False)
         self.assertEqual(unproved['reassessmentCandidates'],[])
-        self.assertEqual(unproved['observations'][0]['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
+        self.assertEqual(historical(unproved)['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
         self.assertEqual(restored['reassessmentCandidates'],[cid])
-        reopened,=restored['observations']
+        reopened=historical(restored)
+        self.assertIn(second,reopened['changedDependencies'])
+        self.assertIn(absent,reopened['verifiedPresenceInputs'])
         self.assertEqual((reopened['state'],reopened['prior']['reviewSha256'],reopened['reviewCarried']),
                          ('HISTORICAL_REASSESSMENT_REQUIRED',review_pin,False))
         self.assertEqual(reopened['correctionAuthority'],'NOT_GRANTED_BY_REVIEW')
         compared=compare(fx.root,previous,view('HEAD',card))['independentReviewContinuity']
         self.assertEqual(compared['reassessmentCandidates'],[cid])
         self.assertEqual(compared['verifiedRestoredTargets'],[cid])
+        self.assertEqual(historical(compared)['verifiedPresenceInputs'],reopened['verifiedPresenceInputs'])
         foreign_prior=compare(fx.root,view('HEAD~2',fx.base/'D'),view('HEAD',card))['independentReviewContinuity']
         self.assertEqual(foreign_prior['reassessmentCandidates'],[])
-        self.assertEqual(foreign_prior['observations'][0]['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
+        self.assertEqual(historical(foreign_prior)['state'],'HISTORICAL_REASSESSMENT_RESTORE_UNVERIFIED')
         from advisory_health import retain_pending_independent_reviews
         resolved=dict(observations=[dict(reopened,state='HISTORICAL_REASSESSMENT_RESOLVED')])
         predecessor=dict(historicalCohortContinuity=dict(independentReviewContinuity=resolved))
