@@ -40,6 +40,8 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                 scopeFingerprint=observation['scopeFingerprint'],reviewSha256=review_pin,
                 witness=witness_name,witnessSha256=review['witnesses'][witness_name],claimSha256=ref['claimSha256'])
             dependency_inputs=dict(**pins,dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]))
+            if bound.get('unit')=='artifact-contract-subjects' and bound.get('populationEvidenceSha256'):
+                dependency_inputs['subjectPopulationEvidenceSha256']=bound['populationEvidenceSha256']
             if 'applicability' in bound:
                 dependency_inputs['reviewPopulation']=dict(unit=bound.get('unit'),units=sorted(bound['units']),
                                                             applicability=bound['applicability'])
@@ -235,7 +237,9 @@ def reassessment_obligation(row, identity, exact):
 def reassessment_covers_obligation(row, evidence, link):
     prior=row['prior']
     impacted=set(row['changedDependencies'])|set(row['verifiedPresenceInputs'])
-    return (link['obligationSha256']==row['obligationSha256'] and not row['unavailableDependencies']
+    subject_pin=prior.get('subjectPopulationEvidenceSha256')
+    return (subject_pin==evidence.get('subjectPopulationEvidenceSha256')
+            and link['obligationSha256']==row['obligationSha256'] and not row['unavailableDependencies']
             and prior.get('reviewPopulation') is not None and prior['reviewPopulation']==evidence.get('reviewPopulation')
             and impacted<=(evidence['dependencies'].keys()|set(evidence['absentPaths'])))
 
@@ -304,7 +308,12 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
         if row['state']!=INDEPENDENT_ADVERSE_WATCH or not row.get('isAdverse'):
             continue
         scope=current.get(row['cell'],{}).get('clauses',{}).get(row['clause'],{}).get('independentScope',{})
-        if replacement:=stable_adverse_replacement(row['prior'],scope):
+        prior=row['prior']
+        pin=prior.get('subjectPopulationEvidenceSha256')
+        if prior.get('reviewPopulation',{}).get('unit')=='artifact-contract-subjects' and (
+                not pin or pin!=(scope.get('reviewedInputs') or {}).get('subjectPopulationEvidenceSha256')):
+            continue
+        if replacement:=stable_adverse_replacement(prior,scope):
             row.update(state='HISTORICAL_ADVERSE_SUPERSEDED',supersededBy=replacement)
     if restored:
         report['verifiedRestoredTargets']=sorted(restored)
