@@ -168,6 +168,18 @@ class ContextTests(unittest.TestCase):
 
 
 class ProducerCategorization(unittest.TestCase):
+    def test_written_python_call_does_not_promote_shadowed_indirect_or_unused_imports(self):
+        from relationships import explicit_python_calls
+        source=(b'from scoped import op as run\n'
+                b'def directly():\n    return run()\n'
+                b'def indirectly():\n    if ready:\n        return run()\n'
+                b'def locally():\n    from scoped import next_op as local\n    token = local()\n'
+                b'def shadowed(arg):\n    from scoped import ignored as other\n    other = arg\n    return other()\n'
+                b'def unused():\n    from scoped import another\n    return True\n')
+        self.assertEqual(explicit_python_calls(source,'scoped'),
+                         (('directly','op',3),('locally','next_op',9)))
+        self.assertNotIn(('directly','op',3),explicit_python_calls(source+b'\nfrom arbitrary import *\n','scoped'))
+
     def test_registered_role_is_distinct_from_physical_kind_and_functional_ownership(self):
         from types import SimpleNamespace
         from producer_methods import ProducerMethods

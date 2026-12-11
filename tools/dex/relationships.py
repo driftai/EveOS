@@ -95,6 +95,51 @@ def resolve(paths, source, value, *, relative=False):
     return sorted(result)
 
 
+def explicit_python_calls(text, module):
+    """Literal from-import plus a direct call; no runtime dispatch claims."""
+    if len(text)>262144:
+        return ()
+    try:
+        tree=ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
+
+    def imports(body):
+        return [(node,alias.name,alias.asname or alias.name) for node in body
+                if isinstance(node,ast.ImportFrom) and node.level==0 and node.module==module
+                for alias in node.names if alias.name!='*']
+
+    def obscures(scope, wanted, allowed):
+        for node in ast.walk(scope):
+            if isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del)):
+                return True
+            if isinstance(node,ast.arg) and node.arg==wanted:
+                return True
+            if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted:
+                return True
+            if node is not allowed and isinstance(node,(ast.Import,ast.ImportFrom)) and any(
+                    alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
+                return True
+        return False
+
+    found=set()
+    globals_=imports(tree.body)
+    for caller in tree.body:
+        if not isinstance(caller,(ast.FunctionDef,ast.AsyncFunctionDef)):
+            continue
+        for origin,name,local in (*globals_,*imports(caller.body)):
+            scope=tree if origin in tree.body else caller
+            bindings=[alias.asname or alias.name for alias in origin.names]
+            if bindings.count(local)!=1 or obscures(scope,local,origin):
+                continue
+            for stmt in caller.body:
+                call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
+                if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
+                        and call.lineno>origin.lineno):
+                    found.add((caller.name,name,call.lineno))
+    return tuple(sorted(found))
+
+
 def inspect(path, text, paths, category):
     """Return resolved candidate edges, named capability hints and coverage flags."""
     suffix = PurePosixPath(path).suffix.lower()

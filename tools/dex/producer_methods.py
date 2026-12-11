@@ -175,6 +175,32 @@ class ProducerMethods:
                             'Registration is not execution or production ownership.'))
         return subjects,tuple(sorted(anchors|{'tools/dex/interconnectivity.py'})) if subjects else ()
 
+    def categorical_call_observations(self, row):
+        from relationships import explicit_python_calls
+        parts=PurePosixPath(row['path'])
+        if parts.suffix!='.py' or not hasattr(self.view,'relationship_rows'):
+            return {},()
+        subjects={}
+        for candidate in self.view.relationship_rows(row['id'],'consumer',12):
+            path=candidate['path']
+            consumer=PurePosixPath(path)
+            if (candidate['relationship']!='python-import-candidate'
+                    or consumer.suffix!='.py' or consumer.parent!=parts.parent):
+                continue
+            oid=self.source.exact.get(path,{}).get('oid')
+            if not oid or oid!=candidate['revision'] or int(git(self.source.arguments[0],'cat-file','-s',oid))>262144:
+                continue
+            for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem):
+                key=f'local-use-{len(subjects)+1}'
+                subjects[key]=(path,'Check the bounded local import and written call site.',
+                    observation('PASS',f'{caller} contains a direct call to imported {name} (line {line}). '
+                                'Static evidence only; execution, effective binding and ownership are unverified.'))
+                if len(subjects)==8:
+                    break
+            if len(subjects)==8:
+                break
+        return subjects,('tools/dex/relationships.py',) if subjects else ()
+
     def categorization(self, row):
         path=row['path']
         known=self.catalogs.get(path)
@@ -194,6 +220,9 @@ class ProducerMethods:
         }
         fixture_roles,owners=self.declared_fixture_roles(row)
         subjects.update(fixture_roles)
+        call_roles,call_policy=self.categorical_call_observations(row)
+        subjects.update(call_roles)
+        owners=(*owners,*call_policy)
         docs = PurePosixPath(path).suffix.lower()=='.md'
         if docs:
             subjects.update(self.documentation_discovery(path))
