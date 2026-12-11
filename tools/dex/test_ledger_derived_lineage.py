@@ -36,7 +36,6 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(next(r for r in after['records'] if r['path']==b.path)['born'],'3'*40)
     def test_native_ancestry_survives_lifecycle_and_bounded_nested_merge(self):
         from scorecard import SIZE_POLICY
-
         fx = test_dex.GenesisContract()
         self.addCleanup(fx.doCleanups)
         fx.setUp()
@@ -95,7 +94,6 @@ class DerivedLineage(unittest.TestCase):
             self.assertEqual(row['parents'],expected_parents)
             traces.append(('left',path.parent,sha(path.parent / 'summary.json')))
             return path
-
         fx.write(target,revised)
         fx.git('commit','-qam','Revise derived child')
         left_tip = retain('derived-revised',left_tip)
@@ -109,7 +107,6 @@ class DerivedLineage(unittest.TestCase):
         fx.git('add','--',moved)
         fx.git('commit','-qm','Restore derived child')
         left_tip = retain('derived-restored',left_tip,restorations=[(uid,moved)])
-
         left_commit = fx.head()
         fx.git('switch','-q','--detach',base['commit'])
         fx.write('docs/README.md',b'# Inner independent revision\n')
@@ -133,7 +130,6 @@ class DerivedLineage(unittest.TestCase):
             reconcile_branches(fx.root,*paths,inner_commit,unproved,input_pins=pins,branch_steps=traces)
         self.assertFalse(unproved.exists())
         event_file.write_bytes(authentic)
-
         inner = fx.base / 'inner-derived'
         reconcile_branches(fx.root,*paths,inner_commit,inner,input_pins=pins,branch_steps=traces)
         plan = fx.base / 'inner-plan.json'
@@ -191,6 +187,11 @@ class DerivedLineage(unittest.TestCase):
         options=(fx.root,out,sha(out / 'summary.json'),paths,tuple(map(sha,paths)))
         with self.assertRaisesRegex(ValueError,'both complete parent replays'):
             assess_merge_packet(*options,outer_steps[:1])
+        bad_sibling=[outer_steps[0],(*outer_steps[1][:2],'0'*64)]
+        with mock.patch('invalidation.lifecycle_plan',side_effect=lambda *args,**_:args[5](observed)):
+            with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
+                assess_merge_packet(*options,bad_sibling)
+        observed.assert_not_called()
         entry=Path(__file__).with_name('invalidation.py')
         args=[str(entry),'--repo',str(fx.root),'--old',str(base_file),'--old-pin',sha(base_file),
               '--merge-packet',str(out),options[2],'--left',str(paths[1]),sha(paths[1]),
@@ -237,7 +238,6 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(partial['historicalCoverage'],{'left':'VERIFIED_REPLAY','right':'LEGACY_ENDPOINT_ONLY'})
         self.assertNotIn(('right',),{tuple(s['side'] for s in proof['scope']) for proof in partial['lifecycleSteps']})
         self.assertEqual(partial['qualification'],'NOT_QUALIFIED')
-
         ledger_path = out / 'identity-ledger-draft.json'
         db_path = fx.base / 'derived-registry.sqlite3'
         projection = project_registry(fx.root,'HEAD',ledger_path,sha(ledger_path),db_path)
