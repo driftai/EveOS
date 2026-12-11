@@ -123,6 +123,9 @@ def canonical_json_representation(raw, name):
         for node in ast.walk(statement):
             if isinstance(node,ast.Name) and node.id=='json' and isinstance(node.ctx,(ast.Store,ast.Del)):
                 return None
+            if isinstance(node,ast.Attribute) and isinstance(node.value,ast.Name) and node.value.id=='json' \
+                    and isinstance(node.ctx,(ast.Store,ast.Del)):
+                return None
             if isinstance(node,(ast.Import,ast.ImportFrom)) and any(
                     (alias.asname or alias.name.split('.')[0])=='json'
                     and not (isinstance(node,ast.Import) and alias.name=='json' and alias.asname is None)
@@ -139,7 +142,7 @@ def canonical_json_representation(raw, name):
         return None
     dumps.keywords.sort(key=lambda k:k.arg)
     param=actual.args.args[0].arg
-    if not name.isascii() or not param.isascii() or not name.isidentifier() or not param.isidentifier():
+    if param=='json' or not name.isascii() or not param.isascii() or not name.isidentifier() or not param.isidentifier():
         return None
     for escape in (True,False):
         for encoding in ('','"utf-8"'):

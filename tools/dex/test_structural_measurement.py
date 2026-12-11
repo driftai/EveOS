@@ -189,6 +189,8 @@ class CanonicalRepresentationTests(unittest.TestCase):
         for changed in (raw.replace(b'sort_keys=True',b'sort_keys=False'),
                         raw.replace(b'.encode()',b'.encode("utf-16")'),
                         raw+b'\njson = replacement\n',raw+b'\nimport alternate as json\n',
+                        raw+b'\njson.dumps = replacement\n',
+                        raw.replace(b'serialize(x)',b'serialize(json)').replace(b'dumps(x,',b'dumps(json,'),
                         raw+b'\ndef serialize(x): return x\n',
                         raw.replace(b'import json\n',b'from other import json\n')):
             with self.subTest(changed=changed):
