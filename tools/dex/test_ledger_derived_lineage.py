@@ -21,7 +21,7 @@ from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
 import ledger_genesis
 from ledger_branch_replay import assess_merge_packet, verify_side
-from snapshot import snapshot
+from snapshot import Entry, snapshot
 
 
 def sha(path):
@@ -29,6 +29,11 @@ def sha(path):
 
 
 class DerivedLineage(unittest.TestCase):
+    def test_copied_object_binds_its_own_birth_commit(self):
+        a,b=(Entry(path,'100644','blob','a'*40,1) for path in ('original.py','copy.py'))
+        before=seed('1'*40,'2'*40,[a],{a.path:str(uuid.uuid4())})
+        after,_=transition(before,'3'*40,'4'*40,[a,b])
+        self.assertEqual(next(r for r in after['records'] if r['path']==b.path)['born'],'3'*40)
     def test_native_ancestry_survives_lifecycle_and_bounded_nested_merge(self):
         from scorecard import SIZE_POLICY
 
