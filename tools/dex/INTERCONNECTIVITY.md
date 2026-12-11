@@ -34,7 +34,9 @@ A declared context name alone does not make every member an explicit root.
 This provenance does not authenticate declarations or grant runtime authority.
 `compare-advisory` compares registered mounts and lane declarations only when
 both snapshots expose exact registration. It does not carry runtime outcomes or
-interpret missing registration evidence as a removed dependency.
+interpret missing registration evidence as a removed dependency. The comparison
+also shows context role continuity separately from the general reassessment
+queue; a named context review does not authorize qualification or admission.
 
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. When an

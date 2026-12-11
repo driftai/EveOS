@@ -5,7 +5,7 @@ import json
 from advisory_health import MEASURES, bounds, scope_bounds
 from advisory_search import rank, terms
 from cell_review import canonical, read_bounded, require, sha, unique_fields
-from interconnectivity import compare_source_responsibilities, context_index, scoped_memberships
+from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
 from snapshot import git, snapshot
 
@@ -409,6 +409,7 @@ def compare(repo, earlier, current):
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
+                          contextContinuity=context_review(earlier.context_view,current.context_view,()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
                           sourceResponsibilityContinuity=responsibilities,
                           independentReviewContinuity=reviews,independentAdverseContinuity=adverse_continuity_view(reviews),

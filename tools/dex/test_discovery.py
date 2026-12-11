@@ -198,6 +198,33 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(len(result['membershipRoleChanges']),2)
             self.assertEqual(result['qualification'],'NOT_QUALIFIED')
 
+    def test_normal_advisory_comparison_exposes_context_roles_without_general_queue_lift(self):
+        from advisory_query import View, compare
+        from qualification_evidence import sha
+        from test_advisory import AdvisorySnapshotTests
+        case=AdvisorySnapshotTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        label='declared:queue'
+        views=[]
+        for revision,root in ((case.old,'scheduler'),(case.new,'consumer')):
+            directory,_=case.fixture(revision,('scheduler','consumer'))
+            gp,cp,sp=(directory/name for name in ('graph.json','contexts.json','summary.json'))
+            evidence=json.loads(sp.read_bytes())
+            graph=json.loads(gp.read_bytes())
+            graph['edges'].append(dict(source='scheduler',target='consumer',kind='js-module-candidate'))
+            for path,doc in ((gp,graph),(cp,build(graph,declarations=[(label,[root])]))):
+                raw=canonical(doc);path.write_bytes(raw)
+                evidence['artifactHashes'][path.name]=sha(raw)
+            sp.write_bytes(canonical(evidence))
+            views.append(View(case.repo,revision,directory,sha(sp.read_bytes())))
+        delta=compare(case.repo,*views)
+        review=delta['contextContinuity']
+        self.assertEqual(review['reviewContexts'],[label])
+        self.assertEqual(review['reviewCellCandidates'],['consumer','scheduler'])
+        self.assertEqual(len(review['membershipRoleChanges']),2)
+        self.assertEqual((delta['candidateImpactCount'],delta['semanticReuseApproved']),(0,0))
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch
