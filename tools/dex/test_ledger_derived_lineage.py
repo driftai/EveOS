@@ -1,11 +1,13 @@
 """Native DEX fixtures for explicit derived identity and replay."""
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import runpy
 import unittest
 from unittest import mock
 import uuid
@@ -18,7 +20,7 @@ from test_awareness import graph, node
 from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
 import ledger_genesis
-from ledger_branch_replay import verify_side
+from ledger_branch_replay import assess_merge_packet, verify_side
 from snapshot import snapshot
 
 
@@ -167,14 +169,46 @@ class DerivedLineage(unittest.TestCase):
         fx.git('merge','--no-ff','-qm','Compose bounded inner merge',inner_commit)
         paths = (base_file,inner / 'identity-ledger-draft.json',outer_right)
         out = fx.base / 'outer-derived'
+        outer_steps=[('left',plan,sha(plan)),('right',outer_right.parent,sha(outer_right.parent / 'summary.json'))]
         report = reconcile_branches(fx.root,*paths,'HEAD',out,input_pins=tuple(map(sha,paths)),
-                                    branch_steps=[('left',plan,sha(plan))])
+                                    branch_steps=outer_steps)
         final_row = next(r for r in json.loads((out / 'identity-ledger-draft.json').read_bytes())['records']
                          if r['id']==uid)
         self.assertEqual((final_row['path'],final_row['parents'],final_row['state']),
                          (moved,expected_parents,'active'))
         self.assertEqual(report['branchReplayWitnesses']['left'][0]['kind'],'merge')
         self.assertEqual(report['identityIssuance'],'DRAFT_NOT_ISSUED')
+        options=(fx.root,out,sha(out / 'summary.json'),paths,tuple(map(sha,paths)))
+        with self.assertRaisesRegex(ValueError,'both complete parent replays'):
+            assess_merge_packet(*options,outer_steps[:1])
+        entry=Path(__file__).with_name('invalidation.py')
+        args=[str(entry),'--repo',str(fx.root),'--old',str(base_file),'--old-pin',sha(base_file),
+              '--merge-packet',str(out),options[2],'--left',str(paths[1]),sha(paths[1]),
+              '--right',str(paths[2]),sha(paths[2])]
+        for side,packet,pin in outer_steps:
+            args.extend(['--branch-step',side,str(packet),pin])
+        capture=io.StringIO()
+        with mock.patch.object(ledger_genesis,'advance_edge',wraps=ledger_genesis.advance_edge) as advances, \
+             mock.patch.object(sys,'argv',args), redirect_stdout(capture):
+            runpy.run_path(str(entry),run_name='__main__')
+            self.assertEqual(advances.call_count,len(traces)+1)
+        outer=json.loads(capture.getvalue())
+        self.assertEqual({tuple(s['side'] for s in proof['scope']) for proof in outer['lifecycleSteps']},
+                         {(),('left',),('right',),('left','left'),('left','right')})
+        self.assertEqual(outer['lifecycleSteps'][-1]['summarySha256'],options[2])
+        self.assertEqual(outer['historicalCoverage'],{'left':'VERIFIED_REPLAY','right':'VERIFIED_REPLAY'})
+        raw_merge=json.loads((out / 'lineage-merge-events.json').read_bytes())
+        self.assertEqual([event['fromBranch'] for event in outer['lifecycleSteps'][-1]['events']],
+                         [event['fromBranch'] for event in raw_merge])
+        self.assertEqual(outer['qualification'],'NOT_QUALIFIED')
+        partial_out=fx.base / 'outer-partial'
+        reconcile_branches(fx.root,*paths,'HEAD',partial_out,input_pins=options[-1],branch_steps=outer_steps[:1])
+        partial=assess_merge_packet(fx.root,partial_out,sha(partial_out / 'summary.json'),paths,options[-1],
+                                    outer_steps[:1],allow_partial=True)
+        self.assertEqual(partial['comparisonScope'],'VERIFIED_PARTIAL_MERGE_REPLAY')
+        self.assertEqual(partial['historicalCoverage'],{'left':'VERIFIED_REPLAY','right':'LEGACY_ENDPOINT_ONLY'})
+        self.assertNotIn(('right',),{tuple(s['side'] for s in proof['scope']) for proof in partial['lifecycleSteps']})
+        self.assertEqual(partial['qualification'],'NOT_QUALIFIED')
 
         ledger_path = out / 'identity-ledger-draft.json'
         db_path = fx.base / 'derived-registry.sqlite3'

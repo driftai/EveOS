@@ -52,6 +52,11 @@ def ancestry(ledger):
     return [(row['id'],parent) for row in ledger['records'] for parent in row.get('parents',[])]
 
 
+def reconciliation_events(data):
+    return [dict(id=e['id'],kind='reconcile-'+e['state'],fromBranch=e['fromBranch'])
+            for e in json.loads(data)]
+
+
 def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget, *, observe=None, position=None):
     from ledger_genesis import merge_edge
 
@@ -99,7 +104,7 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
     if observe is not None:
         for record in pending:
             observe(*record)
-        events=[dict(id=e['id'],kind='reconcile-'+e['state']) for e in json.loads(packet[MERGE_EVENTS])]
+        events=reconciliation_events(packet[MERGE_EVENTS])
         observe(ancestry(current),events,dict(proof,scope=[],position=position,parents=generated['parents'],
                                    eventsSha256=sha(packet[MERGE_EVENTS])))
     return current,directory / LEDGER,proof
@@ -169,4 +174,45 @@ def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, b
                                observe=(lambda *args,label=label,tip=side['commit']:observe(label,tip,*args))
                                if observe is not None else None)
             for label, side in zip(('left', 'right'), sides) if grouped[label]}
+
+
+def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, allow_partial=False):
+    """Read-only use of the existing top-level merge authority and its packet."""
+    from invalidation import lifecycle_plan
+    from ledger_genesis import merge_edge
+
+    repo,packet_dir=Path(repo).resolve(),Path(packet_dir).resolve()
+    inputs=tuple(Path(path).resolve() for path in inputs)
+    require(not any(path.is_relative_to(repo) for path in (*inputs,packet_dir)),
+            'Lifecycle assessment evidence must be outside the checkout')
+    sides={row[0] for row in steps}
+    require(sides=={'left','right'} or (allow_partial and sides in ({'left'},{'right'})),
+            'Assessment needs both complete parent replays unless partial history is explicit')
+    summary=read_json(packet_dir / SUMMARY,summary_pin)
+    old,new=read_json(inputs[0],pins[0]),read_json(packet_dir / LEDGER,summary['ledgerSha256'])
+
+    def verify(observe):
+        pending=[]
+
+        def collect(label, tip, relations, events, proof):
+            parent=dict(merge=summary['commit'],side=label,tip=tip)
+            pending.append((relations,events,dict(proof,scope=[parent,*proof['scope']])))
+
+        packet,proof=merge_edge(repo,*inputs,summary['commit'],input_pins=pins,branch_steps=steps,_observe=collect)
+        require(sha(packet[SUMMARY])==summary_pin,'Top-level merge summary differs from native replay')
+        for name in (LEDGER,MERGE_EVENTS):
+            require(packet[name]==read_bounded(packet_dir / name),'Top-level merge output differs: '+name)
+        for item in pending:
+            observe(*item)
+        events=reconciliation_events(packet[MERGE_EVENTS])
+        observe(ancestry(new),events,dict(kind='merge',commit=proof['commit'],tree=proof['tree'],scope=[],position=1,
+                parents=proof['parents'],summarySha256=summary_pin,priorLedgerSha256=pins[0],
+                ledgerSha256=proof['ledgerSha256'],eventsSha256=proof['mergeEventsSha256']))
+
+    result=lifecycle_plan(repo,old,pins[0],new,summary['ledgerSha256'],verify)
+    result['historicalCoverage']={side:'VERIFIED_REPLAY' if side in sides else 'LEGACY_ENDPOINT_ONLY'
+                                  for side in ('left','right')}
+    if len(sides)==1:
+        result.update(comparisonScope='VERIFIED_PARTIAL_MERGE_REPLAY',completeness='UNPROVEN')
+    return result
 

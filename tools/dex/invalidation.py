@@ -176,21 +176,10 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
                 completeness='UNPROVEN' if affected else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
 
 
-def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
-    """Select advisory reassessment from a fully recomputed, pinned range."""
+def lifecycle_plan(repo, old, old_pin, new, new_pin, verify):
+    """Use only evidence returned by the complete native verification callback."""
     from awareness import build_graph
-    from cell_review import require
-    from cell_review_policy import read_json
-    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, MAX_TOTAL_STEPS, ancestry, verify_side
-    from ledger_genesis import profiles_from_draft
-    from snapshot import snapshot
-
-    repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
-    require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
-            'Lifecycle assessment ledgers must be outside the checkout')
-    require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
-    old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
-    profiles_from_draft(*snapshot(repo,old['commit']),old)
+    from ledger_branch_replay import ancestry
     children=defaultdict(set)
     observed=defaultdict(set)
     witnessed_steps=[]
@@ -201,14 +190,12 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, al
         step_events=[]
         for event in events:
             observed[event['id']].add(event['kind'])
-            step_events.append(dict(id=event['id'],kind=event['kind']))
+            step_events.append({k:event[k] for k in ('id','kind','fromBranch') if k in event})
         if proof is not None:
             witnessed_steps.append(dict(proof,events=step_events))
 
     observe(ancestry(old),[])
-    steps=[(Path(folder),pin) for folder,pin in steps]
-    verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
-                else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
+    verify(observe)
     old_graph,new_graph=[build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
     visible=index(old_graph).keys() | index(new_graph).keys()
     affected=set(observed)
@@ -225,6 +212,29 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, al
     if observed:
         result['completeness']='UNPROVEN'
     return result
+
+
+def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
+    """Select advisory reassessment from a fully recomputed, pinned range."""
+    from cell_review import require
+    from cell_review_policy import read_json
+    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, MAX_TOTAL_STEPS, verify_side
+    from ledger_genesis import profiles_from_draft
+    from snapshot import snapshot
+
+    repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
+    require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
+            'Lifecycle assessment ledgers must be outside the checkout')
+    require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
+    old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
+    profiles_from_draft(*snapshot(repo,old['commit']),old)
+    steps=[(Path(folder),pin) for folder,pin in steps]
+
+    def verify(observe):
+        verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
+                    else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
+
+    return lifecycle_plan(repo,old,old_pin,new,new_pin,verify)
 
 
 def unverified_markdown_link_evaluators(repo, prior, current):
@@ -374,16 +384,30 @@ def runtime_statement_continuity(clause, receipts, prior, current):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--old',type=Path,required=True);p.add_argument('--new',type=Path,required=True)
+    p.add_argument('--old',type=Path,required=True);p.add_argument('--new',type=Path)
     p.add_argument('--repo',type=Path);p.add_argument('--old-pin');p.add_argument('--new-pin')
     p.add_argument('--step',nargs=2,action='append',metavar=('PACKET','SUMMARY_SHA256'))
     p.add_argument('--allow-bounded-merge',action='store_true')
+    for side in ('merge-packet','left','right'):
+        p.add_argument('--'+side,nargs=2,metavar=('PATH','SHA256'))
+    p.add_argument('--branch-step',nargs=3,action='append',metavar=('SIDE','PACKET_OR_PLAN','SUMMARY_SHA256'))
+    p.add_argument('--allow-partial-history',action='store_true')
     a=p.parse_args()
-    if any((a.repo,a.old_pin,a.new_pin,a.step,a.allow_bounded_merge)):
-        if not all((a.repo,a.old_pin,a.new_pin,a.step)):
+    if any((a.merge_packet,a.left,a.right,a.branch_step,a.allow_partial_history)):
+        if not all((a.repo,a.old_pin,a.merge_packet,a.left,a.right,a.branch_step)) or any(
+                (a.new,a.new_pin,a.step,a.allow_bounded_merge)):
+            p.error('Top-level merge assessment requires its exact packet, base/side ledgers and parent branch steps')
+        from ledger_branch_replay import assess_merge_packet
+        result=assess_merge_packet(a.repo,*a.merge_packet,(a.old,a.left[0],a.right[0]),
+                                   (a.old_pin,a.left[1],a.right[1]),
+                                   [(side,Path(path),pin) for side,path,pin in a.branch_step],
+                                   allow_partial=a.allow_partial_history)
+    elif any((a.repo,a.old_pin,a.new_pin,a.step,a.allow_bounded_merge)):
+        if not all((a.repo,a.old,a.new,a.old_pin,a.new_pin,a.step)):
             p.error('Native linear replay requires --repo, both ledger pins and ordered --step arguments')
         result=plan_linear_history(a.repo,a.old,a.old_pin,a.new,a.new_pin,a.step,
                                    allow_bounded_merge=a.allow_bounded_merge)
     else:
+        if a.new is None: p.error('Endpoint comparison requires --new')
         result=plan(json.loads(a.old.read_bytes()),json.loads(a.new.read_bytes()))
     print(json.dumps(result,indent=2))
