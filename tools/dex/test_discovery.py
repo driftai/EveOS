@@ -69,10 +69,64 @@ class DiscoveryTests(unittest.TestCase):
             bounded,=engineering.values()
             self.assertEqual(bounded['scope'],'RECORDED_AFFECTED_ENGINEERING_GATE_ONLY')
             self.assertFalse(bounded['releaseQualification'] or bounded['statementCoverage'] or bounded['wholeClauseCarried'])
-            for alternative in (dict(gate,execution='reused'),dict(gate,exitCode=1),dict(gate,dependencies=[])):
+            for replacement_guard,replacement_gate in (
+                    (guard,dict(gate,execution='reused')),(guard,dict(gate,exitCode=1)),
+                    (guard,dict(gate,dependencies=[])),(dict(guard,dependencies=['dex-contracts']),gate)):
                 no_outcome={}
-                parse_report(Path('.'),ledger,canonical(dict(report,gates=[guard,alternative])),engineering=no_outcome)
+                parse_report(Path('.'),ledger,canonical(dict(report,gates=[replacement_guard,replacement_gate])),
+                             engineering=no_outcome)
                 self.assertEqual(no_outcome,{})
+
+    def test_dex_command_projection_requires_real_git_selector_and_change_pins(self):
+        from qualification_evidence import parse_report, sha
+        from snapshot import git
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root)
+            paths=('tools/qualification/eveos_affected_selection.py','tools/dex/js_measurement.py',
+                   'tools/qualification/eveos_qualification_manifest.v3.json')
+            digest='a'*64
+            for name,body in zip(paths,('# pinned selector',f"PARSER_SHA = '{digest}'\n",'{"gates":[]}')):
+                file=root/name; file.parent.mkdir(parents=True,exist_ok=True);file.write_text(body)
+            git(root,'add','.');git(root,'commit','-qm','qualification owners')
+            base=git(root,'rev-parse','HEAD').decode().strip()
+            path='tools/dex/ledger.py'
+            (root/path).write_text('# selected change')
+            git(root,'add',path);git(root,'commit','-qm','selected change')
+            head,tree,_=snapshot(root)
+            ledger=dict(commit=head,tree=tree)
+            selector=git(root,'rev-parse',head+':'+paths[0]).decode().strip()
+            source=dict(head=head,tree=tree,status=[],workingChanges={})
+            run=dict(status='PASS',execution='executed',exitCode=0)
+            command=dict(logicalArgv=['python','-B','-m','unittest','discover','-s','tools/dex','-q'],
+                         verifiedParserSha256=digest)
+            gate=dict(run,gate='dex-contracts',category='browser-owned',resources=['playwright'],
+                      dependencies=['guardrails'],commandEvidence=command)
+            guard=dict(run,gate='guardrails',dependencies=[])
+            meta=dict(affectedClasses=['dex-contracts'],dexContractInputs=[path],changedFiles=[path],
+                      unclassifiedFiles=[],comparisonBaseCommit=base,dexSelectorRevision=selector)
+            report=dict(schema='eveos.timed-qualification.v3',profile='affected',releaseEligible=False,
+                        status='PASS',inputSourceStable=True,qualificationScope='partial',
+                        expectedGates=2,observedGates=2,dependencyClosureComplete=True,metadata=meta,
+                        inputSourceMaterial=source,inputSourceFingerprint=sha(canonical(source).rstrip(b'\n')),
+                        gates=[guard,gate])
+
+            def outcome(doc):
+                projected={}
+                observed,captures,_,_=parse_report(root,ledger,canonical(doc),engineering=projected)
+                self.assertEqual((observed,captures),({},{}))
+                return next(iter(projected.values()))
+
+            self.assertEqual(outcome(report)['commandAttestation'],'BOUND_RECORDED_LOGICAL_COMMAND')
+            for change in (
+                    dict(report,inputSourceFingerprint='f'*64),
+                    dict(report,metadata=dict(meta,dexSelectorRevision='f'*40)),
+                    dict(report,metadata=dict(meta,changedFiles=[path,'extra.md'])),
+                    dict(report,metadata=dict(meta,comparisonBaseCommit=head)),
+                    dict(report,gates=[guard,dict(gate,commandEvidence=dict(command,verifiedParserSha256='f'*64))]),
+                    dict(report,gates=[guard,dict(gate,commandEvidence=dict(command,logicalArgv=['python','-c','pass']))])):
+                value=outcome(change)
+                self.assertEqual(value['commandAttestation'],'UNVERIFIED_REPORT_COMMAND')
+                self.assertNotIn('commandEvidence',value)
 
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git

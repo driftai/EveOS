@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PRINT_LOCK = threading.Lock()
+DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
@@ -89,7 +91,7 @@ def nested_reports(started_epoch):
     return reports
 
 
-def dex_parser_issue(label, python, environment):
+def dex_parser_issue(label, python, environment, *, witness=None):
     """Resolve the pinned parser for this private child environment before gate launch."""
     if label!='dex-contracts':
         return None
@@ -105,8 +107,12 @@ def dex_parser_issue(label, python, environment):
         try:
             verified=json.loads(result.stdout)
             path=verified.get('path') if isinstance(verified,dict) else None
-            if isinstance(path,str) and Path(path).is_absolute() and verified.get('status')=='DEX_FLOW_PARSER_OK':
+            digest=verified.get('sha256') if isinstance(verified,dict) else None
+            if (isinstance(path,str) and Path(path).is_absolute() and verified.get('status')=='DEX_FLOW_PARSER_OK'
+                    and isinstance(digest,str) and re.fullmatch(r'[0-9a-f]{64}',digest)):
                 environment['DEX_TEST_PARSER']=path
+                if witness is not None:
+                    witness['verifiedParserSha256']=digest
                 return None
         except (ValueError,TypeError):
             pass
@@ -120,7 +126,8 @@ def dex_parser_issue(label, python, environment):
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
     environment = os.environ.copy()
-    if issue:=dex_parser_issue(label,argv[0],environment):
+    parser_witness = {}
+    if issue:=dex_parser_issue(label,argv[0],environment,witness=parser_witness):
         say('HELD',label,issue)
         return dict(gate=label,status='HELD',reason=issue,seconds=0,execution='not-executed',
                     exitCode=None,resources=spec.get('resources',[]),category=spec.get('category'),
@@ -206,6 +213,8 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'qualificationNpmScript': npm_script,
               'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
+    if (label=='dex-contracts' and list(argv)==[sys.executable,*DEX_DISCOVERY_ARGS] and parser_witness):
+        result['commandEvidence']=dict(logicalArgv=['python',*argv[1:]],**parser_witness)
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
     if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(tail))
     return result

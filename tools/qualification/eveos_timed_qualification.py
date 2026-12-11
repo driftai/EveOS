@@ -17,7 +17,8 @@ import time
 
 from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
 from eveos_affected_selection import (
-    build_affected_plan, changed_files, graph_impacts, synchronized_asset_references, validate_affected_selection,
+    build_affected_plan, changed_files, comparison_base, graph_impacts, synchronized_asset_references,
+    validate_affected_selection,
 )
 from eveos_affected_passes import AffectedPasses
 from eveos_timed_qualification_execution import (
@@ -41,11 +42,14 @@ def affected_plan_for_files(files, base):
     return build_affected_plan(files, base, gate, npm)
 
 
-def affected_plan(base, impact=None):
-    direct = changed_files(base)
-    impacts = graph_impacts(base,*impact) if impact else {}
+def affected_plan(base, impact=None, *, root=ROOT):
+    fork = comparison_base(base, root)
+    direct = changed_files(base, root, fork=fork)
+    impacts = graph_impacts(base,*impact,root,fork=fork) if impact else {}
     files = sorted(set(direct) | impacts.keys())
-    plan, metadata = build_affected_plan(files, base, gate, npm, synchronized=synchronized_asset_references(base, direct))
+    synchronized = synchronized_asset_references(base,direct,root,fork=fork)
+    plan, metadata = build_affected_plan(files, base, gate, npm, synchronized=synchronized)
+    metadata['comparisonBaseCommit'] = fork
     if impact:
         metadata.update(directChangedFiles=direct,dexImpactReceiptSha256=impact[1],
                         dexGraphCandidates=impacts,graphSubstitutesForFreshChecks=False)
@@ -161,6 +165,10 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     fingerprint, fingerprint_material = source_fingerprint(validated)
     gates, metadata = gate_plan(profile, base, validated, impact)
     validate_gate_graph(gates)
+    if profile=='affected' and any(item['label']=='dex-contracts' for item in gates):
+        pin=f"{fingerprint_material['head']}:tools/qualification/eveos_affected_selection.py"
+        metadata['dexSelectorRevision']=subprocess.check_output(
+            ['git','rev-parse','--verify','--end-of-options',pin],cwd=ROOT,text=True).strip()
     evidence.mkdir(parents=True, exist_ok=False)
     previous = prior_report(profile, evidence)
     selected_at = time.monotonic()

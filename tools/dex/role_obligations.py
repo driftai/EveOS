@@ -164,7 +164,8 @@ def recorded_affected_dex_gate(report):
         return None
     by_name={row['gate']:row for row in gates}
     gate=by_name.get('dex-contracts')
-    if ('guardrails' not in by_name or not gate or gate.get('dependencies')!=['guardrails']
+    if (by_name.get('guardrails',{}).get('dependencies')!=[] or not gate
+            or gate.get('dependencies')!=['guardrails']
             or gate.get('qualificationNpmScript') is not None
             or (gate.get('category'),gate.get('resources')) not in (('pure',[]),('browser-owned',['playwright']))):
         return None
@@ -181,6 +182,42 @@ def recorded_affected_dex_gate(report):
                 seconds=duration if type(duration) in (int,float) and isfinite(duration) and duration>=0 else None,
                 commandAttestation='NOT_RECORDED_BY_THIS_REPORT',releaseQualification=False,
                 statementCoverage=False,wholeClauseCarried=False)
+
+
+def affected_dex_command(repo, head, report):
+    """Verify recorded logical argv and direct selector provenance, not coverage or authority."""
+    import os
+    from subprocess import CalledProcessError
+
+    gate=next(row for row in report['gates'] if row['gate']=='dex-contracts')
+    command=gate.get('commandEvidence')
+    if not isinstance(command,dict):
+        return None
+    argv=command.get('logicalArgv')
+    digest=command.get('verifiedParserSha256')
+    meta=report['metadata']
+    base,selector=meta.get('comparisonBaseCommit'),meta.get('dexSelectorRevision')
+    material=report['inputSourceMaterial']
+    if (argv!=['python','-B','-m','unittest','discover','-s','tools/dex','-q']
+            or not isinstance(digest,str) or not re.fullmatch('[0-9a-f]{64}',digest)
+            or not all(isinstance(oid,str) and re.fullmatch('[0-9a-f]{40}',oid) for oid in (base,selector))
+            or material.get('status')!=[] or material.get('workingChanges')!={}
+            or sha(canonical(material).rstrip(b'\n'))!=report.get('inputSourceFingerprint')
+            or 'dexImpactReceiptSha256' in meta):
+        return None
+    try:
+        actual_selector=git(repo,'rev-parse','--verify',head+':tools/qualification/eveos_affected_selection.py')
+        common=git(repo,'merge-base',base,head)
+        changes=git(repo,'diff','--name-only','--no-renames','-z',base,head,'--')
+        parser_owner=git(repo,'show',head+':tools/dex/js_measurement.py')
+    except (CalledProcessError,OSError):
+        return None
+    if (actual_selector.strip()!=selector.encode() or common.strip()!=base.encode()
+            or sorted(os.fsdecode(path) for path in changes.split(b'\0') if path)!=sorted(meta['changedFiles'])
+            or re.findall(rb"(?m)^PARSER_SHA = '([0-9a-f]{64})'\r?$",parser_owner)!=[digest.encode()]):
+        return None
+    return dict(logicalArgv=argv,verifiedParserSha256=digest,comparisonBaseCommit=base,
+                selectorRevision=selector)
 
 
 def declared_file_uses(repo, commit, entries):

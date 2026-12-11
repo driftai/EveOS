@@ -9,6 +9,7 @@ import sys
 import subprocess
 
 from eveos_qualification_manifest import ROOT, load_package, transitive_inventory
+from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
 
@@ -50,14 +51,17 @@ def _git(root, *argv):
     return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
 
 
-def _comparison_base(base, root):
-    commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
-    return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
-
-
-def changed_files(base, root=ROOT):
+def comparison_base(base, root=ROOT):
     try:
-        fork = _comparison_base(base, root)
+        commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
+        return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f'Cannot determine affected paths for Git base {base!r}') from error
+
+
+def changed_files(base, root=ROOT, *, fork=None):
+    try:
+        fork = comparison_base(base, root) if fork is None else fork
         diff = ('diff', '--name-only', '--no-renames', '-z')
         names = set()
         for argv in ((*diff, fork, 'HEAD', '--'), (*diff, '--'),
@@ -75,12 +79,12 @@ SCRIPT_VERSION = re.compile(rb'(?m)^([ \t]*' + ASSET_LITERAL + rb')[0-9a-f]{12}(
 ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+\.js')
 
 
-def synchronized_asset_references(base, files, root=ROOT):
+def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
     """Recognize only unchanged manifest structure across commit, index and working copy."""
     candidates = [p for p in files if p == 'EveOS.html' or ASSET_MANIFEST.fullmatch(p)]
     if not candidates:
         return set()
-    fork = _comparison_base(base, root)
+    fork = comparison_base(base, root) if fork is None else fork
     result = set()
     for name in candidates:
         path = root/name
@@ -115,7 +119,7 @@ DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/test_cache_renewal.cjs'})
 
 
-def graph_impacts(base, receipt, digest, root=ROOT):
+def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
     """Augment existing selection with exact, independently pinned DEX graph impacts."""
     if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
         raise ValueError('A matching SHA-256 is required for a DEX impact receipt')
@@ -131,7 +135,7 @@ def graph_impacts(base, receipt, digest, root=ROOT):
         raise ValueError('Unsupported DEX impact receipt')
     if _git(root,'status','--porcelain=v1','-z','--untracked-files=all'):
         raise ValueError('DEX impact receipt must match a clean candidate checkout')
-    fork = _comparison_base(base,root)
+    fork = comparison_base(base,root) if fork is None else fork
     refs = (fork+'^{tree}','HEAD^{tree}')
     trees = [_git(root,'rev-parse',ref).strip().decode('ascii') for ref in refs]
     if [data.get('oldTree'),data.get('newTree')] != trees:
@@ -225,8 +229,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
         owned.update(dex)
         classes.add('dex-contracts')
         # Native discovery includes the Chromium page-callback replay contract.
-        selected.append(gate('dex-contracts', [sys.executable, '-B', '-m', 'unittest', 'discover',
-                                              '-s', 'tools/dex', '-q'], resources=('playwright',),
+        selected.append(gate('dex-contracts', [sys.executable, *DEX_DISCOVERY_ARGS], resources=('playwright',),
                              depends=('guardrails',), category='browser-owned'))
     if synchronized:
         classes.add('asset-version-only')

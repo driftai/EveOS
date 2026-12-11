@@ -74,6 +74,42 @@ class TimedQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Cannot determine affected paths'):
                 runner.changed_files('invalid-git-base', root)
 
+    def test_affected_plan_keeps_one_comparison_base_across_selector_consumers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=pathlib.Path(folder)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                     '-c','core.hooksPath=.fixture-hooks',*args],cwd=root,stderr=subprocess.PIPE).decode().strip()
+
+            git('init','-q')
+            git('commit','--allow-empty','-qm','before')
+            base=git('rev-parse','HEAD')
+            git('branch','scope-base')
+            path='tools/dex/ledger.py'
+            (root/path).parent.mkdir(parents=True)
+            (root/path).write_text('# fixture')
+            git('add',path)
+            git('commit','-qm','changed DEX source')
+            actual_changed=runner.changed_files
+            actual_sync=runner.synchronized_asset_references
+
+            def paths_then_move(selected, *args, **options):
+                paths=actual_changed(selected,*args,**options)
+                git('branch','-f','scope-base','HEAD')
+                return paths
+
+            with patch.object(runner,'changed_files',side_effect=paths_then_move), patch.object(
+                    runner,'synchronized_asset_references',wraps=actual_sync) as sync:
+                gates,meta=runner.affected_plan('scope-base',root=root)
+            self.assertEqual(meta['base'],'scope-base')
+            self.assertEqual(meta['comparisonBaseCommit'],base)
+            self.assertEqual(meta['dexContractInputs'],[path])
+            self.assertEqual([gate['label'] for gate in gates],['guardrails','dex-contracts'])
+            self.assertEqual(sync.call_args.kwargs['fork'],base)
+            self.assertNotEqual(git('rev-parse','scope-base'),base)
+
     def test_source_witness_distinguishes_dirty_bytes_with_same_status(self):
         manifest = {'manifestIdentity': 'fixture', 'coverageGraphIdentity': 'fixture'}
         with tempfile.TemporaryDirectory(prefix='eveos-source-witness-') as folder:
@@ -161,7 +197,7 @@ class TimedQualificationTests(unittest.TestCase):
                 result=runner.run_gate(spec,runner.ROOT,registry=runner.ProcessRegistry(),quiet=True)
             self.assertIn('hash mismatch',result['reason']);launch.assert_not_called()
             actual=pathlib.Path.cwd()/'fixture space'/'acorn.js'
-            payload=json.dumps({'status':'DEX_FLOW_PARSER_OK','path':str(actual)})
+            payload=json.dumps({'status':'DEX_FLOW_PARSER_OK','path':str(actual),'sha256':'a'*64})
             validator.return_value=subprocess.CompletedProcess([],0,stdout=payload,stderr='')
             child={'DEX_TEST_PARSER':'~/valid/alternate/acorn.js'}
             self.assertIsNone(dex_parser_issue('dex-contracts',sys.executable,child))
@@ -173,6 +209,32 @@ class TimedQualificationTests(unittest.TestCase):
             validator.reset_mock()
             self.assertIsNone(dex_parser_issue('other-gate',sys.executable,{}))
             validator.assert_not_called()
+
+    def test_dex_command_witness_is_taken_only_from_supported_launched_argv(self):
+        import eveos_timed_qualification_execution as execution
+        from unittest.mock import Mock
+        digest='a'*64
+        with tempfile.TemporaryDirectory() as folder, patch.object(execution,'ROOT',pathlib.Path(folder)):
+            root=pathlib.Path(folder)
+            payload=json.dumps({'status':'DEX_FLOW_PARSER_OK','path':str(root/'private.js'),'sha256':digest})
+            spec=runner.affected_plan_for_files(['tools/dex/ledger.py'],'fixture')[0][1]
+            with patch.dict(os.environ,{'DEX_TEST_PARSER':'~/private.js'}), patch(
+                    'subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout=payload)), patch(
+                    'subprocess.Popen',return_value=Mock(pid=100,**{'wait.return_value':0})) as launch:
+                result=execution.run_gate(spec,root,registry=runner.ProcessRegistry(),quiet=True)
+                self.assertEqual(result['commandEvidence'],{'logicalArgv':[
+                    'python','-B','-m','unittest','discover','-s','tools/dex','-q'],'verifiedParserSha256':digest})
+                self.assertEqual(launch.call_args.args[0],spec['argv'])
+                self.assertEqual(launch.call_args.kwargs['env']['DEX_TEST_PARSER'],str(root/'private.js'))
+                (root/'dex-contracts.log').unlink()
+                unsupported=dict(spec,argv=[*spec['argv'],'private-arg'])
+                result=execution.run_gate(unsupported,root,registry=runner.ProcessRegistry(),quiet=True)
+                self.assertNotIn('commandEvidence',result)
+                (root/'dex-contracts.log').unlink()
+                launch.side_effect=OSError('fixture refusal')
+                held=execution.run_gate(spec,root,registry=runner.ProcessRegistry(),quiet=True)
+                self.assertEqual(held['execution'],'not-executed')
+                self.assertNotIn('commandEvidence',held)
 
     def test_store_script_inventory_adds_exact_fixture_scope_and_preserves_deep(self):
         paths = ['js/modules/core/indexeddb-store.js',

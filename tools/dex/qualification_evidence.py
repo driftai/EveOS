@@ -84,8 +84,13 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
     if engineering is not None and not release_only:
-        from role_obligations import recorded_affected_dex_gate
+        from role_obligations import affected_dex_command, recorded_affected_dex_gate
         if outcome:=recorded_affected_dex_gate(report):
+            if any('commandEvidence' in gate for gate in report['gates'] if gate['gate']=='dex-contracts'):
+                witness=affected_dex_command(repo,head,report)
+                outcome['commandAttestation']='BOUND_RECORDED_LOGICAL_COMMAND' if witness else 'UNVERIFIED_REPORT_COMMAND'
+                if witness:
+                    outcome['commandEvidence']=witness
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
 
