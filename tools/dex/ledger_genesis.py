@@ -12,23 +12,16 @@ import uuid
 from snapshot import git, snapshot
 from identity import NAMESPACE
 from classification import classify
-from ledger import reconcile, seed, transition, valid_path, validate
+from ledger import bound_active_records, reconcile, seed, transition, valid_path, validate
 from taxonomy import refine
 def canonical(obj):
     return (json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':'))+'\n').encode()
 def profiles_from_draft(commit, tree, entries, draft):
     """Reconcile classification against the preserved draft ledger's exact snapshot."""
-    validate(draft)
-    if (draft['commit'], draft['tree']) != (commit, tree):
-        raise ValueError('Ledger snapshot mismatch')
-    records = {r['path']:r for r in draft['records'] if r['state']=='active'}
-    if set(records) != {entry.path for entry in entries}:
-        raise ValueError('Ledger path coverage mismatch')
+    records = bound_active_records(commit,tree,entries,draft)
     profiles = []
     for entry in entries:
         record = records[entry.path]
-        if (record['oid'], record['mode']) != (entry.oid, entry.mode):
-            raise ValueError('Ledger object mismatch: '+entry.path)
         subsystem, category, placement, basis = classify(entry)
         category, placement, basis = refine(entry.path, category, placement, basis)
         profiles.append(dict(id=record['id'],path=entry.path,category=category,placement=placement,

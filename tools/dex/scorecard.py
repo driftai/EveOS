@@ -13,7 +13,7 @@ from discovery import enrich
 from documentation_observations import observations as documentation_observations
 from interconnectivity import build as build_contexts, context_index
 from invalidation import plan
-from ledger import validate
+from ledger import SnapshotBindingError, bound_active_records
 from role_obligations import registrations
 from snapshot import blob_prefixes, git, snapshot
 
@@ -27,10 +27,10 @@ SCOPE_COUNTERS = ('wholeClauseUnknown','proposedScopes','declaredApplicability',
 def exact_ledger(repo, ref, path):
     commit, tree, entries = snapshot(repo, ref)
     raw = read_bounded(path.absolute())
-    ledger = validate(json.loads(raw, object_pairs_hook=unique_fields))
-    require((ledger['commit'], ledger['tree']) == (commit, tree), 'Scorecard ledger snapshot mismatch')
-    active = {r['path']:(r['oid'],r['mode']) for r in ledger['records'] if r['state']=='active'}
-    require(active=={entry.path:(entry.oid,entry.mode) for entry in entries}, 'Scorecard ledger differs from Git inventory')
+    ledger = json.loads(raw, object_pairs_hook=unique_fields)
+    try: bound_active_records(commit,tree,entries,ledger)
+    except SnapshotBindingError as error:
+        raise ValueError('Scorecard ledger snapshot mismatch' if error.kind=='snapshot' else 'Scorecard ledger differs from Git inventory') from error
     return ledger, entries, sha(raw)
 
 

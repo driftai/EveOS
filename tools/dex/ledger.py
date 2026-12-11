@@ -42,6 +42,27 @@ def validate(ledger):
     return ledger
 
 
+class SnapshotBindingError(ValueError):
+    def __init__(self, kind, message):
+        super().__init__(message)
+        self.kind=kind
+
+
+def bound_active_records(commit, tree, entries, draft):
+    """Verify draft correspondence with one trusted Git snapshot."""
+    validate(draft)
+    if (draft['commit'],draft['tree'])!=(commit,tree):
+        raise SnapshotBindingError('snapshot','Ledger snapshot mismatch')
+    records={r['path']:r for r in draft['records'] if r['state']=='active'}
+    if records.keys()!={entry.path for entry in entries}:
+        raise SnapshotBindingError('paths','Ledger path coverage mismatch')
+    for entry in entries:
+        record=records[entry.path]
+        if (record['oid'],record['mode'])!=(entry.oid,entry.mode):
+            raise SnapshotBindingError('object','Ledger object mismatch: '+entry.path)
+    return records
+
+
 def seed(commit, tree, entries, ids):
     if set(ids) != {e.path for e in entries}:
         raise ValueError('Genesis IDs do not cover snapshot')

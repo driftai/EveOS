@@ -167,6 +167,37 @@ class ContextTests(unittest.TestCase):
         g=fixture();old=build(g);g['edges']=[e for e in g['edges'] if e['source']!='b'];new=build(g);self.assertIn('s',context_review(old,new,set())['reviewCellCandidates']);self.assertIn('entry:a',context_index(new)[1]['s'])
 
 
+class SharedLedgerCorrespondence(unittest.TestCase):
+    def test_both_consumers_preserve_outputs_and_diagnostic_contracts(self):
+        import tempfile, uuid
+        from pathlib import Path
+        from unittest.mock import patch
+        from cell_review import canonical, sha
+        from ledger import seed
+        from ledger_genesis import profiles_from_draft
+        from scorecard import exact_ledger
+        from snapshot import Entry
+        c,t='1'*40,'2'*40
+        entries=[Entry('src/a.js','100644','blob','3'*40,12)]
+        draft=seed(c,t,entries,{'src/a.js':str(uuid.uuid4())})
+        with tempfile.TemporaryDirectory() as scratch, patch('scorecard.snapshot',return_value=(c,t,entries)):
+            f=Path(scratch)/'draft.json'
+            raw=canonical(draft)
+            f.write_bytes(raw)
+            self.assertEqual(exact_ledger(Path(scratch),'HEAD',f),(draft,entries,sha(raw)))
+            self.assertEqual(profiles_from_draft(c,t,entries,draft)[0]['path'],'src/a.js')
+            for invalid,profile_error,scorecard_error in (
+                    (dict(draft,tree='4'*40),'Ledger snapshot mismatch','Scorecard ledger snapshot mismatch'),
+                    (dict(draft,records=[]),'Ledger path coverage mismatch','Scorecard ledger differs from Git inventory'),
+                    (dict(draft,records=[dict(draft['records'][0],mode='100755')]),
+                     'Ledger object mismatch: src/a.js','Scorecard ledger differs from Git inventory')):
+                f.write_bytes(canonical(invalid))
+                with self.assertRaisesRegex(ValueError,profile_error):
+                    profiles_from_draft(c,t,entries,invalid)
+                with self.assertRaisesRegex(ValueError,scorecard_error):
+                    exact_ledger(Path(scratch),'HEAD',f)
+
+
 class ProducerCategorization(unittest.TestCase):
     def test_written_decoder_comparison_withholds_ambiguous_sites(self):
         from advisory_source import written_json_decoder_comparison as compare
