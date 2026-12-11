@@ -6,6 +6,7 @@ from pathlib import Path
 from advisory_health import aggregate, cell_outcomes
 from cell_review import canonical, require, sha
 from interconnectivity import context_index, scoped_memberships
+from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
 from relationships import GENERIC
 from runtime_statement_evidence import verify_receipts
 
@@ -67,16 +68,6 @@ def cohort_change_events(previous,current):
     return [dict(path=path) for path in sorted(old.keys()|new.keys()) if old.get(path)!=new.get(path)]
 
 
-def cohort_presence_inputs(view, impacts, prior_pin, current_pin):
-    plan=(impacts or {}).get('cells',impacts or {})
-    if plan.get('comparisonScope') not in ('VERIFIED_LINEAR_REPLAY','VERIFIED_BOUNDED_MERGE_REPLAY'):
-        return set()
-    require((plan.get('oldLedgerSha256'),plan.get('newLedgerSha256'))==(prior_pin,current_pin),
-            'Historical cohort lifecycle replay does not bind the exact source and successor')
-    return {view.rows[cid]['path'] for cid,kinds in plan.get('lifecycleEventKinds',{}).items()
-            if cid in view.rows and {'retire','restore'}.intersection(kinds)}
-
-
 def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=None, current_pin=None):
     """Keep only independently separable historical review hints across scorecards."""
     if not binding:
@@ -89,8 +80,13 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     require(view.summary['ledgerSha256']==prior_pin and bound=={cohort_object(row) for row in view.rows.values()},
             'Predecessor scorecard and exact prior ledger differ')
     events=cohort_change_events(view.rows.values(),rows)
+    verified=cohort_lifecycle_events(impacts,prior_pin,current_pin)
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
-    compared=include_historical_cohort_dependencies(view,dict(events=events,affectedCandidates=[]))
+    active={row['id'] for row in rows}
+    retired_pending=sum(any(hint.get('pendingChanges',{}).values()) for cid,kinds in verified.items()
+        if cid in view.rows and cid not in active and 'retire' in kinds
+        for clause in view.rows[cid]['clauses'].values() for hint in historical_cohort_sources(clause))
+    compared=include_historical_cohort_dependencies(view,dict(events=events,affectedCandidates=[]),revised_subjects=True)
     changes={(r['id'],r['clause'],r['scopeFingerprint']):r for r in compared.get('historicalCohortRechecks',())}
     count=pending_count=0
     for row in rows:
@@ -107,38 +103,29 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
                 hint={key:previous[key] for key in ('assessmentId','populationEstablished','applicability','eligible',
                       'disposition','observedUnits','runtimeObservedUnits','reassessmentInputs') if key in previous}
                 change=changes.get((row['id'],kind,cohort_hint_key(previous)),{})
-                pending=previous.get('pendingChanges',{})
-                if revised and not any(pending.values()):
+                pending=pending_cohort_changes(previous,change,interrupted,subject=old['path'] if revised else None)
+                outstanding=any(pending.values())
+                if not outstanding and (revised or cohort_hint_key(previous)==current_key):
                     continue
-                subject_state=('REVISED_SUBJECT_REVIEW_REQUIRED' if old['path']==row['path'] else 'MOVED_SUBJECT_REVIEW_REQUIRED')
-                inputs=previous.get('reassessmentInputs') or {}
-                paths=set(inputs.get('assessmentPaths',()))|{path for values in inputs.get('runtimePaths',{}).values() for path in values}
-                lifecycle=sorted(set(pending.get('presenceInputs',()))|interrupted.intersection(paths))
-                assessment=sorted(set(pending.get('assessmentInputs',()))|set(change.get('changedAssessmentInputs',())))
-                runtime=defaultdict(set)
-                for group in (pending.get('runtimeInputs',{}),change.get('changedRuntimeInputs',{})):
-                    for digest,paths in group.items():
-                        runtime[digest].update(paths)
+                subject_state=('REVISED_SUBJECT_REVIEW_REQUIRED' if old['path']==row['path'] else
+                    'VERIFIED_MOVE_REVIEW_REQUIRED' if 'move' in verified.get(row['id'],()) else 'MOVED_SUBJECT_REVIEW_REQUIRED')
                 hint.update(sourceCommit=previous.get('sourceCommit',view.commit),
                             sourceScorecardSha256=previous.get('sourceScorecardSha256',pin),
                             state='HISTORICAL_REVIEW_HINT_ONLY',wholeAssessmentCarried=False,
                             sourceSubject=previous.get('sourceSubject',dict(path=old['path'],revision=old['revision'],mode=old.get('mode'))),
                             subjectState=subject_state if revised else previous.get('subjectState','UNCHANGED_SUBJECT'),
-                            pendingChanges=dict(assessmentInputs=assessment,presenceInputs=lifecycle,
-                                                runtimeInputs={digest:sorted(paths) for digest,paths in sorted(runtime.items())}))
+                            pendingChanges=pending)
                 carried.append(hint)
-                if cohort_hint_key(previous)==current_key and not (assessment or runtime or lifecycle):
-                    carried.pop()
-                    continue
                 count+=1
-                pending_count+=int(bool(assessment or runtime or lifecycle))
+                pending_count+=int(outstanding)
             if carried:
                 clause['historicalProducerCohorts']=carried
     return dict(state='PINNED_PREDECESSOR_REVIEW_HINTS',hintsRetained=count,pendingReviewHints=pending_count,
-                priorCommit=view.commit,priorScorecardSha256=pin,wholeAssessmentCarried=False)
+                retiredPendingScopes=retired_pending,priorCommit=view.commit,
+                priorScorecardSha256=pin,wholeAssessmentCarried=False)
 
 
-def include_historical_cohort_dependencies(view, result):
+def include_historical_cohort_dependencies(view, result, *, revised_subjects=False):
     """Use the pinned scorecard's verified scope and receipt dependencies for targeted review."""
     changed={event['path'] for event in result['events']}
     if not changed:
@@ -147,7 +134,7 @@ def include_historical_cohort_dependencies(view, result):
     rechecks,unavailable=[],[]
     for cid,row in sorted(view.rows.items()):
         path=row['path']
-        if path in changed:
+        if path in changed and not revised_subjects:
             continue
         for kind,clause in sorted(row.get('clauses',{}).items()):
             for cohort in historical_cohort_sources(clause):

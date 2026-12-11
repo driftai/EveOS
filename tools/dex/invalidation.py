@@ -227,7 +227,6 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, al
                                          allow_bounded_merge=allow_bounded_merge)
     return lifecycle_plan(repo,old,old_pin,new,new_pin,verify,_graphs=_graphs)
 
-
 def unverified_markdown_link_evaluators(repo, prior, current):
     """Fence exact-link rechecks when the native Markdown method is not comparable."""
     from cohort_populations import DOC_POLICY, FRAGMENT_POLICY, require_evaluator
@@ -241,7 +240,6 @@ def unverified_markdown_link_evaluators(repo, prior, current):
         except (ValueError,OSError,CalledProcessError):
             unverified.append(path)
     return unverified
-
 
 def closed_boolean_recheck(repo, obj, names, prior, current):
     from cohort_populations import POLICY, PopulationEvaluatorUnavailable, bound_boolean_observation, require_evaluator
@@ -350,6 +348,35 @@ def runtime_receipt_dependencies(execution, current, *, repo=None, commit=None):
         added = registered.get(fixture,set())-deps.keys()
         inputs[pin] = (deps, sorted(added))
     return inputs
+
+
+def cohort_lifecycle_events(impacts, prior_pin, current_pin):
+    plan=(impacts or {}).get('cells',impacts or {})
+    if plan.get('comparisonScope') not in ('VERIFIED_LINEAR_REPLAY','VERIFIED_BOUNDED_MERGE_REPLAY'):
+        return {}
+    if (plan.get('oldLedgerSha256'),plan.get('newLedgerSha256'))!=(prior_pin,current_pin):
+        raise ValueError('Historical cohort lifecycle replay does not bind the exact source and successor')
+    return plan.get('lifecycleEventKinds',{})
+
+
+def cohort_presence_inputs(view, impacts, prior_pin, current_pin):
+    events=cohort_lifecycle_events(impacts,prior_pin,current_pin)
+    return {view.rows[cid]['path'] for cid,kinds in events.items()
+            if cid in view.rows and {'retire','restore'}.intersection(kinds)}
+
+
+def pending_cohort_changes(previous, change, interrupted, *, subject=None):
+    pending=previous.get('pendingChanges',{})
+    inputs=previous.get('reassessmentInputs') or {}
+    paths=set(inputs.get('assessmentPaths',()))|{p for values in inputs.get('runtimePaths',{}).values() for p in values}
+    lifecycle=sorted(set(pending.get('presenceInputs',()))|interrupted.intersection(paths))
+    assessment=sorted(set(pending.get('assessmentInputs',()))|(set(change.get('changedAssessmentInputs',()))-{subject}))
+    runtime={pin:set(values) for pin,values in pending.get('runtimeInputs',{}).items()}
+    for pin,values in change.get('changedRuntimeInputs',{}).items():
+        if changed:=set(values)-{subject}:
+            runtime.setdefault(pin,set()).update(changed)
+    return dict(assessmentInputs=assessment,presenceInputs=lifecycle,
+                runtimeInputs={pin:sorted(values) for pin,values in sorted(runtime.items())})
 
 
 def runtime_statement_continuity(clause, receipts, prior, current, history=None):

@@ -7,7 +7,6 @@ import unittest
 from structural_measurement import definitions, measure, validate_rows, sha
 from snapshot import snapshot
 from ledger_genesis import canonical
-
 FUNC='''def process(items):
     result = []
     for item in items:
@@ -18,13 +17,11 @@ FUNC='''def process(items):
     return result
 '''
 
-
 class Tests(unittest.TestCase):
     def test_bound_retained_route_does_not_certify_global_supersession(self):
         import os
         from advisory_reviews import compare_supersession
         from snapshot import git
-
         with tempfile.TemporaryDirectory() as temp:
             root=pathlib.Path(temp)
             repo=root/'source'
@@ -42,7 +39,6 @@ class Tests(unittest.TestCase):
                 (repo/name).write_bytes(body.encode('utf-8'))
             git(repo,'add','.')
             git(repo,'commit','-qm','Test three exact route roles')
-
             def current():
                 commit,tree,entries=snapshot(repo)
                 return commit,tree,{row.path:row.oid for row in entries}
@@ -56,7 +52,6 @@ class Tests(unittest.TestCase):
             observation_path=root/'receipt.json'
             raw_report=canonical(report)
             observation_path.write_bytes(raw_report)
-
             def compare(*, use=True, proof_digest=None, parser=True):
                 commit,tree,revisions=current()
                 premise=canonical(dict(schema='eveos.dex.supersession-premise.v1',commit=commit,tree=tree,
@@ -70,7 +65,6 @@ class Tests(unittest.TestCase):
                 cells=[dict(path=path,revision=rev) for path,rev in revisions.items()]
                 acorn=pathlib.Path(os.environ['DEX_TEST_PARSER']) if parser else None
                 return compare_supersession(repo,root,proofs,'premise.json',cells,commit,tree,acorn)
-
             proven=compare()
             self.assertEqual((proven['result'],proven['retained']),('RETAINED_OBLIGATION',['route']))
             self.assertEqual(proven['corroboration']['reportedFixtureExecution'],'NOT_INDEPENDENTLY_REPLAYED')
@@ -121,7 +115,6 @@ class Tests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
-
     def test_coverage(self):self.assertEqual(len(self.records),len(self.entries))
     def test_comment_normalization(self):self.assertEqual(definitions(FUNC)[0]['fingerprint'],definitions('# comment\n'+FUNC)[0]['fingerprint'])
     def test_behavior_difference(self):self.assertNotEqual(definitions(FUNC)[0]['fingerprint'],definitions(FUNC.replace('item * 2','item * 3'))[0]['fingerprint'])
@@ -350,6 +343,41 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertNotEqual(stale['sourceSubject']['revision'],subject['revision'])
             self.assertIn('state_owner.py',stale['pendingChanges']['assessmentInputs'])
             self.assertFalse(stale['wholeAssessmentCarried'])
+            # F/G: ordinary verified ledger edges distinguish relocation from retirement.
+            from ledger_genesis import advance_draft
+            def transition_scorecard(previous_ledger, previous_card, label, **options):
+                step,card=root/(label+'-step'),root/(label+'-card')
+                advance_draft(repo,previous_ledger,sha(previous_ledger.read_bytes()),'HEAD',step,**options)
+                commit=git(repo,'rev-parse','HEAD').decode().strip()
+                summary=run(repo,commit,step/'identity-ledger-draft.json',card,advisory=True,prior_path=previous_ledger,
+                    prior_replay=[(step,sha((step/'summary.json').read_bytes()))],
+                    prior_scorecard_binding=(previous_card,sha((previous_card/'summary.json').read_bytes())))
+                return View(repo,commit,card),step/'identity-ledger-draft.json',card,summary
+            git(repo,'mv','gamma.py','renewed.py')
+            git(repo,'commit','-qm','Relocate the same draft identity')
+            moved,moved_ledger,moved_card,_=transition_scorecard(revised_ledger,revised_card,'moved',moves=[('gamma.py','renewed.py')])
+            moved_scope,=moved.rows[identities['gamma.py']]['clauses']['dup-code']['historicalProducerCohorts']
+            self.assertEqual(moved_scope['subjectState'],'VERIFIED_MOVE_REVIEW_REQUIRED')
+            self.assertEqual(moved_scope['sourceSubject']['path'],'gamma.py')
+            self.assertIn('state_owner.py',moved_scope['pendingChanges']['assessmentInputs'])
+            git(repo,'rm','renewed.py')
+            git(repo,'commit','-qm','Retire without closing historical review')
+            retired,_,_,retired_summary=transition_scorecard(moved_ledger,moved_card,'retired')
+            self.assertNotIn(identities['gamma.py'],retired.rows)
+            self.assertGreater(retired_summary['historicalCohortContinuity']['retiredPendingScopes'],0)
+            # Branch from A before any review is pending: only an actual bound owner edit should survive.
+            for label,dependency in [('paired','state_owner.py'),('unrelated','separate-note.md')]:
+                git(repo,'checkout','-q','--detach',commit)
+                (repo/'gamma.py').write_text(samples['gamma.py']+'# Subject change\n',encoding='utf-8')
+                (repo/dependency).write_text(pure if label=='paired' else '# Separate\n',encoding='utf-8')
+                git(repo,'add','gamma.py',dependency)
+                git(repo,'commit','-qm','Change subject and '+dependency)
+                branch,_,_,_=transition_scorecard(ledger,scorecard,label)
+                current=branch.rows[identities['gamma.py']]['clauses']['dup-code']
+                old_scopes=current.get('historicalProducerCohorts',[])
+                self.assertEqual(bool(old_scopes),label=='paired')
+                if old_scopes:
+                    self.assertEqual(old_scopes[0]['pendingChanges']['assessmentInputs'],['state_owner.py'])
 
 class SharedPythonSourceShapeTests(unittest.TestCase):
     def test_shared_shape_preserves_separate_sensors_and_compile_guard(self):

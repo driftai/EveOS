@@ -112,7 +112,10 @@ producer scopes do not discard outstanding historical scopes. Equivalent
 input hints can be deduplicated, but a producer result does not close review.
 A revised or relocated subject with the same known draft identity retains only
 already-pending historical responsibilities, marked as requiring subject review.
-This does not qualify move continuity or rebind old measurements to the new source.
+A verified move is labeled only from native replay; retirement removes the active
+row and reports pending historical scopes separately. None of these hints rebinds
+old measurements to current source. A subject changed in the same step as an
+external dependency remains reviewable; an unrelated edit alone is not an owner change.
 
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
