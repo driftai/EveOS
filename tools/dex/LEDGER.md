@@ -58,6 +58,8 @@ single-parent snapshot, move and restoration declarations, compares the native
 events and resulting ledger bytes, and binds the next edge to that digest. The
 last ledger must match the pinned branch tip. This supports a restored identity
 being revised, retired and restored again from its latest verified frozen object.
+If the side ends retired, only a complete replay can carry its changed
+retirement record into the draft merge; a later advance can restore that exact object.
 Do not mix replay packets with individual witnesses on the same side. Gaps,
 forged transition records, nested merge edges and mismatched branch tips remain
 held. A complete replay proves draft history only, not issuance or admission.

@@ -302,6 +302,34 @@ class ComposedRestoration(unittest.TestCase):
         self.assertEqual(row['oid'], next(x['oid'] for x in left['records'] if x['id'] == reserved))
         self.assertNotEqual(row['oid'], next(x['oid'] for x in base['records'] if x['id'] == reserved))
 
+        # Reconcile the same replay up to its second retirement, then restore
+        # from that merged draft. Pinning the changed tombstone alone is insufficient.
+        retained = steps[-2][1] / 'identity-ledger-draft.json'
+        retained_bytes = retained.read_bytes()
+        retired = json.loads(retained_bytes)
+        fx.git('switch', '-q', '--detach', right['commit'])
+        fx.git('merge', '--no-ff', '-qm', 'Merge branch ending re-retired', retired['commit'])
+        merged_retired = snapshot(fx.root)[0]
+        retired_paths = (base_path, retained, right_path)
+        retired_pins = (pins[0], hashlib.sha256(retained_bytes).hexdigest(), pins[2])
+        with self.assertRaisesRegex(ValueError, 'Retired identity content or history changed'):
+            reconcile_branches(fx.root, *retired_paths, merged_retired, fx.base / 'tombstone-unproven',
+                               input_pins=retired_pins)
+        merged_packet = fx.base / 'retirement-proven'
+        reconcile_branches(fx.root, *retired_paths, merged_retired, merged_packet,
+                           input_pins=retired_pins, branch_steps=steps[:-1])
+        retired_path = merged_packet / 'identity-ledger-draft.json'
+        retained_row = next(x for x in retired['records'] if x['id'] == reserved)
+        merged_row = next(x for x in json.loads(retired_path.read_bytes())['records'] if x['id'] == reserved)
+        self.assertEqual(merged_row, retained_row)
+        fx.write(target, after_revision)
+        fx.git('add', '--', target)
+        fx.git('commit', '-qm', 'Restore the later frozen object after the merge')
+        reopened = advance_draft(fx.root, retired_path, hashlib.sha256(retired_path.read_bytes()).hexdigest(),
+                                 'HEAD', fx.base / 'post-merge-restoration', restorations=[(reserved,target)])
+        self.assertEqual(reopened['events'], {'restore':1})
+        self.assertEqual(reopened['identityIssuance'], 'DRAFT_NOT_ISSUED')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
