@@ -41,6 +41,7 @@ PYTHON_COMMAND = re.compile(
 LONG_OPTION = re.compile(r'(?:^|[ \t])(--[a-z][a-z0-9-]*)(?=[ \t=]|$)')
 OPTION_NAME = re.compile(r'--[a-z][a-z0-9-]*')
 FIRST_SELECTOR = re.compile(r'^[ \t]*([a-z][a-z0-9-]{0,40})(?:[ \t]|$)')
+BASIC_ARG_TYPES = frozenset({'int','str','float'})
 SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
 SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 
@@ -116,7 +117,18 @@ def inline_code_mask(line):
     return ''.join([*parts,line[offset:]])
 
 
-def literal_cli_options(source, selector=None):
+def selector_chain(args):
+    selectors=[]
+    for _ in range(3):
+        match=FIRST_SELECTOR.match(args)
+        if not match:
+            break
+        selectors.append(match[1])
+        args=args[match.end():]
+    return tuple(selectors)
+
+
+def literal_cli_options(source, selectors=()):
     # An exhaustive negative requires a complete literal parser population.
     try:
         body = ast.parse(source).body
@@ -133,17 +145,27 @@ def literal_cli_options(source, selector=None):
             return None
     parsers, forwarding = {},set()
     roots, positional, collections, children = set(),set(),{},{}
-    taken = lambda name: name=='argparse' or name in parsers or name in collections
+    abbrev, registered = {},{}
+    taken = lambda name: name=='argparse' or name in BASIC_ARG_TYPES or name in parsers or name in collections
+    is_abbrev = lambda k: k.arg=='allow_abbrev' and isinstance(k.value,ast.Constant) and type(k.value.value) is bool
+    def add_parser(name, keywords):
+        parsers[name]={'--help'}
+        registered[name]={'--help','-h'}
+        abbrev[name]=next((k.value.value for k in keywords if is_abbrev(k)),True)
+
     for statement in steps:
+        value=getattr(statement,'value',None)
+        if isinstance(value,ast.Call) and len({k.arg for k in value.keywords})!=len(value.keywords):
+            return None
         match statement:
             case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
-                    func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'),args=[],keywords=[])):
-                if taken(name):
+                    func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'),args=[],keywords=keywords)):
+                if taken(name) or any(not is_abbrev(k) for k in keywords):
                     return None
-                parsers[name] = {'--help'}
+                add_parser(name,keywords)
                 roots.add(name)
             case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
-                    func=ast.Attribute(value=ast.Name(id=root),attr='add_subparsers'),args=[],keywords=keywords)) if root in roots:
+                    func=ast.Attribute(value=ast.Name(id=root),attr='add_subparsers'),args=[],keywords=keywords)) if root in parsers:
                 if (taken(name) or root in collections.values() or
                         any(k.arg not in ('dest','required') or not isinstance(k.value,ast.Constant)
                             or type(k.value.value) is not (bool if k.arg=='required' else str) for k in keywords)):
@@ -154,17 +176,20 @@ def literal_cli_options(source, selector=None):
                     func=ast.Attribute(value=ast.Name(id=collection),attr='add_parser'),
                     args=[ast.Constant(value=command)],keywords=keywords)) if collection in collections:
                 if (taken(name) or not isinstance(command,str) or command in children[collection] or
-                        any(k.arg not in ('help','description') or not isinstance(k.value,ast.Constant)
-                            or not isinstance(k.value.value,str) for k in keywords)):
+                        any(not is_abbrev(k) and (k.arg not in ('help','description')
+                            or not isinstance(k.value,ast.Constant) or not isinstance(k.value.value,str)) for k in keywords)):
                     return None
-                parsers[name]={'--help'}
+                add_parser(name,keywords)
                 children[collection][command]=name
             case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver),attr='add_argument'),
                                         args=args,keywords=keywords)) if receiver in parsers:
                 if (not args or any(not isinstance(a,ast.Constant) or not isinstance(a.value,str) for a in args)
-                        or any(k.arg is None or not isinstance(k.value,ast.Constant) and not forwards_args(k)
-                               for k in keywords)):
+                        or any(not literal_argument_keyword(k) for k in keywords)):
                     return None
+                flags=[a.value for a in args if a.value.startswith('-')]
+                if len(flags)!=len(set(flags)) or registered[receiver].intersection(flags):
+                    return None
+                registered[receiver].update(flags)
                 if any(forwards_args(k) for k in keywords):
                     forwarding.add(receiver)
                 if not args[0].value.startswith('-'):
@@ -174,13 +199,26 @@ def literal_cli_options(source, selector=None):
                 return None
     if owner not in roots:
         return None
-    for collection,root in collections.items():
-        if root==owner:
-            if owner in positional or owner in forwarding or selector not in children[collection]:
-                return None
-            owner=children[collection][selector]
+    grouped={root:children[collection] for collection,root in collections.items()}
+    for selector in selectors:
+        if owner not in grouped:
             break
-    return parsers[owner],owner not in forwarding
+        if owner in positional or owner in forwarding or selector not in grouped[owner]:
+            return None
+        owner=grouped[owner][selector]
+    if owner in grouped:
+        return None
+    return parsers[owner],owner not in forwarding,abbrev[owner]
+
+
+def literal_argument_keyword(k):
+    if k.arg is None:
+        return False
+    if k.arg=='type':
+        return isinstance(k.value,ast.Name) and k.value.id in BASIC_ARG_TYPES
+    return (isinstance(k.value,ast.Constant) or forwards_args(k) or
+            k.arg=='choices' and isinstance(k.value,(ast.List,ast.Tuple))
+            and all(isinstance(item,ast.Constant) for item in k.value.elts))
 
 
 def forwards_args(keyword):
@@ -227,8 +265,7 @@ def command_references(lines, exact, read):
             path=match['path']
             if exact.get(path,{}).get('mode') not in ('100644','100755'):
                 continue
-            first=FIRST_SELECTOR.match(match['args'])
-            key=(path,first[1] if first else None)
+            key=(path,selector_chain(match['args']))
             if key not in declarations:
                 if path not in sources:
                     sources[path]=read(path)
@@ -238,12 +275,12 @@ def command_references(lines, exact, read):
             if options is None:
                 options, declared = set(LONG_OPTION.findall(match['args'])), None
             if options:
-                declared, exhaustive = declared if declared is not None else (set(),False)
+                declared, exhaustive, abbrev = declared if declared is not None else (set(),False,True)
                 observed = options & declared
                 unresolved = options-observed
                 # A remainder may forward option-looking tokens; default argparse also permits prefixes.
                 unknown = (unresolved if not exhaustive else
-                           {name for name in unresolved if any(flag.startswith(name) for flag in declared)})
+                           {name for name in unresolved if abbrev and any(flag.startswith(name) for flag in declared)})
                 results.append(dict(path=path,line=number,options=sorted(options),
                     observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))
             if len(results)>=12:

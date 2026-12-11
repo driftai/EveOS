@@ -14,6 +14,74 @@ from snapshot import snapshot
 
 
 class CommandDeclarationBounds(unittest.TestCase):
+    def test_nested_owner_and_explicit_argparse_abbreviation_policy(self):
+        from documentation_observations import command_references
+
+        path='tools/nested.py'
+        source=("import argparse\np=argparse.ArgumentParser()\ns=p.add_subparsers()\n"
+                "a=s.add_parser('local')\nb=s.add_parser('remote')\n"
+                "x=a.add_subparsers()\ny=b.add_subparsers()\n"
+                "c=x.add_parser('inspect',allow_abbrev=False)\nd=y.add_parser('inspect')\n"
+                "c.add_argument('--full','--all',type=int)\nd.add_argument('--timeout',type=int)\n")
+        fixtures=[
+            (source,'local inspect --all 2', ['--all'],[],[]),
+            (source,'local inspect --ful 2', [],['--ful'],[]),
+            (source,'remote inspect --all 2', [],['--all'],[]),
+            (source,'remote inspect --time 2', [],[],['--time']),
+            (source,'local --extra inspect --full 2', [],[],['--extra','--full']),
+            (source+"c.add_argument('--all')\n",'local inspect --all 2',[],[],['--all']),
+            (source.replace('allow_abbrev=False','allow_abbrev=False,allow_abbrev=True'),
+             'local inspect --all 2',[],[],['--all']),
+            (source.replace('type=int','type=custom'),'local inspect --all 2',[],[],['--all']),
+        ]
+        for statement,args,yes,no,unknown in fixtures:
+            row,=command_references([f'python {path} {args}'],{path:{'mode':'100644'}},lambda _:statement+'p.parse_args()')
+            self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),(yes,no,unknown),args)
+
+    def test_documentation_producer_rechecks_only_selected_parser_observations(self):
+        from types import SimpleNamespace
+        from cohort_populations import Populations
+        from producer_methods import ProducerMethods
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        path,guide='tools/selector.py','docs/commands.md'
+        source=("import argparse\np=argparse.ArgumentParser()\ns=p.add_subparsers()\n"
+                "a=s.add_parser('audit')\na.add_argument('--check')\n"
+                "b=s.add_parser('record')\nb.add_argument('--seal')\np.parse_args()\n")
+        fixture.write(path,source.encode())
+        fixture.write(guide,f'python {path} audit --check yes\npython {path} audit --seal no\n'.encode())
+        fixture.git('add','--',path,guide)
+        fixture.git('commit','-qm','Track the documentation and separate command owners')
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.documents={}
+        methods.incoming_documents={}
+
+        def evidence():
+            _,_,entries=snapshot(fixture.root)
+            methods.source=SimpleNamespace(arguments=(fixture.root,),
+                exact={e.path:dict(oid=e.oid,mode=e.mode) for e in entries})
+            return methods.documentation(dict(path=guide),commands=methods.document_commands(guide))
+
+        prior=evidence()
+        self.assertEqual({k:r['result'] for k,r in prior['observations'].items()},
+                         {'documentation-accuracy':'UNKNOWN','cli-documentation-1':'PASS','cli-documentation-2':'FAIL'})
+        population=Populations.__new__(Populations)
+        population.exact=methods.source.exact
+        constructed=population.semantic(prior['subjects'],('independent-closure',),'documentation-vitality')
+        self.assertIn(path,constructed['dependencies'])
+        fixture.write(path,source.replace("'--seal'","'--attest'").encode())
+        fixture.git('commit','-qam','Change an unrelated parser declaration')
+        sibling=evidence()
+        self.assertEqual(sibling['observations'],prior['observations'])
+        fixture.write(path,source.replace("'--check'","'--audit-check'").encode())
+        fixture.git('commit','-qam','Change the selected parser declaration')
+        changed=evidence()['observations']
+        self.assertEqual(changed['cli-documentation-1']['result'],'FAIL')
+        self.assertEqual(changed['documentation-accuracy']['result'],'UNKNOWN')
+
     def test_subcommand_declarations_resolve_by_selected_owner_only(self):
         from documentation_observations import command_references
 
