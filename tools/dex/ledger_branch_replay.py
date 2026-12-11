@@ -118,11 +118,12 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
                 'Branch step events do not match native replay')
         require(packet[LEDGER] == read_bounded(directory / LEDGER),
                 'Branch step ledger does not match native replay')
+        proof = dict(commit=generated['commit'], tree=generated['tree'], summarySha256=pin,
+                     priorLedgerSha256=generated['priorLedgerSha256'], ledgerSha256=generated['ledgerSha256'])
         if observe is not None:
-            observe(current, json.loads(packet[EVENTS]))
+            observe(current, json.loads(packet[EVENTS]), dict(proof,eventsSha256=sha(packet[EVENTS])))
         digest = generated['ledgerSha256']
-        proofs.append(dict(commit=generated['commit'], tree=generated['tree'], summarySha256=pin,
-                           priorLedgerSha256=generated['priorLedgerSha256'], ledgerSha256=digest))
+        proofs.append(proof)
         prior,prior_path = current,directory / LEDGER
     require(prior == expected and digest == tip_pin,
             'Branch replay does not reach the exact pinned tip ledger')

@@ -193,18 +193,23 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
     profiles_from_draft(*snapshot(repo,old['commit']),old)
     children=defaultdict(set)
     observed=defaultdict(set)
+    witnessed_steps=[]
 
-    def observe(ledger, events):
+    def observe(ledger, events, proof=None):
         for row in ledger['records']:
             for parent in row.get('parents',[]):
                 children[parent].add(row['id'])
+        step_events=[]
         for event in events:
             observed[event['id']].add(event['kind'])
+            step_events.append(dict(id=event['id'],kind=event['kind']))
+        if proof is not None:
+            witnessed_steps.append(dict(proof,events=step_events))
 
     observe(old,[])
     steps=[(Path(folder),pin) for folder,pin in steps]
-    proofs=verify_side(repo,old,old_path,old_pin,new,new_pin,steps,
-                       [MAX_STEPS_PER_BRANCH],False,observe=observe)
+    verify_side(repo,old,old_path,old_pin,new,new_pin,steps,
+                [MAX_STEPS_PER_BRANCH],False,observe=observe)
     old_graph,new_graph=[build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
     visible=index(old_graph).keys() | index(new_graph).keys()
     affected=set(observed)
@@ -215,7 +220,8 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
             pending.append(child)
     result=plan(old_graph,new_graph,_lifecycle_rechecks=affected & visible)
     result.update(comparisonScope='VERIFIED_LINEAR_REPLAY',oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
-                  lifecycleSteps=proofs,lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})
+                  lifecycleSteps=witnessed_steps,
+                  lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})
     if observed:
         result['completeness']='UNPROVEN'
     return result

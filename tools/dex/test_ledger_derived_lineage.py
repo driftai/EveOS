@@ -243,5 +243,37 @@ class DerivedLineage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid declared parent lineage'):
             index(graph([target,parent,dict(test,declaredParentLineage=test['declaredParentLineage']*2)],edges))
 
+    def test_verified_linear_replay_retains_a_cell_absent_at_both_endpoints(self):
+        fx = test_dex.GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        initial = snapshot(fx.root)
+        ids = {entry.path:str(uuid.uuid4()) for entry in initial[2]}
+        old = fx.base / 'before-transient.json'
+        old.write_bytes(canonical(seed(*initial,ids)))
+        target='tools/demo/temporary-derived.js'
+        fx.write(target,b'export const temporaryDerived = 37;\n')
+        fx.git('add','--',target)
+        fx.git('commit','-qm','Create short-lived derived cell')
+        born=fx.base / 'transient-birth'
+        advance_draft(fx.root,old,sha(old),'HEAD',born,derivations=[(target,ids['tools/demo/a.js'])])
+        after_birth=born / 'identity-ledger-draft.json'
+        uid=next(r['id'] for r in json.loads(after_birth.read_bytes())['records'] if r['path']==target)
+        fx.git('rm','-q','--',target)
+        fx.git('commit','-qm','Retire short-lived derived cell')
+        retired=fx.base / 'transient-retirement'
+        advance_draft(fx.root,after_birth,sha(after_birth),'HEAD',retired)
+        end=retired / 'identity-ledger-draft.json'
+        steps=[(p,sha(p / 'summary.json')) for p in (born,retired)]
+        history=plan_linear_history(fx.root,old,sha(old),end,sha(end),steps)
+        self.assertEqual(history['lifecycleEventKinds'][uid],['birth','retire'])
+        self.assertEqual([s['events'] for s in history['lifecycleSteps']],
+                         [[dict(id=uid,kind='birth')],[dict(id=uid,kind='retire')]])
+        self.assertEqual([s['eventsSha256'] for s in history['lifecycleSteps']],
+                         [sha(p / 'lineage-advance-events.json') for p in (born,retired)])
+        self.assertNotIn(uid,{r['id'] for r in history['candidates']})
+        self.assertEqual(history['oldTree'],history['newTree'])
+        self.assertEqual(history['qualification'],'NOT_QUALIFIED')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
