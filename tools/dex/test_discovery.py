@@ -62,6 +62,11 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(snapshot(root,'snapshot-contract'),expected)
             self.assertEqual(calls.call_count,2)
             self.assertEqual(snapshot(root,'HEAD'),expected)
+            git(root,'commit','--allow-empty','-qm','second')
+            self.assertEqual(snapshot(root,'snapshot-contract^{}'),expected)
+            for revision_set in ('HEAD^..HEAD','HEAD...HEAD^','HEAD^..HEAD~0'):
+                with self.subTest(revision_set=revision_set), self.assertRaises(subprocess.CalledProcessError):
+                    snapshot(root,revision_set)
 
     def test_git_integration(self):
         with tempfile.TemporaryDirectory() as tmp:

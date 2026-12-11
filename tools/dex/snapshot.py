@@ -24,9 +24,13 @@ def git(root, *args):
 
 
 def snapshot(root, ref='HEAD'):
-    # One immutable Git read binds both identities; tree contents still use the exact commit.
-    fields = git(root, 'show', '-s', '--no-show-signature', '--no-notes', '--no-color',
-                 '--format=format:%H%x00%T', '--end-of-options', ref + '^{commit}', '--').decode('ascii').split('\0')
+    # Git show can accept a revision set with one result. Optimize only plain single-reference syntax.
+    if '..' not in ref and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]*(?:[~^][0-9]*)*',ref):
+        fields = git(root, 'show', '-s', '--no-show-signature', '--no-notes', '--no-color',
+                     '--format=format:%H%x00%T', '--end-of-options', ref + '^{commit}', '--').decode('ascii').split('\0')
+    else:
+        resolved=git(root,'rev-parse','--verify','--end-of-options',ref+'^{commit}').decode('ascii').strip()
+        fields=[resolved,git(root,'rev-parse',resolved+'^{tree}').decode('ascii').strip()]
     if len(fields)!=2 or not all(re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', field) for field in fields):
         raise ValueError('Invalid commit or tree object')
     commit,tree = fields
