@@ -110,6 +110,31 @@ class Contracts(unittest.TestCase):
             unavailable.observe('unavailable',entry,None,code,[])
             self.assertFalse(unavailable.cells['unavailable']['writtenNodeChildLaunches'])
 
+    def test_delegated_use_reuses_registration_only_for_exact_current_parent(self):
+        from advisory_source import bind_written_node_children
+        rows={name:dict(id=name,path='tools/'+name+'.cjs',revision=name+'-oid',mode='100644')
+              for name in ('parent','child','grandchild')}
+        facts={'parent':{'writtenNodeChildLaunches':[dict(path='tools/child.cjs',caller='go',line=7,scope='DIRECT_WITHIN_FUNCTION_BODY')]},
+               'child':{'writtenNodeChildLaunches':[dict(path='tools/grandchild.cjs',caller='go',line=5,scope='DIRECT_WITHIN_FUNCTION_BODY')]}}
+        role=dict(targetId='parent',targetRevision='parent-oid',kind='EXPLICIT_NPM_REGISTRATION',runtime='node',
+                  script='smoke:parent',manifestRevision='package-oid',fingerprint='registration-sha')
+        edges=bind_written_node_children(facts,rows,[role,dict(role,targetRevision='stale',script='stale')])
+        child,=edges['child']
+        self.assertEqual([r['script'] for r in child['parentRegistration']],['smoke:parent'])
+        self.assertEqual(child['childRevision'],'child-oid')
+        self.assertEqual(child['testEffectiveness'],'UNKNOWN')
+        self.assertFalse(child['childRegistrationEstablished'] or child['executionEstablished'])
+        self.assertFalse(edges['grandchild'][0]['parentRegistration'])
+        self.assertNotIn('child',bind_written_node_children(facts,dict(rows,child=dict(rows['child'],mode='120000')),[role]))
+        self.assertNotIn('child',bind_written_node_children(facts,dict(rows,child=dict(rows['child'],path='else/child.cjs')),[role]))
+        from advisory_query import View
+        from types import SimpleNamespace
+        profile=dict(rows['child'],advisory={'writtenDelegatedUse':{'leads':[child],'omitted':0}})
+        fake=SimpleNamespace(_file_use_declarations={},rows={'child':profile},operator_use=lambda row,limit:[])
+        shown=View.file_use(fake,'child',10)
+        self.assertEqual(shown['writtenDelegatedUse']['leads'],[child])
+        self.assertEqual(shown['existingUseWitnesses'],[])
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

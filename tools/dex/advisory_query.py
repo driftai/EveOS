@@ -22,7 +22,6 @@ class View:
         require(active=={(row.get('id'),row.get('path'),row.get('revision'),row.get('mode'))
                          for row in self.rows.values()}, label+' scorecard rows and exact draft ledger differ')
         return active
-
     def __init__(self, repo, ref, directory, pin=None):
         self.repo=repo
         self.root=directory.absolute()
@@ -132,6 +131,7 @@ class View:
         return dict(qualificationDeclarations=uses[:limit],qualificationDeclarationsOmitted=max(0,len(uses)-limit),
                     documentedOperatorInvocations=self.operator_use(row,limit),
                     existingUseWitnesses=row['advisory'].get('useWitnesses',[]),
+                    writtenDelegatedUse=row['advisory'].get('writtenDelegatedUse',{}),
                     scope='DECLARATIONS_ARE_NOT_EXECUTION; MISSING_EVIDENCE_IS_UNKNOWN')
 
     def operator_use(self,row,limit):

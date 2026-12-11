@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
-
+from advisory_source import bind_written_node_children
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
@@ -10,7 +10,6 @@ from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
 from relationships import GENERIC
 from runtime_statement_evidence import verify_receipts
-
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'markdown_fragments.py',
@@ -355,7 +354,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             key=(pin,verify_origin(document,reports[pin],policies))
             require(key not in used,'Qualification execution was bound more than once for the same report')
             used.add(key)
-    by_id={row['id']:row for row in rows}
+    by_id={row['id']:row for row in rows}; delegated_uses=bind_written_node_children(source.cells,by_id,roles)
     context_by_id,memberships,effective,_=context_index(contexts)
     commands=defaultdict(set)
     for role in roles:
@@ -379,6 +378,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         if facts:
             profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
                             'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches') if facts.get(field)})
+        if cid in delegated_uses: profile['writtenDelegatedUse']=dict(leads=delegated_uses[cid][:24],omitted=max(0,len(delegated_uses[cid])-24))
         if commands[cid]:
             profile['commands']=sorted(commands[cid])
         if found:

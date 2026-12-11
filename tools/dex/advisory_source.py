@@ -180,6 +180,33 @@ def summary_flow(measured):
                 directlyUnreachable=measured['provenUnreachableSites'],limitation=measured['limitation'])
 
 
+def bind_written_node_children(facts, rows, roles):
+    """Project a written child to its tracked row without inheriting execution."""
+    from collections import defaultdict
+    by_path={r['path']:r for r in rows.values() if r.get('mode') in ('100644','100755')}
+    direct=defaultdict(list)
+    for role in roles:
+        root=rows.get(role['targetId'])
+        if (root is not None and root['revision']==role['targetRevision']
+                and role['kind']=='EXPLICIT_NPM_REGISTRATION' and role['runtime']=='node'):
+            direct[root['id']].append({key:role[key] for key in ('script','manifestRevision','fingerprint')})
+    evidence=defaultdict(list)
+    for parent_id,observed in facts.items():
+        parent=rows.get(parent_id)
+        if parent is None:
+            continue
+        for hit in observed.get('writtenNodeChildLaunches',()):
+            child=by_path.get(hit['path'])
+            if (child is None or child['id']==parent_id or parent.get('mode') not in ('100644','100755')
+                    or PurePosixPath(child['path']).parent!=PurePosixPath(parent['path']).parent):
+                continue
+            evidence[child['id']].append(dict(
+                parent={key:parent[key] for key in ('id','path','revision')},childRevision=child['revision'],
+                caller=hit['caller'],line=hit['line'],writtenScope=hit['scope'],
+                parentRegistration=sorted(direct[parent_id],key=lambda r:r['fingerprint']),
+                childRegistrationEstablished=False,executionEstablished=False,testEffectiveness='UNKNOWN'))
+    return {cid:sorted(items,key=lambda x:(x['parent']['path'],x['line'])) for cid,items in evidence.items()}
+
 class SourceInventory:
     def __init__(self, parser, retained_ids=()):
         self.parser = parser
