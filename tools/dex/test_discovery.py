@@ -48,6 +48,21 @@ class DiscoveryTests(unittest.TestCase):
         for n,v in {'index.html':'<script src="shared.js?v=2"></script>','second.html':'<script src="shared.js?v=3"></script>','shared.js':'// shared','secret.json':'["unrelated.js"]','unrelated.js':'// dormant'}.items():(root/n).write_text(v,encoding='utf-8')
         git('add','.');git('commit','-m','fixture');commit,tree,entries=snapshot(root)
         return dict(schema='eveos.dex.awareness.v1',commit=commit,tree=tree,nodes=[dict(id=e.path,path=e.path,oid=e.oid,mode=e.mode,category='configuration' if e.path.endswith('.json') else 'source-candidate',subsystem='root',coverage='candidate-analysis',flags=[]) for e in entries],edges=[],groups=[])
+    def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
+        from snapshot import git
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); self.fixture(root)
+            git(root,'tag','-a','snapshot-contract','-m','fixture tag')
+            commit=git(root,'rev-parse','--verify','HEAD^{commit}').decode().strip()
+            tree=git(root,'rev-parse',commit+'^{tree}').decode().strip()
+            expected=snapshot(root,commit)
+            self.assertEqual(expected[:2],(commit,tree))
+            with patch('snapshot.git',wraps=git) as calls:
+                self.assertEqual(snapshot(root,'snapshot-contract'),expected)
+            self.assertEqual(calls.call_count,2)
+            self.assertEqual(snapshot(root,'HEAD'),expected)
+
     def test_git_integration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);g=self.fixture(root);old=build(g)

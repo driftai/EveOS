@@ -24,10 +24,12 @@ def git(root, *args):
 
 
 def snapshot(root, ref='HEAD'):
-    commit = git(root, 'rev-parse', '--verify', ref + '^{commit}').decode().strip()
-    if not re.fullmatch(r'[0-9a-f]{40,64}', commit):
-        raise ValueError('Invalid commit object')
-    tree = git(root, 'rev-parse', commit + '^{tree}').decode().strip()
+    # One immutable Git read binds both identities; tree contents still use the exact commit.
+    fields = git(root, 'show', '-s', '--no-show-signature', '--no-notes', '--no-color',
+                 '--format=format:%H%x00%T', '--end-of-options', ref + '^{commit}', '--').decode('ascii').split('\0')
+    if len(fields)!=2 or not all(re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', field) for field in fields):
+        raise ValueError('Invalid commit or tree object')
+    commit,tree = fields
     rows = []
     for line in git(root, 'ls-tree', '-r', '-z', '-l', commit).split(b'\0'):
         if not line:
