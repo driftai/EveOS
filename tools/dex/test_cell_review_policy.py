@@ -36,12 +36,16 @@ class PinnedReviewContract(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         fixture.git('config','core.autocrlf','false')
+        fixture_evaluator='tools/fixtures/storage/eveos_storage_fixture_inputs.py'
+        unrelated='tools/fixtures/storage/unrelated_evaluator.py'
         verifier=(b'from pathlib import Path\nimport sys\n'
-                  b'out=Path(sys.argv[sys.argv.index("--out")+1])\n'
+                  + f"assert Path({fixture_evaluator!r}).is_file() and not Path({unrelated!r}).exists()\n".encode()
+                  + b'out=Path(sys.argv[sys.argv.index("--out")+1])\n'
                   b'packet=Path(sys.argv[sys.argv.index("--packet")+1])\n'
                   b'out.write_bytes((packet/"packet.json").read_bytes())\n')
         sources={'tools/dex/dex.py':verifier,'tools/dex/support.py':b'approved = True\n',
-                 'tools/smoke/first_party_file_size_smoke.js':b'// tracked size policy\n'}
+                 'tools/smoke/first_party_file_size_smoke.js':b'// tracked size policy\n',
+                 fixture_evaluator:b'# Exact fixture owner\n',unrelated:b'# Must stay out of historical export\n'}
         for path,content in sources.items():
             fixture.write(path,content)
         fixture.git('add','--',*sources)
@@ -50,6 +54,7 @@ class PinnedReviewContract(unittest.TestCase):
         archive=io.BytesIO()
         with tarfile.open(fileobj=archive,mode='w') as handle:
             for path,content in sources.items():
+                if path==unrelated: continue
                 if path.endswith('/support.py'):
                     content=b'approved = False\n'
                 member=tarfile.TarInfo(path)
@@ -57,7 +62,7 @@ class PinnedReviewContract(unittest.TestCase):
                 handle.addfile(member,io.BytesIO(content))
         packet=fixture.base/'historical-packet'
         packet.mkdir()
-        scope=canonical(dict(example=True))
+        scope=canonical(dict(scopes=[dict(dependencies={fixture_evaluator:'pinned',unrelated:'pinned'})]))
         (packet/'scope.json').write_bytes(scope)
         raw=canonical(dict(commit=commit,tree=tree,scopeSha256=sha(scope),executionReceipts=[]))
         (packet/'packet.json').write_bytes(raw)
@@ -75,7 +80,7 @@ class PinnedReviewContract(unittest.TestCase):
         self.assertEqual([(w['role'],w['path'],w['revision'],w['state']) for w in dependencies],
             [(role,path,objects[path],'HISTORICAL_REPRODUCIBILITY_DEPENDENCY') for role,path in (
                 ('invoked-entrypoint','tools/dex/dex.py'),
-                ('verified-archive-support','tools/smoke/first_party_file_size_smoke.js'))])
+                ('verified-archive-support','tools/smoke/first_party_file_size_smoke.js'),('verified-fixture-evaluator',fixture_evaluator))])
         self.assertFalse(list(fixture.base.glob('.dex-historical-*')))
 
     def test_structural_contracts_keep_native_size_and_semantic_evidence_separate(self):

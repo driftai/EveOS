@@ -183,6 +183,7 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
     """Recompute evidence with its exact historical Git owner before current comparison."""
     import hashlib
     import io
+    import json
     import subprocess
     import sys
     import tarfile
@@ -197,11 +198,24 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
             'Historical verification needs the exact full packet commit and tree')
     require(not any(p.is_relative_to(repo) for p in (ledger,directory)),
             'Historical evidence must be outside the checkout')
-    support='tools/smoke/first_party_file_size_smoke.js'
+    from cell_review import HEX, unique_fields
+    scope=read_json(directory/'scope.json',packet['scopeSha256'])
+    pins=packet.get('executionReceipts',[])
+    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
+            'Invalid execution receipt digest')
+    execution=read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    referenced={path for item in scope.get('scopes',()) for path in item.get('dependencies',())}
+    for _,raw in execution:
+        referenced.update(json.loads(raw,object_pairs_hook=unique_fields)['dependencies'])
+    # Only known locally loaded evaluator owners; never execute arbitrary receipt paths.
+    size_policy='tools/smoke/first_party_file_size_smoke.js'
+    browser_support=referenced & {'tools/fixtures/storage/eveos_storage_fixture_inputs.py','tools/fixtures/storage/drive.py'}
+    support={size_policy,*browser_support}
     entrypoint='tools/dex/dex.py'
-    expected={e.path:e for e in entries if e.path.startswith('tools/dex/') or e.path==support}
+    expected={e.path:e for e in entries if e.path.startswith('tools/dex/') or e.path in support}
+    require(support<=expected.keys(),'Historical evaluator support is absent from the pinned tree')
     blob_hash=hashlib.sha1 if len(commit)==40 else hashlib.sha256
-    archive_bytes=git(repo,'archive','--format=tar',commit,'tools/dex',support)
+    archive_bytes=git(repo,'archive','--format=tar',commit,'tools/dex',*sorted(support))
     with tempfile.TemporaryDirectory(prefix='.dex-historical-',dir=scratch_parent) as temporary:
         stage=Path(temporary)
         with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
@@ -224,20 +238,16 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
         if flow_parser is not None:
             command.extend(['--flow-parser',str(flow_parser.resolve())])
         try:
-            execution=subprocess.run(command,cwd=stage,capture_output=True,text=True,timeout=120)
+            check=subprocess.run(command,cwd=stage,capture_output=True,text=True,timeout=120)
         except subprocess.TimeoutExpired as error:
             raise ValueError('Exact historical evaluator timed out; no comparison was made') from error
-        require(execution.returncode==0,'Exact historical evaluator refused: '+execution.stderr.strip()[-1200:])
+        require(check.returncode==0,'Exact historical evaluator refused: '+check.stderr.strip()[-1200:])
         require(read_json(verified,digest)==packet,'Historical evaluator result differs from the pinned packet')
-    scope=read_json(directory/'scope.json',packet['scopeSha256'])
-    pins=packet.get('executionReceipts',[])
-    from cell_review import HEX
-    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
-            'Invalid execution receipt digest')
-    execution=read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    support_roles=[(entrypoint,'invoked-entrypoint'),(size_policy,'verified-archive-support')]
+    support_roles.extend((path,'verified-fixture-evaluator') for path in sorted(browser_support))
     reproducibility=[dict(path=path,mode=expected[path].mode,revision=expected[path].oid,
                          state='HISTORICAL_REPRODUCIBILITY_DEPENDENCY',role=role)
-                     for path,role in ((entrypoint,'invoked-entrypoint'),(support,'verified-archive-support'))]
+                     for path,role in support_roles]
     return packet,scope,execution,reproducibility
 
 
