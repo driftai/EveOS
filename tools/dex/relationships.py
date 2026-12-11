@@ -165,8 +165,8 @@ def explicit_unittest_methods(text):
     return tuple(sorted(set(cases)))
 
 
-def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False):
-    """Literal import plus direct call; opt in to unshadowed module bindings in loops."""
+def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False, try_globals=False):
+    """Literal direct calls, optionally using unshadowed globals in specific blocks."""
     if len(text)>262144:
         return ()
     try:
@@ -199,7 +199,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             if depth>64:
                 continue
             # Conditional imports stay in their direct statement list. Only
-            # a distinct, unshadowed module binding propagates into loop bodies.
+            # a distinct, unshadowed module binding propagates into opted-in blocks.
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
             local_bindings=[(origin,name,local) for origin,name,local in imports(body)
                             if not in_loop and unambiguous(origin,local,scope)]
@@ -215,6 +215,9 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                     pending.extend((arm,depth+1,in_loop) for arm in (stmt.body,stmt.orelse) if arm)
                 elif loop_globals and isinstance(stmt,(ast.For,ast.AsyncFor)):
                     pending.extend((arm,depth+1,True) for arm in (stmt.body,stmt.orelse) if arm)
+                elif try_globals and not depth and isinstance(stmt,ast.Try):
+                    # Protected body only; no inference about exception or finally paths.
+                    pending.append((stmt.body,depth+1,True))
     return tuple(sorted(found))
 
 
@@ -225,7 +228,7 @@ def python_delegation_sites(owner, consumer, module):
                               if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)))
     except (SyntaxError,ValueError,RecursionError):
         return ()
-    return tuple(site for site in explicit_python_calls(consumer,module,class_methods=True)
+    return tuple(site for site in explicit_python_calls(consumer,module,class_methods=True,try_globals=True)
                  if definitions[site[1]]==1)
 
 

@@ -17,6 +17,14 @@ def fixture():
 
 
 class Contracts(unittest.TestCase):
+    def test_delegation_finds_protected_call_without_promoting_exception_paths(self):
+        from relationships import python_delegation_sites
+        owner=b'def verify(value): return value'
+        consumer=(b'from owner import verify\ndef check(value):\n    try: verify(value)\n'
+                  b'    except ValueError: verify(value)\n    finally: verify(value)\n')
+        self.assertEqual(python_delegation_sites(owner,consumer,'owner'),(('check','verify',3),))
+        self.assertEqual(python_delegation_sites(owner,consumer.replace(b'except ValueError:',b'except ValueError as verify:'),'owner'),())
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',
