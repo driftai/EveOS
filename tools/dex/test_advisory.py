@@ -356,6 +356,8 @@ class AdvisorySnapshotTests(unittest.TestCase):
         self.assertEqual(new.context('Queue',6)['members'],3)
         self.assertEqual(new.retirement('scheduler',6)['affected'][0]['id'],'consumer')
         self.assertEqual(new.retirement('scheduler',6)['relatedPeerCells'],1)
+        self.assertEqual(new.retirement('scheduler',6)['fileUseReview']['qualificationDeclarations'],[])
+        self.assertEqual(new.retirement('scheduler',6)['closure'],'UNPROVEN')
         self.assertEqual({row['id'] for row in compare(self.repo,old,new)['advisoryPeers']},{'scheduler','peer'})
 
     def test_unchanged_shape_group_rechecks_only_peers_of_a_revised_member(self):

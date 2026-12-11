@@ -7,13 +7,14 @@ from advisory_search import rank, terms
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, scoped_memberships
 from invalidation import index, plan
-from snapshot import git
+from snapshot import git, snapshot
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
 
 
 class View:
     def __init__(self, repo, ref, directory, pin=None):
+        self.repo=repo
         self.root=directory.absolute()
         raw=read_bounded(self.root/'summary.json')
         require(pin is None or sha(raw)==pin,'Advisory scorecard summary digest differs')
@@ -104,6 +105,19 @@ class View:
                         if item['cell']==cid and item['path']==cell['path'] and item['revision']==cell['revision']],
                     scope='REVIEW_INPUTS_ONLY_NOT_WHOLE_CLAUSE_APPLICABILITY')
 
+    def file_use(self,cid,limit):
+        from role_obligations import declared_file_uses
+        if not hasattr(self,'_file_use_declarations'):
+            _,_,entries=snapshot(self.repo,self.commit)
+            self._file_use_declarations=declared_file_uses(self.repo,self.commit,entries)
+        row=self.rows[cid]
+        uses=self._file_use_declarations.get(row['path'],[])
+        require(all(item['revision']==row['revision'] for item in uses),
+                'Qualification use declaration differs from the scorecard revision')
+        return dict(qualificationDeclarations=uses[:limit],qualificationDeclarationsOmitted=max(0,len(uses)-limit),
+                    existingUseWitnesses=row['advisory'].get('useWitnesses',[]),
+                    scope='DECLARATIONS_ARE_NOT_EXECUTION; MISSING_EVIDENCE_IS_UNKNOWN')
+
     def profile(self,key,limit):
         cid=self.identify(key)
         profile=self.rows[cid]
@@ -111,7 +125,7 @@ class View:
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
                      for key,outcomes in profile['advisory']['populations'].items()}
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
-            dependencies=self.relationship_rows(cid,'dependency',limit),
+            fileUseReview=self.file_use(cid,limit),dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=self.references(cid,'test-candidate',limit),
             candidateDocumentation=self.references(cid,'documentation',limit),
@@ -140,7 +154,8 @@ class View:
         affected=sorted((row for row in report['candidates'] if row['id']!=cid),key=lambda row:row['path'])
         return self.result(cell=self.locate(cid),hypothesis='RETIREMENT_REVIEW_ONLY',candidateImpacts=len(affected),
                            affected=affected[:limit],relatedPeerCells=len(related),
-                           applicabilityEvidence=self.applicability(cid),closure='UNPROVEN')
+                           applicabilityEvidence=self.applicability(cid),fileUseReview=self.file_use(cid,limit),
+                           closure='UNPROVEN')
 
     def context(self,key,limit):
         cid=self.context_id(key)

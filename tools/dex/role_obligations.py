@@ -1,8 +1,10 @@
 """Conservative explicit npm command registration evidence, never execution."""
+from collections import defaultdict
 import json
 import re
 from pathlib import PurePosixPath
 from clause_evidence import require, canonical, sha
+from snapshot import git
 
 TOKEN = re.compile(r'[A-Za-z0-9_./:@=+-]+')
 SCRIPT = re.compile(r'[A-Za-z0-9_.:-]+')
@@ -85,3 +87,52 @@ def registrations(raw, manifest, bypath):
     unique = {r['fingerprint']: r for r in output}
     stats['explicitRegistrations'] = len(unique)
     return sorted(unique.values(), key=lambda r: r['fingerprint']), stats
+
+
+CAPTURE='tools/dex/qualification_capture.py'
+
+
+def declared_file_uses(repo, commit, entries):
+    """Bound literal qualification obligations; never schedule or claim execution."""
+    regular={entry.path:entry.oid for entry in entries if entry.mode in ('100644','100755')}
+    from cohort_packet import RELEASE_MANIFEST
+    from qualification_evidence import CATALOG, catalog
+    owners=(CATALOG,RELEASE_MANIFEST,'package.json')
+    if not all(path in regular for path in owners):
+        return {}
+    fixtures=catalog(repo,commit)
+    manifest=json.loads(git(repo,'show',f'{commit}:{RELEASE_MANIFEST}'),object_pairs_hook=no_duplicates)
+    require(manifest['schema']=='eveos.qualification-manifest.v3','Unknown qualification manifest')
+    gates={gate['id']:gate for gate in manifest['gates']}
+    require(len(gates)==len(manifest['gates']),'Duplicate qualification gate')
+    scripts=json.loads(git(repo,'show',f'{commit}:package.json'),object_pairs_hook=no_duplicates)['scripts']
+    uses=defaultdict(list)
+    for name,fixture in sorted(fixtures.items()):
+        entry=fixture['entry']
+        if entry not in regular:
+            continue
+        gate=fixture['gate']
+        matches={}
+        if gate in gates:
+            for key in sorted({gates[gate]['script'],gates[gate]['legacyScript']}):
+                command=scripts.get(key)
+                if not isinstance(command,str) or (targets:=explicit_targets(command)) is None:
+                    continue
+                if any(target==entry for _,_,target in targets):
+                    matches[key]='literal-entry'
+                elif CAPTURE in regular and fixture.get('collector') in ('python','node'):
+                    for _,runtime,target in targets:
+                        if target!=CAPTURE or runtime not in ('python','python3'):
+                            continue
+                        if any(part.split() in ([runtime,CAPTURE,name,entry],[runtime,'-B',CAPTURE,name,entry])
+                               for part in command.split('&&')):
+                            matches[key]='literal-capture-entry'
+        pins={path:regular[path] for path in (*owners,entry)}
+        if 'literal-capture-entry' in matches.values():
+            pins[CAPTURE]=regular[CAPTURE]
+        for role,paths in (('fixture-entry',[entry]),('declared-source',fixture['sources']),
+                           ('declared-dependency',fixture['dependencies'])):
+            for path in sorted(set(paths)&regular.keys()):
+                uses[path].append(dict(fixture=name,gate=gate,role=role,revision=regular[path],
+                    state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins))
+    return dict(uses)

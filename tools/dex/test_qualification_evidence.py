@@ -233,3 +233,56 @@ class QualificationEvidenceTests(unittest.TestCase):
                 self.assertEqual(proof['gate'],'example')
                 with self.assertRaisesRegex(ValueError,'must exercise'):
                     qualified_remediation(Path('.'),view,root,repair,[{'path':'wrong.py'}])
+
+
+class QualificationUseDeclarationsTests(unittest.TestCase):
+    def test_qualification_declarations_bind_exact_paths_without_executing(self):
+        from cohort_packet import RELEASE_MANIFEST
+        from qualification_evidence import CATALOG
+        from role_obligations import CAPTURE, declared_file_uses
+        from snapshot import git, snapshot
+
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo=Path(temp.name)
+        for command in (('init','-q'),('config','user.name','Fixture'),('config','user.email','fixture@example.invalid'),
+                        ('config','core.autocrlf','false')):
+            git(repo,*command)
+
+        entry,source,dependency='checks/entry.py','store/recovery.py','store/contract.json'
+        unlisted='another/recovery.py'
+        fixture=dict(entry=entry,gate='recovery',collector='python',sources=[source],dependencies=[dependency])
+        docs={
+            CATALOG: canonical(dict(schema='eveos.dex.qualification-observations.v1',fixtures={'recover':fixture})),
+            RELEASE_MANIFEST: canonical(dict(schema='eveos.qualification-manifest.v3',
+                gates=[dict(id='recovery',script='recover',legacyScript='legacy')])),
+            'package.json': canonical(dict(scripts={'recover':f'python -B {CAPTURE} recover {entry}',
+                                                'legacy':f'python {entry}'})),
+            **{path:b'raise RuntimeError("must not execute")\n' for path in (entry,source,dependency,unlisted,CAPTURE)},
+        }
+        for name,body in docs.items():
+            path=repo/name
+            path.parent.mkdir(exist_ok=True,parents=True)
+            path.write_bytes(body)
+        git(repo,'add','.')
+        git(repo,'commit','-qm','Register recovery fixture')
+        commit,_,entries=snapshot(repo)
+        uses=declared_file_uses(repo,commit,entries)
+        self.assertEqual({path:items[0]['role'] for path,items in uses.items()},
+                         {entry:'fixture-entry',source:'declared-source',dependency:'declared-dependency'})
+        for path,items in uses.items():
+            witness,=items
+            self.assertEqual(witness['gateCommands'],{'legacy':'literal-entry','recover':'literal-capture-entry'})
+            self.assertEqual(witness['state'],'REGISTERED_NOT_EXECUTION')
+            self.assertEqual(witness['revision'],git(repo,'rev-parse',f'{commit}:{path}').decode().strip())
+            self.assertIn(CAPTURE,witness['bindings'])
+        (repo/'package.json').write_bytes(canonical(dict(scripts={
+            'recover':f'python -B {CAPTURE} different {entry}',
+            'legacy':f'node script.js "{entry}"'})))
+        git(repo,'add','package.json')
+        git(repo,'commit','-qm','Keep declaration but remove recognized invocation')
+        next_commit,_,next_entries=snapshot(repo)
+        witness,=declared_file_uses(repo,next_commit,next_entries)[source]
+        self.assertEqual(witness['gateCommands'],{})
+        self.assertNotIn(CAPTURE,witness['bindings'])
+        self.assertEqual(declared_file_uses(repo,commit,entries),uses)

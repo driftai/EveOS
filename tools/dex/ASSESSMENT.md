@@ -131,6 +131,14 @@ to their tracked source. This supplies evidence about option spelling.
 Command execution, dynamic registration and instruction accuracy retain separate scope.
 
 A verified statement witness can also establish an active file use for Dead File.
+The advisory cell and retirement queries also show exact tracked qualification
+declarations separately from existing use witnesses. A fixture entry, listed
+source or dependency can warrant preservation even without a measured statement
+hit. A literal gate invocation is written wiring, not execution; a registration
+without recognized wiring does not establish a functioning fixture. The query
+does not infer file use from a capture prefix, a similar basename, or a general
+script reference. Missing evidence, including for external operators or
+historical consumers, remains unknown and cannot authorize retirement.
 This affirmative observation is tied to the registered fixture and exact file
 revision. Unobserved execution alone leaves file usage unresolved.
 
