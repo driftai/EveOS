@@ -14,9 +14,7 @@ from workbench import BASE, TREE, canonical, require, sha
 HISTORICAL_LITERAL_SOURCE_LIMIT = 64
 
 
-def index_delta(repo, base=BASE):
-    # --cached excludes intent-to-add entries and never reads worktree content.
-    raw = git(repo, 'diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z', base, '--')
+def decode_delta(raw):
     parts = raw.split(b'\0')
     require(parts[-1]==b'' and len(parts)%2==1, 'Invalid index diff')
     result={}
@@ -26,9 +24,46 @@ def index_delta(repo, base=BASE):
         p=path.decode('utf-8',errors='strict')
         require(p not in result,'Duplicate staged path')
         result[p]=dict(oldMode=before[1:],newMode=after,oldOid=old,newOid=new,status=status)
-    # Check unmerged entries independently even when no raw diff is produced.
-    require(not git(repo,'ls-files','--unmerged','-z'),'Unmerged index')
     return result
+
+
+def index_delta(repo, base=BASE):
+    # --cached excludes intent-to-add entries and never reads worktree content.
+    raw = git(repo,'diff','--cached','--raw','--no-abbrev','--no-renames','-z',base,'--')
+    require(not git(repo,'ls-files','--unmerged','-z'),'Unmerged index')
+    return decode_delta(raw)
+
+
+def reconcile_committed_preview(repo, earlier, current, comparison, path, digest):
+    """Relate a pinned provisional preview to Git without consuming its conclusions."""
+    import json
+    from cell_review import HEX, read_bounded, unique_fields
+    require(HEX.fullmatch(digest),'An exact staged preview SHA-256 is required')
+    raw=read_bounded(path.absolute())
+    require(sha(raw)==digest,'Staged preview digest differs')
+    stage=json.loads(raw,object_pairs_hook=unique_fields)
+    require(stage.get('schema')=='eveos.dex.index-admission-preview.v1'
+            and (stage.get('base'),stage.get('baseTree'),stage.get('scorecardSha256'),stage.get('ledgerSha256'))
+                ==(earlier.commit,earlier.tree,earlier.scorecard_sha256,earlier.summary['ledgerSha256'])
+            and stage.get('qualification')=='NOT_QUALIFIED' and stage.get('identityIssuance')=='DRAFT_NOT_ISSUED',
+            'Staged preview does not bind the exact predecessor or has non-provisional status')
+    staged=stage.get('indexDeltaFingerprint')
+    require(isinstance(staged,str) and HEX.fullmatch(staged),'Invalid staged delta fingerprint')
+    parents=git(repo,'rev-list','--parents','-n','1',current.commit).decode('ascii').split()
+    base=dict(previewSha256=digest,stagedDeltaSha256=staged,qualificationCarried=False,
+              identityCarried=False,committedReassessmentSource='EXACT_COMMITTED_COMPARISON')
+    if parents!=[current.commit,earlier.commit]:
+        return dict(**base,state='NOT_A_DIRECT_LINEAR_SUCCESSOR')
+    committed=decode_delta(git(repo,'diff-tree','--no-commit-id','-r','--raw','--no-abbrev','--no-renames','-z',
+                               earlier.commit,current.commit,'--'))
+    fingerprint=sha(canonical(committed))
+    state=('NO_STAGED_CHANGES' if staged==sha(canonical({})) else
+           'EXACT_STAGED_DELTA_COMMITTED' if staged==fingerprint else 'COMMITTED_DELTA_DIFFERS')
+    staged_ids={row['id'] for row in stage['affectedCandidates'] if row['id'] in earlier.rows}
+    real_ids={row['id'] for row in comparison['candidateImpacts']}
+    return dict(**base,state=state,committedDeltaSha256=fingerprint,candidateOverlapAuthority='NONE',
+                previewExistingCandidates=len(staged_ids),sharedCandidateIds=len(staged_ids & real_ids),
+                previewOnly=len(staged_ids-real_ids),committedOnly=len(real_ids-staged_ids))
 
 
 def preview(repo, w):

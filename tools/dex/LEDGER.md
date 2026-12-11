@@ -97,6 +97,14 @@ birth and an uninterrupted same-path, same-mode history to the verified tip.
 Asserted ancestry or unsupported lineage requires explicit review, even with
 pinned draft bytes. A verified simple birth remains draft-only.
 
+To correlate a saved current `plan-index` preview with a later direct linear
+commit, pass `--staged-preview <json> <sha256>` to the existing `compare-advisory`
+command. It matches the pinned predecessor scorecard and ledger and compares
+the provisional index delta against the actual committed Git delta. Candidate
+overlap is routing information only; the committed comparison is recomputed and
+no provisional identity, review, or qualification is carried. An empty index
+or a non-direct successor is reported separately.
+
 When a pinned scorecard includes verified producer cohorts, staged preview and
 committed advisory comparison list unchanged cells whose declared assessment inputs or bundled runtime
 receipt inputs changed. A historical row lacking projected provenance is

@@ -171,6 +171,7 @@ def main():
             command.add_argument('--prior-scorecard',type=Path,required=True)
             command.add_argument('--prior-ref',required=True)
             command.add_argument('--prior-sha256')
+            command.add_argument('--staged-preview',nargs=2,metavar=('FILE','SHA256'))
         elif name=='benchmark-advisory':
             command.add_argument('--queries',type=Path,required=True)
         elif name=='review-advisory':
@@ -308,6 +309,10 @@ def main():
         elif args.command=='compare-advisory':
             earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
             result=compare(args.repo,earlier,view)
+            if args.staged_preview:
+                from index_admission import reconcile_committed_preview
+                artifact,digest=args.staged_preview
+                result['stagedToCommitted']=reconcile_committed_preview(args.repo,earlier,view,result,Path(artifact),digest)
             result['advisoryPeerCount']=len(result['advisoryPeers'])
             continuity=result['nativeContractContinuity']
             continuity['observations']=continuity['observations'][:args.limit]

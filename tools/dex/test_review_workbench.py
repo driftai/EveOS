@@ -10,6 +10,76 @@ class Tests(unittest.TestCase):
         self.p=dict(groupId='g',kind='exact-object',partition='source',priority=True,members=[dict(id='a',path='a.js',revision='r1'),dict(id='b',path='b.js',revision='r2')]);self.p['packetFingerprint']=sha(canonical(self.p))
         self.c=dict(groupId='g',packetFingerprint=self.p['packetFingerprint'],disposition='EXTRACTION_CANDIDATE',reviewer='fixture',rationale='Review needed for all consumers before extraction.',sources=[dict(path='a.js',revision='r1'),dict(path='b.js',revision='r2')])
         self.cells={i:dict(id=i,path=i+'.js',revision='r'+str(j),mode='100644',category='source-candidate',evidenceFingerprint='ev'+i,evidence={'groups':['g'] if i!='c' else []}) for j,i in enumerate('abc',1)}
+    def test_staged_fingerprint_is_reconciled_with_the_actual_direct_commit(self):
+        from types import SimpleNamespace
+        from awareness import build_graph
+        from index_admission import preview_index, reconcile_committed_preview
+        from ledger import seed
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+        from uuid import NAMESPACE_URL, uuid5
+
+        fixture=GenesisContract('test_complete_snapshot')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        repo=fixture.root
+        base,tree,entries=snapshot(repo)
+        ids={entry.path:str(uuid5(NAMESPACE_URL,entry.path)) for entry in entries}
+        ledger=seed(base,tree,entries,ids)
+        graph=build_graph(repo,base,ledger,None)
+        earlier=SimpleNamespace(commit=base,tree=tree,graph=graph,rows={cid:{} for cid in ids.values()},
+                                scorecard_sha256='a'*64,summary={'ledgerSha256':'b'*64})
+        path='tools/demo/a.js'
+        fixture.write(path,b'export const a = 2;\n')
+        fixture.git('add',path)
+        preview=preview_index(repo,earlier,base,tree)
+        self.assertEqual(preview['stagedChanges'],1)
+        fixture.git('restore','--staged',path)
+        withdrawn=preview_index(repo,earlier,base,tree)
+        self.assertEqual(withdrawn['stagedChanges'],0)
+        fixture.git('add',path)
+        artifact=fixture.base/'staged-preview.json'
+        preview.update(scorecardSha256=earlier.scorecard_sha256,ledgerSha256=earlier.summary['ledgerSha256'])
+        raw=canonical(preview)
+        artifact.write_bytes(raw)
+        # Only the index is committed; a competing worktree value must not be used.
+        fixture.write(path,b'export const a = 3;\n')
+        fixture.git('commit','-qm','Exact staged tree')
+        exact=SimpleNamespace(commit=fixture.head())
+        comparison=dict(candidateImpacts=[dict(id=ids[path])])
+        matched=reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(raw))
+        self.assertEqual(matched['state'],'EXACT_STAGED_DELTA_COMMITTED')
+        self.assertEqual(matched['stagedDeltaSha256'],matched['committedDeltaSha256'])
+        self.assertFalse(matched['qualificationCarried'])
+        self.assertFalse(matched['identityCarried'])
+        self.assertEqual(matched['candidateOverlapAuthority'],'NONE')
+        withdrawn.update(scorecardSha256=earlier.scorecard_sha256,ledgerSha256=earlier.summary['ledgerSha256'])
+        empty=canonical(withdrawn)
+        artifact.write_bytes(empty)
+        cleared=reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(empty))
+        self.assertEqual(cleared['state'],'NO_STAGED_CHANGES')
+        artifact.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError,'Staged preview digest differs'):
+            reconcile_committed_preview(repo,earlier,exact,comparison,artifact,'0'*64)
+
+        fixture.git('restore','--worktree',path)
+        fixture.git('checkout','-q','--detach',base)
+        fixture.write(path,b'export const a = 4;\n')
+        fixture.git('add',path)
+        fixture.git('commit','-qm','Different direct tree')
+        other=SimpleNamespace(commit=fixture.head())
+        differs=reconcile_committed_preview(repo,earlier,other,comparison,artifact,sha(raw))
+        self.assertEqual(differs['state'],'COMMITTED_DELTA_DIFFERS')
+        self.assertNotEqual(differs['stagedDeltaSha256'],differs['committedDeltaSha256'])
+        fixture.git('commit','--allow-empty','-qm','Subsequent successor')
+        later=SimpleNamespace(commit=fixture.head())
+        result=reconcile_committed_preview(repo,earlier,later,comparison,artifact,sha(raw))
+        self.assertEqual(result['state'],'NOT_A_DIRECT_LINEAR_SUCCESSOR')
+        forged=canonical(dict(preview,qualification='PASS'))
+        artifact.write_bytes(forged)
+        with self.assertRaisesRegex(ValueError,'non-provisional status'):
+            reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(forged))
+
     def test_stable_adverse_watch_survives_unchanged_successor_and_reopens_only_changed_owner(self):
         from advisory_health import independent_review_continuity, retain_pending_independent_reviews
         kind='contract-divergence'
