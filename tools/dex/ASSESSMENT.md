@@ -229,15 +229,11 @@ and keeps the same case in reload and second-tab evidence separate. Legacy
 count-only receipts or missing detail do not gain names. These are producer
 observations, not proof of execution for every input, complete dependency or
 supported-environment coverage, a semantic denominator, or independent qualification.
-The evidence summary also binds the running intake, route resolver and report
-adapter by normalized SHA-256 and compares them with the assessed Git objects.
-A newer interpretation of sealed older evidence is explicitly cross-revision;
-it does not replace historical qualification or renew that assessment.
-When an instrumented native-selection receipt contains request containment,
-the reader rechecks the mounted routes and phase counters through the exact
-fixture owners. It reports only intercepted browser HTTP decisions. Missing
-exact fixture owners leave this observation unverified; older count-only
-receipts do not acquire a containment claim.
+The summary compares the named intake, population, route and report evaluators by normalized SHA-256
+against the assessed Git objects. A cross-revision interpretation does not renew historical qualification.
+Optional native-selection detail is rechecked against its exact owners: containment is intercepted browser HTTP only,
+and initial script responses bind historical route digests in DOM order, not response timing, CDP execution or cold bodies.
+Missing optional detail supplies no claim, and unavailable exact owners leave that observation unverified.
 
 ## Cohort review and admission
 

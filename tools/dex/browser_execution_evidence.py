@@ -83,7 +83,57 @@ def native_request_containment(repo, binding, report):
     return dict(scope='INTERCEPTED_BROWSER_HTTP_ONLY', driverObject=exact[DRIVER]['oid'], phases=phases)
 
 
-def named_outcomes(raw, lane, expected_names, expected_count, *, containment=None):
+def native_initial_script_responses(repo, binding, report):
+    """Revalidate initial response body digests, separately from CDP and containment."""
+    from cohort_populations import BROWSER_RUNNER, PopulationEvaluatorUnavailable, require_evaluator, storage_inventory
+
+    lane = 'selection-native'
+    require(report.get('lane') == binding.get('lane') == lane, 'Unexpected initial served script lane')
+    responses = report.get('initialScriptResponses')
+    if responses is None:
+        return dict(scope='UNAVAILABLE_NO_INITIAL_SCRIPT_RESPONSES')
+    exact = {row['path']: row for row in binding['entries']}
+    try:
+        require_evaluator(repo, exact, BROWSER_RUNNER)
+        fixture, registered = storage_inventory(repo, exact)
+    except PopulationEvaluatorUnavailable:
+        return dict(scope='UNVERIFIED_EXACT_FIXTURE_OWNER_UNAVAILABLE')
+    initialization = report.get('initialization')
+    try:
+        fixture.check_browser_initialization(registered, lane, initialization)
+    except (TypeError, RuntimeError) as error:
+        raise ValueError('Invalid initial served script initialization witness') from error
+    routes = fixture.browser_scripts(registered, lane)
+    require(isinstance(responses,list) and len(responses)==len(routes)
+            and all(isinstance(row,dict) for row in responses)
+            and [row.get('route') for row in responses]==initialization['scriptOrder'],
+            'Initial served script responses do not match the exact initialization order')
+    computed, signature_routes = {}, []
+    for row in responses:
+        path = routes[row['route']]
+        item = exact.get(path)
+        require(row.get('path')==path and item and item.get('mode') in ('100644','100755')
+                and {'route','path','sha256'}<=row.keys()<={'route','path','sha256','chromiumStrippedUtf8Signature'}
+                and ('chromiumStrippedUtf8Signature' not in row or row['chromiumStrippedUtf8Signature'] is True),
+                'Initial served script response has an unsupported binding')
+        oid = item['oid']
+        if oid not in computed:
+            source = git(repo,'cat-file','blob',oid)
+            computed[oid] = sha(source), source.startswith(b'\xef\xbb\xbf')
+        digest, has_signature = computed[oid]
+        wire_signature = row.get('chromiumStrippedUtf8Signature') is True
+        require(row['sha256']==digest and (not wire_signature or has_signature),
+                'Initial served script digest does not match the exact historical source')
+        if wire_signature:
+            signature_routes.append(row['route'])
+    return dict(scope='INITIAL_BROWSER_SCRIPT_RESPONSES_ONLY', routeCount=len(responses),
+                browserExposedDigestCount=len(responses)-len(signature_routes),
+                reportedSignatureWireReadRoutes=signature_routes, orderBasis='REPORTED_DOM_SCRIPT_ORDER',
+                responseSha256=sha(canonical(responses)),
+                captureOwnerObject=exact[BROWSER_RUNNER]['oid'])
+
+
+def named_outcomes(raw, lane, expected_names, expected_count, *, containment=None, initial_responses=None):
     """Present reported case names in their phases, not as semantic coverage."""
     report = json.loads(raw,object_pairs_hook=unique_fields)
     require(isinstance(report,dict) and report.get('lane')==lane and report.get('pageErrors')==[],
@@ -112,6 +162,8 @@ def named_outcomes(raw, lane, expected_names, expected_count, *, containment=Non
     result = dict(phases=named, scope='REPORTED_CASES_ONLY')
     if 'requestContainment' in report and containment is not None:
         result['requestContainment'] = containment(report)
+    if 'initialScriptResponses' in report and initial_responses is not None:
+        result['initialScriptResponses'] = initial_responses(report)
     return result
 
 

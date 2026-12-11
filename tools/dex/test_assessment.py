@@ -30,8 +30,9 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
         self.assertEqual([p for p,row in changed['evaluators'].items() if not row['matchesAssessedSnapshot']],[POPULATIONS])
 
     def test_containment_reuses_exact_fixture_owners_without_renewing_coverage(self):
-        from browser_execution_evidence import DRIVER, native_request_containment
-        from cohort_populations import INVENTORY, ROUTE_POLICY, storage_inventory
+        from browser_execution_evidence import DRIVER, named_outcomes, native_initial_script_responses, native_request_containment
+        from cohort_populations import BROWSER_RUNNER, INVENTORY, ROUTE_POLICY, storage_inventory
+        from cell_review import canonical, sha
         from snapshot import git
 
         source = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
             repo = Path(scratch)
             git(repo, 'init', '--template=')
             exact = {}
-            for name in (DRIVER, ROUTE_POLICY, INVENTORY):
+            for name in (DRIVER, ROUTE_POLICY, INVENTORY, BROWSER_RUNNER):
                 dst = repo / name
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes((source / name).read_bytes())
@@ -66,6 +67,46 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
                     if broken == 'outside': bad['requestContainment']['phases'][0]['blocked'] = 1
                     if broken == 'lane': bad['lane'] = 'store'
                     native_request_containment(repo,binding,bad)
+            routes=fixture.browser_scripts(inventory,lane)
+            bodies=[]
+            for prefix in (b'\xef\xbb\xbf',b''):
+                body=prefix+b'const observed = 1;\n'
+                (repo/'body.js').write_bytes(body)
+                bodies.append((git(repo,'hash-object','-w','body.js').decode().strip(),sha(body)))
+            responses=[]
+            for index,route in enumerate(order):
+                oid,digest=bodies[bool(index)]
+                path=routes[route]
+                exact[path]=dict(path=path,oid=oid,mode='100644')
+                responses.append(dict(route=route,path=path,sha256=digest))
+            responses[0]['chromiumStrippedUtf8Signature']=True
+            report['initialScriptResponses']=responses
+            binding['entries']=list(exact.values())
+            proof=native_initial_script_responses(repo,binding,report)
+            self.assertEqual((proof['scope'],proof['browserExposedDigestCount'],proof['reportedSignatureWireReadRoutes']),
+                             ('INITIAL_BROWSER_SCRIPT_RESPONSES_ONLY',len(order)-1,[order[0]]))
+            self.assertEqual(proof['orderBasis'],'REPORTED_DOM_SCRIPT_ORDER')
+            named=dict(report,status='QUALIFIED',pageErrors=[],rows=[dict(name='warm',**{'pass':True})])
+            def project(value): return native_initial_script_responses(repo,binding,value)
+            def read_back(value): return named_outcomes(canonical(value),lane,['warm'],1,initial_responses=project)
+            self.assertEqual(read_back(named)['initialScriptResponses'],proof)
+            del named['initialScriptResponses']
+            self.assertNotIn('initialScriptResponses',read_back(named))
+            self.assertEqual(native_initial_script_responses(repo,binding,dict(report,initialScriptResponses=None)),
+                             dict(scope='UNAVAILABLE_NO_INITIAL_SCRIPT_RESPONSES'))
+            for broken in ('order','missing','path','digest','signature'):
+                with self.subTest(broken=broken), self.assertRaisesRegex(ValueError,'Initial served script'):
+                    bad=copy.deepcopy(report)
+                    received=bad['initialScriptResponses']
+                    if broken=='order': received[:2]=received[1::-1]
+                    if broken=='missing': received.pop()
+                    if broken=='path': received[0]['path']=received[1]['path']
+                    if broken=='digest': received[0]['sha256']=received[1]['sha256']
+                    if broken=='signature': received[1]['chromiumStrippedUtf8Signature']=True
+                    native_initial_script_responses(repo,binding,bad)
+            exact[BROWSER_RUNNER]['oid']=exact[routes[order[-1]]]['oid']
+            self.assertEqual(native_initial_script_responses(repo,binding,report),
+                             dict(scope='UNVERIFIED_EXACT_FIXTURE_OWNER_UNAVAILABLE'))
             (repo / DRIVER).write_text('# different assessed fixture owner\n',encoding='utf-8')
             exact[DRIVER]['oid'] = git(repo,'hash-object','-w',DRIVER).decode().strip()
             self.assertEqual(native_request_containment(repo,binding,report),
