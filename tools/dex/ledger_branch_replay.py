@@ -9,7 +9,9 @@ from cell_review_policy import read_json
 SUMMARY = 'summary.json'
 LEDGER = 'identity-ledger-draft.json'
 EVENTS = 'lineage-advance-events.json'
+MERGE_EVENTS = 'lineage-merge-events.json'
 MAX_STEPS_PER_BRANCH = 32
+MAX_TOTAL_STEPS = 64
 OBJECT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 
 
@@ -30,15 +32,72 @@ def declarations(data):
     return moves, restores
 
 
-def verify_side(repo, base, base_pin, expected, tip_pin, steps):
+def local_ref(root, value):
+    require(isinstance(value,str) and value and '\\' not in value and ':' not in value,
+            'Merge replay references must be relative to the pinned plan')
+    relative = Path(value)
+    require(not relative.is_absolute() and '..' not in relative.parts and relative.parts,
+            'Merge replay reference leaves the plan directory')
+    path = root / relative
+    require(path.resolve() == path.absolute(), 'Merge replay reference must not be redirected')
+    return path
+
+
+def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget):
+    from ledger_genesis import merge_edge
+
+    plan = read_json(plan_file,plan_pin)
+    require(set(plan)=={'schema','packet','summarySha256','left','right','steps'} and
+            plan['schema']=='eveos.dex.merge-replay-plan.v1', 'Invalid merge replay plan')
+    root = plan_file.parent
+    directory = local_ref(root,plan['packet'])
+    pin = plan['summarySha256']
+    summary = read_json(directory / SUMMARY,pin)
+    require(isinstance(summary.get('commit'),str) and OBJECT.fullmatch(summary['commit']),
+            'Merge replay commit must be an exact Git object')
+    pins = summary.get('inputLedgerSha256')
+    require(isinstance(pins,dict) and set(pins)=={'base','left','right'} and pins['base']==digest and
+            summary.get('base')==prior['commit'], 'Merge replay is disconnected from the preceding pinned draft')
+    steps = plan['steps']
+    require(isinstance(steps,list) and len(steps)<=2*MAX_STEPS_PER_BRANCH,
+            'Invalid merge replay step population')
+    parents = []
+    for step in steps:
+        require(isinstance(step,dict) and set(step)=={'side','packet','sha256'} and
+                step['side'] in ('left','right'), 'Invalid merge parent step')
+        artifact = local_ref(root,step['packet'])
+        require(artifact.is_dir(), 'Nested merge replay supports linear parent packets only')
+        parents.append((step['side'],artifact,step['sha256']))
+    require({step[0] for step in parents}=={'left','right'},
+            'Merge replay requires complete proofs for both parents')
+    packet,generated = merge_edge(repo,prior_path,local_ref(root,plan['left']),local_ref(root,plan['right']),
+                                  summary['commit'],input_pins=tuple(pins[k] for k in ('base','left','right')),
+                                  branch_steps=parents,replay_budget=budget,allow_merge_steps=False)
+    require(sha(packet[SUMMARY])==pin,'Merge replay summary does not match native recomputation')
+    for name in (LEDGER,MERGE_EVENTS):
+        require(packet[name]==read_bounded(directory / name),'Merge replay output differs: '+name)
+    return (json.loads(packet[LEDGER]),directory / LEDGER,
+            dict(kind='merge',commit=generated['commit'],tree=generated['tree'],planSha256=plan_pin,
+                 summarySha256=pin,priorLedgerSha256=digest,ledgerSha256=generated['ledgerSha256']))
+
+
+def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps):
     # Delayed import retains the native ledger/cell-review module ownership.
     from ledger_genesis import advance_edge
 
-    prior, digest, proofs = base, base_pin, []
+    prior, prior_path, digest, proofs = base, base_path, base_pin, []
     for folder, pin in steps:
+        require(budget[0]>0,'Total branch replay step budget exceeded')
+        budget[0]-=1
         directory = Path(folder).absolute()
         require(not directory.resolve().is_relative_to(repo.resolve()),
                 'Branch step evidence must be outside the checkout')
+        if directory.is_file():
+            require(allow_merge_steps,'Nested merge replay supports linear parent packets only')
+            prior,prior_path,proof = verify_merge_step(repo,directory,pin,prior,prior_path,digest,budget)
+            digest = proof['ledgerSha256']
+            proofs.append(proof)
+            continue
         summary = read_json(directory / SUMMARY, pin)
         require(isinstance(summary.get('commit'), str) and OBJECT.fullmatch(summary['commit']),
                 'Branch step commit must be an exact Git object')
@@ -57,18 +116,20 @@ def verify_side(repo, base, base_pin, expected, tip_pin, steps):
         digest = generated['ledgerSha256']
         proofs.append(dict(commit=generated['commit'], tree=generated['tree'], summarySha256=pin,
                            priorLedgerSha256=generated['priorLedgerSha256'], ledgerSha256=digest))
-        prior = current
+        prior,prior_path = current,directory / LEDGER
     require(prior == expected and digest == tip_pin,
             'Branch replay does not reach the exact pinned tip ledger')
     return proofs
 
 
-def verify_branch_replays(repo, base, sides, digests, witnesses):
+def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, budget=None, allow_merge_steps=True):
+    if budget is None:
+        budget = [MAX_TOTAL_STEPS]
     grouped = {'left': [], 'right': []}
     for label, folder, pin in witnesses:
         require(label in grouped, 'Invalid branch step witness side')
         require(len(grouped[label]) < MAX_STEPS_PER_BRANCH, 'Branch step limit exceeded')
         grouped[label].append((folder, pin))
-    return {label: verify_side(repo, base, digests['base'], side, digests[label], grouped[label])
+    return {label: verify_side(repo,base,base_path,digests['base'],side,digests[label],grouped[label],budget,allow_merge_steps)
             for label, side in zip(('left', 'right'), sides) if grouped[label]}
 

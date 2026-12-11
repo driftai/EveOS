@@ -76,7 +76,7 @@ def main():
     merge.add_argument('--restoration',action='append',nargs=5,default=[],
                        metavar=('SIDE','ID','PATH','DRAFT','SHA256'),help='Explicit witness for exact restoration before revision')
     merge.add_argument('--branch-move',action='append',nargs=3,default=[],metavar=('SIDE','ID','COMMIT'))
-    merge.add_argument('--branch-step',action='append',nargs=3,default=[],metavar=('SIDE','PACKET','SUMMARY_SHA256'))
+    merge.add_argument('--branch-step',action='append',nargs=3,default=[],metavar=('SIDE','PACKET_OR_PLAN','SHA256'))
     advance = sub.add_parser('advance-ledger-draft')
     for name in ('repo','prior-ledger','out'):
         advance.add_argument('--'+name,type=Path,required=True)

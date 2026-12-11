@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 import uuid
 
 from ledger import seed, transition
@@ -334,6 +335,101 @@ class ComposedRestoration(unittest.TestCase):
                                  'HEAD', fx.base / 'post-merge-restoration', restorations=[(reserved,target)])
         self.assertEqual(reopened['events'], {'restore':1})
         self.assertEqual(reopened['identityIssuance'], 'DRAFT_NOT_ISSUED')
+
+
+class NestedPacketComposition(unittest.TestCase):
+    def test_verified_nested_packet_can_feed_a_later_linear_restoration(self):
+        fx = test_dex.GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        old,target = 'tools/demo/a.js','tools/demo/revived.js'
+        original_bytes = (fx.root / old).read_bytes()
+        later_bytes = b'export const later_frozen = 7;\n'
+        initial = snapshot(fx.root)
+        identities = {entry.path:str(uuid.uuid4()) for entry in initial[2]}
+        uid = identities[old]
+        genesis = seed(*initial,identities)
+        fx.git('rm','-q','--',old)
+        fx.git('commit','-qm','Retire the common identity')
+        base,_ = transition(genesis,*snapshot(fx.root))
+        base_file = fx.base / 'base.json'
+        base_file.write_bytes(canonical(base))
+
+        def digest(file):
+            return hashlib.sha256(file.read_bytes()).hexdigest()
+
+        def advance(label, prior, path, data, restores=()):
+            if data is None:
+                fx.git('rm','-q','--',path)
+            else:
+                fx.write(path,data)
+                fx.git('add','--',path)
+            fx.git('commit','-qm',label)
+            out = fx.base / label
+            advance_draft(fx.root,prior,digest(prior),'HEAD',out,restorations=restores)
+            return out / 'identity-ledger-draft.json'
+
+        restored = advance('restore-original',base_file,target,original_bytes,[(uid,target)])
+        revised = advance('revise-restored',restored,target,later_bytes)
+        re_retired = advance('retire-revised',revised,target,None)
+        nested_left = json.loads(re_retired.read_bytes())
+        fx.git('switch','-q','--detach',base['commit'])
+        nested_right = advance('inner-right',base_file,'tools/demo/b.js',b'export const inner = 2;\n')
+        fx.git('merge','--no-ff','-qm','Merge both verified inner parents',nested_left['commit'])
+        inner = fx.base / 'inner-merge'
+        traces = [('left',p.parent,digest(p.parent / 'summary.json')) for p in (restored,revised,re_retired)]
+        traces.append(('right',nested_right.parent,digest(nested_right.parent / 'summary.json')))
+        reconcile_branches(fx.root,base_file,re_retired,nested_right,'HEAD',inner,branch_steps=traces,
+                           input_pins=tuple(map(digest,(base_file,re_retired,nested_right))))
+        plan = {'schema':'eveos.dex.merge-replay-plan.v1','packet':inner.name,
+                'summarySha256':digest(inner / 'summary.json'),
+                'left':re_retired.relative_to(fx.base).as_posix(),'right':nested_right.relative_to(fx.base).as_posix(),
+                'steps':[{'side':side,'packet':folder.name,'sha256':pin} for side,folder,pin in traces]}
+        plan_file = fx.base / 'inner-plan.json'
+        plan_file.write_bytes(canonical(plan))
+        after = advance('restore-after-inner-merge',inner / 'identity-ledger-draft.json',target,later_bytes,[(uid,target)])
+        left = json.loads(after.read_bytes())
+        fx.git('switch','-q','--detach',base['commit'])
+        right = advance('outer-right',base_file,'docs/README.md',b'# Independent outer change\n')
+        fx.git('merge','--no-ff','-qm','Merge nested proof with outer side',left['commit'])
+        outer = snapshot(fx.root)[0]
+
+        def verify(label, common=base_file, *, error=None):
+            paths = (common,after,right)
+            pins = tuple(map(digest,paths))
+            steps = [('left',plan_file,digest(plan_file)),('left',after.parent,digest(after.parent / 'summary.json'))]
+            out = fx.base / label
+            if error:
+                with self.assertRaisesRegex(ValueError,error):
+                    reconcile_branches(fx.root,*paths,outer,out,input_pins=pins,branch_steps=steps)
+                self.assertFalse(out.exists())
+                return
+            return reconcile_branches(fx.root,*paths,outer,out,input_pins=pins,branch_steps=steps)
+
+        result = verify('outer-verified')
+        self.assertEqual(result['branchReplayWitnesses']['left'][0]['kind'],'merge')
+        self.assertEqual(result['branchReplayWitnesses']['left'][0]['planSha256'],digest(plan_file))
+        self.assertEqual(result['identityIssuance'],'DRAFT_NOT_ISSUED')
+        substituted = inner / 'identity-ledger-draft.json'
+        raw = substituted.read_bytes()
+        substituted.write_bytes(raw + b' ')
+        verify('bad-inner-ledger',error='Merge replay output differs')
+        substituted.write_bytes(raw)
+        events = inner / 'lineage-merge-events.json'
+        raw_events = events.read_bytes()
+        events.write_bytes(raw_events + b' ')
+        verify('bad-inner-events',error='Merge replay output differs')
+        events.write_bytes(raw_events)
+        with patch('ledger_branch_replay.MAX_TOTAL_STEPS',2):
+            verify('bounded-proof-cost',error='Total branch replay step budget exceeded')
+        other_base = fx.base / 'alternate-common.json'
+        other_base.write_bytes(base_file.read_bytes() + b' ')
+        verify('disconnected',other_base,error='disconnected from the preceding pinned draft')
+        plan_file.write_bytes(canonical(dict(plan,steps=plan['steps'][:-1])))
+        verify('missing-parent',error='complete proofs for both parents')
+        deeper = dict(plan['steps'][0],packet=plan_file.name)
+        plan_file.write_bytes(canonical(dict(plan,steps=[deeper,*plan['steps'][1:]])))
+        verify('deeper-plan',error='supports linear parent packets only')
 
 
 if __name__ == '__main__':

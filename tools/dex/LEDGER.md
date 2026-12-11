@@ -62,8 +62,17 @@ being revised, retired and restored again from its latest verified frozen object
 If the side ends retired, only a complete replay can carry its changed
 retirement record into the draft merge; a later advance can restore that exact object.
 Do not mix replay packets with individual witnesses on the same side. Gaps,
-forged transition records, nested merge edges and mismatched branch tips remain
-held. A complete replay proves draft history only, not issuance or admission.
+forged transition records and mismatched branch tips remain held.
+
+A bounded merge step can use `--branch-step SIDE PLAN PLAN_SHA256` instead
+of a linear packet. The JSON plan has schema `eveos.dex.merge-replay-plan.v1`,
+relative `packet` directory, `summarySha256`, relative `left` and `right`
+parent draft paths, and `steps` entries with `side`, relative `packet` and
+`sha256`. All references stay in the plan directory. Both parents must replay
+from the preceding pinned common draft with linear packets. Recompute and
+match the native merge summary, ledger, and events; the resulting pinned draft
+may feed the next linear advance. Deeper recursive plans remain held. The
+whole replay allows at most 64 steps and at most 32 per branch. A complete replay proves draft history only, not issuance or admission.
 
 A retirement first claimed on one side must bind that branch's exact removal
 commit, previous file mode and blob, and uninterrupted path history since the
