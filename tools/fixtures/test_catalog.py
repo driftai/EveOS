@@ -75,6 +75,23 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(sealed['browserReportSha256'],digest)
                 self.assertEqual(sealed.get('executionReportSha256'),digest if instrumented else None)
 
+    def test_native_request_containment_requires_every_owned_phase(self):
+        from drive import check_native_request_containment
+        labels = ('main', 'cold-restart', 'cold-knowledge-resume', 'cold-audio-interrupt',
+                  'cold-audio-resume', 'cold-archive-cold')
+        phases = [dict(label=label, continued=3, blocked=0) for label in labels]
+        report = dict(initialization=dict(scriptOrder=['/idb.js','/probe.js']),
+                      statementExecution=dict(phases=[dict(label=label) for label in labels]),
+                      requestContainment=dict(schema=1,scope='intercepted-browser-http',phases=phases))
+        check_native_request_containment(report)
+        for altered in (phases[:-1], [phases[1], phases[0], *phases[2:]],
+                        [dict(phases[0],continued=True), *phases[1:]],
+                        [dict(phases[0],continued=2), *phases[1:]],
+                        [dict(phases[0],blocked=1), *phases[1:]]):
+            with self.subTest(altered=altered), self.assertRaisesRegex(RuntimeError,'containment'):
+                check_native_request_containment(dict(report, requestContainment=dict(
+                    report['requestContainment'], phases=altered)))
+
     def test_browser_driver_refuses_duplicate_case_registry_before_startup(self):
         import drive
         duplicate = b'{"store":["one"],"store":["two"]}'

@@ -10,6 +10,24 @@ def check_browser_rows(report, names, error):
         raise RuntimeError(error)
 
 
+def check_native_request_containment(report):
+    witness = report.get('requestContainment')
+    if not isinstance(witness, dict):
+        raise RuntimeError('Native request containment evidence missing')
+    phases = witness.get('phases')
+    coverage = report.get('statementExecution', {}).get('phases', [])
+    labels = ['main', 'cold-restart', 'cold-knowledge-resume', 'cold-audio-interrupt',
+              'cold-audio-resume', 'cold-archive-cold']
+    minimum = 1 + len(report['initialization']['scriptOrder'])
+    if (type(witness.get('schema')) is not int or witness['schema'] != 1
+            or witness.get('scope') != 'intercepted-browser-http'
+            or not isinstance(phases, list) or not all(isinstance(p, dict) for p in phases)
+            or [p.get('label') for p in phases] != labels or [p.get('label') for p in coverage] != labels
+            or any(type(p.get('continued')) is not int or p['continued'] < minimum
+                   or type(p.get('blocked')) is not int or p['blocked'] != 0 for p in phases)):
+        raise RuntimeError('Native request containment evidence incomplete or outside fixture origin')
+
+
 def selection_fingerprint(root):
     files=[]
     if not root.is_dir():raise RuntimeError('Selection witness missing')
@@ -81,6 +99,8 @@ def run_lane(repo,clone,t,out,lane,*,statement_execution=False):
                 (out/'selection-byte-witness.json').write_text(json.dumps(witness,indent=2)+'\n',encoding='utf-8')
             if lane=='selection-native':
                 check_browser_rows(data.get('reload',{}),expected[-22:],'Cold process-restart evidence incomplete')
+                if statement_execution:
+                    check_native_request_containment(data)
                 source=selection_fingerprint(case/'data/modular-state')
                 target=selection_fingerprint(case/'snapshot-good')
                 entries=data['findings']

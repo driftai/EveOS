@@ -58,11 +58,24 @@ function observeInitialScripts(page, origin, bindings) {
  const {chromium}=require(mod); let browser, context, returnContext, timer;
  try {
   const native=lane==='selection-native';
+  const requestContainment=native&&coverage?[]:null;
+  const guardRequests=async (guarded,label)=>{
+   const phase={label,continued:0,blocked:0};
+   if(requestContainment&&label) requestContainment.push(phase);
+   await guarded.route('**/*',route=>{
+    if(route.request().url().startsWith(url)){
+     phase.continued++;
+     return route.continue();
+    }
+    phase.blocked++;
+    return route.abort();
+   });
+  };
   const profile=path.join(process.cwd(),'native-cold-profile');
   const openNative=()=>chromium.launchPersistentContext(profile,{headless:true,timeout:30000,serviceWorkers:'block'});
   if(native)context=await openNative();
   else {browser=await chromium.launch({headless:true,timeout:30000});context=await browser.newContext({serviceWorkers:'block'});}
-  await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+  await guardRequests(context,'main');
   const page=await context.newPage(); const errors=[],take=await attach(context,page);
   page.on('pageerror',e=>errors.push(String(e).slice(0,500)));
   const served=bindings?observeInitialScripts(page,url,bindings):null;
@@ -127,7 +140,7 @@ function observeInitialScripts(page, origin, bindings) {
   if(native&&result.status==='QUALIFIED'){
    await context.close(); // For persistent Chromium this closes the process, not just the document.
    context=await openNative();
-   await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+   await guardRequests(context,'cold-restart');
    const cold=await context.newPage(), coldTake=await attach(context,cold);
    cold.on('pageerror',e=>errors.push(String(e).slice(0,500)));
    await cold.goto(url,{timeout:30000,waitUntil:'load'});
@@ -137,7 +150,7 @@ function observeInitialScripts(page, origin, bindings) {
    if(reload.status==='QUALIFIED'){
     await context.close();
     context=await openNative();
-    await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+    await guardRequests(context,'cold-knowledge-resume');
     const retry=await context.newPage(), retryTake=await attach(context,retry);
     retry.on('pageerror',e=>errors.push(String(e).slice(0,500)));
     await retry.goto(url,{timeout:30000,waitUntil:'load'});
@@ -149,7 +162,7 @@ function observeInitialScripts(page, origin, bindings) {
      if(reload.status!=='QUALIFIED')break;
      await context.close();
      context=await openNative();
-     await context.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+     await guardRequests(context,'cold-'+phase);
      const audio=await context.newPage(), audioTake=await attach(context,audio);
      audio.on('pageerror',e=>errors.push(String(e).slice(0,500)));
      await audio.goto(url,{timeout:30000,waitUntil:'load'});
@@ -179,6 +192,7 @@ function observeInitialScripts(page, origin, bindings) {
   if(coverage) {
    evidence.initialScriptResponses=initialScriptResponses;
    evidence.statementExecution={schema:1,origin:'owned-loopback-http',phases:captured};
+   if(requestContainment) evidence.requestContainment={schema:1,scope:'intercepted-browser-http',phases:requestContainment};
   }
   fs.writeFileSync(out,JSON.stringify(evidence,null,2)+'\n',{flag:'wx'});
   if((lane==='selection-store'&&(hydration?.reload?.status!=='QUALIFIED'||hydration?.secondTab?.status!=='QUALIFIED'))||result.status!=='QUALIFIED'||errors.length||result.rows.some(x=>!x.pass)||(['store','selection','selection-store','core-persist'].includes(lane)&&(reload?.status!=='QUALIFIED'||secondTab?.status!=='QUALIFIED')))process.exitCode=1;
