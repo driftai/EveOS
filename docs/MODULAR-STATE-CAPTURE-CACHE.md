@@ -74,6 +74,15 @@ the selected bucket. Numeric or padded aliases do not establish a reference;
 mixed or ambiguous IDs are held for owner-reviewed migration. The preview
 does not rewrite legacy records.
 
+Detached bookmark evidence uses the existing raw owner layout and an exact
+fingerprint of a verified disposable Store copy. It neither normalizes legacy
+records nor resolves live pins. Bookmark target IDs are global: separate valid
+card, folder or workspace locations do not disambiguate a duplicate. A competing
+record with contradictory ancestry remains unresolved and is not discarded.
+An unsupported legacy layout withholds affirmative identity. A pin ID cannot
+supply a bookmark ID. This is an isolated observation, not authority to select,
+adopt, repair or settle a Store.
+
 ## Verification and rollback
 
 `npm run --silent smoke:modular-state-sync` covers the existing bootstrap,

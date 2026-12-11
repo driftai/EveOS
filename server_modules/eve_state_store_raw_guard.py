@@ -9,10 +9,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from collections import Counter, defaultdict
 
 from server_modules.eve_state_store_transaction import CHUNK, MAX_ENTRIES, MAX_BYTES, exists, ordinary, read_stable_file, require, stamp
 
-from server_modules.eve_state_store_detached import FILENAME, protect_detached_rewrite
+from server_modules.eve_state_store_detached import FILENAME, protect_detached_rewrite, representation_version
+from server_modules.eve_state_store_transaction import Transaction, root_lock
+from server_modules.eve_state_store_files_shared import build_bookmark_filename, folder_name
+from server_modules.eve_state_store_files_folders import build_bookmark_folder_dirname
 
 MAX_JSON = 64 * 1024 * 1024
 FIXED = {
@@ -103,36 +107,145 @@ def _extensions(value, spec):
     return extra
 
 
-def guard_rewrite(root, stage, *, full):
-    if not exists(root): return
-    ordinary(root); ordinary(stage)
-    protect_detached_rewrite(root, stage, full=full)
+def raw_owner_files(root):
     todo = [root]; count = total = 0
     while todo:
         folder = todo.pop(); ordinary(folder)
         with os.scandir(folder) as entries:
             for entry in entries:
-                old = Path(entry.path); count += 1
+                file = Path(entry.path); count += 1
                 require(count <= MAX_ENTRIES, 'Raw guard entry budget')
-                if entry.is_dir(follow_symlinks=False): ordinary(old); todo.append(old); continue
-                total += ordinary(old, False).st_size
+                if entry.is_dir(follow_symlinks=False): ordinary(file); todo.append(file); continue
+                total += ordinary(file, False).st_size
                 require(total <= MAX_BYTES, 'Raw guard byte budget')
-                rel = old.relative_to(root); new = stage/rel; spec = layout(rel.parts)
-                if rel.parts == ("_meta", FILENAME):
-                    # Version and exact scoped preservation were checked above.
-                    continue
-                if spec is not None:
-                    extra = _extensions(_json(old), spec)
-                    if extra is not None:
-                        if not extra: continue
-                        require(exists(new), 'Extended record removal held: '+rel.as_posix())
-                        require(_equal(_extensions(_json(new), spec), extra), 'Unknown envelope field change held: '+rel.as_posix())
-                        continue
-                # Never reinterpret malformed/foreign data at a managed path.
-                # Only root-level files ignored by the legacy reader can be
-                # copied into a full logical replacement automatically.
-                if full and spec is None and len(rel.parts) == 1 and not exists(new):
-                    with new.open('xb') as fp: previous = _digest(old, fp)
-                    require(_digest(new) == previous, 'Opaque carry-forward mismatch: '+rel.as_posix())
-                else:
-                    require(exists(new) and _digest(new) == _digest(old), 'Opaque file change held: '+rel.as_posix())
+                rel = file.relative_to(root)
+                yield file, rel, layout(rel.parts)
+
+
+def guard_rewrite(root, stage, *, full):
+    if not exists(root): return
+    ordinary(root); ordinary(stage)
+    protect_detached_rewrite(root, stage, full=full)
+    for old, rel, spec in raw_owner_files(root):
+        new = stage/rel
+        if rel.parts == ("_meta", FILENAME):
+            # Version and exact scoped preservation were checked above.
+            continue
+        if spec is not None:
+            extra = _extensions(_json(old), spec)
+            if extra is not None:
+                if not extra: continue
+                require(exists(new), 'Extended record removal held: '+rel.as_posix())
+                require(_equal(_extensions(_json(new), spec), extra), 'Unknown envelope field change held: '+rel.as_posix())
+                continue
+        # Never reinterpret malformed/foreign data at a managed path.
+        # Only root-level files ignored by the legacy reader can be
+        # copied into a full logical replacement automatically.
+        if full and spec is None and len(rel.parts) == 1 and not exists(new):
+            with new.open('xb') as fp: previous = _digest(old, fp)
+            require(_digest(new) == previous, 'Opaque carry-forward mismatch: '+rel.as_posix())
+        else:
+            require(exists(new) and _digest(new) == _digest(old), 'Opaque file change held: '+rel.as_posix())
+
+
+def _exact_text(value):
+    return value if isinstance(value, str) and value and value.strip() == value else None
+
+
+def _layout_record(raw, spec):
+    return raw if isinstance(raw, dict) and raw.get(spec[0]) == spec[1] else {}
+
+
+def _bookmark_location(parts, rows, counts):
+    # Physical containment and the writer's declared owner data both matter.
+    cursor = Path(*parts).parent.parent
+    folders = []
+    while cursor.parent.name == 'folders':
+        folders.append(cursor)
+        cursor = cursor.parent.parent
+    if cursor.parent.name != 'cards':
+        return None
+    card = rows.get(cursor/'card.json', {})
+    ws_dir = cursor.parent.parent
+    workspace = rows.get(ws_dir/'tab.json', {})
+    ws, cat = _exact_text(workspace.get('id')), _exact_text(card.get('categoryName'))
+    if (not ws or not cat or card.get('workspaceId') != ws or card.get('bookmarkFolder') != 'entries'
+            or card.get('folderRoot') != 'folders' or cursor.name != folder_name(cat, 'card')
+            or counts.get((CARD,ws,cat)) != 1):
+        return None
+    # All workspace ancestors must exist; do not derive IDs from the slug.
+    while ws_dir != Path('tabs'):
+        record = rows.get(ws_dir/'tab.json', {})
+        key, name = _exact_text(record.get('id')), _exact_text(record.get('name'))
+        if (not key or not name or ws_dir.parent.name != 'tabs'
+                or counts.get((TAB,key)) != 1 or ws_dir.name != folder_name(f"{key}-{name}", key)):
+            return None
+        if ws_dir.parent != Path('tabs'):
+            owner = rows.get(ws_dir.parent.parent/'tab.json', {})
+            children = owner.get('subTabs')
+            if not isinstance(children,list) or sum(isinstance(child,dict) and child.get('id')==key for child in children)!=1:
+                return None
+        ws_dir = ws_dir.parent.parent if ws_dir.parent != Path('tabs') else Path('tabs')
+    parent = None
+    for current in reversed(folders):
+        folder = rows.get(current/'folder.json', {})
+        target = _exact_text(folder.get('id'))
+        if (not target or folder.get('workspaceId')!=ws or folder.get('categoryName')!=cat
+                or folder.get('parentId')!=parent or counts.get((FOLDER,ws,cat,target))!=1
+                or current.name!=build_bookmark_folder_dirname(folder)):
+            return None
+        parent = target
+    return ws,cat,parent
+
+
+def observe_bookmark_targets(detached, expected_fingerprint):
+    """Inspect exact physical owner evidence from an already detached Store copy.
+
+    No selection, repair, write, or target authority. A returned location is an
+    observation, not permission to resolve a live pin or adopt a snapshot.
+    """
+    detached=Path(detached)
+    txn=Transaction(detached)
+    with root_lock(detached):
+        require(not exists(txn.control), 'Detached owner transaction held')
+        require(expected_fingerprint is not None and txn.snapshot(detached)==expected_fingerprint,
+                'Detached bookmark fingerprint changed')
+        header = _layout_record(_json(detached/'_meta'/'store.json'), FIXED[('_meta','store.json')])
+        require(bool(header), 'Unsupported detached Store layout')
+        representation_version(header)
+        ordinary(detached/'tabs')
+        counts, targets, parents = Counter(), defaultdict(list), {}
+        untyped=0
+        for file,rel,spec in raw_owner_files(detached):
+            if spec in (TAB,CARD,FOLDER):
+                record=_layout_record(_json(file),spec)
+                parents[rel]=record
+                own=(record.get('id'),) if spec==TAB else (record.get('workspaceId'),record.get('categoryName'))
+                if spec==FOLDER: own+= (record.get('id'),)
+                if all(_exact_text(value) for value in own): counts[(spec,*own)]+=1
+            elif spec==BOOKMARK:
+                record=_layout_record(_json(file),BOOKMARK)
+                bookmark=record.get('bookmark')
+                key=_exact_text(bookmark.get('id')) if isinstance(bookmark,dict) else None
+                if key and _extensions(record,BOOKMARK) is not None: targets[key].append((rel,bookmark))
+                else: untyped+=1
+            elif spec is None and rel.parts[0]=='tabs':
+                untyped+=1  # Unsupported owner layout, never an inferred target.
+        result={}
+        for target,records in sorted(targets.items()):
+            locations=[]
+            for rel,bookmark in records:
+                location=_bookmark_location(rel.parts,parents,counts)
+                if (location is not None
+                        and (bookmark.get('workspace'),bookmark.get('category'),bookmark.get('folderId'))==location
+                        and rel.name==build_bookmark_filename(bookmark,category_name=location[1])):
+                    locations.append(dict(workspaceId=location[0],categoryName=location[1],folderId=location[2]))
+            locations.sort(key=lambda row:(row['workspaceId'],row['categoryName'],row['folderId'] or ''))
+            # Never drop a competing physical definition before checking ancestry.
+            state = 'UNRESOLVED'
+            if len(locations) == len(records):
+                state = 'AMBIGUOUS' if len(records)>1 else 'OBSERVED' if not untyped else 'UNRESOLVED'
+            result[target]=dict(state=state,physicalRecords=len(records),locations=locations)
+        require(not exists(txn.control) and txn.snapshot(detached)==expected_fingerprint,
+                'Detached bookmark observation changed')
+        return dict(fingerprint=expected_fingerprint,targets=result,untypedRecords=untyped,authority='NOT_ASSERTED')

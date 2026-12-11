@@ -189,6 +189,69 @@ class RawGuardContracts(unittest.TestCase):
         return path
     def record(self, **extras):
         return dict(schema='eveos.bookmark.v1', bookmark={'id':'one'}, library={'linked':False,'connection':None,'entry':None}, **extras)
+    def test_detached_bookmark_observation_keeps_global_id_ambiguity(self):
+        from modular_storage_transaction_smoke import fixture
+        from server_modules import eve_state_store_io_write as writer, eve_state_store_runtime as runtime
+        from server_modules.eve_state_store_raw_guard import observe_bookmark_targets
+        from server_modules.eve_state_store_snapshot import copy_verified
+        from server_modules.eve_state_store_transaction import Transaction, root_lock
+
+        payload=fixture('typed',7)
+        payload['metadata']['version']=1
+        data=payload['bookmarks']
+        links=data['links']
+        links[0]['folderId']='inner'
+        links[1]['id']=links[0]['id']  # A second valid physical owner, not a second global identity.
+        links[3].update(id=links[2]['id'],category=links[2]['category'])
+        links[6].update(id=links[5]['id'],workspace='other',category=links[5]['category'])
+        data['config']['workspaces'].append({'id':'other','name':'Other','icon':'O','subTabs':[]})
+        data['folders']={'main::Card 0':{'nodes':[{'id':'inner','name':'Inner','parentId':None,'order':0}]}}
+        data['pins']=[{'id':'pin-only','targetType':'bookmark','targetId':links[4]['id'],'scopeType':'tab'}]
+        root=self.root
+        writer.write_modular_state_full(payload,store_root=root,meta_dir=root/'_meta',tabs_dir=root/'tabs',
+            format_version=1,ensure_clean_store=lambda:runtime.ensure_clean_store(root,root/'_meta',root/'tabs'),
+            collect_status=lambda:runtime.collect_status(root))
+        detached=root.parent/'detached'
+        with root_lock(root):
+            txn=Transaction(root); source=txn.snapshot(root)
+            copy_verified(root,detached,source,txn)
+        observed=observe_bookmark_targets(detached,source)
+        targets=observed['targets']
+        self.assertEqual(observed['authority'],'NOT_ASSERTED')
+        self.assertNotIn('pin-only',targets)
+        self.assertEqual((targets['typed-0']['state'],targets['typed-0']['physicalRecords']),('AMBIGUOUS',2))
+        self.assertEqual({(p['categoryName'],p['folderId']) for p in targets['typed-0']['locations']},
+                         {('Card 0','inner'),('Card 1',None)})
+        self.assertEqual((targets['typed-2']['state'],targets['typed-2']['physicalRecords']),('AMBIGUOUS',2))
+        self.assertEqual(targets['typed-5']['state'],'AMBIGUOUS')
+        self.assertEqual({v['workspaceId'] for v in targets['typed-5']['locations']},{'main','other'})
+        self.assertEqual(targets['typed-4'],dict(state='OBSERVED',physicalRecords=1,
+            locations=[dict(workspaceId='main',categoryName='Card 4',folderId=None)]))
+        self.assertEqual(scan(detached),source)
+        inner=next(detached.rglob('folder.json'))
+        original_folder=inner.read_bytes(); invalid=json.loads(original_folder)
+        invalid['parentId']='not-the-physical-parent'
+        inner.write_text(json.dumps(invalid),encoding='utf-8')
+        invalid_ancestry=observe_bookmark_targets(detached,scan(detached))['targets']['typed-0']
+        self.assertEqual((invalid_ancestry['state'],invalid_ancestry['physicalRecords']),('UNRESOLVED',2))
+        self.assertEqual([v['categoryName'] for v in invalid_ancestry['locations']],['Card 1'])
+        inner.write_bytes(original_folder)
+        unique=next(p for p in detached.rglob('typed-4*.json'))
+        prior=unique.read_bytes(); contradiction=json.loads(prior)
+        contradiction['bookmark']['folderId']='inner'
+        unique.write_text(json.dumps(contradiction),encoding='utf-8')
+        with self.assertRaisesRegex(ValueError,'fingerprint changed'):
+            observe_bookmark_targets(detached,source)
+        conflict=observe_bookmark_targets(detached,scan(detached))['targets']['typed-4']
+        self.assertEqual((conflict['state'],conflict['locations']),('UNRESOLVED',[]))
+        unique.write_bytes(prior)
+        self.file(detached,unique.relative_to(detached).with_name('old-key.json'),{'id':'legacy-owner-id'})
+        legacy=observe_bookmark_targets(detached,scan(detached))
+        self.assertEqual(legacy['untypedRecords'],1)
+        self.assertNotIn('legacy-owner-id',legacy['targets'])
+        self.assertEqual(legacy['targets']['typed-4']['state'],'UNRESOLVED')
+        self.assertEqual(scan(root),source)
+
     def test_root_opaque_carry_forward(self):
         for name, data in [('opaque.bin',b'a\x00b'),('unknown.json',b'{"future":true}')]:
             self.file(self.root,name,data)
