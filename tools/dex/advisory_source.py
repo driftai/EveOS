@@ -207,6 +207,25 @@ def bind_written_node_children(facts, rows, roles):
                 childRegistrationEstablished=False,executionEstablished=False,testEffectiveness='UNKNOWN'))
     return {cid:sorted(items,key=lambda x:(x['parent']['path'],x['line'])) for cid,items in evidence.items()}
 
+def written_delegation_rechecks(prior, current):
+    """Changed parent source reopens a known lead; missing evidence is not removal."""
+    def source(row):
+        return (row['path'],row['revision'],row.get('mode')) if row else None
+    for cid,old_child in prior.items():
+        child=current.get(cid)
+        if child is None:
+            continue
+        for hit in old_child.get('advisory',{}).get('writtenDelegatedUse',{}).get('leads',()):
+            parent=hit['parent']; pid=parent['id']
+            old_parent=prior.get(pid)
+            if (hit.get('writtenScope')!='DIRECT_WITHIN_FUNCTION_BODY' or hit.get('executionEstablished') is not False
+                    or hit['childRevision']!=old_child['revision'] or old_parent is None
+                    or (parent['path'],parent['revision'])!=source(old_parent)[:2]):
+                continue
+            if source(old_parent)!=source(current.get(pid)):
+                yield cid,child['path'],('historical-written-delegation-parent-recheck',)
+                break
+
 class SourceInventory:
     def __init__(self, parser, retained_ids=()):
         self.parser = parser

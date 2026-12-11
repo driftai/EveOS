@@ -135,6 +135,54 @@ class Contracts(unittest.TestCase):
         self.assertEqual(shown['writtenDelegatedUse']['leads'],[child])
         self.assertEqual(shown['existingUseWitnesses'],[])
 
+    def test_old_written_delegation_reopens_child_only_on_bound_parent_change(self):
+        from advisory_source import written_delegation_rechecks
+        old=dict(parent=dict(path='p.cjs',revision='p1',mode='100644'),
+                 child=dict(path='c.cjs',revision='c1',mode='100644',advisory={'writtenDelegatedUse':{
+                    'leads':[dict(parent=dict(id='parent',path='p.cjs',revision='p1'),childRevision='c1',writtenScope='DIRECT_WITHIN_FUNCTION_BODY',executionEstablished=False)]}}),
+                 other=dict(path='unused.cjs',revision='o1',mode='100644'))
+        now={k:{n:v for n,v in r.items() if n!='advisory'} for k,r in old.items()}
+        now['other']['revision']='o2'
+        self.assertEqual(list(written_delegation_rechecks(old,now)),[])
+        now['parent']['revision']='p2'
+        expected=[('child','c.cjs',('historical-written-delegation-parent-recheck',))]
+        self.assertEqual(list(written_delegation_rechecks(old,now)),expected)
+        now.pop('parent')
+        self.assertEqual(list(written_delegation_rechecks(old,now)),expected)
+        old['child']['advisory']['writtenDelegatedUse']['leads'][0]['childRevision']='stale'
+        self.assertEqual(list(written_delegation_rechecks(old,now)),[])
+
+    def test_native_comparison_preserves_written_delegation_without_graph_edge(self):
+        from test_advisory import AdvisorySnapshotTests
+        from cell_review import canonical,sha
+        from advisory_query import View,compare
+        import json
+        case=AdvisorySnapshotTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        names=('scheduler','consumer','helper')
+        directory,_=case.fixture(case.old,names)
+        newer=View(case.repo,case.new,*case.fixture(case.new,names,rewritten=('scheduler',)))
+        s=directory/'summary.json'
+        older=View(case.repo,case.old,directory,sha(s.read_bytes()))
+        base=compare(case.repo,older,newer)
+        self.assertNotIn('helper',{r['id'] for r in base['candidateImpacts']})
+        p=directory/'cell-scorecard.jsonl'
+        rows=[json.loads(line) for line in p.read_bytes().splitlines()]
+        parent,child=(next(r for r in rows if r['id']==name) for name in ('scheduler','helper'))
+        child['advisory']['writtenDelegatedUse']={'leads':[dict(parent={k:parent[k] for k in ('id','path','revision')},
+                                                              childRevision=child['revision'],writtenScope='DIRECT_WITHIN_FUNCTION_BODY',executionEstablished=False)]}
+        raw=b''.join(canonical(row) for row in rows)
+        p.write_bytes(raw)
+        summary=json.loads(s.read_bytes())
+        summary['artifactHashes'][p.name]=sha(raw)
+        s.write_bytes(canonical(summary))
+        projected=View(case.repo,case.old,directory,sha(s.read_bytes()))
+        delta=compare(case.repo,projected,newer)
+        self.assertEqual(next(r for r in delta['candidateImpacts'] if r['id']=='helper')['reasons'],
+                         ['historical-written-delegation-parent-recheck'])
+        self.assertEqual(delta['semanticReuseApproved'],0)
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',
