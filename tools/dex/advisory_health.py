@@ -154,16 +154,16 @@ INDEPENDENT_INPUTS_UNAVAILABLE='HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE'
 INDEPENDENT_TARGET_INACTIVE='HISTORICAL_TARGET_NOT_ACTIVE'
 
 
-def adverse_watch(row):
-    return row.get('isAdverse') is True and row.get('state') in (
-        INDEPENDENT_ADVERSE_WATCH,INDEPENDENT_INPUTS_UNAVAILABLE,INDEPENDENT_TARGET_INACTIVE)
+def historical_watch(row):
+    return bool(row.get('prior')) and row.get('state') in (
+        'HISTORICAL_REVIEW_NOT_RENEWED',INDEPENDENT_ADVERSE_WATCH,INDEPENDENT_INPUTS_UNAVAILABLE,INDEPENDENT_TARGET_INACTIVE)
 
 
-def pending_independent_review_rows(summary, *, include_dormant=False, include_adverse_watches=False):
+def pending_independent_review_rows(summary, *, include_dormant=False, include_historical_watches=False):
     continuity=summary.get('historicalCohortContinuity',{}).get('independentReviewContinuity',{})
     states=(INDEPENDENT_PENDING,INDEPENDENT_DORMANT,INDEPENDENT_UNVERIFIED) if include_dormant else (INDEPENDENT_PENDING,)
     return (row for row in continuity.get('observations',()) if row.get('reviewCarried') is False
-            and (row.get('state') in states or include_adverse_watches and adverse_watch(row)))
+            and (row.get('state') in states or include_historical_watches and historical_watch(row)))
 
 
 def staged_review_reassessments(rows, events, *, summary=None):
@@ -179,7 +179,7 @@ def staged_review_reassessments(rows, events, *, summary=None):
             unavailable.append(dict(id=cid,clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'))
         elif paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths'])):
             rechecks.append((cid,row['path'],kind))
-    for historical in pending_independent_review_rows(summary or {},include_adverse_watches=True):
+    for historical in pending_independent_review_rows(summary or {},include_historical_watches=True):
         cid=historical['cell']
         evidence=historical.get('prior')
         if cid in rows and cid not in retired and evidence and paths.intersection(
@@ -262,7 +262,7 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
 
     unique={}
     exact=None
-    for row in pending_independent_review_rows(predecessor,include_dormant=True,include_adverse_watches=True):
+    for row in pending_independent_review_rows(predecessor,include_dormant=True,include_historical_watches=True):
         cid=row['cell']
         # A pre-provenance report binds its observation, not any unavailable earlier packet.
         if not (key:=scope_key(row)):
@@ -281,13 +281,13 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
                         unavailableDependencies=unavailable,
                         verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
         if cid not in active:
-            retained['state']=(INDEPENDENT_TARGET_INACTIVE if adverse_watch(row)
+            retained['state']=(INDEPENDENT_TARGET_INACTIVE if historical_watch(row)
                                and not retained['changedDependencies'] and not retained['verifiedPresenceInputs']
                                else INDEPENDENT_DORMANT)
             continue
-        if adverse_watch(row) and row['state']!=INDEPENDENT_TARGET_INACTIVE:
-            retained['state']=(pending if changed or interrupted else
-                               INDEPENDENT_INPUTS_UNAVAILABLE if unavailable else INDEPENDENT_ADVERSE_WATCH)
+        if historical_watch(row) and row['state']!=INDEPENDENT_TARGET_INACTIVE:
+            retained['state']=(pending if changed or interrupted else INDEPENDENT_INPUTS_UNAVAILABLE if unavailable
+                               else INDEPENDENT_ADVERSE_WATCH if row['isAdverse'] else 'HISTORICAL_REVIEW_NOT_RENEWED')
             continue
         if row['state']!=pending:
             if cid not in verified_restorations:
@@ -296,10 +296,10 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
             restored.add(cid)
             retained.update(state=pending,verifiedTargetRestoration=True)
     for row in report['observations']:
-        if (row['state'] in (pending,INDEPENDENT_DORMANT) or adverse_watch(row)) and (key:=scope_key(row)):
+        if (row['state'] in (pending,INDEPENDENT_DORMANT) or historical_watch(row)) and (key:=scope_key(row)):
             previous_row=unique.pop(key,None)
             if previous_row:
-                if adverse_watch(row) and not adverse_watch(previous_row):
+                if historical_watch(row) and not historical_watch(previous_row):
                     row['state']=previous_row['state']
                     if previous_row.get('verifiedTargetRestoration'):
                         row['verifiedTargetRestoration']=True

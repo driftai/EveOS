@@ -152,6 +152,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(by_id(advance(baseline,incomplete,first))['first']['state'],'HISTORICAL_ADVERSE_NOT_RENEWED')
         self.assertEqual(advance(stale,{**stale,'first':renewal['first']},change)['reassessmentCandidates'],['first'])
 
+        # Positive dependencies must survive two unchanged snapshots without renewing a verdict.
+        from advisory_health import staged_review_reassessments
+        positive=dict(baseline,first=review('first','owner-a','PASS'),second=review('second','owner-b','PASS'))
+        watch=advance(positive,baseline)
+        later_watch=advance(baseline,baseline,watch)
+        self.assertEqual(later_watch['reassessmentCandidates'],[])
+        self.assertEqual({x['state'] for x in later_watch['observations']},{'HISTORICAL_REVIEW_NOT_RENEWED'})
+        later_summary=dict(historicalCohortContinuity=dict(independentReviewContinuity=later_watch))
+        staged,_=staged_review_reassessments(baseline,[dict(path='owner-a.py',id='owner-a',kind='revision-proposal')],
+                                              summary=later_summary)
+        self.assertEqual(staged,[('first','first.py',kind)])
+        without,_=staged_review_reassessments(baseline,[dict(path='unrelated.py',id='new',kind='revision-proposal')],
+                                               summary=later_summary)
+        self.assertEqual(without,[])
+        reopened=advance(baseline,stale,later_watch)
+        self.assertEqual(reopened['reassessmentCandidates'],advance(positive,stale)['reassessmentCandidates'])
+        self.assertEqual(reopened['reassessmentCandidates'],['first'])
+        self.assertEqual(by_id(reopened)['first']['origin'],by_id(watch)['first']['origin'])
+        self.assertFalse(by_id(reopened)['first']['isAdverse'])
+        self.assertTrue(all(not x['reviewCarried'] for x in reopened['observations']))
+
     def test_valid(self):
         self.assertEqual(adjudicate([self.p],[self.c])[0]['reviewState'],'TRIAGED_NOT_PROVEN')
     def test_stale(self):
