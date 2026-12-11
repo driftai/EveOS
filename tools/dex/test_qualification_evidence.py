@@ -45,7 +45,7 @@ class QualificationEvidenceTests(unittest.TestCase):
         passed=dict(gate='example',status='PASS',execution='executed',exitCode=0,qualificationNpmScript='smoke:example',
                     qualificationObservationMarkers=['EXAMPLE_PASS'],qualificationCaptures=[dict(fixture='sample',sha256=sha(self.capture))])
         report=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',status='FAIL',
-                    releaseEligible=False,inputSourceMaterial=dict(head='1'*40,tree='2'*40,workingChanges=[]),gates=[passed])
+                    releaseEligible=False,inputSourceMaterial=dict(head='1'*40,tree='2'*40,status=[],workingChanges={}),gates=[passed])
         doc=dict(fixture='qualification:sample',qualificationCaptureSha256=sha(self.capture))
         with patch('qualification_evidence.git',return_value=self.manifest):
             accepted=parse_report(Path('.'),self.ledger,canonical(report))
@@ -55,9 +55,12 @@ class QualificationEvidenceTests(unittest.TestCase):
                     wrong=dict(report,gates=[dict(passed,**changes)])
                     with self.assertRaisesRegex(ValueError,'exact passing gate'):
                         verify_origin(doc,parse_report(Path('.'),self.ledger,canonical(wrong)),{'sample':self.policy})
-            with self.assertRaisesRegex(ValueError,'stale'):
-                parse_report(Path('.'),self.ledger,canonical(dict(report,inputSourceStable=False)))
-
+            source=report['inputSourceMaterial']
+            sources=(dict(source,status=[' M x']),{k:v for k,v in source.items() if k!='workingChanges'},
+                     dict(source,workingChanges=False),dict(source,workingChanges=[]),None)
+            for suspect in [dict(inputSourceStable=False),*(dict(inputSourceMaterial=s) for s in sources)]:
+                with self.subTest(suspect=suspect), self.assertRaisesRegex(ValueError,'stale'):
+                    parse_report(Path('.'),self.ledger,canonical(dict(report,**suspect)))
     def test_runtime_binds_raw_events_even_when_measurement_is_not_selected(self):
         record=SimpleNamespace(path='subject.py',kind='blob',mode='100644',oid='3'*40)
         collector=SimpleNamespace(path=COLLECTOR,kind='blob',mode='100644',oid='4'*40)

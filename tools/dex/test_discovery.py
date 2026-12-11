@@ -58,7 +58,7 @@ class DiscoveryTests(unittest.TestCase):
         guard=dict(ran,gate='guardrails',dependencies=[])
         report=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',
                     status='PASS',releaseEligible=False,qualificationScope='partial',dependencyClosureComplete=True,
-                    expectedGates=2,observedGates=2,inputSourceMaterial=dict(head=ledger['commit'],tree=ledger['tree'],workingChanges=[]),
+                    expectedGates=2,observedGates=2,inputSourceMaterial=dict(head=ledger['commit'],tree=ledger['tree'],status=[],workingChanges={}),
                     metadata=dict(affectedClasses=['dex-contracts'],dexContractInputs=['tools/dex/snapshot.py'],
                                   changedFiles=['tools/dex/snapshot.py'],unclassifiedFiles=[]),gates=[guard,gate])
         with patch('qualification_evidence.git',return_value=canonical({'gates':[]})):

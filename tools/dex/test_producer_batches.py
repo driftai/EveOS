@@ -297,17 +297,17 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertTrue(completed['complete'])
         self.assertEqual(completed['obligationsStillMissing'],0)
         self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
-        # Both actual catalog relationships are pinned; neither establishes execution or admission.
+        expected={p for p,(owner,*_) in CATALOGS.items() if p!=RELEASE_MANIFEST and git(self.repo,'rev-parse','HEAD:'+owner).decode().strip()==CONSUMER_REVISIONS[owner]}
         for kind in ('categorization','structural-hygiene'):
             ready={cell['path'] for row in completed['packets'] for cell in
                    json.loads((self.output/row['path']/'packet.json').read_bytes())['cells']
                    if cell['clauses'][kind]['disposition']=='READY_FOR_REVIEW'}
-            self.assertEqual(ready,{'tools/fixtures/catalog.json','tools/dex/qualification_observations.json'})
+            self.assertEqual(ready,expected)
         self.assertEqual(completed['dispositionsByClause']['dead-code']['UNRESOLVED'],completed['activeCells'])
         new=build(self.repo,self.head,self.ledger,sha(self.ledger.read_bytes()),self.root/'updated.sqlite3',
                   producer_runs=[(self.output,completed['producerManifestSha256'])])
         self.assertEqual(new['unassessedClauses'],0)
-        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],4)
+        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],2*len(expected))
         self.assertEqual(new['independentlyAdmittedCells'],0)
         replay=self.execute()
         self.assertFalse(any(row['created'] for row in replay['packets']))
@@ -411,7 +411,7 @@ class ProducerBatchTest(unittest.TestCase):
         run(self.repo,commit,ledger_path,card,advisory=True)
         release=self.root/'runtime-release.json'
         report=json.loads(self.release.read_bytes())
-        report['inputSourceMaterial']=dict(head=commit,tree=tree,workingChanges=[])
+        report['inputSourceMaterial']=dict(head=commit,tree=tree,status=[],workingChanges={})
         release.write_bytes(canonical(report))
         parser=Path(os.environ['DEX_TEST_PARSER'])
         capture=self.root/'capture'

@@ -55,7 +55,7 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
     source=report.get('inputSourceMaterial',{})
     require(report.get('schema')=='eveos.timed-qualification.v3'
             and report.get('inputSourceStable') is True
-            and (source.get('head'),source.get('tree'))==(head,tree) and not source.get('workingChanges'),
+            and isinstance(source,dict) and tuple(source.get(k) for k in ('head','tree','status','workingChanges'))==(head,tree,[],{}),
             'Qualification evidence source is incomplete or stale')
     if release_only or report.get('profile') in ('release','verify'):
         qualified_release(raw,head,tree,manifest)
