@@ -309,6 +309,24 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(runner._dependency_critical_path(gates, [
             {'gate':g['label'], 'seconds':0.25} for g in gates]), 0.75)
 
+    def test_gate_launch_refusal_is_not_an_executed_check(self):
+        with tempfile.TemporaryDirectory() as folder, patch(
+                'eveos_timed_qualification_execution.ROOT', pathlib.Path(folder)):
+            root=pathlib.Path(folder)
+            refused=runner.gate('bad', [str(root/'not-a-runtime.exe')])
+            child=runner.gate('child', [sys.executable, '-c', 'pass'], depends=('bad',))
+            results,skipped,interrupted=runner.run_dag(
+                [refused,child], root, jobs=1, heartbeat=5, slow_warning=60,
+                quiet=True, stop_on_failure=False)
+            self.assertFalse(interrupted)
+            self.assertEqual(skipped,[{'gate':'child','reason':'dependency failed'}])
+            self.assertEqual([(row['status'],row['execution'],row['exitCode']) for row in results],
+                             [('FAIL','not-executed',None)])
+            self.assertTrue((root/'bad.log').read_text(encoding='utf-8').strip())
+            report=runner.make_report('affected',root,[refused,child],results,skipped,0,'fixture',1,{},'fixture',{})
+            self.assertEqual((report['status'],report['executedChecks'],report['releaseEligible']),
+                             ('FAIL',0,False))
+
     def test_release_rejects_any_reused_checks(self):
         gates = [runner.gate('sample', ['node'], category='pure')]
         report = runner.make_report('verify', runner.EVIDENCE, gates,

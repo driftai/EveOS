@@ -156,7 +156,9 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         except OSError as error:
             log.write((str(error)+'\n').encode('utf-8', 'replace'))
             return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
-                    'reason': str(error), 'log': str(dest.relative_to(ROOT)), 'execution': 'executed'}
+                    'reason': str(error), 'log': str(dest.relative_to(ROOT)), 'execution': 'not-executed',
+                    'resources': spec.get('resources', []), 'category': spec.get('category'),
+                    'dependencies': spec.get('dependsOn', [])}
         registry.add(process)
         launched_at = time.monotonic()
         try:
