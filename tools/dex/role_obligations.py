@@ -300,10 +300,12 @@ def declared_file_uses(repo, commit, entries):
                     continue
                 for nested in nested_commands(key):
                     if result:=fixture_gate_command(nested['id'],entry,name,capture_allowed):
-                        matches.setdefault(key,result)
-                        trails.setdefault(key,[]).append(nested['trail'])
+                        if key not in matches or result=='literal-entry':
+                            matches[key]=result
+                        trails.setdefault(key,[]).append(dict(kind=result,trail=nested['trail']))
         pins={path:regular[path] for path in (*owners,entry)}
-        if 'literal-capture-entry' in matches.values():
+        capture_trail=any(record['kind']=='literal-capture-entry' for rows in trails.values() for record in rows)
+        if 'literal-capture-entry' in matches.values() or capture_trail:
             pins[CAPTURE]=regular[CAPTURE]
         if trails:
             pins[QUALIFICATION_TRAVERSAL]=regular[QUALIFICATION_TRAVERSAL]

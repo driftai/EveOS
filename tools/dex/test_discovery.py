@@ -362,8 +362,20 @@ class DiscoveryTests(unittest.TestCase):
                 row,=evidence[path]
                 self.assertEqual(row['state'],'REGISTERED_NOT_EXECUTION')
                 self.assertEqual(row['gateCommands'],{switch:kind})
-                self.assertEqual(row['gateCommandTrails'],{switch:[[switch,alias,'command:0']]})
+                self.assertEqual(row['gateCommandTrails'],{switch:[dict(kind=kind,trail=[switch,alias,'command:0'])]})
                 self.assertIn(traversal,row['bindings'])
+            pair=(f'node {node}',f'python -B {CAPTURE} owned-node {node}')
+            registration=json.loads((root/'package.json').read_bytes())
+            for order in (pair,pair[::-1]):
+                registration['scripts']['nested-node']=' && '.join(order)
+                (root/'package.json').write_bytes(canonical(registration))
+                git(root,'add','package.json');git(root,'commit','-qm','Both nested route kinds')
+                head,_,inventory=snapshot(root)
+                mixed,=declared_file_uses(root,head,inventory)[node]
+                self.assertEqual(mixed['gateCommands'],{switch:'literal-entry'})
+                self.assertEqual({trail['kind'] for trail in mixed['gateCommandTrails'][switch]},
+                                 {'literal-entry','literal-capture-entry'})
+                self.assertIn(CAPTURE,mixed['bindings'])
             evaluator=root/traversal
             evaluator.write_bytes(evaluator.read_bytes()+b'\n# Different evaluator purpose.\n')
             git(root,'add',traversal);git(root,'commit','-qm','Unreviewed evaluator')
