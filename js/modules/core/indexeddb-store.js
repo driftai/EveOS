@@ -76,8 +76,8 @@
             const db = await owner.init();
             return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE_NAME, 'readwrite', options.preparedIntent === undefined ? {} : {durability:'strict'}), store = tx.objectStore(STORE_NAME);
-                let written = false;
-                tx.oncomplete = () => resolve(written);
+                let written = false, acknowledge;
+                tx.oncomplete = () => resolve(written && (!acknowledge || acknowledge() === true));
                 tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB ' + method + ' failed'));
                 const commit = (accepted, observedOnly = false) => {
                     try {
@@ -87,7 +87,7 @@
                 if (guarded) inspectSelectionJournal(store, (result, pending) => {
                     const runtime = window.EveStorageRuntime, batch = options.batch, compared = batch?.[0]?.before !== undefined;
                     if (options.preparedIntent !== undefined) return commit(() => method === 'set' && owner === window.IDBStore &&
-                        runtime?.claimPreparedCoreWrite?.(options.preparedIntent,key,value,pending) === true);
+                        typeof (acknowledge = runtime?.claimPreparedCoreWrite?.(options.preparedIntent,key,value,pending)) === 'function');
                     const accepts = () => admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
                         runtime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) && (!batch || batch.every(row =>
                         runtime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
