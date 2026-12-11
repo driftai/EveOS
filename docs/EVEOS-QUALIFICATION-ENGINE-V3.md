@@ -193,7 +193,8 @@ Known isolated DEX analyzer and ledger changes select fresh DEX contracts
 using the pinned Acorn parser through DEX_TEST_PARSER. The affected DEX gate
 verifies that supplied file before native discovery; missing or mismatched
 bytes hold that gate without launching fixtures. Any path to the exact
-parser is valid. No parser is fetched or written to the owner's settings.
+parser is valid; the verified absolute path is sent only to the gate child.
+No parser is fetched or written to the owner's settings.
 Unknown files retain
 the existing conservative fallback. Browser, integration and release gates
 keep their existing freshness requirements.

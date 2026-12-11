@@ -160,9 +160,16 @@ class TimedQualificationTests(unittest.TestCase):
             with patch.dict(os.environ,{'DEX_TEST_PARSER':'some/other/location/acorn.js'}):
                 result=runner.run_gate(spec,runner.ROOT,registry=runner.ProcessRegistry(),quiet=True)
             self.assertIn('hash mismatch',result['reason']);launch.assert_not_called()
-            validator.return_value=subprocess.CompletedProcess([],0,stdout='DEX_FLOW_PARSER_OK\n',stderr='')
-            self.assertIsNone(dex_parser_issue('dex-contracts',sys.executable,{'DEX_TEST_PARSER':'valid/alternate/acorn.js'}))
-            self.assertEqual(validator.call_args.args[0][-2:],['--flow-parser','valid/alternate/acorn.js'])
+            actual=pathlib.Path.cwd()/'fixture space'/'acorn.js'
+            payload=json.dumps({'status':'DEX_FLOW_PARSER_OK','path':str(actual)})
+            validator.return_value=subprocess.CompletedProcess([],0,stdout=payload,stderr='')
+            child={'DEX_TEST_PARSER':'~/valid/alternate/acorn.js'}
+            self.assertIsNone(dex_parser_issue('dex-contracts',sys.executable,child))
+            self.assertEqual(validator.call_args.args[0][-2:],['--flow-parser','~/valid/alternate/acorn.js'])
+            self.assertEqual(child['DEX_TEST_PARSER'],str(actual))
+            # A positive status without an exact absolute path must not reach the gate.
+            validator.return_value=subprocess.CompletedProcess([],0,stdout='{"status":"DEX_FLOW_PARSER_OK","path":"relative.js"}',stderr='')
+            self.assertIsNotNone(dex_parser_issue('dex-contracts',sys.executable,{'DEX_TEST_PARSER':'configured'}))
             validator.reset_mock()
             self.assertIsNone(dex_parser_issue('other-gate',sys.executable,{}))
             validator.assert_not_called()

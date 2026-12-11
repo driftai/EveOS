@@ -90,6 +90,7 @@ def nested_reports(started_epoch):
 
 
 def dex_parser_issue(label, python, environment):
+    """Resolve the pinned parser for this private child environment before gate launch."""
     if label!='dex-contracts':
         return None
     configured=environment.get('DEX_TEST_PARSER')
@@ -100,10 +101,17 @@ def dex_parser_issue(label, python, environment):
                               cwd=ROOT,env=environment,capture_output=True,text=True,timeout=10)
     except (OSError,ValueError,subprocess.TimeoutExpired):
         return 'DEX parser validation could not run.'
-    if result.returncode==0 and result.stdout.strip()=='DEX_FLOW_PARSER_OK':
-        return None
+    if result.returncode==0:
+        try:
+            verified=json.loads(result.stdout)
+            path=verified.get('path') if isinstance(verified,dict) else None
+            if isinstance(path,str) and Path(path).is_absolute() and verified.get('status')=='DEX_FLOW_PARSER_OK':
+                environment['DEX_TEST_PARSER']=path
+                return None
+        except (ValueError,TypeError):
+            pass
     detail=result.stderr.strip()
-    if detail.startswith('DEX_ERROR: DEX parser ') and detail in {
+    if detail in {
             'DEX_ERROR: DEX parser file is unavailable','DEX_ERROR: DEX parser hash mismatch'}:
         return detail.removeprefix('DEX_ERROR: ')+'. Set DEX_TEST_PARSER to the pinned Acorn file.'
     return 'DEX parser validation failed. Set DEX_TEST_PARSER to the pinned Acorn file.'

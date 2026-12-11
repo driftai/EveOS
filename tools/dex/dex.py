@@ -243,8 +243,8 @@ def main():
         acquire(args.repo,args.ledger,args.flow_parser,args.fixture,args.path,args.out)
     elif args.command=='verify-flow-parser':
         from js_measurement import verified_flow_parser
-        verified_flow_parser(args.flow_parser)
-        print('DEX_FLOW_PARSER_OK')
+        resolved=verified_flow_parser(args.flow_parser)
+        print(json.dumps(dict(status='DEX_FLOW_PARSER_OK',path=str(resolved))))
     elif args.command=='bind-browser-execution':
         from browser_execution_evidence import build
         build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)
