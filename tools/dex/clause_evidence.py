@@ -24,6 +24,73 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_binding, *, descriptor, target=None):
+    """Check a recorded function contrast and exact adverse witness without running tests."""
+    from advisory_source import historical_python_contrast, written_unittest_assertion
+    from cell_review import unique_fields
+    from cell_review_policy import load_review, assess
+    from qualification_evidence import sensitivity_observation, sensitivity_applicability
+    from runtime_statement_evidence import fixture_files
+    from scorecard import exact_ledger
+    from snapshot import git, snapshot
+
+    require(sha(raw)==pin,'Function contrast diagnostic differs from its exact pin')
+    doc=json.loads(raw,object_pairs_hook=unique_fields)
+    ref=doc['commit']
+    ledger,entries,ledger_pin=exact_ledger(repo,ref,reference_ledger)
+    require(doc['tree']==ledger['tree'] and doc['scope']=='ISOLATED_METHOD_REPLACEMENT_DIAGNOSTIC_NO_FORMAL_QUALIFICATION',
+            'Function contrast diagnostic snapshot or method differs')
+    source,test,effect_path,subject=(descriptor[k] for k in ('source','testPath','effectPath','subject'))
+    effect_ledger,directory,review_pin,authority_path,authority_pin=adverse_binding
+    scope,review,witnesses=load_review(directory,review_pin,authority_path,authority_pin)
+    old=review['commit']
+    prior,previous_entries,prior_pin=exact_ledger(repo,old,effect_ledger)
+    require(prior_pin==review['ledgerSha256'] and doc['priorDiagnostic']['historicalDefectCommit']==old,
+            'Historical function contrast does not bind the reviewed snapshot')
+    git(repo,'merge-base','--is-ancestor',old,ref)
+    rows,_=assess(previous_entries,prior,scope,review,witnesses)
+    effect=next((r for r in rows if r['path']==effect_path),None)
+    require(effect is not None and effect['admission']=='HELD','Historical effect is not an exact held cell')
+    cid=effect['id']
+    ref_claims=[c for recorded in review['cells'] if recorded['id']==cid for c in recorded['clauses']
+                if c['kind']=='contract-divergence']
+    require(len(ref_claims)==1,'Historical effect is not one independently reviewed claim')
+    claim=witnesses[ref_claims[0]['witness'],cid,'contract-divergence']
+    require(claim['results'].get(subject)=='FAIL','Historical contrast lacks the exact adverse verdict')
+    bound,=[x for x in scope['scopes'] if (x['id'],x['kind'])==(cid,'contract-divergence')]
+    original={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    historical={e.path:dict(mode=e.mode,oid=e.oid) for e in previous_entries}
+    require(source in original and source in historical and test in original
+            and (original[source]['oid'],historical[source]['oid'],original[test]['oid'])
+                 ==(doc['sourceObject'],doc['oldObject'],doc['testObject'])
+            and bound['dependencies'].get(source)==historical[source],
+            'Source, historical defect or test object differs from the bound Git objects')
+    related=descriptor['bindingHelper']
+    require(original.get(related)==historical.get(related)==bound['dependencies'].get(related)
+            and original[related]['oid']==doc['bindingHelperObject'],'Contrast binding helper differs')
+    content=lambda oid:git(repo,'cat-file','blob',oid).decode('utf-8-sig').replace('\r\n','\n')
+    contrast=historical_python_contrast(content(doc['sourceObject']),content(doc['oldObject']),descriptor['function'],
+                                          doc['currentFunctionSha256'],doc['historicalFunctionSha256'])
+    require(contrast is not None,'Historical function substitution does not reproduce from Git')
+    hits=[row for row in doc['exactAssertionFailures'] if descriptor['caseAnchor'] in row['case']]
+    require(len(hits)==1 and doc['priorDiagnostic']['test']==descriptor['testName'].split('.')[-1],
+            'Expected one exact independently identified defect case')
+    line,assertion=hits[0]['line'],hits[0]['assertion']
+    require(written_unittest_assertion(content(doc['testObject']),descriptor['testName'],line,assertion)
+            and sensitivity_observation(reference=doc['reference'],changed=doc['change'],contract_effect='VIOLATED')=='DETECTED',
+            'Healthy and exact assertion failure evidence is missing or incompatible')
+    head,_,target_entries=snapshot(repo,target or ref)
+    if head!=ref: git(repo,'merge-base','--is-ancestor',ref,head)
+    current={e.path:dict(mode=e.mode,oid=e.oid) for e in target_entries}
+    deps=fixture_files('dex-native',original)|{source,test,related}
+    changed=sorted({p for p in deps if original.get(p)!=current.get(p)}
+                   | (fixture_files('dex-native',current)^fixture_files('dex-native',original)))
+    return dict(reportSha256=pin,referenceCommit=ref,targetCommit=head,reviewSha256=review_pin,
+                scopeSha256=review['scopeSha256'],assertionLine=line,recordedSensitivity='DETECTED',
+                effectScope='ONE_INDEPENDENT_ADVERSE_FAMILY',changedDependencies=changed,
+                boundedApplicability=sensitivity_applicability(ref,head,ledger_pin,deps,changed,None),
+                wholeQualificationCarried=False,executedDuringVerification=False)
+
 def read_bundle(path, prefix, rowname, schema):
     with zipfile.ZipFile(path) as z:
         require(len(z.namelist()) == len(set(z.namelist())), 'Duplicate archive member')

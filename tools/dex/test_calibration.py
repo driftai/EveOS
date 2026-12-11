@@ -239,6 +239,53 @@ class Contracts(unittest.TestCase):
         self.assertIsNone(check('@decorator\n'+changed))
         self.assertIsNone(check(healthy,pin=a))
 
+    def test_historical_test_contrast_refuses_setup_wrong_assertion_and_unconfirmed_effect(self):
+        from clause_evidence import verify_historical_test_contrast
+        from cell_review import canonical,sha
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        contents={'s1':b'def op():\n    return True\n','s0':b'def op():\n    return False\n',
+                  't':b'class Tests:\n    def test_op(self):\n        self.assertIsNone(value)\n'}
+        entries=lambda oid:[SimpleNamespace(path=p,oid=o,mode='100644') for p,o in
+                            [('source.py',oid),('test.py','t'),('helper.py','h'),('effect.py','e')]]
+        prior=[dict(commit='old',tree='oldtree'),entries('s0'),'ledger-pin']
+        current=[dict(commit='new',tree='newtree'),entries('s1'),'current-pin']
+        scope=dict(scopes=[dict(id='effect',kind='contract-divergence',dependencies={
+            'source.py':dict(oid='s0',mode='100644'),'helper.py':dict(oid='h',mode='100644')})])
+        review=dict(commit='old',ledgerSha256='ledger-pin',scopeSha256='scope-pin',cells=[
+            dict(id='effect',clauses=[dict(kind='contract-divergence',witness='finding')])])
+        witness={('finding','effect','contract-divergence'):dict(results={'exact-issue':'FAIL'})}
+        held=[dict(id='effect',path='effect.py',admission='HELD')]
+        desc=dict(source='source.py',testPath='test.py',effectPath='effect.py',subject='exact-issue',
+                  bindingHelper='helper.py',function='op',caseAnchor='known-defect',testName='Tests.test_op')
+        doc=dict(commit='new',tree='newtree',scope='ISOLATED_METHOD_REPLACEMENT_DIAGNOSTIC_NO_FORMAL_QUALIFICATION',
+                 priorDiagnostic=dict(historicalDefectCommit='old',test='test_op'),sourceObject='s1',oldObject='s0',
+                 testObject='t',bindingHelperObject='h',currentFunctionSha256=sha(contents['s1']),
+                 historicalFunctionSha256=sha(contents['s0']),reference='PASS',change='EXACT_ASSERTION_FAILURE',
+                 exactAssertionFailures=[dict(case='known-defect',line=3,assertion='self.assertIsNone(value)')])
+        def check(data,descriptor=desc):
+            raw=canonical(data)
+            return verify_historical_test_contrast(None,raw,sha(raw),'current-ledger',
+                 ('old-ledger','evidence','review-pin','authority','authority-pin'),descriptor=descriptor)
+        with ExitStack() as stack:
+            for path,kwargs in (
+                ('scorecard.exact_ledger',dict(side_effect=lambda repo,ref,p:prior if ref=='old' else current)),
+                ('cell_review_policy.load_review',dict(return_value=(scope,review,witness))),
+                ('cell_review_policy.assess',dict(return_value=(held,{}))),
+                ('snapshot.git',dict(side_effect=lambda repo,*a:contents[a[-1]] if a[0]=='cat-file' else b'')),
+                ('snapshot.snapshot',dict(return_value=('new','newtree',entries('s1')))),
+                ('runtime_statement_evidence.fixture_files',dict(return_value={'source.py','test.py','helper.py'}))):
+                stack.enter_context(patch(path,**kwargs))
+            self.assertEqual(check(doc)['recordedSensitivity'],'DETECTED')
+            self.assertFalse(check(doc)['wholeQualificationCarried'])
+            with self.assertRaisesRegex(ValueError,'Healthy and exact assertion'):
+                check(dict(doc,change='SETUP_FAILURE'))
+            with self.assertRaisesRegex(ValueError,'Healthy and exact assertion'):
+                check(dict(doc,exactAssertionFailures=[dict(doc['exactAssertionFailures'][0],line=2)]))
+            with self.assertRaisesRegex(ValueError,'exact adverse verdict'):
+                check(doc,dict(desc,subject='different'))
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',
