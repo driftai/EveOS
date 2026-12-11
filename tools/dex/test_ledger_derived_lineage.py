@@ -30,9 +30,14 @@ def sha(path):
 
 class DerivedLineage(unittest.TestCase):
     def test_native_ancestry_survives_lifecycle_and_bounded_nested_merge(self):
+        from scorecard import SIZE_POLICY
+
         fx = test_dex.GenesisContract()
         self.addCleanup(fx.doCleanups)
         fx.setUp()
+        fx.write(SIZE_POLICY,(Path(__file__).resolve().parents[2]/SIZE_POLICY).read_bytes())
+        fx.git('add','--',SIZE_POLICY)
+        fx.git('commit','-qm','Add the canonical scorecard size policy')
         initial = snapshot(fx.root)
         ids = {entry.path: str(uuid.uuid4()) for entry in initial[2]}
         a,b,retired_parent = (ids[p] for p in ('tools/demo/a.js','tools/demo/b.js','vendor/lib.js'))
@@ -294,6 +299,20 @@ class DerivedLineage(unittest.TestCase):
         self.assertIn('verified-linear-lifecycle-impact',rechecks[grandchild])
         self.assertNotIn(ids['docs/README.md'],rechecks)
         self.assertEqual(history['qualification'],'NOT_QUALIFIED')
+        score_out=fx.base / 'lifecycle-scorecard'
+        command=[sys.executable,'-B',str(cli),'scorecard','--repo',str(fx.root),'--ledger',str(restored),
+                 '--prior-ledger',str(current),'--out',str(score_out)]
+        for folder,pin in replay_steps:
+            command.extend(['--prior-replay-step',str(folder),pin])
+        score=subprocess.run(command,capture_output=True,text=True)
+        self.assertEqual(score.returncode,0,score.stderr)
+        rows=[json.loads(line) for line in (score_out / 'cell-scorecard.jsonl').read_bytes().splitlines()]
+        cell=next(row for row in rows if row['id']==grandchild)
+        self.assertIn('verified-linear-lifecycle-impact',cell['candidateImpactReasons'])
+        self.assertFalse(cell['revisionChanged'])
+        self.assertTrue(all(clause['wholeClause']=='UNKNOWN' for clause in cell['clauses'].values()))
+        score_impact=json.loads((score_out / 'impact.json').read_bytes())
+        self.assertEqual(score_impact['comparisonScope'],'VERIFIED_LINEAR_REPLAY')
 
 
     def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):

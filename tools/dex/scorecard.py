@@ -308,16 +308,17 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
-        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None):
+        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None, prior_replay=()):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
             'Scorecard admission requires an externally pinned signed registry')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
     prior = None
+    require(not prior_replay or prior_path is not None,'Scorecard lifecycle replay requires a prior ledger')
     if prior_path is not None:
         prior_hint = json.loads(read_bounded(prior_path.absolute()), object_pairs_hook=unique_fields)
-        prior, _, _ = exact_ledger(repo,prior_hint['commit'],prior_path)
+        prior, _, prior_hash = exact_ledger(repo,prior_hint['commit'],prior_path)
         require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
         git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
     require(advisory or not (runtime_paths or qualification or qualification_runs),
@@ -337,7 +338,14 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         raw_graph=build_graph(repo,ledger['commit'],ledger,None)
     graph,assets=enrich(repo,raw_graph)
     context = build_contexts(graph)
-    impacts = plan(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph) if prior else None
+    impacts=None
+    if prior:
+        graphs=(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph)
+        if prior_replay:
+            from invalidation import plan_linear_history
+            impacts=plan_linear_history(repo,prior_path,prior_hash,ledger_path,ledger_hash,prior_replay,_graphs=graphs)
+        else:
+            impacts=plan(*graphs)
     proposed = proposed_scopes(repo,entries,ledger,ledger_hash,proposal_path,parser)
     reviewed, authority = independent_scopes(repo,entries,ledger,ledger_hash,review_binding,parser)
     candidates, queues, _ = assess_candidates(graph,context,assets,analyzer=graph['analyzerIdentity'])

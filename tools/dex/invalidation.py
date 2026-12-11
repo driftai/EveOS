@@ -176,7 +176,7 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
                 completeness='UNPROVEN' if affected else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
 
 
-def lifecycle_plan(repo, old, old_pin, new, new_pin, verify):
+def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
     """Use only evidence returned by the complete native verification callback."""
     from awareness import build_graph
     from ledger_branch_replay import ancestry
@@ -196,7 +196,13 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify):
 
     observe(ancestry(old),[])
     verify(observe)
-    old_graph,new_graph=[build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
+    old_graph,new_graph=_graphs if _graphs is not None else [
+        build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
+    for graph,draft in zip((old_graph,new_graph),(old,new)):
+        exact=lambda rows:{(r['id'],r['path'],r['oid'],r['mode']) for r in rows}
+        if (graph['commit'],graph['tree'])!=(draft['commit'],draft['tree']) or exact(graph['nodes'])!=exact(
+                r for r in draft['records'] if r['state']=='active'):
+            raise ValueError('Lifecycle graph does not match its pinned draft')
     visible=index(old_graph).keys() | index(new_graph).keys()
     affected=set(observed)
     pending=deque(sorted(affected))
@@ -214,7 +220,7 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify):
     return result
 
 
-def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
+def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False, _graphs=None):
     """Select advisory reassessment from a fully recomputed, pinned range."""
     from cell_review import require
     from cell_review_policy import read_json
@@ -234,7 +240,7 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, al
         verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
                     else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
 
-    return lifecycle_plan(repo,old,old_pin,new,new_pin,verify)
+    return lifecycle_plan(repo,old,old_pin,new,new_pin,verify,_graphs=_graphs)
 
 
 def unverified_markdown_link_evaluators(repo, prior, current):

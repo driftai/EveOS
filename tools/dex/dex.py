@@ -120,6 +120,7 @@ def main():
         scorecard.add_argument('--'+name,type=Path,required=True)
     for name in ('prior-ledger','scope-proposals','flow-parser','review-evidence','authority','fixture-receipt'):
         scorecard.add_argument('--'+name,type=Path)
+    scorecard.add_argument('--prior-replay-step',action='append',nargs=2,default=[],metavar=('PACKET','SUMMARY_SHA256'))
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
@@ -253,7 +254,7 @@ def main():
         if renderer is None and args.advisory and (configured:=os.getenv('EVEOS_DEX_MARKDOWN_REFERENCE_PWSH')):
             renderer=Path(configured)
         report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
-            parser=args.flow_parser,review_binding=review if all(review) else None,
+            parser=args.flow_parser,review_binding=review if all(review) else None,prior_replay=args.prior_replay_step,
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))
