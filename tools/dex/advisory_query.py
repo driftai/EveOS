@@ -354,16 +354,18 @@ def registered_fixture_context_changes(earlier, current):
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
-    from advisory_health import adverse_continuity_view, independent_review_continuity, merge_review_reassessments
+    from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
+                                 merge_review_reassessments, retain_pending_independent_reviews)
     responsibilities=compare_source_responsibilities(repo,earlier,current)
-    reviews=independent_review_continuity(earlier.rows,current.rows)
+    reviews=retain_pending_independent_reviews(independent_review_continuity(earlier.rows,current.rows),
+                                               earlier.summary,current.rows,commit=earlier.commit,scorecard=earlier.scorecard_sha256)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
-    rechecks=((row['cell'],current.rows[row['cell']]['path'],row['clause']) for row in reviews['observations']
-              if row['state']=='HISTORICAL_REASSESSMENT_REQUIRED')
-    queue=merge_review_reassessments(cohort['affectedCandidates'],rechecks)
+    rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
+              if (reasons:=tuple(independent_review_impact_reasons(row))))
+    queue=merge_review_reassessments(cohort['affectedCandidates'],rechecks,exact_reasons=True)
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)

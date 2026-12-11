@@ -98,7 +98,7 @@ def preview_index(repo, view, base, tree, *, reserved=()):
     require(index_delta(repo,base)==delta and git(repo,'rev-parse','HEAD').decode().strip()==base,
             'Index or HEAD changed during preview')
     from advisory_health import merge_review_reassessments, staged_review_reassessments
-    rechecks,unavailable=staged_review_reassessments(getattr(view,'rows',{}),out['events'])
+    rechecks,unavailable=staged_review_reassessments(getattr(view,'rows',{}),out['events'],summary=getattr(view,'summary',None))
     if unavailable:
         out['independentReviewInputsUnavailable']=unavailable
     if rechecks:

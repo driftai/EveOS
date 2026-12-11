@@ -344,6 +344,31 @@ class ReviewPackTest(unittest.TestCase):
                                                    commit='successor',scorecard='pinned')
         self.assertEqual(len(distinct['observations']),2)
 
+        from advisory_query import View, compare
+        earlier_view=View(fx.root,'HEAD^',after,sha((after/'summary.json').read_bytes()))
+        follow_view=View(fx.root,'HEAD',successor,sha((successor/'summary.json').read_bytes()))
+        ordinary=compare(fx.root,earlier_view,follow_view)
+        target=next(item for item in ordinary['candidateImpacts'] if item['id']==cid)
+        self.assertEqual(target['reasons'],['historical-independent-review-presence:'+kind])
+        self.assertEqual(ordinary['semanticReuseApproved'],0)
+        further={row['id']:row for row in follow_view.rows.values()}
+        further[ids[source]]=dict(further[ids[source]],revision='a'*40)
+        accumulated=retain_pending_independent_reviews(dict(observations=[]),continued,further,
+                                                         commit='successor',scorecard='pinned')
+        updated,=accumulated['observations']
+        self.assertEqual(updated['changedDependencies'],[source])
+        self.assertEqual(updated['verifiedPresenceInputs'],sorted([source,absent]))
+        self.assertFalse(updated['reviewCarried'])
+        from index_admission import preview_index
+        fx.write(unrelated,b'# staged unrelated\n');fx.git('add','--',unrelated)
+        staged=preview_index(fx.root,follow_view,follow_view.commit,follow_view.tree)
+        self.assertNotIn(cid,{row['id'] for row in staged['affectedCandidates']})
+        fx.write(source,b'# staged bound change\n');fx.git('add','--',source)
+        staged=preview_index(fx.root,follow_view,follow_view.commit,follow_view.tree)
+        target=next(item for item in staged['affectedCandidates'] if item['id']==cid)
+        self.assertIn('historical-independent-review-input:'+kind,target['reasons'])
+        self.assertEqual(staged['qualification'],'NOT_QUALIFIED')
+
 
 if __name__=='__main__':
     unittest.main()

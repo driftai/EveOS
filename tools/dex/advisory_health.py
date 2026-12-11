@@ -119,16 +119,29 @@ def reviewed_scopes(rows):
                 yield cid,row,kind,evidence,bool(adverse)
 
 
-def merge_review_reassessments(candidates, rechecks):
+def independent_review_impact_reasons(observation):
+    if observation['state']=='HISTORICAL_REASSESSMENT_REQUIRED':
+        for field,reason in (('changedDependencies','input'),('verifiedPresenceInputs','presence')):
+            if observation.get(field):
+                yield 'historical-independent-review-'+reason+':'+observation['clause']
+
+
+def merge_review_reassessments(candidates, rechecks, *, exact_reasons=False):
     queue={row['id']:row for row in candidates}
-    for cid,path,kind in rechecks:
+    for cid,path,reason in rechecks:
+        reasons=reason if exact_reasons else ('historical-independent-review-input:'+reason,)
         row=queue.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))
-        reason='historical-independent-review-input:'+kind
-        queue[cid]=dict(row,reasons=sorted(set(row['reasons'])|{reason}))
+        queue[cid]=dict(row,reasons=sorted(set(row['reasons'])|set(reasons)))
     return [queue[cid] for cid in sorted(queue)]
 
 
-def staged_review_reassessments(rows, events):
+def pending_independent_review_rows(summary):
+    continuity=summary.get('historicalCohortContinuity',{}).get('independentReviewContinuity',{})
+    return (row for row in continuity.get('observations',())
+            if row.get('state')=='HISTORICAL_REASSESSMENT_REQUIRED' and row.get('reviewCarried') is False)
+
+
+def staged_review_reassessments(rows, events, *, summary=None):
     if not events:
         return [],[]
     paths={event['path'] for event in events}
@@ -141,20 +154,35 @@ def staged_review_reassessments(rows, events):
             unavailable.append(dict(id=cid,clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'))
         elif paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths'])):
             rechecks.append((cid,row['path'],kind))
-    return rechecks,unavailable
+    for historical in pending_independent_review_rows(summary or {}):
+        cid=historical['cell']
+        evidence=historical.get('prior')
+        if cid in rows and cid not in retired and evidence and paths.intersection(
+                evidence['dependencies'].keys()|set(evidence['absentPaths'])):
+            rechecks.append((cid,rows[cid]['path'],historical['clause']))
+    return sorted(set(rechecks)),unavailable
+
+
+def review_source_objects(rows):
+    return {row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in rows.values()}
+
+
+def review_input_changes(exact, evidence, verified_presence_inputs):
+    inputs=evidence['dependencies'] if evidence else {}
+    absent=evidence['absentPaths'] if evidence else []
+    unavailable=sorted(path for path in inputs if path in exact and None in exact[path].values())
+    changed=sorted({path for path,obj in inputs.items() if path not in unavailable and exact.get(path)!=obj}
+                   | {path for path in absent if path in exact})
+    interrupted=sorted((set(inputs)|set(absent)).intersection(verified_presence_inputs))
+    return changed,unavailable,interrupted
 
 
 def independent_review_continuity(before, after, *, verified_presence_inputs=()):
     """Select only exact review dependency changes; retain evidence without renewing it."""
-    exact={row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in after.values()}
+    exact=review_source_objects(after)
     observations,recheck = [],set()
     for cid,_,kind,evidence,is_adverse in reviewed_scopes(before):
-        inputs=evidence['dependencies'] if evidence else {}
-        absent=evidence['absentPaths'] if evidence else []
-        unavailable=sorted(path for path in inputs if path in exact and None in exact[path].values())
-        changed=sorted({path for path,obj in inputs.items() if path not in unavailable and exact.get(path)!=obj}
-                       | {path for path in absent if path in exact})
-        interrupted=sorted((set(inputs)|set(absent)).intersection(verified_presence_inputs))
+        changed,unavailable,interrupted=review_input_changes(exact,evidence,verified_presence_inputs)
         if cid not in after:
             state='HISTORICAL_TARGET_NOT_ACTIVE'
         elif not evidence:
@@ -172,11 +200,10 @@ def independent_review_continuity(before, after, *, verified_presence_inputs=())
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
 
-def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard):
+def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard, verified_presence_inputs=()):
     """Retain queue evidence, never a claim, across an explicitly pinned successor."""
     pending='HISTORICAL_REASSESSMENT_REQUIRED'
     active=current.keys()
-    previous=predecessor.get('historicalCohortContinuity',{}).get('independentReviewContinuity',{})
     def scope_key(row):
         prior=row.get('prior') or {}
         pins=tuple(prior.get(field) for field in ('reviewSha256','scopeFingerprint','claimSha256'))
@@ -185,13 +212,20 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
         return None
 
     unique={}
-    for row in previous.get('observations',()):
-        if row.get('state')!=pending or row.get('cell') not in active or row.get('reviewCarried') is not False:
+    exact=None
+    for row in pending_independent_review_rows(predecessor):
+        if row.get('cell') not in active:
             continue
         # A pre-provenance report binds its observation, not any unavailable earlier packet.
         if key:=scope_key(row):
+            if exact is None:
+                exact=review_source_objects(current)
+            changed,unavailable,interrupted=review_input_changes(exact,row['prior'],verified_presence_inputs)
             unique[key]=dict(row,origin=row.get('origin',dict(commit=commit,scorecardSha256=scorecard,
-                                                             binding='FIRST_AVAILABLE_PENDING_SCORECARD')))
+                                                            binding='FIRST_AVAILABLE_PENDING_SCORECARD')),
+                             changedDependencies=sorted(set(row['changedDependencies'])|set(changed)),
+                             unavailableDependencies=unavailable,
+                             verifiedPresenceInputs=sorted(set(row.get('verifiedPresenceInputs',()))|set(interrupted)))
     for row in report['observations']:
         if row['state']==pending and (key:=scope_key(row)):
             previous_row=unique.pop(key,None)
@@ -206,7 +240,7 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
 
 
 def adverse_continuity_view(report):
-    observations=[{k:v for k,v in row.items() if k not in ('isAdverse','verifiedPresenceInputs')}
+    observations=[{k:v for k,v in row.items() if k!='isAdverse' and (k!='verifiedPresenceInputs' or v)}
                   for row in report['observations'] if row['isAdverse']]
     return dict(observations=observations,
         reassessmentCandidates=sorted({row['cell'] for row in observations if row['state']=='HISTORICAL_REASSESSMENT_REQUIRED'}),

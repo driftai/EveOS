@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from advisory_health import aggregate, cell_outcomes, independent_review_continuity, retain_pending_independent_reviews
+from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
+                             independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
 from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
@@ -84,17 +85,11 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
     current={row['id']:row for row in rows}
     reviews=retain_pending_independent_reviews(independent_review_continuity(view.rows,current,verified_presence_inputs=interrupted),
-                                               view.summary,current,commit=view.commit,scorecard=pin)
+                                               view.summary,current,commit=view.commit,scorecard=pin,verified_presence_inputs=interrupted)
     for observation in reviews['observations']:
-        cid,kind=observation['cell'],observation['clause']
-        if observation['state']!='HISTORICAL_REASSESSMENT_REQUIRED':
-            continue
-        reasons=set(current[cid].get('candidateImpactReasons',[]))
-        if observation['changedDependencies']:
-            reasons.add('historical-independent-review-input:'+kind)
-        if observation['verifiedPresenceInputs']:
-            reasons.add('historical-independent-review-presence:'+kind)
-        current[cid]['candidateImpactReasons']=sorted(reasons)
+        if reasons:=set(independent_review_impact_reasons(observation)):
+            row=current[observation['cell']]
+            row['candidateImpactReasons']=sorted(reasons|set(row.get('candidateImpactReasons',())))
     active=current.keys()
     retired_pending=sum(any(hint.get('pendingChanges',{}).values()) for cid,kinds in verified.items()
         if cid in view.rows and cid not in active and 'retire' in kinds

@@ -99,7 +99,7 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
                 graph=build_graph(repo,commit,seed(commit,tree,entries,ids),None)
                 rows={ids[row['path']]:dict(row,id=ids[row['path']]) for row in rows.values()}
                 return SimpleNamespace(commit=commit,rows=rows,context_view={},candidates={'groups':[]},summary={},
-                                       graph=graph,result=lambda **fields:fields)
+                                       graph=graph,scorecard_sha256='0'*64,result=lambda **fields:fields)
 
             origin=view('Exact prior scope',prior=True)
             target_id=str(uuid5(NAMESPACE_URL,'consumer.py'))
