@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from awareness import SCHEMA
 from cohort_populations import DOC_POLICY, FRAGMENT_POLICY
+from interconnectivity import SCHEMA as CONTEXT_SCHEMA
 from flow_evidence import python_sites
 from invalidation import (browser_case_name_change, markdown_applicability, markdown_consumers,
                           plan, runtime_receipt_dependencies, storage_route_delta,
@@ -15,7 +16,6 @@ from review_pack_measurement import StatementUnits
 from runtime_python_trace import Trace
 from runtime_statement_evidence import mapped
 from snapshot import snapshot
-
 class ReviewedDependencyComparisonTests(unittest.TestCase):
     def test_separate_reviews_merge_only_disjoint_current_scopes(self):
         from advisory_health import independent_scopes
@@ -98,7 +98,7 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
                 ids={e.path:str(uuid5(NAMESPACE_URL,e.path)) for e in entries}
                 graph=build_graph(repo,commit,seed(commit,tree,entries,ids),None)
                 rows={ids[row['path']]:dict(row,id=ids[row['path']]) for row in rows.values()}
-                return SimpleNamespace(commit=commit,rows=rows,context_view={},candidates={'groups':[]},summary={},
+                return SimpleNamespace(commit=commit,rows=rows,context_view=dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),candidates={'groups':[]},summary={},
                                        graph=graph,scorecard_sha256='0'*64,result=lambda **fields:fields)
 
             origin=view('Exact prior scope',prior=True)

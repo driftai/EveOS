@@ -225,14 +225,14 @@ class AdvisoryTests(unittest.TestCase):
             pins={e.path:e.oid for e in entries}
             digest=sha(canonical({path:pins[path] for path in registered_dependencies(policy,pins)}))
             row=dict(id='s',path='source.py',revision=pins['source.py'],advisory={})
-            prior=SimpleNamespace(commit=before,context_view={},rows={'s':dict(row,advisory=dict(
+            prior=SimpleNamespace(commit=before,context_view=dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),rows={'s':dict(row,advisory=dict(
                 nativeContracts=[dict(fixture='demo',dependenciesSha256=digest)]))})
             (repo/'unrelated.py').write_bytes(b'x=2\n')
             unrelated,_,_=commit('Unrelated revision')
             (repo/'dependent.py').write_bytes(b'x=2\n')
             dependent,_,_=commit('Registered input revision')
             unchanged=SimpleNamespace(commit=unrelated,rows={'s':row},candidates={'groups':[]},
-                context_view={},graph={'commit':unrelated},summary={'advisory':{'runtimeIdentity':'B'}},
+                context_view=dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),graph={'commit':unrelated},summary={'advisory':{'runtimeIdentity':'B'}},
                 result=lambda **fields:fields)
             prior.graph={'commit':before}
             prior.candidates={'groups':[]}
