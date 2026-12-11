@@ -128,6 +128,76 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(value['commandAttestation'],'UNVERIFIED_REPORT_COMMAND')
                 self.assertNotIn('commandEvidence',value)
 
+    def test_context_review_distinguishes_role_changes_from_witness_rerouting(self):
+        from copy import deepcopy
+        from interconnectivity import context_index, context_review
+        from test_interconnectivity import fixture
+        graph=fixture()
+        graph['edges'] += [dict(source='a',target='b',kind='js-module-candidate'),
+                           dict(source='b',target='a',kind='js-module-candidate')]
+        owner,ancestor='declared:scope','declared:parent'
+        declarations=lambda root: [(owner,[root]),(ancestor,['c'])]
+        old=build(graph,declarations=declarations('a'),parent_links=[(ancestor,owner)])
+        new=build(graph,declarations=declarations('b'),parent_links=[(ancestor,owner)])
+        self.assertEqual(context_index(old)[2],context_index(new)[2])
+        self.assertEqual(old['links'],new['links'])
+        result=context_review(old,new,())
+        self.assertEqual(result['reviewContexts'],sorted([owner,ancestor]))
+        self.assertEqual(result['reviewCellCandidates'],['a','b'])
+        self.assertEqual(result['qualification'],'NOT_QUALIFIED')
+        self.assertEqual([(r['cell'],r['priorKinds'],r['currentKinds']) for r in result['membershipRoleChanges']],
+                         [('a',['declared-root'],['reachable-candidate']),
+                          ('b',['reachable-candidate'],['declared-root'])])
+        other='declared:child'
+        base_declarations=[(ancestor,['c']),(other,['t'])]
+        links=[(ancestor,owner),(owner,other)]
+        direct=build(graph,declarations=[*base_declarations,(owner,['a','t'])],parent_links=links)
+        inherited=build(graph,declarations=[*base_declarations,(owner,['a'])],parent_links=links)
+        self.assertEqual(context_index(direct)[2],context_index(inherited)[2])
+        result=context_review(direct,inherited,())
+        self.assertEqual(result['reviewCellCandidates'],['t'])
+        self.assertEqual(result['membershipRoleChanges'],[dict(context=owner,cell='t',
+            priorKinds=['declared-root'],currentKinds=['inherited-context-candidate'])])
+        twin=deepcopy(old)
+        twin['memberships'].append(dict(context=owner,cell='a',kind='reachable-candidate',via='b',
+                                        edge='js-module-candidate'))
+        one,=context_review(twin,old,())['membershipRoleChanges']
+        self.assertEqual((one['priorKinds'],one['currentKinds']),
+                         (['declared-root','reachable-candidate'],['declared-root']))
+        graph['edges'].append(dict(source='b',target='s',kind='js-module-candidate'))
+        routed=build(graph); graph['edges'].pop()
+        rerouted=build(graph)
+        self.assertNotEqual(routed['memberships'],rerouted['memberships'])
+        rerouted['memberships'].reverse()
+        unchanged=context_review(routed,rerouted,())
+        self.assertEqual((unchanged['membershipRoleChanges'],unchanged['state']),
+                         ([], 'NO_DETECTED_CONTEXT_CHANGE'))
+
+    def test_context_assessment_emits_role_review_through_existing_consumer(self):
+        from io import StringIO
+        from contextlib import redirect_stdout
+        from context_assessment import main
+        from test_interconnectivity import fixture
+        from unittest.mock import patch
+        graph=fixture()
+        graph['edges'] += [dict(source='a',target='b',kind='js-module-candidate'),
+                           dict(source='b',target='a',kind='js-module-candidate')]
+        graph['commit']='1'*40
+        label='declared:scope'
+        old=build(graph,declarations=[(label,['a'])])
+        new=build(graph,declarations=[(label,['b'])])
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'graph.json'; path.write_bytes(canonical(graph))
+            out=Path(folder)/'assessment'
+            with patch('sys.argv',['context_assessment','--graph',str(path),'--previous',str(path),'--out',str(out)]), patch(
+                    'context_assessment.build',side_effect=[new,old]), redirect_stdout(StringIO()):
+                main()
+            result=json.loads((out/'context-review.json').read_bytes())
+            self.assertEqual(result['reviewContexts'],[label])
+            self.assertEqual(result['reviewCellCandidates'],['a','b'])
+            self.assertEqual(len(result['membershipRoleChanges']),2)
+            self.assertEqual(result['qualification'],'NOT_QUALIFIED')
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch

@@ -37,7 +37,10 @@ both snapshots expose exact registration. It does not carry runtime outcomes or
 interpret missing registration evidence as a removed dependency.
 
 Context review uses old AND new memberships and parent links, handles cycles,
-and keeps review candidates distinct from mandatory reassessment. Detaching a
+and keeps review candidates distinct from mandatory reassessment. When an
+effectively retained cell changes direct role or becomes inherited-only, review
+names the exact cell and notifies ancestor contexts without reopening every
+member. Rerouting the representative witness alone is not a role change. Detaching a
 cell from a context never retires that cell globally. Context-specific evidence
 will be keyed by cell ID, context ID, clause, exact source/dependency fingerprints
 and analyzer/policy version. Global aggregates must count each cell once.

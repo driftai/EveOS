@@ -142,13 +142,27 @@ def context_review(old,new,changed_ids):
     oldlinks={(e['parent'],e['child'],e['kind']) for e in old['links'] if e['kind'] in {'declared-containment','entry-reachability-candidate'}}
     newlinks={(e['parent'],e['child'],e['kind']) for e in new['links'] if e['kind'] in {'declared-containment','entry-reachability-candidate'}}
     affected.update(c for link in oldlinks^newlinks for c in link[:2])
-    queue=deque(sorted(affected))
-    while queue:
-        child=queue.popleft()
-        for parent in sorted(ap[child]|bp[child]):
-            if parent not in affected:affected.add(parent);queue.append(parent)
-    return dict(reviewContexts=sorted(affected),reviewCellCandidates=sorted({i for c in affected for i in am[c]|bm[c]}),
-                state='CONTEXT_REVIEW_REQUIRED' if affected else 'NO_DETECTED_CONTEXT_CHANGE',
+    def ancestors(contexts):
+        queue=deque(sorted(contexts))
+        while queue:
+            child=queue.popleft()
+            for parent in sorted(ap[child]|bp[child]):
+                if parent not in contexts:contexts.add(parent);queue.append(parent)
+        return contexts
+
+    def direct_roles(view):
+        return {(m['context'],m['cell'],m['kind']) for m in view['memberships'] if m['kind']!='physical-location'}
+
+    # Effective membership can survive a role change. One representative path is not a role.
+    pairs={key[:2] for key in direct_roles(old)^direct_roles(new)
+           if key[1] in am.get(key[0],()) and key[1] in bm.get(key[0],())}
+    prior,current=membership_kinds(old,pairs),membership_kinds(new,pairs)
+    roles=[dict(context=c,cell=i,priorKinds=prior[c,i],currentKinds=current[c,i]) for c,i in sorted(pairs)]
+    topology=ancestors(affected)
+    cells={i for c in topology for i in am[c]|bm[c]}|{i for _,i in pairs}
+    contexts=topology|ancestors({c for c,_ in pairs})
+    return dict(reviewContexts=sorted(contexts),reviewCellCandidates=sorted(cells),membershipRoleChanges=roles,
+                state='CONTEXT_REVIEW_REQUIRED' if contexts else 'NO_DETECTED_CONTEXT_CHANGE',
                 qualification='NOT_QUALIFIED')
 
 
