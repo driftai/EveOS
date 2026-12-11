@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
-from cell_review import require
+from cell_review import canonical, require, sha
 
 OUTCOMES = ('beneficial','adverse','unknown','dormant','complementary','excluded')
 MEASURES = {
@@ -40,6 +40,11 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                 scopeFingerprint=observation['scopeFingerprint'],reviewSha256=review_pin,
                 witness=witness_name,witnessSha256=review['witnesses'][witness_name],claimSha256=ref['claimSha256'])
             dependency_inputs=dict(**pins,dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]))
+            if 'applicability' in bound:
+                dependency_inputs['reviewPopulation']=dict(unit=bound.get('unit'),units=sorted(bound['units']),
+                                                            applicability=bound['applicability'])
+            if links:=observation.get('reassesses'):
+                dependency_inputs['reassesses']=links
             cells[cid][kind]['reviewedInputs']=dependency_inputs
             if bound.get('unit')=='artifact-contract-subjects':
                 named=sorted(bound['units'])
@@ -200,14 +205,28 @@ def independent_review_continuity(before, after, *, verified_presence_inputs=())
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
 
+def reassessment_obligation(row, identity, exact):
+    fields=('changedDependencies','verifiedPresenceInputs','unavailableDependencies')
+    reasons={key:sorted(set(row.get(key,()))) for key in fields}
+    affected={path:exact.get(path) for paths in reasons.values() for path in paths}
+    return sha(canonical(dict(identity=identity,reasons=reasons,affectedObjects=affected)))
+
+
+def reassessment_covers_obligation(row, evidence, link):
+    prior=row['prior']
+    impacted=set(row['changedDependencies'])|set(row['verifiedPresenceInputs'])
+    return (link['obligationSha256']==row['obligationSha256'] and not row['unavailableDependencies']
+            and prior.get('reviewPopulation') is not None and prior['reviewPopulation']==evidence.get('reviewPopulation')
+            and impacted<=(evidence['dependencies'].keys()|set(evidence['absentPaths'])))
+
+
 def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard, verified_presence_inputs=()):
     """Retain queue evidence, never a claim, across an explicitly pinned successor."""
+    from cell_review_policy import REASSESSMENT_PINS, reassessment_pins
     pending='HISTORICAL_REASSESSMENT_REQUIRED'
     active=current.keys()
     def scope_key(row):
-        prior=row.get('prior') or {}
-        pins=tuple(prior.get(field) for field in ('reviewSha256','scopeFingerprint','claimSha256'))
-        if all(isinstance(pin,str) and len(pin)==64 and all(c in '0123456789abcdef' for c in pin) for pin in pins):
+        if pins:=reassessment_pins(row.get('prior') or {}):
             return row['cell'],row['clause'],*pins
         return None
 
@@ -235,6 +254,19 @@ def retain_pending_independent_reviews(report, predecessor, current, *, commit, 
             row['origin']=(previous_row or {}).get('origin',dict(commit=commit,scorecardSha256=scorecard,
                                                                binding='REVIEW_SOURCE_SCORECARD'))
     report['observations'].extend(row for _,row in sorted(unique.items()))
+    unresolved={key:row for row in report['observations'] if row['state']==pending and (key:=scope_key(row))}
+    if unresolved and exact is None:
+        exact=review_source_objects(current)
+    for key,row in unresolved.items():
+        row['obligationSha256']=reassessment_obligation(row,key,exact)
+    targets={key[0]:current[key[0]] for key in unresolved}
+    for cid,_,kind,evidence,is_adverse in reviewed_scopes(targets):
+        for link in (evidence or {}).get('reassesses',()):
+            pins=reassessment_pins(link)
+            if pins and (row:=unresolved.get((cid,kind,*pins))) and reassessment_covers_obligation(row,evidence,link):
+                row.update(state='HISTORICAL_REASSESSMENT_RESOLVED',
+                    resolvedBy=dict({field:evidence[field] for field in (*REASSESSMENT_PINS,'reviewCommit','witnessSha256')},
+                        rationale=link['rationale'],currentAdverse=is_adverse,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     report['reassessmentCandidates']=sorted({row['cell'] for row in report['observations'] if row['state']==pending})
     return report
 

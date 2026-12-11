@@ -117,6 +117,18 @@ row and reports pending historical scopes separately. None of these hints rebind
 old measurements to current source. A subject changed in the same step as an
 external dependency remains reviewable; an unrelated edit alone is not an owner change.
 
+An independent review's complete current scoped observation may optionally
+declare `reassesses` as an array of exact historical references
+(`reviewSha256`, `scopeFingerprint`, `claimSha256`, `obligationSha256`,
+and `rationale`). Use the current pinned proposal's obligation digest;
+it changes when verified reasons or unavailable evidence change. Resolution
+requires the same draft identity, clause and reviewed population, and a current
+positive or absence pin for every impacted path. Missing/partial scope or an
+unrelated link cannot close it. Resolved
+history and its successor witness stay visible. A complete current finding
+may still be adverse; resolution neither grants correction authority nor
+carries qualification, whole-clause approval, or admission.
+
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
 external draft. Explicit `--move FROM TO` and `--restore ID PATH` use the same

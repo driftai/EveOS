@@ -369,6 +369,67 @@ class ReviewPackTest(unittest.TestCase):
         self.assertIn('historical-independent-review-input:'+kind,target['reasons'])
         self.assertEqual(staged['qualification'],'NOT_QUALIFIED')
 
+        from cell_review_policy import REASSESSMENT_PINS, score_scope
+        fx.git('commit','-qm','Improve the bound contract after independent recheck')
+        repaired=fx.base/'later-reviewed-revision'
+        follow_ledger=follow/'identity-ledger-draft.json'
+        advance_draft(fx.root,follow_ledger,sha(follow_ledger.read_bytes()),'HEAD',repaired)
+        latest_ledger=repaired/'identity-ledger-draft.json'
+        latest_commit,latest_tree,entries=snapshot(fx.root)
+        latest_objects={entry.path:dict(oid=entry.oid,mode=entry.mode) for entry in entries}
+        snapshot_binding=dict(commit=latest_commit,tree=latest_tree,ledgerSha256=sha(latest_ledger.read_bytes()))
+        new_row=dict(row,dependencies={path:latest_objects[path] for path in row['dependencies']})
+        new_scope=dict(scope,scopes=[new_row],**snapshot_binding)
+        new_scope_pin=sha(canonical(new_scope))
+        proposed=scorecard(fx.root,'HEAD',latest_ledger,fx.base/'recheck-proposal',advisory=True,
+            prior_path=follow_ledger,prior_scorecard_binding=(successor,sha((successor/'summary.json').read_bytes())))
+        exact_obligation,=proposed['historicalCohortContinuity']['independentReviewContinuity']['observations']
+        self.assertNotEqual(exact_obligation['obligationSha256'],still_open['obligationSha256'])
+        link=dict({key:still_open['prior'][key] for key in REASSESSMENT_PINS},
+                  obligationSha256=exact_obligation['obligationSha256'],rationale='Rechecked the precise guide obligation and all bound source presence premises.')
+        adverse=dict(observation,scopeFingerprint=sha(canonical(new_row)),results={'organization':'FAIL'},
+                     disqualifying={'organization':'broken-required-contract'},reassesses=[link])
+        with self.assertRaisesRegex(ValueError,'needs complete current scoped observations'):
+            score_scope(new_row,dict(adverse,results={'organization':'UNKNOWN'},disqualifying={}))
+        with self.assertRaisesRegex(ValueError,'Invalid historical reassessment link'):
+            score_scope(new_row,dict(adverse,reassesses=[link,link]))
+        scope_doc=dict(proof,observations=[adverse],scopeSha256=new_scope_pin)
+        new_refs=[dict(id=cid,criticality='normal',clauses=[
+            dict(kind=kind,witness='observations.json',claimSha256=sha(canonical(adverse)))])]
+        new_review=dict(review,scopeSha256=new_scope_pin,cells=new_refs,**snapshot_binding,
+                        witnesses={'observations.json':sha(canonical(scope_doc))})
+        new_review_pin=sha(canonical(new_review))
+        new_owner=dict(owner,scopeSha256=new_scope_pin,reviewSha256=new_review_pin,**snapshot_binding)
+        updated_dir=fx.base/'successor-review'; updated_dir.mkdir()
+        for name,value in [('scope',new_scope),('review',new_review),('authority',new_owner),('observations',scope_doc)]:
+            (updated_dir/(name+'.json')).write_bytes(canonical(value))
+        evaluated=scorecard(fx.root,'HEAD',latest_ledger,fx.base/'reassessed',advisory=True,
+            prior_path=follow_ledger,prior_scorecard_binding=(successor,sha((successor/'summary.json').read_bytes())),
+            review_binding=(updated_dir,new_review_pin,updated_dir/'authority.json',sha(canonical(new_owner))))
+        discharged=evaluated['historicalCohortContinuity']['independentReviewContinuity']
+        resolved,=discharged['observations']
+        self.assertEqual((resolved['state'],resolved['resolvedBy']['reviewSha256'],resolved['resolvedBy']['currentAdverse']),
+                         ('HISTORICAL_REASSESSMENT_RESOLVED',new_review_pin,True))
+        self.assertEqual((resolved['prior']['reviewSha256'],resolved['reviewCarried']), (review_pin,False))
+        self.assertEqual((discharged['reassessmentCandidates'],evaluated['completeCells']), ([],0))
+        pinned=fx.base/'reassessed'
+        latest_view=View(fx.root,'HEAD',pinned,sha((pinned/'summary.json').read_bytes()))
+        current_scope=latest_view.rows[cid]['clauses'][kind]['independentScope']
+        self.assertEqual(current_scope['adverseReview']['subjects'],['organization'])
+        self.assertEqual(latest_view.rows[cid]['qualification'],'HELD')
+        from advisory_health import reassessment_covers_obligation
+        current_inputs=current_scope['reviewedInputs']
+        self.assertTrue(reassessment_covers_obligation(exact_obligation,current_inputs,link))
+        for invalid in (dict(current_inputs,reviewPopulation={'units':[]}),dict(current_inputs,absentPaths=[])):
+            self.assertFalse(reassessment_covers_obligation(exact_obligation,invalid,link))
+        self.assertFalse(reassessment_covers_obligation(exact_obligation,current_inputs,
+                                                       dict(link,obligationSha256=still_open['obligationSha256'])))
+        two=dict(historicalCohortContinuity=dict(independentReviewContinuity=dict(observations=[still_open,separate])))
+        blocked=retain_pending_independent_reviews(dict(observations=[]),two,latest_view.rows,
+                                                     commit=follow_view.commit,scorecard=follow_view.scorecard_sha256)
+        outcomes={item['prior']['reviewSha256']:item['state'] for item in blocked['observations']}
+        self.assertEqual(outcomes,{review_pin:'HISTORICAL_REASSESSMENT_RESOLVED','f'*64:'HISTORICAL_REASSESSMENT_REQUIRED'})
+
 
 if __name__=='__main__':
     unittest.main()

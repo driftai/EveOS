@@ -70,6 +70,7 @@ def excludes_executable_scope(path, mode, reason, dependencies):
             and bool(registered_route_premises(dependencies)))
 HARD_FINDINGS = {'authority-violation','data-loss','privacy-violation','broken-required-contract'}
 MAX_UNITS = 100000
+REASSESSMENT_PINS = ('reviewSha256','scopeFingerprint','claimSha256')
 
 
 def objects(value, label):
@@ -182,6 +183,26 @@ def file_use_applicability(scope, changed, history=None):
                 targetLedgerSha256=history['targetLedgerSha256'] if history is not None else None)
 
 
+def reassessment_pins(value):
+    pins=tuple(value.get(field) for field in REASSESSMENT_PINS)
+    return pins if all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins) else None
+
+
+def validate_reassessment_links(observation, units):
+    """An exact claim may explicitly address earlier review obligations, not authorize changes."""
+    links=objects(observation.get('reassesses',[]), 'historical reassessment link')
+    keys=[reassessment_pins(link) for link in links]
+    require(len(links)<=32 and all(keys) and len(set(keys))==len(keys)
+            and all(set(link)==set(REASSESSMENT_PINS)|{'obligationSha256','rationale'}
+                    and isinstance(link['obligationSha256'],str) and HEX.fullmatch(link['obligationSha256'])
+                    and isinstance(link['rationale'],str) and 24<=len(link['rationale'].strip())<=1200 for link in links),
+            'Invalid historical reassessment link')
+    if links:
+        results=observation['results']
+        require(results.keys()==units and 'UNKNOWN' not in results.values(),
+                'Historical reassessment link needs complete current scoped observations')
+
+
 def score_scope(scope, observation):
     units = set(scope['units'])
     if observation is None:
@@ -191,6 +212,7 @@ def score_scope(scope, observation):
     results = observation['results']
     require(isinstance(results,dict) and results.keys()<=units
             and all(value in ('PASS','FAIL','UNKNOWN') for value in results.values()), 'Invalid observed units')
+    validate_reassessment_links(observation,units)
     findings = observation['disqualifying']
     require(isinstance(findings,dict) and set(findings.values())<=HARD_FINDINGS
             and all(results.get(unit)=='FAIL' for unit in findings), 'Unbound disqualifying finding')
