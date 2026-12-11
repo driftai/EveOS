@@ -14,10 +14,8 @@ from identity import NAMESPACE
 from classification import classify
 from ledger import reconcile, seed, transition, valid_path, validate
 from taxonomy import refine
-
 def canonical(obj):
     return (json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':'))+'\n').encode()
-
 def profiles_from_draft(commit, tree, entries, draft):
     """Reconcile classification against the preserved draft ledger's exact snapshot."""
     validate(draft)
@@ -36,7 +34,6 @@ def profiles_from_draft(commit, tree, entries, draft):
         profiles.append(dict(id=record['id'],path=entry.path,category=category,placement=placement,
                              basis=basis,subsystem=subsystem,assessment='not-assessed'))
     return profiles
-
 def path_object(repo, commit, path):
     raw = git(repo,'ls-tree','-z',commit,'--',':(literal)'+path)
     if not raw:
@@ -46,7 +43,6 @@ def path_object(repo, commit, path):
     if name.decode('utf-8')!=path:
         raise ValueError('Restoration witness path does not resolve exactly')
     return mode, oid
-
 def restoration_proofs(repo, base, sides, witnesses):
     """Prove exact revival and uninterrupted same-path, same-mode edits in draft history."""
     from cell_review_policy import read_json
@@ -119,7 +115,6 @@ def restoration_proofs(repo, base, sides, witnesses):
         accepted.add(key)
         evidence.append(dict(side=side,id=uid,path=path,retiredCommit=retired,restoredCommit=restored,draftSha256=digest))
     return accepted,evidence
-
 def branch_history(repo, common, tip, label):
     previous, chain = common, {}
     for line in git(repo,'log','--reverse','--first-parent','--format=%H %P',common+'..'+tip).decode().splitlines():
@@ -268,12 +263,11 @@ def branch_retirement_proofs(repo, base, branches):
                                mode=row['mode'],oid=row['oid']))
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
-def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(), moves=(), branch_steps=(),
-                       input_pins=(None,None,None)):
-    """Build a verified draft from compatible branch histories and a committed merge."""
+def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), moves=(), branch_steps=(),
+               input_pins=(None,None,None)):
+    """Compute the native merge packet from exact Git inputs without writing."""
     from cell_review import read_bounded, unique_fields
     from cell_review_policy import read_json
-    from cohort_packet import publish_packet
 
     if len(input_pins)!=3 or (any(pin is not None for pin in input_pins)
                               and any(pin is None for pin in input_pins)):
@@ -327,10 +321,10 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
                 raise ValueError('Retired identity restoration requires an exact Git witness: '+row['id'])
     ledger,events = reconcile(*histories,commit,tree,entries,verified_restorations=verified,
                               verified_retirements=verified_retirements)
-    output = output.resolve()
-    if output.is_relative_to(repo.resolve()):
-        raise ValueError('Draft merge evidence must be outside the checkout')
+    ledger_bytes,event_bytes = canonical(ledger),canonical(events)
     summary = dict(commit=commit,tree=tree,parents=parents,base=base['commit'],records=len(ledger['records']),
+                   ledgerSha256=hashlib.sha256(ledger_bytes).hexdigest(),
+                   mergeEventsSha256=hashlib.sha256(event_bytes).hexdigest(),
                    inputLedgerSha256=digests,
                    inputLedgerBinding='VERIFIED_EXACT_PINS' if input_pins[0] is not None else 'UNPINNED_DRAFT_INPUTS',
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
@@ -344,9 +338,18 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
         summary['activeBirthWitnesses'] = birth_evidence
     if retirement_evidence:
         summary['retirementWitnesses'] = retirement_evidence
-    publish_packet(output,{'identity-ledger-draft.json':canonical(ledger),
-                           'lineage-merge-events.json':canonical(events),'summary.json':canonical(summary)})
-    print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
+    return {'identity-ledger-draft.json':ledger_bytes,
+            'lineage-merge-events.json':event_bytes,'summary.json':canonical(summary)},summary
+
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output, **options):
+    from cohort_packet import publish_packet
+
+    output = output.resolve()
+    if output.is_relative_to(repo.resolve()):
+        raise ValueError('Draft merge evidence must be outside the checkout')
+    packet,summary = merge_edge(repo,base_path,left_path,right_path,ref,**options)
+    publish_packet(output,packet)
+    print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={summary['events']}")
     return summary
 
 def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=()):

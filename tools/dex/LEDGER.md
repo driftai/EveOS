@@ -26,7 +26,8 @@ histories that cannot demonstrate continuity remain held for explicit review.
 A move witness is draft evidence, not independent identity authority. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
-partial or conflicting directory. There is no automatic issuance. The lower-level
+partial or conflicting directory. The summary binds the resulting ledger and
+merge event bytes by SHA-256. There is no automatic issuance. The lower-level
 `ledger.reconcile()` compares structure only; `reconcile_branches()` is the
 native draft-producing owner and verifies the applicable Git lineage first.
 

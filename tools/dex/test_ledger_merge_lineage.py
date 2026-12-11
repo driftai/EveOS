@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from ledger import seed, transition
-from ledger_genesis import advance_draft, canonical, reconcile_branches
+from ledger_genesis import advance_draft, canonical, merge_edge, reconcile_branches
 from snapshot import snapshot
 import test_dex
 
@@ -294,6 +294,11 @@ class ComposedRestoration(unittest.TestCase):
         summary = json.loads((out / 'summary.json').read_bytes())
         self.assertEqual(summary['identityIssuance'], 'DRAFT_NOT_ISSUED')
         self.assertEqual(summary['publicationQualification'], 'HELD')
+        candidates,computed = merge_edge(fx.root, *paths, merged, input_pins=pins, branch_steps=steps)
+        self.assertEqual(computed, summary)
+        self.assertEqual({p.name:p.read_bytes() for p in out.iterdir()}, candidates)
+        self.assertEqual(summary['ledgerSha256'], hashlib.sha256(candidates['identity-ledger-draft.json']).hexdigest())
+        self.assertEqual(summary['mergeEventsSha256'], hashlib.sha256(candidates['lineage-merge-events.json']).hexdigest())
         self.assertEqual([x['summarySha256'] for x in summary['branchReplayWitnesses']['left']],
                          [step[2] for step in steps])
         result = json.loads((out / 'identity-ledger-draft.json').read_bytes())
