@@ -199,5 +199,39 @@ class ReviewPackTest(unittest.TestCase):
             packet_for(fixture.root,active,ledger,plan)
 
 
+    def test_positive_review_input_continuity_and_unavailable_evidence(self):
+        from advisory_health import independent_review_continuity, staged_review_reassessments
+        kind='structural-hygiene'
+        evidence=dict(dependencies={'producer.py':dict(mode='100644',oid='original')},
+                      absentPaths=['override.py'])
+        active=dict(id='guide',path='guide.md',mode='100644',revision='guide-body')
+        proof=dict(coverage='COMPLETE',reviewedInputs=evidence)
+        origin={'guide':dict(active,clauses={kind:{'independentScope':proof}})}
+        producer=dict(id='producer',path='producer.py',mode='100644',revision='original')
+        current={'guide':active,'producer':producer}
+        def inspect(after,state,recheck):
+            result=independent_review_continuity(origin,after)
+            row,=result['observations']
+            self.assertEqual((row['state'],result['reassessmentCandidates']),(state,recheck))
+            self.assertFalse(row['reviewCarried'])
+            self.assertFalse(row['isAdverse'])
+        inspect(dict(current,other=dict(path='other.py',mode='100644',revision='new')),
+                'HISTORICAL_REVIEW_NOT_RENEWED',[])
+        inspect(dict(current,producer=dict(producer,revision='changed')),
+                'HISTORICAL_REASSESSMENT_REQUIRED',['guide'])
+        inspect(dict(current,override=dict(path='override.py',mode='100644',revision='present')),
+                'HISTORICAL_REASSESSMENT_REQUIRED',['guide'])
+        inspect(dict(current,producer=dict(producer,revision=None)),
+                'HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE',[])
+        inspect({'different-id':active,'producer':producer},'HISTORICAL_TARGET_NOT_ACTIVE',[])
+        checks,_=staged_review_reassessments(origin,[dict(id='override',path='override.py',kind='birth-proposal')])
+        self.assertEqual(checks,[('guide','guide.md',kind)])
+        proof.pop('reviewedInputs')
+        inspect(current,'HISTORICAL_REVIEW_INPUTS_UNAVAILABLE',[])
+        checks,unavailable=staged_review_reassessments(origin,[dict(id='producer',path='producer.py',kind='revision-proposal')])
+        self.assertFalse(checks)
+        self.assertEqual(unavailable,[dict(id='guide',clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE')])
+
+
 if __name__=='__main__':
     unittest.main()

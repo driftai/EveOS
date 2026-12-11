@@ -39,6 +39,8 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
             pins=dict(reviewCommit=review['commit'],scopeSha256=review['scopeSha256'],
                 scopeFingerprint=observation['scopeFingerprint'],reviewSha256=review_pin,
                 witness=witness_name,witnessSha256=review['witnesses'][witness_name],claimSha256=ref['claimSha256'])
+            dependency_inputs=dict(**pins,dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]))
+            cells[cid][kind]['reviewedInputs']=dependency_inputs
             if bound.get('unit')=='artifact-contract-subjects':
                 named=sorted(bound['units'])
                 note=observation.get('interpretation')
@@ -47,8 +49,7 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                     omittedSubjects=max(0,len(named)-64),
                     reviewerNote=note[:1200] if isinstance(note,str) else None,wholeClauseCarried=False)
             if failed:
-                cells[cid][kind]['adverseReview']=dict(**pins,subjects=failed,dependencies=bound['dependencies'],
-                    absentPaths=bound.get('absentPaths',[]),state='INDEPENDENT_BOUNDED_ADVERSE',
+                cells[cid][kind]['adverseReview']=dict(**dependency_inputs,subjects=failed,state='INDEPENDENT_BOUNDED_ADVERSE',
                     correctionAuthority='NOT_GRANTED_BY_REVIEW')
 
 
@@ -108,12 +109,14 @@ def independent_adverse_work_queue(reviewed):
     return {'independently-reviewed-adverse-work':cells} if cells else {}
 
 
-def reviewed_adverse_scopes(rows):
+def reviewed_scopes(rows):
     for cid,row in sorted(rows.items()):
         for kind,clause in sorted(row.get('clauses',{}).items()):
-            evidence=clause.get('independentScope',{}).get('adverseReview')
-            if evidence:
-                yield cid,row,kind,evidence
+            scope=clause.get('independentScope',{})
+            adverse=scope.get('adverseReview')
+            evidence=adverse or scope.get('reviewedInputs')
+            if evidence or scope.get('coverage') in ('COMPLETE','INCOMPLETE','NOT_APPLICABLE'):
+                yield cid,row,kind,evidence,bool(adverse)
 
 
 def merge_review_reassessments(candidates, rechecks):
@@ -125,35 +128,58 @@ def merge_review_reassessments(candidates, rechecks):
     return [queue[cid] for cid in sorted(queue)]
 
 
-def staged_adverse_reassessments(rows, events):
+def staged_review_reassessments(rows, events):
     if not events:
-        return []
+        return [],[]
     paths={event['path'] for event in events}
     retired={event['id'] for event in events if event['kind']=='retirement-proposal'}
-    return [(cid,row['path'],kind) for cid,row,kind,evidence in reviewed_adverse_scopes(rows)
-            if cid not in retired and paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths']))]
+    rechecks,unavailable=[],[]
+    for cid,row,kind,evidence,_ in reviewed_scopes(rows):
+        if cid in retired:
+            continue
+        if not evidence:
+            unavailable.append(dict(id=cid,clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'))
+        elif paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths'])):
+            rechecks.append((cid,row['path'],kind))
+    return rechecks,unavailable
 
 
-def independent_adverse_continuity(before, after):
-    """Keep prior adverse evidence visible without treating it as a successor review."""
+def independent_review_continuity(before, after):
+    """Select only exact review dependency changes; retain evidence without renewing it."""
     exact={row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in after.values()}
     observations,recheck = [],set()
-    for cid,_,kind,evidence in reviewed_adverse_scopes(before):
-        unavailable=sorted(path for path in evidence['dependencies'] if path in exact and None in exact[path].values())
-        changed=sorted({path for path,obj in evidence['dependencies'].items() if path not in unavailable and exact.get(path)!=obj}
-                       | {path for path in evidence['absentPaths'] if path in exact})
+    for cid,_,kind,evidence,is_adverse in reviewed_scopes(before):
+        inputs=evidence['dependencies'] if evidence else {}
+        absent=evidence['absentPaths'] if evidence else []
+        unavailable=sorted(path for path in inputs if path in exact and None in exact[path].values())
+        changed=sorted({path for path,obj in inputs.items() if path not in unavailable and exact.get(path)!=obj}
+                       | {path for path in absent if path in exact})
         if cid not in after:
             state='HISTORICAL_TARGET_NOT_ACTIVE'
+        elif not evidence:
+            state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'
         elif changed:
             state='HISTORICAL_REASSESSMENT_REQUIRED'
             recheck.add(cid)
         elif unavailable:
             state='HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE'
         else:
-            state='HISTORICAL_ADVERSE_NOT_RENEWED'
-        observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,unavailableDependencies=unavailable,
-                                 reviewCarried=False,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
+            state='HISTORICAL_ADVERSE_NOT_RENEWED' if is_adverse else 'HISTORICAL_REVIEW_NOT_RENEWED'
+        observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,
+                                 unavailableDependencies=unavailable,reviewCarried=False,isAdverse=is_adverse,
+                                 correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
+
+
+def adverse_continuity_view(report):
+    observations=[{k:v for k,v in row.items() if k!='isAdverse'} for row in report['observations'] if row['isAdverse']]
+    return dict(observations=observations,
+        reassessmentCandidates=sorted({row['cell'] for row in observations if row['state']=='HISTORICAL_REASSESSMENT_REQUIRED'}),
+        reviewCarried=False)
+
+
+def independent_adverse_continuity(before, after):
+    return adverse_continuity_view(independent_review_continuity(before,after))
 
 
 def band(value,total):

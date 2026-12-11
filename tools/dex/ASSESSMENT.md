@@ -103,7 +103,7 @@ gate rebuilds the inventory from the committed source and checks the
 analyzer against the reviewed tree using LF-normalized analyzer text.
 It rejects omitted units and PASS
 claims that conflict with a direct unreachable witness. This certifies the
-declared statement inventory only. Whole-clause applicability stays held. An exact independent review can expose named adverse subjects and witness pins in the scorecard work queue. Advisory comparison reports unchanged prior adverse evidence as historical. An exact changed dependency also lists its reviewed cell in the normal staged and committed reassessment candidates, with a separate historical-review reason. Neither is correction authority or renewed qualification.
+declared statement inventory only. Whole-clause applicability stays held. An exact independent review can expose named adverse subjects and witness pins in the scorecard work queue. Advisory comparison keeps prior independent reviews historical, whether favorable or adverse. Changes to an exact bound input or the appearance of a pinned absent path identify the reviewed clause in staged and committed reassessment. Missing review-input metadata stays unavailable; the separate adverse work queue is not expanded to favorable findings. No view renews qualification or grants correction authority.
 
 Scorecards retain the exact candidate graph, contexts, role registrations and review queues as
 hashed artifacts. A literal npm entry point provides evidence of a declared role for the exact
