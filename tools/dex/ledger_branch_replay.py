@@ -48,7 +48,11 @@ def local_ref(root, value):
     return path
 
 
-def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget):
+def ancestry(ledger):
+    return [(row['id'],parent) for row in ledger['records'] for parent in row.get('parents',[])]
+
+
+def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget, *, observe=None, position=None):
     from ledger_genesis import merge_edge
 
     plan = read_json(plan_file,plan_pin)
@@ -75,15 +79,30 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
         parents.append((step['side'],artifact,step['sha256']))
     require({step[0] for step in parents}=={'left','right'},
             'Merge replay requires complete proofs for both parents')
-    packet,generated = merge_edge(repo,prior_path,local_ref(root,plan['left']),local_ref(root,plan['right']),
+    pending=[]
+
+    def branch_observe(label, tip, relations, events, proof):
+        enclosing=dict(merge=summary['commit'],side=label,tip=tip)
+        pending.append((relations,events,dict(proof,scope=[enclosing,*proof['scope']])))
+
+    left,right=local_ref(root,plan['left']),local_ref(root,plan['right'])
+    packet,generated = merge_edge(repo,prior_path,left,right,
                                   summary['commit'],input_pins=tuple(pins[k] for k in ('base','left','right')),
-                                  branch_steps=parents,replay_budget=budget,allow_merge_steps=False)
+                                  branch_steps=parents,replay_budget=budget,allow_merge_steps=False,
+                                  _observe=branch_observe if observe is not None else None)
     require(sha(packet[SUMMARY])==pin,'Merge replay summary does not match native recomputation')
     for name in (LEDGER,MERGE_EVENTS):
         require(packet[name]==read_bounded(directory / name),'Merge replay output differs: '+name)
-    return (json.loads(packet[LEDGER]),directory / LEDGER,
-            dict(kind='merge',commit=generated['commit'],tree=generated['tree'],planSha256=plan_pin,
-                 summarySha256=pin,priorLedgerSha256=digest,ledgerSha256=generated['ledgerSha256']))
+    current=json.loads(packet[LEDGER])
+    proof=dict(kind='merge',commit=generated['commit'],tree=generated['tree'],planSha256=plan_pin,
+               summarySha256=pin,priorLedgerSha256=digest,ledgerSha256=generated['ledgerSha256'])
+    if observe is not None:
+        for record in pending:
+            observe(*record)
+        events=[dict(id=e['id'],kind='reconcile-'+e['state']) for e in json.loads(packet[MERGE_EVENTS])]
+        observe(ancestry(current),events,dict(proof,scope=[],position=position,parents=generated['parents'],
+                                   eventsSha256=sha(packet[MERGE_EVENTS])))
+    return current,directory / LEDGER,proof
 
 
 def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps, *, observe=None):
@@ -91,7 +110,9 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
     from ledger_genesis import advance_edge
 
     prior, prior_path, digest, proofs = base, base_path, base_pin, []
-    for folder, pin in steps:
+    pending=[]
+    collect=(lambda *args:pending.append(args)) if observe is not None else None
+    for position,(folder, pin) in enumerate(steps,1):
         require(budget[0]>0,'Total branch replay step budget exceeded')
         budget[0]-=1
         directory = Path(folder).absolute()
@@ -99,7 +120,8 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
                 'Branch step evidence must be outside the checkout')
         if directory.is_file():
             require(allow_merge_steps,'Nested merge replay supports linear parent packets only')
-            prior,prior_path,proof = verify_merge_step(repo,directory,pin,prior,prior_path,digest,budget)
+            prior,prior_path,proof = verify_merge_step(repo,directory,pin,prior,prior_path,digest,budget,
+                                                       observe=collect,position=position)
             digest = proof['ledgerSha256']
             proofs.append(proof)
             continue
@@ -121,16 +143,21 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
         proof = dict(commit=generated['commit'], tree=generated['tree'], summarySha256=pin,
                      priorLedgerSha256=generated['priorLedgerSha256'], ledgerSha256=generated['ledgerSha256'])
         if observe is not None:
-            observe(current, json.loads(packet[EVENTS]), dict(proof,eventsSha256=sha(packet[EVENTS])))
+            collect(ancestry(current),json.loads(packet[EVENTS]),
+                    dict(proof,kind='linear',scope=[],position=position,parents=[generated['parent']],
+                         eventsSha256=sha(packet[EVENTS])))
         digest = generated['ledgerSha256']
         proofs.append(proof)
         prior,prior_path = current,directory / LEDGER
     require(prior == expected and digest == tip_pin,
             'Branch replay does not reach the exact pinned tip ledger')
+    for record in pending:
+        observe(*record)
     return proofs
 
 
-def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, budget=None, allow_merge_steps=True):
+def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, budget=None,
+                          allow_merge_steps=True, observe=None):
     if budget is None:
         budget = [MAX_TOTAL_STEPS]
     grouped = {'left': [], 'right': []}
@@ -138,6 +165,8 @@ def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, b
         require(label in grouped, 'Invalid branch step witness side')
         require(len(grouped[label]) < MAX_STEPS_PER_BRANCH, 'Branch step limit exceeded')
         grouped[label].append((folder, pin))
-    return {label: verify_side(repo,base,base_path,digests['base'],side,digests[label],grouped[label],budget,allow_merge_steps)
+    return {label: verify_side(repo,base,base_path,digests['base'],side,digests[label],grouped[label],budget,allow_merge_steps,
+                               observe=(lambda *args,label=label,tip=side['commit']:observe(label,tip,*args))
+                               if observe is not None else None)
             for label, side in zip(('left', 'right'), sides) if grouped[label]}
 

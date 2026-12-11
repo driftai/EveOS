@@ -262,7 +262,7 @@ def branch_retirement_proofs(repo, base, branches):
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
 def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), moves=(), branch_steps=(),
-               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True):
+               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True,_observe=None):
     """Compute the native merge packet from exact Git inputs without writing."""
     from cell_review import read_bounded, unique_fields
     from cell_review_policy import read_json
@@ -299,7 +299,7 @@ def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), 
 
     branches = (left,right)
     replayed = verify_branch_replays(repo,base,base_path,branches,digests,branch_steps,
-                                     budget=replay_budget,allow_merge_steps=allow_merge_steps)
+                                     budget=replay_budget,allow_merge_steps=allow_merge_steps,observe=_observe)
     if any(w[0] in replayed for w in (*moves,*restorations)):
         raise ValueError('Do not mix branch replay with individual witnesses on the same side')
     # A full replay proves every transition on its side; legacy checks cover the other side.

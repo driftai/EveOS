@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from unittest import mock
 import uuid
 
 import test_dex
@@ -16,6 +17,8 @@ from invalidation import index, plan as plan_invalidation, plan_linear_history
 from test_awareness import graph, node
 from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
+import ledger_genesis
+from ledger_branch_replay import verify_side
 from snapshot import snapshot
 
 
@@ -126,6 +129,37 @@ class DerivedLineage(unittest.TestCase):
             'summarySha256':sha(inner / 'summary.json'),'left':left_tip.relative_to(fx.base).as_posix(),
             'right':right_tip.relative_to(fx.base).as_posix(),
             'steps':[{'side':side,'packet':packet.name,'sha256':pin} for side,packet,pin in traces]}))
+        inner_ledger=inner / 'identity-ledger-draft.json'
+        scope_args=(fx.root,base_file,sha(base_file),inner_ledger,sha(inner_ledger),[(plan,sha(plan))])
+        with self.assertRaisesRegex(ValueError,'linear parent packets only'):
+            plan_linear_history(*scope_args)
+        with mock.patch.object(ledger_genesis,'advance_edge',wraps=ledger_genesis.advance_edge) as advances:
+            scoped=plan_linear_history(*scope_args,allow_bounded_merge=True)
+            self.assertEqual(advances.call_count,len(traces))
+        steps=scoped['lifecycleSteps']
+        self.assertEqual(scoped['comparisonScope'],'VERIFIED_BOUNDED_MERGE_REPLAY')
+        self.assertEqual(steps[-1]['scope'],[])
+        self.assertEqual(steps[-1]['eventsSha256'],sha(inner / 'lineage-merge-events.json'))
+        right_commit=json.loads(right_tip.read_bytes())['commit']
+        self.assertEqual({(step['scope'][0]['side'],step['scope'][0]['tip'])
+                          for step in steps[:-1]}, {('left',left_commit),('right',right_commit)})
+        self.assertTrue(all(step['scope'][0]['merge']==inner_commit for step in steps[:-1]))
+        self.assertEqual(scoped['qualification'],'NOT_QUALIFIED')
+        observed=mock.Mock()
+        with self.assertRaisesRegex(ValueError,'does not reach the exact pinned tip'):
+            verify_side(fx.root,base,base_file,sha(base_file),json.loads(inner_ledger.read_bytes()),
+                        sha(inner_ledger),[(started,sha(started / 'summary.json'))],[32],False,observe=observed)
+        observed.assert_not_called()
+        merge_events=inner / 'lineage-merge-events.json'
+        authentic=merge_events.read_bytes()
+        merge_events.write_bytes(b'[]\n')
+        try:
+            with self.assertRaisesRegex(ValueError,'Merge replay output differs'):
+                verify_side(fx.root,base,base_file,sha(base_file),json.loads(inner_ledger.read_bytes()),
+                            sha(inner_ledger),[(plan,sha(plan))],[64],True,observe=observed)
+            observed.assert_not_called()
+        finally:
+            merge_events.write_bytes(authentic)
         fx.git('switch','-q','--detach',base['commit'])
         fx.write('tools/demo/tests/a.test.js',b'// Independent outer revision\n')
         fx.git('commit','-qam','Edit independent outer parent')

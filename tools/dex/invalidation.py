@@ -176,12 +176,12 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
                 completeness='UNPROVEN' if affected else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
 
 
-def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
-    """Select advisory reassessment from a fully recomputed, pinned linear range."""
+def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
+    """Select advisory reassessment from a fully recomputed, pinned range."""
     from awareness import build_graph
     from cell_review import require
     from cell_review_policy import read_json
-    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, verify_side
+    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, MAX_TOTAL_STEPS, ancestry, verify_side
     from ledger_genesis import profiles_from_draft
     from snapshot import snapshot
 
@@ -195,10 +195,9 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
     observed=defaultdict(set)
     witnessed_steps=[]
 
-    def observe(ledger, events, proof=None):
-        for row in ledger['records']:
-            for parent in row.get('parents',[]):
-                children[parent].add(row['id'])
+    def observe(relations, events, proof=None):
+        for child,parent in relations:
+            children[parent].add(child)
         step_events=[]
         for event in events:
             observed[event['id']].add(event['kind'])
@@ -206,10 +205,10 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
         if proof is not None:
             witnessed_steps.append(dict(proof,events=step_events))
 
-    observe(old,[])
+    observe(ancestry(old),[])
     steps=[(Path(folder),pin) for folder,pin in steps]
-    verify_side(repo,old,old_path,old_pin,new,new_pin,steps,
-                [MAX_STEPS_PER_BRANCH],False,observe=observe)
+    verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
+                else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
     old_graph,new_graph=[build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
     visible=index(old_graph).keys() | index(new_graph).keys()
     affected=set(observed)
@@ -219,7 +218,8 @@ def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
             affected.add(child)
             pending.append(child)
     result=plan(old_graph,new_graph,_lifecycle_rechecks=affected & visible)
-    result.update(comparisonScope='VERIFIED_LINEAR_REPLAY',oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
+    scope='VERIFIED_BOUNDED_MERGE_REPLAY' if any(s['kind']=='merge' for s in witnessed_steps) else 'VERIFIED_LINEAR_REPLAY'
+    result.update(comparisonScope=scope,oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
                   lifecycleSteps=witnessed_steps,
                   lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})
     if observed:
@@ -377,11 +377,13 @@ if __name__=='__main__':
     p.add_argument('--old',type=Path,required=True);p.add_argument('--new',type=Path,required=True)
     p.add_argument('--repo',type=Path);p.add_argument('--old-pin');p.add_argument('--new-pin')
     p.add_argument('--step',nargs=2,action='append',metavar=('PACKET','SUMMARY_SHA256'))
+    p.add_argument('--allow-bounded-merge',action='store_true')
     a=p.parse_args()
-    if any((a.repo,a.old_pin,a.new_pin,a.step)):
+    if any((a.repo,a.old_pin,a.new_pin,a.step,a.allow_bounded_merge)):
         if not all((a.repo,a.old_pin,a.new_pin,a.step)):
             p.error('Native linear replay requires --repo, both ledger pins and ordered --step arguments')
-        result=plan_linear_history(a.repo,a.old,a.old_pin,a.new,a.new_pin,a.step)
+        result=plan_linear_history(a.repo,a.old,a.old_pin,a.new,a.new_pin,a.step,
+                                   allow_bounded_merge=a.allow_bounded_merge)
     else:
         result=plan(json.loads(a.old.read_bytes()),json.loads(a.new.read_bytes()))
     print(json.dumps(result,indent=2))
