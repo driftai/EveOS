@@ -18,9 +18,18 @@ from producer_methods import POLICY, ProducerMethods
 from runtime_statement_evidence import SCHEMA as EXECUTION_SCHEMA, read_receipts
 from snapshot import git
 
-SCHEMA='eveos.dex.producer-batches.v1'
+LEGACY_SCHEMA='eveos.dex.producer-batches.v1'
+SCHEMA='eveos.dex.producer-batches.v2'
 EVALUATOR='tools/dex/producer_batches.py'
 EVALUATOR_OBJECTS=(EVALUATOR,POLICY,MANIFEST_POLICY,'tools/dex/cohort_admission.py')
+# These v1 publishers emitted different pin inventories under the same schema.
+LEGACY_OWNER_COUNTS={
+    'f26d04002c002535974b409a68d2c5e8678fce89':2,
+    **dict.fromkeys(('59e95fa13b818e3700e32c26614f08501792b24e','97204ab5efe182e2a5392cf70f8f007bcea6928a',
+                     '0eb2e8440e83ec22da7b0e18a94cb65364172da8','2c257a23794150b0a3e15db9ed8c50ff5d6b27e3',
+                     'bb5ae4a160a9deed2d7d3714f55c36da27ae8ff0'),3),
+    '3d65b938e35c9687898675ea4d84cd4432179d81':4,
+}
 SEMANTIC_CLAUSES=frozenset({'documentation-vitality','test-vitality','dup-code','outdated-code'})
 
 
@@ -317,10 +326,21 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
 def manifest_cohorts(directory, pin, source):
     raw=pinned((directory/'producer-packets.json').absolute(),pin)
     manifest=load_json(raw)
-    require(manifest.get('schema')==SCHEMA and manifest.get('complete') is True
+    schema=manifest.get('schema')
+    require(schema in (SCHEMA,LEGACY_SCHEMA) and manifest.get('complete') is True
             and (manifest['commit'],manifest['tree'],manifest['ledgerSha256'])==
                 (source.ledger['commit'],source.ledger['tree'],source.digest),
             'Producer manifest does not cover the exact completed snapshot')
+    recorded=manifest.get('evaluatorObjects')
+    owner=source.exact.get(EVALUATOR,{}).get('oid')
+    legacy_count=LEGACY_OWNER_COUNTS.get(owner)
+    require((schema==LEGACY_SCHEMA)==(legacy_count is not None),
+            'Producer manifest schema differs from the pinned publisher generation')
+    required=EVALUATOR_OBJECTS[:legacy_count] if legacy_count else EVALUATOR_OBJECTS
+    require(isinstance(recorded,dict) and set(recorded)==set(required)
+            and all(source.exact.get(path,{}).get('mode') in ('100644','100755')
+                    and source.exact[path]['oid']==recorded[path] for path in required),
+            'Producer manifest evaluator objects differ from the exact snapshot')
     results=[]
     for index,row in enumerate(manifest['packets'],1):
         require(row['path']==f'producer-{index:05}' and 1<=row['cells']<=48,

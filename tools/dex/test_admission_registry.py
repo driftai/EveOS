@@ -1,4 +1,4 @@
-"""Synthetic controls for signature separation and atomic admission replay."""
+"""Synthetic controls for signed admission and exact evidence publication."""
 from contextlib import closing
 import errno
 import json
@@ -157,6 +157,37 @@ class AdmissionRegistryTest(unittest.TestCase):
                 publish_once(redirect,b'exact bound receipt')
             self.assertTrue(redirect.is_symlink())
             self.assertEqual(owned.read_bytes(),b'exact bound receipt')
+
+    def test_manifest_intake_checks_exact_evaluators_with_legacy_compatibility(self):
+        from producer_batches import EVALUATOR, EVALUATOR_OBJECTS, LEGACY_OWNER_COUNTS, LEGACY_SCHEMA, SCHEMA, manifest_cohorts
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve(); manifest=root/'producer-packets.json'
+            source=SimpleNamespace(ledger=dict(commit='a'*40,tree='b'*40),digest='c'*64,
+                exact={path:dict(mode='100644',oid=f'{index:040x}') for index,path in enumerate(EVALUATOR_OBJECTS,1)})
+            pins={path:row['oid'] for path,row in source.exact.items()}
+            packet=dict(path='producer-00001',cells=1,packetSha256='d'*64,scopeSha256='e'*64)
+            def read(schema,owners):
+                raw=canonical(dict(schema=schema,complete=True,**source.ledger,ledgerSha256=source.digest,
+                                   packets=[packet],evaluatorObjects=owners))
+                manifest.write_bytes(raw)
+                return manifest_cohorts(root,sha(raw),source)
+            returned=[(root/packet['path'],packet['packetSha256'])]
+            self.assertEqual(read(SCHEMA,pins),returned)
+            with self.assertRaisesRegex(ValueError,'evaluator objects differ'):
+                read(SCHEMA,dict(pins,**{EVALUATOR_OBJECTS[-1]:'0'*40}))
+            with self.assertRaisesRegex(ValueError,'evaluator objects differ'):
+                read(SCHEMA,{path:pins[path] for path in EVALUATOR_OBJECTS[:-1]})
+            with self.assertRaisesRegex(ValueError,'pinned publisher generation'):
+                read(LEGACY_SCHEMA,pins)
+            for count in (2,3,4):
+                legacy=next(oid for oid,size in LEGACY_OWNER_COUNTS.items() if size==count)
+                source.exact[EVALUATOR]['oid']=pins[EVALUATOR]=legacy
+                recorded={path:pins[path] for path in EVALUATOR_OBJECTS[:count]}
+                self.assertEqual(read(LEGACY_SCHEMA,recorded),returned)
+                with self.assertRaisesRegex(ValueError,'evaluator objects differ'):
+                    read(LEGACY_SCHEMA,dict(recorded,**{EVALUATOR_OBJECTS[count-1]:'0'*40}))
+                with self.assertRaisesRegex(ValueError,'pinned publisher generation'):
+                    read(SCHEMA,pins)
 
     def test_atomic_idempotence_and_cross_output_conflict(self):
         with TemporaryDirectory() as directory:

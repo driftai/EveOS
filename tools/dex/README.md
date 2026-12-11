@@ -92,6 +92,11 @@ processing time. Unsupported Git object types remain visible. Structural and
 categorization rules use exact size observations and reviewed artifact shapes
 and consumer revisions. Other scopes retain their specific evidence gaps.
 
+If the final report was interrupted, rerun with the same pinned inputs and
+output directory to recover the manifest digest without regenerating existing
+packets. The consumer binds recorded evaluator objects to that exact snapshot;
+legacy manifests retain only their original publisher-specific object inventory.
+
 After complete execution, pass `--producer-run <directory> <manifest-sha256>`
 to `build-cell-registry` alongside the earlier preserved `--cohort` inputs.
 The native builder replays each packet and rejects duplicate cells. Keep the
