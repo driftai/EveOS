@@ -153,11 +153,11 @@ def require_continuous_branch_path(repo, row, start, stop, chain, object_at, lab
             raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
 
 
-def verify_established_active_paths(repo, base, branches):
+def verify_established_active_paths(repo, base, branches, *, verified_moves=()):
     """Use full path history even when the branch tip still has identical bytes."""
     original = {row['id']:row for row in base['records'] if row['state']=='active'}
     common = base['commit']
-    for draft in branches:
+    for side,draft in enumerate(branches):
         tip = draft['commit']
         changed = set(git(repo,'log','--format=','--name-only','-z','--no-renames','--full-history',
                           '--diff-merges=separate',common+'..'+tip).decode('utf-8').split('\0'))
@@ -166,10 +166,47 @@ def verify_established_active_paths(repo, base, branches):
             if prior is None or row['state']!='active':
                 continue
             if (row['path'],row['mode'])!=(prior['path'],prior['mode']):
-                raise ValueError('Established identity move or mode change needs explicit lineage review: '+row['id'])
+                if (side,row['id']) not in verified_moves:
+                    raise ValueError('Established identity move or mode change needs explicit lineage review: '+row['id'])
+                continue
             if row['path'] in changed:
                 require_continuous_branch_path(repo,row,common,tip,None,
                     lambda rev,path:path_object(repo,rev,path),'Established active',allow_merges=True)
+
+
+def established_move_proofs(repo, base, sides, moves):
+    """Prove a declared single committed move, with continuous history either side."""
+    original = {row['id']:row for row in base['records'] if row['state']=='active'}
+    common, proofs, verified, chains = base['commit'], [], set(), {}
+    def object_at(commit,path):
+        return path_object(repo,commit,path)
+
+    for label,uid,edge in moves:
+        if label not in ('left','right'):
+            raise ValueError('Invalid branch move witness side')
+        side = int(label=='right')
+        before = original.get(uid)
+        branch = sides[side]
+        after = next((row for row in branch['records'] if row['id']==uid and row['state']=='active'),None)
+        if not before or not after or (side,uid) in verified or before['path']==after['path'] or before['mode']!=after['mode']:
+            raise ValueError('Branch move witness must name one established same-mode identity and different paths')
+        tip = branch['commit']
+        if side not in chains:
+            chains[side] = branch_history(repo,common,tip,'Established move')
+        chain = chains[side]
+        if edge not in chain or not chain[edge][1]:
+            raise ValueError('Branch move witness must name an exact single-parent edge on the selected branch')
+        parent = chain[edge][0]
+        old,new = before['path'],after['path']
+        obj = object_at(parent,old)
+        if (not obj or obj[0]!=before['mode'] or object_at(parent,new) is not None
+                or object_at(edge,old) is not None or object_at(edge,new)!=obj):
+            raise ValueError('Branch move must move the exact prior object and mode without competing paths')
+        require_continuous_branch_path(repo,before,common,parent,chain,object_at,'Established move source')
+        require_continuous_branch_path(repo,after,edge,tip,chain,object_at,'Established move destination')
+        verified.add((side,uid))
+        proofs.append(dict(side=label,id=uid,fromPath=old,toPath=new,moveCommit=edge,tipCommit=tip,mode=obj[0],oid=obj[1]))
+    return verified,sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
 
 def branch_active_birth_proofs(repo, base, branches):
@@ -234,7 +271,7 @@ def branch_retirement_proofs(repo, base, branches):
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
 
-def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(),
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(), moves=(),
                        input_pins=(None,None,None)):
     """Build a verified draft from compatible branch histories and a committed merge."""
     from cell_review import read_bounded, unique_fields
@@ -244,6 +281,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     if len(input_pins)!=3 or (any(pin is not None for pin in input_pins)
                               and any(pin is None for pin in input_pins)):
         raise ValueError('Supply all three branch draft SHA-256 pins or none')
+    if moves and input_pins[0] is None:
+        raise ValueError('Branch moves require all three exact draft pins')
     histories, digests = [], {}
     for label,file,pin in zip(('base','left','right'),(base_path,left_path,right_path),input_pins):
         if pin is None:
@@ -265,7 +304,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
-    verify_established_active_paths(repo,base,(left,right))
+    verified_moves,move_evidence = established_move_proofs(repo,base,(left,right),moves)
+    verify_established_active_paths(repo,base,(left,right),verified_moves=verified_moves)
     birth_evidence = branch_active_birth_proofs(repo,base,(left,right))
     retirement_evidence = branch_retirement_proofs(repo,base,(left,right))
     verified,proofs = restoration_proofs(repo,base,(left,right),restorations)
@@ -284,6 +324,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
     if proofs:
         summary['restorationWitnesses'] = proofs
+    if move_evidence:
+        summary['moveWitnesses'] = move_evidence
     if birth_evidence:
         summary['activeBirthWitnesses'] = birth_evidence
     if retirement_evidence:

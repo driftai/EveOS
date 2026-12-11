@@ -17,8 +17,13 @@ ancestry or novel object in the merger requires explicit review. An established
 active identity continuing at the same path and mode must also have continuous
 Git history; removing and recreating the path is not continuity, even with identical bytes.
 Nested history can retain an established identity only when all touched states
-preserve its path and mode. An endpoint move or mode change remains held for
-explicit lineage review in the merge route; single-edge draft move semantics remain unchanged. The output
+preserve its path and mode. For one explicit same-mode move on a branch, use
+`--branch-move SIDE ID COMMIT` and all three draft pins. Git must show the
+destination absent and the source present before that exact edge, and the
+same object moved with the source absent afterward. Both sides of the edge
+must have continuous path histories. Mode changes, multiple moves and
+histories that cannot demonstrate continuity remain held for explicit review.
+A move witness is draft evidence, not independent identity authority. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
 partial or conflicting directory. There is no automatic issuance.

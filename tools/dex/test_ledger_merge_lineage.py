@@ -1,5 +1,9 @@
 """Exercise nested Git history through the native DEX draft reconciliation owner."""
 import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 import uuid
 
@@ -54,12 +58,16 @@ class NestedMergeLineage(unittest.TestCase):
             fx.git('commit', '-qm', 'Recreate path after nested merge')
         else:
             fx.git('merge', '--no-ff', '-qm', 'Merge nested side', side)
-        if variant == 'unproven-move':
+        if variant in ('unproven-move', 'valid-move'):
             moved = 'tools/demo/moved.js'
             fx.git('rm', '-q', '--', path)
-            fx.write(moved, b'export const unrelated = 101;\n')
+            fx.write(moved, raw if variant == 'valid-move' else b'export const unrelated = 101;\n')
             fx.git('add', '--', moved)
-            fx.git('commit', '-qm', 'Replace path without move evidence')
+            fx.git('commit', '-qm', 'Move or replace path')
+            move_edge = snapshot(fx.root)[0]
+            if variant == 'valid-move':
+                fx.write(moved, b'export const after_move = 2;\n')
+                fx.git('commit', '-qam', 'Revise after explicit move')
         left_tip, left_tree, left_entries = snapshot(fx.root)
         if variant == 'nested-revival':
             left = dict(revived, commit=left_tip, tree=left_tree)
@@ -67,7 +75,7 @@ class NestedMergeLineage(unittest.TestCase):
             left, _ = transition(base, left_tip, left_tree, left_entries)
         else:
             left = dict(base, commit=left_tip, tree=left_tree)
-        if variant == 'unproven-move':
+        if variant in ('unproven-move', 'valid-move'):
             replacement = next(entry for entry in left_entries if entry.path == moved)
             left['records'] = [dict(row, path=moved, oid=replacement.oid)
                                if row['id'] == ids[path] else row for row in base['records']]
@@ -93,18 +101,47 @@ class NestedMergeLineage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'linear branch history'):
                 reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins, restorations=[witness])
             self.assertFalse(out.exists())
+        elif variant in ('unproven-move', 'valid-move'):
+            exact_move = ('left', ids[path], move_edge)
+            with self.assertRaisesRegex(ValueError, 'explicit lineage review'):
+                reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins)
+            if variant == 'unproven-move':
+                with self.assertRaisesRegex(ValueError, 'exact prior object'):
+                    reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins, moves=[exact_move])
+                self.assertFalse(out.exists())
+            else:
+                for bad_move in [('right', ids[path], move_edge), ('left', ids[path], right['commit']),
+                                 ('left', ids['tools/demo/b.js'], move_edge)]:
+                    with self.assertRaisesRegex(ValueError, 'Branch move witness'):
+                        reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins, moves=[bad_move])
+                    self.assertFalse(out.exists())
+                with self.assertRaisesRegex(ValueError, 'all three exact draft pins'):
+                    reconcile_branches(fx.root, *paths, merge_ref, out, moves=[exact_move])
+                options = [option for name, file, pin in zip(('base', 'left', 'right'), paths, pins)
+                           for option in ('--' + name + '-ledger', str(file), '--' + name + '-sha256', pin)]
+                report = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('dex.py')),
+                    'reconcile-ledgers', '--repo', str(fx.root), '--ref', merge_ref, '--out', str(out),
+                    *options, '--branch-move', *exact_move], capture_output=True, text=True)
+                self.assertEqual(report.returncode, 0, report.stderr + report.stdout)
+                result = json.loads((out / 'summary.json').read_bytes())
+                self.assertEqual(result['moveWitnesses'][0]['moveCommit'], move_edge)
+                self.assertEqual(result['moveWitnesses'][0]['tipCommit'], left_tip)
+                self.assertEqual(result['moveWitnesses'][0]['id'], ids[path])
+                self.assertEqual(result['identityIssuance'], 'DRAFT_NOT_ISSUED')
         elif variant == 'unrelated':
             summary = reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins)
             self.assertEqual(summary['identityIssuance'], 'DRAFT_NOT_ISSUED')
             self.assertEqual(summary['events'], 2)
         else:
-            held = 'explicit lineage review' if variant == 'unproven-move' else 'Established active path history'
-            with self.assertRaisesRegex(ValueError, held):
+            with self.assertRaisesRegex(ValueError, 'Established active path history'):
                 reconcile_branches(fx.root, *paths, merge_ref, out, input_pins=pins)
             self.assertFalse(out.exists())
 
     def test_nested_revival_needs_an_applicable_lineage_witness(self):
         self.exercise('nested-revival')
+
+    def test_exact_move_witness_is_bound_to_its_branch_and_identity(self):
+        self.exercise('valid-move')
 
     def test_exact_pins_do_not_authorize_an_unproven_move(self):
         self.exercise('unproven-move')
