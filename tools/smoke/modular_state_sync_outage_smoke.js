@@ -383,9 +383,9 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('malformed recovery record is never overwritten',async()=>{const h=fixture({local:'edit'});h.recovery.data.set('eve.modular.transaction.pending.v1',{bad:true});await h.ns.syncCycle();assert.equal(h.writes.length,0);assert.equal(h.recovery.data.get('eve.modular.transaction.pending.v1').bad,true);});
  test('exact restore rejects missing fingerprint, rollback destination and explicit consent',async()=>{const h=fixture();for(const opts of [{replaceExisting:false},{sourceFingerprint:'bad'},{rollbackDestinationPath:''},{layer:'card'}]){const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback',...opts});assert.equal(result.ok,false);}assert.equal(h.requests.length,0);});
  test('exact restore rejects dirty state before backup or restore',async()=>{const h=fixture({local:'edit'});const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',sourceFingerprint:gen().slice(68),replaceExisting:true,rollbackDestinationPath:'rollback'});assert.equal(result.ok,false);assert.equal(h.writes.length,0);assert.ok(h.requests.every(u=>u.endsWith('/load')));});
- for(const retirement of ['write failure','new local edit'])
+ for(const retirement of ['write failure','new local edit','lost response','lost response with newer remote'])
  test('exact restore holds after settlement on '+retirement+', without replaying import',async()=>{
-    const h=fixture();const original=h.ns.requestJson;let imports=0;
+    const h=fixture(),lost=retirement.startsWith('lost response'),drift=retirement.endsWith('newer remote');const original=h.ns.requestJson;let imports=0;
     h.ns.requestJson=async(url,opts)=>{
       if(url.endsWith('/backup-layer')){
         assert.equal(opts.headers[header],gen());
@@ -395,6 +395,7 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
         imports++;
         assert.equal(opts.headers[header],gen());
         h.remote('restored');
+        if(lost) throw Error('simulated lost acknowledgement');
         if(retirement==='write failure') h.recovery.failWrite(true);
         else {
           const setIf=h.recovery.db.setIf;
@@ -410,21 +411,21 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
     };
     const result=await h.ns.importLayer({mode:'exact-snapshot-v1',layer:'store',sourcePath:'source',
         sourceFingerprint:gen(2).slice(68),replaceExisting:true,rollbackDestinationPath:'rollback'});
-    assert.equal(result.ok,false);assert.equal(result.remoteRestored,true);
-    assert.deepEqual(h.applies,['restored']);
-    assert.equal(h.value(),retirement==='write failure'?'restored':'newer-local');
+    assert.equal(result.ok,false);assert.equal(result.remoteRestored,lost?undefined:true);
+    assert.deepEqual(h.applies,lost?[]:['restored']);
+    assert.equal(h.value(),lost?'base':retirement==='write failure'?'restored':'newer-local');
     const pending=(await h.ns.inspectTransactionRecovery({includeWire:true})).pending;
     assert.equal(pending.kind,'restore');assert.equal(pending.wire,'{"value":"base"}');
     assert.equal(h.state.transactionGeneration,gen());
     if(retirement==='new local edit') return;
     h.recovery.failWrite(false);
-    const fresh=fixture({local:'restored',remote:'restored',token:gen(2),initial:true,recovery:h.recovery});
+    const ownerValue=drift?'later':'restored',fresh=fixture({local:ownerValue,remote:ownerValue,token:gen(drift?3:2),initial:true,recovery:h.recovery});
     await fresh.ns.bootstrap();
     assert.equal((await fresh.ns.inspectTransactionRecovery()).pending.id,pending.id);
     assert.equal((await fresh.ns.resolveTransactionRecovery({id:pending.id,expectedGeneration:gen(2),
-        decision:'keep-reviewed-remote'})).ok,true);
-    assert.equal((await fresh.ns.inspectTransactionRecovery({archiveId:pending.id,includeWire:true})).pending.wire,pending.wire);
-    assert.equal((await fresh.ns.inspectTransactionRecovery()).pending,null);
+        decision:'keep-reviewed-remote'})).ok,!drift);
+    assert.equal((await fresh.ns.inspectTransactionRecovery({archiveId:drift?undefined:pending.id,includeWire:true})).pending.wire,pending.wire);
+    assert.equal((await fresh.ns.inspectTransactionRecovery()).pending===null,!drift);
     assert.deepEqual(fresh.applies,[]);assert.deepEqual(fresh.writes,[]);assert.equal(imports,1);
  });
  test('exact backup refuses a plausible but wrong source fingerprint',async()=>{const h=fixture();const request=h.ns.requestJson;h.ns.requestJson=async(url,opts)=>url.endsWith('/backup-layer')?{ok:true,payload:{ok:true,layer:'store',destinationPath:'new',sourceFingerprint:gen(2).slice(68)}}:request(url,opts);assert.equal((await h.ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:'new'})).ok,false);});
