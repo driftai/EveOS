@@ -12,7 +12,7 @@ import uuid
 import test_dex
 from awareness import build_graph
 from cell_registry import build as project_registry
-from invalidation import index, plan as plan_invalidation
+from invalidation import index, plan as plan_invalidation, plan_linear_history
 from test_awareness import graph, node
 from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
@@ -151,7 +151,13 @@ class DerivedLineage(unittest.TestCase):
                              [(p,) for p in expected_parents])
             self.assertEqual(registry.execute('SELECT authority FROM evidence').fetchall(),[('PRODUCER_DRAFT',)])
 
+        descendant_path='tools/demo/descendant.js'
+        fx.write(descendant_path,b'export const distant = 11;\n')
+        fx.git('add','--',descendant_path)
+        fx.git('commit','-qm','Declare a second-generation descendant')
+        ledger_path=take('descendant-birth',ledger_path,derivations=[(descendant_path,uid)])
         before = build_graph(fx.root,'HEAD',json.loads(ledger_path.read_bytes()),None)
+        grandchild=next(row['id'] for row in before['nodes'] if row['path']==descendant_path)
         fx.write('tools/demo/a.js',b'export const origin_lineage_changed = 42;\n')
         fx.git('commit','-qam','Revise a declared parent without editing its derived child')
         current = take('parent-revision',ledger_path)
@@ -176,6 +182,50 @@ class DerivedLineage(unittest.TestCase):
         retired_plan = plan_invalidation(after,retired_graph)
         rechecks = {r['id']:r['reasons'] for r in retired_plan['candidates']}
         self.assertIn('declared-parent-lineage-changed',rechecks[uid])
+
+        # A real retire/restore round trip can be invisible at the endpoints.
+        fx.write(parent_path,b'export const origin_lineage_changed = 42;\n')
+        fx.git('add','--',parent_path)
+        fx.git('commit','-qm','Restore the declared parent at its exact prior blob')
+        restored = take('lineage-parent-restored',retired_ledger,restorations=[(a,parent_path)])
+        restored_graph = build_graph(fx.root,'HEAD',json.loads(restored.read_bytes()),None)
+        self.assertNotEqual(after['commit'],restored_graph['commit'])
+        self.assertEqual(after['tree'],restored_graph['tree'])
+        self.assertEqual(by_id(after)[uid],by_id(restored_graph)[uid])
+        restore_events = json.loads((restored.parent / 'lineage-advance-events.json').read_bytes())
+        self.assertTrue(any(e['id']==a and e['kind']=='restore' for e in restore_events))
+        endpoint_only = plan_invalidation(after,restored_graph)
+        self.assertEqual(endpoint_only['candidates'],[])
+        self.assertEqual(endpoint_only['comparisonScope'],'ENDPOINTS_ONLY')
+        self.assertEqual(endpoint_only['qualification'],'NOT_QUALIFIED')
+        replay_steps=[(p.parent,sha(p.parent / 'summary.json')) for p in (retired_ledger,restored)]
+        with self.assertRaisesRegex(ValueError,'does not reach the exact pinned tip'):
+            plan_linear_history(fx.root,current,sha(current),restored,sha(restored),replay_steps[:1])
+        event_file = restored.parent / 'lineage-advance-events.json'
+        authentic = event_file.read_bytes()
+        wrong = json.loads(authentic)
+        wrong[0]['priorPath'] = 'tools/demo/not-the-original-parent.js'
+        event_file.write_bytes(canonical(wrong))
+        try:
+            with self.assertRaisesRegex(ValueError,'events do not match native replay'):
+                plan_linear_history(fx.root,current,sha(current),restored,sha(restored),replay_steps)
+        finally:
+            event_file.write_bytes(authentic)
+        args=[sys.executable,'-B',str(Path(__file__).with_name('invalidation.py')),
+              '--repo',str(fx.root),'--old',str(current),'--old-pin',sha(current),
+              '--new',str(restored),'--new-pin',sha(restored)]
+        for directory,pin in replay_steps:
+            args.extend(['--step',str(directory),pin])
+        native = subprocess.run(args,capture_output=True,text=True)
+        self.assertEqual(native.returncode,0,native.stderr)
+        history = json.loads(native.stdout)
+        rechecks = {r['id']:r['reasons'] for r in history['candidates']}
+        self.assertEqual(history['comparisonScope'],'VERIFIED_LINEAR_REPLAY')
+        self.assertEqual(history['lifecycleEventKinds'][a],['restore','retire'])
+        self.assertIn('verified-linear-lifecycle-impact',rechecks[uid])
+        self.assertIn('verified-linear-lifecycle-impact',rechecks[grandchild])
+        self.assertNotIn(ids['docs/README.md'],rechecks)
+        self.assertEqual(history['qualification'],'NOT_QUALIFIED')
 
 
     def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):

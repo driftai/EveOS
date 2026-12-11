@@ -86,7 +86,7 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
                  summarySha256=pin,priorLedgerSha256=digest,ledgerSha256=generated['ledgerSha256']))
 
 
-def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps):
+def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps, *, observe=None):
     # Delayed import retains the native ledger/cell-review module ownership.
     from ledger_genesis import advance_edge
 
@@ -118,6 +118,8 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
                 'Branch step events do not match native replay')
         require(packet[LEDGER] == read_bounded(directory / LEDGER),
                 'Branch step ledger does not match native replay')
+        if observe is not None:
+            observe(current, json.loads(packet[EVENTS]))
         digest = generated['ledgerSha256']
         proofs.append(dict(commit=generated['commit'], tree=generated['tree'], summarySha256=pin,
                            priorLedgerSha256=generated['priorLedgerSha256'], ledgerSha256=digest))

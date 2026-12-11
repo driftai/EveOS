@@ -112,8 +112,8 @@ def index(graph):
     return nodes
 
 
-def plan(old,new,*,responsibility_rechecks=()):
-    """Compare two independently built graphs; no claim of complete impact analysis."""
+def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
+    """Compare graph endpoints without interpreting intervening lifecycle events."""
     a,b=index(old),index(new)
     ids=a.keys()|b.keys()
     node_without_lineage=lambda n:{k:v for k,v in n.items() if k!='declaredParentLineage'}
@@ -137,12 +137,15 @@ def plan(old,new,*,responsibility_rechecks=()):
             for row in (*before,*after):
                 if row['id'] in a or row['id'] in b:
                     reasons[row['id']].add('declared-lineage-peer')
-    affected=changed|reviewed
+    history=set(_lifecycle_rechecks)
+    if not history<=ids: raise ValueError("Unknown lifecycle reassessment cell")
+    affected=changed|reviewed|history
     reverse,forward=defaultdict(set),defaultdict(set)
     for src,dst,kind in ea|eb:
         reverse[dst].add((src,kind));forward[src].add((dst,kind))
     queue=deque(sorted(affected));visited=set(affected)
     for i in reviewed: reasons[i].add("responsibility-applicability-recheck")
+    for i in history: reasons[i].add("verified-linear-lifecycle-impact")
     for i in changed:
         reasons[i].add('birth' if i not in a else 'retirement' if i not in b else 'changed-source-or-relationship')
     while queue:
@@ -167,9 +170,55 @@ def plan(old,new,*,responsibility_rechecks=()):
     # not a proof that all neighbors are affected. Cross-subsystem gaps remain explicit.
     affected_subsystems={n['subsystem'] for i in affected for n in (a.get(i),b.get(i)) if n}
     return dict(schema='eveos.dex.invalidation-plan.v1',oldTree=old['tree'],newTree=new['tree'],
+                comparisonScope='ENDPOINTS_ONLY',
                 changedIds=sorted(changed),reviewSubsystems=sorted(affected_subsystems),
                 candidates=[dict(id=i,path=(b.get(i) or a[i])['path'],state='reassessment-candidate' if i in b else 'retired',reasons=sorted(r)) for i,r in sorted(reasons.items())],
                 completeness='UNPROVEN' if affected else 'NO_DETECTED_CHANGE',qualification='NOT_QUALIFIED')
+
+
+def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps):
+    """Select advisory reassessment from a fully recomputed, pinned linear range."""
+    from awareness import build_graph
+    from cell_review import require
+    from cell_review_policy import read_json
+    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, verify_side
+    from ledger_genesis import profiles_from_draft
+    from snapshot import snapshot
+
+    repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
+    require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
+            'Lifecycle assessment ledgers must be outside the checkout')
+    require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
+    old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
+    profiles_from_draft(*snapshot(repo,old['commit']),old)
+    children=defaultdict(set)
+    observed=defaultdict(set)
+
+    def observe(ledger, events):
+        for row in ledger['records']:
+            for parent in row.get('parents',[]):
+                children[parent].add(row['id'])
+        for event in events:
+            observed[event['id']].add(event['kind'])
+
+    observe(old,[])
+    steps=[(Path(folder),pin) for folder,pin in steps]
+    proofs=verify_side(repo,old,old_path,old_pin,new,new_pin,steps,
+                       [MAX_STEPS_PER_BRANCH],False,observe=observe)
+    old_graph,new_graph=[build_graph(repo,draft['commit'],draft,None) for draft in (old,new)]
+    visible=index(old_graph).keys() | index(new_graph).keys()
+    affected=set(observed)
+    pending=deque(sorted(affected))
+    while pending:
+        for child in sorted(children[pending.popleft()]-affected):
+            affected.add(child)
+            pending.append(child)
+    result=plan(old_graph,new_graph,_lifecycle_rechecks=affected & visible)
+    result.update(comparisonScope='VERIFIED_LINEAR_REPLAY',oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
+                  lifecycleSteps=proofs,lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})
+    if observed:
+        result['completeness']='UNPROVEN'
+    return result
 
 
 def unverified_markdown_link_evaluators(repo, prior, current):
@@ -318,5 +367,15 @@ def runtime_statement_continuity(clause, receipts, prior, current):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--old',type=Path,required=True);p.add_argument('--new',type=Path,required=True);a=p.parse_args()
-    print(json.dumps(plan(json.loads(a.old.read_bytes()),json.loads(a.new.read_bytes())),indent=2))
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--old',type=Path,required=True);p.add_argument('--new',type=Path,required=True)
+    p.add_argument('--repo',type=Path);p.add_argument('--old-pin');p.add_argument('--new-pin')
+    p.add_argument('--step',nargs=2,action='append',metavar=('PACKET','SUMMARY_SHA256'))
+    a=p.parse_args()
+    if any((a.repo,a.old_pin,a.new_pin,a.step)):
+        if not all((a.repo,a.old_pin,a.new_pin,a.step)):
+            p.error('Native linear replay requires --repo, both ledger pins and ordered --step arguments')
+        result=plan_linear_history(a.repo,a.old,a.old_pin,a.new,a.new_pin,a.step)
+    else:
+        result=plan(json.loads(a.old.read_bytes()),json.loads(a.new.read_bytes()))
+    print(json.dumps(result,indent=2))
