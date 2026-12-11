@@ -26,7 +26,7 @@ class IndependentAdverseProjectionTests(unittest.TestCase):
                       scopeFingerprint='row')
         producer=dict(path='core.js',mode='100644',revision='original',clauses={})
         consumer=dict(id='consumer',path='visit.js',mode='100644',revision='fixed-id',clauses={'contract-divergence':{}})
-        scope=dict(scopes=[dict(id='consumer',kind='contract-divergence',dependencies={'core.js':dict(mode='100644',oid='original')})])
+        scope=dict(scopes=[dict(id='consumer',kind='contract-divergence',dependencies={'core.js':dict(mode='100644',oid='original')},absentPaths=['new-input.js'])])
         attach_independent_adverse([consumer],scope,review,{('observations.json','consumer','contract-divergence'):outcomes},'review')
         self.assertEqual(independent_adverse_work_queue({'consumer':consumer}),{'independently-reviewed-adverse-work':['consumer']})
         copied=dict(consumer,clauses={'contract-divergence':{'independentScope':consumer['clauses']['contract-divergence']}})
@@ -37,6 +37,9 @@ class IndependentAdverseProjectionTests(unittest.TestCase):
         for after,state,recheck in (
                 (before,'HISTORICAL_ADVERSE_NOT_RENEWED',[]),
                 ({**before,'core':dict(producer,revision='edited')},'HISTORICAL_REASSESSMENT_REQUIRED',['consumer']),
+                ({**before,'core':dict(path='core.js',revision='original')},'HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE',[]),
+                ({**before,'core':dict(path='core.js',revision='original'), 'new':dict(path='new-input.js',mode='100644',revision='new')},
+                 'HISTORICAL_REASSESSMENT_REQUIRED',['consumer']),
                 ({'different-id':copied,'core':producer},'HISTORICAL_TARGET_NOT_ACTIVE',[])):
             projected=independent_adverse_continuity(before,after)
             prior,=projected['observations']

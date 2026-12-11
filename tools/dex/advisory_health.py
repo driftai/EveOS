@@ -52,23 +52,26 @@ def independent_adverse_work_queue(reviewed):
 
 def independent_adverse_continuity(before, after):
     """Keep prior adverse evidence visible without treating it as a successor review."""
-    exact={row['path']:dict(mode=row['mode'],oid=row['revision']) for row in after.values()}
+    exact={row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in after.values()}
     observations,recheck = [],set()
     for cid,row in sorted(before.items()):
-        for kind,clause in sorted(row['clauses'].items()):
+        for kind,clause in sorted(row.get('clauses',{}).items()):
             evidence=clause.get('independentScope',{}).get('adverseReview')
             if not evidence:
                 continue
-            changed=sorted({path for path,obj in evidence['dependencies'].items() if exact.get(path)!=obj}
+            unavailable=sorted(path for path in evidence['dependencies'] if path in exact and None in exact[path].values())
+            changed=sorted({path for path,obj in evidence['dependencies'].items() if path not in unavailable and exact.get(path)!=obj}
                            | {path for path in evidence['absentPaths'] if path in exact})
             if cid not in after:
                 state='HISTORICAL_TARGET_NOT_ACTIVE'
             elif changed:
                 state='HISTORICAL_REASSESSMENT_REQUIRED'
                 recheck.add(cid)
+            elif unavailable:
+                state='HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE'
             else:
                 state='HISTORICAL_ADVERSE_NOT_RENEWED'
-            observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,
+            observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,unavailableDependencies=unavailable,
                                      reviewCarried=False,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
