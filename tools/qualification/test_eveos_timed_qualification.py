@@ -128,12 +128,22 @@ class TimedQualificationTests(unittest.TestCase):
         for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py',
                      'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py',
                      'tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py',
-                     'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py'):
+                     'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py',
+                     'tools/dex/advisory_source.py','tools/dex/markdown_fragments.py','tools/dex/advisory_search.py'):
             with self.subTest(path=path):
                 gates,metadata = runner.affected_plan_for_files([path],'fixture')
                 self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
                 self.assertEqual(metadata['dexContractInputs'],[path])
                 self.assertEqual(metadata['unclassifiedFiles'],[])
+        # The native scorecard already declares its exact executable evaluator set.
+        import ast
+        source=ast.parse((runner.ROOT/'tools/dex/advisory.py').read_bytes())
+        assignment=next(node for node in source.body if isinstance(node,ast.Assign)
+                        and any(isinstance(target,ast.Name) and target.id=='METHODS' for target in node.targets))
+        paths=sorted('tools/dex/'+name for name in ast.literal_eval(assignment.value) if name.endswith(('.py','.cjs')))
+        gates,metadata=runner.affected_plan_for_files(paths,'native-evaluator')
+        self.assertEqual((metadata['dexContractInputs'],metadata['unclassifiedFiles']),(paths,[]))
+        self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
