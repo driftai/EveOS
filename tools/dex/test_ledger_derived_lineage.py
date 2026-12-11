@@ -60,7 +60,7 @@ class DerivedLineage(unittest.TestCase):
         fx.write(target,original)
         fx.git('add','--',target)
         fx.git('commit','-qm','Create declared derived cell')
-        birth_commit = snapshot(fx.root)[0]
+        birth_commit = fx.head()
         for label,parents in [('unknown',[a,str(uuid.uuid4())]),('retired',[a,retired_parent]),
                               ('duplicate',[a,a])]:
             out = fx.base / label
@@ -110,14 +110,14 @@ class DerivedLineage(unittest.TestCase):
         fx.git('commit','-qm','Restore derived child')
         left_tip = retain('derived-restored',left_tip,restorations=[(uid,moved)])
 
-        left_commit = snapshot(fx.root)[0]
+        left_commit = fx.head()
         fx.git('switch','-q','--detach',base['commit'])
         fx.write('docs/README.md',b'# Inner independent revision\n')
         fx.git('commit','-qam','Edit independent inner parent')
         right_tip = take('inner-right',base_file)
         traces.append(('right',right_tip.parent,sha(right_tip.parent / 'summary.json')))
         fx.git('merge','--no-ff','-qm','Merge both verified inner sides',left_commit)
-        inner_commit = snapshot(fx.root)[0]
+        inner_commit = fx.head()
         paths = (base_file,left_tip,right_tip)
         pins = tuple(map(sha,paths))
         unproved = fx.base / 'unproved-derived'

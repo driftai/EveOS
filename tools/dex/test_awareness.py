@@ -407,7 +407,7 @@ class StorageRouteContinuityTests(unittest.TestCase):
         fx.write(seed,b'// original source\n')
         fx.git('add','--all')
         fx.git('commit','-qm','Original routes')
-        base=snapshot(fx.root)[0]
+        base=fx.head()
         objects={v.path:dict(mode=v.mode,oid=v.oid) for v in snapshot(fx.root,base)[2]}
         fixture,original=storage_inventory(fx.root,objects)
         clause=dict(populationMethod='storage-fixture-route-bindings',measurement=storage_route_rows(fixture,original,objects))

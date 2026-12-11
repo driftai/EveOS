@@ -30,7 +30,7 @@ class NestedMergeLineage(unittest.TestCase):
             base, _ = transition(base, *snapshot(fx.root))
             common = base['commit']
         fx.git('commit', '--allow-empty', '-qm', 'Main nested branch')
-        main = snapshot(fx.root)[0]
+        main = fx.head()
         fx.git('switch', '-q', '--detach', common)
         if variant == 'side-recreation':
             fx.git('rm', '-q', '--', path)
@@ -48,7 +48,7 @@ class NestedMergeLineage(unittest.TestCase):
             fx.git('commit', '-qam', 'Revise unrelated cell in nested side')
         else:
             fx.git('commit', '--allow-empty', '-qm', 'Unrelated side commit')
-        side = snapshot(fx.root)[0]
+        side = fx.head()
         fx.git('switch', '-q', '--detach', main)
         if variant == 'merge-only-recreation':
             fx.git('merge', '--no-ff', '--no-commit', side)
@@ -65,7 +65,7 @@ class NestedMergeLineage(unittest.TestCase):
             fx.write(moved, raw if variant == 'valid-move' else b'export const unrelated = 101;\n')
             fx.git('add', '--', moved)
             fx.git('commit', '-qm', 'Move or replace path')
-            move_edge = snapshot(fx.root)[0]
+            move_edge = fx.head()
             if variant == 'valid-move':
                 fx.write(moved, b'export const after_move = 2;\n')
                 fx.git('commit', '-qam', 'Revise after explicit move')
@@ -93,7 +93,7 @@ class NestedMergeLineage(unittest.TestCase):
             paths.append(file)
             pins.append(hashlib.sha256(packet).hexdigest())
         out = fx.base / 'nested-output'
-        merge_ref = snapshot(fx.root)[0]
+        merge_ref = fx.head()
         if variant == 'nested-revival':
             pinned_revive = fx.base / 'revival.json'
             raw_draft = canonical(revived)
@@ -193,7 +193,7 @@ class RestorationSelection(unittest.TestCase):
             pins.append(hashlib.sha256(blob).hexdigest())
         witness = ('left', ids[old], target, paths[1], pins[1])
         out = fx.base / 'output'
-        ref = snapshot(fx.root)[0]
+        ref = fx.head()
         if earlier_matches:
             with self.assertRaisesRegex(ValueError, 'Earlier exact-object introduction'):
                 reconcile_branches(fx.root, *paths, ref, out, input_pins=pins, restorations=[witness])
@@ -251,7 +251,7 @@ class ComposedRestoration(unittest.TestCase):
         right_path = fx.base / 'right.json'
         right_path.write_bytes(canonical(right))
         fx.git('merge', '--no-ff', '-qm', 'Merge exact branch tips', left['commit'])
-        merged = snapshot(fx.root)[0]
+        merged = fx.head()
         paths = (base_path, left_path, right_path)
         pins = tuple(hashlib.sha256(entry.read_bytes()).hexdigest() for entry in paths)
 
@@ -315,7 +315,7 @@ class ComposedRestoration(unittest.TestCase):
         retired = json.loads(retained_bytes)
         fx.git('switch', '-q', '--detach', right['commit'])
         fx.git('merge', '--no-ff', '-qm', 'Merge branch ending re-retired', retired['commit'])
-        merged_retired = snapshot(fx.root)[0]
+        merged_retired = fx.head()
         retired_paths = (base_path, retained, right_path)
         retired_pins = (pins[0], hashlib.sha256(retained_bytes).hexdigest(), pins[2])
         with self.assertRaisesRegex(ValueError, 'Retired identity content or history changed'):
@@ -392,7 +392,7 @@ class NestedPacketComposition(unittest.TestCase):
         fx.git('switch','-q','--detach',base['commit'])
         right = advance('outer-right',base_file,'docs/README.md',b'# Independent outer change\n')
         fx.git('merge','--no-ff','-qm','Merge nested proof with outer side',left['commit'])
-        outer = snapshot(fx.root)[0]
+        outer = fx.head()
 
         def verify(label, common=base_file, *, error=None):
             paths = (common,after,right)

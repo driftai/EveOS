@@ -184,7 +184,7 @@ class GitRetirementContract(unittest.TestCase):
         fx.write(native,b'export const child = 2;\n');fx.git('commit','-qam','Revise branch birth')
         right,_=transition(born,*snapshot(fx.root))
         fx.git('merge','--no-ff','-qm','Reconcile histories',left['commit'])
-        merged=snapshot(fx.root)[0]
+        merged=fx.head()
         paths=[fx.base/(label+'.json') for label in ('base','left','right')]
         for file,draft in zip(paths,(base,left,right)):
             file.write_bytes(canonical(draft))
@@ -235,7 +235,7 @@ class GitRetirementContract(unittest.TestCase):
         paths[1].write_bytes(canonical(left)); paths[2].write_bytes(canonical(dict(right,commit=tip,tree=tree)))
         fx.git('merge','--no-ff','-qm','Merge recreated paths',left['commit'])
         with self.assertRaisesRegex(ValueError,'Established active path history'):
-            reconcile_branches(fx.root,*paths,snapshot(fx.root)[0],fx.base/'broken-established')
+            reconcile_branches(fx.root,*paths,fx.head(),fx.base/'broken-established')
         self.assertFalse((fx.base/'broken-established').exists())
 
 class GitRestorationContract(unittest.TestCase):
@@ -274,7 +274,7 @@ class GitRestorationContract(unittest.TestCase):
         fx.git('commit','-qam','Revise sibling on independent side')
         right,_ = transition(base,*snapshot(fx.root))
         fx.git('merge','--no-ff','-qm','Merge exact branch tips',left['commit'])
-        merged = snapshot(fx.root)[0]
+        merged = fx.head()
         paths = [fx.base/(name+'.json') for name in ('base','left','right')]
         for target,data in zip(paths,(base,left,right)):
             target.write_bytes(canonical(data))
@@ -425,7 +425,7 @@ class GitRestorationContract(unittest.TestCase):
                 fx.write(new,b'export const a = 1;\n'); fx.git('add','--',new); fx.git('commit','-qm','Recreate same bytes')
             tip,tree,_ = snapshot(fx.root); paths[1].write_bytes(canonical(dict(restored,commit=tip,tree=tree)))
             fx.git('switch','-q','--detach',right['commit']); fx.git('merge','--no-ff','-qm','Merge same-byte restoration',tip)
-            ref = snapshot(fx.root)[0]; denied,artifact = run(f'no-same-byte-proof-{recreated}',ref=ref)
+            ref = fx.head(); denied,artifact = run(f'no-same-byte-proof-{recreated}',ref=ref)
             self.assertNotEqual(denied.returncode,0); self.assertFalse(artifact.exists())
             checked,artifact = run(f'same-byte-proof-{recreated}',witness,ref)
             self.assertEqual(checked.returncode==0,not recreated,checked.stderr); self.assertEqual(artifact.exists(),not recreated)

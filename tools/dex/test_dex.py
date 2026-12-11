@@ -44,6 +44,8 @@ class GenesisContract(unittest.TestCase):
         env.update(GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL=os.devnull)
         return subprocess.check_output(['git','-C',str(self.root),'-c','core.hooksPath='+str(self.hooks),'-c','commit.gpgsign=false','-c','core.autocrlf=false',*args],env=env)
 
+    def head(self):return self.git('rev-parse','--verify','HEAD^{commit}').decode('ascii').strip()
+
     def write(self,name,content):
         p=self.root/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(content)
 
