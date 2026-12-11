@@ -354,22 +354,16 @@ def registered_fixture_context_changes(earlier, current):
 def compare(repo, earlier, current):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
-    from advisory_health import independent_adverse_continuity
+    from advisory_health import independent_adverse_continuity, merge_review_reassessments
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     adverse=independent_adverse_continuity(earlier.rows,current.rows)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
-    candidates={row['id']:row for row in cohort['affectedCandidates']}
-    for observation in adverse['observations']:
-        if observation['state']!='HISTORICAL_REASSESSMENT_REQUIRED':
-            continue
-        cid=observation['cell']
-        row=candidates.setdefault(cid,dict(id=cid,path=current.rows[cid]['path'],state='reassessment-candidate',reasons=[]))
-        reason='historical-independent-review-input:'+observation['clause']
-        candidates[cid]=dict(row,reasons=sorted(set(row['reasons'])|{reason}))
-    queue=[candidates[cid] for cid in sorted(candidates)]
+    rechecks=((row['cell'],current.rows[row['cell']]['path'],row['clause']) for row in adverse['observations']
+              if row['state']=='HISTORICAL_REASSESSMENT_REQUIRED')
+    queue=merge_review_reassessments(cohort['affectedCandidates'],rechecks)
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)

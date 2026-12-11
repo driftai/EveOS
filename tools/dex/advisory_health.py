@@ -58,29 +58,51 @@ def independent_adverse_work_queue(reviewed):
     return {'independently-reviewed-adverse-work':cells} if cells else {}
 
 
+def reviewed_adverse_scopes(rows):
+    for cid,row in sorted(rows.items()):
+        for kind,clause in sorted(row.get('clauses',{}).items()):
+            evidence=clause.get('independentScope',{}).get('adverseReview')
+            if evidence:
+                yield cid,row,kind,evidence
+
+
+def merge_review_reassessments(candidates, rechecks):
+    queue={row['id']:row for row in candidates}
+    for cid,path,kind in rechecks:
+        row=queue.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))
+        reason='historical-independent-review-input:'+kind
+        queue[cid]=dict(row,reasons=sorted(set(row['reasons'])|{reason}))
+    return [queue[cid] for cid in sorted(queue)]
+
+
+def staged_adverse_reassessments(rows, events):
+    if not events:
+        return []
+    paths={event['path'] for event in events}
+    retired={event['id'] for event in events if event['kind']=='retirement-proposal'}
+    return [(cid,row['path'],kind) for cid,row,kind,evidence in reviewed_adverse_scopes(rows)
+            if cid not in retired and paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths']))]
+
+
 def independent_adverse_continuity(before, after):
     """Keep prior adverse evidence visible without treating it as a successor review."""
     exact={row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in after.values()}
     observations,recheck = [],set()
-    for cid,row in sorted(before.items()):
-        for kind,clause in sorted(row.get('clauses',{}).items()):
-            evidence=clause.get('independentScope',{}).get('adverseReview')
-            if not evidence:
-                continue
-            unavailable=sorted(path for path in evidence['dependencies'] if path in exact and None in exact[path].values())
-            changed=sorted({path for path,obj in evidence['dependencies'].items() if path not in unavailable and exact.get(path)!=obj}
-                           | {path for path in evidence['absentPaths'] if path in exact})
-            if cid not in after:
-                state='HISTORICAL_TARGET_NOT_ACTIVE'
-            elif changed:
-                state='HISTORICAL_REASSESSMENT_REQUIRED'
-                recheck.add(cid)
-            elif unavailable:
-                state='HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE'
-            else:
-                state='HISTORICAL_ADVERSE_NOT_RENEWED'
-            observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,unavailableDependencies=unavailable,
-                                     reviewCarried=False,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
+    for cid,_,kind,evidence in reviewed_adverse_scopes(before):
+        unavailable=sorted(path for path in evidence['dependencies'] if path in exact and None in exact[path].values())
+        changed=sorted({path for path,obj in evidence['dependencies'].items() if path not in unavailable and exact.get(path)!=obj}
+                       | {path for path in evidence['absentPaths'] if path in exact})
+        if cid not in after:
+            state='HISTORICAL_TARGET_NOT_ACTIVE'
+        elif changed:
+            state='HISTORICAL_REASSESSMENT_REQUIRED'
+            recheck.add(cid)
+        elif unavailable:
+            state='HISTORICAL_DEPENDENCY_EVIDENCE_UNAVAILABLE'
+        else:
+            state='HISTORICAL_ADVERSE_NOT_RENEWED'
+        observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,unavailableDependencies=unavailable,
+                                 reviewCarried=False,correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
 

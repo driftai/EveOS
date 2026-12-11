@@ -46,6 +46,10 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from advisory_query import compare
+        from index_admission import preview_index
+        from awareness import build_graph
+        from ledger import seed
+        from uuid import uuid5, NAMESPACE_URL
         from snapshot import git
 
         with TemporaryDirectory() as directory:
@@ -55,7 +59,7 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
             git(repo,'config','user.email','fixture@example.invalid')
             git(repo,'config','core.autocrlf','false')
             for name in ('consumer','bound','separate'):
-                (repo/(name+'.py')).write_bytes(b'x=1\n')
+                (repo/(name+'.py')).write_bytes(f'{name}=1\n'.encode())
 
             def view(label, prior=False):
                 git(repo,'add','.')
@@ -68,19 +72,33 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
                     rows['consumer']['clauses']['contract-divergence']={'independentScope':{'adverseReview':dict(
                         subjects=['one-exact-failure'],dependencies={'bound.py':dict(mode=dep['mode'],oid=dep['revision'])},
                         absentPaths=[],reviewCommit=commit)}}
-                graph=dict(schema=SCHEMA,tree=tree,edges=[],groups=[],
-                           nodes=[{key:row[key] for key in ('id','path','revision','mode','subsystem')} for row in rows.values()])
+                ids={e.path:str(uuid5(NAMESPACE_URL,e.path)) for e in entries}
+                graph=build_graph(repo,commit,seed(commit,tree,entries,ids),None)
+                rows={ids[row['path']]:dict(row,id=ids[row['path']]) for row in rows.values()}
                 return SimpleNamespace(commit=commit,rows=rows,context_view={},candidates={'groups':[]},summary={},
                                        graph=graph,result=lambda **fields:fields)
 
             origin=view('Exact prior scope',prior=True)
-            (repo/'separate.py').write_bytes(b'x=2\n')
+            target_id=str(uuid5(NAMESPACE_URL,'consumer.py'))
+            # A true index-only edit is visible before the real committed comparison.
+            (repo/'separate.py').write_bytes(b'separate=2\n')
+            git(repo,'add','separate.py')
+            staged=preview_index(repo,origin,origin.commit,origin.graph['tree'])
+            self.assertNotIn(target_id,{r['id'] for r in staged['affectedCandidates']})
+            (repo/'bound.py').write_bytes(b'bound=2\n')
+            git(repo,'add','bound.py')
+            (repo/'bound.py').write_bytes(b'bound=1\n')
+            staged=preview_index(repo,origin,origin.commit,origin.graph['tree'])
+            self.assertEqual({r['id']:r for r in staged['affectedCandidates']}[target_id]['reasons'],
+                             ['historical-independent-review-input:contract-divergence'])
+            self.assertEqual(staged['qualification'],'NOT_QUALIFIED')
+            (repo/'separate.py').write_bytes(b'separate=2\n')
             unrelated=compare(repo,origin,view('Unrelated edit'))
-            self.assertNotIn('consumer',{r['id'] for r in unrelated['candidateImpacts']})
-            (repo/'bound.py').write_bytes(b'x=2\n')
+            self.assertNotIn(target_id,{r['id'] for r in unrelated['candidateImpacts']})
+            (repo/'bound.py').write_bytes(b'bound=2\n')
             current=compare(repo,origin,view('Bound dependency edit'))
-            self.assertEqual(current['independentAdverseContinuity']['reassessmentCandidates'],['consumer'])
-            target={r['id']:r for r in current['candidateImpacts']}['consumer']
+            self.assertEqual(current['independentAdverseContinuity']['reassessmentCandidates'],[target_id])
+            target={r['id']:r for r in current['candidateImpacts']}[target_id]
             self.assertEqual(target['reasons'],['historical-independent-review-input:contract-divergence'])
             self.assertEqual(current['semanticReuseApproved'],0)
             self.assertFalse(current['independentAdverseContinuity']['reviewCarried'])

@@ -97,6 +97,11 @@ def preview_index(repo, view, base, tree, *, reserved=()):
                    lambda oid:int(git(repo,'cat-file','-s',oid)),base=base,tree=tree,reserved=reserved)
     require(index_delta(repo,base)==delta and git(repo,'rev-parse','HEAD').decode().strip()==base,
             'Index or HEAD changed during preview')
+    from advisory_health import merge_review_reassessments, staged_adverse_reassessments
+    rechecks=staged_adverse_reassessments(getattr(view,'rows',{}),out['events'])
+    if rechecks:
+        candidates=merge_review_reassessments(out['affectedCandidates'],rechecks)
+        out.update(affectedCandidates=candidates,affectedCandidateCount=len(candidates))
     return out
 
 
