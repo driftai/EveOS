@@ -2,7 +2,7 @@
 from collections import defaultdict
 import json
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from clause_evidence import require, canonical, sha
 from snapshot import blob_prefixes, git
 
@@ -220,6 +220,44 @@ def affected_dex_command(repo, head, report):
                 selectorRevision=selector)
 
 
+QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'
+
+
+def verified_qualification_traversal(repo, regular):
+    from types import ModuleType
+    from subprocess import CalledProcessError
+
+    oid=regular.get(QUALIFICATION_TRAVERSAL)
+    if not oid:
+        return None
+    path=Path(__file__).resolve().parents[2]/QUALIFICATION_TRAVERSAL
+    try:
+        local=path.read_bytes()
+        committed=git(repo,'cat-file','blob',oid)
+    except (OSError,CalledProcessError):
+        return None
+    if local.replace(b'\r\n',b'\n')!=committed.replace(b'\r\n',b'\n'):
+        return None
+    # Run only the installed evaluator bytes just compared to the exact source.
+    module=ModuleType('dex_qualification_command_inventory')
+    module.__file__=str(path)
+    exec(compile(local,str(path),'exec'),module.__dict__)
+    return module.transitive_inventory
+
+
+def fixture_gate_command(command, entry, name, capture_allowed):
+    if not isinstance(command,str) or (targets:=explicit_targets(command)) is None:
+        return None
+    if any(target==entry for _,_,target in targets):
+        return 'literal-entry'
+    if capture_allowed and any(runtime in ('python','python3') and target==CAPTURE for _,runtime,target in targets):
+        for part in command.split('&&'):
+            tokens=part.split()
+            if tokens[0] in ('python','python3') and tokens[1:] in ([CAPTURE,name,entry],['-B',CAPTURE,name,entry]):
+                return 'literal-capture-entry'
+    return None
+
+
 def declared_file_uses(repo, commit, entries):
     """Bound literal qualification obligations; never schedule or claim execution."""
     regular={entry.path:entry.oid for entry in entries if entry.mode in ('100644','100755')}
@@ -234,33 +272,45 @@ def declared_file_uses(repo, commit, entries):
     gates={gate['id']:gate for gate in manifest['gates']}
     require(len(gates)==len(manifest['gates']),'Duplicate qualification gate')
     scripts=json.loads(git(repo,'show',f'{commit}:package.json'),object_pairs_hook=no_duplicates)['scripts']
+    from functools import lru_cache
+    walk=verified_qualification_traversal(repo,regular)
+
+    @lru_cache(maxsize=None)
+    def nested_commands(key):
+        if walk is None:
+            return ()
+        try:
+            records,_=walk([key],scripts)
+        except (ValueError,RecursionError):
+            return ()
+        return tuple(row for row in records if row['kind']=='command' and len(row['trail'])>2)
+
     uses=defaultdict(list)
     for name,fixture in sorted(fixtures.items()):
         entry=fixture['entry']
         if entry not in regular:
             continue
         gate=fixture['gate']
-        matches={}
+        matches,trails={},{}
+        capture_allowed=CAPTURE in regular and fixture.get('collector') in ('python','node')
         if gate in gates:
             for key in sorted({gates[gate]['script'],gates[gate]['legacyScript']}):
-                command=scripts.get(key)
-                if not isinstance(command,str) or (targets:=explicit_targets(command)) is None:
+                if result:=fixture_gate_command(scripts.get(key),entry,name,capture_allowed):
+                    matches[key]=result
                     continue
-                if any(target==entry for _,_,target in targets):
-                    matches[key]='literal-entry'
-                elif CAPTURE in regular and fixture.get('collector') in ('python','node'):
-                    for _,runtime,target in targets:
-                        if target!=CAPTURE or runtime not in ('python','python3'):
-                            continue
-                        if any(part.split() in ([runtime,CAPTURE,name,entry],[runtime,'-B',CAPTURE,name,entry])
-                               for part in command.split('&&')):
-                            matches[key]='literal-capture-entry'
+                for nested in nested_commands(key):
+                    if result:=fixture_gate_command(nested['id'],entry,name,capture_allowed):
+                        matches.setdefault(key,result)
+                        trails.setdefault(key,[]).append(nested['trail'])
         pins={path:regular[path] for path in (*owners,entry)}
         if 'literal-capture-entry' in matches.values():
             pins[CAPTURE]=regular[CAPTURE]
+        if trails:
+            pins[QUALIFICATION_TRAVERSAL]=regular[QUALIFICATION_TRAVERSAL]
         for role,paths in (('fixture-entry',[entry]),('declared-source',fixture['sources']),
                            ('declared-dependency',fixture['dependencies'])):
             for path in sorted(set(paths)&regular.keys()):
                 uses[path].append(dict(fixture=name,gate=gate,role=role,path=path,revision=regular[path],
-                    state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins))
+                    state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins,
+                    **({'gateCommandTrails':trails} if trails else {})))
     return dict(uses)

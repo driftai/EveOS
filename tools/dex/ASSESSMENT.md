@@ -107,7 +107,9 @@ declared statement inventory only. Whole-clause applicability stays held. An exa
 
 Scorecards retain the exact candidate graph, contexts, role registrations and review queues as
 hashed artifacts. A literal npm entry point provides evidence of a declared role for the exact
-target revision. It neither proves execution nor resolves an otherwise missing graph connection.
+target revision. It neither proves execution nor resolves an otherwise missing graph connection. Named nested npm fixture routes are
+reported with their exact command trail only when the current traversal owner
+matches its committed source. Unrecognized or stale traversal remains unbound.
 Source-derived statement scopes report directly witnessed unreachability and unresolved sites
 without treating other statements as proven reachable.
 

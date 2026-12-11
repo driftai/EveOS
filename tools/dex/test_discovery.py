@@ -334,6 +334,45 @@ class DiscoveryTests(unittest.TestCase):
                     self.assertEqual((results,interrupted),([],True))
                     self.assertEqual(skipped,[{'gate':'isolated','reason':'wall budget expired without a completed result'}])
 
+    def test_registered_file_uses_follow_pinned_literal_command_trails_but_not_unknown_evaluators(self):
+        from cohort_packet import RELEASE_MANIFEST
+        from qualification_evidence import CATALOG
+        from role_obligations import CAPTURE, declared_file_uses
+        from snapshot import git
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); self.fixture(root)
+            traversal='tools/qualification/eveos_qualification_manifest.py'
+            tool=Path(__file__).resolve().parents[2]/traversal
+            direct,node='tools/demo/browser.js','tools/demo/node.js'
+            switch='root-commands'
+            fixtures={name:dict(gate='example',entry=target,marker='FIXTURE_OK',sources=[],dependencies=[],collector=collector)
+                      for name,target,collector in (('owned-browser',direct,'browser'),('owned-node',node,'node'))}
+            inputs={traversal:tool.read_bytes(),direct:b'// no execution',node:b'// no execution',CAPTURE:b'# no execution',
+                    RELEASE_MANIFEST:canonical(dict(schema='eveos.qualification-manifest.v3',
+                        gates=[dict(id='example',script=switch,legacyScript=switch)])),
+                    CATALOG:canonical(dict(schema='eveos.dex.qualification-observations.v1',fixtures=fixtures)),
+                    'package.json':canonical(dict(scripts={switch:'npm run --silent nested-browser && npm run nested-node',
+                        'nested-browser':f'node {direct}','nested-node':f'python -B {CAPTURE} owned-node {node}'}))}
+            for path,raw in inputs.items():
+                dest=root/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
+            git(root,'add','.');git(root,'commit','-qm','Exact nested registration')
+            commit,_,entries=snapshot(root)
+            evidence=declared_file_uses(root,commit,entries)
+            for path,kind,alias in ((direct,'literal-entry','nested-browser'),(node,'literal-capture-entry','nested-node')):
+                row,=evidence[path]
+                self.assertEqual(row['state'],'REGISTERED_NOT_EXECUTION')
+                self.assertEqual(row['gateCommands'],{switch:kind})
+                self.assertEqual(row['gateCommandTrails'],{switch:[[switch,alias,'command:0']]})
+                self.assertIn(traversal,row['bindings'])
+            evaluator=root/traversal
+            evaluator.write_bytes(evaluator.read_bytes()+b'\n# Different evaluator purpose.\n')
+            git(root,'add',traversal);git(root,'commit','-qm','Unreviewed evaluator')
+            changed,_,entries=snapshot(root)
+            for path in (direct,node):
+                row,=declared_file_uses(root,changed,entries)[path]
+                self.assertEqual(row['gateCommands'],{})
+                self.assertNotIn('gateCommandTrails',row)
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch
