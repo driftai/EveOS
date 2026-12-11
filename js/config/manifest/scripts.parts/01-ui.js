@@ -25,7 +25,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/data-state/data-state.native-audio.js?v=bd83c41f7a7d",
     "js/modules/features/data-state/data-state.core.js?v=a93546ac50e6",
     "js/modules/features/data-transfer/data-transfer.shared.core.js?v=8c8dbdbd29ea",
-    "js/modules/features/data-transfer/data-transfer.shared.restore.js?v=79e664f8f922",
+    "js/modules/features/data-transfer/data-transfer.shared.restore.js?v=6dd568bbb113",
     "js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js?v=574af2e7b78b",
     "js/modules/features/data-transfer/data-transfer.shared.remap.js?v=7884b0ad2032",
     "js/modules/features/data-transfer/data-transfer.shared.js?v=fba1e2f7d280",

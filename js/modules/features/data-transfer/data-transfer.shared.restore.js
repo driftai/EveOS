@@ -54,6 +54,9 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             && (!key || typeof capture !== 'function' || (!!token && verify?.call(runtime,token,key) === true));
     }
 
+    const restoreWireDigest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(value))), n => n.toString(16).padStart(2,'0')).join('');
+
     // Detached intake only. Never call applyState or reserve authority here.
     // Native AudioFlix and Knowledge must pass through unchanged in this scope.
     async function inspectCanonicalPreparedRestore(candidate, expected) {
@@ -109,10 +112,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (audio?.ok !== true) return refuse('incomplete-owner-predecessor');
             const again = await load();
             if (!again || wire(before) !== wire(again)) return refuse('restore-predecessor-changed');
-            const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
-                new TextEncoder().encode(value))), n => n.toString(16).padStart(2,'0')).join('');
             const [sourceSha256,targetSha256,predecessorProjectionSha256,projectionSha256] =
-                await Promise.all([digest(wire(before)),digest(targetWire),digest(originalWire),digest(wire(projected))]);
+                await Promise.all([wire(before),targetWire,originalWire,wire(projected)].map(restoreWireDigest));
             if (!await sync.guardSelectionRecovery() || !(await store.verifyReviewedStorePersistence?.(original,before.knowledge))?.ok)
                 return refuse('incomplete-owner-predecessor');
             if (!current() || wire(candidate) !== targetWire || wire(storage.captureOwnerPersistence()) !== originalWire)
@@ -150,6 +151,65 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             return record?.id ? {ok:true,id:record.id,generation:expected,...record.detached,
                 writeAuthorized:false,settlementAuthorized:false} : held('detached-reservation-unacknowledged');
         } catch { return held('detached-reservation-unavailable'); }
+    }
+
+    // Cold inspection of a held reservation. No live hydration or lease recovery.
+    async function inspectHeldCanonicalPreparedRestore(id) {
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        const root = window.EveDataStore, store = root?.Store, sync = root?._modularSync, db = window.IDBStore;
+        const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire, keys = runtime?.reviewedOwnerKeys;
+        const request = sync?.requestJson, hold = window.__eveCoreStartupHold, epoch = sync?.state?.localStateEpoch;
+        const mirror = window.EveAudioflixRecoveryMirror, hotkeys = window.EveAudioflixHotkeyJournal;
+        const helpers = () => [sync?.inspectTransactionRecovery,db?.readSelectionCoreSnapshot,store?.previewReviewedNativeCoreProjection,
+            root?.captureKnowledgePersistenceWitness,mirror?.verifyCombinedPersistence,hotkeys?.captureDestinationWitness];
+        const readers = helpers();
+        const current = () => window.EveDataStore === root && root?.Store === store && root?._modularSync === sync
+            && window.IDBStore === db && window.EveStorageRuntime === runtime && runtime?.reviewedOwnerKeys === keys
+            && window.EveAudioflixRecoveryMirror === mirror && window.EveAudioflixHotkeyJournal === hotkeys
+            && sync?.requestJson === request && sync?.state?.localStateEpoch === epoch && window.__eveCoreStartupHold === hold
+            && helpers().every((fn,i) => typeof fn === 'function' && fn === readers[i]);
+        try {
+            if (!/^[a-f0-9]{32}$/.test(id ?? '') || typeof wire !== 'function' || keys?.length !== 7 || !current())
+                return held('held-detached-observation-unavailable');
+            const read = () => sync.inspectTransactionRecovery({includeWire:true});
+            const entry = await read(), pending = entry.pending, proof = pending?.detached;
+            if (!entry.ok || pending?.kind !== 'restore-prepared' || pending.id !== id || !proof) return held('detached-reservation-unavailable');
+            const journal = 'eve.modular.transaction.pending.v1', record = wire(pending), target = JSON.parse(pending.wire);
+            const load = async () => {
+                const {ok,payload} = await request('/api/eve-state/modular/load');
+                return ok && payload?.ok === true && payload.status?.protocol === 'transaction-v3'
+                    && payload.status.generation === pending.expected && store.isReviewedSelectionShape(payload.state) ? payload.state : null;
+            };
+            const physical = async () => {
+                const view = await db.readSelectionCoreSnapshot(), row = view?.[journal]?.value;
+                if (!row || row.id !== id || row.wire !== pending.wire || row.expected !== pending.expected
+                    || wire(row.detached) !== wire(proof) || keys.some(key => !view['core_'+key]?.present)) return null;
+                return Object.fromEntries(keys.map(key => [key,view['core_'+key].value]));
+            };
+            const source = await load();
+            if (!source || await restoreWireDigest(wire(source)) !== proof.sourceSha256) return held('original-store-generation-or-source-changed');
+            const predecessor = await physical();
+            if (!predecessor || await restoreWireDigest(wire(predecessor)) !== proof.predecessorProjectionSha256)
+                return held('physical-predecessor-changed');
+            const audio = predecessor.eveV22Config.audioflix, audioKey = 'eveAudioflixFallbackState';
+            if (wire(source.audioflix) !== wire(target.audioflix) || wire(source.knowledge) !== wire(target.knowledge))
+                return held('detached-pass-through-changed');
+            const knowledge = root.captureKnowledgePersistenceWitness(source.knowledge);
+            const hot = hotkeys.captureDestinationWitness(audio?.portHotkeys);
+            if (!knowledge || hot == null || !(await mirror.verifyCombinedPersistence(audioKey,audio)).ok)
+                return held('pass-through-owner-witness-held');
+            const projected = store.previewReviewedNativeCoreProjection(target,audio,predecessor);
+            if (!projected || await restoreWireDigest(wire(projected)) !== proof.projectionSha256
+                || wire(Object.keys(projected).filter(key => wire(projected[key]) !== wire(predecessor[key])).sort()) !== wire(proof.changedKeys))
+                return held('target-projection-changed');
+            const again = await load(), end = await read(), live = await physical();
+            if (!again || wire(again) !== wire(source) || !end.ok || !end.pending || wire(end.pending) !== record
+                || !live || wire(live) !== wire(predecessor) || !(await mirror.verifyCombinedPersistence(audioKey,audio)).ok
+                || !knowledge.current() || hotkeys.captureDestinationWitness(audio.portHotkeys) !== hot || !current())
+                return held('detached-observation-changed');
+            return {ok:true,id,generation:pending.expected,kind:'exact-held-detached-reservation',
+                ...proof,writeAuthorized:false,settlementAuthorized:false};
+        } catch { return held('held-detached-observation-unavailable'); }
     }
 
     async function persistRestoredState(options = {}) {
@@ -269,6 +329,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         robustParseJson,
         inspectCanonicalPreparedRestore,
         reserveCanonicalPreparedRestore,
+        inspectHeldCanonicalPreparedRestore,
         persistRestoredState,
         persistAndReloadAfterRestore
     });
