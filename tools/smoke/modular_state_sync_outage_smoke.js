@@ -269,7 +269,7 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
         saveData:async()=>{calls.push('data');return true;},
         saveConfig:async()=>{calls.push('config');h.remote('remote-winner');return true;},
         EveDataStore:{ModularSync:{captureRestoreGeneration:()=>h.state.transactionGeneration,
-            syncNow:h.ns.contextSyncApi.syncNow,getStoreOperationMode:h.ns.getStoreOperationMode}}};
+            syncNow:h.ns.contextSyncApi.syncNow,getStoreOperationMode:h.ns.getStoreOperationMode,prepareRestoreGenerationGuard:h.ns.prepareRestoreGenerationGuard}}};
     h.saveHook(()=>{calls.push('conditional-save');});
     h.reject();
     const coordinator=fs.readFileSync(path.join(root,'js/modules/features/data-transfer/data-transfer.shared.restore.js'),'utf8');

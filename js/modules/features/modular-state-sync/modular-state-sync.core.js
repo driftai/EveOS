@@ -13,6 +13,7 @@ window.EveDataStore = window.EveDataStore || {};
         init: ns.init,
         syncNow: ns.syncNow,
         captureRestoreGeneration: () => ns.state.transactionGeneration || '',
+        prepareRestoreGenerationGuard: ns.prepareRestoreGenerationGuard,
         pullNow: ns.pullNow,
         normalizeBookmarkFilenames: ns.normalizeBookmarkFilenames,
         getCurrentGeminiContextScope: ns.getCurrentGeminiContextScope,

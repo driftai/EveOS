@@ -43,7 +43,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 storage?._idbKey, runtime?.captureOrdinaryWriteIntent, runtime?.isOrdinaryWriteIntentCurrent,
                 audio, audio?.flush, library, library?.Storage, library?.Storage?.saveLibrary,
                 library?.ConnectionsAPI, library?.ConnectionsAPI?.saveConnections, store, store?.ModularSync, store?.ModularSync?.syncNow,
-                store?.ModularSync?.captureRestoreGeneration, store?.ModularSync?.getStoreOperationMode];
+                store?.ModularSync?.captureRestoreGeneration, store?.ModularSync?.getStoreOperationMode,
+                store?.ModularSync?.prepareRestoreGenerationGuard];
         };
         const before = pointers(), [storage,,runtime] = before;
         const key = storage?._idbKey?.(runtime?.EVE_CONFIG_KEY);
@@ -83,13 +84,17 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             // own acknowledged sync may legitimately advance the generation.
             const beforeSync = () => currentPlan() && (!shouldSync || readGeneration() === restoreGeneration);
             if (!beforeSync()) return held();
-            let mode;
+            let mode, verifyRestoreGeneration;
             if (shouldSync) {
                 mode = await sync.getStoreOperationMode();
                 if (!beforeSync()) return held();
                 if ((mode === 'transaction-v3' && !restoreGeneration)
                     || (mode === 'legacy' && restoreGeneration) || !['transaction-v3','legacy'].includes(mode))
                     return {ok:false,error:'Restore has no verified Store baseline.'};
+                if (mode === 'transaction-v3') {
+                    verifyRestoreGeneration = await sync.prepareRestoreGenerationGuard?.(restoreGeneration);
+                    if (typeof verifyRestoreGeneration !== 'function' || !beforeSync()) return held();
+                }
             }
             failure = 'AudioFlix recovery';
             if (audio) {
@@ -108,6 +113,11 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 return { ok: false, error: 'Restored core data was not durably acknowledged.' };
             }
             if (!beforeSync()) return held();
+            if (verifyRestoreGeneration) {
+                const verified = await verifyRestoreGeneration(beforeSync);
+                if (verified?.ok !== true) return verified || held();
+                if (!beforeSync()) return held();
+            }
             failure = 'configuration';
             if (await saveConfig.call(window, { immediate: true }) !== true) {
                 return { ok: false, error: 'Restored configuration was not durably acknowledged.' };

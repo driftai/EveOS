@@ -76,6 +76,7 @@ function createContext() {
                 },
                 ModularSync: {
                     async getStoreOperationMode() { return 'legacy'; },
+                    async prepareRestoreGenerationGuard() { return async () => ({ ok: true }); },
                     async syncNow() {
                         metrics.syncCalls += 1;
                         return { ok: true };
@@ -202,7 +203,8 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check((await restore()).ok === false && !reloads, 'held modular sync did not report success');
     sync.syncNow = normalSync;
 
-    let release, generation = 'original-generation', seenGeneration;
+    let release, markSaveStarted, generation = 'original-generation', seenGeneration;
+    const saveStarted = new Promise(resolve => { markSaveStarted = resolve; });
     sync.captureRestoreGeneration = () => generation;
     sync.getStoreOperationMode = async () => 'transaction-v3';
     const acknowledgedSync = async (force, expected) => {
@@ -212,18 +214,31 @@ async function checkRestoreAcknowledgements(context, metrics) {
         return {...result,status:{protocol:'transaction-v3',generation}};
     };
     sync.syncNow = acknowledgedSync;
-    window.saveData = () => new Promise(resolve => { release = resolve; });
+    window.saveData = () => new Promise(resolve => { release = resolve; markSaveStarted(); });
     window.saveConfig = async () => { configWrites++; return true; };
     const prior = [configWrites, connectionWrites];
     const pending = restore();
-    for (let i = 0; i < 5 && !release; i++) await Promise.resolve();
-    check(release && !reloads && metrics.syncCalls === initialSyncs, 'no reload or sync before durable ack');
+    const launched = await Promise.race([saveStarted.then(() => true), pending.then(() => false)]);
+    check(launched && release && !reloads && metrics.syncCalls === initialSyncs, 'no reload or sync before durable ack');
     generation = 'changed-generation';
     release(true);
     check((await pending).ok === false && !reloads && metrics.syncCalls === initialSyncs
         && configWrites === prior[0] && connectionWrites === prior[1],
         'competing Store generation stopped subsequent local owners before sync or reload');
 
+    generation = 'original-generation';
+    const normalPrepare = sync.prepareRestoreGenerationGuard;
+    let guardObserved = false;
+    sync.prepareRestoreGenerationGuard = async expected => async current => {
+        guardObserved = expected === generation && current();
+        return { ok:false, recoveryRetained:true, error:'fixture: authoritative generation changed' };
+    };
+    window.saveData = async () => true;
+    const authoritativeHold = await restore();
+    check(guardObserved && authoritativeHold.recoveryRetained === true
+        && configWrites === prior[0] && connectionWrites === prior[1] && metrics.syncCalls === initialSyncs && !reloads,
+        'authoritative generation hold stops remaining owners even while the local token is unchanged');
+    sync.prepareRestoreGenerationGuard = normalPrepare;
     generation = '';
     sync.getStoreOperationMode = async () => 'legacy';
     window.saveData = async () => { generation = 'became-transactional'; return true; };

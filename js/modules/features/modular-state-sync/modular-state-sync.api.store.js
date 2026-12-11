@@ -24,6 +24,38 @@ window.EveDataStore = window.EveDataStore || {};
         } catch { return 'held'; }
     }
 
+    // Bind the intended wire before Core writes; this guard never applies or saves Store state.
+    async function prepareRestoreGenerationGuard(expected) {
+        if (!ns.isHttpContext() || !expected || expected !== state.transactionGeneration
+            || state.transactionBusy || state.transactionConflict || !await ns.guardSelectionRecovery()) return null;
+        const epoch = state.localStateEpoch;
+        const snapshot = ns.transactionPayload(await ns.captureStatePayloadAsync({ forceFresh: true }));
+        if (!snapshot?.hash || typeof snapshot.json !== 'string' || expected !== state.transactionGeneration
+            || epoch !== state.localStateEpoch || state.transactionBusy || state.transactionConflict) return null;
+        const intended = Object.freeze({ json: snapshot.json });
+        return async ownerCurrent => {
+            const current = () => ownerCurrent() && state.transactionGeneration === expected && !state.transactionConflict;
+            if (!current() || state.transactionBusy) return { ok:false, error:'Restore storage ownership is no longer current.' };
+            state.transactionBusy = true;
+            try {
+                let observed = false;
+                try {
+                    const { ok, payload } = await ns.requestJson('/api/eve-state/modular/load');
+                    observed = ok && payload?.ok && payload.status?.protocol === 'transaction-v3'
+                        && payload.status.generation === expected && await ns.guardSelectionRecovery();
+                } catch { /* unavailable evidence cannot authorize the next owner */ }
+                if (!current()) return { ok:false, error:'Restore storage ownership changed before verification.' };
+                if (observed) return { ok:true };
+                state.transactionConflict = 'restore-generation-held';
+                const recoveryRetained = !!await ns.beginTransactionJournal(expected, intended, 'conflict');
+                if (!recoveryRetained) state.transactionConflict = 'restore-generation-journal-unavailable';
+                return { ok:false, recoveryRetained, error: recoveryRetained
+                    ? 'Restore Store generation not verified; intended recovery wire retained.'
+                    : 'Restore Store generation not verified; recovery journal could not be acknowledged.' };
+            } finally { state.transactionBusy = false; }
+        };
+    }
+
     async function getStorePath(options = {}) {
         if (!ns.isHttpContext()) {
             return { ok: false, error: 'Store path endpoint requires server mode (localhost or LAN URL).' };
@@ -322,6 +354,7 @@ window.EveDataStore = window.EveDataStore || {};
 
     Object.assign(ns, {
         getStoreOperationMode,
+        prepareRestoreGenerationGuard,
         getStorePath,
         pickFolderPath,
         setStorePath,

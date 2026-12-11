@@ -179,6 +179,7 @@ async function interruptedOwnerReadback(check){
   };
   window.EveDataStore={...store,ModularSync:{
    captureRestoreGeneration:()=>generation,
+   prepareRestoreGenerationGuard:async()=>async()=>({ok:true}),
    getStoreOperationMode:async()=>'transaction-v3',
    syncNow:async()=>{syncs++;return {ok:true};}
   }};
