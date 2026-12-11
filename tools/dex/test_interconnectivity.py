@@ -190,6 +190,19 @@ class ProducerCategorization(unittest.TestCase):
                          (('directly','op',3),('locally','next_op',9)))
         self.assertNotIn(('directly','op',3),explicit_python_calls(source+b'\nfrom arbitrary import *\n','scoped'))
 
+    def test_guard_withholds_pattern_and_exception_captures(self):
+        from relationships import explicit_python_calls
+        prefix=b'def use(value):\n    from scoped import op as run\n'
+        suffix=b'    return run()\n'
+        captures=(b'    match value:\n        case run:\n            pass\n',
+                  b'    match value:\n        case [*run]:\n            pass\n',
+                  b'    match value:\n        case {"key": _, **run}:\n            pass\n',
+                  b'    try:\n        pass\n    except ValueError as run:\n        pass\n')
+        for body in captures:
+            with self.subTest(body=body):
+                self.assertEqual(explicit_python_calls(prefix+body+suffix,'scoped'),())
+        self.assertEqual(explicit_python_calls(prefix+b'    run(); run()\n','scoped'),(('use','op',3),))
+
     def test_same_arm_import_and_call_is_not_borrowed_from_sibling(self):
         from relationships import explicit_python_calls
         source=(b'def select(kind):\n    if kind == "a":\n'

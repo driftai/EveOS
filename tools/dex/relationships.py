@@ -135,7 +135,7 @@ def explicit_unittest_methods(text):
 
 
 def explicit_python_calls(text, module):
-    """Literal from-import plus a direct call; no runtime dispatch claims."""
+    """Literal from-import plus a direct written call line; no runtime dispatch claims."""
     if len(text)>262144:
         return ()
     try:
@@ -153,6 +153,10 @@ def explicit_python_calls(text, module):
             if isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del)):
                 return True
             if isinstance(node,ast.arg) and node.arg==wanted:
+                return True
+            if isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name==wanted:
+                return True
+            if isinstance(node,ast.MatchMapping) and node.rest==wanted:
                 return True
             if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted:
                 return True

@@ -382,7 +382,8 @@ physical class, prove execution, or establish production ownership. Source
 responsibility proposals and candidate contexts still require review.
 For same-directory Python consumer candidates, a literal import and direct
 written call can also be recorded as a bounded use observation, including a
-conditional arm when its import and call share that arm. Shadowed
+conditional arm when its import and call share that arm. Observations are
+per caller, imported name and written line, not per expression. Shadowed
 bindings, unused imports and indirect calls do not establish this subject.
 This does not infer effective runtime binding, execution, production context
 or whole-cell responsibility. Explicit unittest subclasses with written
