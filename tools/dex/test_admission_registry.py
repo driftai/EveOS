@@ -138,6 +138,26 @@ class AdmissionRegistryTest(unittest.TestCase):
             exported,trust=signed_registry_fixture(root,result,contents,registration=interrupted_then_retry)
             verify_registration(result,exported,trust)
 
+    def test_producer_binding_rejects_a_redirect_even_with_exact_bytes(self):
+        from producer_batches import publish_once
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            owned,redirect=root/'owned.json',root/'redirected.json'
+            publish_once(owned,b'exact bound receipt')
+            inode=owned.stat()
+            publish_once(owned,b'exact bound receipt')
+            self.assertTrue(os.path.samestat(inode,owned.stat()))
+            with self.assertRaisesRegex(ValueError,'Existing producer run binding differs'):
+                publish_once(owned,b'different receipt')
+            try:
+                redirect.symlink_to(owned)
+            except OSError as error:
+                self.skipTest(f'Symlinks are unavailable on the fixture volume: {error}')
+            with self.assertRaisesRegex(ValueError,'exact canonical path'):
+                publish_once(redirect,b'exact bound receipt')
+            self.assertTrue(redirect.is_symlink())
+            self.assertEqual(owned.read_bytes(),b'exact bound receipt')
+
     def test_atomic_idempotence_and_cross_output_conflict(self):
         with TemporaryDirectory() as directory:
             path = Path(directory).resolve()/'admissions.sqlite'

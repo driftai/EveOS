@@ -1,7 +1,6 @@
 """Execute exact, disjoint native producer packets using a pinned assessment queue."""
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -10,6 +9,7 @@ from zipfile import ZipFile
 from advisory_query import View
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
+from cohort_admission import write_result
 from cohort_packet import CohortSource, external, prepare, verified_packet
 from cohort_populations import SEMANTIC
 from js_measurement import PARSER_SHA
@@ -20,6 +20,7 @@ from snapshot import git
 
 SCHEMA='eveos.dex.producer-batches.v1'
 EVALUATOR='tools/dex/producer_batches.py'
+EVALUATOR_OBJECTS=(EVALUATOR,POLICY,MANIFEST_POLICY,'tools/dex/cohort_admission.py')
 SEMANTIC_CLAUSES=frozenset({'documentation-vitality','test-vitality','dup-code','outdated-code'})
 
 
@@ -66,13 +67,7 @@ def prior_queue(path, pin, source):
 
 
 def publish_once(path, data):
-    with TemporaryDirectory(prefix='dex-producer-publication-',dir=path.parent) as temp:
-        staged=Path(temp)/path.name
-        staged.write_bytes(data)
-        try:
-            os.link(staged,path)
-        except FileExistsError:
-            require(path.read_bytes()==data,'Existing producer run binding differs')
+    write_result(path,data,conflict='Existing producer run binding differs')
 
 
 def check_inventory(source, view, registry, pin):
@@ -195,7 +190,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
             'Invalid producer batch budget')
     require(ARTIFACT_NAME.fullmatch(producer),'Invalid producer principal')
     source=CohortSource(repo,ref,ledger)
-    for name in (EVALUATOR,POLICY,MANIFEST_POLICY):
+    for name in EVALUATOR_OBJECTS:
         source.verify_policy(name)
     commit,tree=source.ledger['commit'],source.ledger['tree']
     view=View(repo,commit,scorecard,scorecard_pin)
@@ -219,7 +214,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     binding=dict(schema=SCHEMA,commit=commit,tree=tree,ledgerSha256=source.digest,registrySha256=registry_pin,
                  scorecardSha256=scorecard_pin,releaseSha256=release_pin,queueSha256=queue_pin,producer=producer,
                  batchSize=batch_size,orderedIdentitiesSha256=sha(canonical(pending)),
-                 evaluatorObjects={path:source.exact[path]['oid'] for path in (EVALUATOR,POLICY,MANIFEST_POLICY)})
+                 evaluatorObjects={path:source.exact[path]['oid'] for path in EVALUATOR_OBJECTS})
     if selected:
         binding['selectedCellsSha256']=sha(canonical(sorted(selected)))
     if runtime:

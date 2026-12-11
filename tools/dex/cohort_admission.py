@@ -164,8 +164,10 @@ def replay(repo, ref, ledger, packet, packet_hash, review, review_hash, authorit
     return actual
 
 
-def write_result(target, content):
+def write_result(target, content, *, conflict='Existing cohort record differs'):
     # A complete record becomes visible at once and an earlier record cannot be replaced.
+    require(target.is_absolute() and target.resolve()==target and not target.is_symlink(),
+            'Evidence output must use its exact canonical path')
     with tempfile.TemporaryDirectory(prefix='.dex-cohort-',dir=target.parent) as directory:
         candidate = target.__class__(directory)/'result'
         with candidate.open('xb') as stream:
@@ -175,8 +177,8 @@ def write_result(target, content):
         try:
             os.link(candidate,target)
         except FileExistsError:
-            require(target.resolve()==target and target.is_file() and target.read_bytes()==content,
-                    'Existing cohort record differs')
+            require(target.resolve()==target and target.is_file() and not target.is_symlink()
+                    and target.read_bytes()==content, conflict)
 
 
 def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parser, scratch_parent):
