@@ -24,19 +24,26 @@ ROUTE_DATA_PINS = {
 }
 
 
+_ROUTE_DATA_235_PINS = {
+    ROUTE_DATA_PATH:'162f8288a3e0d2622db83848e49f24167f6df675',
+    'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'c89f6c5b4da2afad7f7ce1d7169905586f909193',
+    'tools/fixtures/storage/server.py':'075b644c26ab46299adb51fd022d14f0a09a7685',
+    'tools/fixtures/storage/drive.py':'b3b07e559cdf4629ef7aaf9ac5047a030b62f905',
+    'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
+    'tools/fixtures/catalog.json':'f2fb036835bb4ea3a635b5e23272ce0d52ee5040',
+    'tools/qualification/eveos_affected_selection.py':'dc03921cf8cd1b23de4a932b70f28da50c08c369',
+}
+
+
 # Each route-data revision is correlated: never accept a mix of its premises.
 _ROUTE_DATA_PIN_SETS = (
     ROUTE_DATA_PINS,
     {**ROUTE_DATA_PINS,
      ROUTE_DATA_PATH:'d7bee60b9800eec7c7077a5252f1869055cb1f8c',
      'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'35a9c5ec23439da2c46e338203dec7b20291fa56'},
-    {ROUTE_DATA_PATH:'162f8288a3e0d2622db83848e49f24167f6df675',
-     'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'c89f6c5b4da2afad7f7ce1d7169905586f909193',
-     'tools/fixtures/storage/server.py':'075b644c26ab46299adb51fd022d14f0a09a7685',
-     'tools/fixtures/storage/drive.py':'b3b07e559cdf4629ef7aaf9ac5047a030b62f905',
-     'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
-     'tools/fixtures/catalog.json':'f2fb036835bb4ea3a635b5e23272ce0d52ee5040',
-     'tools/qualification/eveos_affected_selection.py':'dc03921cf8cd1b23de4a932b70f28da50c08c369'},
+    _ROUTE_DATA_235_PINS,
+    {**_ROUTE_DATA_235_PINS,
+     'tools/qualification/eveos_affected_selection.py':'193231ed767134e78b18b76b460c4731e7a5e7db'},
 )
 
 
