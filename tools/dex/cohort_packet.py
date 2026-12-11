@@ -330,9 +330,12 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     return (packet,scope,execution) if include_execution else (packet,scope)
 
 
-def change_report(repo, target, packet, scope, *, execution=()):
+def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity
+    from cell_review_policy import file_use_applicability
     commit,tree,entries = snapshot(repo,target)
+    require(lifecycle_history is None or (lifecycle_history['baseLedgerSha256'],lifecycle_history['targetCommit'])
+            == (packet['ledgerSha256'],commit),'Lifecycle replay does not bind this cohort comparison')
     require(commit!=packet['commit'],'Compare evidence against a different revision')
     git(repo,'merge-base','--is-ancestor',packet['commit'],commit)
     exact = {e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
@@ -381,6 +384,9 @@ def change_report(repo, target, packet, scope, *, execution=()):
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
+        file_use=file_use_applicability(row,changed,lifecycle_history)
+        if file_use is not None:
+            result['registeredFileUseApplicability']=file_use
         if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
             result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact)
         link_checks, unverified = [], None

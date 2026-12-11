@@ -222,24 +222,9 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
 
 def plan_linear_history(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False, _graphs=None):
     """Select advisory reassessment from a fully recomputed, pinned range."""
-    from cell_review import require
-    from cell_review_policy import read_json
-    from ledger_branch_replay import MAX_STEPS_PER_BRANCH, MAX_TOTAL_STEPS, verify_side
-    from ledger_genesis import profiles_from_draft
-    from snapshot import snapshot
-
-    repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
-    require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
-            'Lifecycle assessment ledgers must be outside the checkout')
-    require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
-    old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
-    profiles_from_draft(*snapshot(repo,old['commit']),old)
-    steps=[(Path(folder),pin) for folder,pin in steps]
-
-    def verify(observe):
-        verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
-                    else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
-
+    from ledger_branch_replay import bind_linear_range
+    repo,old,new,verify=bind_linear_range(repo,old_path,old_pin,new_path,new_pin,steps,
+                                         allow_bounded_merge=allow_bounded_merge)
     return lifecycle_plan(repo,old,old_pin,new,new_pin,verify,_graphs=_graphs)
 
 

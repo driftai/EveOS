@@ -189,6 +189,26 @@ def write_result(target, content):
                     'Existing cohort record differs')
 
 
+def compare_history(repo, target, old_path, old_pin, target_ledger, steps):
+    from collections import defaultdict
+    from ledger_branch_replay import bind_linear_range
+    from snapshot import snapshot
+
+    repo,old,new,verify=bind_linear_range(repo,old_path,old_pin,*target_ledger,steps)
+    require((new['commit'],new['tree'])==snapshot(repo,target)[:2],
+            'Cohort replay does not describe the exact comparison target')
+    observed=defaultdict(list)
+
+    def observe(_relations,events,proof):
+        for event in events:
+            if event['kind'] in ('retire','restore'):
+                observed[event['id']].append(dict(event,commit=proof['commit'],eventsSha256=proof['eventsSha256']))
+
+    verify(observe)
+    return dict(baseLedgerSha256=old_pin,targetCommit=new['commit'],targetLedgerSha256=target_ledger[1],
+                bindings={r['path']:r['id'] for r in old['records'] if r['state']=='active'},events=observed)
+
+
 def cli(args):
     from cohort_packet import prepare, change_report
     if args.command=='prepare-cohort':
@@ -210,7 +230,12 @@ def cli(args):
     else:
         if args.command=='compare-cohort':
             packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
-            result = change_report(args.repo,args.target,packet,scope,execution=execution)
+            history=None
+            if args.replay_step or args.target_ledger:
+                require(args.replay_step and args.target_ledger,'Cohort replay requires ordered steps and an exact target ledger pin')
+                history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
+            result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
+                                   execution=execution,lifecycle_history=history)
         else:
             packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
             result = inspect(packet,scope,args.packet_sha256) if args.command=='inspect-cohort' else packet
@@ -244,6 +269,8 @@ def add_arguments(sub):
             cmd.add_argument('--clause',action='append',choices=sorted(CLAUSES),default=[])
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
+            cmd.add_argument('--target-ledger',nargs=2,metavar=('PATH','SHA256'))
+            cmd.add_argument('--replay-step',action='append',nargs=2,default=[],metavar=('PACKET','SUMMARY_SHA256'))
         if name in ('admit-cohort','register-admission-cohort','replay-admission-cohort'):
             for key in ('review-evidence','authority'):
                 cmd.add_argument('--'+key,type=Path,required=True)

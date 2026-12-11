@@ -261,6 +261,13 @@ An unchanged alternative receipt can preserve exact input evidence; a changed
 or unavailable receipt requires targeted rechecking. No runtime environment
 or whole-clause authority is carried by this comparison.
 
+For a registered-file-use witness, compare-cohort preserves the original
+scope fingerprint and distinguishes stale bound objects from a verified
+retire/restore interruption. Optional `--target-ledger PATH SHA256` with
+ordered `--replay-step PACKET SUMMARY_SHA256` binds the exact linear history.
+Same-object restoration requests a current applicability check, not a
+reversal or a carry-forward of the historical point-in-time observation.
+
 For Markdown Dead Code exclusions, compare-cohort also checks the original
 scope fingerprint, exact source object, Markdown role, and any changed
 tracked literal consumers. Use this evidence to keep an existing technical

@@ -182,6 +182,26 @@ def scorecard_merge_impact(repo, request, base, base_pin, tip_pin, graphs):
                                allow_partial=partial,_graphs=graphs,_tip_pin=tip_pin)
 
 
+def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
+    """Bind the native range once; callers choose which verified output to consume."""
+    from ledger_genesis import profiles_from_draft
+    from snapshot import snapshot
+
+    repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
+    require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
+            'Lifecycle assessment ledgers must be outside the checkout')
+    require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
+    old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
+    profiles_from_draft(*snapshot(repo,old['commit']),old)
+    steps=[(Path(folder),pin) for folder,pin in steps]
+
+    def verify(observe):
+        verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
+                    else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
+
+    return repo,old,new,verify
+
+
 def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, allow_partial=False,
                         _graphs=None, _tip_pin=None):
     """Read-only use of the existing top-level merge authority and its packet."""

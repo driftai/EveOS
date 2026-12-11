@@ -128,6 +128,26 @@ def index_scopes(scope, records, exact, measured_scopes):
     return by_cell
 
 
+def file_use_applicability(scope, changed, history=None):
+    """Compare a point-in-time file witness without revising its finding."""
+    if (scope.get('kind'),scope.get('populationMethod'),scope.get('units'))!=(
+            'dead-file','registered-file-execution-witness',['registered-file-use']) or not scope.get('runtimeEvidenceSha256'):
+        return None
+    retired=[]
+    if history is not None:
+        bound,events=history['bindings'],history['events']
+        for path in sorted(scope['dependencies']):
+            for event in events.get(bound.get(path),()):
+                if event['kind'] in ('retire','restore'):
+                    retired.append(dict(event,dependency=path))
+    state=('STALE_DEPENDENCY_BINDING' if changed else 'CURRENT_APPLICABILITY_REVIEW_REQUIRED' if retired else
+           'NO_BOUND_INTERRUPTION_OBSERVED' if history is not None else 'HISTORY_NOT_SUPPLIED')
+    return dict(unit='registered-file-use',state=state,contract='POINT_IN_TIME_EXECUTION',
+                originalScopeFingerprint=sha(canonical(scope)),runtimeEvidenceSha256=scope['runtimeEvidenceSha256'],
+                changedDependencies=list(changed),verifiedPresenceEvents=retired,wholeAssessmentCarried=False,
+                targetLedgerSha256=history['targetLedgerSha256'] if history is not None else None)
+
+
 def score_scope(scope, observation):
     units = set(scope['units'])
     if observation is None:

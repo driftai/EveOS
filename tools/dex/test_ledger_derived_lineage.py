@@ -331,6 +331,43 @@ class DerivedLineage(unittest.TestCase):
         self.assertTrue(all(clause['wholeClause']=='UNKNOWN' for clause in cell['clauses'].values()))
         score_impact=json.loads((score_out / 'impact.json').read_bytes())
         self.assertEqual(score_impact['comparisonScope'],'VERIFIED_LINEAR_REPLAY')
+        from cohort_admission import compare_history
+        from cohort_packet import change_report
+
+        historical=json.loads(current.read_bytes())
+        index={r['id']:r for r in historical['records'] if r['state']=='active'}
+        dep=lambda i:{key:index[i][key] for key in ('oid','mode')}
+        def scope_for(dependency):
+            return dict(id=grandchild,kind='dead-file',unit='registered-file-execution-witness',
+                        units=['registered-file-use'],applicability='eligible',
+                        populationMethod='registered-file-execution-witness',runtimeEvidenceSha256='1'*64,
+                        dependencies={descendant_path:dep(grandchild),index[dependency]['path']:dep(dependency)})
+        affected,quiet=scope_for(a),scope_for(b)
+        packet=dict(commit=historical['commit'],ledgerSha256=sha(current),cells=[dict(id=grandchild,path=descendant_path)])
+        scopes=dict(scopes=[affected,quiet])
+        history_args=(fx.root,'HEAD',current,sha(current),(restored,sha(restored)),replay_steps)
+        history=compare_history(*history_args)
+        self.assertEqual([e['kind'] for e in history['events'][a]],['retire','restore'])
+        before_scope=canonical(scopes)
+        report=change_report(fx.root,'HEAD',packet,scopes,lifecycle_history=history)
+        a_use,b_use=(row['registeredFileUseApplicability'] for row in report['rows'])
+        self.assertEqual(a_use['state'],'CURRENT_APPLICABILITY_REVIEW_REQUIRED')
+        self.assertEqual(a_use['contract'],'POINT_IN_TIME_EXECUTION')
+        self.assertEqual(a_use['originalScopeFingerprint'],hashlib.sha256(canonical(affected)).hexdigest())
+        self.assertEqual(a_use['changedDependencies'],[])
+        self.assertEqual([e['dependency'] for e in a_use['verifiedPresenceEvents']],[parent_path,parent_path])
+        self.assertEqual(b_use['state'],'NO_BOUND_INTERRUPTION_OBSERVED')
+        self.assertFalse(a_use['wholeAssessmentCarried'])
+        self.assertEqual(report['assessmentsReused'],0)
+        self.assertEqual(canonical(scopes),before_scope)
+        with self.assertRaisesRegex(ValueError,'does not bind this cohort comparison'):
+            change_report(fx.root,'HEAD',dict(packet,ledgerSha256='0'*64),scopes,lifecycle_history=history)
+        with self.assertRaisesRegex(ValueError,'exact comparison target'):
+            compare_history(fx.root,historical['commit'],*history_args[2:])
+        no_history=change_report(fx.root,'HEAD',packet,dict(scopes=[affected]))['rows'][0]
+        self.assertEqual(no_history['registeredFileUseApplicability']['state'],'HISTORY_NOT_SUPPLIED')
+        stale=change_report(fx.root,json.loads(retired_ledger.read_bytes())['commit'],packet,dict(scopes=[affected]))['rows'][0]
+        self.assertEqual(stale['registeredFileUseApplicability']['state'],'STALE_DEPENDENCY_BINDING')
 
 
     def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):
