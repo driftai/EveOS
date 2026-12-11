@@ -118,20 +118,8 @@ class View:
                     scope='REVIEW_INPUTS_ONLY_NOT_WHOLE_CLAUSE_APPLICABILITY')
 
     def file_use(self,cid,limit):
-        from role_obligations import declared_file_uses
-        if not hasattr(self,'_file_use_declarations'):
-            _,_,entries=snapshot(self.repo,self.commit)
-            self._file_use_entries={entry.path:entry for entry in entries}
-            self._file_use_declarations=declared_file_uses(self.repo,self.commit,entries)
-        row=self.rows[cid]
-        uses=self._file_use_declarations.get(row['path'],[])
-        require(all(item['revision']==row['revision'] for item in uses),
-                'Qualification use declaration differs from the scorecard revision')
-        return dict(qualificationDeclarations=uses[:limit],qualificationDeclarationsOmitted=max(0,len(uses)-limit),
-                    documentedOperatorInvocations=self.operator_use(row,limit),
-                    existingUseWitnesses=row['advisory'].get('useWitnesses',[]),
-                    writtenDelegatedUse=row['advisory'].get('writtenDelegatedUse',{}),
-                    scope='DECLARATIONS_ARE_NOT_EXECUTION; MISSING_EVIDENCE_IS_UNKNOWN')
+        from role_obligations import review_cell_file_use
+        return review_cell_file_use(self,cid,limit)
 
     def operator_use(self,row,limit):
         from role_obligations import documented_operator_uses

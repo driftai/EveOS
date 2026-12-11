@@ -15,7 +15,7 @@ METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py',
          'markdown_fragments.py',
          'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
-         'qualification_evidence.py','qualification_observations.json','role_obligations.py')
+         'qualification_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
        'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,

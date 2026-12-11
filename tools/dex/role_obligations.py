@@ -408,3 +408,33 @@ def declared_file_uses(repo, commit, entries):
                     state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins,
                     **({'gateCommandTrails':trails} if trails else {})))
     return dict(uses)
+
+
+def review_cell_file_use(view,cid,limit):
+    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
+    from manifest_observations import POLICY, asset_use_candidates, inventory
+    from snapshot import snapshot
+    if not hasattr(view,'_file_use_declarations'):
+        _,_,entries=snapshot(view.repo,view.commit)
+        view._file_use_entries={e.path:e for e in entries}
+        view._file_use_declarations=declared_file_uses(view.repo,view.commit,entries)
+        exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        try:
+            require_evaluator(view.repo,exact,POLICY)
+            view._file_use_assets=(exact,*inventory(view.repo,entries,exact,include_boot=True))
+        except PopulationEvaluatorUnavailable:
+            view._file_use_assets=None
+    row=view.rows[cid]
+    uses=view._file_use_declarations.get(row['path'],[])
+    require(all(item['revision']==row['revision'] for item in uses),
+            'Qualification use declaration differs from the scorecard revision')
+    asset_data=getattr(view,'_file_use_assets',None)
+    assets=list(asset_use_candidates(row['path'],*asset_data)) if asset_data else []
+    require(all(item['assetObject']['oid']==row['revision'] for item in assets),'Asset declaration differs from the scorecard revision')
+    return dict(qualificationDeclarations=uses[:limit],qualificationDeclarationsOmitted=max(0,len(uses)-limit),
+                documentedOperatorInvocations=view.operator_use(row,limit),
+                writtenAssetDeclarations=assets[:limit],writtenAssetDeclarationsOmitted=max(0,len(assets)-limit),
+                writtenAssetDeclarationState='MEASURED_WRITTEN_DECLARATIONS' if asset_data else 'EVALUATOR_UNAVAILABLE',
+                existingUseWitnesses=row['advisory'].get('useWitnesses',[]),
+                writtenDelegatedUse=row['advisory'].get('writtenDelegatedUse',{}),
+                scope='DECLARATIONS_ARE_NOT_EXECUTION; MISSING_EVIDENCE_IS_UNKNOWN')

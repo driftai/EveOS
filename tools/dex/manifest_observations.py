@@ -180,3 +180,18 @@ def inventory(repo, entries, exact, *, include_boot=False):
     documents[ENTRY_PAGE]=lines
     known = declarations(exact,documents)
     return (known,boot_population(exact,documents,known)) if include_boot else known
+
+
+def asset_use_candidates(path, exact, known, boot):
+    """Invert only established written declarations; no loading or use is inferred."""
+    for owner, declaration in sorted(known.items()):
+        assets=declaration['assets']
+        if path not in assets or path not in exact:
+            continue
+        reader=boot.get('readers',{}).get(declaration['kind'])
+        dependencies=(ENTRY_PAGE,owner,*declaration['owners'],POLICY)+((reader,) if reader else ())
+        yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
+                   bootPage=ENTRY_PAGE,declaration=owner,ordinal=assets.index(path)+1,reader=reader,
+                   duplicateDeclaredOwners=boot.get('assetOwners',{}).get(path,[]),
+                   dependencies={item:exact[item] for item in dependencies},
+                   runtimeLoadingEstablished=False,wholeClauseCarried=False)

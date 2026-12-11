@@ -6,6 +6,33 @@ from assessment import assess
 from interconnectivity import build
 
 
+class BootAssetUseTests(unittest.TestCase):
+    def test_file_use_keeps_written_boot_candidates_out_of_execution_evidence(self):
+        from types import SimpleNamespace
+        from advisory_query import View
+        from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, POLICY
+        owner,reader,target='chunk.js','loader.js','tracked.js'
+        exact={p:dict(mode='100644',oid=p) for p in (owner,reader,target,ENTRY_PAGE,ASSET_OWNER,CHUNK_LOADER,POLICY)}
+        exact['unrelated.js']=dict(mode='100644',oid='unrelated.js')
+        known={owner:dict(kind='script-chunk',assets=(target,),owners=(CHUNK_LOADER,ASSET_OWNER))}
+        boot=dict(readers={'script-chunk':reader},assetOwners={target:[owner,'peer.js']})
+        row=lambda path:dict(path=path,revision=path,advisory={})
+        view=SimpleNamespace(_file_use_declarations={},_file_use_assets=(exact,known,boot),
+                             rows={'bound':row(target),'other':row('unrelated.js')},
+                             operator_use=lambda row,limit:[])
+        result=View.file_use(view,'bound',5)
+        evidence,=result['writtenAssetDeclarations']
+        self.assertEqual((evidence['declaration'],evidence['ordinal'],evidence['reader']),(owner,1,reader))
+        self.assertEqual(set(evidence['dependencies']),{ENTRY_PAGE,owner,CHUNK_LOADER,ASSET_OWNER,POLICY,reader})
+        self.assertEqual(evidence['duplicateDeclaredOwners'],[owner,'peer.js'])
+        self.assertFalse(evidence['runtimeLoadingEstablished'])
+        self.assertFalse(evidence['wholeClauseCarried'])
+        self.assertEqual(result['existingUseWitnesses'],[])
+        self.assertEqual(View.file_use(view,'other',5)['writtenAssetDeclarations'],[])
+        view._file_use_assets=None
+        self.assertEqual(View.file_use(view,'bound',5)['writtenAssetDeclarationState'],'EVALUATOR_UNAVAILABLE')
+
+
 class BrowserContainmentEvidenceTests(unittest.TestCase):
     def test_fixture_intake_cannot_hide_a_changed_population_evaluator(self):
         from browser_execution_evidence import POLICY, fixture_intake_identity
