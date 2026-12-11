@@ -14,6 +14,32 @@ from snapshot import snapshot
 
 
 class CommandDeclarationBounds(unittest.TestCase):
+    def test_subcommand_declarations_resolve_by_selected_owner_only(self):
+        from documentation_observations import command_references
+
+        path='tools/fixture.py'
+        source=("import argparse\np=argparse.ArgumentParser()\np.add_argument('--root')\n"
+                "s=p.add_subparsers(dest='task',required=True)\n"
+                "a=s.add_parser('audit')\na.add_argument('--forms',action='store_true')\n"
+                "b=s.add_parser('record')\nb.add_argument('--pin')\n")
+        fixtures=[
+            (source,'audit --forms', ['--forms'],[],[]),
+            (source,'audit --pin', [],['--pin'],[]),
+            (source,'record --pin item', ['--pin'],[],[]),
+            (source,'record --root', [],['--root'],[]),
+            (source,'audit --for', [],[],['--for']),
+            (source,'unknown --pin item', [],[],['--pin']),
+            (source,'--root item audit --forms', [],[],['--forms','--root']),
+            (source+"a.add_argument('tail',nargs=argparse.REMAINDER)\n",'audit object --extension',[],[],['--extension']),
+            (source+"a=install(a)\n",'audit --forms',[],[],['--forms']),
+            (source.replace("s=p.add_subparsers","p.add_argument('first')\ns=p.add_subparsers"),'audit --forms',[],[],['--forms']),
+            (source.replace("s.add_parser('audit')","s.add_parser('audit',aliases=['inspect'])"),'audit --forms',[],[],['--forms']),
+        ]
+        for statement,args,yes,no,unknown in fixtures:
+            with self.subTest(args=args,statement=statement):
+                row,=command_references([f'python {path} {args}'],{path:{'mode':'100644'}},lambda _: statement+'p.parse_args()')
+                self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),(yes,no,unknown))
+
     def test_forwarded_remainder_does_not_create_an_absent_option_finding(self):
         import argparse
         from documentation_observations import command_references

@@ -231,6 +231,11 @@ For a partial technical review, `review-cells` verifies the selected witness
 claims with the original scope and the separately authorized review digest.
 Retain the report and the input digests while other clauses remain held.
 
+Documented CLI-option evidence can also bind a literal first subcommand to its
+own statically declared argparse options. It does not infer accepted execution,
+reuse sibling or root options after that selector, or resolve dynamic, ambiguous,
+or forwarded argument shapes.
+
 Run `inspect-cohort --worksheet` with the same exact packet, ledger, revision and
 parser arguments to generate a Markdown worksheet. Repeat `--clause` to narrow
 the worksheet. Each included clause retains the full unit list, individual

@@ -40,6 +40,7 @@ PYTHON_COMMAND = re.compile(
     r'(?:python(?:3)?|py(?: -3(?:\.\d+)?)?)(?: -B)? (?P<path>tools/[A-Za-z0-9_./-]+\.py)(?P<args>(?: [^\x60]*)?)')
 LONG_OPTION = re.compile(r'(?:^|[ \t])(--[a-z][a-z0-9-]*)(?=[ \t=]|$)')
 OPTION_NAME = re.compile(r'--[a-z][a-z0-9-]*')
+FIRST_SELECTOR = re.compile(r'^[ \t]*([a-z][a-z0-9-]{0,40})(?:[ \t]|$)')
 SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
 SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 
@@ -115,7 +116,7 @@ def inline_code_mask(line):
     return ''.join([*parts,line[offset:]])
 
 
-def literal_cli_options(source):
+def literal_cli_options(source, selector=None):
     # An exhaustive negative requires a complete literal parser population.
     try:
         body = ast.parse(source).body
@@ -131,13 +132,33 @@ def literal_cli_options(source):
         case _:
             return None
     parsers, forwarding = {},set()
+    roots, positional, collections, children = set(),set(),{},{}
+    taken = lambda name: name=='argparse' or name in parsers or name in collections
     for statement in steps:
         match statement:
             case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
                     func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'),args=[],keywords=[])):
-                if name=='argparse' or name in parsers:
+                if taken(name):
                     return None
                 parsers[name] = {'--help'}
+                roots.add(name)
+            case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id=root),attr='add_subparsers'),args=[],keywords=keywords)) if root in roots:
+                if (taken(name) or root in collections.values() or
+                        any(k.arg not in ('dest','required') or not isinstance(k.value,ast.Constant)
+                            or type(k.value.value) is not (bool if k.arg=='required' else str) for k in keywords)):
+                    return None
+                collections[name]=root
+                children[name]={}
+            case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id=collection),attr='add_parser'),
+                    args=[ast.Constant(value=command)],keywords=keywords)) if collection in collections:
+                if (taken(name) or not isinstance(command,str) or command in children[collection] or
+                        any(k.arg not in ('help','description') or not isinstance(k.value,ast.Constant)
+                            or not isinstance(k.value.value,str) for k in keywords)):
+                    return None
+                parsers[name]={'--help'}
+                children[collection][command]=name
             case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver),attr='add_argument'),
                                         args=args,keywords=keywords)) if receiver in parsers:
                 if (not args or any(not isinstance(a,ast.Constant) or not isinstance(a.value,str) for a in args)
@@ -146,10 +167,20 @@ def literal_cli_options(source):
                     return None
                 if any(forwards_args(k) for k in keywords):
                     forwarding.add(receiver)
+                if not args[0].value.startswith('-'):
+                    positional.add(receiver)
                 parsers[receiver].update(a.value for a in args if a.value.startswith('--'))
             case _:
                 return None
-    return (parsers[owner],owner not in forwarding) if owner in parsers else None
+    if owner not in roots:
+        return None
+    for collection,root in collections.items():
+        if root==owner:
+            if owner in positional or owner in forwarding or selector not in children[collection]:
+                return None
+            owner=children[collection][selector]
+            break
+    return parsers[owner],owner not in forwarding
 
 
 def forwards_args(keyword):
@@ -185,7 +216,7 @@ def documented_long_options(args):
 
 def command_references(lines, exact, read):
     """Find literal command documentation and verify bounded argparse declarations."""
-    results, declarations = [], {}
+    results, declarations, sources = [], {}, {}
     for number,line in document_lines(lines,command_examples=True):
         if '<!--' in line:
             continue
@@ -196,10 +227,14 @@ def command_references(lines, exact, read):
             path=match['path']
             if exact.get(path,{}).get('mode') not in ('100644','100755'):
                 continue
-            if path not in declarations:
-                declarations[path]=literal_cli_options(read(path))
+            first=FIRST_SELECTOR.match(match['args'])
+            key=(path,first[1] if first else None)
+            if key not in declarations:
+                if path not in sources:
+                    sources[path]=read(path)
+                declarations[key]=literal_cli_options(sources[path],key[1])
             options = documented_long_options(match['args'])
-            declared = declarations[path]
+            declared = declarations[key]
             if options is None:
                 options, declared = set(LONG_OPTION.findall(match['args'])), None
             if options:
