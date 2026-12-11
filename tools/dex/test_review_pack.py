@@ -259,7 +259,7 @@ class ReviewPackTest(unittest.TestCase):
         row=dict(id=cid,kind=kind,applicability='eligible',unit='artifact-contract-subjects',
                  analyzer=guide,dependencies={path:oid[path] for path in (guide,source)},absentPaths=[absent],units=['organization'])
         from cell_review_policy import index_scopes
-        for wrong in ([source], ['../temporary.py'], [absent,absent], [absent.replace('/',chr(92))]):
+        for wrong in ([source], ['../temporary.py'], [absent,absent], [absent.replace('/',chr(92))], ['bad'+chr(0)+'name']):
             with self.subTest(absentPaths=wrong), self.assertRaisesRegex(ValueError,'Invalid scoped absent paths'):
                 index_scopes(dict(scopes=[dict(row,absentPaths=wrong)]),{cid:dict(path=guide)},oid,{})
         scope=dict(schema=SCOPE,scopes=[row],**common)
@@ -318,6 +318,31 @@ class ReviewPackTest(unittest.TestCase):
         self.assertIn('historical-independent-review-presence:'+kind,current['candidateImpactReasons'])
         self.assertNotIn('independentScope',current['clauses'][kind])
         self.assertEqual((current['qualification'],summary['completeCells']),('HELD',0))
+
+        fx.write(unrelated,b'# next unrelated revision\n')
+        fx.git('add','--',unrelated);fx.git('commit','-qm','Advance beyond the reviewed interruption')
+        follow=fx.base/'follow-on'
+        advance_draft(fx.root,latest,sha(latest.read_bytes()),'HEAD',follow)
+        successor=fx.base/'follow-on-scorecard'
+        continued=scorecard(fx.root,'HEAD',follow/'identity-ledger-draft.json',successor,advisory=True,prior_path=latest,
+                            prior_scorecard_binding=(after,sha((after/'summary.json').read_bytes())))
+        still_open,=continued['historicalCohortContinuity']['independentReviewContinuity']['observations']
+        self.assertEqual((still_open['state'],still_open['verifiedPresenceInputs'],still_open['reviewCarried']),
+                         ('HISTORICAL_REASSESSMENT_REQUIRED',sorted([source,absent]),False))
+        later=next(json.loads(line) for line in (successor/'cell-scorecard.jsonl').read_bytes().splitlines()
+                   if (b'"id":"'+cid.encode()+b'"') in line)
+        self.assertIn('historical-independent-review-presence:'+kind,later['candidateImpactReasons'])
+        self.assertNotIn('independentScope',later['clauses'][kind])
+        self.assertEqual(still_open['origin'],dict(commit=commit,scorecardSha256=prior_link[1],
+                                                  binding='REVIEW_SOURCE_SCORECARD'))
+        from advisory_health import retain_pending_independent_reviews
+        no_transfer=retain_pending_independent_reviews(dict(observations=[]),summary,
+                             {'replacement-id':later},commit='successor',scorecard='pinned')
+        self.assertEqual(no_transfer['reassessmentCandidates'],[])
+        separate=dict(still_open,prior=dict(still_open['prior'],reviewSha256='f'*64))
+        distinct=retain_pending_independent_reviews(dict(observations=[separate]),summary,{cid:later},
+                                                   commit='successor',scorecard='pinned')
+        self.assertEqual(len(distinct['observations']),2)
 
 
 if __name__=='__main__':

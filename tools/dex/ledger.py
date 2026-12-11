@@ -9,7 +9,7 @@ SCHEMA = 'eveos.dex.lineage-draft.v1'
 
 def valid_path(path):
     return (isinstance(path, str) and path and not path.startswith('/')
-            and '\\' not in path and all(x not in ('', '.', '..') for x in path.split('/')))
+            and '\\' not in path and '\0' not in path and all(x not in ('', '.', '..') for x in path.split('/')))
 
 
 def validate(ledger):

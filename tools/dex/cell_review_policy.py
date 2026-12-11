@@ -1,7 +1,7 @@
 """DEX review policy for independently pinned scopes and exact observations."""
 from collections import Counter, defaultdict
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from cell_review import (ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, canonical,
                          percent, read_bounded, require, sha, unique_fields, validate)
@@ -117,6 +117,7 @@ def load_review(directory, review_digest, authority_file, authority_digest):
 
 
 def index_scopes(scope, records, exact, measured_scopes):
+    from ledger import valid_path
     by_cell = {}
     for row in objects(scope['scopes'], 'scope'):
         cid,kind = row['id'],row['kind']
@@ -129,9 +130,7 @@ def index_scopes(scope, records, exact, measured_scopes):
                 'Scope includes stale or incomplete dependency evidence')
         absent = row.get('absentPaths', [])
         require(isinstance(absent,list) and len(absent)<=MAX_UNITS
-                and all(isinstance(path,str) and path not in exact and path not in ('','.')
-                        and chr(92) not in path and not PurePosixPath(path).is_absolute()
-                        and '..' not in PurePosixPath(path).parts and str(PurePosixPath(path))==path for path in absent)
+                and all(valid_path(path) and path not in exact for path in absent)
                 and len(set(absent))==len(absent), 'Invalid scoped absent paths')
         units = row['units']
         require(isinstance(units,list) and len(units)<=MAX_UNITS

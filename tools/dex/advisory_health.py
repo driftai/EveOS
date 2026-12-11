@@ -172,6 +172,39 @@ def independent_review_continuity(before, after, *, verified_presence_inputs=())
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
 
+def retain_pending_independent_reviews(report, predecessor, current, *, commit, scorecard):
+    """Retain queue evidence, never a claim, across an explicitly pinned successor."""
+    pending='HISTORICAL_REASSESSMENT_REQUIRED'
+    active=current.keys()
+    previous=predecessor.get('historicalCohortContinuity',{}).get('independentReviewContinuity',{})
+    def scope_key(row):
+        prior=row.get('prior') or {}
+        pins=tuple(prior.get(field) for field in ('reviewSha256','scopeFingerprint','claimSha256'))
+        if all(isinstance(pin,str) and len(pin)==64 and all(c in '0123456789abcdef' for c in pin) for pin in pins):
+            return row['cell'],row['clause'],*pins
+        return None
+
+    unique={}
+    for row in previous.get('observations',()):
+        if row.get('state')!=pending or row.get('cell') not in active or row.get('reviewCarried') is not False:
+            continue
+        # A pre-provenance report binds its observation, not any unavailable earlier packet.
+        if key:=scope_key(row):
+            unique[key]=dict(row,origin=row.get('origin',dict(commit=commit,scorecardSha256=scorecard,
+                                                             binding='FIRST_AVAILABLE_PENDING_SCORECARD')))
+    for row in report['observations']:
+        if row['state']==pending and (key:=scope_key(row)):
+            previous_row=unique.pop(key,None)
+            if previous_row:
+                for field in ('changedDependencies','verifiedPresenceInputs'):
+                    row[field]=sorted(set(previous_row.get(field,()))|set(row[field]))
+            row['origin']=(previous_row or {}).get('origin',dict(commit=commit,scorecardSha256=scorecard,
+                                                               binding='REVIEW_SOURCE_SCORECARD'))
+    report['observations'].extend(row for _,row in sorted(unique.items()))
+    report['reassessmentCandidates']=sorted({row['cell'] for row in report['observations'] if row['state']==pending})
+    return report
+
+
 def adverse_continuity_view(report):
     observations=[{k:v for k,v in row.items() if k not in ('isAdverse','verifiedPresenceInputs')}
                   for row in report['observations'] if row['isAdverse']]

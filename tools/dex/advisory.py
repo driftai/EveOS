@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from advisory_health import aggregate, cell_outcomes, independent_review_continuity
+from advisory_health import aggregate, cell_outcomes, independent_review_continuity, retain_pending_independent_reviews
 from cell_review import canonical, require, sha
 from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
@@ -83,7 +83,8 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     verified=cohort_lifecycle_events(impacts,prior_pin,current_pin)
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
     current={row['id']:row for row in rows}
-    reviews=independent_review_continuity(view.rows,current,verified_presence_inputs=interrupted)
+    reviews=retain_pending_independent_reviews(independent_review_continuity(view.rows,current,verified_presence_inputs=interrupted),
+                                               view.summary,current,commit=view.commit,scorecard=pin)
     for observation in reviews['observations']:
         cid,kind=observation['cell'],observation['clause']
         if observation['state']!='HISTORICAL_REASSESSMENT_REQUIRED':
