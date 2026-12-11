@@ -73,6 +73,11 @@ class Contracts(unittest.TestCase):
                         (b'row["id"]',b'other["id"]'),(b'["rows"]}',b'["rows"] if row}'),
                         (b'result =',b'collect = other\n        result ='),
                         (b'        return',b'        consume(result)\n        return'),
+                        (b'        return',b'        import other as result\n        return'),
+                        (b'        return',b'        def result(): pass\n        return'),
+                        (b'        return',b'        class result: pass\n        return'),
+                        (b'        return',b'        try: pass\n        except ValueError as result: pass\n        return'),
+                        (b'        return',b'        match enabled:\n            case result: pass\n        return'),
                         (b'for row in',b'for row, unused in'),
                         (b'        result = collect()',b'        consume(result)\n        result = collect()'),
                         (b'        return',b'        result = other()\n        return')):

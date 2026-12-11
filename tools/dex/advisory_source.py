@@ -60,9 +60,13 @@ def written_row_projection(owner_raw, raw, module, symbol, caller):
         return None
     suite,owner=owners[0]
     result=owner.targets[0]
+    # Ignore only the established target; every other Python binding still matters.
+    owner.targets=[]
+    if python_binding_obscured(fn,result.id):
+        return None
     if any(isinstance(x,(ast.Global,ast.Nonlocal)) and result.id in x.names for x in ast.walk(fn)):
         return None
-    uses=[x for x in ast.walk(fn) if isinstance(x,ast.Name) and x.id==result.id and x is not result]
+    uses=[x for x in ast.walk(fn) if isinstance(x,ast.Name) and x.id==result.id]
     if len(uses)!=1 or not isinstance(uses[0].ctx,ast.Load):
         return None
     for stmt in suite[suite.index(owner)+1:]:
