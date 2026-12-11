@@ -318,7 +318,7 @@ class ProducerSensitivityBindingTests(unittest.TestCase):
         from pathlib import Path
         import tempfile
         from qualification_evidence import (SENSITIVITY_METHOD, SENSITIVITY_SOURCE, SENSITIVITY_TEST,
-            SENSITIVITY_SUBJECT, SENSITIVITY_TEST_PATH, verify_producer_sensitivity)
+            SENSITIVITY_SUBJECT, SENSITIVITY_SUBJECT_CONTRACT, SENSITIVITY_TEST_PATH, verify_producer_sensitivity)
         from snapshot import Entry
 
         a,b,t='a'*40,'b'*40,'c'*40
@@ -332,7 +332,7 @@ class ProducerSensitivityBindingTests(unittest.TestCase):
         test=f'class BulkAssessmentTest:\n    def {SENSITIVITY_TEST.split(".")[1]}(self):\n        {assertion}\n'
         witness=dict(result='PASS')
         packet=dict(commit=a,tree=t,cells=[dict(id='cell',path=names[0],clauses={
-            'test-vitality':dict(observations={SENSITIVITY_SUBJECT:witness})})])
+            'test-vitality':dict(subjects={SENSITIVITY_SUBJECT:SENSITIVITY_SUBJECT_CONTRACT},observations={SENSITIVITY_SUBJECT:witness})})])
         scope=dict(scopes=[dict(id='cell',kind='test-vitality',units=[SENSITIVITY_SUBJECT],dependencies=deps)])
         report=dict(schema='eveos.dex.bounded-test-sensitivity-observation.v1',commit=a,tree=t,test=SENSITIVITY_TEST,
             objects=deps,dependencies=deps,dependenciesSha256=sha(canonical(deps)),
@@ -370,7 +370,7 @@ class ProducerSensitivityBindingTests(unittest.TestCase):
         from cohort_packet import PLAN, POLICY, PURPOSES, prepare, verified_packet
         from ledger import seed
         from qualification_evidence import (ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_METHOD, SENSITIVITY_PIN,
-            SENSITIVITY_SOURCE, SENSITIVITY_SUBJECT, SENSITIVITY_TEST, SENSITIVITY_TEST_PATH)
+            SENSITIVITY_SOURCE, SENSITIVITY_SUBJECT, SENSITIVITY_SUBJECT_CONTRACT, SENSITIVITY_TEST, SENSITIVITY_TEST_PATH)
         from runtime_statement_evidence import PYTHON, fixture_files
         from snapshot import snapshot
         from test_dex import GenesisContract
@@ -405,7 +405,7 @@ class ProducerSensitivityBindingTests(unittest.TestCase):
         vitality=clauses['test-vitality']
         vitality['units'].append(SENSITIVITY_SUBJECT)
         vitality['observations'].update(findings([SENSITIVITY_SUBJECT]))
-        vitality['evidence'].extend((SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD))
+        vitality['evidence'].extend((SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD)); vitality['subjects']={SENSITIVITY_SUBJECT:SENSITIVITY_SUBJECT_CONTRACT}
         plan=dict(schema=PLAN,cohort='sensitivity-fixture',producer='fixture',
             cells=[dict(path=SENSITIVITY_SOURCE,role='Synthetic producer fixture.',criticality='normal',clauses=clauses)])
         plan_file.write_bytes(canonical(plan))

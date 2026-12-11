@@ -263,12 +263,12 @@ def compare_history(repo, target, old_path, old_pin, target_ledger, steps):
 
     def observe(_relations,events,proof):
         for event in events:
-            if event['kind'] in ('retire','restore'):
-                observed[event['id']].append(dict(event,commit=proof['commit'],eventsSha256=proof['eventsSha256']))
+            observed[event['id']].append(dict(event,commit=proof['commit'],eventsSha256=proof['eventsSha256']))
 
     verify(observe)
+    active=lambda ledger:{r['path']:r['id'] for r in ledger['records'] if r['state']=='active'}
     return dict(baseLedgerSha256=old_pin,targetCommit=new['commit'],targetLedgerSha256=target_ledger[1],
-                bindings={r['path']:r['id'] for r in old['records'] if r['state']=='active'},events=observed)
+                bindings=active(old),targetBindings=active(new),events=observed)
 
 
 def cli(args):
@@ -307,7 +307,7 @@ def cli(args):
             witness=getattr(args,'sensitivity_report',None)
             if witness is None and SENSITIVITY_PIN in packet:
                 witness=(args.packet.absolute()/SENSITIVITY_ARTIFACT,packet[SENSITIVITY_PIN])
-            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],witness)
+            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],witness,lifecycle=history)
             if sensitivity is not None:
                 result['testSensitivityEvidence']=sensitivity
             if args.historical_evaluator:

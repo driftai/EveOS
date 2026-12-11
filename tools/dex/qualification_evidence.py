@@ -240,6 +240,10 @@ SENSITIVITY_SUBJECT = 'separate-obligations-from-sightings'
 SENSITIVITY_SOURCE = 'tools/dex/bulk_assessment.py'
 SENSITIVITY_TEST_PATH = 'tools/dex/test_bulk_assessment.py'
 SENSITIVITY_METHOD = 'tools/dex/bulk_methods.py'
+SENSITIVITY_SUBJECT_CONTRACT = {
+    'path':SENSITIVITY_TEST_PATH,
+    'contract':'Reject collapsing two written source-use candidate sightings associated with one obligation.',
+}
 SENSITIVITY_ARTIFACT = 'test-sensitivity-report.json'
 SENSITIVITY_PIN = 'testSensitivityReportSha256'
 
@@ -268,7 +272,25 @@ def verify_cohort_sensitivity(repo, packet, scope, plan, raw):
                 'Test Vitality report does not establish a recorded observation for this cohort')
 
 
-def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, report_bytes=None):
+def sensitivity_applicability(original, target, ledger_pin, inputs, changed, history):
+    """Report bounded applicability, not evidence execution or independent authority."""
+    missing,events=[],[]
+    if history is not None:
+        require((history['baseLedgerSha256'],history['targetCommit'])==(ledger_pin,target),
+                'Lifecycle replay does not bind the sensitivity comparison')
+        before,after=history['bindings'],history['targetBindings']
+        missing=sorted(path for path in inputs if path not in before or before[path]!=after.get(path))
+        events=[dict(event,dependency=path) for path in sorted(inputs)
+                for event in history['events'].get(before.get(path),())]
+    state=('STALE_DEPENDENCY_BINDING' if changed else 'ORIGINAL_ONLY' if original==target else
+           'HISTORY_NOT_SUPPLIED' if history is None else
+           'DEPENDENCY_IDENTITY_NOT_CONTINUOUS' if missing else 'BOUND_DEPENDENCY_EVENTS_REQUIRE_REVIEW' if events else
+           'UNCHANGED_BOUND_PREMISES')
+    return dict(state=state,unmatchedDependencyIdentities=missing,verifiedDependencyEvents=events,
+                targetLedgerSha256=history['targetLedgerSha256'] if history else None,wholeAssessmentCarried=False)
+
+
+def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, report_bytes=None, lifecycle=None):
     """Verify the one maintained bulk-counting control without executing the report or a test."""
     import ast
     import re
@@ -276,7 +298,8 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
     from snapshot import snapshot
 
     cell = next((item for item in packet['cells'] if item['path']==SENSITIVITY_SOURCE),None)
-    witness = cell and cell['clauses']['test-vitality']['observations'].get(SENSITIVITY_SUBJECT)
+    clause = cell and cell['clauses']['test-vitality']
+    witness = clause and clause['observations'].get(SENSITIVITY_SUBJECT)
     if witness is None or not witness:
         require(binding is None and report_bytes is None,'Sensitivity report has no matching producer observation')
         return None
@@ -291,6 +314,8 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
     else:
         pin,raw=structured,report_bytes
     require(pin is not None and pin==expected_pin and sha(raw)==pin,'Sensitivity report differs from the pinned producer observation')
+    require(clause.get('subjects',{}).get(SENSITIVITY_SUBJECT)==SENSITIVITY_SUBJECT_CONTRACT,
+            'Sensitivity report does not cover the declared assessment subject')
     report=json.loads(raw,object_pairs_hook=unique_fields)
     require(report.get('schema')=='eveos.dex.bounded-test-sensitivity-observation.v1'
             and report.get('test')==SENSITIVITY_TEST and witness.get('result')=='PASS'
@@ -349,4 +374,6 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
     return dict(unit=SENSITIVITY_SUBJECT,reportSha256=pin,originalCommit=commit,targetCommit=head,
                 state='VERIFIED_HISTORICAL_ONLY_CHANGED_INPUTS' if changed else 'VERIFIED_RECORDED_OBSERVATION',
                 changedDependencies=changed,assertionLine=line,environment=report['environment'],
+                boundedApplicability=sensitivity_applicability(commit,head,packet.get('ledgerSha256'),
+                    expected.keys()|row['dependencies'].keys(),changed,lifecycle),
                 recordedSensitivity='DETECTED',currentQualificationCarried=False,executedDuringVerification=False)

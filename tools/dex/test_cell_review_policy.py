@@ -252,3 +252,86 @@ class PinnedReviewContract(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+class BoundedSensitivityContinuity(unittest.TestCase):
+    def test_endpoint_objects_are_not_a_lifecycle_witness(self):
+        from qualification_evidence import sensitivity_applicability
+        inputs={'test.py','scope.py'}
+        evidence=dict(baseLedgerSha256='ledger',targetCommit='after',targetLedgerSha256='target-ledger',
+            bindings={'test.py':'test','scope.py':'scope','other.py':'other'},
+            targetBindings={'test.py':'test','scope.py':'scope','other.py':'other'},
+            events={'other':[dict(kind='revise',path='other.py')]})
+
+        def check(state, history=evidence, changed=()):
+            value=sensitivity_applicability('before','after','ledger',inputs,changed,history)
+            self.assertEqual(value['state'],state)
+            self.assertFalse(value['wholeAssessmentCarried'])
+            return value
+
+        check('HISTORY_NOT_SUPPLIED',None)
+        check('UNCHANGED_BOUND_PREMISES')
+        cycle=[dict(kind='retire'),dict(kind='restore')]
+        out=check('BOUND_DEPENDENCY_EVENTS_REQUIRE_REVIEW',dict(evidence,events={'scope':cycle}))
+        self.assertEqual([r['dependency'] for r in out['verifiedDependencyEvents']],['scope.py','scope.py'])
+        changed_history=dict(evidence,targetBindings={'test.py':'replacement','scope.py':'scope'})
+        self.assertEqual(check('DEPENDENCY_IDENTITY_NOT_CONTINUOUS',changed_history)['unmatchedDependencyIdentities'],['test.py'])
+        check('STALE_DEPENDENCY_BINDING',evidence,['test.py'])
+        with self.assertRaisesRegex(ValueError,'does not bind'):
+            check('UNUSED',dict(evidence,targetCommit='unrelated'))
+
+    def test_renaming_contract_under_the_same_unit_cannot_reuse_report(self):
+        from qualification_evidence import (SENSITIVITY_PIN,SENSITIVITY_SOURCE,SENSITIVITY_SUBJECT,
+            SENSITIVITY_SUBJECT_CONTRACT,verify_producer_sensitivity)
+        raw=b'{}'
+        clause=dict(observations={SENSITIVITY_SUBJECT:dict(result='PASS')},
+                    subjects={SENSITIVITY_SUBJECT:dict(SENSITIVITY_SUBJECT_CONTRACT,contract='Qualifies all counting behaviors.')})
+        packet={SENSITIVITY_PIN:sha(raw),'cells':[dict(path=SENSITIVITY_SOURCE,clauses={'test-vitality':clause})]}
+        with self.assertRaisesRegex(ValueError,'declared assessment subject'):
+            verify_producer_sensitivity(Path.cwd(),packet,{},'unused',report_bytes=raw)
+
+    def test_native_linear_replay_distinguishes_unrelated_change_from_same_byte_restoration(self):
+        from cohort_admission import compare_history
+        from ledger_genesis import advance_draft
+        from qualification_evidence import sensitivity_applicability
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        f=GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        commit,tree,entries=snapshot(f.root)
+        dependency='tools/demo/a.js'
+        ids={e.path:str(uuid.uuid4()) for e in entries}
+        original=f.base/'original.json'
+        original.write_bytes(canonical(seed(commit,tree,entries,ids)))
+        original_pin=sha(original.read_bytes())
+        steps=[]
+
+        def advance(label, previous, restores=()):
+            f.git('commit','-qm',label)
+            out=f.base/label
+            advance_draft(f.root,previous,sha(previous.read_bytes()),'HEAD',out,restorations=restores)
+            steps.append((out,sha((out/'summary.json').read_bytes())))
+            return out/'identity-ledger-draft.json'
+
+        def compare(ledger,history_required=True):
+            head=snapshot(f.root)[0]
+            history=compare_history(f.root,head,original,original_pin,(ledger,sha(ledger.read_bytes())),steps) if history_required else None
+            return sensitivity_applicability(commit,head,original_pin,{dependency},(),history)
+
+        f.write('docs/README.md',b'# New unrelated documentation\n')
+        f.git('add','docs/README.md')
+        unrelated=advance('unrelated',original)
+        self.assertEqual(compare(unrelated,False)['state'],'HISTORY_NOT_SUPPLIED')
+        self.assertEqual(compare(unrelated)['state'],'UNCHANGED_BOUND_PREMISES')
+        original_source=(f.root/dependency).read_bytes()
+        f.git('rm','--',dependency)
+        retired=advance('retired',unrelated)
+        f.write(dependency,original_source)
+        f.git('add','--',dependency)
+        restored=advance('restored',retired,[(ids[dependency],dependency)])
+        result=compare(restored)
+        self.assertEqual(result['state'],'BOUND_DEPENDENCY_EVENTS_REQUIRE_REVIEW')
+        self.assertEqual([e['kind'] for e in result['verifiedDependencyEvents']],['retire','restore'])
+        self.assertFalse(result['wholeAssessmentCarried'])
