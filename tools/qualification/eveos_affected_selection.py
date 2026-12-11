@@ -108,12 +108,12 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
 
 # Explicitly supported DEX source and test contracts. Unknown births keep the
 # ordinary fallback until their ownership and test coverage have been reviewed.
-DEX_TOOLS = frozenset('advisory advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence calibration cell_review cell_review_policy classification cohort_admission cohort_packet clause_bounds clause_evidence context_assessment '
+DEX_TOOLS = frozenset('advisory advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence calibration cell_registry cell_review cell_review_policy classification cohort_admission cohort_packet clause_bounds clause_evidence context_assessment '
                       'dex discovery documentation_observations flow_evidence identity index_admission interconnectivity invalidation '
-                      'js_measurement ledger ledger_branch_replay ledger_genesis markdown_fragments producer_methods qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
+                      'js_measurement ledger ledger_branch_replay ledger_genesis markdown_fragments producer_batches producer_methods qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
                       'role_obligations scorecard snapshot structural_measurement taxonomy workbench'.split())
-DEX_TESTS = frozenset('advisory assessment awareness calibration cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery flow_evidence '
-                      'interconnectivity invalidation_boundaries js_measurement ledger producer_batches qualification_evidence review_pack review_workbench structural_measurement workbench'.split())
+DEX_TESTS = frozenset('admission_registry advisory assessment awareness calibration cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery flow_evidence '
+                      'interconnectivity invalidation_boundaries js_measurement ledger ledger_derived_lineage producer_batches qualification_evidence review_pack review_workbench structural_measurement workbench'.split())
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/test_cache_renewal.cjs'})
