@@ -72,6 +72,42 @@ window.EveDataStore = window.EveDataStore || {};
             return await ns.beginTransactionJournal(expected, snapshot, 'restore-prepared', {current});
         } catch { return null; } finally { state.transactionBusy = false; }
     }
+    // An unchanged AudioFlix section can need no prepared write. This
+    // observation is read-only and cannot enroll the owner or settle a journal.
+    async function inspectPreparedAudioflixNoChange(expected) {
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        const db = window.IDBStore, storage = window.EveCoreStorage, runtime = window.EveStorageRuntime;
+        const store = ns.getStore?.(), request = ns.requestJson, epoch = state.localStateEpoch;
+        const current = () => db === window.IDBStore && storage === window.EveCoreStorage
+            && runtime === window.EveStorageRuntime && store === ns.getStore?.() && request === ns.requestJson
+            && ns.state === state && state.localStateEpoch === epoch && state.transactionGeneration === expected
+            && !state.transactionBusy && !state.transactionConflict && !window.__eveCoreStartupHold;
+        try {
+            if (!ns.isHttpContext() || typeof expected !== 'string' || expected.endsWith(':absent')
+                || !current() || !await ns.guardSelectionRecovery()) return held('store-generation-held');
+            const audio = store?.captureReviewedAudioflixSource?.(), wire = runtime?.ownerWire;
+            if (!audio || typeof wire !== 'function' || !await audio.verify()) return held('audio-owner-source-held');
+            const load = async () => {
+                const {ok,payload} = await request('/api/eve-state/modular/load');
+                return ok && payload?.ok === true && payload.status?.protocol === 'transaction-v3'
+                    && payload.status.generation === expected && Object.hasOwn(payload.state ?? {},'audioflix')
+                    ? wire(payload.state.audioflix) : null;
+            };
+            const core = async () => {
+                const raw = await db.get(storage._idbKey(runtime.EVE_CONFIG_KEY));
+                const live = storage.captureOwnerPersistence()?.eveV22Config;
+                return raw?.audioflix && live?.audioflix && wire(raw.audioflix) === wire(live.audioflix) ? wire(raw.audioflix) : null;
+            };
+            const remote = await load(), before = await core();
+            const local = ns.transactionPayload(await ns.captureStatePayloadAsync({forceFresh:true}));
+            if (!before || !remote || !local?.hash || wire(JSON.parse(local.json).audioflix) !== remote)
+                return held('audio-representation-mismatch');
+            if (await load() !== remote || await core() !== before || !await audio.verify()
+                || !await ns.guardSelectionRecovery() || !current() || !audio.current()) return held('audio-observation-changed');
+            return {ok:true,kind:'unchanged-audioflix',generation:expected,writeAuthorized:false,settlementAuthorized:false};
+        } catch { return held('audio-observation-unavailable'); }
+    }
+
     async function getStorePath(options = {}) {
         if (!ns.isHttpContext()) {
             return { ok: false, error: 'Store path endpoint requires server mode (localhost or LAN URL).' };
@@ -369,6 +405,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     ns.prepareCoreRestoreIntent = prepareCoreRestoreIntent;
+    ns.inspectPreparedAudioflixNoChange = inspectPreparedAudioflixNoChange;
     Object.assign(ns, {
         getStoreOperationMode,
         prepareRestoreGenerationGuard,

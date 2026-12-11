@@ -87,7 +87,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/modular-state-sync/modular-state-sync.api.datastream.js?v=61dc8103a8c2",
     "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js?v=351af2d1fcb6",
     "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js?v=dc87a24df303",
-    "js/modules/features/modular-state-sync/modular-state-sync.api.store.js?v=cd246c20318f",
+    "js/modules/features/modular-state-sync/modular-state-sync.api.store.js?v=27e3a18ad131",
     "js/modules/features/modular-state-sync/modular-state-sync.api.js?v=d2ec57f239f8",
     "js/modules/features/modular-state-sync/modular-state-sync.core.js?v=7a476323c6e9",
     "js/modules/ui/inline-prompt.js?v=703cffcc073b",
