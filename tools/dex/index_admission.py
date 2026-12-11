@@ -133,11 +133,25 @@ def preview_index(repo, view, base, tree, *, reserved=()):
     require(index_delta(repo,base)==delta and git(repo,'rev-parse','HEAD').decode().strip()==base,
             'Index or HEAD changed during preview')
     from advisory_health import merge_review_reassessments, staged_review_reassessments
-    rechecks,unavailable=staged_review_reassessments(getattr(view,'rows',{}),out['events'],summary=getattr(view,'summary',None))
+    from cell_review_policy import REASSESSMENT_PINS, reassessment_pins
+    touched=defaultdict(list)
+    def record(cid,kind,evidence,prior,paths):
+        item=dict(clause=kind,stagedInputs=paths,priorState=prior['state'] if prior else 'CURRENT_REVIEW',
+                  priorObligationSha256=(prior or {}).get('obligationSha256'),qualificationCarried=False)
+        if pins:=reassessment_pins(evidence):
+            item.update(zip(REASSESSMENT_PINS,pins))
+        else:
+            item['binding']='PRIOR_REVIEW_PINS_UNAVAILABLE'
+        touched[cid].append(item)
+    rechecks,unavailable=staged_review_reassessments(getattr(view,'rows',{}),out['events'],
+                                                    summary=getattr(view,'summary',None),on_match=record)
     if unavailable:
         out['independentReviewInputsUnavailable']=unavailable
     if rechecks:
         candidates=merge_review_reassessments(out['affectedCandidates'],rechecks)
+        for row in candidates:
+            if matches:=touched.get(row['id']):
+                row['stagedReviewInputs']=sorted(matches,key=canonical)
         out.update(affectedCandidates=candidates,affectedCandidateCount=len(candidates))
     return out
 

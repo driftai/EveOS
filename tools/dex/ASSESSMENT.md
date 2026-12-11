@@ -373,7 +373,12 @@ A pinned `delegatedDecision` in `review-advisory` compares an exact Python
 consumer and shared owner from the same directory. The observation requires
 a unique top-level owner function and a literal import with a direct written
 call in the named consumer function or class method. Missing evidence remains
-unknown, not bypass. The result does not prove runtime routing, exhaustive
+unknown, not bypass. When the caller and owner definitions are unique,
+`directCallAbsence` can additionally bound the absence of literal references
+to the named function or its imported aliases in that caller. A possible
+reference outside the supported positive syntax keeps this evidence absent.
+Indirect calls, dynamic dispatch and runtime identity remain unresolved.
+The result does not prove runtime routing, exhaustive
 delegation, redundant responsibilities or whole-clause closure. The optional
 decoder-policy comparison describes the written presence of a named
 pairs hook at a single literal JSON decoder call in each named function.

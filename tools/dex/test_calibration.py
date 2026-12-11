@@ -41,6 +41,24 @@ class Contracts(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(python_delegation_sites(owner,prefix+body,'owner'),())
 
+    def test_lexical_absence_requires_unique_bounded_source_and_no_possible_reference(self):
+        from relationships import python_direct_call_absence
+        owner=b'def verify(x): return x\n'
+        def inspect(body,caller='check',source=owner):
+            return python_direct_call_absence(source,body,'verify',caller)
+        indirect=b'from owner import route\ndef check(x):\n    return route(x)\n'
+        self.assertEqual(inspect(indirect)['endLine'],3)
+        self.assertEqual(inspect(b'class C:\n    def check(self): pass','C.check')['startLine'],2)
+        for source in (owner+owner,b'',b'bad syntax',b'x'*262145):
+            self.assertIsNone(inspect(indirect,source=source))
+        for body in (indirect+indirect,b'def other(): pass',b'from owner import *\n'+indirect,
+                     b'from owner import verify as run\ndef check(): return [run(x) for x in xs]',
+                     b'def check(): return owner.verify(x)',b'def check(): return verify',
+                     b'def check(): return getattr(owner,"verify")(x)',b'def check(): return verify(x)',
+                     b'def check(): return lambda: verify(x)',b'bad syntax',b'x'*262145):
+            with self.subTest(body=body[:50]):
+                self.assertIsNone(inspect(body))
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

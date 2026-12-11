@@ -134,6 +134,12 @@ Inspect the matching continuity observation for units and affected inputs.
 A comparison without a pinned predecessor may lack an obligation digest.
 An interpretation on a reader cell grants no runtime credit to the fixture.
 
+Staged candidates list `stagedReviewInputs` for each review touched by
+the index, including the exact paths and available prior review pins.
+`priorObligationSha256` refers only to the predecessor. Obtain the successor
+digest from the committed comparison before requesting reassessment.
+Unrelated pending history remains in the predecessor continuity report.
+
 An independent review's complete current scoped observation may optionally
 declare `reassesses` as an array of exact historical references
 (`reviewSha256`, `scopeFingerprint`, `claimSha256`, `obligationSha256`,

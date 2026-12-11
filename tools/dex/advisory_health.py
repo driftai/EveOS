@@ -166,25 +166,25 @@ def pending_independent_review_rows(summary, *, include_dormant=False, include_h
             and (row.get('state') in states or include_historical_watches and historical_watch(row)))
 
 
-def staged_review_reassessments(rows, events, *, summary=None):
+def staged_review_reassessments(rows, events, *, summary=None, on_match=None):
+    from itertools import chain
     if not events:
         return [],[]
     paths={event['path'] for event in events}
     retired={event['id'] for event in events if event['kind']=='retirement-proposal'}
     rechecks,unavailable=[],[]
-    for cid,row,kind,evidence,_ in reviewed_scopes(rows):
-        if cid in retired:
+    existing=((cid,kind,evidence,None) for cid,_,kind,evidence,_ in reviewed_scopes(rows))
+    historical=((r['cell'],r['clause'],r.get('prior'),r) for r in
+                pending_independent_review_rows(summary or {},include_historical_watches=True))
+    for cid,kind,evidence,prior in chain(existing,historical):
+        if cid in retired or cid not in rows:
             continue
         if not evidence:
             unavailable.append(dict(id=cid,clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'))
-        elif paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths'])):
-            rechecks.append((cid,row['path'],kind))
-    for historical in pending_independent_review_rows(summary or {},include_historical_watches=True):
-        cid=historical['cell']
-        evidence=historical.get('prior')
-        if cid in rows and cid not in retired and evidence and paths.intersection(
-                evidence['dependencies'].keys()|set(evidence['absentPaths'])):
-            rechecks.append((cid,rows[cid]['path'],historical['clause']))
+        elif touched:=paths.intersection(evidence['dependencies'].keys()|set(evidence['absentPaths'])):
+            rechecks.append((cid,rows[cid]['path'],kind))
+            if on_match:
+                on_match(cid,kind,evidence,prior,sorted(touched))
     return sorted(set(rechecks)),unavailable
 
 

@@ -35,6 +35,20 @@ class Tests(unittest.TestCase):
         fixture.git('add',path,birth)
         preview=preview_index(repo,earlier,base,tree)
         self.assertEqual(preview['stagedChanges'],2)
+        key=ids['tools/demo/b.js']
+        inputs=dict(dependencies={path:{}},absentPaths=[birth],scopeFingerprint='c'*64,claimSha256='d'*64)
+        prior=[dict(cell=key,clause='dead-file',state='HISTORICAL_REASSESSMENT_REQUIRED',
+                    prior=dict(inputs,reviewSha256=pin*64),obligationSha256=pin*64,reviewCarried=False)
+               for pin in ('1','2')]
+        earlier.rows[key]=dict(path='tools/demo/b.js')
+        earlier.summary['historicalCohortContinuity']=dict(independentReviewContinuity=dict(observations=prior))
+        bound=preview_index(repo,earlier,base,tree)
+        candidate=next(row for row in bound['affectedCandidates'] if row['id']==key)
+        matches=candidate['stagedReviewInputs']
+        self.assertEqual({x['reviewSha256'] for x in matches},{'1'*64,'2'*64})
+        self.assertTrue(all(x['stagedInputs']==sorted([path,birth]) and not x['qualificationCarried']
+                            and 'obligationSha256' not in x for x in matches))
+        self.assertEqual(len(candidate['reasons']),len(set(candidate['reasons'])))
         proposal,=[e for e in preview['events'] if e['path']==birth]
         self.assertEqual(proposal['kind'],'birth-proposal')
         fixture.git('restore','--staged',path,birth)

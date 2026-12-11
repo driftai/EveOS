@@ -275,7 +275,7 @@ def compare_representation(repo, root, proofs, premise_path, cells, commit, tree
 
 
 def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
-    from relationships import python_delegation_sites
+    from relationships import python_delegation_sites, python_direct_call_absence
 
     matches=[proof for proof in proofs if proof['path']==premise_path]
     require(len(matches)==1,'Delegation must name one pinned evidence file')
@@ -306,6 +306,8 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
     calls=python_delegation_sites(target,consuming,PurePosixPath(owner).stem)
     lines=[line for name,target_symbol,line in calls if (name,target_symbol)==(caller,symbol)]
     supplemental={}
+    if not lines and (absence:=python_direct_call_absence(target,consuming,symbol,caller)):
+        supplemental['directCallAbsence']=absence
     if claim.get('compareDecoderPolicy'):
         from advisory_source import written_json_decoder_comparison
         supplemental['decoderComparison']=written_json_decoder_comparison(consuming,caller,target,symbol)

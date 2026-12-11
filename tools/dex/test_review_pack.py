@@ -370,6 +370,8 @@ class ReviewPackTest(unittest.TestCase):
         staged=preview_index(fx.root,follow_view,follow_view.commit,follow_view.tree)
         target=next(item for item in staged['affectedCandidates'] if item['id']==cid)
         self.assertIn('historical-independent-review-input:'+kind,target['reasons'])
+        match,=target['stagedReviewInputs']
+        self.assertEqual((match['priorObligationSha256'],match['stagedInputs']),(still_open['obligationSha256'],[source]))
         self.assertEqual(staged['qualification'],'NOT_QUALIFIED')
 
         from cell_review_policy import REASSESSMENT_PINS, score_scope

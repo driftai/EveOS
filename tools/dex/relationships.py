@@ -229,6 +229,48 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
     return tuple(sorted(found))
 
 
+def python_direct_call_absence(owner, consumer, symbol, caller):
+    """Bound a lexical negative to a unique caller and declared function, never runtime routing."""
+    if not owner or not consumer or max(len(owner),len(consumer))>262144:
+        return None
+    functions=(ast.FunctionDef,ast.AsyncFunctionDef)
+    try:
+        module=ast.parse(consumer)
+        definitions=ast.parse(owner).body
+    except (SyntaxError,ValueError,RecursionError):
+        return None
+    if sum(isinstance(node,functions) and node.name==symbol for node in definitions)!=1:
+        return None
+    body=module.body
+    if '.' in caller:
+        cls,caller=caller.split('.',1)
+        classes=[n for n in body if isinstance(n,ast.ClassDef) and n.name==cls]
+        if len(classes)!=1:
+            return None
+        body=classes[0].body
+    matches=[n for n in body if isinstance(n,functions) and n.name==caller]
+    if len(matches)!=1:
+        return None
+    # A possible call outside the positive detector's grammar forces abstention.
+    names={symbol}
+    for node in ast.walk(module):
+        if isinstance(node,ast.ImportFrom):
+            for alias in node.names:
+                if alias.name=='*':
+                    return None
+                if alias.name==symbol:
+                    names.add(alias.asname or symbol)
+    for node in ast.walk(matches[0]):
+        if isinstance(node,ast.Name) and node.id in names:
+            return None
+        if isinstance(node,ast.Attribute) and node.attr in names:
+            return None
+        if isinstance(node,ast.Constant) and isinstance(node.value,str) and node.value in names:
+            return None
+    return dict(startLine=matches[0].lineno,endLine=matches[0].end_lineno,
+                scope='NO_LITERAL_NAME_OR_IMPORT_ALIAS_REFERENCE_IN_CALLER')
+
+
 def python_delegation_sites(owner, consumer, module):
     """Written same-module delegation to unique definitions; not runtime binding."""
     try:
