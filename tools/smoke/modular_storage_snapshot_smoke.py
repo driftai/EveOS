@@ -268,6 +268,42 @@ class RawGuardContracts(unittest.TestCase):
         self.assertEqual(legacy['targets']['typed-4']['state'],'UNRESOLVED')
         self.assertEqual(scan(root),source)
 
+    def test_detached_nested_owner_requires_declared_workspace_ancestry(self):
+        from modular_storage_transaction_smoke import fixture
+        from server_modules import eve_state_store_io_write as writer, eve_state_store_runtime as runtime
+        from server_modules.eve_state_store_raw_guard import observe_detached_target_owners
+        from server_modules.eve_state_store_snapshot import copy_verified
+        from server_modules.eve_state_store_transaction import Transaction, root_lock
+
+        state=fixture('nested-owner',1); state['metadata']['version']=1
+        data=state['bookmarks']
+        data['config']['workspaces'][0]['subTabs']=[dict(id='branch',name='Branch',icon='B',
+            subTabs=[dict(id='leaf',name='Leaf',icon='L',subTabs=[])])]
+        data['links'][0].update(workspace='leaf',category='Filed::Chronicle',folderId='nested')
+        data['folders']={'leaf::Filed::Chronicle':{'nodes':[
+            dict(id='outer',name='Outer',parentId=None,order=0),dict(id='nested',name='Nested',parentId='outer',order=0)]}}
+        root=self.root; detached=root.parent/'detached'
+        writer.write_modular_state_full(state,store_root=root,meta_dir=root/'_meta',tabs_dir=root/'tabs',format_version=1,
+            ensure_clean_store=lambda:runtime.ensure_clean_store(root,root/'_meta',root/'tabs'),
+            collect_status=lambda:runtime.collect_status(root))
+        with root_lock(root):
+            txn=Transaction(root); source=txn.snapshot(root); copy_verified(root,detached,source,txn)
+        owner='nested-owner-0'
+        original=observe_detached_target_owners(detached,source)
+        self.assertEqual(original['authority'],'NOT_ASSERTED')
+        record=original['targets'][owner]
+        self.assertEqual(record,dict(state='OBSERVED',recognizedPhysicalRecords=1,
+            locations=[dict(workspaceId='leaf',categoryName='Filed::Chronicle',folderId='nested')]))
+        main=next(path for path in (detached/'tabs').glob('*/tab.json') if json.loads(path.read_bytes())['id']=='main')
+        old=main.read_bytes(); changed=json.loads(old); changed['subTabs']=[]
+        main.write_text(json.dumps(changed),encoding='utf-8')
+        broken=observe_detached_target_owners(detached,scan(detached))
+        self.assertEqual(broken['untypedRecords'],0)
+        self.assertEqual(broken['targets'][owner],dict(state='UNRESOLVED',recognizedPhysicalRecords=1,locations=[]))
+        main.write_bytes(old)
+        self.assertEqual(observe_detached_target_owners(detached,source)['targets'][owner],record)
+        self.assertEqual(scan(root),source)
+
     def test_root_opaque_carry_forward(self):
         for name, data in [('opaque.bin',b'a\x00b'),('unknown.json',b'{"future":true}')]:
             self.file(self.root,name,data)
