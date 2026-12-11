@@ -190,6 +190,37 @@ def scorecard_merge_impact(repo, request, base, base_pin, tip_pin, graphs):
                                allow_partial=partial,_graphs=graphs,_tip_pin=tip_pin)
 
 
+def partial_merge_presence(impacts, prior_pin, current_pin):
+    """Project only proven-side presence, never restore or complete-lineage authority."""
+    plan = (impacts or {}).get('cells', impacts or {})
+    if plan.get('comparisonScope') != 'VERIFIED_PARTIAL_MERGE_REPLAY':
+        return None
+    require((plan.get('oldLedgerSha256'), plan.get('newLedgerSha256')) == (prior_pin, current_pin),
+            'Historical cohort lifecycle replay does not bind the exact source and successor')
+    coverage, steps = plan.get('historicalCoverage'), plan.get('lifecycleSteps')
+    if (not isinstance(coverage, dict) or coverage.keys() != {'left', 'right'}
+            or (coverage['left'], coverage['right']) not in (('VERIFIED_REPLAY', 'LEGACY_ENDPOINT_ONLY'),
+                                                           ('LEGACY_ENDPOINT_ONLY', 'VERIFIED_REPLAY'))
+            or not isinstance(steps, list) or not steps or not isinstance(steps[-1], dict)):
+        return set()
+    root = steps[-1]
+    if (root.get('kind') != 'merge' or root.get('scope') != [] or not isinstance(root.get('commit'), str)
+            or not isinstance(root.get('parents'), list) or len(root['parents']) != 2 or
+            (root.get('priorLedgerSha256'), root.get('ledgerSha256')) != (prior_pin, current_pin)):
+        return set()
+    def from_proven_side(step):
+        scope = step.get('scope') if isinstance(step, dict) else None
+        if not isinstance(scope, list) or not scope or not isinstance(scope[0], dict):
+            return False
+        frame = scope[0]
+        return (frame.get('merge') == root['commit'] and frame.get('tip') in root['parents']
+                and frame.get('side') in ('left', 'right') and coverage[frame['side']] == 'VERIFIED_REPLAY'
+                and isinstance(step.get('presencePaths'), list))
+    return {path for step in steps[:-1] if from_proven_side(step)
+            for path in step.get('presencePaths', ()) if isinstance(path, str)}
+
+
+
 def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
     """Bind the native range once; callers choose which verified output to consume."""
     from ledger_genesis import profiles_from_draft

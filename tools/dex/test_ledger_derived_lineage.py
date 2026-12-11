@@ -15,7 +15,7 @@ import uuid
 import test_dex
 from awareness import build_graph
 from cell_registry import build as project_registry
-from invalidation import index, plan as plan_invalidation, plan_linear_history
+from invalidation import cohort_lifecycle_events, cohort_presence_inputs, index, plan as plan_invalidation, plan_linear_history
 from test_awareness import graph, node
 from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
@@ -53,7 +53,6 @@ class DerivedLineage(unittest.TestCase):
         base,_ = transition(draft,*snapshot(fx.root))
         base_file = fx.base / 'base.json'
         base_file.write_bytes(canonical(base))
-
         target,moved = 'tools/demo/derived.js','tools/demo/derived-moved.js'
         original,revised = b'export const derived = 1;\n',b'export const derived = 2;\n'
         fx.write(target,original)
@@ -67,7 +66,6 @@ class DerivedLineage(unittest.TestCase):
                 advance_draft(fx.root,base_file,sha(base_file),birth_commit,out,
                               derivations=[(target,p) for p in parents])
             self.assertFalse(out.exists())
-
         started = fx.base / 'derived-birth'
         cli = Path(__file__).with_name('dex.py')
         result = subprocess.run([sys.executable,'-B',str(cli),'advance-ledger-draft',
@@ -82,7 +80,6 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(json.loads((started / 'lineage-advance-events.json').read_bytes())[0]['parents'],
                          expected_parents)
         traces = [('left',started,sha(started / 'summary.json'))]
-
         def take(label, prior, **kwargs):
             packet = fx.base / label
             advance_draft(fx.root,prior,sha(prior),'HEAD',packet,**kwargs)
@@ -238,6 +235,9 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(partial['historicalCoverage'],{'left':'VERIFIED_REPLAY','right':'LEGACY_ENDPOINT_ONLY'})
         self.assertNotIn(('right',),{tuple(s['side'] for s in proof['scope']) for proof in partial['lifecycleSteps']})
         self.assertEqual(partial['qualification'],'NOT_QUALIFIED')
+        pins=(sha(base_file),sha(out / 'identity-ledger-draft.json'))
+        self.assertIn(moved,cohort_presence_inputs(None,partial,*pins))
+        self.assertFalse(cohort_lifecycle_events(partial,*pins))
         ledger_path = out / 'identity-ledger-draft.json'
         db_path = fx.base / 'derived-registry.sqlite3'
         projection = project_registry(fx.root,'HEAD',ledger_path,sha(ledger_path),db_path)

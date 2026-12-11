@@ -348,7 +348,6 @@ def runtime_receipt_dependencies(execution, current, *, repo=None, commit=None):
         inputs[pin] = (deps, sorted(added))
     return inputs
 
-
 def cohort_lifecycle_events(impacts, prior_pin, current_pin):
     plan=(impacts or {}).get('cells',impacts or {})
     if plan.get('comparisonScope') not in ('VERIFIED_LINEAR_REPLAY','VERIFIED_BOUNDED_MERGE_REPLAY'):
@@ -357,8 +356,10 @@ def cohort_lifecycle_events(impacts, prior_pin, current_pin):
         raise ValueError('Historical cohort lifecycle replay does not bind the exact source and successor')
     return plan.get('lifecycleEventKinds',{})
 
-
 def cohort_presence_inputs(view, impacts, prior_pin, current_pin):
+    from ledger_branch_replay import partial_merge_presence
+    if (partial := partial_merge_presence(impacts,prior_pin,current_pin)) is not None:
+        return partial
     events=cohort_lifecycle_events(impacts,prior_pin,current_pin)
     steps=(impacts or {}).get('cells',impacts or {}).get('lifecycleSteps',()) if events else ()
     return ({view.rows[cid]['path'] for cid,kinds in events.items() if cid in view.rows and {'retire','restore'}.intersection(kinds)}
@@ -381,7 +382,6 @@ def pending_cohort_changes(previous, change, interrupted, *, subject=None):
 
 def runtime_statement_continuity(clause, receipts, prior, current, history=None):
     from cell_review_policy import verified_presence_events
-
     units = {unit:sorted({w['receiptSha256'] for w in finding.get('runtimeWitnesses',[])})
              for unit,finding in clause.get('observations',{}).items() if finding.get('runtimeWitnesses')}
     evidence = {}
