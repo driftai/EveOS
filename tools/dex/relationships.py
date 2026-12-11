@@ -134,8 +134,8 @@ def explicit_unittest_methods(text):
     return tuple(sorted(set(cases)))
 
 
-def explicit_python_calls(text, module, *, class_methods=False):
-    """Literal from-import plus a direct written call line; no runtime dispatch claims."""
+def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False):
+    """Literal import plus direct call; opt in to unshadowed module bindings in loops."""
     if len(text)>262144:
         return ()
     try:
@@ -170,8 +170,13 @@ def explicit_python_calls(text, module, *, class_methods=False):
                 return True
         return False
 
+    def unambiguous(origin,local,scope):
+        return (sum((alias.asname or alias.name)==local for alias in origin.names)==1
+                and not obscures(scope,local,origin))
+
     found=set()
-    globals_=imports(tree.body)
+    globals_=[(origin,name,local) for origin,name,local in imports(tree.body)
+              if unambiguous(origin,local,tree)]
     functions=(ast.FunctionDef,ast.AsyncFunctionDef)
     callers=[(node.name,node) for node in tree.body if isinstance(node,functions)]
     if class_methods:
@@ -179,19 +184,18 @@ def explicit_python_calls(text, module, *, class_methods=False):
                        if isinstance(cls,ast.ClassDef) and not cls.decorator_list
                        for node in cls.body if isinstance(node,functions) and not node.decorator_list)
     for caller_name,caller in callers:
-        pending=[(caller.body,0)]
+        pending=[(caller.body,0,False)]
         while pending:
-            body,depth=pending.pop()
+            body,depth,in_loop=pending.pop()
             if depth>64:
                 continue
-            # Among conditional arms require the import and the call in the
-            # same direct statement list. Do not propagate another arm's binding.
+            # Conditional imports stay in their direct statement list. Only
+            # a distinct, unshadowed module binding propagates into loop bodies.
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
-            for origin,name,local in (*(globals_ if not depth else ()),*imports(body)):
-                enclosing=tree if origin in tree.body else scope
-                bindings=[alias.asname or alias.name for alias in origin.names]
-                if bindings.count(local)!=1 or obscures(enclosing,local,origin):
-                    continue
+            local_bindings=[(origin,name,local) for origin,name,local in imports(body)
+                            if not in_loop and unambiguous(origin,local,scope)]
+            external=globals_ if not depth or in_loop else ()
+            for origin,name,local in (*external,*local_bindings):
                 for stmt in body:
                     call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
                     if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
@@ -199,7 +203,9 @@ def explicit_python_calls(text, module, *, class_methods=False):
                         found.add((caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):
-                    pending.extend((arm,depth+1) for arm in (stmt.body,stmt.orelse) if arm)
+                    pending.extend((arm,depth+1,in_loop) for arm in (stmt.body,stmt.orelse) if arm)
+                elif loop_globals and isinstance(stmt,(ast.For,ast.AsyncFor)):
+                    pending.extend((arm,depth+1,True) for arm in (stmt.body,stmt.orelse) if arm)
     return tuple(sorted(found))
 
 

@@ -192,7 +192,7 @@ class ProducerMethods:
             oid=self.source.exact.get(path,{}).get('oid')
             if not oid or oid!=candidate['revision'] or int(git(self.source.arguments[0],'cat-file','-s',oid))>262144:
                 continue
-            for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem):
+            for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True):
                 key=f'local-use-{len(subjects)+1}'
                 label=f'Check the bounded import and direct written call at line {line} ({key}).'
                 subjects[key]=(path,label,

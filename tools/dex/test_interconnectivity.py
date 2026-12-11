@@ -264,6 +264,18 @@ class ProducerCategorization(unittest.TestCase):
                 self.assertEqual(explicit_python_calls(prefix+body+suffix,'scoped'),())
         self.assertEqual(explicit_python_calls(prefix+b'    run(); run()\n','scoped'),(('use','op',3),))
 
+    def test_unshadowed_module_import_can_be_used_inside_a_loop_without_opening_local_arms(self):
+        from relationships import explicit_python_calls
+        source=(b'from owner import apply\n'
+                b'def process(rows):\n    for row in rows:\n        if row:\n            left, right = apply(row)\n'
+                b'def also(rows):\n    for row in rows:\n        from owner import alternate\n'
+                b'        alternate(row)\n')
+        self.assertEqual(explicit_python_calls(source,'owner'),())
+        self.assertEqual(explicit_python_calls(source,'owner',loop_globals=True),(('process','apply',5),))
+        self.assertEqual(explicit_python_calls(source.replace(b'for row',b'for apply'),'owner',loop_globals=True),())
+        self.assertEqual(explicit_python_calls(source+b'apply = lambda row: row\n',
+                                               'owner',loop_globals=True),())
+
     def test_same_arm_import_and_call_is_not_borrowed_from_sibling(self):
         from relationships import explicit_python_calls
         source=(b'def select(kind):\n    if kind == "a":\n'
