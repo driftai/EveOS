@@ -84,5 +84,44 @@ class ReviewContract(unittest.TestCase):
                 trusted_review(root,sha(raw))
 
 
+def exact_admission_review(test, scope, packet, review_dir, ledger_path, scope_dir, packet_pin):
+    from cell_review import canonical
+    from cell_review_policy import AUTHORITY, SCHEMA as REVIEW_SCHEMA, WITNESS
+    from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit
+    commit, tree = packet['commit'], packet['tree']
+    cell = packet['cells'][0]['path']
+    cell_id = packet['cells'][0]['id']
+    scope_digest=packet['scopeSha256']
+    review_dir.mkdir()
+    (review_dir/'scope.json').write_bytes(canonical(scope))
+    rows=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=sha(canonical(row)),
+          disqualifying={},results={unit:'PASS' for unit in row['units']}) for row in scope['scopes']]
+    for row in rows:
+        if row['kind']=='dead-code':
+            row['reason']='documentation-excluded-from-executable-scope'
+    witness=dict(schema=WITNESS,scopeSha256=scope_digest,observations=rows)
+    (review_dir/'units.json').write_bytes(canonical(witness))
+    refs=[dict(kind=row['kind'],witness='units.json',claimSha256=sha(canonical(row))) for row in rows]
+    approvals=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=row['scopeFingerprint'],
+                closureRationale='Complete synthetic object and fixture control scope.',
+                closureEvidence=[cell],
+                disposition='WHOLE_CLAUSE_DENOMINATOR',openObjections=[]) for row in rows]
+    shared=dict(commit=commit,tree=tree,ledgerSha256=packet['ledgerSha256'],scopeSha256=scope_digest,
+                producer='fixture-producer',reviewer='fixture-reviewer')
+    review=dict(schema=REVIEW_SCHEMA,**shared,witnesses={'units.json':sha(canonical(witness))},
+                cells=[dict(id=cell_id,criticality='normal',clauses=refs)],denominatorApprovals=approvals)
+    authority_file=test.base/'authority.json'
+    def exercise(reviewed,admitter,selected=(scope_dir,packet_pin)):
+        body=canonical(reviewed)
+        (review_dir/'review.json').write_bytes(body)
+        authority=dict(schema=AUTHORITY,cohortAuthoritySchema=COHORT_AUTHORITY,**shared,
+                       reviewSha256=sha(body),packetSha256=selected[1],releaseSha256=packet['releaseSha256'],
+                       admitter=admitter,decision='ADMIT_EXACT_COHORT_ONLY')
+        authority_file.write_bytes(canonical(authority))
+        return admit(test.root,commit,ledger_path,*selected,review_dir,sha(body),
+                     authority_file,sha(canonical(authority)))
+    return review, approvals, exercise
+
+
 if __name__=='__main__':
     unittest.main()

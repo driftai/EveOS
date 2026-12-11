@@ -53,12 +53,17 @@ class GenesisContract(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return inventory(self.root,'HEAD',self.base/name)
 
+    def test_admission_refuses_review_contradicting_deterministic_evidence(self):
+        self.check_exact_independent_denominators(deterministic=True)
+
     def test_reviewed_cohort_admits_only_exact_independent_denominators(self):
+        self.check_exact_independent_denominators()
+
+    def check_exact_independent_denominators(self, *, deterministic=False):
         from cell_review import canonical, sha
-        from cell_review_policy import AUTHORITY, SCHEMA, WITNESS
-        from cohort_admission import AUTHORITY as COHORT_AUTHORITY, admit, inspect, replay, write_result
+        from cohort_admission import inspect, replay, write_result
         from cohort_packet import ROLE_PLAN, POLICY, PURPOSES, RELEASE_MANIFEST, prepare, verified_packet, change_report
-        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC, DOC_POLICY, FRAGMENT_POLICY
+        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC, DOC_POLICY, FRAGMENT_POLICY, DOC_LINKS
         from ledger import seed
         from scorecard import SIZE_POLICY, run
         from snapshot import snapshot
@@ -67,7 +72,10 @@ class GenesisContract(unittest.TestCase):
             self.write(name,(source/name).read_bytes())
         manifest = {'schema':'eveos.qualification-manifest.v3','gates':[{'id':'fixture-check'}]}
         self.write(RELEASE_MANIFEST,canonical(manifest))
-        self.git('add','tools')
+        if deterministic:
+            self.write('tools/dex/snapshot.py',(source/'tools/dex/snapshot.py').read_bytes())
+            self.write('docs/README.md',b'# Docs\n\n[Missing fixture target](missing.md)\n')
+        self.git('add','tools','docs/README.md')
         self.git('commit','-qm','Example cohort policy and gate')
         commit,tree,entries=snapshot(self.root)
         active = {e.path:str(uuid.uuid4()) for e in entries}
@@ -83,6 +91,9 @@ class GenesisContract(unittest.TestCase):
         clauses['dead-code'] = dict(applicability='not-applicable',evidence=[cell],
             denominator='Fixture has a documentation role.',counterevidence='Synthetic negative controls evaluated.',
             reason='documentation-excluded-from-executable-scope')
+        if deterministic:
+            del clauses['documentation-vitality']['subjects'],clauses['documentation-vitality']['observations']
+            clauses['documentation-vitality']['method']=DOC_LINKS
         plan=dict(schema=ROLE_PLAN,cohort='cohort-test',producer='fixture-producer',
                   cells=[dict(path=cell,role='Synthetic example program.',criticality='normal',clauses=clauses)])
         plan_path.write_bytes(canonical(plan))
@@ -94,55 +105,39 @@ class GenesisContract(unittest.TestCase):
             inputSourceMaterial=dict(head=commit,tree=tree,status=[],workingChanges={}),
             gates=[dict(gate='fixture-check',status='PASS',execution='executed',exitCode=0,dependencies=[])])))
         packet=prepare(self.root,commit,ledger_path,plan_path,scope_dir,release)
-        self.assertEqual(packet['readyForReviewCells'],1)
+        self.assertEqual(packet['readyForReviewCells'],int(not deterministic))
+        if deterministic:
+            native=packet['cells'][0]['clauses']['documentation-vitality']['observations']
+            self.assertEqual([unit['result'] for unit in native.values()],['FAIL'])
         packet_pin=sha((scope_dir/'packet.json').read_bytes())
         with self.assertRaisesRegex(ValueError,'Pinned artifact hash mismatch'):
             verified_packet(self.root,commit,ledger_path,scope_dir,'0'*64)
         packet,scope=verified_packet(self.root,commit,ledger_path,scope_dir,packet_pin)
         self.assertEqual(len(inspect(packet,scope,packet_pin)['cells'][0]['decisions']),10)
-        from cell_registry import build
-        from registry import connect_readonly
-        registry=self.base/'cell-registry.sqlite3'
-        ledger_pin=sha(ledger_path.read_bytes())
-        report=build(self.root,commit,ledger_path,ledger_pin,registry,cohorts=[(scope_dir,packet_pin)])
-        self.assertEqual(report['producerClauses'],{'READY_FOR_REVIEW':10})
-        self.assertEqual(report['independentlyAdmittedCells'],0)
-        self.assertEqual(query(registry,active[cell],1)[0]['id'],active[cell])
-        with contextlib.closing(connect_readonly(registry)) as conn:
-            self.assertEqual(conn.execute('SELECT count(*) FROM assessment_queue').fetchone()[0],10)
-        duplicate=self.base/'duplicate.sqlite3'
-        with self.assertRaisesRegex(ValueError,'Duplicate cell'):
-            build(self.root,commit,ledger_path,ledger_pin,duplicate,cohorts=[(scope_dir,packet_pin)]*2)
-        self.assertFalse(duplicate.exists())
-        scope_digest=packet['scopeSha256']
-        review_dir.mkdir()
-        (review_dir/'scope.json').write_bytes(canonical(scope))
-        rows=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=sha(canonical(row)),
-              disqualifying={},results={unit:'PASS' for unit in row['units']}) for row in scope['scopes']]
-        for row in rows:
-            if row['kind']=='dead-code':
-                row['reason']='documentation-excluded-from-executable-scope'
-        witness=dict(schema=WITNESS,scopeSha256=scope_digest,observations=rows)
-        (review_dir/'units.json').write_bytes(canonical(witness))
-        refs=[dict(kind=row['kind'],witness='units.json',claimSha256=sha(canonical(row))) for row in rows]
-        approvals=[dict(id=row['id'],kind=row['kind'],scopeFingerprint=row['scopeFingerprint'],
-                    closureRationale='Complete synthetic object and fixture control scope.',
-                    closureEvidence=[cell],
-                    disposition='WHOLE_CLAUSE_DENOMINATOR',openObjections=[]) for row in rows]
-        shared=dict(commit=commit,tree=tree,ledgerSha256=packet['ledgerSha256'],scopeSha256=scope_digest,
-                    producer='fixture-producer',reviewer='fixture-reviewer')
-        review=dict(schema=SCHEMA,**shared,witnesses={'units.json':sha(canonical(witness))},
-                    cells=[dict(id=active[cell],criticality='normal',clauses=refs)],denominatorApprovals=approvals)
+        if not deterministic:
+            from cell_registry import build
+            from registry import connect_readonly
+            registry=self.base/'cell-registry.sqlite3'
+            ledger_pin=sha(ledger_path.read_bytes())
+            report=build(self.root,commit,ledger_path,ledger_pin,registry,cohorts=[(scope_dir,packet_pin)])
+            self.assertEqual(report['producerClauses'],{'READY_FOR_REVIEW':10})
+            self.assertEqual(report['independentlyAdmittedCells'],0)
+            self.assertEqual(query(registry,active[cell],1)[0]['id'],active[cell])
+            with contextlib.closing(connect_readonly(registry)) as conn:
+                self.assertEqual(conn.execute('SELECT count(*) FROM assessment_queue').fetchone()[0],10)
+            duplicate=self.base/'duplicate.sqlite3'
+            with self.assertRaisesRegex(ValueError,'Duplicate cell'):
+                build(self.root,commit,ledger_path,ledger_pin,duplicate,cohorts=[(scope_dir,packet_pin)]*2)
+            self.assertFalse(duplicate.exists())
+        from test_cell_review import exact_admission_review
+        review,approvals,exercise=exact_admission_review(self,scope,packet,review_dir,ledger_path,scope_dir,packet_pin)
         authority_file=self.base/'authority.json'
-        def exercise(reviewed,admitter,selected=(scope_dir,packet_pin)):
-            body=canonical(reviewed)
-            (review_dir/'review.json').write_bytes(body)
-            authority=dict(schema=AUTHORITY,cohortAuthoritySchema=COHORT_AUTHORITY,**shared,
-                           reviewSha256=sha(body),packetSha256=selected[1],releaseSha256=packet['releaseSha256'],
-                           admitter=admitter,decision='ADMIT_EXACT_COHORT_ONLY')
-            authority_file.write_bytes(canonical(authority))
-            return admit(self.root,commit,ledger_path,*selected,review_dir,sha(body),
-                         authority_file,sha(canonical(authority)))
+        if deterministic:
+            finding=next(row for row in approvals if row['kind']=='documentation-vitality')
+            finding.update(findingDisposition='RESOLVED_ACCEPTABLE',findingResolution='Synthetic reviewer claims the exact finding was resolved.')
+            with self.assertRaisesRegex(ValueError,'Independent claim contradicts native deterministic evidence'):
+                exercise(review,'fixture-admitter')
+            return
         result=exercise(review,'fixture-admitter')
         self.assertEqual((result['independentlyQualifiedCells'],result['independentlyQualifiedClauses'],result['genesis']),(1,10,'HELD'))
         receipt = self.base/'admission.json'
