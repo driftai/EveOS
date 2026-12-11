@@ -5,8 +5,9 @@ from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
-from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
+from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
+from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_sensitivity, verify_cohort_sensitivity
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
@@ -31,14 +32,11 @@ PURPOSES = {
 }
 assert PURPOSES.keys() == CLAUSES
 
-
 def load(path):
     return json.loads(read_bounded(path.absolute()),object_pairs_hook=unique_fields)
 
-
 def text(value):
     return isinstance(value,str) and 8<=len(value.strip())<=2400
-
 
 def qualified_release(raw, commit, tree, manifest):
     receipt = json.loads(raw,object_pairs_hook=unique_fields)
@@ -93,8 +91,7 @@ class CohortSource:
     def asset_manifest(self):
         return self.asset_inventory[0]
 
-
-def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None):
+def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None, sensitivity=None):
     source = source or CohortSource(repo,ref,ledger_path)
     require(source.arguments==(repo.resolve(),ref,ledger_path.resolve()),'Cohort snapshot inputs differ')
     ledger, entries, ledger_digest = source.ledger,source.entries,source.digest
@@ -123,7 +120,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             require_evaluator(repo,exact,COLLECTOR)
             qualified=[doc for _,raw in execution if (doc:=json.loads(raw))['fixture'].startswith('qualification:')]
             if qualified:
-                from qualification_evidence import ADAPTER, catalog, parse_report, verify_origin
+                from qualification_evidence import catalog, parse_report, verify_origin
                 require_evaluator(repo,exact,ADAPTER)
                 require(release_raw is not None,'Qualification execution requires the cohort release report')
                 gate_data=parse_report(repo,ledger,release_raw,release_only=True)
@@ -169,6 +166,8 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                 proposed = bind_population(proposed,population)
                 units, observed = proposed['units'], proposed['observations']
                 require(applicable in ('eligible','not-applicable','undetermined'), 'Invalid producer applicability')
+            proposed,bounded = condition_producer_sensitivity(path,kind,proposed,plan.get(SENSITIVITY_PIN))
+            observed = proposed.get('observations')
             require(isinstance(units,list) and len(units)<=(4096 if populations else 256)
                     and all(isinstance(unit,str) and ARTIFACT_NAME.fullmatch(unit) for unit in units)
                     and len(set(units))==len(units) and text(proposed.get('denominator'))
@@ -201,6 +200,10 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             scope = dict(id=cell['id'],kind=kind,applicability=applicable,units=units,
                          unit=method,analyzer=POLICY[0],
                          dependencies={anchor:exact[anchor] for anchor in sorted({*policy_paths,path,*sources,*extra})})
+            if bounded:
+                source.verify_policy(ADAPTER)
+                scope['dependencies'][ADAPTER]=exact[ADAPTER]
+                scope[SENSITIVITY_PIN]=plan[SENSITIVITY_PIN]
             if applicable=='not-applicable':
                 scope['reason'] = proposed['reason']
             held = bool(population and ('populationHold' in population or applicable=='undetermined'))
@@ -240,6 +243,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                   cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
     if execution:
         packet['executionReceipts'] = [digest for digest,_ in execution]
+    verify_cohort_sensitivity(repo,packet,scope,plan,sensitivity)
     return packet,scope
 
 
@@ -263,12 +267,10 @@ def bind_population(proposed, population):
             results[key] = dict(results[key],runtimeWitnesses=row['runtimeWitnesses'])
     return dict(proposed,units=units,observations=results)
 
-
 def external(out, repo):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()),'Cohort output must be outside the checkout')
     return out
-
 
 def publish_packet(destination, artifacts):
     destination.parent.mkdir(parents=True,exist_ok=True)
@@ -292,26 +294,24 @@ def publish_packet(destination, artifacts):
                 and {child.relative_to(destination).as_posix() for child in destination.rglob('*') if child.is_file()}==artifacts.keys(),
                 'Existing cohort packet differs or is incomplete')
 
-
-def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None):
+def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None, sensitivity_report=None):
     from runtime_statement_evidence import read_receipts
     plan_data = load(plan)
     raw = read_bounded(release.absolute()) if release is not None else None
     execution = read_receipts(runtime_receipts)
-    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution,source=source)
+    proof=read_bounded(sensitivity_report.absolute()) if sensitivity_report is not None else None
+    packet,scope = packet_for(repo,ref,ledger,plan_data,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof)
     artifacts = {name:canonical(data) for name,data in [('packet.json',packet),('scope.json',scope),('plan.json',plan_data)]}
     require(all(len(value)<=MAX_REVIEW_BYTES for value in artifacts.values()), 'Split cohort to fit the verified evidence budget')
     if raw is not None:
         artifacts['release-report.json'] = raw
-    for digest,data in execution:
-        artifacts['execution/'+digest+'.json'] = data
+    if proof is not None: artifacts[SENSITIVITY_ARTIFACT]=proof
+    artifacts.update({'execution/'+digest+'.json':data for digest,data in execution})
     publish_packet(external(out,repo),artifacts)
     return packet
 
-
 def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False):
     from cell_review_policy import read_json
-    from cell_review import HEX
     from runtime_statement_evidence import read_receipts
     directory = directory.absolute()
     require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
@@ -325,10 +325,10 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
             'Invalid execution receipt digest')
     execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
-    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source)==(packet,scope),
+    proof=read_bounded(directory/SENSITIVITY_ARTIFACT) if SENSITIVITY_PIN in packet else None
+    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof)==(packet,scope),
             'Cohort source, evidence or assessment differs')
     return (packet,scope,execution) if include_execution else (packet,scope)
-
 
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity

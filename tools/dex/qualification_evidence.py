@@ -240,9 +240,35 @@ SENSITIVITY_SUBJECT = 'separate-obligations-from-sightings'
 SENSITIVITY_SOURCE = 'tools/dex/bulk_assessment.py'
 SENSITIVITY_TEST_PATH = 'tools/dex/test_bulk_assessment.py'
 SENSITIVITY_METHOD = 'tools/dex/bulk_methods.py'
+SENSITIVITY_ARTIFACT = 'test-sensitivity-report.json'
+SENSITIVITY_PIN = 'testSensitivityReportSha256'
 
 
-def verify_producer_sensitivity(repo, packet, scope, target, binding=None):
+def condition_producer_sensitivity(path, kind, proposed, digest):
+    if (path,kind)!=(SENSITIVITY_SOURCE,'test-vitality'):
+        return proposed,False
+    findings=proposed['observations']
+    if findings.get(SENSITIVITY_SUBJECT,{}).get('result')!='PASS':
+        return proposed,False
+    if digest is None:
+        finding=dict(result='UNKNOWN',reason='The original controlled test sensitivity report is not attached.')
+        return dict(proposed,observations={**findings,SENSITIVITY_SUBJECT:finding}),False
+    return proposed,True
+
+
+def verify_cohort_sensitivity(repo, packet, scope, plan, raw):
+    pin=plan.get(SENSITIVITY_PIN)
+    require((pin is None and raw is None) or
+            (isinstance(pin,str) and HEX.fullmatch(pin) and isinstance(raw,bytes) and sha(raw)==pin),
+            'Cohort Test Vitality report is missing or differs from its structured pin')
+    if raw is not None:
+        packet[SENSITIVITY_PIN]=pin
+        result=verify_producer_sensitivity(repo,packet,scope,packet['commit'],report_bytes=raw)
+        require(result and result['state']=='VERIFIED_RECORDED_OBSERVATION',
+                'Test Vitality report does not establish a recorded observation for this cohort')
+
+
+def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, report_bytes=None):
     """Verify the one maintained bulk-counting control without executing the report or a test."""
     import ast
     import re
@@ -252,14 +278,19 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None):
     cell = next((item for item in packet['cells'] if item['path']==SENSITIVITY_SOURCE),None)
     witness = cell and cell['clauses']['test-vitality']['observations'].get(SENSITIVITY_SUBJECT)
     if witness is None or not witness:
-        require(binding is None,'Sensitivity report has no matching producer observation')
+        require(binding is None and report_bytes is None,'Sensitivity report has no matching producer observation')
         return None
     ref = re.search(r'\bBound proof SHA-256 ([0-9a-f]{64})\.',witness.get('reason',''))
-    if binding is None:
+    structured=packet.get(SENSITIVITY_PIN)
+    expected_pin=structured if structured is not None else ref[1] if ref else None
+    if binding is None and report_bytes is None:
         return dict(unit=SENSITIVITY_SUBJECT,state='UNRESOLVED_MISSING_REPORT',currentQualificationCarried=False)
-    path,pin=binding
-    raw=read_bounded(Path(path).absolute())
-    require(ref and pin==ref[1] and sha(raw)==pin,'Sensitivity report differs from the pinned producer observation')
+    if report_bytes is None:
+        path,pin=binding
+        raw=read_bounded(Path(path).absolute())
+    else:
+        pin,raw=structured,report_bytes
+    require(pin is not None and pin==expected_pin and sha(raw)==pin,'Sensitivity report differs from the pinned producer observation')
     report=json.loads(raw,object_pairs_hook=unique_fields)
     require(report.get('schema')=='eveos.dex.bounded-test-sensitivity-observation.v1'
             and report.get('test')==SENSITIVITY_TEST and witness.get('result')=='PASS'
@@ -274,7 +305,8 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None):
             and report['dependencies']==expected and report['dependenciesSha256']==sha(canonical(expected)),
             'Sensitivity control dependencies differ from exact Git objects')
     row=next((item for item in scope['scopes'] if (item['id'],item['kind'])==(cell['id'],'test-vitality')),None)
-    require(row is not None and SENSITIVITY_SUBJECT in row['units']
+    require(row is not None and (structured is None or row.get(SENSITIVITY_PIN)==pin)
+            and SENSITIVITY_SUBJECT in row['units']
             and all(row['dependencies'].get(name)==original[name] for name in owners),
             'Sensitivity control differs from its exact Test Vitality scope')
     require(all(isinstance(report['environment'].get(key),str) and report['environment'][key].strip()
@@ -307,8 +339,11 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None):
             and "'candidateSightings': 1" in failure.get('failure','')
             and "'candidateSightings': 2" in failure['failure'],
             'Sensitivity result does not identify the maintained counting assertion')
-    head,_,current=snapshot(repo,target)
-    current={e.path:dict(mode=e.mode,oid=e.oid) for e in current}
+    if target==commit:
+        head,current=commit,original
+    else:
+        head,_,entries=snapshot(repo,target)
+        current={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
     changed=sorted({name for name,before in {**row['dependencies'],**expected}.items() if current.get(name)!=before}
                    | (fixture_files('dex-native',current)^expected.keys()))
     return dict(unit=SENSITIVITY_SUBJECT,reportSha256=pin,originalCommit=commit,targetCommit=head,

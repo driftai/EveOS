@@ -275,7 +275,7 @@ def cli(args):
     from cohort_packet import prepare, change_report
     if args.command=='prepare-cohort':
         packet = prepare(args.repo,args.ref,args.ledger,args.plan,args.out,args.release,flow_parser=args.flow_parser,
-                         runtime_receipts=args.runtime_receipt)
+                         runtime_receipts=args.runtime_receipt,sensitivity_report=args.test_sensitivity_report)
         print('DEX_COHORT_PREPARED',len(packet['cells']),packet['readyForReviewCells'],sha(canonical(packet)))
         return
     bundle = (args.repo,args.ref,args.ledger,args.packet,args.packet_sha256)
@@ -303,8 +303,11 @@ def cli(args):
                 history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
             result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
                                    execution=execution,lifecycle_history=history)
-            from qualification_evidence import verify_producer_sensitivity
-            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],getattr(args,'sensitivity_report',None))
+            from qualification_evidence import SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, verify_producer_sensitivity
+            witness=getattr(args,'sensitivity_report',None)
+            if witness is None and SENSITIVITY_PIN in packet:
+                witness=(args.packet.absolute()/SENSITIVITY_ARTIFACT,packet[SENSITIVITY_PIN])
+            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],witness)
             if sensitivity is not None:
                 result['testSensitivityEvidence']=sensitivity
             if args.historical_evaluator:
@@ -336,6 +339,7 @@ def add_arguments(sub):
             cmd.add_argument('--plan',type=Path,required=True)
             cmd.add_argument('--release',type=Path)
             cmd.add_argument('--runtime-receipt',type=Path,action='append',default=[])
+            cmd.add_argument('--test-sensitivity-report',type=Path,help='Bundle the exact structured Test Vitality report pinned by the plan')
             continue
         cmd.add_argument('--packet',type=Path,required=True)
         cmd.add_argument('--packet-sha256',required=True)

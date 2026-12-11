@@ -364,3 +364,74 @@ class ProducerSensitivityBindingTests(unittest.TestCase):
             report['probes']['collapse-repeated-sightings']['result']='SETUP_FAILURE'
             with self.assertRaisesRegex(ValueError,'maintained counting assertion'):
                 verify_producer_sensitivity(Path(tmp),packet,scope,a,put())
+
+    def test_native_cohort_packet_requires_machine_checked_sensitivity(self):
+        from uuid import uuid4
+        from cohort_packet import PLAN, POLICY, PURPOSES, prepare, verified_packet
+        from ledger import seed
+        from qualification_evidence import (ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_METHOD, SENSITIVITY_PIN,
+            SENSITIVITY_SOURCE, SENSITIVITY_SUBJECT, SENSITIVITY_TEST, SENSITIVITY_TEST_PATH)
+        from runtime_statement_evidence import PYTHON, fixture_files
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        f=GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        for name in {*POLICY,ADAPTER,COLLECTOR,PYTHON,SENSITIVITY_METHOD}:
+            f.write(name,(Path(__file__).resolve().parents[2]/name).read_bytes())
+        old,new="stats['candidateSightings']+=count*cells","stats['candidateSightings']+=cells"
+        function=f'def method_coverage():\n    {old}\n'.encode()
+        assertion="assert report['candidate:source-bound-file-use']"
+        f.write(SENSITIVITY_SOURCE,function)
+        f.write(SENSITIVITY_TEST_PATH,f'class BulkAssessmentTest:\n    def {SENSITIVITY_TEST.split(".")[1]}(self):\n        {assertion}\n'.encode())
+        f.git('add','tools')
+        f.git('commit','-qm','Bounded sensitivity packet fixture')
+        commit,tree,entries=snapshot(f.root)
+        objects={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+        deps={p:objects[p] for p in fixture_files('dex-native',objects)}
+        ledger,plan_file,report_file=(f.base/p for p in ('ledger.json','plan.json','report.json'))
+        ledger.write_bytes(canonical(seed(commit,tree,entries,{p:str(uuid4()) for p in objects})))
+        report=dict(schema='eveos.dex.bounded-test-sensitivity-observation.v1',commit=commit,tree=tree,test=SENSITIVITY_TEST,
+            objects={p:objects[p] for p in (SENSITIVITY_SOURCE,SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD)},
+            dependencies=deps,dependenciesSha256=sha(canonical(deps)),environment=dict(python='fixture',platform='fixture',sqlite='fixture'),
+            control=dict(path=SENSITIVITY_SOURCE,changeFrom=old,changeTo=new,originalFunctionSha256=sha(function),
+                         changedFunctionSha256=sha(function.replace(old.encode(),new.encode()))),
+            probes=dict(healthy=dict(result='PASS'),**{'collapse-repeated-sightings':dict(
+                result='EXACT_ASSERTION_FAILURE',line=3,assertion=assertion,failure="'candidateSightings': 1 != 'candidateSightings': 2")}))
+        findings=lambda keys:{key:dict(result='PASS',reason='A sealed producer observation.') for key in keys}
+        clauses={kind:dict(applicability='eligible',units=list(keys),observations=findings(keys),denominator='Complete fixture set.',
+            counterevidence='Controls outside the claim are omitted.',evidence=[SENSITIVITY_SOURCE]) for kind,keys in PURPOSES.items()}
+        vitality=clauses['test-vitality']
+        vitality['units'].append(SENSITIVITY_SUBJECT)
+        vitality['observations'].update(findings([SENSITIVITY_SUBJECT]))
+        vitality['evidence'].extend((SENSITIVITY_TEST_PATH,SENSITIVITY_METHOD))
+        plan=dict(schema=PLAN,cohort='sensitivity-fixture',producer='fixture',
+            cells=[dict(path=SENSITIVITY_SOURCE,role='Synthetic producer fixture.',criticality='normal',clauses=clauses)])
+        plan_file.write_bytes(canonical(plan))
+        packet=prepare(f.root,commit,ledger,plan_file,f.base/'missing',None)
+        checked,_=verified_packet(f.root,commit,ledger,f.base/'missing',sha(canonical(packet)))
+        cell=checked['cells'][0]['clauses']
+        self.assertEqual(cell['test-vitality']['observations'][SENSITIVITY_SUBJECT]['result'],'UNKNOWN')
+        self.assertEqual(cell['test-vitality']['disposition'],'UNRESOLVED')
+        self.assertEqual(cell['structural-hygiene']['disposition'],'READY_FOR_REVIEW')
+        payload=canonical(report)
+        report_file.write_bytes(payload)
+        plan[SENSITIVITY_PIN]=sha(payload)
+        plan_file.write_bytes(canonical(plan))
+        out=f.base/'exact'
+        packet=prepare(f.root,commit,ledger,plan_file,out,None,sensitivity_report=report_file)
+        pin=sha(canonical(packet))
+        checked,scope=verified_packet(f.root,commit,ledger,out,pin)
+        self.assertEqual(checked['cells'][0]['clauses']['test-vitality']['observations'][SENSITIVITY_SUBJECT]['result'],'PASS')
+        witness=next(s for s in scope['scopes'] if s['kind']=='test-vitality')
+        self.assertEqual(witness[SENSITIVITY_PIN],sha(payload))
+        artifact=out/SENSITIVITY_ARTIFACT
+        self.assertEqual(artifact.read_bytes(),payload)
+        artifact.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError,'structured pin'):
+            verified_packet(f.root,commit,ledger,out,pin)
+        artifact.unlink()
+        with self.assertRaisesRegex(ValueError,'regular file'):
+            verified_packet(f.root,commit,ledger,out,pin)
+        self.assertEqual((out/'packet.json').read_bytes(),canonical(packet))
