@@ -92,32 +92,40 @@ class CommandDeclarationBounds(unittest.TestCase):
         fixture.write(guide,f'python {path} audit --check yes\npython {path} audit --seal no\n'.encode())
         fixture.git('add','--',path,guide)
         fixture.git('commit','-qm','Track the documentation and separate command owners')
-        methods=ProducerMethods.__new__(ProducerMethods)
-        methods.documents={}
-        methods.incoming_documents={}
-
-        def evidence():
+        from unittest.mock import patch
+        from snapshot import git
+        def evidence(*, too_large=False):
             _,_,entries=snapshot(fixture.root)
-            methods.source=SimpleNamespace(arguments=(fixture.root,),
+            native=SimpleNamespace(arguments=(fixture.root,),entries=entries,asset_manifest={},
                 exact={e.path:dict(oid=e.oid,mode=e.mode) for e in entries})
-            return methods.documentation(dict(path=guide),commands=methods.document_commands(guide))
+            methods=ProducerMethods(native,SimpleNamespace(artifact=lambda _:b'{}'))
+            with patch('producer_methods.git',wraps=git) as read:
+                commands=methods.document_commands(guide)
+            expected=[guide] if too_large else [guide,path]
+            self.assertEqual([call.args for call in read.call_args_list],
+                [(fixture.root,'cat-file','blob',native.exact[name]['oid']) for name in expected])
+            return native,methods.documentation(dict(path=guide),commands=commands)
 
-        prior=evidence()
+        native,prior=evidence()
         self.assertEqual({k:r['result'] for k,r in prior['observations'].items()},
                          {'documentation-accuracy':'UNKNOWN','cli-documentation-1':'PASS','cli-documentation-2':'FAIL'})
         population=Populations.__new__(Populations)
-        population.exact=methods.source.exact
+        population.exact=native.exact
         constructed=population.semantic(prior['subjects'],('independent-closure',),'documentation-vitality')
         self.assertIn(path,constructed['dependencies'])
         fixture.write(path,source.replace("'--seal'","'--attest'").encode())
         fixture.git('commit','-qam','Change an unrelated parser declaration')
-        sibling=evidence()
+        _,sibling=evidence()
         self.assertEqual(sibling['observations'],prior['observations'])
         fixture.write(path,source.replace("'--check'","'--audit-check'").encode())
         fixture.git('commit','-qam','Change the selected parser declaration')
-        changed=evidence()['observations']
-        self.assertEqual(changed['cli-documentation-1']['result'],'FAIL')
-        self.assertEqual(changed['documentation-accuracy']['result'],'UNKNOWN')
+        _,changed=evidence()
+        self.assertEqual(changed['observations']['cli-documentation-1']['result'],'FAIL')
+        self.assertEqual(changed['observations']['documentation-accuracy']['result'],'UNKNOWN')
+        fixture.write(path,source.encode()+b'#'+b'x'*131072)
+        fixture.git('commit','-qam','Oversized parser cannot supply documentation witness')
+        _,limited=evidence(too_large=True)
+        self.assertEqual(limited['observations']['cli-documentation-1']['result'],'UNKNOWN')
 
     def test_subcommand_declarations_resolve_by_selected_owner_only(self):
         from documentation_observations import command_references

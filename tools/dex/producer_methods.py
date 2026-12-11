@@ -112,8 +112,8 @@ def load_documents(view):
 class ProducerMethods:
     def __init__(self, source, view):
         self.source,self.view=source,view
-        self.python_sizes={e.path:e.size for e in source.entries if e.path.endswith('.py')
-                           and e.mode in ('100644','100755') and e.size is not None}
+        self.blob_sizes={e.path:e.size for e in source.entries if e.kind=='blob'
+                         and e.mode in ('100644','100755') and e.size is not None}
         paths={path for candidate,rule in CATALOGS.items() for path in (candidate,rule[0])}
         entries=[entry for entry in source.entries if entry.path in paths
                  and entry.mode in ('100644','100755')]
@@ -192,7 +192,7 @@ class ProducerMethods:
                     or consumer.suffix!='.py' or consumer.parent!=parts.parent):
                 continue
             oid=self.source.exact.get(path,{}).get('oid')
-            if not oid or oid!=candidate['revision'] or self.python_sizes.get(path,262145)>262144:
+            if not oid or oid!=candidate['revision'] or self.blob_sizes.get(path,262145)>262144:
                 continue
             for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True):
                 key=f'local-use-{len(subjects)+1}'
@@ -229,7 +229,7 @@ class ProducerMethods:
         subjects.update(call_roles)
         owners=(*owners,*call_policy)
         if path.endswith('.py') and hasattr(self,'source') and (obj:=self.source.exact.get(path,{})).get('mode') in ('100644','100755'):
-            if self.python_sizes.get(path,262145)<=262144:
+            if self.blob_sizes.get(path,262145)<=262144:
                 repo=self.source.arguments[0]
                 from relationships import explicit_unittest_methods
                 tests=explicit_unittest_methods(git(repo,'cat-file','blob',obj['oid']))
@@ -292,7 +292,7 @@ class ProducerMethods:
         repo=self.source.arguments[0]
         def read(anchor):
             revision=self.source.exact[anchor]['oid']
-            if int(git(repo,'cat-file','-s',revision))>128*1024:
+            if self.blob_sizes.get(anchor,128*1024+1)>128*1024:
                 return ''
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read)
