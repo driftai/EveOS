@@ -103,7 +103,9 @@ python -B tools/dex/dex.py assess-cell-registry --repo . --ref <commit> --regist
 
 Use `--max-batches` to stop after a known number of atomic batches. The report
 includes per-clause counts, method-specific measured units, witness bytes and
-invocation throughput. Dead File review imports exact qualification declarations
+invocation throughput. Method coverage separates deduplicated obligation
+counts from candidate sightings and reports the exact input receipt counts.
+Dead File review imports exact qualification declarations
 and linked, standalone PowerShell operator recipes as candidates. Neither adds
 measured units, claims execution, or authorizes retirement. Historical-only
 reproducibility observations stay with their verified comparison rather than

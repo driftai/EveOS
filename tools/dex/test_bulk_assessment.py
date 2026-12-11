@@ -74,6 +74,12 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertTrue(finished['complete'])
         self.assertEqual(finished['run']['cellsProcessed'],2)
         self.assertEqual(finished['wholeClauseDecisionsAdded'],0)
+        self.assertEqual(finished['methodCoverage']['contract-divergence']['candidate:shared-api-literal'],
+                         dict(obligations=2,candidateSightings=2))
+        self.assertEqual(finished['methodCoverage']['dead-file']['population:registered-functional-use'],
+                         dict(obligations=1,measuredUnits=0,unknownUnits=1))
+        self.assertEqual(finished['inputEvidence'],dict(runtimeReceipts=0,qualificationReports=0,
+                          producerPacketObligations=1,historicalEvidenceImported=False))
         with closing(connect_readonly(self.output)) as db:
             states={(r[0],r[1]):(r[2],r[3]) for r in db.execute(
                 'SELECT cell,clause,bulk_status,measured_units FROM assessment_obligations')}
@@ -112,15 +118,17 @@ class BulkAssessmentTest(unittest.TestCase):
     def test_file_use_candidate_never_represents_execution_or_displaces_producer(self):
         path,revision='a.md','c'*40
         proof=dict(state='REGISTERED_NOT_EXECUTION',path=path,revision=revision,fixture='demo',role='declared-source')
-        with patch('bulk_assessment.declared_file_uses',return_value={path:[proof]}):
+        with patch('bulk_assessment.declared_file_uses',return_value={path:[proof,dict(proof,fixture='other')]}):
             report=self.run_bulk()
             self.assertEqual(report['wholeClauseDecisionsAdded'],0)
             self.assertEqual(report['clauses']['dead-file']['bulk'],{'CANDIDATE':1,'UNRESOLVED':2})
+            self.assertEqual(report['methodCoverage']['dead-file']['candidate:source-bound-file-use'],
+                             dict(obligations=1,candidateSightings=2))
             with closing(connect_readonly(self.output)) as db:
                 body,units=db.execute("""SELECT body,measured_units FROM bulk_witnesses JOIN bulk_clause_evidence
                     ON digest=witness_sha256 WHERE cell='a' AND clause='dead-file'""").fetchone()
                 self.assertEqual(units,0)
-                self.assertEqual(json.loads(body)['candidates'],[dict(method='source-bound-file-use',**proof)])
+                self.assertEqual({item['fixture'] for item in json.loads(body)['candidates']},{'demo','other'})
                 self.assertEqual(db.execute("SELECT bulk_status FROM assessment_obligations WHERE cell='a' AND "
                                              "clause='structural-hygiene'").fetchone()[0],'PRODUCER_PACKET')
             with self.assertRaisesRegex(ValueError,'current revision or method'):

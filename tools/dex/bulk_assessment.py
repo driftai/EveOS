@@ -1,5 +1,5 @@
 """Apply the native scorecard to a resumable working copy of the draft registry."""
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 import json
 import os
@@ -191,6 +191,26 @@ def advance(db, profiles, packet_rows, batch_size):
     return len(cells),sum(row[3] for row in rows)
 
 
+def method_coverage(db):
+    """Count unique clauses per method, independently of witness deduplication."""
+    methods=defaultdict(lambda:defaultdict(Counter))
+    for clause,raw,cells in db.execute('''
+            SELECT e.clause,w.body,count(*) FROM bulk_clause_evidence e
+            JOIN bulk_witnesses w ON w.digest=e.witness_sha256
+            GROUP BY e.clause,w.digest ORDER BY e.clause,w.digest'''):
+        proof=load_json(raw)
+        for method,counts in proof['populations'].items():
+            stats=methods[clause]['population:'+method]
+            stats['obligations']+=cells
+            stats['measuredUnits']+=cells*(counts['beneficial']+counts['adverse'])
+            stats['unknownUnits']+=cells*counts['unknown']
+        for method,count in Counter(item['method'] for item in proof['candidates']).items():
+            stats=methods[clause]['candidate:'+method]
+            stats['obligations']+=cells
+            stats['candidateSightings']+=count*cells
+    return {clause:dict(coverage) for clause,coverage in methods.items()}
+
+
 def summarize(db, binding, new_cells, new_units, elapsed):
     clauses={}
     for clause,bulk_status,producer_status,count,units in db.execute('''
@@ -207,6 +227,7 @@ def summarize(db, binding, new_cells, new_units, elapsed):
     witnesses,bytes_used=db.execute('SELECT count(*),COALESCE(sum(length(body)),0) FROM bulk_witnesses').fetchone()
     return dict(schema=SCHEMA,**binding,activeCells=cells,obligations=cells*len(CLAUSES),
         processedCells=processed,lastCell=cursor,complete=processed==cells,clauses=clauses,
+        methodCoverage=method_coverage(db),
         witnessObjects=witnesses,witnessBytes=bytes_used,wholeClauseDecisionsAdded=0,
         run=dict(cellsProcessed=new_cells,measuredUnitsRecorded=new_units,elapsedSeconds=round(elapsed,6),
                  measuredUnitsPerSecond=round(new_units/max(elapsed,1e-9),2)))
@@ -256,4 +277,9 @@ def apply(repo, ref, baseline_path, baseline_pin, scorecard, scorecard_pin, outp
             batches+=1
         with db:
             db.execute('BEGIN')
-            return summarize(db,binding,visited,units,perf_counter()-started)
+            report=summarize(db,binding,visited,units,perf_counter()-started)
+            advisory=summary['advisory']
+            return dict(report,inputEvidence=dict(
+                runtimeReceipts=len(advisory.get('runtimeReceiptDigests',())),
+                qualificationReports=len(advisory.get('nativeQualification',{}).get('reports',())),
+                producerPacketObligations=len(packet_rows),historicalEvidenceImported=False))
