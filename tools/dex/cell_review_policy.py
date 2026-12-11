@@ -208,6 +208,40 @@ def stable_adverse_replacement(prior, scope):
     return {key:new[key] for key in (*REASSESSMENT_PINS,'reviewCommit','witnessSha256')}
 
 
+def project_reassessments(report, candidates, current):
+    """Expose distinct obligations on existing rows without inferring cross-cell credit."""
+    grouped=defaultdict(list)
+    for row in report['observations']:
+        if row['state'] not in ('HISTORICAL_REASSESSMENT_REQUIRED','HISTORICAL_REASSESSMENT_RESOLVED'):
+            continue
+        prior=row['prior']
+        item=dict(clause=row['clause'],state=row['state'],reviewCommit=prior.get('reviewCommit'),
+                  **{key:prior.get(key) for key in REASSESSMENT_PINS})
+        if 'obligationSha256' in row:
+            item['obligationSha256']=row['obligationSha256']
+        if 'resolvedBy' in row:
+            item['resolvedBy']=row['resolvedBy']
+        else:
+            clause=current[row['cell']].get('clauses',{}).get(row['clause'],{})
+            scope=clause.get('independentScope',{})
+            inputs=scope.get('reviewedInputs',{})
+            if not inputs:
+                item['currentEvidence']='NO_CURRENT_REVIEW'
+            elif not prior.get('reviewPopulation') or not inputs.get('reviewPopulation'):
+                item['currentEvidence']='POPULATION_UNAVAILABLE'
+            elif (prior['reviewPopulation']!=inputs['reviewPopulation'] or
+                  prior.get('subjectPopulationEvidenceSha256')!=inputs.get('subjectPopulationEvidenceSha256')):
+                item['currentEvidence']='DIFFERENT_POPULATION'
+            elif scope.get('coverage')=='INCOMPLETE':
+                item['currentEvidence']='INCOMPLETE_SCOPE'
+            else:
+                item['currentEvidence']='NO_COVERING_LINK'
+        grouped[row['cell']].append(item)
+    for candidate in candidates:
+        if items:=grouped.get(candidate['id']):
+            candidate['independentReassessments']=sorted(items,key=lambda x:(x['clause'],*(reassessment_pins(x) or ())))
+
+
 def validate_reassessment_links(observation, units):
     """An exact claim may explicitly address earlier review obligations, not authorize changes."""
     links=objects(observation.get('reassesses',[]), 'historical reassessment link')

@@ -125,6 +125,15 @@ row and reports pending historical scopes separately. None of these hints rebind
 old measurements to current source. A subject changed in the same step as an
 external dependency remains reviewable; an unrelated edit alone is not an owner change.
 
+Use the scorecard relationship queue `independently-reviewed-incomplete-scopes`
+for current partial observations and `historical-independent-reassessment` for
+pending predecessor work. A cell can appear in both. The cell and comparison
+candidate rows expose `independentReassessments` with separate clause, claim,
+scope and review pins for each pending or resolved obligation on this edge.
+Inspect the matching continuity observation for units and affected inputs.
+A comparison without a pinned predecessor may lack an obligation digest.
+An interpretation on a reader cell grants no runtime credit to the fixture.
+
 An independent review's complete current scoped observation may optionally
 declare `reassesses` as an array of exact historical references
 (`reviewSha256`, `scopeFingerprint`, `claimSha256`, `obligationSha256`,

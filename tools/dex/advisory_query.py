@@ -390,6 +390,8 @@ def compare(repo, earlier, current):
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
     queue=merge_review_reassessments(cohort['affectedCandidates'],rechecks,exact_reasons=True)
+    from cell_review_policy import project_reassessments
+    project_reassessments(reviews,queue,current.rows)
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)

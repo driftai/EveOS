@@ -338,6 +338,10 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                                              additional=additional_review_bindings)
     candidates, queues, _ = assess_candidates(graph,context,assets,analyzer=graph['analyzerIdentity'])
     queues.update(independent_adverse_work_queue(reviewed))
+    incomplete=sorted(cid for cid,row in reviewed.items()
+                      if any(c.get('coverage')=='INCOMPLETE' for c in row['clauses'].values()))
+    if incomplete:
+        queues['independently-reviewed-incomplete-scopes']=incomplete
     roles, role_stats = command_roles(repo,entries,graph)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
@@ -402,6 +406,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         from advisory import attach, inherit_historical_cohorts
         summary['historicalCohortContinuity']=inherit_historical_cohorts(
             repo,prior,prior_hash if prior is not None else None,rows,prior_scorecard_binding,impacts,ledger_hash)
+        reviews=summary['historicalCohortContinuity'].get('independentReviewContinuity',{})
+        if reviews.get('reassessmentCandidates'):
+            queues['historical-independent-reassessment']=reviews['reassessmentCandidates']
         qualifications=(*([qualification] if qualification else []),*qualification_runs)
         summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualifications)
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)

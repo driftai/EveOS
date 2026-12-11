@@ -351,6 +351,9 @@ class ReviewPackTest(unittest.TestCase):
         target=next(item for item in ordinary['candidateImpacts'] if item['id']==cid)
         self.assertEqual(target['reasons'],['historical-independent-review-presence:'+kind])
         self.assertEqual(ordinary['semanticReuseApproved'],0)
+        self.assertEqual(target['independentReassessments'],later['independentReassessments'])
+        self.assertEqual(target['independentReassessments'][0]['obligationSha256'],still_open['obligationSha256'])
+        self.assertEqual(json.loads((successor/'relationship-review-queues.json').read_bytes())['historical-independent-reassessment'],[cid])
         further={row['id']:row for row in follow_view.rows.values()}
         further[ids[source]]=dict(further[ids[source]],revision='a'*40)
         accumulated=retain_pending_independent_reviews(dict(observations=[]),continued,further,

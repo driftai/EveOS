@@ -91,6 +91,8 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
         if reasons:=set(independent_review_impact_reasons(observation)):
             row=current[observation['cell']]
             row['candidateImpactReasons']=sorted(reasons|set(row.get('candidateImpactReasons',())))
+    from cell_review_policy import project_reassessments
+    project_reassessments(reviews,rows,current)
     active=current.keys()
     retired_pending=sum(any(hint.get('pendingChanges',{}).values()) for cid,kinds in verified.items()
         if cid in view.rows and cid not in active and 'retire' in kinds

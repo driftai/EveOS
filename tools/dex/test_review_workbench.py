@@ -173,6 +173,33 @@ class Tests(unittest.TestCase):
         self.assertFalse(by_id(reopened)['first']['isAdverse'])
         self.assertTrue(all(not x['reviewCarried'] for x in reopened['observations']))
 
+    def test_queue_keeps_partial_resolution_separate_from_another_population(self):
+        from cell_review_policy import project_reassessments
+        prior=dict(reviewCommit='earlier',reviewSha256='a'*64,claimSha256='b'*64,scopeFingerprint='c'*64)
+        pending=dict(cell='manifest',clause='contract-divergence',prior=prior,
+                     state='HISTORICAL_REASSESSMENT_REQUIRED',obligationSha256='d'*64)
+        closed=dict(pending,prior=dict(prior,scopeFingerprint='e'*64),obligationSha256='f'*64,
+                    state='HISTORICAL_REASSESSMENT_RESOLVED',resolvedBy=dict(reviewSha256='1'*64))
+        queue=[dict(id='manifest'),dict(id='reader')]
+        prior['reviewPopulation']=dict(units=['runtime'])
+        inputs=dict(reviewPopulation=dict(units=['historical']))
+        scope=dict(reviewedInputs=inputs,coverage='INCOMPLETE')
+        current={'manifest':dict(clauses={'contract-divergence':dict(independentScope=scope)})}
+        project_reassessments(dict(observations=[closed,pending,dict(pending,cell='reader',
+                              state='HISTORICAL_REVIEW_NOT_RENEWED')]),queue,current)
+        first,second=queue[0]['independentReassessments']
+        self.assertEqual(first['obligationSha256'],pending['obligationSha256'])
+        self.assertNotIn('resolvedBy',first)
+        self.assertEqual(second['resolvedBy'],closed['resolvedBy'])
+        self.assertNotIn('independentReassessments',queue[1])
+        self.assertEqual(first['currentEvidence'],'DIFFERENT_POPULATION')
+        inputs['reviewPopulation']=prior['reviewPopulation']
+        project_reassessments(dict(observations=[pending]),queue,current)
+        self.assertEqual(queue[0]['independentReassessments'][0]['currentEvidence'],'INCOMPLETE_SCOPE')
+        legacy=[dict(id='manifest')]
+        project_reassessments(dict(observations=[dict(pending,prior={})]),legacy,current)
+        self.assertIsNone(legacy[0]['independentReassessments'][0]['reviewSha256'])
+
     def test_valid(self):
         self.assertEqual(adjudicate([self.p],[self.c])[0]['reviewState'],'TRIAGED_NOT_PROVEN')
     def test_stale(self):
