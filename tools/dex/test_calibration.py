@@ -25,6 +25,22 @@ class Contracts(unittest.TestCase):
         self.assertEqual(python_delegation_sites(owner,consumer,'owner'),(('check','verify',3),))
         self.assertEqual(python_delegation_sites(owner,consumer.replace(b'except ValueError:',b'except ValueError as verify:'),'owner'),())
 
+    def test_guarded_local_import_must_dominate_the_call(self):
+        from relationships import python_delegation_sites
+        owner=b'def verify(value): return value'
+        prefix=b'def check(enabled, ready):\n    if enabled:\n        from owner import verify\n'
+        nested=b'        if ready:\n            verify(ready)\n'
+        self.assertEqual(python_delegation_sites(owner,prefix+nested,'owner'),(('check','verify',5),))
+        alternatives=(b'    if ready:\n        verify(ready)\n',
+                      b'    else:\n        verify(ready)\n',
+                      b'        if ready:\n            verify = ready\n            verify(ready)\n',
+                      b'        if ready:\n            del verify\n            verify(ready)\n')
+        module_binding=prefix.replace(b'    if enabled:',b'    global verify\n    if enabled:')
+        self.assertEqual(python_delegation_sites(owner,module_binding+nested,'owner'),())
+        for body in alternatives:
+            with self.subTest(body=body):
+                self.assertEqual(python_delegation_sites(owner,prefix+body,'owner'),())
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

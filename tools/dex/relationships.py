@@ -165,8 +165,9 @@ def explicit_unittest_methods(text):
     return tuple(sorted(set(cases)))
 
 
-def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False, try_globals=False):
-    """Literal direct calls, optionally using unshadowed globals in specific blocks."""
+def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
+                          try_globals=False, guarded_locals=False):
+    """Literal calls under explicitly supported, conservative lexical bindings."""
     if len(text)>262144:
         return ()
     try:
@@ -193,18 +194,20 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                        if isinstance(cls,ast.ClassDef) and not cls.decorator_list
                        for node in cls.body if isinstance(node,functions) and not node.decorator_list)
     for caller_name,caller in callers:
-        pending=[(caller.body,0,False)]
+        nonlocal_names={name for node in ast.walk(caller) if isinstance(node,(ast.Global,ast.Nonlocal))
+                        for name in node.names} if guarded_locals else set()
+        pending=[(caller.body,0,False,())]
         while pending:
-            body,depth,in_loop=pending.pop()
+            body,depth,uses_global,inherited=pending.pop()
             if depth>64:
                 continue
             # Conditional imports stay in their direct statement list. Only
             # a distinct, unshadowed module binding propagates into opted-in blocks.
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
             local_bindings=[(origin,name,local) for origin,name,local in imports(body)
-                            if not in_loop and unambiguous(origin,local,scope)]
-            external=globals_ if not depth or in_loop else ()
-            for origin,name,local in (*external,*local_bindings):
+                            if not uses_global and unambiguous(origin,local,scope)]
+            external=globals_ if not depth or uses_global else ()
+            for origin,name,local in (*external,*local_bindings,*inherited):
                 for stmt in body:
                     call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
                     if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
@@ -212,12 +215,17 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                         found.add((caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):
-                    pending.extend((arm,depth+1,in_loop) for arm in (stmt.body,stmt.orelse) if arm)
+                    # Only imports preceding this branch can dominate a call within it.
+                    earlier=tuple(binding for binding in local_bindings
+                                  if guarded_locals and binding[2] not in nonlocal_names and binding[0].lineno<stmt.lineno
+                                  and unambiguous(binding[0],binding[2],caller))
+                    pending.extend((arm,depth+1,uses_global,(*inherited,*earlier))
+                                   for arm in (stmt.body,stmt.orelse) if arm)
                 elif loop_globals and isinstance(stmt,(ast.For,ast.AsyncFor)):
-                    pending.extend((arm,depth+1,True) for arm in (stmt.body,stmt.orelse) if arm)
+                    pending.extend((arm,depth+1,True,()) for arm in (stmt.body,stmt.orelse) if arm)
                 elif try_globals and not depth and isinstance(stmt,ast.Try):
                     # Protected body only; no inference about exception or finally paths.
-                    pending.append((stmt.body,depth+1,True))
+                    pending.append((stmt.body,depth+1,True,()))
     return tuple(sorted(found))
 
 
@@ -228,7 +236,7 @@ def python_delegation_sites(owner, consumer, module):
                               if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)))
     except (SyntaxError,ValueError,RecursionError):
         return ()
-    return tuple(site for site in explicit_python_calls(consumer,module,class_methods=True,try_globals=True)
+    return tuple(site for site in explicit_python_calls(consumer,module,class_methods=True,try_globals=True,guarded_locals=True)
                  if definitions[site[1]]==1)
 
 
