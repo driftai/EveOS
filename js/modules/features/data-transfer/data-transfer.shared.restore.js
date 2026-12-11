@@ -54,6 +54,67 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             && (!key || typeof capture !== 'function' || (!!token && verify?.call(runtime,token,key) === true));
     }
 
+    // Detached intake only. Never call applyState or reserve authority here.
+    // Native AudioFlix and Knowledge must pass through unchanged in this scope.
+    async function inspectCanonicalPreparedRestore(candidate, expected) {
+        const refuse = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        const root = window.EveDataStore, store = root?.Store, sync = root?._modularSync;
+        const runtime = window.EveStorageRuntime, storage = window.EveCoreStorage, db = window.IDBStore;
+        const request = sync?.requestJson, wire = runtime?.ownerWire, epoch = sync?.state?.localStateEpoch;
+        const helpers = () => [store?.isReviewedSelectionShape,store?.previewReviewedNativeCoreProjection,
+            store?.verifyReviewedStorePersistence,sync?.inspectPreparedAudioflixNoChange,sync?.guardSelectionRecovery,
+            sync?.transactionPayload,sync?.transactionEquivalent,sync?.captureStatePayloadAsync,storage?.captureOwnerPersistence];
+        const owned = helpers();
+        const current = () => window.EveDataStore === root && root?.Store === store && root?._modularSync === sync
+            && window.EveStorageRuntime === runtime && window.EveCoreStorage === storage && window.IDBStore === db
+            && sync?.requestJson === request && sync?.state?.localStateEpoch === epoch
+            && sync?.state?.transactionGeneration === expected && !sync.state.transactionBusy
+            && !sync.state.transactionConflict && !window.__eveCoreStartupHold && helpers().every((fn,i) => fn === owned[i]);
+        try {
+            if (typeof wire !== 'function' || typeof expected !== 'string' || expected.endsWith(':absent')
+                || !current() || !store?.isReviewedSelectionShape?.(candidate) || !await sync.guardSelectionRecovery())
+                return refuse('unsupported-detached-intake');
+            const targetWire = wire(candidate), target = JSON.parse(targetWire);
+            const keys = value => Object.keys(value).sort().join(',');
+            if (keys(target) !== 'audioflix,bookmarks,knowledge,library,metadata'
+                || keys(target.bookmarks) !== 'config,folders,links,pins' || keys(target.library) !== 'categories,connections')
+                return refuse('unsupported-detached-owner-fields');
+            const load = async () => {
+                const {ok,payload} = await request('/api/eve-state/modular/load');
+                return ok && payload?.ok === true && payload.status?.protocol === 'transaction-v3'
+                    && payload.status.generation === expected && store.isReviewedSelectionShape(payload.state) ? payload.state : null;
+            };
+            const before = await load(), original = storage?.captureOwnerPersistence();
+            if (!before || !original || !current()) return refuse('restore-predecessor-unavailable');
+            if (wire(target.audioflix) !== wire(before.audioflix)) return refuse('changed-audioflix-held');
+            if (wire(target.knowledge) !== wire(before.knowledge)) return refuse('changed-knowledge-held');
+            const ours = sync.transactionPayload(await sync.captureStatePayloadAsync({forceFresh:true}));
+            if (!ours?.hash || !sync.transactionEquivalent(JSON.parse(ours.json),before)) return refuse('unsettled-local-predecessor');
+            const originalWire = wire(original);
+            const projected = store.previewReviewedNativeCoreProjection?.(target,original.eveV22Config.audioflix,original);
+            if (!projected) return refuse('unsupported-owner-projection');
+            const {audioflix:embedded,...config} = projected.eveV22Config;
+            if (wire({config,links:projected.eveV22Data,folders:projected.eveV22BookmarkFolders,pins:projected.eveV22QuickPins})
+                    !== wire(target.bookmarks) || wire({categories:projected.eveLibraryData,connections:projected.eveLibraryConnections})
+                    !== wire(target.library) || wire(embedded) !== wire(original.eveV22Config.audioflix))
+                return refuse('noncanonical-owner-projection');
+            const audio = await sync.inspectPreparedAudioflixNoChange?.(expected);
+            if (audio?.ok !== true) return refuse('incomplete-owner-predecessor');
+            const again = await load();
+            if (!again || !sync.transactionEquivalent(before,again)) return refuse('restore-predecessor-changed');
+            const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+                new TextEncoder().encode(value))), n => n.toString(16).padStart(2,'0')).join('');
+            const [sourceSha256,targetSha256,projectionSha256] = await Promise.all([digest(wire(before)),digest(targetWire),digest(wire(projected))]);
+            if (!await sync.guardSelectionRecovery() || !(await store.verifyReviewedStorePersistence?.(original,before.knowledge))?.ok)
+                return refuse('incomplete-owner-predecessor');
+            if (!current() || wire(candidate) !== targetWire || wire(storage.captureOwnerPersistence()) !== originalWire)
+                return refuse('restore-intake-changed');
+            const changedKeys = Object.keys(projected).filter(key => wire(projected[key]) !== wire(original[key])).sort();
+            return {ok:true,generation:expected,sourceSha256,targetSha256,projectionSha256,changedKeys,
+                writeAuthorized:false,settlementAuthorized:false};
+        } catch { return refuse('restore-intake-unavailable'); }
+    }
+
     async function persistRestoredState(options = {}) {
         if (window.__eveCoreStartupHold) return held();
         const { saveData, saveConfig } = window;
@@ -169,6 +230,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
 
     Object.assign(ns, {
         robustParseJson,
+        inspectCanonicalPreparedRestore,
         persistRestoredState,
         persistAndReloadAfterRestore
     });
