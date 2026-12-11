@@ -368,6 +368,20 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(no_history['registeredFileUseApplicability']['state'],'HISTORY_NOT_SUPPLIED')
         stale=change_report(fx.root,json.loads(retired_ledger.read_bytes())['commit'],packet,dict(scopes=[affected]))['rows'][0]
         self.assertEqual(stale['registeredFileUseApplicability']['state'],'STALE_DEPENDENCY_BINDING')
+        from invalidation import runtime_statement_continuity
+        quiet_path=index[b]['path']
+        exact_inputs={parent_path:dep(a),quiet_path:dep(b)}
+        receipts={'cycled':({parent_path:dep(a)['oid']},[]),'untouched':({quiet_path:dep(b)['oid']},[])}
+        def witness(*pins):
+            return dict(runtimeWitnesses=[dict(receiptSha256=pin) for pin in pins])
+        clause=dict(observations={'dependent':witness('cycled'),'alternative':witness('cycled','untouched')})
+        runtime=runtime_statement_continuity(clause,receipts,exact_inputs,exact_inputs,history)
+        self.assertEqual(runtime['units'],{'dependent':'CURRENT_APPLICABILITY_REVIEW_REQUIRED',
+                                          'alternative':'HAS_UNCHANGED_INPUT_WITNESS'})
+        self.assertEqual([event['kind'] for event in runtime['receipts']['cycled']['verifiedPresenceEvents']],
+                         ['retire','restore'])
+        self.assertNotIn('verifiedPresenceEvents',runtime['receipts']['untouched'])
+        self.assertFalse(runtime['wholeAssessmentCarried'])
 
 
     def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):

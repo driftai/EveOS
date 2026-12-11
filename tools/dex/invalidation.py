@@ -352,7 +352,9 @@ def runtime_receipt_dependencies(execution, current, *, repo=None, commit=None):
     return inputs
 
 
-def runtime_statement_continuity(clause, receipts, prior, current):
+def runtime_statement_continuity(clause, receipts, prior, current, history=None):
+    from cell_review_policy import verified_presence_events
+
     units = {unit:sorted({w['receiptSha256'] for w in finding.get('runtimeWitnesses',[])})
              for unit,finding in clause.get('observations',{}).items() if finding.get('runtimeWitnesses')}
     evidence = {}
@@ -363,13 +365,20 @@ def runtime_statement_continuity(clause, receipts, prior, current):
             continue
         changed = sorted(path for path,oid in deps.items() if prior.get(path,{}).get('oid')!=oid
                          or current.get(path)!=prior[path])
-        evidence[pin] = dict(state='RECHECK_REQUIRED' if changed or added else 'EXACT_INPUT_OBJECTS_UNCHANGED',
-                             changedInputs=changed)
+        events=verified_presence_events(deps,history)
+        state=('RECHECK_REQUIRED' if changed or added else 'CURRENT_APPLICABILITY_REVIEW_REQUIRED' if events
+               else 'EXACT_INPUT_OBJECTS_UNCHANGED')
+        evidence[pin] = dict(state=state,changedInputs=changed)
+        if events:
+            evidence[pin]['verifiedPresenceEvents']=events
         if added:
             evidence[pin]['addedRegisteredInputs'] = added
-    return dict(units={unit:'HAS_UNCHANGED_INPUT_WITNESS'
-                       if any(evidence[pin]['state']=='EXACT_INPUT_OBJECTS_UNCHANGED' for pin in pins)
-                       else 'RECHECK_REQUIRED' for unit,pins in sorted(units.items())},
+    def unit_state(pins):
+        states={evidence[pin]['state'] for pin in pins}
+        return ('HAS_UNCHANGED_INPUT_WITNESS' if 'EXACT_INPUT_OBJECTS_UNCHANGED' in states else
+                'CURRENT_APPLICABILITY_REVIEW_REQUIRED' if 'CURRENT_APPLICABILITY_REVIEW_REQUIRED' in states
+                else 'RECHECK_REQUIRED')
+    return dict(units={unit:unit_state(pins) for unit,pins in sorted(units.items())},
                 receipts=evidence,wholeAssessmentCarried=False)
 
 

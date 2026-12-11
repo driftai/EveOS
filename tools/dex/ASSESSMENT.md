@@ -267,6 +267,11 @@ retire/restore interruption. Optional `--target-ledger PATH SHA256` with
 ordered `--replay-step PACKET SUMMARY_SHA256` binds the exact linear history.
 Same-object restoration requests a current applicability check, not a
 reversal or a carry-forward of the historical point-in-time observation.
+Runtime statement receipts apply this check per exact input set; a
+separate unchanged receipt remains a bounded historical witness.
+If the archived evaluator's source differs, verify the historical packet
+using its exact Git evaluator and pinned parser in isolation. A successful
+historical verification is not a current applicability or admission decision.
 
 For Markdown Dead Code exclusions, compare-cohort also checks the original
 scope fingerprint, exact source object, Markdown role, and any changed

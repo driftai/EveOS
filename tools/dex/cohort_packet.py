@@ -388,7 +388,7 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
         if file_use is not None:
             result['registeredFileUseApplicability']=file_use
         if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
-            result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact)
+            result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact,lifecycle_history)
         link_checks, unverified = [], None
         if path in exact and row['kind'] in ('categorization','documentation-vitality','dead-file') and exact[path] == row['dependencies'].get(path):
             for unit,subject in sorted(clause.get('subjects',{}).items()):
