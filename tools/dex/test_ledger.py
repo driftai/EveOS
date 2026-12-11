@@ -166,7 +166,6 @@ class GitDraftBootstrapContract(unittest.TestCase):
         self.assertIn('Duplicate raw registry path',held.stderr);self.assertFalse(target.exists())
         self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(),original_hash)
 
-
 class GitRetirementContract(unittest.TestCase):
     def test_new_tombstones_bind_exact_retirement_edge(self):
         import json
@@ -231,7 +230,6 @@ class GitRetirementContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Retirement'):
                     reconcile_branches(fx.root,*paths,merged,output)
                 self.assertFalse(output.exists())
-
         fx.git('switch','-q','--detach',right['commit'])
         fx.git('rm','-q','--',native);fx.git('commit','-qm','Remove branch birth')
         fx.write(native,b'export const child = 2;\n');fx.git('add','--',native)
@@ -239,7 +237,6 @@ class GitRetirementContract(unittest.TestCase):
         tip,tree,_=snapshot(fx.root)
         with self.assertRaisesRegex(ValueError,'Active birth path history'):
             branch_active_birth_proofs(fx.root,base,(left,dict(right,commit=tip,tree=tree)))
-
 
 class GitRestorationContract(unittest.TestCase):
     def test_reconcile_accepts_only_continuous_exact_restoration_before_revision(self):
@@ -251,7 +248,6 @@ class GitRestorationContract(unittest.TestCase):
         from ledger_genesis import canonical
         from snapshot import snapshot
         from test_dex import GenesisContract
-
         fx = GenesisContract()
         self.addCleanup(fx.doCleanups)
         fx.setUp()
@@ -282,21 +278,18 @@ class GitRestorationContract(unittest.TestCase):
         paths = [fx.base/(name+'.json') for name in ('base','left','right')]
         for target,data in zip(paths,(base,left,right)):
             target.write_bytes(canonical(data))
-
-        def run(label, witness=()):
+        def run(label, witness=(), ref=merged):
             output = fx.base/label
             result = subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('dex.py')),
                 'reconcile-ledgers','--repo',str(fx.root),'--base-ledger',str(paths[0]),
                 '--left-ledger',str(paths[1]),'--right-ledger',str(paths[2]),
-                '--ref',merged,'--out',str(output),*witness],capture_output=True,text=True)
+                '--ref',ref,'--out',str(output),*witness],capture_output=True,text=True)
             return result,output
-
         def binding(label, draft, side='left'):
             path = fx.base/(label+'.json')
             raw = canonical(draft)
             path.write_bytes(raw)
             return ('--restoration',side,uid,new,str(path),hashlib.sha256(raw).hexdigest())
-
         def advance(label, prior, ref, digest, opts=()):
             output = fx.base/label
             result = subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('dex.py')),
@@ -304,7 +297,6 @@ class GitRestorationContract(unittest.TestCase):
                 '--prior-sha256',digest,'--ref',ref,'--out',str(output),*opts],
                 capture_output=True,text=True)
             return result,output
-
         prior_pin = hashlib.sha256(paths[0].read_bytes()).hexdigest()
         result,output = advance('draft-restore',paths[0],restored_commit,prior_pin,('--restore',uid,new))
         self.assertEqual(result.returncode,0,result.stderr)
@@ -361,7 +353,6 @@ class GitRestorationContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('Pinned artifact hash mismatch',result.stderr+result.stdout)
         self.assertFalse(output.exists())
-
         witness = binding('revival',restored)
         ambiguous = fx.base/'ambiguous-restoration.json'
         ambiguous.write_bytes(canonical(restored).replace(b'{',b'{"records":[],',1))
@@ -427,12 +418,23 @@ class GitRestorationContract(unittest.TestCase):
                 self.assertNotEqual(result.returncode,0)
                 self.assertIn(error,result.stdout+result.stderr)
                 self.assertFalse(output.exists())
+        for recreated in (False, True):
+            fx.git('switch','-q','--detach',restored_commit)
+            if recreated:
+                fx.git('rm','-q','--',new); fx.git('commit','-qm','Remove restoration')
+                fx.write(new,b'export const a = 1;\n'); fx.git('add','--',new); fx.git('commit','-qm','Recreate same bytes')
+            tip,tree,_ = snapshot(fx.root); paths[1].write_bytes(canonical(dict(restored,commit=tip,tree=tree)))
+            fx.git('switch','-q','--detach',right['commit']); fx.git('merge','--no-ff','-qm','Merge same-byte restoration',tip)
+            ref = snapshot(fx.root)[0]; denied,artifact = run(f'no-same-byte-proof-{recreated}',ref=ref)
+            self.assertNotEqual(denied.returncode,0); self.assertFalse(artifact.exists())
+            checked,artifact = run(f'same-byte-proof-{recreated}',witness,ref)
+            self.assertEqual(checked.returncode==0,not recreated,checked.stderr); self.assertEqual(artifact.exists(),not recreated)
+        paths[1].write_bytes(canonical(left))
         bad = dict(base,records=[dict(r,path=new) if r['id']==uid else r for r in base['records']])
         paths[0].write_bytes(canonical(bad))
         result,output = run('altered-retired-path',witness)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('frozen object',result.stdout+result.stderr)
         self.assertFalse(output.exists())
-
 
 if __name__=='__main__':unittest.main(verbosity=2)

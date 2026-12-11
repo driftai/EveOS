@@ -26,7 +26,7 @@ legacy draft comparisons but marks the inputs unpinned. Both routes reject
 ambiguous JSON before validating the ledger. Neither path grants
 identity issuance or admission.
 
-If an exact restoration has already been revised on one side, declare it with
+Declare every restoration on a merge side, even when its bytes are unchanged, with
 `--restoration SIDE ID PATH DRAFT SHA256` (`left` or `right`). The draft check
 requires the pinned intermediate draft to bind the same identity to the
 restoration commit and tree, the common record to match its Git retirement, the

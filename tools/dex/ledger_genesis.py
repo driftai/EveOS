@@ -109,8 +109,8 @@ def restoration_proofs(repo, base, sides, witnesses):
                 raise ValueError('Restoration continuity broken by move, removal or mode change')
         expected = dict(before,path=path,state='active',oid=end['oid'])
         expected.pop('retired')
-        if end!=expected or end['oid']==before['oid']:
-            raise ValueError('Restoration witness does not describe the revised branch record')
+        if end!=expected:
+            raise ValueError('Restoration witness does not describe the active branch record')
         accepted.add(key)
         evidence.append(dict(side=side,id=uid,path=path,retiredCommit=retired,restoredCommit=restored,draftSha256=digest))
     return accepted,evidence
@@ -249,6 +249,11 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     birth_evidence = branch_active_birth_proofs(repo,base,(left,right))
     retirement_evidence = branch_retirement_proofs(repo,base,(left,right))
     verified,proofs = restoration_proofs(repo,base,(left,right),restorations)
+    reserved = {row['id'] for row in base['records'] if row['state']=='retired'}
+    for side,draft in enumerate((left,right)):
+        for row in draft['records']:
+            if row['state']=='active' and row['id'] in reserved and (side,row['id']) not in verified:
+                raise ValueError('Retired identity restoration requires an exact Git witness: '+row['id'])
     ledger,events = reconcile(*histories,commit,tree,entries,verified_restorations=verified)
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):
