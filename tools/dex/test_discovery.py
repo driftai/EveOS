@@ -225,6 +225,20 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(review['membershipRoleChanges']),2)
         self.assertEqual((delta['candidateImpactCount'],delta['semanticReuseApproved']),(0,0))
 
+    def test_observation_catalog_accepts_only_current_reviewed_consumer_and_known_fields(self):
+        from producer_methods import CATALOGS, CONSUMER_REVISIONS, catalog_rule
+        path='tools/dex/qualification_observations.json'
+        spec=CATALOGS[path]; owner=spec[0]
+        body=dict(schema='eveos.dex.qualification-observations.v1',fixtures={'sample':{'gate':'example'}})
+        documents={path:[json.dumps(body)],owner:[Path(path).name]}
+        exact={owner:{'oid':CONSUMER_REVISIONS[owner]}}
+        self.assertIsNotNone(catalog_rule(path,spec,documents,exact))
+        stale={owner:{'oid':'3563f327ea6b328e7fadf6b29dc4b4ee191bba90'}}
+        self.assertIsNone(catalog_rule(path,spec,documents,stale))
+        body['fixtures']['sample']['unreviewedResponsibility']=True
+        documents[path]=[json.dumps(body)]
+        self.assertIsNone(catalog_rule(path,spec,documents,exact))
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch

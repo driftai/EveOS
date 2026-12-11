@@ -19,8 +19,8 @@ DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/mar
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
-    'tools/fixtures/run.py':'a63bcfdf476b9d26b9cf85eaed033bbf56906b15',
-    'tools/dex/qualification_evidence.py':'3563f327ea6b328e7fadf6b29dc4b4ee191bba90',
+    'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
+    'tools/dex/qualification_evidence.py':'561d41b18f704f52177482903b1f5e60d35f5d8f',
     'tools/qualification/eveos_qualification_manifest.py':'4c3277ee5edd9bb106cf342631c58dcc891615e8',
 }
 ROW_FIELDS = {
