@@ -233,6 +233,11 @@ The evidence summary also binds the running intake, route resolver and report
 adapter by normalized SHA-256 and compares them with the assessed Git objects.
 A newer interpretation of sealed older evidence is explicitly cross-revision;
 it does not replace historical qualification or renew that assessment.
+When an instrumented native-selection receipt contains request containment,
+the reader rechecks the mounted routes and phase counters through the exact
+fixture owners. It reports only intercepted browser HTTP decisions. Missing
+exact fixture owners leave this observation unverified; older count-only
+receipts do not acquire a containment claim.
 
 ## Cohort review and admission
 

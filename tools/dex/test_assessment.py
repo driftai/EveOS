@@ -1,7 +1,53 @@
 import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from assessment import assess
 from interconnectivity import build
+
+
+class BrowserContainmentEvidenceTests(unittest.TestCase):
+    def test_containment_reuses_exact_fixture_owners_without_renewing_coverage(self):
+        from browser_execution_evidence import DRIVER, native_request_containment
+        from cohort_populations import INVENTORY, ROUTE_POLICY, storage_inventory
+        from snapshot import git
+
+        source = Path(__file__).resolve().parents[2]
+        with TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            git(repo, 'init', '--template=')
+            exact = {}
+            for name in (DRIVER, ROUTE_POLICY, INVENTORY):
+                dst = repo / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes((source / name).read_bytes())
+                oid = git(repo, 'hash-object', '-w', name).decode().strip()
+                exact[name] = dict(path=name, mode='100644', oid=oid)
+            fixture, inventory = storage_inventory(repo, exact)
+            lane = 'selection-native'
+            order = sum(fixture.browser_script_phases(inventory, lane), [])
+            labels = ['main', 'cold-restart', 'cold-knowledge-resume', 'cold-audio-interrupt',
+                      'cold-audio-resume', 'cold-archive-cold']
+            phases = [dict(label=label, continued=len(order)+1, blocked=0) for label in labels]
+            report = dict(lane=lane, initialization=dict(scriptOrder=order,
+                          dependencies=dict(idb=True, probe=True, modules=True, core=True, store=True)),
+                          statementExecution=dict(phases=[dict(label=label) for label in labels]),
+                          requestContainment=dict(schema=1, scope='intercepted-browser-http', phases=phases))
+            binding = dict(lane=lane, entries=list(exact.values()))
+            self.assertEqual(native_request_containment(repo,binding,report),
+                             dict(scope='INTERCEPTED_BROWSER_HTTP_ONLY',driverObject=exact[DRIVER]['oid'],phases=phases))
+            for broken in ('order','count','outside','lane'):
+                with self.subTest(broken=broken), self.assertRaisesRegex(ValueError,'containment'):
+                    bad = copy.deepcopy(report)
+                    if broken == 'order': bad['initialization']['scriptOrder'].pop()
+                    if broken == 'count': bad['requestContainment']['phases'].pop()
+                    if broken == 'outside': bad['requestContainment']['phases'][0]['blocked'] = 1
+                    if broken == 'lane': bad['lane'] = 'store'
+                    native_request_containment(repo,binding,bad)
+            (repo / DRIVER).write_text('# different assessed fixture owner\n',encoding='utf-8')
+            exact[DRIVER]['oid'] = git(repo,'hash-object','-w',DRIVER).decode().strip()
+            self.assertEqual(native_request_containment(repo,binding,report),
+                             dict(scope='UNVERIFIED_EXACT_FIXTURE_OWNER_UNAVAILABLE'))
 
 
 def fixture():

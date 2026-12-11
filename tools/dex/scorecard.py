@@ -116,7 +116,7 @@ def fixture_observations(repo, ledger, binding):
         from eveos_storage_fixture_inputs import bind_browser_inputs
     finally:
         sys.path.pop(0)
-    from browser_execution_evidence import fixture_intake_identity, named_outcomes
+    from browser_execution_evidence import fixture_intake_identity, named_outcomes, native_request_containment
     from cohort_populations import BROWSER_CONTRACTS
     registry = None
     rows, findings = defaultdict(list), []
@@ -149,7 +149,8 @@ def fixture_observations(repo, ledger, binding):
                 if registry is None:
                     registry = json.loads(git(repo,'show',commit+':'+BROWSER_CONTRACTS),object_pairs_hook=unique_fields)
                 named['namedBrowserOutcomes'] = named_outcomes(raw_report,definition['lane'],
-                    registry[definition['lane']],definition['expected'])
+                    registry[definition['lane']],definition['expected'],
+                    containment=lambda receipt: native_request_containment(repo,binding,receipt))
             else:
                 observation['browserDetail']='DETAIL_NOT_AVAILABLE'
         findings.append(dict(observation,environment=environment,directInputCount=len(binding['entries']),**named))

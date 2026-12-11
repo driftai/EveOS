@@ -1,5 +1,6 @@
 """Convert qualified browser fixture reports into revision-bound statement evidence."""
 from collections import defaultdict
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from snapshot import git
 FIXTURE = 'storage-browser'
 POLICY = 'tools/dex/browser_execution_evidence.py'
 CATALOG = 'tools/fixtures/catalog.json'
+DRIVER = 'tools/fixtures/storage/drive.py'
 
 
 def inventory(repo, commit, lanes):
@@ -56,7 +58,32 @@ def fixture_intake_identity(repo, commit):
                 digestNormalization='LF',evaluators=rows)
 
 
-def named_outcomes(raw, lane, expected_names, expected_count):
+def native_request_containment(repo, binding, report):
+    """Revalidate optional browser-only proof through its existing source owners."""
+    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator, storage_inventory
+
+    lane = 'selection-native'
+    require(report.get('lane') == binding.get('lane') == lane, 'Unexpected native request containment lane')
+    exact = {row['path']: row for row in binding['entries']}
+    try:
+        path = require_evaluator(repo, exact, DRIVER)
+        fixture, registered = storage_inventory(repo, exact)
+    except PopulationEvaluatorUnavailable:
+        return dict(scope='UNVERIFIED_EXACT_FIXTURE_OWNER_UNAVAILABLE')
+    spec = spec_from_file_location('dex_exact_storage_browser_driver', path)
+    driver = module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    try:
+        fixture.check_browser_initialization(registered, lane, report['initialization'])
+        driver.check_native_request_containment(report)
+    except (KeyError, TypeError, AttributeError, RuntimeError) as error:
+        raise ValueError('Invalid native request containment witness') from error
+    phases = [dict(label=phase['label'], continued=phase['continued'], blocked=phase['blocked'])
+              for phase in report['requestContainment']['phases']]
+    return dict(scope='INTERCEPTED_BROWSER_HTTP_ONLY', driverObject=exact[DRIVER]['oid'], phases=phases)
+
+
+def named_outcomes(raw, lane, expected_names, expected_count, *, containment=None):
     """Present reported case names in their phases, not as semantic coverage."""
     report = json.loads(raw,object_pairs_hook=unique_fields)
     require(isinstance(report,dict) and report.get('lane')==lane and report.get('pageErrors')==[],
@@ -82,7 +109,10 @@ def named_outcomes(raw, lane, expected_names, expected_count):
     registered = named['main'] + (named.get('reload',[]) if lane=='selection-native' else [])
     require(registered==expected_names and sum(map(len,named.values()))==expected_count,
             'Browser outcome names or observation count differ')
-    return dict(phases=named, scope='REPORTED_CASES_ONLY')
+    result = dict(phases=named, scope='REPORTED_CASES_ONLY')
+    if 'requestContainment' in report and containment is not None:
+        result['requestContainment'] = containment(report)
+    return result
 
 
 def running_text(raw, digest):
