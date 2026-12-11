@@ -272,6 +272,10 @@ separate unchanged receipt remains a bounded historical witness.
 If the archived evaluator's source differs, verify the historical packet
 using its exact Git evaluator and pinned parser in isolation. A successful
 historical verification is not a current applicability or admission decision.
+On `compare-cohort`, opt in with `--historical-evaluator` and use the full
+packet commit as `--ref`. The separate native evaluator must reproduce the
+original packet hash before the current comparator reads its pinned scope and
+receipts. Failed verification produces no comparison.
 
 For Markdown Dead Code exclusions, compare-cohort also checks the original
 scope fingerprint, exact source object, Markdown role, and any changed

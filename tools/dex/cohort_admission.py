@@ -189,6 +189,64 @@ def write_result(target, content):
                     'Existing cohort record differs')
 
 
+def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parser, scratch_parent):
+    """Recompute evidence with its exact historical Git owner before current comparison."""
+    import hashlib
+    import io
+    import subprocess
+    import sys
+    import tarfile
+    from pathlib import Path
+    from runtime_statement_evidence import read_receipts
+    from snapshot import snapshot
+
+    repo,ledger,directory=(Path(p).resolve() for p in (repo,ledger,directory))
+    packet=read_json(directory/'packet.json',digest)
+    commit,tree,entries=snapshot(repo,ref)
+    require((ref,commit,tree)==(packet['commit'],packet['commit'],packet['tree']),
+            'Historical verification needs the exact full packet commit and tree')
+    require(not any(p.is_relative_to(repo) for p in (ledger,directory)),
+            'Historical evidence must be outside the checkout')
+    support='tools/smoke/first_party_file_size_smoke.js'
+    expected={e.path:e for e in entries if e.path.startswith('tools/dex/') or e.path==support}
+    blob_hash=hashlib.sha1 if len(commit)==40 else hashlib.sha256
+    archive_bytes=git(repo,'archive','--format=tar',commit,'tools/dex',support)
+    with tempfile.TemporaryDirectory(prefix='.dex-historical-',dir=scratch_parent) as temporary:
+        stage=Path(temporary)
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
+            members=archive.getmembers()
+            names=[m.name for m in members if m.isfile()]
+            require(all(m.isfile() or m.isdir() for m in members) and sorted(names)==sorted(expected),
+                    'Historical evaluator export differs from the tracked file inventory')
+            for member in members:
+                if not member.isfile():
+                    continue
+                raw=archive.extractfile(member).read()
+                require(blob_hash(f'blob {len(raw)}\0'.encode()+raw).hexdigest()==expected[member.name].oid,
+                        'Historical evaluator export does not match Git: '+member.name)
+            archive.extractall(stage,filter='data')
+        entry=stage/'tools/dex/dex.py'
+        verified=stage/'verified.json'
+        runner='import runpy,sys; from pathlib import Path; p=sys.argv.pop(1); sys.path.insert(0,str(Path(p).parent)); runpy.run_path(p,run_name="__main__")'
+        command=[sys.executable,'-I','-B','-c',runner,str(entry),'verify-cohort','--repo',str(repo),
+                 '--ref',commit,'--ledger',str(ledger),'--packet',str(directory),'--packet-sha256',digest,'--out',str(verified)]
+        if flow_parser is not None:
+            command.extend(['--flow-parser',str(flow_parser.resolve())])
+        try:
+            execution=subprocess.run(command,cwd=stage,capture_output=True,text=True,timeout=120)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError('Exact historical evaluator timed out; no comparison was made') from error
+        require(execution.returncode==0,'Exact historical evaluator refused: '+execution.stderr.strip()[-1200:])
+        require(read_json(verified,digest)==packet,'Historical evaluator result differs from the pinned packet')
+    scope=read_json(directory/'scope.json',packet['scopeSha256'])
+    pins=packet.get('executionReceipts',[])
+    from cell_review import HEX
+    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
+            'Invalid execution receipt digest')
+    execution=read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    return packet,scope,execution
+
+
 def compare_history(repo, target, old_path, old_pin, target_ledger, steps):
     from collections import defaultdict
     from ledger_branch_replay import bind_linear_range
@@ -229,13 +287,20 @@ def cli(args):
                         args.receipt,args.receipt_sha256,flow_parser=args.flow_parser)
     else:
         if args.command=='compare-cohort':
-            packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
+            if args.historical_evaluator:
+                scratch=external(args.out,args.repo).parent
+                packet,scope,execution=verify_historical_cohort(*bundle,flow_parser=args.flow_parser,scratch_parent=scratch)
+            else:
+                packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
             history=None
             if args.replay_step or args.target_ledger:
                 require(args.replay_step and args.target_ledger,'Cohort replay requires ordered steps and an exact target ledger pin')
                 history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
             result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
                                    execution=execution,lifecycle_history=history)
+            if args.historical_evaluator:
+                result['historicalVerification']=dict(commit=packet['commit'],tree=packet['tree'],packetSha256=args.packet_sha256,
+                    scopeSha256=packet['scopeSha256'],executionReceiptCount=len(execution),currentAuthorityCarried=False)
         else:
             packet,scope = verified_packet(*bundle,flow_parser=args.flow_parser)
             result = inspect(packet,scope,args.packet_sha256) if args.command=='inspect-cohort' else packet
@@ -269,6 +334,8 @@ def add_arguments(sub):
             cmd.add_argument('--clause',action='append',choices=sorted(CLAUSES),default=[])
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
+            cmd.add_argument('--historical-evaluator',action='store_true',
+                             help='Isolate and verify the exact pinned historical Git evaluator before comparing')
             cmd.add_argument('--target-ledger',nargs=2,metavar=('PATH','SHA256'))
             cmd.add_argument('--replay-step',action='append',nargs=2,default=[],metavar=('PACKET','SUMMARY_SHA256'))
         if name in ('admit-cohort','register-admission-cohort','replay-admission-cohort'):

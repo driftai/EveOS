@@ -24,6 +24,42 @@ class PinnedReviewContract(unittest.TestCase):
         for kind in sorted(CLAUSES):
             self.observe(self.entries[0],kind,['PASS']*17+['FAIL']*3)
 
+    def test_historical_evaluator_refuses_substituted_git_source(self):
+        import io
+        import tarfile
+        from unittest import mock
+        from cohort_admission import verify_historical_cohort
+        from test_dex import GenesisContract
+        from snapshot import snapshot
+
+        fixture=GenesisContract()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        sources={'tools/dex/dex.py':b'pass\n','tools/dex/support.py':b'approved = True\n',
+                 'tools/smoke/first_party_file_size_smoke.js':b'// tracked size policy\n'}
+        for path,content in sources.items():
+            fixture.write(path,content)
+        fixture.git('add','--',*sources)
+        fixture.git('commit','-qm','Pin historical evaluator and its supporting source')
+        commit,tree,_=snapshot(fixture.root)
+        archive=io.BytesIO()
+        with tarfile.open(fileobj=archive,mode='w') as handle:
+            for path,content in sources.items():
+                if path.endswith('/support.py'):
+                    content=b'approved = False\n'
+                member=tarfile.TarInfo(path)
+                member.size=len(content)
+                handle.addfile(member,io.BytesIO(content))
+        packet=fixture.base/'historical-packet'
+        packet.mkdir()
+        raw=canonical(dict(commit=commit,tree=tree))
+        (packet/'packet.json').write_bytes(raw)
+        with mock.patch('cohort_admission.git',return_value=archive.getvalue()):
+            with self.assertRaisesRegex(ValueError,'does not match Git: tools/dex/support.py'):
+                verify_historical_cohort(fixture.root,commit,fixture.base/'ledger.json',packet,sha(raw),
+                                         flow_parser=None,scratch_parent=fixture.base)
+        self.assertFalse(list(fixture.base.glob('.dex-historical-*')))
+
     def test_structural_contracts_keep_native_size_and_semantic_evidence_separate(self):
         from cohort_packet import bind_population
         from cohort_populations import STRUCTURAL_CONTRACTS, Populations
