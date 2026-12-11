@@ -25,7 +25,7 @@ For a reviewed source-based proposal, use scorecard's
 `context` label, and separate `basis` and `limits` excerpts (`line` and
 exact `text`). A source match preserves evidence and the exclusion together;
 it does not authenticate the proposal, traverse it as a runtime context or
-establish applicability for a whole clause. A Python proposal may also expose a registered entry candidate when the exact package command, same-directory import and written call agree. That bounded bridge is not a context membership or execution claim. `advisory-cell` and
+establish applicability for a whole clause. A Python proposal may also expose a registered entry candidate when the exact package command, same-directory import and written call agree. That bounded bridge is not a context membership or execution claim. Across snapshots with comparable projections, changed caller or registration evidence reopens the bound proposal; unavailable projection is not a removed relationship. `advisory-cell` and
 `advisory-impact` surface the exact mounts and proposal exclusions side by
 side as review inputs, not as a test prescription or removal decision.
 `compare-advisory` compares registered mounts and lane declarations only when

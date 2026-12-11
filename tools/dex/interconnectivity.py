@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 from invalidation import index
 
 SCHEMA = 'eveos.dex.interconnectivity.v1'
+ENGINEERING_ENTRY_EVIDENCE = 'DIRECT_REGISTERED_PYTHON_WRITTEN_CALL_V1'
 KINDS = {'js-module-candidate', 'python-import-candidate', 'literal-reference-candidate', 'global-function-call-candidate'}
 MAX_MEMBERSHIPS = 2_000_000
 MAX_VISITS = 10_000_000
@@ -239,7 +240,7 @@ def source_context_entry_candidates(repo, rows, reports, edges, roles):
                         kind='REGISTERED_PYTHON_ENTRY_WITH_WRITTEN_CALL_CANDIDATE',authority='NOT_ASSERTED',execution='NOT_INFERRED')
 
 
-def attach_source_responsibilities(repo, view, rows, binding, edges=(), roles=()):
+def attach_source_responsibilities(repo, view, rows, binding, edges=None, roles=None):
     """Bind a scoped capability proposal to immutable source, without authority."""
     from cell_review import ARTIFACT_NAME, require
     from cell_review_policy import read_json
@@ -286,6 +287,8 @@ def attach_source_responsibilities(repo, view, rows, binding, edges=(), roles=()
         if key in entries:
             report['engineeringEntryCandidates'] = entries[key]
     view['sourceResponsibilityEvidence'] = dict(sha256=pin,claims=reports,authority='NOT_ASSERTED')
+    if edges is not None and roles is not None:
+        view['sourceResponsibilityEvidence']['engineeringEntryProjection'] = ENGINEERING_ENTRY_EVIDENCE
     return dict(sha256=pin,claims=len(reports),authority='NOT_ASSERTED')
 
 
@@ -323,6 +326,8 @@ def compare_source_responsibilities(repo, before, after):
         return {field:present(claim[field]) for field in ('basis','limits')}
 
     old,new = anchored(before),anchored(after)
+    comparable = all(view.context_view.get('sourceResponsibilityEvidence',{}).get('engineeringEntryProjection')
+                     ==ENGINEERING_ENTRY_EVIDENCE for view in (before,after))
     new_by_context = defaultdict(list)
     for cid,name in new.keys()-old.keys():
         new_by_context[name].append(cid)
@@ -335,6 +340,7 @@ def compare_source_responsibilities(repo, before, after):
         same = identity(a)==identity(b)
         reasons = []
         matches = {}
+        engineering = 'PROJECTION_UNAVAILABLE'
         if not prior:
             state = 'NEW_EXACT_PROPOSAL_REVIEW'
             reasons.append('new-proposal')
@@ -346,6 +352,11 @@ def compare_source_responsibilities(repo, before, after):
                 reasons.append('source-binding-changed')
             if any(prior[field]['line']!=fresh[field]['line'] for field in ('basis','limits')):
                 reasons.append('source-anchor-moved')
+            if comparable:
+                changed = prior.get('engineeringEntryCandidates',[])!=fresh.get('engineeringEntryCandidates',[])
+                engineering = 'SUPPORT_CHANGED' if changed else 'SUPPORT_UNCHANGED'
+                if changed:
+                    reasons.append('registered-written-call-evidence-changed')
             state = 'CURRENT_REBOUND_PROPOSAL_REVIEW' if reasons else 'EXACT_PROPOSAL_CONTINUES'
         elif b is None:
             state = 'HISTORICAL_CELL_RETIRED'
@@ -365,7 +376,7 @@ def compare_source_responsibilities(repo, before, after):
         if reasons:
             rechecks.add(cid)
         changes.append(dict(cell=cid,context=name,state=state,reasons=reasons,prior=prior,current=fresh,
-                            currentPath=b['path'] if b else None,anchorMatches=matches,
+                            currentPath=b['path'] if b else None,anchorMatches=matches,engineeringEntryComparison=engineering,
                             otherCurrentProposalCells=possible))
     return dict(state='PROPOSALS_COMPARED' if changes else 'NO_EXACT_PROPOSALS_TO_COMPARE',
                 proposals=changes,reassessmentCandidates=sorted(rechecks),authority='NOT_ASSERTED',

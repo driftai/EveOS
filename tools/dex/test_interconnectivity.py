@@ -91,6 +91,43 @@ class ContextTests(unittest.TestCase):
         body['selector']+=b'def plan():\n    return None\n'
         self.assertEqual(checked(),[])
 
+    def test_engineering_evidence_change_reopens_only_the_same_proposal(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from interconnectivity import compare_source_responsibilities
+
+        selector=dict(path='tools/selector.py',revision='same-selector',mode='100644')
+        peer=dict(path='tools/guide.md',revision='same-guide',mode='100644')
+        def claim(cid,row,name,bridge=None):
+            result=dict(**row,cell=cid,context=name,state='SOURCE_ANCHORED_PROPOSAL_ONLY',
+                        basis=dict(line=1,text='Proposed planning responsibility.'),
+                        limits=dict(line=2,text='No membership authority.'))
+            if bridge:
+                result['engineeringEntryCandidates']=[bridge]
+            return result
+        def view(bridge, supported=True):
+            report=dict(authority='NOT_ASSERTED',claims=[claim('selector',selector,'planning',bridge),
+                                                         claim('guide',peer,'guide')])
+            if supported:
+                report['engineeringEntryProjection']='DIRECT_REGISTERED_PYTHON_WRITTEN_CALL_V1'
+            return SimpleNamespace(rows=dict(selector=selector,guide=peer),context_view=dict(sourceResponsibilityEvidence=report))
+        def compare(old,new):
+            return compare_source_responsibilities(Path('.'),old,new)
+        bridge=dict(rootCell='cli',rootRevision='initial-cli',rootCommands=[dict(script='qualify',registration='pin')])
+        self.assertEqual(compare(view(bridge),view(bridge))['reassessmentCandidates'],[])
+        for change in (dict(bridge,rootRevision='edited-cli'),dict(bridge,rootCommands=[]),None):
+            with self.subTest(change=change):
+                result=compare(view(bridge),view(change))
+                self.assertEqual(result['reassessmentCandidates'],['selector'])
+                item=next(r for r in result['proposals'] if r['cell']=='selector')
+                self.assertIn('registered-written-call-evidence-changed',item['reasons'])
+                self.assertFalse(result['membershipCarried'])
+                self.assertFalse(result['wholeAssessmentCarried'])
+        legacy=compare(view(None,supported=False),view(bridge))
+        self.assertEqual(legacy['reassessmentCandidates'],[])
+        row=next(r for r in legacy['proposals'] if r['cell']=='selector')
+        self.assertEqual(row['engineeringEntryComparison'],'PROJECTION_UNAVAILABLE')
+
     def test_advisory_applicability_keeps_limits_and_drops_stale_claims(self):
         from advisory_query import View
         v=View.__new__(View)
