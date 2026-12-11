@@ -125,7 +125,9 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
         for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py',
-                     'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py'):
+                     'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py',
+                     'tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py',
+                     'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py'):
             with self.subTest(path=path):
                 gates,metadata = runner.affected_plan_for_files([path],'fixture')
                 self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
