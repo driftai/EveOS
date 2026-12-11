@@ -1,21 +1,27 @@
 """Synthetic controls for signature separation and atomic admission replay."""
 from contextlib import closing
+import errno
+import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from admission_registry import NAMESPACES, persist, verify_signatures
+from admission_registry import NAMESPACES, persist, register, verify_registration, verify_signatures
 from cell_review import canonical, sha
 
 
-def signed_registry_fixture(root, result, contents):
+def signed_registry_fixture(root, result, contents, *, registration=register):
     """Run the production signature and persistence paths with ephemeral test keys."""
     signatures, rules = {}, []
+    names = dict(producer='packet.json',reviewer='review.json',admitter='authority.json')
     for role,namespace in NAMESPACES.items():
-        key, artifact = root/role,root/(role+'.json')
+        key, artifact = root/role,root/names[role]
         subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True,capture_output=True)
         public = ' '.join(key.with_suffix('.pub').read_text('ascii').split()[:2])
         rules.append(f'{result[role]} namespaces="{namespace}" {public}\n')
@@ -31,11 +37,20 @@ def signed_registry_fixture(root, result, contents):
     identity=canonical(dict(schema='eveos.dex.registry-anchor.v1',registryId='fixture-registry',
                             registryPath=str(registry),allowedSignersSha256=signer_pin))
     anchor.write_bytes(identity)
-    retained={}
-    proof=verify_signatures(result,contents,allowed,signer_pin,signatures,retained=retained)
-    registered=persist(registry,result,proof,anchor=identity,expected_head='EMPTY',retained=retained)
-    trust=(registry,anchor,sha(identity),allowed,signer_pin,registered['registryReceiptSha256'])
-    return dict(result,**registered),trust
+    out=root/'export.json'
+    repo=root/'isolated-source'
+    repo.mkdir()
+    args=SimpleNamespace(repo=repo,packet=root,review_evidence=root,authority=root/names['admitter'],
+        **{role+'_signature':path for role,path in signatures.items()},registry=registry,out=out,
+        registry_anchor=anchor,registry_anchor_sha256=sha(identity),allowed_signers=allowed,
+        allowed_signers_sha256=signer_pin,expected_registry_head='EMPTY')
+    exported_pin=registration(args,result)
+    body=out.read_bytes()
+    if sha(body)!=exported_pin:
+        raise AssertionError('Synthetic registry export differs from its receipt')
+    exported=json.loads(body)
+    trust=(registry,anchor,sha(identity),allowed,signer_pin,exported['registryReceiptSha256'])
+    return exported,trust
 
 
 class AdmissionRegistryTest(unittest.TestCase):
@@ -77,6 +92,51 @@ class AdmissionRegistryTest(unittest.TestCase):
             aliased = pin(dict(public,admitter=public['producer']))
             with self.assertRaisesRegex(ValueError,'distinct signing keys'):
                 verify_signatures(result,contents,trust,aliased,dict(signatures,admitter=root/'alias.txt.sig'))
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH is unavailable')
+    def test_registration_recovers_export_failure_and_lost_acknowledgment(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            contents={role:('disposable exact '+role).encode() for role in NAMESPACES}
+            pins=dict(producer='packetSha256',reviewer='reviewSha256',admitter='authoritySha256')
+            result={key:sha(contents[role]) for role,key in pins.items()}
+            result.update({role:'fixture-'+role for role in NAMESPACES})
+            result.update(commit='b'*40,cells=[dict(id='fixture-cell',revision='a'*40)])
+            link=os.link
+
+            def interrupted_then_retry(args,expected):
+                def state():
+                    with closing(sqlite3.connect(args.registry)) as db:
+                        return db.execute('SELECT receipt,predecessor FROM ancestry').fetchall()
+                unavailable=OSError(errno.ENOTSUP,'Synthetic hard links unavailable')
+                with patch('cohort_admission.os.link',side_effect=unavailable), self.assertRaises(OSError) as refusal:
+                    register(args,expected)
+                self.assertIs(refusal.exception,unavailable)
+                self.assertFalse(args.out.exists())
+                self.assertEqual(list(root.glob('.dex-cohort-*')),[])
+                prior=state()
+                self.assertEqual(len(prior),1)
+                self.assertEqual(prior[0][1],'EMPTY')
+
+                def publish_without_ack(source,target):
+                    link(source,target)
+                    raise InterruptedError('Synthetic acknowledgment lost after publication')
+
+                with patch('cohort_admission.os.link',side_effect=publish_without_ack):
+                    with self.assertRaisesRegex(InterruptedError,'acknowledgment lost'):
+                        register(args,expected)
+                original=args.out.read_bytes()
+                identity=args.out.stat()
+                self.assertEqual(json.loads(original)['registryReceiptSha256'],prior[0][0])
+                self.assertEqual(register(args,expected),sha(original))
+                self.assertTrue(os.path.samestat(identity,args.out.stat()))
+                self.assertEqual(args.out.read_bytes(),original)
+                self.assertEqual(state(),prior)
+                self.assertEqual(list(root.glob('.dex-cohort-*')),[])
+                return sha(original)
+
+            exported,trust=signed_registry_fixture(root,result,contents,registration=interrupted_then_retry)
+            verify_registration(result,exported,trust)
 
     def test_atomic_idempotence_and_cross_output_conflict(self):
         with TemporaryDirectory() as directory:
