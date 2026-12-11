@@ -119,11 +119,50 @@ def include_historical_contract_peers(view, result, active):
     return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
                 historicalPeerReviewSubsystems=sorted(peer_subsystems))
 
+def include_staged_delegation_rechecks(repo, view, delta, result):
+    """Use exact staged objects for historical delegation leads, not test execution or admission."""
+    from advisory_health import merge_review_reassessments
+    from advisory_source import written_delegation_rechecks
+    from role_obligations import recorded_registration_roles, registrations, written_delegation_role_recheck
+    if not delta or not getattr(view,'rows',None):
+        return result
+    current=dict(view.rows)
+    for event in result['events']:
+        cid,path=event['id'],event['path']
+        if event['kind']=='retirement-proposal':
+            current.pop(cid,None)
+        else:
+            obj=delta[path]
+            current[cid]=dict(id=cid,path=path,revision=obj['newOid'],mode=obj['newMode'])
+    compare_roles=None
+    if obj:=delta.get('package.json'):
+        def staged_roles():
+            if obj['status']=='D':
+                return []
+            oid=obj['newOid']
+            if obj['newMode'] not in ('100644','100755') or int(git(repo,'cat-file','-s',oid))>1024*1024:
+                return None
+            paths={r['path']:r for r in current.values()}
+            raw=git(repo,'cat-file','blob',oid)
+            try:
+                return registrations(raw,paths['package.json'],paths)[0]
+            except (ValueError,AttributeError):
+                return None
+        compare_roles=written_delegation_role_recheck(lambda:recorded_registration_roles(view),staged_roles)
+    changes=list(written_delegation_rechecks(view.rows,current,role_recheck=compare_roles))
+    if not changes:
+        return result
+    candidates=merge_review_reassessments(result['affectedCandidates'],changes,exact_reasons=True)
+    subsystems={view.rows[c]['subsystem'] for c,_,_ in changes}
+    return dict(result,affectedCandidates=candidates,affectedCandidateCount=len(candidates),
+                reviewSubsystems=sorted(set(result['reviewSubsystems'])|subsystems))
+
 
 def preview_index(repo, view, base, tree, *, reserved=()):
     delta=index_delta(repo,base)
     out=plan_delta(view,delta,lambda oid: git(repo,'cat-file','blob',oid),
                    lambda oid:int(git(repo,'cat-file','-s',oid)),base=base,tree=tree,reserved=reserved)
+    out=include_staged_delegation_rechecks(repo,view,delta,out)
     require(index_delta(repo,base)==delta and git(repo,'rev-parse','HEAD').decode().strip()==base,
             'Index or HEAD changed during preview')
     from advisory_health import merge_review_reassessments, staged_review_reassessments

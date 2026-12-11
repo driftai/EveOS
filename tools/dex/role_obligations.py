@@ -89,6 +89,50 @@ def registrations(raw, manifest, bypath):
     return sorted(unique.values(), key=lambda r: r['fingerprint']), stats
 
 
+def command_roles(repo, entries, graph):
+    manifest = next((entry for entry in entries if entry.path=='package.json'),None)
+    if manifest is None:
+        return [], None
+    require(manifest.kind=='blob' and manifest.mode in ('100644','100755')
+            and 0 < manifest.size <= 1024*1024, 'Scorecard command manifest is unavailable')
+    raw = git(repo,'cat-file','blob',manifest.oid)
+    require(len(raw)==manifest.size, 'Truncated scorecard command manifest')
+    paths = {node['path']:dict(node,revision=node['oid']) for node in graph['nodes']}
+    return registrations(raw,paths[manifest.path],paths)
+
+def recorded_registration_roles(view):
+    from cell_review import unique_fields
+    name='registered-roles.json'
+    if name in view.summary.get('artifactHashes',{}):
+        return json.loads(view.artifact(name),object_pairs_hook=unique_fields)
+
+def written_delegation_role_recheck(before, after):
+    """Compare the exact old registrations to a measured successor role census."""
+    from functools import lru_cache
+    @lru_cache(maxsize=2)
+    def roles(previous):
+        result=(before if previous else after)()
+        return None if result is None else [r for r in result
+            if r['kind']=='EXPLICIT_NPM_REGISTRATION' and r['runtime']=='node']
+    def role_recheck(parent, witnesses):
+        older=roles(True)
+        if older is None:
+            return 'historical-written-delegation-registration-unavailable'
+        exact={(w['fingerprint'],w['script'],w['manifestRevision']) for w in witnesses}
+        expected=[r for r in older if (r['targetId'],r['targetRevision'])==(parent['id'],parent['revision'])
+                  and (r['fingerprint'],r['script'],r['manifestRevision']) in exact]
+        if not expected:
+            return None
+        newer=roles(False)
+        if newer is None:
+            return 'historical-written-delegation-registration-unavailable'
+        key=lambda r:(r['script'],r['ordinal'],r['targetId'],r['targetRevision'])
+        if {key(r) for r in expected}-{key(r) for r in newer}:
+            return 'historical-written-delegation-registration-recheck'
+        return None
+
+    return role_recheck
+
 CAPTURE='tools/dex/qualification_capture.py'
 OPERATOR_SCRIPT=re.compile(r'\./tools/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1')
 OPERATOR_FLAG=re.compile(r'-[A-Za-z][A-Za-z0-9]*')

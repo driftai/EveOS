@@ -294,37 +294,22 @@ def written_delegation_rechecks(prior, current, *, role_recheck=None):
             yield cid,child['path'],tuple(sorted(reasons))
 
 def compare_written_delegations(before, after):
-    """Review exact registration roles independently of the wrapper's source tuple."""
-    from cell_review import unique_fields
-    from functools import lru_cache
+    from role_obligations import recorded_registration_roles, written_delegation_role_recheck
+    roles=written_delegation_role_recheck(lambda:recorded_registration_roles(before),
+                                        lambda:recorded_registration_roles(after))
+    return written_delegation_rechecks(before.rows,after.rows,role_recheck=roles)
 
-    @lru_cache(maxsize=2)
-    def roles(previous):
-        view=before if previous else after
-        name='registered-roles.json'
-        if name not in view.summary.get('artifactHashes',{}):
-            return None
-        return [r for r in json.loads(view.artifact(name),object_pairs_hook=unique_fields)
-                if r['kind']=='EXPLICIT_NPM_REGISTRATION' and r['runtime']=='node']
-
-    def role_recheck(parent, witnesses):
-        older=roles(True)
-        if older is None:
-            return 'historical-written-delegation-registration-unavailable'
-        exact={(w['fingerprint'],w['script'],w['manifestRevision']) for w in witnesses}
-        expected=[r for r in older if (r['targetId'],r['targetRevision'])==(parent['id'],parent['revision'])
-                  and (r['fingerprint'],r['script'],r['manifestRevision']) in exact]
-        if not expected:
-            return None
-        newer=roles(False)
-        if newer is None:
-            return 'historical-written-delegation-registration-unavailable'
-        key=lambda r:(r['script'],r['ordinal'],r['targetId'],r['targetRevision'])
-        if {key(r) for r in expected}-{key(r) for r in newer}:
-            return 'historical-written-delegation-registration-recheck'
-        return None
-
-    return written_delegation_rechecks(before.rows,after.rows,role_recheck=role_recheck)
+def include_written_delegation_impact(impact, predecessor, graph, roles):
+    """Surface endpoint leads without feeding them back into graph propagation or gate routing."""
+    from role_obligations import recorded_registration_roles, written_delegation_role_recheck
+    from advisory_health import merge_review_reassessments
+    current={n['id']:dict(n,revision=n['oid']) for n in graph['nodes']}
+    compare_roles=written_delegation_role_recheck(lambda:recorded_registration_roles(predecessor),lambda:roles)
+    changes=list(written_delegation_rechecks(predecessor.rows,current,role_recheck=compare_roles))
+    if not changes:
+        return impact
+    return dict(impact,completeness='UNPROVEN',candidates=merge_review_reassessments(impact['candidates'],changes,exact_reasons=True),
+                reviewSubsystems=sorted(set(impact['reviewSubsystems'])|{current[c]['subsystem'] for c,_,_ in changes}))
 
 class SourceInventory:
     def __init__(self, parser, retained_ids=()):

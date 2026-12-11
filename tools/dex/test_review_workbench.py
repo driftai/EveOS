@@ -276,6 +276,36 @@ class Tests(unittest.TestCase):
         self.assertEqual(adjudicate([self.p],[self.c]),adjudicate([self.p],[copy.deepcopy(self.c)]))
 
 class IndependentReviewLifecycle(unittest.TestCase):
+    def test_staged_and_scorecard_share_registration_obligation(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from advisory_source import include_written_delegation_impact
+        from index_admission import include_staged_delegation_rechecks
+        from role_obligations import registrations
+        paths={path:dict(id=cid,path=path,revision=cid+'1',mode='100644',subsystem='test')
+               for path,cid in (('p.cjs','p'),('c.cjs','c'),('package.json','m'))}
+        initial=b'{"scripts":{"smoke:p":"node p.cjs"}}'
+        roles,_=registrations(initial,paths['package.json'],paths)
+        parent,child=paths['p.cjs'],paths['c.cjs']
+        hit=dict(parent=parent,childRevision='c1',writtenScope='DIRECT_WITHIN_FUNCTION_BODY',
+                 executionEstablished=False,parentRegistration=roles)
+        rows={r['id']:r for r in paths.values()}
+        rows['c']=dict(child,advisory={'writtenDelegatedUse':{'leads':[hit]}})
+        from cell_review import canonical
+        prior=SimpleNamespace(rows=rows,summary={'artifactHashes':{'registered-roles.json':'pin'}},
+                              artifact=lambda name:canonical(roles))
+        common=dict(reviewSubsystems=[],events=[dict(path='package.json',id='m',kind='revision-proposal')])
+        delta={'package.json':dict(newOid='m2',newMode='100644',status='M')}
+        for raw,reason in ((b'{"scripts":{}}','recheck'),(b'[]','unavailable'),(initial,None)):
+            with patch('index_admission.git',side_effect=[str(len(raw)).encode(),raw]):
+                stage=include_staged_delegation_rechecks(None,prior,delta,dict(common,affectedCandidates=[]))
+            expected=[] if reason is None else ['historical-written-delegation-registration-'+reason]
+            self.assertEqual([r for row in stage['affectedCandidates'] for r in row['reasons']],expected)
+            graph={'nodes':[dict(row,oid=row['revision']) for row in paths.values()]}
+            card=include_written_delegation_impact(dict(common,candidates=[]),prior,graph,
+                                                   None if reason=='unavailable' else [] if reason else roles)
+            self.assertEqual(card['candidates'],stage['affectedCandidates'])
+
     def test_pending_review_survives_target_retirement_without_transferring_by_path(self):
         import uuid
         from advisory import METHODS

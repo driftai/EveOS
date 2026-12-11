@@ -14,7 +14,7 @@ from documentation_observations import observations as documentation_observation
 from interconnectivity import build as build_contexts, context_index
 from invalidation import plan
 from ledger import SnapshotBindingError, bound_active_records
-from role_obligations import registrations
+from role_obligations import command_roles
 from snapshot import blob_prefixes, git, snapshot
 
 SCHEMA = 'eveos.dex.cellular-scorecard.v1'
@@ -83,17 +83,6 @@ def proposed_scopes(repo, entries, ledger, ledger_hash, proposal_path, parser):
                                   unresolvedReachability=len(row['units'])-unreachable)
             indexed[key] = population
     return indexed
-
-def command_roles(repo, entries, graph):
-    manifest = next((entry for entry in entries if entry.path=='package.json'),None)
-    if manifest is None:
-        return [], None
-    require(manifest.kind=='blob' and manifest.mode in ('100644','100755')
-            and 0 < manifest.size <= 1024*1024, 'Scorecard command manifest is unavailable')
-    raw = git(repo,'cat-file','blob',manifest.oid)
-    require(len(raw)==manifest.size, 'Truncated scorecard command manifest')
-    paths = {node['path']:dict(node,revision=node['oid']) for node in graph['nodes']}
-    return registrations(raw,paths[manifest.path],paths)
 
 def fixture_observations(repo, ledger, binding):
     if binding is None:
@@ -346,6 +335,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if incomplete:
         queues['independently-reviewed-incomplete-scopes']=incomplete
     roles, role_stats = command_roles(repo,entries,graph)
+    if predecessor is not None:
+        from advisory_source import include_written_delegation_impact
+        impacts=include_written_delegation_impact(impacts,predecessor,graph,roles)
     retained = {role['targetId'] for role in roles}
     missing = set(queues.get('no-detected-functional-connection',[]))
     reference = None
