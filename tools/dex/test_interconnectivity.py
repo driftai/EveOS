@@ -168,6 +168,20 @@ class ContextTests(unittest.TestCase):
 
 
 class ProducerCategorization(unittest.TestCase):
+    def test_written_decoder_comparison_withholds_ambiguous_sites(self):
+        from advisory_source import written_json_decoder_comparison as compare
+        plain=b'import json\ndef read(raw):\n    return json.loads(raw)\n'
+        named=plain.replace(b'loads(raw)',b'loads(raw, object_pairs_hook=checker)')
+        self.assertEqual(compare(plain,'read',named,'read')['state'],'DIFFERENT_WRITTEN_HOOK_MODES')
+        other=named.replace(b'=checker',b'=other_checker')
+        same=compare(named,'read',other,'read')
+        self.assertEqual(same['state'],'SAME_WRITTEN_HOOK_MODE')
+        self.assertFalse(same['effectiveDecoderPolicyEstablished'])
+        ambiguous=plain.replace(b'    return',b'    json.loads(raw)\n    return')
+        self.assertEqual(compare(ambiguous,'read',named,'read')['state'],'UNKNOWN')
+        dynamic=plain.replace(b'loads(raw)',b'loads(raw, **settings)')
+        self.assertEqual(compare(dynamic,'read',named,'read')['state'],'UNKNOWN')
+
     def test_unittest_source_observation_is_independent_of_path_and_does_not_accept_helpers(self):
         from relationships import explicit_unittest_methods
         text=(b'import unittest\nclass Checks(unittest.TestCase):\n'

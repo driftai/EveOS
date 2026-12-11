@@ -273,7 +273,9 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
     require(sha(raw)==proof['sha256'],'Delegation premise evidence changed')
     claim=json.loads(raw,object_pairs_hook=unique_fields)
     revisions={row['path']:row['revision'] for row in cells}
-    require(isinstance(claim,dict) and set(claim)=={'schema','commit','tree','revisions','owner','consumer','symbol','caller'}
+    fields={'schema','commit','tree','revisions','owner','consumer','symbol','caller'}
+    require(isinstance(claim,dict) and fields<=claim.keys()<=fields|{'compareDecoderPolicy'}
+            and type(claim.get('compareDecoderPolicy',False)) is bool
             and claim['schema']=='eveos.dex.delegation-premise.v1'
             and (claim['commit'],claim['tree'],claim['revisions'])==(commit,tree,revisions),
             'Delegation must bind the exact snapshot and cells')
@@ -295,12 +297,17 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
                    for node in ast.parse(target).body)
     except (SyntaxError,ValueError,RecursionError):
         owners=0
-    calls=explicit_python_calls(source(consumer),PurePosixPath(owner).stem,class_methods=True)
+    consuming=source(consumer)
+    calls=explicit_python_calls(consuming,PurePosixPath(owner).stem,class_methods=True)
     lines=[line for name,target_symbol,line in calls if (name,target_symbol)==(caller,symbol)]
+    supplemental={}
+    if claim.get('compareDecoderPolicy'):
+        from advisory_source import written_json_decoder_comparison
+        supplemental['decoderComparison']=written_json_decoder_comparison(consuming,caller,target,symbol)
     return dict(result='WRITTEN_DELEGATION' if owners==1 and lines else 'UNKNOWN',
                 owner=owner,consumer=consumer,symbol=symbol,caller=caller,
                 lines=lines if owners==1 else [],premiseEvidence=proof,
-                effectiveBindingEstablished=False,wholeClauseClosed=False)
+                effectiveBindingEstablished=False,wholeClauseClosed=False,**supplemental)
 
 
 def build(repo, view, plan, evidence_root):

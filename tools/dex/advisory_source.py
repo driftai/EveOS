@@ -22,6 +22,51 @@ MAX_LITERALS = 96
 DEPRECATION = re.compile(r'^\s*(?:(?:/\*+|\*|//)\s*@deprecated\b|@(?:warnings\.)?deprecated\b)',re.I)
 
 
+def written_json_decoder_policy(raw, callable_name):
+    """Describe one explicitly spelled json.loads call, never execute a decoder."""
+    if len(raw)>262144:
+        return None
+    try:
+        tree=ast.parse(raw)
+    except (SyntaxError,ValueError,RecursionError):
+        return None
+    if not any(isinstance(node,ast.Import) and any(alias.name=='json' and alias.asname is None
+               for alias in node.names) for node in tree.body):
+        return None
+    funcs=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))
+           and node.name==callable_name and not node.decorator_list]
+    if len(funcs)!=1:
+        return None
+    pending=list(funcs[0].body)
+    sites=[]
+    while pending:
+        node=pending.pop()
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.Lambda)):
+            continue
+        if (isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+                and isinstance(node.func.value,ast.Name) and node.func.value.id=='json' and node.func.attr=='loads'):
+            sites.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    if (len(sites)!=1 or len(sites[0].args)!=1 or isinstance(sites[0].args[0],ast.Starred)
+            or any(keyword.arg is None for keyword in sites[0].keywords)):
+        return None
+    site=sites[0]
+    hooks=[keyword.value for keyword in site.keywords if keyword.arg=='object_pairs_hook']
+    if not hooks:
+        return dict(line=site.lineno,mode='NO_EXPLICIT_PAIRS_HOOK')
+    if len(hooks)==1 and isinstance(hooks[0],ast.Name):
+        return dict(line=site.lineno,mode='NAMED_PAIRS_HOOK',symbol=hooks[0].id)
+    return None
+
+
+def written_json_decoder_comparison(left, left_name, right, right_name):
+    modes=[written_json_decoder_policy(left,left_name),written_json_decoder_policy(right,right_name)]
+    state=('UNKNOWN' if None in modes else
+           'DIFFERENT_WRITTEN_HOOK_MODES' if modes[0]['mode']!=modes[1]['mode'] else 'SAME_WRITTEN_HOOK_MODE')
+    return dict(state=state,consumer=modes[0],owner=modes[1],
+                effectiveDecoderPolicyEstablished=False,wholeClauseClosed=False)
+
+
 def python_symbols(text):
     try:
         tree = ast.parse(text,type_comments=True)

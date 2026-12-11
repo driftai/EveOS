@@ -340,7 +340,11 @@ consumer and shared owner from the same directory. The observation requires
 a unique top-level owner function and a literal import with a direct written
 call in the named consumer function or class method. Missing evidence remains
 unknown, not bypass. The result does not prove runtime routing, exhaustive
-delegation, redundant responsibilities or whole-clause closure.
+delegation, redundant responsibilities or whole-clause closure. The optional
+decoder-policy comparison describes the written presence of a named
+pairs hook at a single literal JSON decoder call in each named function.
+It does not interpret the hook, prove the Python binding, prove branch
+equivalence, or replace validation of the actual input contract.
 
 ### Bounded JSON representation evidence
 
