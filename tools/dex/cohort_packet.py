@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
-from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_sensitivity, verify_cohort_sensitivity
+from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
 from scorecard import exact_ledger
 from snapshot import git, snapshot
 
@@ -164,9 +164,10 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             applicable = proposed.get('applicability')
             if population is not None:
                 proposed = bind_population(proposed,population)
-                units, observed = proposed['units'], proposed['observations']
+                units = proposed['units']
                 require(applicable in ('eligible','not-applicable','undetermined'), 'Invalid producer applicability')
             proposed,bounded = condition_producer_sensitivity(path,kind,proposed,plan.get(SENSITIVITY_PIN))
+            proposed,fixture_inputs = condition_producer_fixtures(source,path,kind,proposed,release_raw)
             observed = proposed.get('observations')
             require(isinstance(units,list) and len(units)<=(4096 if populations else 256)
                     and all(isinstance(unit,str) and ARTIFACT_NAME.fullmatch(unit) for unit in units)
@@ -199,7 +200,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             extra = (population['dependencies'] if population else ())
             scope = dict(id=cell['id'],kind=kind,applicability=applicable,units=units,
                          unit=method,analyzer=POLICY[0],
-                         dependencies={anchor:exact[anchor] for anchor in sorted({*policy_paths,path,*sources,*extra})})
+                         dependencies={anchor:exact[anchor] for anchor in sorted({*policy_paths,path,*sources,*extra,*fixture_inputs})})
             if bounded:
                 source.verify_policy(ADAPTER)
                 scope['dependencies'][ADAPTER]=exact[ADAPTER]
@@ -241,8 +242,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                   readyForReviewCells=sum(all(c['disposition']=='READY_FOR_REVIEW' for c in row['clauses'].values()) for row in cells),
                   admission='AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY',
                   cellsWithCompleteProducerAssessments=sum(all(c['disposition']!='UNRESOLVED' for c in row['clauses'].values()) for row in cells))
-    if execution:
-        packet['executionReceipts'] = [digest for digest,_ in execution]
+    if execution: packet['executionReceipts'] = [digest for digest,_ in execution]
     verify_cohort_sensitivity(repo,packet,scope,plan,sensitivity)
     return packet,scope
 

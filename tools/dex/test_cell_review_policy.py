@@ -335,3 +335,67 @@ class BoundedSensitivityContinuity(unittest.TestCase):
         self.assertEqual(result['state'],'BOUND_DEPENDENCY_EVENTS_REQUIRE_REVIEW')
         self.assertEqual([e['kind'] for e in result['verifiedDependencyEvents']],['retire','restore'])
         self.assertFalse(result['wholeAssessmentCarried'])
+
+
+class NativeProducerFixtureEvidence(unittest.TestCase):
+    def test_ordinary_packet_needs_a_registered_fresh_gate_marker(self):
+        from cohort_packet import POLICY, PURPOSES, RELEASE_MANIFEST, ROLE_PLAN, prepare, verified_packet
+        from cohort_populations import POLICY as POPULATION_POLICY, SEMANTIC, UNESTABLISHED
+        from qualification_evidence import ADAPTER, CATALOG, RUNNER
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        f=GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        source,entry='tools/demo/a.js','tools/example_recovery.py'
+        for name in {*POLICY,POPULATION_POLICY,ADAPTER,RUNNER}:
+            f.write(name,(Path(__file__).resolve().parents[2]/name).read_bytes())
+        f.write(entry,b'# Fixture only\n')
+        fixture=dict(gate='example',entry=entry,marker='EXAMPLE_PASS',collector='browser',sources=[source],dependencies=[])
+        f.write(CATALOG,canonical(dict(schema='eveos.dex.qualification-observations.v1',fixtures={'example-recovery':fixture})))
+        manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='example',script='example',legacyScript='legacy')])
+        f.write(RELEASE_MANIFEST,canonical(manifest))
+        f.git('add','tools')
+        f.git('commit','-qm','Native producer fixture controls')
+        commit,tree,entries=snapshot(f.root)
+        ledger,plan_file,release_file=(f.base/name for name in ('ledger.json','plan.json','release.json'))
+        ledger.write_bytes(canonical(seed(commit,tree,entries,{row.path:str(uuid.uuid4()) for row in entries})))
+        reason=dict(denominator='One bounded named fixture.',counterevidence='Full clause remains open.',applicability='undetermined')
+        clauses={kind:dict(reason,method=UNESTABLISHED,evidence=[source]) for kind in PURPOSES}
+        unit='current-fixture-1'
+        vitality=dict(reason,method=SEMANTIC,evidence=[source,entry,ADAPTER],fixtureClaims={unit:'example-recovery'},
+            subjects={unit:dict(path=entry,contract='Verify the registered example-recovery contract is exercised.')},
+            observations={unit:dict(result='PASS',reason='A producer assertion cannot replace the source artifact.')})
+        clauses['test-vitality']=vitality
+        plan=dict(schema=ROLE_PLAN,cohort='native-fixture-evidence',producer='fixture',
+            cells=[dict(path=source,role='Bounded producer fixture.',criticality='normal',clauses=clauses)])
+        report=dict(schema='eveos.timed-qualification.v3',profile='release',status='PASS',releaseEligible=True,
+            reusedChecks=0,skippedChecks=[],expectedGates=1,executedChecks=1,inputSourceStable=True,
+            coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
+            inputSourceMaterial=dict(head=commit,tree=tree,workingChanges=[]),
+            gates=[dict(gate='example',status='PASS',execution='executed',exitCode=0,qualificationNpmScript='example')])
+
+        def verify(name, markers=None):
+            folder=f.base/name
+            plan_file.write_bytes(canonical(plan))
+            if markers is not None:
+                report['gates'][0]['qualificationObservationMarkers']=markers
+                release_file.write_bytes(canonical(report))
+            packet=prepare(f.root,commit,ledger,plan_file,folder,release_file if markers is not None else None)
+            readback,_=verified_packet(f.root,commit,ledger,folder,sha(canonical(packet)))
+            clause=readback['cells'][0]['clauses']['test-vitality']
+            self.assertEqual(clause['disposition'],'UNRESOLVED')
+            return clause['observations'][unit]['result']
+
+        self.assertEqual(verify('no-release'),'UNKNOWN')
+        self.assertEqual(verify('no-marker',[]),'UNKNOWN')
+        self.assertEqual(verify('exact-marker',['EXAMPLE_PASS']),'PASS')
+        vitality['subjects'][unit]['contract']='Verify all storage guarantees.'
+        with self.assertRaisesRegex(ValueError,'declared producer subject'):
+            verify('broader-subject',['EXAMPLE_PASS'])
+        vitality['fixtureClaims']['current-fixture-2']='example-recovery'
+        vitality['subjects']['current-fixture-2']=dict(path=entry,contract='Verify the registered example-recovery contract is exercised.')
+        vitality['observations']['current-fixture-2']=vitality['observations'][unit]
+        with self.assertRaisesRegex(ValueError,'reserved producer units'):
+            verify('duplicate-fixture',['EXAMPLE_PASS'])

@@ -54,6 +54,8 @@ For the bounded bulk-counting Test Vitality unit, set the plan's `testSensitivit
 
 When comparing across revisions, identical endpoint objects alone do not establish continuity. Supply the verified target ledger and ordered replay steps to distinguish unchanged bound premises from a gap in history or interrupted dependency identities. Even unchanged premises do not transfer whole-clause or admission authority.
 
+Producer units for a named current fixture need a structured fixture claim and the bundled exact release report with its fresh registered marker. A summary or an unattached run does not count as a producer PASS; whole-clause review is still separate.
+
 Pass each resulting `execution.json` to `prepare-cohort --runtime-receipt`. The command bundles it for verification and replay. Observed entry is evidence of reachability within that fixture. Unobserved sites remain unresolved. Independent reviewers supply supporting exact `closureEvidence` paths for whole-clause closure of a bounded population.
 
 ### Searchable draft cell registry

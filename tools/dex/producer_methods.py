@@ -347,6 +347,7 @@ class ProducerMethods:
             description=', '.join(f'{key}={value}' for key,value in sorted(counts.items()))
             outcome='FAIL' if counts.get('adverse') else 'UNKNOWN' if counts.get('unknown') else 'PASS'
             subjects[name]=(path,definition['contract'],observation(outcome,f'Bounded observations only. {description}.'))
+        fixture_claims={}
         groups=[group for group in self.view.group_membership[row['id']] if GROUP_CLAUSE.get(group['kind'])==kind]
         if groups:
             total=len(set().union(*(group['members'] for group in groups)))
@@ -388,7 +389,8 @@ class ProducerMethods:
                 require(contract['revision']==row['revision']
                         and contract['evidenceKind']=='VALIDATED_FIXTURE_CONTRACT',
                         'Native fixture evidence does not bind the exact cell revision')
-                subjects[f'current-fixture-{number}']=(contract['entry'],
+                unit=f'current-fixture-{number}'; fixture_claims[unit]=contract['fixture']
+                subjects[unit]=(contract['entry'],
                     f"Verify the registered {contract['fixture']} contract is exercised.",
                     observation('PASS',f"Fresh gate {contract['gate']} emitted the registered result for this exact "
                                 f"source. Contract scope: {contract['scope']}."))
@@ -415,7 +417,9 @@ class ProducerMethods:
         support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
         if route_pair:
             support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
-        return dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
+        plan=dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
+        if fixture_claims: plan['fixtureClaims']=fixture_claims
+        return plan
 
     def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows

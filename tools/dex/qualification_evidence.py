@@ -248,6 +248,46 @@ SENSITIVITY_ARTIFACT = 'test-sensitivity-report.json'
 SENSITIVITY_PIN = 'testSensitivityReportSha256'
 
 
+def condition_producer_fixtures(source, path, kind, proposed, release):
+    claims=proposed.get('fixtureClaims',{})
+    findings=proposed.get('observations') or {}
+    require(isinstance(findings,dict) and all(isinstance(unit,str) and isinstance(row,dict) for unit,row in findings.items()),
+            'Fixture observations must be an object of named findings')
+    reserved={unit for unit in findings if unit.startswith('current-fixture-')}
+    require(isinstance(claims,dict) and claims.keys()<=reserved
+            and all(isinstance(name,str) for name in claims.values()) and len(set(claims.values()))==len(claims)
+            and (not claims or kind in ('test-vitality','outdated-code')),
+            'Fixture claims must bind their reserved producer units')
+    if not reserved:
+        return proposed,set()
+    repo=source.arguments[0]
+    dependencies=set()
+    findings=dict(findings)
+    for unit in sorted(reserved):
+        if findings[unit].get('result')!='PASS':
+            continue
+        if not release or unit not in claims:
+            findings[unit]=dict(result='UNKNOWN',reason='No bundled exact native fixture evidence supports this observation.')
+            continue
+        source.verify_policy(ADAPTER)
+        if getattr(source,'_producer_fixture_report',None) is None or source._producer_fixture_report[0]!=release:
+            source._producer_fixture_report=(release,catalog(repo,source.ledger['commit']),parse_report(repo,source.ledger,release,release_only=True)[0])
+        _,policies,gates=source._producer_fixture_report
+        fixture=claims[unit]
+        policy=policies.get(fixture)
+        require(policy and path in policy['sources'] and proposed.get('subjects',{}).get(unit)=={
+            'path':policy['entry'],'contract':f'Verify the registered {fixture} contract is exercised.'},
+            'Native fixture does not bind the declared producer subject')
+        inputs=registered_dependencies(policy,source.exact)
+        require(inputs<=source.exact.keys(),'Native fixture evidence dependencies are missing')
+        if policy['marker'] not in gates.get(policy['gate'],set()):
+            findings[unit]=dict(result='UNKNOWN',reason='The bundled native run has no fresh result for this registered fixture.')
+            continue
+        dependencies.update(inputs)
+        findings[unit]=dict(result='PASS',reason=f"Bundled native gate {policy['gate']} emitted the registered marker for {fixture}.")
+    return dict(proposed,observations=findings),dependencies
+
+
 def condition_producer_sensitivity(path, kind, proposed, digest):
     if (path,kind)!=(SENSITIVITY_SOURCE,'test-vitality'):
         return proposed,False
