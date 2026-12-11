@@ -361,6 +361,15 @@ def compare(repo, earlier, current):
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
+    candidates={row['id']:row for row in cohort['affectedCandidates']}
+    for observation in adverse['observations']:
+        if observation['state']!='HISTORICAL_REASSESSMENT_REQUIRED':
+            continue
+        cid=observation['cell']
+        row=candidates.setdefault(cid,dict(id=cid,path=current.rows[cid]['path'],state='reassessment-candidate',reasons=[]))
+        reason='historical-independent-review-input:'+observation['clause']
+        candidates[cid]=dict(row,reasons=sorted(set(row['reasons'])|{reason}))
+    queue=[candidates[cid] for cid in sorted(candidates)]
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
     old,new=memberships(earlier),memberships(current)
@@ -382,8 +391,7 @@ def compare(repo, earlier, current):
                 candidate_cells[cid].add('group-member-object-changed')
             if group['id'] in observation_changes:
                 candidate_cells[cid].add('group-observation-changed')
-    return current.result(priorCommit=earlier.commit,candidateImpactCount=len(cohort['affectedCandidates']),
-                          candidateImpacts=cohort['affectedCandidates'],
+    return current.result(priorCommit=earlier.commit,candidateImpactCount=len(queue),candidateImpacts=queue,
                           historicalCohortRechecks=cohort.get('historicalCohortRechecks',[]),
                           historicalCohortProvenanceUnavailable=cohort.get('historicalCohortProvenanceUnavailable',[]),
                           priorHistoricalCohortContinuity=earlier.summary.get('historicalCohortContinuity',

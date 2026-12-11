@@ -18,6 +18,51 @@ from runtime_statement_evidence import mapped
 from snapshot import snapshot
 
 
+class ReviewedDependencyComparisonTests(unittest.TestCase):
+    def test_exact_adverse_dependency_enters_ordinary_committed_candidates(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from advisory_query import compare
+        from snapshot import git
+
+        with TemporaryDirectory() as directory:
+            repo=Path(directory).resolve()
+            git(repo,'init','-q')
+            git(repo,'config','user.name','Fixture')
+            git(repo,'config','user.email','fixture@example.invalid')
+            git(repo,'config','core.autocrlf','false')
+            for name in ('consumer','bound','separate'):
+                (repo/(name+'.py')).write_bytes(b'x=1\n')
+
+            def view(label, prior=False):
+                git(repo,'add','.')
+                git(repo,'commit','-qm',label)
+                commit,tree,entries=snapshot(repo)
+                rows={e.path[:-3]:dict(id=e.path[:-3],path=e.path,revision=e.oid,mode=e.mode,
+                                     subsystem='fixture',advisory={},clauses={}) for e in entries}
+                if prior:
+                    dep=rows['bound']
+                    rows['consumer']['clauses']['contract-divergence']={'independentScope':{'adverseReview':dict(
+                        subjects=['one-exact-failure'],dependencies={'bound.py':dict(mode=dep['mode'],oid=dep['revision'])},
+                        absentPaths=[],reviewCommit=commit)}}
+                graph=dict(schema=SCHEMA,tree=tree,edges=[],groups=[],
+                           nodes=[{key:row[key] for key in ('id','path','revision','mode','subsystem')} for row in rows.values()])
+                return SimpleNamespace(commit=commit,rows=rows,context_view={},candidates={'groups':[]},summary={},
+                                       graph=graph,result=lambda **fields:fields)
+
+            origin=view('Exact prior scope',prior=True)
+            (repo/'separate.py').write_bytes(b'x=2\n')
+            unrelated=compare(repo,origin,view('Unrelated edit'))
+            self.assertNotIn('consumer',{r['id'] for r in unrelated['candidateImpacts']})
+            (repo/'bound.py').write_bytes(b'x=2\n')
+            current=compare(repo,origin,view('Bound dependency edit'))
+            self.assertEqual(current['independentAdverseContinuity']['reassessmentCandidates'],['consumer'])
+            target={r['id']:r for r in current['candidateImpacts']}['consumer']
+            self.assertEqual(target['reasons'],['historical-independent-review-input:contract-divergence'])
+            self.assertEqual(current['semanticReuseApproved'],0)
+            self.assertFalse(current['independentAdverseContinuity']['reviewCarried'])
+
+
 class CompoundAttributionTests(unittest.TestCase):
     @unittest.skipUnless(sys.version_info[:2] >= (3, 11), 'Requires exact CPython opcode positions')
     def test_single_shared_event_only_supports_try_and_direct_first_child(self):
