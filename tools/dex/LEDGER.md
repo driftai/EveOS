@@ -122,9 +122,10 @@ declare `reassesses` as an array of exact historical references
 (`reviewSha256`, `scopeFingerprint`, `claimSha256`, `obligationSha256`,
 and `rationale`). Use the current pinned proposal's obligation digest;
 it changes when verified reasons or unavailable evidence change. Resolution
-requires the same draft identity, clause and reviewed population, and a current
-positive or absence pin for every impacted path. Missing/partial scope or an
-unrelated link cannot close it. Resolved
+requires the same draft identity, clause and declared population, and a current
+positive or absence pin for every impacted path. Matching names and units do
+not prove unchanged meaning; the independent rationale must address it.
+Missing/partial scope or an unrelated link cannot close it. Resolved
 history and its successor witness stay visible. A complete current finding
 may still be adverse; resolution neither grants correction authority nor
 carries qualification, whole-clause approval, or admission.

@@ -304,6 +304,15 @@ class ProducerCategorization(unittest.TestCase):
         self.assertEqual(explicit_unittest_methods(text),(('Checks','test_direct',3),))
         self.assertEqual(explicit_unittest_methods(text+b'unittest=adapter\n'),())
 
+    def test_written_unittest_checks_include_direct_with_bodies_only(self):
+        from relationships import explicit_unittest_methods
+        text=(b'import unittest\nclass Checks(unittest.TestCase):\n'
+              b'    def test_context(self):\n        with scratch() as root:\n            self.assertEqual(root, expected)\n'
+              b'    def test_shadowed(self):\n        with substitute() as self:\n            self.assertTrue(True)\n'
+              b'    def test_conditional(self):\n        if enabled:\n            self.assertTrue(True)\n'
+              b'    def test_nested_helper(self):\n        with scratch():\n            def helper(): self.assertTrue(True)\n')
+        self.assertEqual(explicit_unittest_methods(text),(('Checks','test_context',3),))
+
     def test_written_python_call_does_not_promote_shadowed_indirect_or_unused_imports(self):
         from relationships import explicit_python_calls
         source=(b'from scoped import op as run\n'

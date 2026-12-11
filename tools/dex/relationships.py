@@ -96,6 +96,28 @@ def resolve(paths, source, value, *, relative=False):
     return sorted(result)
 
 
+def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None):
+    # Comprehension iteration targets do not leak into the surrounding scope.
+    # Keep walking named expressions, which can bind the enclosing scope.
+    iterations={id(target) for node in ast.walk(scope) if isinstance(node,ast.comprehension)
+                for target in ast.walk(node.target)}
+    for node in ast.walk(scope):
+        if (isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del))
+                and id(node) not in iterations):
+            return True
+        if isinstance(node,ast.arg) and node is not parameter and node.arg==wanted:
+            return True
+        if isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name==wanted:
+            return True
+        if isinstance(node,ast.MatchMapping) and node.rest==wanted:
+            return True
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted:
+            return True
+        if node is not allowed and isinstance(node,(ast.Import,ast.ImportFrom)) and any(
+                alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
+            return True
+    return False
+
 def explicit_unittest_methods(text):
     """Written unittest checks, not test registration, invocation or outcome."""
     if len(text)>262144:
@@ -126,8 +148,16 @@ def explicit_unittest_methods(text):
             if (not isinstance(method,ast.FunctionDef) or not method.name.startswith('test')
                     or method.decorator_list or not method.args.args or method.args.args[0].arg!='self'):
                 continue
-            calls=[stmt.value if isinstance(stmt,ast.Expr) else None for stmt in method.body]
-            calls.extend(item.context_expr for stmt in method.body if isinstance(stmt,ast.With) for item in stmt.items)
+            if python_binding_obscured(method,'self',parameter=method.args.args[0]):
+                continue
+            calls,pending=[],list(method.body)
+            while pending:
+                stmt=pending.pop()
+                if isinstance(stmt,ast.Expr):
+                    calls.append(stmt.value)
+                elif isinstance(stmt,ast.With):
+                    calls.extend(item.context_expr for item in stmt.items)
+                    pending.extend(stmt.body)
             if any(isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute)
                    and isinstance(call.func.value,ast.Name) and call.func.value.id=='self'
                    and call.func.attr in checks for call in calls):
@@ -149,31 +179,9 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                 if isinstance(node,ast.ImportFrom) and node.level==0 and node.module==module
                 for alias in node.names if alias.name!='*']
 
-    def obscures(scope, wanted, allowed):
-        # Comprehension iteration targets do not leak into the surrounding scope.
-        # Keep walking named expressions, which can bind the enclosing scope.
-        iterations={id(target) for node in ast.walk(scope) if isinstance(node,ast.comprehension)
-                    for target in ast.walk(node.target)}
-        for node in ast.walk(scope):
-            if (isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del))
-                    and id(node) not in iterations):
-                return True
-            if isinstance(node,ast.arg) and node.arg==wanted:
-                return True
-            if isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name==wanted:
-                return True
-            if isinstance(node,ast.MatchMapping) and node.rest==wanted:
-                return True
-            if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted:
-                return True
-            if node is not allowed and isinstance(node,(ast.Import,ast.ImportFrom)) and any(
-                    alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
-                return True
-        return False
-
     def unambiguous(origin,local,scope):
         return (sum((alias.asname or alias.name)==local for alias in origin.names)==1
-                and not obscures(scope,local,origin))
+                and not python_binding_obscured(scope,local,origin))
 
     found=set()
     globals_=[(origin,name,local) for origin,name,local in imports(tree.body)
