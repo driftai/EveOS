@@ -220,6 +220,12 @@ Each criterion has one result and rationale. Each clause binds its denominator
 rationale, counterevidence, tracked source objects, and any required release gates.
 A missing gate or unknown outcome keeps that clause unresolved.
 
+A bounded Test Vitality sensitivity observation requires a healthy reference,
+an independently established effect on the named contract, and attribution to
+the selected test assertion. An import, setup, or unattributed failure provides
+no witness. A passing test on violated behavior does not detect that change;
+equivalent and unrelated controls do not qualify a test or close the clause.
+
 Use verify-cohort with the independently obtained packet SHA-256. The validator
 rebuilds the packet and scope from the exact committed source and included plan
 and release materials. The scorecard takes repeated pairs of cohort directory and

@@ -13,6 +13,24 @@ RUNNER='tools/qualification/eveos_timed_qualification_execution.py'
 CAPTURE_LIMIT=2*1024*1024
 
 
+def sensitivity_observation(*, reference, changed, contract_effect):
+    """Interpret a controlled test witness, not a qualification or coverage score.
+
+    The caller establishes the contract effect independently and attributes an
+    assertion failure to the exact selected test. Neither follows from exit status.
+    """
+    if reference!='PASS' or changed not in ('PASS','EXACT_ASSERTION_FAILURE'):
+        return 'NO_WITNESS'
+    if contract_effect=='VIOLATED':
+        return 'DETECTED' if changed=='EXACT_ASSERTION_FAILURE' else 'NOT_DETECTED'
+    if changed=='PASS':
+        if contract_effect=='EQUIVALENT':
+            return 'EQUIVALENT_CONTROL'
+        if contract_effect=='UNRELATED':
+            return 'OUTSIDE_CONTRACT'
+    return 'UNCONFIRMED'
+
+
 def catalog(repo, commit):
     raw=git(repo,'show',f'{commit}:{CATALOG}')
     policy=json.loads(raw,object_pairs_hook=unique_fields)

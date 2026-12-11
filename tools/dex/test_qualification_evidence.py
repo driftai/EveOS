@@ -21,6 +21,25 @@ class QualificationEvidenceTests(unittest.TestCase):
         self.capture=canonical(dict(schema='eveos.dex.qualification-capture.v1',fixture='sample',collector='python',
             environment={'python':'3.12'},cells=[dict(path='subject.py',sha256=sha(b'x=1\n'),events=[[1,0,1,1,'STORE_NAME']])]))
 
+    def test_sensitivity_needs_a_violation_and_exact_assertion_failure(self):
+        from qualification_evidence import sensitivity_observation
+        cases=(
+            ('PASS','EXACT_ASSERTION_FAILURE','VIOLATED','DETECTED'),
+            ('PASS','PASS','VIOLATED','NOT_DETECTED'),
+            ('PASS','PASS','EQUIVALENT','EQUIVALENT_CONTROL'),
+            ('PASS','PASS','UNRELATED','OUTSIDE_CONTRACT'),
+            ('PASS','IMPORT_ERROR','VIOLATED','NO_WITNESS'),
+            ('PASS','SETUP_ERROR','VIOLATED','NO_WITNESS'),
+            ('PASS','UNATTRIBUTED_ASSERTION','VIOLATED','NO_WITNESS'),
+            ('SKIPPED','EXACT_ASSERTION_FAILURE','VIOLATED','NO_WITNESS'),
+            ('PASS','PASS','UNKNOWN','UNCONFIRMED'),
+            ('PASS','EXACT_ASSERTION_FAILURE','EQUIVALENT','UNCONFIRMED'),
+        )
+        for reference,changed,effect,expected in cases:
+            with self.subTest(reference=reference,changed=changed,effect=effect):
+                self.assertEqual(sensitivity_observation(reference=reference,changed=changed,contract_effect=effect),
+                                 expected)
+
     def test_partial_qualification_requires_the_fresh_registered_command(self):
         passed=dict(gate='example',status='PASS',execution='executed',exitCode=0,qualificationNpmScript='smoke:example',
                     qualificationObservationMarkers=['EXAMPLE_PASS'],qualificationCaptures=[dict(fixture='sample',sha256=sha(self.capture))])
