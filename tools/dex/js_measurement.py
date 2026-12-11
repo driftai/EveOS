@@ -20,6 +20,21 @@ SENSOR = Path(__file__).with_name('js_ast_sensor.cjs')
 def sha(data):return hashlib.sha256(data).hexdigest()
 
 
+def verified_flow_parser(value):
+    """Resolve the supplied local parser and verify its canonical pinned bytes."""
+    try:
+        parser=Path(value).expanduser().resolve(strict=True)
+        if not parser.is_file():
+            raise ValueError('DEX parser file is unavailable')
+        with parser.open('rb') as stream:
+            data=stream.read(1024*1024+1)
+    except (OSError,RuntimeError):
+        raise ValueError('DEX parser file is unavailable') from None
+    if sha(data)!=PARSER_SHA:
+        raise ValueError('DEX parser hash mismatch')
+    return parser
+
+
 def validate_rows(rows, entries, prior):
     bypath = {r['path']: r for r in rows}
     if len(bypath) != len(rows) or len({r['id'] for r in rows}) != len(rows):
@@ -47,7 +62,7 @@ def inspect_result(result):
 
 
 def measure(root, rows, prior, parser, *, ref='HEAD', node='node'):
-    if sha(parser.read_bytes()) != PARSER_SHA:raise ValueError('Parser hash mismatch')
+    parser=verified_flow_parser(parser)
     commit,tree,entries = snapshot(root,ref)
     if (commit,tree,len(entries)) != (prior['commit'],prior['tree'],prior['records']):raise ValueError('Snapshot mismatch')
     bypath = validate_rows(rows,entries,prior)

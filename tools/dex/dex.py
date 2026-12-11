@@ -107,6 +107,8 @@ def main():
         execution.add_argument('--'+name,type=Path,required=True)
     execution.add_argument('--fixture',required=True,choices=sorted(NODE_FIXTURES.keys()|PYTHON_FIXTURES.keys()))
     execution.add_argument('--path',action='append',required=True)
+    parser_check=sub.add_parser('verify-flow-parser',help='Verify a supplied exact Acorn input without launching a fixture')
+    parser_check.add_argument('--flow-parser',type=Path,required=True)
     browser = sub.add_parser('bind-browser-execution')
     for name in ('repo','ledger','flow-parser','fixtures','out'):
         browser.add_argument('--'+name,type=Path,required=True)
@@ -239,6 +241,10 @@ def main():
     elif args.command=='capture-statement-execution':
         from runtime_statement_evidence import acquire
         acquire(args.repo,args.ledger,args.flow_parser,args.fixture,args.path,args.out)
+    elif args.command=='verify-flow-parser':
+        from js_measurement import verified_flow_parser
+        verified_flow_parser(args.flow_parser)
+        print('DEX_FLOW_PARSER_OK')
     elif args.command=='bind-browser-execution':
         from browser_execution_evidence import build
         build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)

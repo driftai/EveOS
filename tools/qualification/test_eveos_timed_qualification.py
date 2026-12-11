@@ -148,6 +148,25 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
 
+    def test_dex_gate_checks_parser_before_starting_native_discovery(self):
+        from eveos_timed_qualification_execution import dex_parser_issue
+        spec=runner.affected_plan_for_files(['tools/dex/ledger.py'],'fixture')[0][1]
+        with patch.dict(os.environ,{'DEX_TEST_PARSER':''}), patch('subprocess.run') as validator, patch('subprocess.Popen') as launch:
+            result=runner.run_gate(spec,runner.ROOT,registry=runner.ProcessRegistry(),quiet=True)
+            self.assertEqual((result['status'],result['execution']),('HELD','not-executed'))
+            self.assertIn('Set DEX_TEST_PARSER',result['reason'])
+            validator.assert_not_called();launch.assert_not_called()
+            validator.return_value=subprocess.CompletedProcess([],1,stdout='',stderr='DEX_ERROR: DEX parser hash mismatch')
+            with patch.dict(os.environ,{'DEX_TEST_PARSER':'some/other/location/acorn.js'}):
+                result=runner.run_gate(spec,runner.ROOT,registry=runner.ProcessRegistry(),quiet=True)
+            self.assertIn('hash mismatch',result['reason']);launch.assert_not_called()
+            validator.return_value=subprocess.CompletedProcess([],0,stdout='DEX_FLOW_PARSER_OK\n',stderr='')
+            self.assertIsNone(dex_parser_issue('dex-contracts',sys.executable,{'DEX_TEST_PARSER':'valid/alternate/acorn.js'}))
+            self.assertEqual(validator.call_args.args[0][-2:],['--flow-parser','valid/alternate/acorn.js'])
+            validator.reset_mock()
+            self.assertIsNone(dex_parser_issue('other-gate',sys.executable,{}))
+            validator.assert_not_called()
+
     def test_store_script_inventory_adds_exact_fixture_scope_and_preserves_deep(self):
         paths = ['js/modules/core/indexeddb-store.js',
                  'js/modules/features/modular-state-sync/modular-state-sync.api.context.sync.js',

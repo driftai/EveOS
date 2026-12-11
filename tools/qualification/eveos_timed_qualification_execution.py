@@ -89,8 +89,34 @@ def nested_reports(started_epoch):
     return reports
 
 
+def dex_parser_issue(label, python, environment):
+    if label!='dex-contracts':
+        return None
+    configured=environment.get('DEX_TEST_PARSER')
+    if not configured:
+        return 'Set DEX_TEST_PARSER to the existing pinned Acorn file before running DEX contracts.'
+    try:
+        result=subprocess.run([python,'-B',str(ROOT/'tools/dex/dex.py'),'verify-flow-parser','--flow-parser',configured],
+                              cwd=ROOT,env=environment,capture_output=True,text=True,timeout=10)
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return 'DEX parser validation could not run.'
+    if result.returncode==0 and result.stdout.strip()=='DEX_FLOW_PARSER_OK':
+        return None
+    detail=result.stderr.strip()
+    if detail.startswith('DEX_ERROR: DEX parser ') and detail in {
+            'DEX_ERROR: DEX parser file is unavailable','DEX_ERROR: DEX parser hash mismatch'}:
+        return detail.removeprefix('DEX_ERROR: ')+'. Set DEX_TEST_PARSER to the pinned Acorn file.'
+    return 'DEX parser validation failed. Set DEX_TEST_PARSER to the pinned Acorn file.'
+
+
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
+    environment = os.environ.copy()
+    if issue:=dex_parser_issue(label,argv[0],environment):
+        say('HELD',label,issue)
+        return dict(gate=label,status='HELD',reason=issue,seconds=0,execution='not-executed',
+                    exitCode=None,resources=spec.get('resources',[]),category=spec.get('category'),
+                    dependencies=spec.get('dependsOn',[]))
     observation_policy = ROOT/'tools/dex/qualification_observations.json'
     fixtures = json.loads(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
     registered = {name:row for name,row in fixtures.items() if row['gate']==label}
@@ -99,7 +125,6 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
     npm_script = None
     if Path(argv[0]).stem.casefold()=='npm' and 'run' in argv:
         npm_script = next((argument for argument in argv[argv.index('run')+1:] if not argument.startswith('-')),None)
-    environment = os.environ.copy()
     if fresh_nested:
         environment['EVEOS_REQUIRE_FRESH_SMOKES']='1'
     root = environment.pop('EVEOS_DEX_CAPTURE_DIR',None)

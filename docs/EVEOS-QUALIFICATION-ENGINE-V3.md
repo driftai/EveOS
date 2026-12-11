@@ -190,7 +190,11 @@ script manifests when normalized literals match the base, HEAD, index and
 working copy. Structural guardrails still check the actual version values.
 Changes to paths, order, code, mode or unsupported literals retain fallback.
 Known isolated DEX analyzer and ledger changes select fresh DEX contracts
-using the pinned Acorn parser through DEX_TEST_PARSER. Unknown files retain
+using the pinned Acorn parser through DEX_TEST_PARSER. The affected DEX gate
+verifies that supplied file before native discovery; missing or mismatched
+bytes hold that gate without launching fixtures. Any path to the exact
+parser is valid. No parser is fetched or written to the owner's settings.
+Unknown files retain
 the existing conservative fallback. Browser, integration and release gates
 keep their existing freshness requirements.
 

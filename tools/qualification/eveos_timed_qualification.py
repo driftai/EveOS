@@ -129,7 +129,8 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'qualificationScope': 'full-release' if full else 'partial',
             'releaseEligible': bool(full and complete), 'elapsedSeconds': elapsed,
             'expectedGates': len(gates), 'observedGates': len(results), 'workerLimit': jobs,
-            'executedChecks': len(results)-reused, 'reusedChecks': reused, 'skippedChecks': [*skipped, *profile_skips],
+            'executedChecks': sum(item.get('execution') not in ('reused','not-executed') for item in results),
+            'reusedChecks': reused, 'skippedChecks': [*skipped, *profile_skips],
             'reusedSeconds': round(sum(item.get('previousSeconds', 0) for item in results), 2),
             'dependencyClosureComplete': complete, 'workerUtilization': round(
                 sum(item.get('seconds', 0) for item in results)/max(.001, elapsed*max(1, jobs)), 3),
