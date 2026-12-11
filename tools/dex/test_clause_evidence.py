@@ -24,6 +24,25 @@ class Tests(unittest.TestCase):
         r,g,q,s=reconcile(*fixture());self.assertEqual(len(r),3);self.assertEqual(len(g),1);self.assertEqual(len(q['structural-priority-review']),2);self.assertIsNone(s['healthScore'])
     def test_no_match_not_healthy(self):
         r,*_=reconcile(*fixture());self.assertEqual(r[2]['duplicationObservation']['priority'],'NO_MATCH_DETECTED');self.assertIsNone(r[2]['clauses']['dup-code']['score'])
+    def test_typed_historical_reference_requires_cohort_pin_and_contained_bytes(self):
+        import tempfile
+        from pathlib import Path
+        from clause_evidence import canonical,sha,read_historical_contrast_reference
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'reference.json'
+            packet=dict(commit='a',tree='t',scopeSha256='scope')
+            scope=dict(commit='a',tree='t')
+            doc=dict(schema='eveos.dex.historical-contrast-reference.v1',cohort=dict(packetSha256=sha(canonical(packet)),scopeSha256='scope'),
+                     artifacts={k:dict(path='../outside.json',sha256='a'*64) for k in
+                                ('diagnostic','referenceLedger','adverseLedger','adverseReview','adverseAuthority','mappingLedger','mappingReview','mappingAuthority')})
+            raw=canonical(doc);path.write_bytes(raw)
+            check=lambda pin,p=packet:read_historical_contrast_reference(None,(path,pin),p,scope,'a')
+            with self.assertRaisesRegex(ValueError,'digest differs'):check('0'*64)
+            with self.assertRaisesRegex(ValueError,'different cohort'):check(sha(raw),dict(packet,scopeSha256='other'))
+            with self.assertRaisesRegex(ValueError,'escapes the evidence root'):check(sha(raw))
+            path.write_bytes(canonical(dict(schema='legacy')))
+            self.assertIsNone(check(sha(path.read_bytes())))
+
     def test_deterministic(self):self.assertEqual(reconcile(*fixture()),reconcile(*fixture()))
     def test_stale(self):
         f=fixture();f[2][0]['evidenceFingerprint']='stale'

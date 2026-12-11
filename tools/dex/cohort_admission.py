@@ -305,12 +305,15 @@ def cli(args):
                 history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
             result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
                                    execution=execution,lifecycle_history=history)
-            from qualification_evidence import SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, verify_producer_sensitivity
+            from qualification_evidence import (SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, read_historical_contrast_reference,
+                                                verify_producer_sensitivity)
             witness=getattr(args,'sensitivity_report',None)
             if witness is None and SENSITIVITY_PIN in packet:
                 witness=(args.packet.absolute()/SENSITIVITY_ARTIFACT,packet[SENSITIVITY_PIN])
-            sensitivity=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],witness,lifecycle=history)
-            if sensitivity is not None:
+            contrast=read_historical_contrast_reference(args.repo,witness,packet,scope,result['commit'])
+            if contrast is not None:
+                result['historicalTestContrastEvidence']=contrast
+            elif (sensitivity:=verify_producer_sensitivity(args.repo,packet,scope,result['commit'],witness,lifecycle=history)) is not None:
                 result['testSensitivityEvidence']=sensitivity
             if args.historical_evaluator:
                 result['historicalVerification']=dict(commit=packet['commit'],tree=packet['tree'],packetSha256=args.packet_sha256,
@@ -351,7 +354,7 @@ def add_arguments(sub):
         if name=='compare-cohort':
             cmd.add_argument('--target',required=True)
             cmd.add_argument('--sensitivity-report',nargs=2,metavar=('PATH','SHA256'),
-                             help='Verify the recorded bounded bulk Test Vitality control without executing it')
+                             help='Verify a recorded legacy control or pinned historical contrast reference')
             cmd.add_argument('--historical-evaluator',action='store_true',
                              help='Isolate and verify the exact pinned historical Git evaluator before comparing')
             cmd.add_argument('--target-ledger',nargs=2,metavar=('PATH','SHA256'))

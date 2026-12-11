@@ -120,6 +120,51 @@ def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_bi
                 boundedApplicability=sensitivity_applicability(ref,head,ledger_pin,deps,changed,None),
                 wholeQualificationCarried=False,executedDuringVerification=False)
 
+def read_historical_contrast_reference(repo, binding, packet, scope, target):
+    """Resolve typed stored evidence by digest; absent legacy mode returns None."""
+    from pathlib import PurePosixPath
+    from cell_review import HEX, read_bounded, unique_fields
+
+    if binding is None:
+        return None
+    path,pin=binding
+    path=Path(path).absolute()
+    raw=read_bounded(path)
+    doc=json.loads(raw,object_pairs_hook=unique_fields)
+    if not isinstance(doc,dict) or doc.get('schema')!='eveos.dex.historical-contrast-reference.v1':
+        return None
+    require(sha(raw)==pin,'Historical contrast reference digest differs')
+    require(doc['cohort']=={'packetSha256':sha(canonical(packet)),'scopeSha256':packet['scopeSha256']}
+            and (scope['commit'],scope['tree'])==(packet['commit'],packet['tree']),
+            'Historical contrast reference belongs to a different cohort')
+    locations=('diagnostic','referenceLedger','adverseLedger','adverseReview','adverseAuthority',
+               'mappingLedger','mappingReview','mappingAuthority')
+    require(set(doc['artifacts'])==set(locations),'Historical contrast references are incomplete')
+    root=path.parent
+
+    def pinned(item):
+        require(isinstance(item,dict) and set(item)=={'path','sha256'} and HEX.fullmatch(item['sha256']),
+                'Historical contrast reference requires a path and digest')
+        rel=PurePosixPath(item['path'])
+        require(rel.parts and not rel.is_absolute() and '..' not in rel.parts and rel.as_posix()==item['path']
+                and ':' not in item['path'] and chr(92) not in item['path'],'Historical contrast path escapes the evidence root')
+        local=root.joinpath(*rel.parts)
+        data=read_bounded(local)
+        require(sha(data)==item['sha256'],'Historical contrast evidence bytes differ')
+        return local,item['sha256'],data
+
+    refs={name:pinned(doc['artifacts'][name]) for name in locations}
+    def review(prefix):
+        ledger=refs[prefix+'Ledger'][0]
+        review_doc,review_pin,_=refs[prefix+'Review']
+        authority,authority_pin,_=refs[prefix+'Authority']
+        require(review_doc.name=='review.json','Historical contrast review filename is invalid')
+        return ledger,review_doc.parent,review_pin,authority,authority_pin
+    _,diagnostic_pin,diagnostic=refs['diagnostic']
+    result=verify_historical_test_contrast(repo,diagnostic,diagnostic_pin,refs['referenceLedger'][0],
+        review('adverse'),descriptor=doc['descriptor'],mapping_binding=review('mapping'),target=target)
+    return dict(result,referenceSha256=pin,referenceScope='DETACHED_RECORDED_HISTORICAL_ONLY')
+
 def read_bundle(path, prefix, rowname, schema):
     with zipfile.ZipFile(path) as z:
         require(len(z.namelist()) == len(set(z.namelist())), 'Duplicate archive member')

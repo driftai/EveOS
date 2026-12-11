@@ -6,7 +6,7 @@ from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
 from snapshot import git
-from clause_evidence import verify_historical_test_contrast
+from clause_evidence import read_historical_contrast_reference, verify_historical_test_contrast
 
 CATALOG='tools/dex/qualification_observations.json'
 ADAPTER='tools/dex/qualification_evidence.py'
