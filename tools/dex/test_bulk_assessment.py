@@ -115,6 +115,22 @@ class BulkAssessmentTest(unittest.TestCase):
             self.assertNotEqual(first[3],second[3])
         self.assertEqual(result(previous,'c'),result(current,'c'))
 
+    def test_unresolved_producer_packet_does_not_suppress_bulk_evidence(self):
+        with closing(sqlite3.connect(self.source)) as db, db:
+            db.executemany('INSERT INTO producer_assessments VALUES (?,?,?,?,?,?,?,?,?)',[
+                ('b',clause,'UNRESOLVED',clause,'scope','partial-packet',None,'manual',1)
+                for clause in ('structural-hygiene','test-vitality')])
+        self.registry_pin=sha(self.source.read_bytes())
+        report=self.run_bulk()
+        self.assertEqual(report['wholeClauseDecisionsAdded'],0)
+        with closing(connect_readonly(self.output)) as db:
+            evidence=dict((r[0],tuple(r[1:])) for r in db.execute('''
+                SELECT clause,producer_status,bulk_status,measured_units,packet_sha256
+                FROM assessment_obligations WHERE cell='b' AND packet_sha256 IS NOT NULL'''))
+        self.assertEqual(evidence,{
+            'structural-hygiene':('UNRESOLVED','BOUNDED_FINDING',1,'partial-packet'),
+            'test-vitality':('UNRESOLVED','UNRESOLVED',0,'partial-packet')})
+
     def test_file_use_candidate_never_represents_execution_or_displaces_producer(self):
         path,revision='a.md','c'*40
         proof=dict(state='REGISTERED_NOT_EXECUTION',path=path,revision=revision,fixture='demo',role='declared-source')

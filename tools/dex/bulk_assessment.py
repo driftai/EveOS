@@ -37,7 +37,7 @@ CREATE INDEX bulk_evidence_witness ON bulk_clause_evidence(witness_sha256);
 CREATE VIEW assessment_obligations AS
  SELECT c.id AS cell,c.path,c.oid AS revision,c.subsystem,c.category,p.clause,
         COALESCE(a.disposition,'UNASSESSED') AS producer_status,a.packet_sha256,
-        CASE WHEN a.cell IS NOT NULL THEN 'PRODUCER_PACKET'
+        CASE WHEN a.cell IS NOT NULL AND a.disposition<>'UNRESOLVED' THEN 'PRODUCER_PACKET'
              WHEN c.id>x.last_cell THEN 'PENDING'
              ELSE COALESCE(b.status,'UNRESOLVED') END AS bulk_status,
         COALESCE(b.measured_units,0) AS measured_units,b.witness_sha256,p.next_evidence
@@ -137,7 +137,7 @@ def initialize(output, baseline, binding):
 def records(cells, profiles, packet_rows):
     for cell in cells:
         for clause,status,measured,digest,body in profiles[cell]:
-            if (cell,clause) not in packet_rows:
+            if packet_rows.get((cell,clause), 'UNRESOLVED')=='UNRESOLVED':
                 yield cell,clause,status,measured,digest,body
 
 

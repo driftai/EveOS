@@ -119,7 +119,9 @@ separately for supported plain headings and explicit named anchors. Unsupported
 renderer syntax leaves unresolved fragments. Documentation accuracy and
 coverage still require their own evidence. The `assessment_obligations` view enumerates every
 active ID and clause with its original producer disposition, current bulk
-status, revision, next evidence and optional witness digest. The
+status, revision, next evidence and optional witness digest. An unresolved
+producer packet remains visible without hiding separately measured bulk evidence.
+The
 `bulk_witnesses` table deduplicates bounded observations under the exact
 scorecard pin. Bounded findings and lexical candidates require their own
 adjudication. The existing producer-assessment and signed-admission contracts
