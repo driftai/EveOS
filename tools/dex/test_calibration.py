@@ -49,4 +49,61 @@ class Contracts(unittest.TestCase):
     def test_bad_historical_packet(self):
         p=fixture()[1];c=[dict(groupId='g',packetFingerprint='wrong',claimFingerprint='claim',disposition='RETAIN')];self.assertRaises(ValueError,continuity,p,c,p)
 
+class SupersessionTests(unittest.TestCase):
+    def test_bound_advisory_keeps_coverage_activation_and_closure_separate(self):
+        from advisory_reviews import SCHEMA, build
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from cell_review import canonical, sha
+
+        revisions={'old.py':'old', 'new.py':'new', 'consumer.py':'caller'}
+        view=SimpleNamespace(commit='commit',tree='tree',scorecard_sha256='scorecard',
+            candidates={'groups':[]},identify=lambda name:name,
+            locate=lambda name:dict(id=name,path=name,revision=revisions[name]),
+            incoming={p:[] for p in revisions},memberships={p:[] for p in revisions},result=lambda **kw:kw)
+        item=dict(key='migration',clause='outdated-code',disposition='unresolved',confidence='bounded-static',
+            cells=[dict(path=path,revision=rev) for path,rev in revisions.items()],tests=[],
+            criticality='unreviewed',supersessionContract='claim.json',
+            **dict.fromkeys(('population','responsibilities','contracts','sideEffects',
+                             'platformLimits','uncertainty','nextAction'),'Bounded fixture scope.'))
+        active=dict(consumer='consumer.py',coverage='equivalent',activation='routed',basis='Exact fixture proof.')
+        claim=dict(schema='eveos.dex.supersession-premise.v1',commit=view.commit,tree=view.tree,
+            revisions=revisions.copy(),predecessor='old.py',successor='new.py',scope='A named consumer scope.',
+            obligations={'supported-inputs':active},consumerClosure='bounded')
+        with TemporaryDirectory() as scratch:
+            root=Path(scratch).resolve()
+            def replay(doc, proof_pin=None):
+                raw=canonical(doc)
+                (root/'claim.json').write_bytes(raw)
+                item['proofs']=[dict(path='claim.json',sha256=proof_pin or sha(raw))]
+                plan=root/'plan.json'
+                plan.write_bytes(canonical(dict(schema=SCHEMA,commit=view.commit,tree=view.tree,
+                    scorecardSha256=view.scorecard_sha256,items=[item])))
+                result=build(root,view,plan,root)
+                self.assertEqual((result['authority'],result['admission']),('PRODUCER_ADVISORY','HELD'))
+                finding=result['findings'][0]
+                self.assertEqual(finding['state'],'INVESTIGATED_UNRESOLVED')
+                self.assertFalse(finding['supersessionComparison']['retirementAuthorized'])
+                return finding['supersessionComparison']
+            self.assertEqual(replay(claim)['result'],'COVERED_IN_SCOPE')
+            for changed in (dict(coverage='retained'),dict(activation='legacy')):
+                result=replay(dict(claim,obligations={'supported-inputs':active, 'historical':dict(active,**changed)}))
+                self.assertEqual((result['result'],result['retained']),('RETAINED_OBLIGATION',['historical']))
+            self.assertEqual(replay(dict(claim,consumerClosure='unresolved'))['result'],'UNKNOWN')
+            self.assertEqual(replay(dict(claim,obligations={'supported-inputs':dict(active,activation='unknown')}))
+                             ['unresolved'],['supported-inputs'])
+            with self.assertRaisesRegex(ValueError,'exact snapshot'):
+                replay(dict(claim,revisions=dict(revisions,**{'consumer.py':'stale'})))
+            with self.assertRaisesRegex(ValueError,'nonempty bounded denominator'):
+                replay(dict(claim,obligations={}))
+            with self.assertRaisesRegex(ValueError,'Invalid supersession obligation'):
+                replay(dict(claim,obligations={'outside':dict(active,consumer='external.py')}))
+            with self.assertRaises(ValueError):
+                replay(claim,'0'*64)
+            item['disposition']='confirmed-supersession'
+            with self.assertRaisesRegex(ValueError,'does not issue a finding'):
+                replay(claim)
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

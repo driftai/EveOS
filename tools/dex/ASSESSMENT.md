@@ -333,6 +333,23 @@ packet, assessment and scope identities. Conflicting scopes or a different
 release require reconciliation. Independent review and admission still use
 their existing authority checks.
 
+### Bounded supersession evidence
+
+An Outdated Code item in `review-advisory` can name a `supersessionContract`
+among its pinned proof files. The premise binds the exact snapshot and review
+cells, names predecessor and successor, and lists the obligations and affected
+consumers in a stated scope. Establish contract coverage and actual routing
+separately. An equivalent replacement not reached by the current consumer
+cannot displace its predecessor. A live compatibility or historical obligation
+supports retention even if other obligations have moved. Unknown routing,
+coverage or consumer closure prevents a positive comparison. No imports found
+is not evidence that a consumer inventory is closed.
+
+The comparison evaluates the supplied premises; it does not certify their
+accuracy or infer them from hashes. Even complete coverage of a bounded scope
+leaves the advisory investigation unresolved, grants no retirement authority
+and does not close the constitutional clause.
+
 ### Responsibility evidence across revisions
 
 `compare-advisory` reconciles previously validated source-backed responsibility

@@ -157,6 +157,48 @@ def index_contract_premise(root, proofs, path, group, cells):
     return data['required'],claim
 
 
+def compare_supersession(root, proofs, premise_path, cells, commit, tree):
+    """Reconcile evidence-stated obligations, never infer them from source age."""
+    matches=[proof for proof in proofs if proof['path']==premise_path]
+    require(len(matches)==1,'Supersession must name one pinned evidence file')
+    proof=matches[0]
+    raw=read_bounded(root/proof['path'])
+    require(sha(raw)==proof['sha256'],'Supersession premise evidence changed')
+    premise=json.loads(raw,object_pairs_hook=unique_fields)
+    expected={row['path']:row['revision'] for row in cells}
+    require(isinstance(premise,dict) and set(premise)=={'schema','commit','tree','revisions','predecessor',
+            'successor','scope','consumerClosure','obligations'}
+            and premise['schema']=='eveos.dex.supersession-premise.v1'
+            and (premise['commit'],premise['tree'],premise['revisions'])==(commit,tree,expected),
+            'Supersession must bind the exact snapshot and cell revisions')
+    old,new=premise['predecessor'],premise['successor']
+    require(isinstance(old,str) and isinstance(new,str) and old!=new and {old,new}<=expected.keys()
+            and isinstance(premise['scope'],str) and 8<=len(premise['scope'].strip())<=500
+            and premise['consumerClosure'] in ('bounded','unresolved'),
+            'Invalid supersession relationship or scope')
+    rows=premise['obligations']
+    require(isinstance(rows,dict) and 1<=len(rows)<=32,'Supersession needs a nonempty bounded denominator')
+    remaining,unknown=[],[]
+    for name,row in sorted(rows.items()):
+        require(re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}',name) and isinstance(row,dict)
+                and set(row)=={'consumer','coverage','activation','basis'}
+                and isinstance(row['consumer'],str) and row['consumer'] in expected
+                and row['coverage'] in ('equivalent','retained','unknown')
+                and row['activation'] in ('routed','legacy','unknown')
+                and isinstance(row['basis'],str) and 8<=len(row['basis'].strip())<=1000,
+                'Invalid supersession obligation')
+        if row['coverage']=='retained' or row['activation']=='legacy':
+            remaining.append(name)
+        elif row['coverage']!='equivalent' or row['activation']!='routed':
+            unknown.append(name)
+    result=('RETAINED_OBLIGATION' if remaining else 'UNKNOWN'
+            if unknown or premise['consumerClosure']!='bounded' else 'COVERED_IN_SCOPE')
+    return dict(result=result,scope=premise['scope'],predecessor=old,successor=new,
+                reviewedObligations=len(rows),retained=remaining,unresolved=unknown,
+                consumerClosure=premise['consumerClosure'],premiseEvidence=proof,
+                retirementAuthorized=False)
+
+
 def build(repo, view, plan, evidence_root):
     root=evidence_root.absolute()
     require(root.is_dir() and root.resolve()==root,'Use an exact external evidence directory')
@@ -193,6 +235,7 @@ def build(repo, view, plan, evidence_root):
         disposition=item['disposition']
         comparison=None
         prerequisite=None
+        supersession=None
         if 'consumerPrerequisite' in item:
             relation=item['consumerPrerequisite']
             require(isinstance(relation,dict) and set(relation)=={'producer','consumer'}
@@ -212,6 +255,12 @@ def build(repo, view, plan, evidence_root):
             require(disposition=={'COMPATIBLE':'compatible-interface','DIVERGENT':'contract-divergence',
                                   'UNKNOWN':'unresolved'}[comparison['result']],
                     'Advisory disposition contradicts the bounded index-signal comparison')
+        if 'supersessionContract' in item:
+            require(clause=='outdated-code' and not repair and comparison is None and prerequisite is None,
+                    'Supersession comparison needs an Outdated Code investigation')
+            supersession=compare_supersession(root,proofs,item['supersessionContract'],cells,view.commit,view.tree)
+            require(disposition=='unresolved',
+                    'Bounded supersession evidence does not issue a finding or retirement decision')
         if disposition=='compatible-interface':
             require(clause=='contract-divergence' and len(cells)>=2
                     and item['confidence']!='unknown' and not repair
@@ -243,6 +292,7 @@ def build(repo, view, plan, evidence_root):
             state=state,remediation=repair,consumerCandidates=[view.locate(cid) for cid in sorted(consumers)],
             **(dict(indexSignalComparison=comparison) if comparison is not None else {}),
             **(dict(consumerPrerequisite=prerequisite) if prerequisite is not None else {}),
+            **(dict(supersessionComparison=supersession) if supersession is not None else {}),
             functionalContexts=sorted(contexts),**{field:item[field] for field in fields}))
     return view.result(schema='eveos.dex.advisory-review.v1',planSha256=sha(raw),findings=output,
                        authority='PRODUCER_ADVISORY',admission='HELD')
