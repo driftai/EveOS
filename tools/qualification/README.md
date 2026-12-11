@@ -2,6 +2,15 @@
 
 This directory contains **durable, tracked acceptance drivers**. Generated evidence belongs under ignored runtime storage (`data/runtime/smoke-results/`) and must never be copied back into Git.
 
+## Bounded timed qualification
+
+The existing timed runner accepts an optional `--wall-limit SECONDS`. That
+budget requests cancellation of only the runner's owned children and preserves
+completed results in its ordinary `report.json`. In-flight work without an
+outcome and work not scheduled are listed separately. The interrupted report
+is not release evidence; cleanup can finish after the budget. Omit the option
+to retain the default without a wall limit. `--slow-warning` only warns.
+
 ## Deterministic repository gates
 
 Run these on every development installation before live provider qualification:

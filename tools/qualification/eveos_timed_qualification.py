@@ -22,7 +22,7 @@ from eveos_affected_selection import (
 )
 from eveos_affected_passes import AffectedPasses
 from eveos_timed_qualification_execution import (
-    ProcessRegistry, ResourceCoordinator, clock, run_dag, run_gate, say, validate_gate_graph,
+    WALL_EXPIRED, ProcessRegistry, ResourceCoordinator, clock, run_dag, run_gate, say, validate_gate_graph,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -158,7 +158,8 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'gates': results, 'dynamicResultsCached': False, 'publicationPerformed': False}
 
 
-def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False, impact=None):
+def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False,
+        impact=None, wall_limit=None):
     begun = time.monotonic()
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     validated = validate_manifest()
@@ -183,7 +184,8 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         runner = partial(cache.run, runner)
     results, skipped, interrupted = run_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat,
                                             slow_warning=timeout, previous=previous, runner=runner,
-                                            quiet=quiet, stop_on_failure=profile != 'affected')
+                                            quiet=quiet, stop_on_failure=profile != 'affected',
+                                            wall_deadline=None if wall_limit is None else begun+wall_limit)
     executed_at = time.monotonic()
     source_stable, source_error = False, None
     try:
@@ -196,6 +198,11 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     source_checked_at = time.monotonic()
     report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
                          fingerprint, fingerprint_material, interrupted)
+    if wall_limit is not None:
+        report['wallLimitSeconds'] = wall_limit
+    if interrupted:
+        report['interruptionReason'] = ('WALL_LIMIT' if any(
+            row['reason'].startswith(WALL_EXPIRED) for row in skipped) else 'OPERATOR_INTERRUPT')
     report['inputSourceStable'] = source_stable
     if not source_stable:
         report.update(releaseEligible=False, dependencyClosureComplete=False, sourceWitnessError=source_error)
@@ -290,11 +297,14 @@ def main():
     parser.add_argument('--jobs', type=int, choices=[1,2,3,4], default=3)
     parser.add_argument('--heartbeat', type=int, default=15)
     parser.add_argument('--slow-warning', type=int, default=3600, dest='timeout')
+    parser.add_argument('--wall-limit',type=int,help='Optional wall budget in seconds; cancel owned gates and retain partial evidence.')
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     if args.self_test: return self_test()
     if not (5 <= args.heartbeat <= 120) or not (60 <= args.timeout <= 14400):
         parser.error('Heartbeat must be 5..120 seconds; slow-warning must be 60..14400 seconds.')
+    if args.wall_limit is not None and not 1<=args.wall_limit<=14400:
+        parser.error('Wall limit must be 1..14400 seconds.')
     if bool(args.dex_impact) != bool(args.dex_impact_sha256) or (args.dex_impact and args.profile!='affected'):
         parser.error('DEX impact requires both its file and SHA-256 and the affected profile.')
     impact = (args.dex_impact,args.dex_impact_sha256) if args.dex_impact else None
@@ -310,7 +320,8 @@ def main():
     evidence = EVIDENCE/f'{args.profile}-{stamp}'
     try:
         report = run(args.profile, evidence, jobs=args.jobs, heartbeat=args.heartbeat,
-                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose, impact=impact)
+                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose, impact=impact,
+                     wall_limit=args.wall_limit)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     return 0 if report['status'] == 'PASS' else 1

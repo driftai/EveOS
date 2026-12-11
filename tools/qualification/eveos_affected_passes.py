@@ -51,7 +51,7 @@ class AffectedPasses:
         executed_at = time.monotonic()
         result['evidenceDisposition'] = 'EXECUTED_PASS' if result['status'] == 'PASS' else result['status']
         result['cacheDecision'] = reason
-        if key:
+        if key and result['status']!='INTERRUPTED':
             result.update(inputFingerprint=key, inputScope=witness['paths'])
             if self.fingerprint(spec) != key:
                 result.update(status='HELD', evidenceDisposition='HELD', reason='inputs changed during execution')

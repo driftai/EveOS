@@ -13,6 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 PRINT_LOCK = threading.Lock()
 DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
+WALL_EXPIRED = 'wall budget expired'
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
@@ -186,6 +187,9 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         finally:
             registry.discard(process)
     ended = time.monotonic()
+    if registry.stopped:
+        return dict(gate=label,status='INTERRUPTED',seconds=round(ended-started,4),execution='interrupted',
+                    exitCode=None,log=str(dest.relative_to(ROOT)))
     retries = timeouts = 0
     qualification_observations, captures = set(), set()
     tail = deque(maxlen=24)
@@ -237,19 +241,23 @@ def validate_gate_graph(gates):
     if visited != len(gates): raise ValueError('qualification dependency cycle detected')
 
 
-def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate, quiet=False, stop_on_failure=True):
+def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate,
+            quiet=False, stop_on_failure=True, wall_deadline=None):
     validate_gate_graph(gates)
     previous_times = {item.get('gate'): item.get('seconds') for item in (previous or {}).get('gates', [])}
     for item in gates:
         if previous_times.get(item['label']): item['estimateSeconds'] = previous_times[item['label']]
     pending = {item['label']: item for item in gates}; completed, results, skipped = {}, [], []
     ready_since, resource_blocked_since, dependency_wait, begun = {}, {}, {}, time.monotonic()
-    resources, registry, interrupted = ResourceCoordinator(), ProcessRegistry(), False
+    resources, registry, interruption = ResourceCoordinator(), ProcessRegistry(), None
     futures = {}
     pool = ThreadPoolExecutor(max_workers=jobs)
     try:
         while pending or futures:
             now = time.monotonic()
+            if wall_deadline is not None and now >= wall_deadline:
+                interruption = WALL_EXPIRED
+                break
             pending_before = len(pending)
             for label, item in list(pending.items()):
                 deps = item.get('dependsOn', ())
@@ -281,7 +289,8 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
                     continue
                 if pending: raise RuntimeError('scheduler stalled without runnable gates')
                 break
-            done, _ = wait(futures, timeout=.5, return_when=FIRST_COMPLETED)
+            poll = .5 if wall_deadline is None else max(0, min(.5, wall_deadline-time.monotonic()))
+            done, _ = wait(futures, timeout=poll, return_when=FIRST_COMPLETED)
             for future in done:
                 item = futures.pop(future); resources.release(item['label'], item.get('resources', ()))
                 result = future.result(); result['queueWaitSeconds'] = item.get('queueWaitSeconds', 0)
@@ -297,11 +306,13 @@ def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, ru
                         skipped.append({'gate': label, 'reason': reason})
                         pending.pop(label)
     except KeyboardInterrupt:
-        interrupted = True
-        registry.terminate_all()
-        skipped.extend({'gate': label, 'reason': 'interrupted'} for label in
-                       [*pending, *(item['label'] for item in futures.values())])
-        say('INTERRUPTED', 'owned child processes terminated')
+        interruption = 'operator interruption'
     finally:
-        pool.shutdown(wait=True, cancel_futures=interrupted)
-    return results, skipped, interrupted
+        if interruption:
+            registry.terminate_all()
+            skipped.extend(dict(gate=label,reason=interruption+' before scheduling') for label in pending)
+            skipped.extend(dict(gate=item['label'],reason=interruption+' without a completed result')
+                           for item in futures.values())
+            say('INTERRUPTED', interruption, 'owned child cancellation requested')
+        pool.shutdown(wait=True, cancel_futures=bool(interruption))
+    return results, skipped, bool(interruption)
