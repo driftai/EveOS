@@ -10,7 +10,10 @@ import unittest
 import uuid
 
 import test_dex
+from awareness import build_graph
 from cell_registry import build as project_registry
+from invalidation import index, plan as plan_invalidation
+from test_awareness import graph, node
 from ledger import seed, transition
 from ledger_genesis import advance_draft, canonical, reconcile_branches
 from snapshot import snapshot
@@ -148,6 +151,47 @@ class DerivedLineage(unittest.TestCase):
                              [(p,) for p in expected_parents])
             self.assertEqual(registry.execute('SELECT authority FROM evidence').fetchall(),[('PRODUCER_DRAFT',)])
 
+        before = build_graph(fx.root,'HEAD',json.loads(ledger_path.read_bytes()),None)
+        fx.write('tools/demo/a.js',b'export const origin_lineage_changed = 42;\n')
+        fx.git('commit','-qam','Revise a declared parent without editing its derived child')
+        current = take('parent-revision',ledger_path)
+        after = build_graph(fx.root,'HEAD',json.loads(current.read_bytes()),None)
+        by_id = lambda graph: {r['id']:r for r in graph['nodes']}
+        self.assertEqual(by_id(before)[uid]['oid'],by_id(after)[uid]['oid'])
+        self.assertFalse(any(e['source']==uid and e['target']==a for e in after['edges']))
+        plan = plan_invalidation(before,after)
+        candidates = {item['id']:item['reasons'] for item in plan['candidates']}
+        self.assertIn('declared-parent-lineage-changed',candidates[uid])
+        self.assertIn('declared-lineage-peer',candidates[b])
+        self.assertNotIn(ids['docs/README.md'],candidates)
+        self.assertEqual(plan['qualification'],'NOT_QUALIFIED')
+
+        parent_path = 'tools/demo/a.js'
+        fx.git('rm','-q','--',parent_path)
+        fx.git('commit','-qm','Retire a declared parent while retaining the child')
+        retired_ledger = take('lineage-parent-retired',current)
+        retired_graph = build_graph(fx.root,'HEAD',json.loads(retired_ledger.read_bytes()),None)
+        self.assertNotIn(a,by_id(retired_graph))
+        self.assertIn(a,[r['id'] for r in by_id(retired_graph)[uid]['declaredParentLineage']])
+        retired_plan = plan_invalidation(after,retired_graph)
+        rechecks = {r['id']:r['reasons'] for r in retired_plan['candidates']}
+        self.assertIn('declared-parent-lineage-changed',rechecks[uid])
+
+
+    def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):
+        target,parent=node('target','target'),node('parent','parent')
+        test=dict(node('test','test',category='test-candidate'),
+                  declaredParentLineage=[dict(id='parent',recordSha256='a'*64)])
+        successor=dict(test,declaredParentLineage=[dict(id='parent',recordSha256='b'*64)])
+        edges=[('test','target','test-reference-candidate')]
+        result=plan_invalidation(graph([target,parent,test],edges),graph([target,parent,successor],edges))
+        reasons={row['id']:row['reasons'] for row in result['candidates']}
+        self.assertIn('declared-parent-lineage-changed',reasons['test'])
+        self.assertIn('declared-lineage-peer',reasons['parent'])
+        self.assertIn('supporting-evidence-impact-unverified',reasons['target'])
+        self.assertNotIn('supporting-evidence-changed',reasons['target'])
+        with self.assertRaisesRegex(ValueError,'Invalid declared parent lineage'):
+            index(graph([target,parent,dict(test,declaredParentLineage=test['declaredParentLineage']*2)],edges))
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

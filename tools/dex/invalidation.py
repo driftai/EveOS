@@ -98,6 +98,13 @@ def index(graph):
     nodes={n['id']:n for n in graph['nodes']}
     if len(nodes)!=len(graph['nodes']) or len({n['path'] for n in nodes.values()})!=len(nodes):
         raise ValueError('Duplicate graph identity or path')
+    for node in nodes.values():
+        ancestry = node.get('declaredParentLineage',[])
+        if (not isinstance(ancestry,list) or any(not isinstance(row,dict) or set(row)!={'id','recordSha256'}
+                or not isinstance(row['id'],str) or not row['id'] or row['id']==node['id']
+                or not isinstance(row['recordSha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',row['recordSha256'])
+                for row in ancestry) or len({row['id'] for row in ancestry})!=len(ancestry)):
+            raise ValueError('Invalid declared parent lineage')
     for e in graph['edges']:
         if e['source'] not in nodes or e['target'] not in nodes: raise ValueError('Dangling relationship')
     for g in graph['groups']:
@@ -108,7 +115,9 @@ def index(graph):
 def plan(old,new,*,responsibility_rechecks=()):
     """Compare two independently built graphs; no claim of complete impact analysis."""
     a,b=index(old),index(new)
-    changed={i for i in a.keys()|b.keys() if i not in a or i not in b or a[i]!=b[i]}
+    ids=a.keys()|b.keys()
+    node_without_lineage=lambda n:{k:v for k,v in n.items() if k!='declaredParentLineage'}
+    changed={i for i in ids if i not in a or i not in b or node_without_lineage(a[i])!=node_without_lineage(b[i])}
     edges=lambda g:{(e['source'],e['target'],e['kind']) for e in g['edges']}
     ea,eb=edges(old),edges(new)
     changed.update(i for e in ea^eb for i in e[:2])
@@ -118,8 +127,17 @@ def plan(old,new,*,responsibility_rechecks=()):
         changed.update(a.keys()|b.keys())
     reviewed=set(responsibility_rechecks)
     if not reviewed<=a.keys()|b.keys(): raise ValueError("Unknown responsibility reassessment cell")
-    affected=changed|reviewed
+    supporting_changed=changed.copy()
     reasons=defaultdict(set)
+    for i in sorted(ids):
+        before,after = [g.get(i,{}).get('declaredParentLineage',[]) for g in (a,b)]
+        if before!=after:
+            changed.add(i)
+            reasons[i].add('declared-parent-lineage-changed')
+            for row in (*before,*after):
+                if row['id'] in a or row['id'] in b:
+                    reasons[row['id']].add('declared-lineage-peer')
+    affected=changed|reviewed
     reverse,forward=defaultdict(set),defaultdict(set)
     for src,dst,kind in ea|eb:
         reverse[dst].add((src,kind));forward[src].add((dst,kind))
@@ -137,7 +155,7 @@ def plan(old,new,*,responsibility_rechecks=()):
             if kind.startswith(('test-','documentation-')) or (a.get(i,b.get(i)) or {}).get('category')=='test-candidate':
                 # A traversed candidate dependency is not proof that the
                 # supporting test/document's exact relevant input changed.
-                reason=('supporting-evidence-changed' if i in changed else
+                reason=('supporting-evidence-changed' if i in supporting_changed else
                         'supporting-evidence-impact-unverified')
                 reasons[target].add(reason)
     # Candidate groups cover newly introduced overlap even without import edges.

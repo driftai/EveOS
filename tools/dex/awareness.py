@@ -45,6 +45,7 @@ def build_graph(root, ref, draft, profiles, *, observe=None):
     validate(draft)
     if (draft['commit'],draft['tree']) != (commit,tree): raise ValueError('Ledger snapshot mismatch')
     if profiles is None: profiles = profiles_from_draft(commit,tree,entries,draft)
+    by_id = {r['id']:r for r in draft['records']}
     records={r['path']:r for r in draft['records'] if r['state']=='active'}
     bypath={p['path']:p for p in profiles}
     paths={e.path for e in entries}
@@ -90,6 +91,9 @@ def build_graph(root, ref, draft, profiles, *, observe=None):
                         reason='candidate-analysis'
                 nodes.append(dict(id=r['id'],path=e.path,oid=e.oid,mode=e.mode,category=p['category'],
                                   subsystem=p['subsystem'],coverage=reason,flags=flags))
+                if r.get('parents'):
+                    nodes[-1]['declaredParentLineage'] = [dict(id=parent,recordSha256=hashlib.sha256(canonical(by_id[parent])).hexdigest())
+                                                            for parent in sorted(r['parents'])]
             proc.stdin.close()
             if proc.wait()!=0: raise ValueError('Git object reader failed')
         except BaseException:
