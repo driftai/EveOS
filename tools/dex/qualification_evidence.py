@@ -254,25 +254,37 @@ def condition_producer_fixtures(source, path, kind, proposed, release):
     require(isinstance(findings,dict) and all(isinstance(unit,str) and isinstance(row,dict) for unit,row in findings.items()),
             'Fixture observations must be an object of named findings')
     reserved={unit for unit in findings if unit.startswith('current-fixture-')}
+    subjects=proposed.get('subjects',{})
+    repo=source.arguments[0]
+    policies={}
+    if kind in ('test-vitality','outdated-code') and subjects and CATALOG in source.exact:
+        if not hasattr(source,'_producer_fixture_policies'):
+            source._producer_fixture_policies=catalog(repo,source.ledger['commit'])
+        policies=source._producer_fixture_policies
+        entries={policy['entry'] for policy in policies.values() if path in policy['sources']}
+        reserved.update(unit for unit,subject in subjects.items() if unit in findings and subject['path'] in entries)
     require(isinstance(claims,dict) and claims.keys()<=reserved
             and all(isinstance(name,str) for name in claims.values()) and len(set(claims.values()))==len(claims)
             and (not claims or kind in ('test-vitality','outdated-code')),
             'Fixture claims must bind their reserved producer units')
     if not reserved:
         return proposed,set()
-    repo=source.arguments[0]
     dependencies=set()
     findings=dict(findings)
     for unit in sorted(reserved):
-        if findings[unit].get('result')!='PASS':
+        outcome=findings[unit].get('result')
+        if outcome=='FAIL':
+            findings[unit]=dict(result='UNKNOWN',reason='This fixture contract verifies fresh success markers, not adverse test evidence.')
+            continue
+        if outcome!='PASS':
             continue
         if not release or unit not in claims:
             findings[unit]=dict(result='UNKNOWN',reason='No bundled exact native fixture evidence supports this observation.')
             continue
         source.verify_policy(ADAPTER)
         if getattr(source,'_producer_fixture_report',None) is None or source._producer_fixture_report[0]!=release:
-            source._producer_fixture_report=(release,catalog(repo,source.ledger['commit']),parse_report(repo,source.ledger,release,release_only=True)[0])
-        _,policies,gates=source._producer_fixture_report
+            source._producer_fixture_report=(release,parse_report(repo,source.ledger,release,release_only=True)[0])
+        _,gates=source._producer_fixture_report
         fixture=claims[unit]
         policy=policies.get(fixture)
         require(policy and path in policy['sources'] and proposed.get('subjects',{}).get(unit)=={

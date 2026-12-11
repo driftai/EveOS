@@ -132,6 +132,44 @@ class View:
         reports=documented_operator_uses(self.repo,self._file_use_entries.values(),documents,selected=target.path)
         return reports.get(target.path,[])[:limit]
 
+    def definition_peer_review(self,cid,limit):
+        """Return exact, bounded source spans for the existing structural shortlist."""
+        if limit<=0:
+            return []
+        cache,pairs={},[]
+        def anchored(site):
+            identity=site['cell']
+            record=self.locate(identity)
+            if identity not in cache:
+                path=record['path']
+                oid=git(self.repo,'rev-parse',f'{self.commit}:{path}').decode().strip()
+                require(oid==record['revision'],'Definition peer differs from the exact source revision')
+                require(int(git(self.repo,'cat-file','-s',oid))<=1024*1024,'Definition peer exceeds the source bound')
+                cache[identity]=git(self.repo,'cat-file','blob',oid).splitlines(keepends=True)
+            lines=cache[identity]
+            start,end=site['line'],site['endLine']
+            require(type(start) is int and type(end) is int and 1<=start<=end<=len(lines),
+                    'Definition peer span lies outside the exact source')
+            return dict(record,symbol=site['symbol'],line=start,endLine=end,
+                        spanSha256=sha(b''.join(lines[start-1:end])))
+
+        for group in self.group_membership[cid]:
+            if group['kind'] not in ('exact-definition','binding-name-independent-definition'):
+                continue
+            definitions=group['definitions']
+            require({site['cell'] for site in definitions}==set(group['members']),
+                    'Definition peer sites do not bind the candidate membership')
+            own=[site for site in definitions if site['cell']==cid]
+            for peer in definitions:
+                if peer['cell']==cid:
+                    continue
+                for left in own:
+                    pairs.append(dict(groupId=group['id'],method=group['kind'],left=anchored(left),right=anchored(peer),
+                                      state='STRUCTURAL_PEER_BEHAVIOR_UNREVIEWED'))
+                    if len(pairs)>=limit:
+                        return pairs
+        return pairs
+
     def profile(self,key,limit):
         cid=self.identify(key)
         profile=self.rows[cid]
@@ -139,7 +177,8 @@ class View:
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
                      for key,outcomes in profile['advisory']['populations'].items()}
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
-            fileUseReview=self.file_use(cid,limit),dependencies=self.relationship_rows(cid,'dependency',limit),
+            fileUseReview=self.file_use(cid,limit),definitionPeerReview=self.definition_peer_review(cid,limit),
+            dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=self.references(cid,'test-candidate',limit),
             candidateDocumentation=self.references(cid,'documentation',limit),

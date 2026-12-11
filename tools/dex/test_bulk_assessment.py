@@ -111,6 +111,34 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(clause_coverage(rows,[group])['dup-code']['scannedCells'],4)
         self.assertEqual(clause_coverage(rows,[group])['dup-code']['cells'],3)
 
+    def test_advisory_peer_review_binds_raw_spans_without_issuing_a_verdict(self):
+        from advisory_query import View
+        from test_dex import GenesisContract
+
+        f=GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        view=View.__new__(View)
+        view.repo,view.commit=f.root,f.git('rev-parse','HEAD').decode().strip()
+        view.rows={}
+        spans=[]
+        for cid,path in [('a','tools/demo/a.js'),('b','tools/demo/b.js')]:
+            revision=f.git('rev-parse','HEAD:'+path).decode().strip()
+            view.rows[cid]=dict(id=cid,path=path,revision=revision,subsystem='demo',category='program')
+            spans.append(dict(cell=cid,line=1,endLine=1,symbol=cid))
+        view.group_membership={'a':[dict(kind='binding-name-independent-definition',id='pair',members=['a','b'],definitions=spans)]}
+        result,=view.definition_peer_review('a',1)
+        self.assertEqual(result['state'],'STRUCTURAL_PEER_BEHAVIOR_UNREVIEWED')
+        self.assertEqual(result['left']['spanSha256'],sha(f.git('show','HEAD:tools/demo/a.js')))
+        self.assertEqual(result['right']['spanSha256'],sha(f.git('show','HEAD:tools/demo/b.js')))
+        spans[-1]['endLine']=2
+        with self.assertRaisesRegex(ValueError,'outside the exact source'):
+            view.definition_peer_review('a',1)
+        spans[-1]['endLine']=1
+        view.rows['b']['revision']='0'*40
+        with self.assertRaisesRegex(ValueError,'exact source revision'):
+            view.definition_peer_review('a',1)
+
     def test_signal_candidate_witness_reopens_only_changed_observations(self):
         from bulk_methods import group_index,project
         ids={'a','b','c'}

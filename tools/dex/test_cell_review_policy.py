@@ -363,6 +363,8 @@ class NativeProducerFixtureEvidence(unittest.TestCase):
         vitality=dict(reason,method=SEMANTIC,evidence=[source,entry,ADAPTER],fixtureClaims={unit:'example-recovery'},
             subjects={unit:dict(path=entry,contract='Verify the registered example-recovery contract is exercised.')},
             observations={unit:dict(result='PASS',reason='A producer assertion cannot replace the source artifact.')})
+        vitality['applicability']='eligible'
+        vitality['subjects']['wider']=dict(path=source,contract='Establish the rest of the bounded Test Vitality obligation.')
         clauses['test-vitality']=vitality
         plan=dict(schema=ROLE_PLAN,cohort='native-fixture-evidence',producer='fixture',
             cells=[dict(path=source,role='Bounded producer fixture.',criticality='normal',clauses=clauses)])
@@ -379,14 +381,27 @@ class NativeProducerFixtureEvidence(unittest.TestCase):
                 report['gates'][0]['qualificationObservationMarkers']=markers
                 release_file.write_bytes(canonical(report))
             packet=prepare(f.root,commit,ledger,plan_file,folder,release_file if markers is not None else None)
-            readback,_=verified_packet(f.root,commit,ledger,folder,sha(canonical(packet)))
+            readback,scope=verified_packet(f.root,commit,ledger,folder,sha(canonical(packet)))
             clause=readback['cells'][0]['clauses']['test-vitality']
             self.assertEqual(clause['disposition'],'UNRESOLVED')
-            return clause['observations'][unit]['result']
+            finding=next(s for s in scope['scopes'] if s['kind']=='test-vitality')
+            if name=='exact-marker':
+                self.assertTrue({CATALOG,ADAPTER,RUNNER,RELEASE_MANIFEST,entry,source,'package.json'}<=finding['dependencies'].keys())
+            return next(obs['result'] for key,obs in clause['observations'].items() if key!='wider')
 
         self.assertEqual(verify('no-release'),'UNKNOWN')
         self.assertEqual(verify('no-marker',[]),'UNKNOWN')
         self.assertEqual(verify('exact-marker',['EXAMPLE_PASS']),'PASS')
+        vitality['fixtureClaims']={}
+        vitality['subjects']['arbitrary-name']=vitality['subjects'].pop(unit)
+        vitality['observations']['arbitrary-name']=vitality['observations'].pop(unit)
+        self.assertEqual(verify('renamed-without-proof',['EXAMPLE_PASS']),'UNKNOWN')
+        vitality['observations']['arbitrary-name']['result']='FAIL'
+        self.assertEqual(verify('unsupported-adverse',['EXAMPLE_PASS']),'UNKNOWN')
+        vitality['subjects'][unit]=vitality['subjects'].pop('arbitrary-name')
+        vitality['observations'][unit]=vitality['observations'].pop('arbitrary-name')
+        vitality['observations'][unit]['result']='PASS'
+        vitality['fixtureClaims']={unit:'example-recovery'}
         vitality['subjects'][unit]['contract']='Verify all storage guarantees.'
         with self.assertRaisesRegex(ValueError,'declared producer subject'):
             verify('broader-subject',['EXAMPLE_PASS'])
