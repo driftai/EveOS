@@ -24,8 +24,8 @@ MEASURES = {
 }
 
 
-def attach_independent_adverse(rows, scope, review, witnesses, review_pin):
-    """Project already-validated adverse subjects; do not grant remediation or admission."""
+def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
+    """Show validated named subjects without claiming whole-clause or current applicability."""
     scopes={(row['id'],row['kind']):row for row in scope['scopes']}
     cells={row['id']:row['clauses'] for row in rows}
     for cell in review['cells']:
@@ -33,15 +33,23 @@ def attach_independent_adverse(rows, scope, review, witnesses, review_pin):
         for ref in cell['clauses']:
             kind, witness_name=ref['kind'],ref['witness']
             observation=witnesses[witness_name,cid,kind]
-            failed=sorted(unit for unit,result in observation['results'].items() if result=='FAIL')
-            if not failed:
-                continue
+            results=observation['results']
+            failed=sorted(unit for unit,result in results.items() if result=='FAIL')
             bound=scopes[cid,kind]
-            cells[cid][kind]['adverseReview']=dict(subjects=failed,reviewCommit=review['commit'],
-                scopeSha256=review['scopeSha256'],scopeFingerprint=observation['scopeFingerprint'],
-                reviewSha256=review_pin,witness=witness_name,witnessSha256=review['witnesses'][witness_name],
-                claimSha256=ref['claimSha256'],dependencies=bound['dependencies'],absentPaths=bound.get('absentPaths',[]),
-                state='INDEPENDENT_BOUNDED_ADVERSE',correctionAuthority='NOT_GRANTED_BY_REVIEW')
+            pins=dict(reviewCommit=review['commit'],scopeSha256=review['scopeSha256'],
+                scopeFingerprint=observation['scopeFingerprint'],reviewSha256=review_pin,
+                witness=witness_name,witnessSha256=review['witnesses'][witness_name],claimSha256=ref['claimSha256'])
+            if bound.get('unit')=='artifact-contract-subjects':
+                named=sorted(bound['units'])
+                note=observation.get('interpretation')
+                cells[cid][kind]['subjectReview']=dict(**pins,state='INDEPENDENT_BOUNDED_SUBJECTS',
+                    subjects={unit:results.get(unit,'UNKNOWN') for unit in named[:64]},
+                    omittedSubjects=max(0,len(named)-64),
+                    reviewerNote=note[:1200] if isinstance(note,str) else None,wholeClauseCarried=False)
+            if failed:
+                cells[cid][kind]['adverseReview']=dict(**pins,subjects=failed,dependencies=bound['dependencies'],
+                    absentPaths=bound.get('absentPaths',[]),state='INDEPENDENT_BOUNDED_ADVERSE',
+                    correctionAuthority='NOT_GRANTED_BY_REVIEW')
 
 
 def independent_adverse_work_queue(reviewed):

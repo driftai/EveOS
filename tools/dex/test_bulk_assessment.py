@@ -18,7 +18,7 @@ from snapshot import Entry
 
 class IndependentAdverseProjectionTests(unittest.TestCase):
     def test_named_adverse_obligations_remain_distinct_and_revision_bound(self):
-        from advisory_health import attach_independent_adverse, independent_adverse_work_queue, independent_adverse_continuity
+        from advisory_health import attach_independent_subjects, independent_adverse_work_queue, independent_adverse_continuity
         ref=dict(kind='contract-divergence',witness='observations.json',claimSha256='claim')
         review=dict(commit='reviewed',scopeSha256='scope',cells=[dict(id='consumer',clauses=[ref])],
                     witnesses={'observations.json':'witness'})
@@ -27,7 +27,12 @@ class IndependentAdverseProjectionTests(unittest.TestCase):
         producer=dict(path='core.js',mode='100644',revision='original',clauses={})
         consumer=dict(id='consumer',path='visit.js',mode='100644',revision='fixed-id',clauses={'contract-divergence':{}})
         scope=dict(scopes=[dict(id='consumer',kind='contract-divergence',dependencies={'core.js':dict(mode='100644',oid='original')},absentPaths=['new-input.js'])])
-        attach_independent_adverse([consumer],scope,review,{('observations.json','consumer','contract-divergence'):outcomes},'review')
+        scope['scopes'][0].update(unit='artifact-contract-subjects',units=[*outcomes['results'],'unobserved'])
+        outcomes['interpretation']='The signal was observed only in the stated scope.'
+        attach_independent_subjects([consumer],scope,review,{('observations.json','consumer','contract-divergence'):outcomes},'review')
+        named=consumer['clauses']['contract-divergence']['subjectReview']
+        self.assertEqual(named['subjects'],{**outcomes['results'],'unobserved':'UNKNOWN'})
+        self.assertEqual((named['reviewerNote'],named['omittedSubjects'],named['wholeClauseCarried']),(outcomes['interpretation'],0,False))
         self.assertEqual(independent_adverse_work_queue({'consumer':consumer}),{'independently-reviewed-adverse-work':['consumer']})
         copied=dict(consumer,clauses={'contract-divergence':{'independentScope':consumer['clauses']['contract-divergence']}})
         evidence=copied['clauses']['contract-divergence']['independentScope']['adverseReview']

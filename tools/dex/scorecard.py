@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from advisory_health import attach_independent_adverse, independent_adverse_work_queue
+from advisory_health import attach_independent_subjects, independent_adverse_work_queue
 from assessment import assess as assess_candidates
 from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
@@ -94,7 +94,7 @@ def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser):
     require(review['ledgerSha256']==ledger_hash, 'Independent review refers to a different scorecard ledger')
     measured = measure_review_scopes(repo,entries,ledger,scope,parser)
     rows, report = assess(entries,ledger,scope,review,witnesses,measured_scopes=measured)
-    attach_independent_adverse(rows,scope,review,witnesses,review_hash)
+    attach_independent_subjects(rows,scope,review,witnesses,review_hash)
     return {row['id']:row for row in rows}, dict(producer=review['producer'],reviewer=review['reviewer'],
             reviewSha256=review_hash,authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],
             declaredScopeAggregates=report['aggregates'])
