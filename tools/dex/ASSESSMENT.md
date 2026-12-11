@@ -348,7 +348,11 @@ is not evidence that a consumer inventory is closed.
 The comparison evaluates the supplied premises; it does not certify their
 accuracy or infer them from hashes. Even complete coverage of a bounded scope
 leaves the advisory investigation unresolved, grants no retirement authority
-and does not close the constitutional clause.
+and does not close the constitutional clause. A same-file extraction needs a
+`history` binding: the full predecessor commit and blob plus the unique old and
+new top-level Python function names. DEX verifies ancestry, both source blobs
+and the two declared anchors without executing the historical source. That
+verifies identity, not behavioral equivalence.
 
 ### Responsibility evidence across revisions
 

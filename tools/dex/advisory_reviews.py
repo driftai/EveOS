@@ -1,4 +1,5 @@
 """Replay source-bound advisory findings without exercising admission authority."""
+import ast
 import json
 from pathlib import PurePosixPath
 import re
@@ -157,7 +158,32 @@ def index_contract_premise(root, proofs, path, group, cells):
     return data['required'],claim
 
 
-def compare_supersession(root, proofs, premise_path, cells, commit, tree):
+def historical_supersession(repo, commit, predecessor, successor, binding, revisions):
+    require(isinstance(binding,dict) and set(binding)=={'commit','revision','oldFunction','newFunction'}
+            and all(isinstance(binding[key],str) and re.fullmatch(r'[0-9a-f]{40}',binding[key])
+                    for key in ('commit','revision'))
+            and all(isinstance(binding[key],str) and re.fullmatch(r'[a-zA-Z_][a-zA-Z_0-9]{0,159}',binding[key])
+                    for key in ('oldFunction','newFunction'))
+            and predecessor.endswith('.py') and successor.endswith('.py')
+            and binding['commit']!=commit and binding['revision']!=revisions[predecessor],
+            'Historical supersession needs a changed ancestral Python definition')
+    git(repo,'merge-base','--is-ancestor',binding['commit'],commit)
+    for ref,path,oid,name in (
+            (binding['commit'],predecessor,binding['revision'],binding['oldFunction']),
+            (commit,successor,revisions[successor],binding['newFunction'])):
+        ent=git(repo,'ls-tree','-lz',ref,'--',':(literal)'+path)
+        head,sep,tail=ent.partition(b'\t')
+        values=head.split()
+        require(sep and tail==path.encode()+b'\0' and len(values)==4
+                and values[0] in (b'100644',b'100755') and values[1:3]==[b'blob',oid.encode()]
+                and int(values[3])<=1024*1024, 'Historical supersession source object differs')
+        source=ast.parse(git(repo,'cat-file','blob',oid))
+        require(sum(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==name
+                    for node in source.body)==1, 'Supersession definition anchor missing or ambiguous')
+    return binding
+
+
+def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
     """Reconcile evidence-stated obligations, never infer them from source age."""
     matches=[proof for proof in proofs if proof['path']==premise_path]
     require(len(matches)==1,'Supersession must name one pinned evidence file')
@@ -166,16 +192,18 @@ def compare_supersession(root, proofs, premise_path, cells, commit, tree):
     require(sha(raw)==proof['sha256'],'Supersession premise evidence changed')
     premise=json.loads(raw,object_pairs_hook=unique_fields)
     expected={row['path']:row['revision'] for row in cells}
-    require(isinstance(premise,dict) and set(premise)=={'schema','commit','tree','revisions','predecessor',
-            'successor','scope','consumerClosure','obligations'}
+    fields={'schema','commit','tree','revisions','predecessor','successor','scope','consumerClosure','obligations'}
+    require(isinstance(premise,dict) and fields<=premise.keys()<=fields|{'history'}
             and premise['schema']=='eveos.dex.supersession-premise.v1'
             and (premise['commit'],premise['tree'],premise['revisions'])==(commit,tree,expected),
             'Supersession must bind the exact snapshot and cell revisions')
     old,new=premise['predecessor'],premise['successor']
-    require(isinstance(old,str) and isinstance(new,str) and old!=new and {old,new}<=expected.keys()
+    require(isinstance(old,str) and isinstance(new,str) and (old!=new or 'history' in premise) and {old,new}<=expected.keys()
             and isinstance(premise['scope'],str) and 8<=len(premise['scope'].strip())<=500
             and premise['consumerClosure'] in ('bounded','unresolved'),
             'Invalid supersession relationship or scope')
+    history=(historical_supersession(repo,commit,old,new,premise['history'],expected)
+             if 'history' in premise else None)
     rows=premise['obligations']
     require(isinstance(rows,dict) and 1<=len(rows)<=32,'Supersession needs a nonempty bounded denominator')
     remaining,unknown=[],[]
@@ -196,7 +224,7 @@ def compare_supersession(root, proofs, premise_path, cells, commit, tree):
     return dict(result=result,scope=premise['scope'],predecessor=old,successor=new,
                 reviewedObligations=len(rows),retained=remaining,unresolved=unknown,
                 consumerClosure=premise['consumerClosure'],premiseEvidence=proof,
-                retirementAuthorized=False)
+                retirementAuthorized=False,**(dict(history=history) if history is not None else {}))
 
 
 def build(repo, view, plan, evidence_root):
@@ -258,7 +286,7 @@ def build(repo, view, plan, evidence_root):
         if 'supersessionContract' in item:
             require(clause=='outdated-code' and not repair and comparison is None and prerequisite is None,
                     'Supersession comparison needs an Outdated Code investigation')
-            supersession=compare_supersession(root,proofs,item['supersessionContract'],cells,view.commit,view.tree)
+            supersession=compare_supersession(repo,root,proofs,item['supersessionContract'],cells,view.commit,view.tree)
             require(disposition=='unresolved',
                     'Bounded supersession evidence does not issue a finding or retirement decision')
         if disposition=='compatible-interface':

@@ -106,4 +106,37 @@ class SupersessionTests(unittest.TestCase):
                 replay(claim)
 
 
+    def test_historical_scope_binds_functions_across_same_file_revision(self):
+        from advisory_reviews import historical_supersession
+        from pathlib import Path
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from snapshot import git
+
+        with TemporaryDirectory() as scratch:
+            root=Path(scratch).resolve()
+            git(root,'init','-q')
+            name='owner.py'
+            path=root/name
+
+            def commit(source):
+                path.write_text(source,encoding='ascii')
+                git(root,'add','--',name)
+                git(root,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                    '-c','core.hooksPath=hooks-disabled','-c','commit.gpgsign=false','commit','-qm','Fixture')
+                return tuple(git(root,'rev-parse','HEAD',f'HEAD:{name}').decode().splitlines())
+
+            before,old=commit('def old():\n    return 1\n')
+            after,new=commit('def new():\n    return 1\n')
+            claim=dict(commit=before,revision=old,oldFunction='old',newFunction='new')
+            self.assertEqual(historical_supersession(root,after,name,name,claim,{name:new}),claim)
+            with self.assertRaisesRegex(ValueError,'source object differs'):
+                historical_supersession(root,after,name,name,dict(claim,revision='1'*40),{name:new})
+            with self.assertRaisesRegex(ValueError,'missing or ambiguous'):
+                historical_supersession(root,after,name,name,dict(claim,newFunction='absent'),{name:new})
+            with self.assertRaises(subprocess.CalledProcessError):
+                historical_supersession(root,before,name,name,dict(claim,commit=after,revision=new,
+                    oldFunction='new',newFunction='old'),{name:old})
+
+
 if __name__=='__main__':unittest.main(verbosity=2)
