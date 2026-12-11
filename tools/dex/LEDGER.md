@@ -26,7 +26,9 @@ histories that cannot demonstrate continuity remain held for explicit review.
 A move witness is draft evidence, not independent identity authority. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
-partial or conflicting directory. There is no automatic issuance.
+partial or conflicting directory. There is no automatic issuance. The lower-level
+`ledger.reconcile()` compares structure only; `reconcile_branches()` is the
+native draft-producing owner and verifies the applicable Git lineage first.
 
 For retained or independently reviewed drafts, pass all three expected pins:
 `--base-sha256 HASH --left-sha256 HASH --right-sha256 HASH`. This rejects
@@ -42,6 +44,9 @@ requires the pinned intermediate draft to bind the same identity to the
 restoration commit and tree, the common record to match its Git retirement, the
 restoration to introduce the exact old object and mode, and the restored path
 and mode to remain continuous along a linear branch to its verified tip.
+An earlier introduction of the same object and mode at that destination on
+this branch needs explicit lineage evidence; a pinned later draft cannot
+establish that the earlier introduction belonged to a different identity.
 A final match without this history, intervening removal, move or mode change,
 and competing revisions remain held. Git verifies file history, not owner
 approval or durable identity authority.

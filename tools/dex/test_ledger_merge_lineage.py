@@ -156,6 +156,59 @@ class NestedMergeLineage(unittest.TestCase):
         self.exercise('unrelated')
 
 
+class RestorationSelection(unittest.TestCase):
+    def exercise_prior_occupation(self, earlier_matches):
+        fx = test_dex.GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        old, target = 'tools/demo/a.js', 'tools/demo/revived.js'
+        raw = (fx.root / old).read_bytes()
+        origin = snapshot(fx.root)
+        ids = {entry.path: str(uuid.uuid4()) for entry in origin[2]}
+        original = seed(*origin, ids)
+        fx.git('rm', '-q', '--', old)
+        fx.git('commit', '-qm', 'Retire original identity')
+        base, _ = transition(original, *snapshot(fx.root))
+        fx.write(target, raw if earlier_matches else b'export const unrelated = 90;\n')
+        fx.git('add', '--', target)
+        fx.git('commit', '-qm', 'Earlier occupation')
+        fx.git('rm', '-q', '--', target)
+        fx.git('commit', '-qm', 'Remove earlier occupation')
+        fx.write(target, raw)
+        fx.git('add', '--', target)
+        fx.git('commit', '-qm', 'Nominate later exact restoration')
+        left, _ = transition(base, *snapshot(fx.root), restores={ids[old]: target})
+        fx.git('switch', '-q', '--detach', base['commit'])
+        fx.write('tools/demo/b.js', b'export const other = 11;\n')
+        fx.git('commit', '-qam', 'Revise outer sibling')
+        right, _ = transition(base, *snapshot(fx.root))
+        fx.git('merge', '--no-ff', '-qm', 'Reconcile restoration', left['commit'])
+        paths, pins = [], []
+        for key, draft in zip(('base', 'left', 'right'), (base, left, right)):
+            blob = canonical(draft)
+            p = fx.base / (key + '.json')
+            p.write_bytes(blob)
+            paths.append(p)
+            pins.append(hashlib.sha256(blob).hexdigest())
+        witness = ('left', ids[old], target, paths[1], pins[1])
+        out = fx.base / 'output'
+        ref = snapshot(fx.root)[0]
+        if earlier_matches:
+            with self.assertRaisesRegex(ValueError, 'Earlier exact-object introduction'):
+                reconcile_branches(fx.root, *paths, ref, out, input_pins=pins, restorations=[witness])
+            self.assertFalse(out.exists())
+        else:
+            receipt = reconcile_branches(fx.root, *paths, ref, out, input_pins=pins, restorations=[witness])
+            self.assertEqual(receipt['restorationWitnesses'][0]['restoredCommit'], left['commit'])
+            self.assertEqual(receipt['identityIssuance'], 'DRAFT_NOT_ISSUED')
+
+    def test_later_pin_cannot_bypass_earlier_identical_introduction(self):
+        self.exercise_prior_occupation(True)
+
+    def test_unrelated_earlier_occupation_does_not_block_exact_restoration(self):
+        self.exercise_prior_occupation(False)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
 

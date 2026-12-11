@@ -101,6 +101,15 @@ def restoration_proofs(repo, base, sides, witnesses):
             raise ValueError('Retirement witness does not match the frozen object')
         offset = chain.index(restored)
         previous = chain[offset-1] if offset else base['commit']
+        if offset:
+            prior = path_object(repo,base['commit'],path)
+            changes = git(repo,'log','--reverse','--full-history','--no-renames','--format=%H',
+                          base['commit']+'..'+previous,'--',':(literal)'+path).decode().splitlines()
+            for step in changes:
+                obj = path_object(repo,step,path)
+                if prior is None and obj==old:
+                    raise ValueError('Earlier exact-object introduction needs explicit restoration lineage: '+uid)
+                prior = obj
         if path_object(repo,previous,path) is not None or path_object(repo,restored,path)!=old:
             raise ValueError('Restoration must introduce the exact retired object and mode')
         for rev in chain[offset+1:]:

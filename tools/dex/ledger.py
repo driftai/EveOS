@@ -124,7 +124,7 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None, de
 
 
 def reconcile(ancestor, left, right, commit, tree, entries, *, verified_restorations=()):
-    """Three-way draft reconciliation. Concurrent divergent histories need a review."""
+    """Structural three-way comparison only. Verify Git lineage in reconcile_branches before emitting a draft."""
     common, first, second = ({r['id']:r for r in validate(ledger)['records']}
                              for ledger in (ancestor,left,right))
     if not common.keys() <= first.keys() or not common.keys() <= second.keys():
