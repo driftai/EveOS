@@ -33,9 +33,9 @@ def inventory(repo, commit, lanes):
 
 def fixture_intake_identity(repo, commit):
     """Distinguish a new interpretation from one by snapshot-exact tooling."""
-    from cohort_populations import PopulationEvaluatorUnavailable, ROUTE_POLICY, require_evaluator
+    from cohort_populations import POLICY as POPULATIONS, PopulationEvaluatorUnavailable, ROUTE_POLICY, require_evaluator
 
-    paths = (POLICY, ROUTE_POLICY, 'tools/dex/scorecard.py')
+    paths = (POLICY, POPULATIONS, ROUTE_POLICY, 'tools/dex/scorecard.py')
     exact = {}
     for entry in git(repo,'ls-tree','-r','-z',commit,'--',*paths).split(b'\0'):
         if entry:
@@ -55,7 +55,7 @@ def fixture_intake_identity(repo, commit):
                           assessedObject=exact.get(path),matchesAssessedSnapshot=matches)
     exact_intake = all(row['matchesAssessedSnapshot'] for row in rows.values())
     return dict(scope='SNAPSHOT_EXACT_INTERPRETATION' if exact_intake else 'CROSS_REVISION_INTERPRETATION_ONLY',
-                digestNormalization='LF',evaluators=rows)
+                boundEvaluatorScope='NAMED_DIRECT_EVALUATORS_ONLY',digestNormalization='LF',evaluators=rows)
 
 
 def native_request_containment(repo, binding, report):

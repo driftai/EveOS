@@ -7,6 +7,28 @@ from interconnectivity import build
 
 
 class BrowserContainmentEvidenceTests(unittest.TestCase):
+    def test_fixture_intake_cannot_hide_a_changed_population_evaluator(self):
+        from browser_execution_evidence import POLICY, fixture_intake_identity
+        from cohort_populations import POLICY as POPULATIONS, ROUTE_POLICY
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        source=Path(__file__).resolve().parents[2]
+        for path in (POLICY,POPULATIONS,ROUTE_POLICY,'tools/dex/scorecard.py'):
+            fixture.write(path,(source/path).read_bytes())
+        fixture.git('add','--','tools')
+        fixture.git('commit','-qm','Exact declared intake owners')
+        exact=fixture_intake_identity(fixture.root,'HEAD')
+        self.assertEqual(exact['scope'],'SNAPSHOT_EXACT_INTERPRETATION')
+        self.assertEqual(exact['boundEvaluatorScope'],'NAMED_DIRECT_EVALUATORS_ONLY')
+        fixture.write(POPULATIONS,b'# Different population evaluator object\n'+(source/POPULATIONS).read_bytes())
+        fixture.git('commit','-qam','Change only the declared population evaluator')
+        changed=fixture_intake_identity(fixture.root,'HEAD')
+        self.assertEqual(changed['scope'],'CROSS_REVISION_INTERPRETATION_ONLY')
+        self.assertEqual([p for p,row in changed['evaluators'].items() if not row['matchesAssessedSnapshot']],[POPULATIONS])
+
     def test_containment_reuses_exact_fixture_owners_without_renewing_coverage(self):
         from browser_execution_evidence import DRIVER, native_request_containment
         from cohort_populations import INVENTORY, ROUTE_POLICY, storage_inventory

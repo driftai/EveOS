@@ -23,7 +23,7 @@ OID='a'*40
 class BrowserOutcomeTests(unittest.TestCase):
     def test_assessed_and_running_evaluator_are_separately_bound(self):
         from browser_execution_evidence import POLICY, fixture_intake_identity
-        from cohort_populations import ROUTE_POLICY
+        from cohort_populations import POLICY as POPULATIONS, ROUTE_POLICY
         from snapshot import git
         source=Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as directory:
@@ -31,7 +31,7 @@ class BrowserOutcomeTests(unittest.TestCase):
             for args in [('init','--template='),('config','user.name','Fixture'),
                          ('config','user.email','fixture@example.invalid'),('config','commit.gpgsign','false')]:
                 git(repo,*args)
-            for path in (POLICY,ROUTE_POLICY,'tools/dex/scorecard.py'):
+            for path in (POLICY,POPULATIONS,ROUTE_POLICY,'tools/dex/scorecard.py'):
                 dst=repo/path
                 dst.parent.mkdir(parents=True,exist_ok=True)
                 dst.write_bytes((source/path).read_bytes())
@@ -292,8 +292,8 @@ class Contracts(unittest.TestCase):
                 git(repo,*command)
             source=Path(__file__).resolve().parents[2]
             from browser_execution_evidence import POLICY as BROWSER_READER
-            from cohort_populations import ROUTE_POLICY
-            for name in (SIZE_POLICY,BROWSER_READER,ROUTE_POLICY,'tools/dex/scorecard.py',
+            from cohort_populations import POLICY as POPULATIONS, ROUTE_POLICY
+            for name in (SIZE_POLICY,BROWSER_READER,POPULATIONS,ROUTE_POLICY,'tools/dex/scorecard.py',
                          *('tools/dex/'+name for name in METHODS)):
                 path=repo/name
                 path.parent.mkdir(parents=True,exist_ok=True)
