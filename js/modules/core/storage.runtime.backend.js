@@ -45,79 +45,6 @@
             window.EveCoreStorage === coreStorage && !window.__eveCoreStartupHold && !coreStorage._wipeBusy;
     };
 
-    const preparedKeys = ownerKeys.slice(0, 5), preparedWrites = new WeakMap(), preparedJournal = 'eve.modular.transaction.pending.v1';
-    runtime.prepareCorePersistence = async function(expected) {
-        try {
-            const mod = window.EveDataStore?._modularSync, db = window.IDBStore, epoch = ordinaryIntents, revision = mod?.state?.localStateEpoch;
-            const captured = coreStorage.captureOwnerPersistence(), wire = runtime.ownerWire;
-            if (!captured || !db?.isAvailable?.() || typeof wire !== 'function' || window.__eveCoreDataLoaded !== true) return null;
-            const desired = new Map(preparedKeys.map(key => [key,wire(captured[key])])), used = new Set(), acknowledged = new Set();
-            const current = () => ordinaryIntents === epoch && db === window.IDBStore
-                && runtime === window.EveStorageRuntime && coreStorage === window.EveCoreStorage
-                && mod === window.EveDataStore?._modularSync && mod.state.transactionGeneration === expected && mod.state.localStateEpoch === revision
-                && !window.__eveCoreStartupHold && !coreStorage._wipeBusy && db.isAvailable();
-            const unchanged = () => {
-                try { const owner = current() && coreStorage.captureOwnerPersistence(); return !!owner && [...desired].every(([key,json]) => wire(owner[key]) === json); }
-                catch { return false; }
-            };
-            if (preparedKeys.some(key => coreStorage._writeQueue[key] || Object.hasOwn(coreStorage._memoryFallback,key)
-                || localStorage.getItem(key) !== null)) return null;
-            const record = await mod?.prepareCoreRestoreIntent(expected,unchanged);
-            if (!record) return null;
-            const matches = row => row?.schema === 1 && row.kind === 'restore-prepared' && Object.keys(row).length === 5
-                && row.id === record.id && row.expected === expected && row.wire === record.wire;
-            const verify = async () => {
-                const held = {ok:false,settlementAuthorized:false};
-                try {
-                    if (acknowledged.size !== desired.size || !unchanged()) return held;
-                    const values = await db.readSelectionCoreSnapshot();
-                    if (!unchanged() || !values?.[preparedJournal]?.present || !matches(values[preparedJournal].value)) return held;
-                    for (const [key,json] of desired) {
-                        const disk = values[coreStorage._idbKey(key)];
-                        if (!disk?.present || wire(disk.value) !== json || coreStorage._writeQueue[key]
-                            || Object.hasOwn(coreStorage._memoryFallback,key) || localStorage.getItem(key) !== null) return held;
-                    }
-                    const theme = coreStorage.getThemeBootConfig(JSON.parse(desired.get(runtime.EVE_CONFIG_KEY)));
-                    if (localStorage.getItem(runtime.EVE_THEME_BOOT_KEY) !== smartCompress(theme)) return held;
-                    return {ok:true,id:record.id,keysVerified:desired.size,settlementAuthorized:false};
-                } catch { return held; }
-            };
-            return Object.freeze({id:record.id,verify,save:async key => {
-                try {
-                    if (!desired.has(key) || used.has(key) || !unchanged()) return false;
-                    const json = desired.get(key), token = Object.freeze({});
-                    used.add(key);
-                    preparedWrites.set(token,{ db, matches, key:coreStorage._idbKey(key), json, unchanged, state:'issued' });
-                    if (!await coreStorage.saveJson(key,JSON.parse(json),{preparedIntent:token})) return false;
-                    acknowledged.add(key);
-                    return true;
-                } catch { return false; }
-            }});
-        } catch { return null; }
-    };
-    runtime.claimPreparedCoreWrite = (token,key,value,pending) => {
-        const row = preparedWrites.get(token);
-        if (!row || row.state !== 'issued' || key !== row.key || !row.unchanged() || !row.matches(pending)
-            || runtime.ownerWire(value) !== row.json) return false;
-        row.state = 'claimed';
-        return () => {
-            if (row.state !== 'claimed') return false;
-            row.state = 'acknowledged';
-            return true;
-        };
-    };
-    runtime.finishPreparedCoreWrite = async (db,token,key) => {
-        const row = preparedWrites.get(token);
-        if (row?.state !== 'acknowledged' || row.db !== db || row.key !== key) return false;
-        row.state = 'settled';
-        const mirror = () => key !== coreStorage._idbKey(runtime.EVE_CONFIG_KEY) ||
-            (localStorage.setItem(runtime.EVE_THEME_BOOT_KEY,smartCompress(coreStorage.getThemeBootConfig(JSON.parse(row.json)))),true);
-        return withOrdinaryLocalGuard(mirror,{acknowledgedDb:db,mode:'shared',wait:true,preparedAck:async () => {
-            const view = await db.readPair(preparedJournal,key);
-            return row.unchanged() && view?.[preparedJournal]?.present && row.matches(view[preparedJournal].value)
-                && view?.[key]?.present && runtime.ownerWire(view[key].value) === row.json;
-        }});
-    };
     async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, requireLock = false, intent, intentKey, preparedAck } = {}) {
         const intentCurrent = () => intent === undefined || runtime.isOrdinaryWriteIntentCurrent(intent, intentKey);
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
@@ -430,6 +357,7 @@
         }
     });
 
+    runtime.attachPreparedRestorePersistence?.(coreStorage, () => ordinaryIntents, withOrdinaryLocalGuard);
     runtime.coreStorage = coreStorage;
     runtime.backendReady = true;
     window.EveCoreStorage = coreStorage;

@@ -13,7 +13,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/library/ratings/engine-components/engine-derived.js?v=afb085532c2c",
     "js/modules/features/library/ratings/engine-core.js?v=88b594a8948c",
     "js/modules/features/library/ratings/engine.js?v=4c8ccb6e11a9",
-    "js/modules/features/library/library-storage.js?v=af9909255405",
+    "js/modules/features/library/library-storage.js?v=a64016af7521",
     "js/modules/features/library/entry-manager.form.js?v=ef73f4e2ce97",
     "js/modules/features/library/entry-manager.crud.js?v=d7f0fd386d87",
     "js/modules/features/library/entry-manager.js?v=75d95b294076",

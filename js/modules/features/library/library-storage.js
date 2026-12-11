@@ -47,6 +47,7 @@ window.EveLibrary = window.EveLibrary || {};
             });
         }
 
+        if (options.preparedIntent !== undefined) return false;
         try {
             const serialized = JSON.stringify(value);
             const write = () => { localStorage.setItem(key, serialized); return true; };
@@ -313,8 +314,30 @@ window.EveLibrary = window.EveLibrary || {};
         return current() ? current : null;
     }
 
+    // Prepared restore has no permission to normalize live state, emit a save,
+    // create backups, or enroll Connections. Only a canonical source may enter.
+    function capturePreparedLibraryPersistence() {
+        const quiet = captureTerminalLibraryQuiet(), dbOwner = getCoreStorage();
+        const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
+        if (!quiet || !dbOwner || typeof wire !== 'function') return null;
+        try {
+            const raw = State.getAllLibraries(), config = window.eveState?.config;
+            const reviewed = previewReviewedLibraryPersistence(raw,config);
+            if (!reviewed || reviewed.pruned.length !== 0 || wire(raw) !== wire(reviewed.persistence)) return null;
+            const json = wire(reviewed.persistence);
+            const current = () => {
+                try { return quiet() && getCoreStorage() === dbOwner && window.EveStorageRuntime === runtime
+                    && window.EveLibrary.Ratings === Ratings && wire(State.getAllLibraries()) === json; }
+                catch { return false; }
+            };
+            return Object.freeze({key:STORAGE_KEY,json,current,persist:token => current()
+                ? persistJson(STORAGE_KEY,JSON.parse(json),{preparedIntent:token}) : Promise.resolve(false)});
+        } catch { return null; }
+    }
+
     window.EveLibrary.Storage = {
         captureTerminalLibraryQuiet,
+        capturePreparedLibraryPersistence,
         loadLibrary,
         saveLibrary,
         previewReviewedLibraryPersistence,
