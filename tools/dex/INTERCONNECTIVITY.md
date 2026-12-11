@@ -28,6 +28,10 @@ it does not authenticate the proposal, traverse it as a runtime context or
 establish applicability for a whole clause. A Python proposal may also expose a registered entry candidate when the exact package command, same-directory import and written call agree. That bounded bridge is not a context membership or execution claim. Across snapshots with comparable projections, changed caller or registration evidence reopens the bound proposal; unavailable projection is not a removed relationship. `advisory-cell` and
 `advisory-impact` surface the exact mounts and proposal exclusions side by
 side as review inputs, not as a test prescription or removal decision.
+Advisory cell and context results distinguish direct graph records (for example
+a declared root or a reachable candidate) from inherited membership candidates.
+A declared context name alone does not make every member an explicit root.
+This provenance does not authenticate declarations or grant runtime authority.
 `compare-advisory` compares registered mounts and lane declarations only when
 both snapshots expose exact registration. It does not carry runtime outcomes or
 interpret missing registration evidence as a removed dependency.

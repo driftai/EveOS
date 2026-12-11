@@ -230,7 +230,20 @@ class ContextTests(unittest.TestCase):
     def test_nested_declared(self):
         v=build(fixture(),declarations=[('declared:workspace',['a']),('declared:media',['b'])],parent_links=[('declared:workspace','entry:c'),('declared:media','entry:c')]);r=context_review(v,v,{'c'});self.assertTrue({'declared:workspace','declared:media'}<=set(r['reviewContexts']))
     def test_inherited_membership(self):
-        v=build(fixture(),declarations=[('declared:outer',['t'])],parent_links=[('declared:outer','entry:c')]);self.assertIn('declared:outer',context_index(v)[1]['s']);self.assertNotIn('declared:outer',context_index(v,inherited=False)[1]['s'])
+        from advisory_query import View
+        from interconnectivity import scoped_memberships
+        graph=fixture(); v=build(graph,declarations=[('declared:outer',['t'])],parent_links=[('declared:outer','entry:c')])
+        self.assertIn('declared:outer',context_index(v)[1]['s']);self.assertNotIn('declared:outer',context_index(v,inherited=False)[1]['s'])
+        view=View.__new__(View); view.context_view=v; view.contexts,view.memberships,effective,_=context_index(v)
+        view.context_cells=scoped_memberships(v,view.contexts,effective)
+        view.rows={row['id']:dict(row,revision=row['oid'],advisory={'populations':{}}) for row in graph['nodes']}
+        view.result=lambda **fields:fields
+        def basis(context):
+            return {cell['id']:cell['membershipKinds'] for cell in view.context(context,12)['cells']}
+        self.assertEqual(basis('declared:outer')['t'],['declared-root'])
+        self.assertEqual(basis('declared:outer')['s'],['inherited-context-candidate'])
+        self.assertEqual(basis('entry:c')['s'],['reachable-candidate'])
+        self.assertEqual(basis('scope:shared')['s'],['physical-location'])
     def test_declared_cycle(self):
         v=build(fixture(),declarations=[('declared:x',['t']),('declared:y',['s'])],parent_links=[('declared:x','declared:y'),('declared:y','declared:x')]);self.assertTrue({'declared:x','declared:y'}<=context_index(v)[1]['s']);self.assertTrue({'declared:x','declared:y'}<=context_index(v)[1]['t'])
     def test_cycle(self):

@@ -207,6 +207,9 @@ class View:
         supplemental=self.candidates['deprecations']
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
                      for key,outcomes in profile['advisory']['populations'].items()}
+        from interconnectivity import membership_kinds
+        context_ids=sorted(self.memberships[cid])[:limit]
+        evidence=membership_kinds(self.context_view,((value,cid) for value in context_ids))
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
             fileUseReview=self.file_use(cid,limit),definitionPeerReview=self.definition_peer_review(cid,limit),
             signalContractReview=self.signal_contract_review(cid,limit),
@@ -214,7 +217,7 @@ class View:
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=self.references(cid,'test-candidate',limit),
             candidateDocumentation=self.references(cid,'documentation',limit),
-            functionalContexts=[self.contexts[value] for value in sorted(self.memberships[cid])][:limit],
+            functionalContexts=[dict(self.contexts[value],membershipKinds=evidence[value,cid]) for value in context_ids],
             totals=dict(dependencies=len(self.outgoing[cid]),consumers=len(self.incoming[cid]),
                         relatedCandidateGroups=len(self.group_membership[cid])),
             related=[dict(kind=group['kind'],groupId=group['id'],members=len(group['members']),
@@ -246,7 +249,10 @@ class View:
         cid=self.context_id(key)
         cells=sorted(self.members(cid),key=lambda cell:self.rows[cell]['path'])
         scope=self.contexts[cid]
-        return self.result(context=scope,members=len(cells),cells=[self.locate(cell) for cell in cells[:limit]],
+        from interconnectivity import membership_kinds
+        evidence=membership_kinds(self.context_view,((cid,cell) for cell in cells[:limit]))
+        return self.result(context=scope,members=len(cells),
+                           cells=[dict(self.locate(cell),membershipKinds=evidence[cid,cell]) for cell in cells[:limit]],
                            membershipBasis='physical-containment' if scope['kind']=='physical-scope' else 'effective-functional-participation',
                            boundedPopulations=scope_bounds(self.rows[cell] for cell in cells),
                            related=[link for link in self.context_view['links'] if cid in (link['parent'],link['child'])][:limit],

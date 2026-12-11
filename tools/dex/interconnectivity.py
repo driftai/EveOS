@@ -119,6 +119,17 @@ def context_index(view, *, inherited=True):
     return contexts,bycell,bycontext,parents
 
 
+def membership_kinds(view, pairs):
+    """For bounded effective members, distinguish actual graph rows from inheritance."""
+    kinds={pair:set() for pair in pairs}
+    if kinds:
+        for row in view['memberships']:
+            key=row['context'],row['cell']
+            if key in kinds:
+                kinds[key].add(row['kind'])
+    return {key:sorted(values) if values else ['inherited-context-candidate'] for key,values in kinds.items()}
+
+
 def context_review(old,new,changed_ids):
     """Notify all functional consumers, including old memberships and nested contexts.
 
