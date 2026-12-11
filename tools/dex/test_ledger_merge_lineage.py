@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from ledger import seed, transition
-from ledger_genesis import canonical, reconcile_branches
+from ledger_genesis import advance_draft, canonical, reconcile_branches
 from snapshot import snapshot
 import test_dex
 
@@ -207,6 +207,100 @@ class RestorationSelection(unittest.TestCase):
 
     def test_unrelated_earlier_occupation_does_not_block_exact_restoration(self):
         self.exercise_prior_occupation(False)
+
+
+class ComposedRestoration(unittest.TestCase):
+    def test_native_advance_chain_binds_the_later_retirement_and_exact_tip(self):
+        fx = test_dex.GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        original, target = 'tools/demo/a.js', 'tools/demo/restored.js'
+        initial = snapshot(fx.root)
+        ids = {entry.path: str(uuid.uuid4()) for entry in initial[2]}
+        reserved = ids[original]
+        starting = seed(*initial, ids)
+        raw = (fx.root / original).read_bytes()
+        after_revision = b'export const evolved = 2;\n'
+        fx.git('rm', '-q', '--', original)
+        fx.git('commit', '-qm', 'Retire original identity')
+        base, _ = transition(starting, *snapshot(fx.root))
+        base_path = fx.base / 'common.json'
+        base_path.write_bytes(canonical(base))
+        current, steps = base_path, []
+        for i, (kind, data, restore) in enumerate((
+                ('restore', raw, True), ('revise', after_revision, False),
+                ('retire', None, False), ('restore', after_revision, True))):
+            if data is None:
+                fx.git('rm', '-q', '--', target)
+            else:
+                fx.write(target, data)
+                fx.git('add', '--', target)
+            fx.git('commit', '-qm', 'Lineage ' + kind)
+            packet = fx.base / f'advance-{i}'
+            advance_draft(fx.root, current, hashlib.sha256(current.read_bytes()).hexdigest(),
+                          'HEAD', packet, restorations=((reserved, target),) if restore else ())
+            current = packet / 'identity-ledger-draft.json'
+            steps.append(('left', packet, hashlib.sha256((packet / 'summary.json').read_bytes()).hexdigest()))
+        left_path = current
+        left = json.loads(left_path.read_bytes())
+        fx.git('switch', '-q', '--detach', base['commit'])
+        fx.write('tools/demo/b.js', b'export const detached = 4;\n')
+        fx.git('commit', '-qam', 'Revise right-side sibling')
+        right, _ = transition(base, *snapshot(fx.root))
+        right_path = fx.base / 'right.json'
+        right_path.write_bytes(canonical(right))
+        fx.git('merge', '--no-ff', '-qm', 'Merge exact branch tips', left['commit'])
+        merged = snapshot(fx.root)[0]
+        paths = (base_path, left_path, right_path)
+        pins = tuple(hashlib.sha256(entry.read_bytes()).hexdigest() for entry in paths)
+
+        def reject(label, case_steps, error, *, input_pins=pins, legacy=()):
+            out = fx.base / label
+            with self.assertRaisesRegex(ValueError, error):
+                reconcile_branches(fx.root, *paths, merged, out, input_pins=input_pins,
+                                   branch_steps=case_steps, restorations=legacy)
+            self.assertFalse(out.exists())
+
+        reject('unproven', [], 'exact Git witness')
+        reject('unpinned', steps, 'all three exact draft pins', input_pins=(None, None, None))
+        reject('skip-revision', steps[:1] + steps[2:], 'preceding pinned draft')
+        reject('wrong-summary-pin', [('left', steps[0][1], '0'*64)] + steps[1:], 'Pinned artifact hash mismatch')
+        reject('truncated-tip', steps[:-1], 'exact pinned tip')
+        reject('wrong-side', [('right', folder, pin) for _, folder, pin in steps], 'exact pinned tip')
+        reject('overlap', steps, 'Do not mix', legacy=[('left', reserved, target, left_path, pins[1])])
+
+        events_path = steps[1][1] / 'lineage-advance-events.json'
+        raw_events = events_path.read_bytes()
+        altered = json.loads(raw_events)
+        altered[0]['id'] = ids['tools/demo/b.js']
+        events_path.write_bytes(canonical(altered))
+        reject('changed-event', steps, 'events do not match')
+        events_path.write_bytes(raw_events)
+
+        middle_ledger = steps[1][1] / 'identity-ledger-draft.json'
+        raw_ledger = middle_ledger.read_bytes()
+        middle_ledger.write_bytes(raw_ledger + b' ')
+        reject('changed-intermediate-ledger', steps, 'ledger does not match')
+        middle_ledger.write_bytes(raw_ledger)
+
+        out = fx.base / 'verified'
+        flags = [arg for label, draft, pin in zip(('base','left','right'), paths, pins)
+                 for arg in ('--'+label+'-ledger',str(draft),'--'+label+'-sha256',pin)]
+        flags += [arg for label, folder, pin in steps for arg in ('--branch-step',label,str(folder),pin)]
+        report = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('dex.py')),
+            'reconcile-ledgers', '--repo', str(fx.root), '--ref', merged, '--out', str(out), *flags],
+            capture_output=True, text=True)
+        self.assertEqual(report.returncode, 0, report.stderr + report.stdout)
+        summary = json.loads((out / 'summary.json').read_bytes())
+        self.assertEqual(summary['identityIssuance'], 'DRAFT_NOT_ISSUED')
+        self.assertEqual(summary['publicationQualification'], 'HELD')
+        self.assertEqual([x['summarySha256'] for x in summary['branchReplayWitnesses']['left']],
+                         [step[2] for step in steps])
+        result = json.loads((out / 'identity-ledger-draft.json').read_bytes())
+        row = next(x for x in result['records'] if x['id'] == reserved)
+        self.assertEqual((row['state'], row['path']), ('active', target))
+        self.assertEqual(row['oid'], next(x['oid'] for x in left['records'] if x['id'] == reserved))
+        self.assertNotEqual(row['oid'], next(x['oid'] for x in base['records'] if x['id'] == reserved))
 
 
 if __name__ == '__main__':

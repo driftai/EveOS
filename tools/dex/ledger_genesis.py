@@ -15,10 +15,8 @@ from classification import classify
 from ledger import reconcile, seed, transition, valid_path, validate
 from taxonomy import refine
 
-
 def canonical(obj):
     return (json.dumps(obj,sort_keys=True,ensure_ascii=True,separators=(',',':'))+'\n').encode()
-
 
 def profiles_from_draft(commit, tree, entries, draft):
     """Reconcile classification against the preserved draft ledger's exact snapshot."""
@@ -39,7 +37,6 @@ def profiles_from_draft(commit, tree, entries, draft):
                              basis=basis,subsystem=subsystem,assessment='not-assessed'))
     return profiles
 
-
 def path_object(repo, commit, path):
     raw = git(repo,'ls-tree','-z',commit,'--',':(literal)'+path)
     if not raw:
@@ -49,7 +46,6 @@ def path_object(repo, commit, path):
     if name.decode('utf-8')!=path:
         raise ValueError('Restoration witness path does not resolve exactly')
     return mode, oid
-
 
 def restoration_proofs(repo, base, sides, witnesses):
     """Prove exact revival and uninterrupted same-path, same-mode edits in draft history."""
@@ -124,7 +120,6 @@ def restoration_proofs(repo, base, sides, witnesses):
         evidence.append(dict(side=side,id=uid,path=path,retiredCommit=retired,restoredCommit=restored,draftSha256=digest))
     return accepted,evidence
 
-
 def branch_history(repo, common, tip, label):
     previous, chain = common, {}
     for line in git(repo,'log','--reverse','--first-parent','--format=%H %P',common+'..'+tip).decode().splitlines():
@@ -137,7 +132,6 @@ def branch_history(repo, common, tip, label):
         raise ValueError(label+' history does not reach the exact branch tip')
     return chain
 
-
 def simple_branch_birth(row, chain, object_at, label):
     uid,path,start = row['id'],row['path'],row.get('born')
     if (not isinstance(start,str) or start not in chain or row.get('parents')
@@ -149,7 +143,6 @@ def simple_branch_birth(row, chain, object_at, label):
         raise ValueError(label+' birth object or mode is unsupported: '+uid)
     return start
 
-
 def require_continuous_branch_path(repo, row, start, stop, chain, object_at, label, *, allow_merges=False):
     if stop==start:
         return
@@ -160,7 +153,6 @@ def require_continuous_branch_path(repo, row, start, stop, chain, object_at, lab
         obj = object_at(rev,path)
         if (not allow_merges and (rev not in chain or not chain[rev][1])) or not obj or obj[0]!=row['mode']:
             raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
-
 
 def verify_established_active_paths(repo, base, branches, *, verified_moves=()):
     """Use full path history even when the branch tip still has identical bytes."""
@@ -181,7 +173,6 @@ def verify_established_active_paths(repo, base, branches, *, verified_moves=()):
             if row['path'] in changed:
                 require_continuous_branch_path(repo,row,common,tip,None,
                     lambda rev,path:path_object(repo,rev,path),'Established active',allow_merges=True)
-
 
 def established_move_proofs(repo, base, sides, moves):
     """Prove a declared single committed move, with continuous history either side."""
@@ -217,7 +208,6 @@ def established_move_proofs(repo, base, sides, moves):
         proofs.append(dict(side=label,id=uid,fromPath=old,toPath=new,moveCommit=edge,tipCommit=tip,mode=obj[0],oid=obj[1]))
     return verified,sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
-
 def branch_active_birth_proofs(repo, base, branches):
     """Prove simple new active identities, not explicit complex lineage."""
     prior = {row['id'] for row in base['records']}
@@ -237,7 +227,6 @@ def branch_active_birth_proofs(repo, base, branches):
             proofs.append(dict(side=side,id=row['id'],path=row['path'],bornCommit=start,
                                tipCommit=tip,mode=row['mode'],oid=row['oid']))
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
-
 
 def branch_retirement_proofs(repo, base, branches):
     """Verify new tombstones; absent rows cannot be checked against a tip tree."""
@@ -279,8 +268,7 @@ def branch_retirement_proofs(repo, base, branches):
                                mode=row['mode'],oid=row['oid']))
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
-
-def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(), moves=(),
+def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, restorations=(), moves=(), branch_steps=(),
                        input_pins=(None,None,None)):
     """Build a verified draft from compatible branch histories and a committed merge."""
     from cell_review import read_bounded, unique_fields
@@ -292,6 +280,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
         raise ValueError('Supply all three branch draft SHA-256 pins or none')
     if moves and input_pins[0] is None:
         raise ValueError('Branch moves require all three exact draft pins')
+    if branch_steps and input_pins[0] is None:
+        raise ValueError('Branch replay requires all three exact draft pins')
     histories, digests = [], {}
     for label,file,pin in zip(('base','left','right'),(base_path,left_path,right_path),input_pins):
         if pin is None:
@@ -313,14 +303,25 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
-    verified_moves,move_evidence = established_move_proofs(repo,base,(left,right),moves)
-    verify_established_active_paths(repo,base,(left,right),verified_moves=verified_moves)
-    birth_evidence = branch_active_birth_proofs(repo,base,(left,right))
-    retirement_evidence = branch_retirement_proofs(repo,base,(left,right))
-    verified,proofs = restoration_proofs(repo,base,(left,right),restorations)
+    from ledger_branch_replay import verify_branch_replays
+
+    branches = (left,right)
+    replayed = verify_branch_replays(repo,base,branches,digests,branch_steps)
+    if any(w[0] in replayed for w in (*moves,*restorations)):
+        raise ValueError('Do not mix branch replay with individual witnesses on the same side')
+    # A full replay proves every transition on its side; legacy checks cover the other side.
+    legacy = tuple(dict(branch,records=[]) if label in replayed else branch
+                   for label,branch in zip(('left','right'),branches))
+    verified_moves,move_evidence = established_move_proofs(repo,base,legacy,moves)
+    verify_established_active_paths(repo,base,legacy,verified_moves=verified_moves)
+    birth_evidence = branch_active_birth_proofs(repo,base,legacy)
+    retirement_evidence = branch_retirement_proofs(repo,base,legacy)
+    verified,proofs = restoration_proofs(repo,base,legacy,restorations)
     reserved = {row['id'] for row in base['records'] if row['state']=='retired'}
     for side,draft in enumerate((left,right)):
         for row in draft['records']:
+            if row['state']=='active' and row['id'] in reserved and ('left','right')[side] in replayed:
+                verified.add((side,row['id']))
             if row['state']=='active' and row['id'] in reserved and (side,row['id']) not in verified:
                 raise ValueError('Retired identity restoration requires an exact Git witness: '+row['id'])
     ledger,events = reconcile(*histories,commit,tree,entries,verified_restorations=verified)
@@ -331,6 +332,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
                    inputLedgerSha256=digests,
                    inputLedgerBinding='VERIFIED_EXACT_PINS' if input_pins[0] is not None else 'UNPINNED_DRAFT_INPUTS',
                    events=len(events),identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
+    if replayed:
+        summary['branchReplayWitnesses'] = replayed
     if proofs:
         summary['restorationWitnesses'] = proofs
     if move_evidence:
@@ -344,6 +347,21 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={len(events)}")
     return summary
 
+def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=()):
+    """Build the canonical native packet for one exact Git edge without writing."""
+    commit,tree,entries = snapshot(repo,ref)
+    if git(repo,'show','-s','--format=%P',commit).decode().split()!=[prior['commit']]:
+        raise ValueError('Draft advance requires the exact single committed parent')
+    mapping,revivals = dict(moves),dict(restorations)
+    if len(mapping)!=len(moves) or len(revivals)!=len(restorations):
+        raise ValueError('Duplicate explicit transition source')
+    ledger,events = transition(prior,commit,tree,entries,moves=mapping,restores=revivals)
+    raw = canonical(ledger)
+    summary=dict(commit=commit,tree=tree,parent=prior['commit'],priorLedgerSha256=digest,
+                 ledgerSha256=hashlib.sha256(raw).hexdigest(),events=dict(Counter(e['kind'] for e in events)),
+                 identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
+    return ledger,{'identity-ledger-draft.json':raw,'lineage-advance-events.json':canonical(events),
+                   'summary.json':canonical(summary)},summary
 
 def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restorations=()):
     """Replay one exact committed parent edge; merges retain their separate review path."""
@@ -352,25 +370,13 @@ def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restoratio
 
     prior = read_json(prior_path.resolve(),digest)
     profiles_from_draft(*snapshot(repo,prior['commit']),prior)
-    commit,tree,entries = snapshot(repo,ref)
-    if git(repo,'show','-s','--format=%P',commit).decode().split()!=[prior['commit']]:
-        raise ValueError('Draft advance requires the exact single committed parent')
-    mapping,revivals = dict(moves),dict(restorations)
-    if len(mapping)!=len(moves) or len(revivals)!=len(restorations):
-        raise ValueError('Duplicate explicit transition source')
-    ledger,events = transition(prior,commit,tree,entries,moves=mapping,restores=revivals)
+    _,packet,summary = advance_edge(repo,prior,digest,ref,moves=moves,restorations=restorations)
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):
         raise ValueError('Draft advance evidence must be outside the checkout')
-    raw = canonical(ledger)
-    summary=dict(commit=commit,tree=tree,parent=prior['commit'],priorLedgerSha256=digest,
-                 ledgerSha256=hashlib.sha256(raw).hexdigest(),events=dict(Counter(e['kind'] for e in events)),
-                 identityIssuance='DRAFT_NOT_ISSUED',publicationQualification='HELD')
-    publish_packet(output,{'identity-ledger-draft.json':raw,'lineage-advance-events.json':canonical(events),
-                           'summary.json':canonical(summary)})
+    publish_packet(output,packet)
     print('DEX_LEDGER_ADVANCE_DRAFT',json.dumps(summary,sort_keys=True))
     return summary
-
 
 def build(root, ref, dbpath, out):
     from cohort_packet import publish_packet

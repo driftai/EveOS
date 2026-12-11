@@ -51,6 +51,17 @@ A final match without this history, intervening removal, move or mode change,
 and competing revisions remain held. Git verifies file history, not owner
 approval or durable identity authority.
 
+For a complete linear side, supply `--branch-step SIDE PACKET SUMMARY_SHA256`
+in parent-to-child order and all three input draft pins. Each external packet is
+the existing output of `advance-ledger-draft`. Reconciliation replays its exact
+single-parent snapshot, move and restoration declarations, compares the native
+events and resulting ledger bytes, and binds the next edge to that digest. The
+last ledger must match the pinned branch tip. This supports a restored identity
+being revised, retired and restored again from its latest verified frozen object.
+Do not mix replay packets with individual witnesses on the same side. Gaps,
+forged transition records, nested merge edges and mismatched branch tips remain
+held. A complete replay proves draft history only, not issuance or admission.
+
 A retirement first claimed on one side must bind that branch's exact removal
 commit, previous file mode and blob, and uninterrupted path history since the
 common record or deterministic branch birth. A tombstone is absent from the

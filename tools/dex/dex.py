@@ -76,6 +76,7 @@ def main():
     merge.add_argument('--restoration',action='append',nargs=5,default=[],
                        metavar=('SIDE','ID','PATH','DRAFT','SHA256'),help='Explicit witness for exact restoration before revision')
     merge.add_argument('--branch-move',action='append',nargs=3,default=[],metavar=('SIDE','ID','COMMIT'))
+    merge.add_argument('--branch-step',action='append',nargs=3,default=[],metavar=('SIDE','PACKET','SUMMARY_SHA256'))
     advance = sub.add_parser('advance-ledger-draft')
     for name in ('repo','prior-ledger','out'):
         advance.add_argument('--'+name,type=Path,required=True)
@@ -210,7 +211,7 @@ def main():
     elif args.command=='reconcile-ledgers':
         from ledger_genesis import reconcile_branches
         reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out,
-                           restorations=args.restoration,moves=args.branch_move,
+                           restorations=args.restoration,moves=args.branch_move,branch_steps=args.branch_step,
                            input_pins=(args.base_sha256,args.left_sha256,args.right_sha256))
     elif args.command=='advance-ledger-draft':
         from ledger_genesis import advance_draft
