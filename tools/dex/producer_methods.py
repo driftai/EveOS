@@ -20,7 +20,7 @@ DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/mar
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
     'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
-    'tools/dex/qualification_evidence.py':'561d41b18f704f52177482903b1f5e60d35f5d8f',
+    'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
     'tools/qualification/eveos_qualification_manifest.py':'4c3277ee5edd9bb106cf342631c58dcc891615e8',
 }
 ROW_FIELDS = {
