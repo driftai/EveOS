@@ -62,7 +62,6 @@ class GenesisContract(unittest.TestCase):
         from ledger import seed
         from scorecard import SIZE_POLICY, run
         from snapshot import snapshot
-
         source = Path(__file__).resolve().parents[2]
         for name in (*POLICY,POPULATION_POLICY,SIZE_POLICY,DOC_POLICY,FRAGMENT_POLICY,'tools/dex/invalidation.py'):
             self.write(name,(source/name).read_bytes())
@@ -135,14 +134,14 @@ class GenesisContract(unittest.TestCase):
         review=dict(schema=SCHEMA,**shared,witnesses={'units.json':sha(canonical(witness))},
                     cells=[dict(id=active[cell],criticality='normal',clauses=refs)],denominatorApprovals=approvals)
         authority_file=self.base/'authority.json'
-        def exercise(reviewed,admitter):
+        def exercise(reviewed,admitter,selected=(scope_dir,packet_pin)):
             body=canonical(reviewed)
             (review_dir/'review.json').write_bytes(body)
             authority=dict(schema=AUTHORITY,cohortAuthoritySchema=COHORT_AUTHORITY,**shared,
-                           reviewSha256=sha(body),packetSha256=packet_pin,releaseSha256=packet['releaseSha256'],
+                           reviewSha256=sha(body),packetSha256=selected[1],releaseSha256=packet['releaseSha256'],
                            admitter=admitter,decision='ADMIT_EXACT_COHORT_ONLY')
             authority_file.write_bytes(canonical(authority))
-            return admit(self.root,commit,ledger_path,scope_dir,packet_pin,review_dir,sha(body),
+            return admit(self.root,commit,ledger_path,*selected,review_dir,sha(body),
                          authority_file,sha(canonical(authority)))
         result=exercise(review,'fixture-admitter')
         self.assertEqual((result['independentlyQualifiedCells'],result['independentlyQualifiedClauses'],result['genesis']),(1,10,'HELD'))
@@ -210,6 +209,9 @@ class GenesisContract(unittest.TestCase):
         found=prepare(self.root,commit,ledger_path,plan_path,self.base/'finding-packet',release)
         self.assertEqual(found['cellsWithCompleteProducerAssessments'],1)
         self.assertEqual(found['readyForReviewCells'],0)
+        finding_path=self.base/'finding-packet'
+        with self.assertRaisesRegex(ValueError,'findings must be resolved'):
+            exercise(review,'fixture-admitter',(finding_path,sha((finding_path/'packet.json').read_bytes())))
         self.write('ignored.txt',b'An unrelated doc change.')
         self.git('add','ignored.txt')
         self.git('commit','-qm','Unrelated source edit')
@@ -284,11 +286,9 @@ class GenesisContract(unittest.TestCase):
         from identity import identity
         from snapshot import Entry
         marker=str(uuid.uuid4())
-
         def inspect(lines):
             return identity(Entry('module.js','100644','blob','0'*40,None),
                             'test',lines,'inline-candidate')
-
         for lines in (['/* license','*/ const value = 1;',f'// @dex-id: {marker}'],
                       ['/* license */ const value = 1;',f'// @dex-id: {marker}']):
             self.assertEqual(inspect(lines)[1],'genesis-proposed')
