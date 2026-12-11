@@ -51,25 +51,35 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
                      for row in view.rows.values()}, 'Staged preview scorecard rows and exact draft ledger differ')
     reserved={row['id'] for row in ledger['records'] if row['state']=='retired'}
     stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
-    stage=include_historical_signal_peers(view,stage,active)
+    stage=include_historical_contract_peers(view,stage,active)
     return dict(stage,ledgerSha256=pin,scorecardSha256=view.scorecard_sha256)
 
 
-def include_historical_signal_peers(view, result, active):
+def include_historical_contract_peers(view, result, active):
     """Carry only a recheck hint for peers in the pinned, pre-stage evidence."""
     paths={cid:path for cid,path,_,_ in active}
     staged={event['id'] for event in result['events'] if event['id'] in paths}
     groups={group['id']:group for cell in staged for group in view.group_membership.get(cell,())
-            if group['kind']=='boolean-signal-contract' and group['status']=='INVESTIGATE'}
+            if group['kind'] in ('boolean-signal-contract','guarded-owner-route')
+            and group['status']=='INVESTIGATE'}
     if not groups:
         return dict(result,historicalPeerReviewSubsystems=[])
     affected={row['id']:row for row in result['affectedCandidates']}
     subsystems={node['id']:node['subsystem'] for node in view.graph['nodes']}
     peer_subsystems=set()
-    reason='historical-advisory-peer:boolean-signal-contract'
     for group in groups.values():
+        kind=group['kind']
         require(all(cid in paths for cid in group['members']),'Historical advisory peer differs from exact draft ledger')
-        for cid in set(group['members'])-staged:
+        peers=set(group['members'])-staged
+        if kind=='guarded-owner-route':
+            route=group['ownerRoute']
+            predecessor,successor=route['predecessor'],route['successor']
+            require(predecessor!=successor and {predecessor,successor}==set(group['members']),
+                    'Historical guarded route differs from exact draft members')
+            # Reopen the affected predecessor, not the successor's Outdated Code clause.
+            peers=peers & {predecessor} if successor in staged else set()
+        reason='historical-advisory-peer:'+kind
+        for cid in peers:
             row=affected.setdefault(cid,dict(id=cid,path=paths[cid],state='reassessment-candidate',reasons=[]))
             row['reasons']=sorted(set(row['reasons'])|{reason})
             peer_subsystems.add(subsystems[cid])

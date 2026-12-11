@@ -393,7 +393,7 @@ when a distinct predecessor checks a named owner and forwards the same method's
 arguments to a uniquely observed declaration. Only the predecessor receives an
 Outdated Code candidate. The lead records a separate fallback path when written;
 it establishes neither runtime routing nor authority, equivalence or obsolescence.
-Shared shape or a matching name without the written guard and call is not a lead.
+Shared shape or a matching name without the written guard and call is not a lead. Staging a successor revision requests reassessment of the unchanged predecessor from the pinned baseline only; it does not carry a prior conclusion or flag the successor as outdated.
 
 An Outdated Code item in `review-advisory` can name a `supersessionContract`
 among its pinned proof files. The premise binds the exact snapshot and review

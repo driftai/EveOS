@@ -309,6 +309,9 @@ class Contracts(unittest.TestCase):
             (repo/consumer).write_bytes(b'import "../signal-support/helper.js"; if (window.completed === true) resume();\n')
             (repo/support).write_bytes(b'export const support = 1;\n')
             (repo/unrelated).write_bytes(b'const hint = "window.completed === true";\n')
+            (repo/'route-old.js').write_bytes(b"Old.open = function (x) { if (window.New && typeof New.open === 'function') "
+                                                 b"return New.open(x); return []; };")
+            (repo/'route-new.js').write_bytes(b'New.open = x => calculate(x);')
             catalog=canonical(dict(fixtures=[
                 dict(id='owned-browser',adapter='browser',lane='sample',expected=2),
                 dict(id='owned-crash',adapter='crash',expected=1)]))
@@ -411,6 +414,12 @@ class Contracts(unittest.TestCase):
             self.assertIn('dependent:js-module-candidate',peer['reasons'])
             self.assertIn('historical-advisory-peer:boolean-signal-contract',peer['reasons'])
             self.assertEqual(dual['historicalPeerReviewSubsystems'],['signal-readers'])
+            (repo/'route-new.js').write_bytes(b'New.open = x => revised(x);')
+            git(repo,'add','route-new.js')
+            routed=preview_current(repo,scorecard,pin,ledger)
+            old_route,=[row for row in routed['affectedCandidates'] if row['path']=='route-old.js']
+            self.assertIn('historical-advisory-peer:guarded-owner-route',old_route['reasons'])
+            self.assertEqual(routed['evidenceStatus'],'HISTORICAL_BASELINE_ONLY')
             self.assertNotIn('signal-readers',dual['reviewSubsystems'])
             with self.assertRaisesRegex(ValueError,'summary digest differs'):
                 preview_current(repo,scorecard,'0'*64,ledger)

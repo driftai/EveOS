@@ -17,6 +17,25 @@ from snapshot import Entry
 
 
 class BulkAssessmentTest(unittest.TestCase):
+    def test_staged_owner_change_selects_only_the_unchanged_predecessor(self):
+        from types import SimpleNamespace
+        from index_admission import include_historical_contract_peers
+        active=[(k,k+'.js','oid','100644') for k in ('old','new','unrelated')]
+        route=dict(id='route',kind='guarded-owner-route',status='INVESTIGATE',members=['old','new'],
+                   ownerRoute=dict(predecessor='old',successor='new'))
+        view=SimpleNamespace(group_membership=dict(old=[route],new=[route]),
+            graph=dict(nodes=[dict(id=row[0],subsystem='source') for row in active]))
+        def impact(*ids):
+            result=dict(events=[dict(id=key,kind='revision-proposal') for key in ids],
+                        affectedCandidates=[],affectedCandidateCount=0)
+            return include_historical_contract_peers(view,result,active)
+        owner=impact('new')
+        self.assertEqual(owner['affectedCandidates'],[dict(id='old',path='old.js',state='reassessment-candidate',
+            reasons=['historical-advisory-peer:guarded-owner-route'])])
+        self.assertEqual(owner['historicalPeerReviewSubsystems'],['source'])
+        for staged in (('old',),('unrelated',),('old','new')):
+            self.assertEqual(impact(*staged)['affectedCandidates'],[])
+
     def test_guarded_written_owner_route_is_a_predecessor_only_candidate(self):
         import os
         from types import SimpleNamespace
