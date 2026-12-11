@@ -113,7 +113,9 @@ On regeneration, supply the exact `--prior-ledger` and
 `--prior-scorecard DIRECTORY SHA256` to retain these historical hints for
 unchanged cells. This preserves known pending review paths without carrying
 current results. If the predecessor scorecard was not supplied, provenance
-is reported as not supplied rather than presumed unchanged. A verified
+is reported as not supplied rather than presumed unchanged. Impact reports
+mark the historical analyzer unverified when the prior graph is rebuilt;
+a rebuilt graph cannot establish that the historical analyzer was unchanged. A verified
 retirement or restoration of a bound input persists as a review reason
 distinct from an endpoint object change. Narrower or unresolved successor
 producer scopes do not discard outstanding historical scopes. Equivalent

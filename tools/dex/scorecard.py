@@ -425,7 +425,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),
                  'documentation-file-links.json':canonical(documents),'cell-scorecard.jsonl':raw,**extra_artifacts}
     if impacts is not None:
-        artifacts['impact.json'] = canonical(impacts)
+        artifacts['impact.json'] = canonical(dict(impacts, predecessorAnalyzerEvidence='PINNED_PREDECESSOR_GRAPH' if predecessor else 'HISTORICAL_ANALYZER_UNVERIFIED'))
     summary.update(ledgerSha256=ledger_hash, independentAuthority=authority,
                    graphSha256=sha(artifacts['graph.json']),cellRowsSha256=sha(raw),
                    artifactHashes={name:sha(data) for name,data in artifacts.items()},

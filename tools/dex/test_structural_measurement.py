@@ -243,7 +243,6 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertEqual((measured['wholeClause'],measured['score'],report['completeWholeClauses']),
                              ('UNKNOWN',None,0))
             self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
-            # A -> B: regenerate on an unrelated commit without a current producer cohort.
             from advisory_query import View, compare
             identities={row['path']:row['id'] for row in rows}
             (repo/'unrelated.md').write_text('# No dependent change\n',encoding='utf-8')
@@ -256,18 +255,19 @@ class ForwarderScopeTest(unittest.TestCase):
             without=root/'middle-without-projection'
             baseline=run(repo,mid_commit,middle,without,advisory=True,prior_path=ledger)
             self.assertEqual(baseline['historicalCohortContinuity']['state'],'PREDECESSOR_SCORECARD_NOT_SUPPLIED')
+            self.assertEqual(json.loads((without/'impact.json').read_bytes())['predecessorAnalyzerEvidence'],'HISTORICAL_ANALYZER_UNVERIFIED')
             mid_card=root/'middle-scorecard'
             base_pin=sha((scorecard/'summary.json').read_bytes())
             middle_summary=run(repo,mid_commit,middle,mid_card,advisory=True,prior_path=ledger,
                                prior_scorecard_binding=(scorecard,base_pin))
             self.assertEqual(middle_summary['historicalCohortContinuity']['pendingReviewHints'],0)
+            self.assertEqual(json.loads((mid_card/'impact.json').read_bytes())['predecessorAnalyzerEvidence'],'PINNED_PREDECESSOR_GRAPH')
             middle_view=View(repo,mid_commit,mid_card)
             evidence=middle_view.rows[identities['gamma.py']]['clauses']['dup-code']
             self.assertFalse(evidence.get('producerCohort'))
             carried,=evidence['historicalProducerCohorts']
             self.assertEqual(carried['sourceCommit'],commit)
             self.assertFalse(carried['wholeAssessmentCarried'])
-            # B -> C: an ordinary staged change still selects the unchanged candidate.
             (repo/'state_owner.py').write_text(pure,encoding='utf-8')
             from index_admission import preview_current
             git(repo,'add','state_owner.py')
