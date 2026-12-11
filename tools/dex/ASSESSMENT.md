@@ -385,7 +385,9 @@ written call can also be recorded as a bounded use observation, including a
 conditional arm when its import and call share that arm. Shadowed
 bindings, unused imports and indirect calls do not establish this subject.
 This does not infer effective runtime binding, execution, production context
-or whole-cell responsibility.
+or whole-cell responsibility. Explicit unittest subclasses with written
+assertions provide a separate bounded test-source observation without
+assuming discovery, execution, outcomes, or the complete purpose of the tests.
 
 ### Responsibility evidence across revisions
 

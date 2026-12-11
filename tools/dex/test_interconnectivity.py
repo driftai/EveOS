@@ -168,6 +168,16 @@ class ContextTests(unittest.TestCase):
 
 
 class ProducerCategorization(unittest.TestCase):
+    def test_unittest_source_observation_is_independent_of_path_and_does_not_accept_helpers(self):
+        from relationships import explicit_unittest_methods
+        text=(b'import unittest\nclass Checks(unittest.TestCase):\n'
+              b'    def test_direct(self):\n        self.assertFalse(True)\n'
+              b'    def helper(self):\n        self.assertTrue(True)\n'
+              b'    def test_no_assertion(self): return True\n'
+              b'class Custom(Checks):\n    def test_unbound(self): self.assertTrue(True)\n')
+        self.assertEqual(explicit_unittest_methods(text),(('Checks','test_direct',3),))
+        self.assertEqual(explicit_unittest_methods(text+b'unittest=adapter\n'),())
+
     def test_written_python_call_does_not_promote_shadowed_indirect_or_unused_imports(self):
         from relationships import explicit_python_calls
         source=(b'from scoped import op as run\n'

@@ -95,6 +95,45 @@ def resolve(paths, source, value, *, relative=False):
     return sorted(result)
 
 
+def explicit_unittest_methods(text):
+    """Written unittest checks, not test registration, invocation or outcome."""
+    if len(text)>262144:
+        return ()
+    try:
+        tree=ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
+    imports=[node for node in tree.body if isinstance(node,ast.Import)
+             and any(alias.name=='unittest' and alias.asname is None for alias in node.names)]
+    if len(imports)!=1:
+        return ()
+    for item in ast.walk(tree):
+        if (isinstance(item,ast.Name) and item.id=='unittest' and isinstance(item.ctx,(ast.Store,ast.Del))
+                or isinstance(item,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and item.name=='unittest'):
+            return ()
+        if isinstance(item,(ast.Import,ast.ImportFrom)) and item is not imports[0] and any(
+                name.name=='*' or (name.asname or name.name.split('.')[0])=='unittest' for name in item.names):
+            return ()
+    cases=[]
+    checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
+            'assertIn','assertNotIn','assertRaises','assertRaisesRegex','assertIs','assertIsNot'}
+    for node in tree.body:
+        if (not isinstance(node,ast.ClassDef) or node.decorator_list or node.keywords
+                or len(node.bases)!=1 or ast.dump(node.bases[0])!=ast.dump(ast.parse('unittest.TestCase',mode='eval').body)):
+            continue
+        for method in node.body:
+            if (not isinstance(method,ast.FunctionDef) or not method.name.startswith('test')
+                    or method.decorator_list or not method.args.args or method.args.args[0].arg!='self'):
+                continue
+            calls=[stmt.value if isinstance(stmt,ast.Expr) else None for stmt in method.body]
+            calls.extend(item.context_expr for stmt in method.body if isinstance(stmt,ast.With) for item in stmt.items)
+            if any(isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute)
+                   and isinstance(call.func.value,ast.Name) and call.func.value.id=='self'
+                   and call.func.attr in checks for call in calls):
+                cases.append((node.name,method.name,method.lineno))
+    return tuple(sorted(set(cases)))
+
+
 def explicit_python_calls(text, module):
     """Literal from-import plus a direct call; no runtime dispatch claims."""
     if len(text)>262144:

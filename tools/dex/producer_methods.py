@@ -224,6 +224,17 @@ class ProducerMethods:
         call_roles,call_policy=self.categorical_call_observations(row)
         subjects.update(call_roles)
         owners=(*owners,*call_policy)
+        if path.endswith('.py') and hasattr(self,'source') and (obj:=self.source.exact.get(path,{})).get('mode') in ('100644','100755'):
+            repo=self.source.arguments[0] if hasattr(self.source,'arguments') else None
+            if repo is not None and int(git(repo,'cat-file','-s',obj['oid']))<=262144:
+                from relationships import explicit_unittest_methods
+                tests=explicit_unittest_methods(git(repo,'cat-file','blob',obj['oid']))
+                if tests:
+                    examples=', '.join(f'{group}.{name}:{line}' for group,name,line in tests[:3])
+                    subjects['written-unittest-checks']=(path,'Verify written assertion sites in explicit unittest cases.',
+                        observation('PASS',f'{len(tests)} written unittest method(s), examples: {examples}. '
+                                    'Test discovery, execution, outcomes and responsibility remain separate.'))
+                    owners=(*owners,'tools/dex/relationships.py')
         docs = PurePosixPath(path).suffix.lower()=='.md'
         if docs:
             subjects.update(self.documentation_discovery(path))
