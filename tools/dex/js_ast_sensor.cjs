@@ -59,6 +59,62 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+function writtenNodeChildLaunches(tree) {
+    // One same-directory literal Node child, with no inferred invocation or outcome.
+    const id=(n,s)=>n?.type==='Identifier' && n.name===s;
+    const prop=(n,o,k)=>n?.type==='MemberExpression'&&!n.optional&&!n.computed&&id(n.object,o)&&id(n.property,k);
+    const lit=n=>n?.type==='Literal'&&typeof n.value==='string' ? n.value : null;
+    const vars=body=>body.flatMap(n=>n.type==='VariableDeclaration'&&n.kind==='const'?n.declarations:[]);
+    const imported=(n,values)=>n?.type==='CallExpression'&&!n.optional&&id(n.callee,'require')
+        &&n.arguments.length===1&&values.includes(lit(n.arguments[0]));
+    const paths=vars(tree.body).filter(n=>id(n.id,'path')&&imported(n.init,['path','node:path']));
+    const spawns=vars(tree.body).filter(n=>n.id.type==='ObjectPattern'&&n.id.properties.length===1
+        &&n.id.properties[0].shorthand&&id(n.id.properties[0].key,'spawnSync')
+        &&imported(n.init,['child_process','node:child_process']));
+    if(paths.length!==1||spawns.length!==1)return [];
+    const bindings=[];
+    const pending=[tree];
+    while(pending.length) {
+        const n=pending.pop();
+        if(n.type==='VariableDeclarator')bindings.push(n.id);
+        if(['ImportSpecifier','ImportDefaultSpecifier','ImportNamespaceSpecifier'].includes(n.type))bindings.push(n.local);
+        if(n.params)bindings.push(n.id,...n.params);
+        if(n.type==='CatchClause')bindings.push(n.param);
+        if(n.type==='ClassDeclaration'||n.type==='ClassExpression')bindings.push(n.id);
+        if(n.type==='AssignmentExpression'||n.type==='UpdateExpression')bindings.push(n.left??n.argument);
+        if(n.type==='UnaryExpression'&&n.operator==='delete')bindings.push(n.argument);
+        if(n.type==='ForInStatement'||n.type==='ForOfStatement')bindings.push(n.left);
+        pending.push(...children(n).map(([,x])=>x));
+    }
+    const names=n=>!n?[]:n.type==='Identifier'?[n.name]:
+        n.type==='RestElement'?names(n.argument):n.type==='AssignmentPattern'?names(n.left):
+        n.type==='ArrayPattern'?n.elements.flatMap(names):n.type==='ObjectPattern'?
+            n.properties.flatMap(x=>names(x.type==='RestElement'?x.argument:x.value)):[nameOf(n)];
+    const known=new Set(['path','spawnSync','require','__dirname','process','path.join','process.execPath']);
+    if(bindings.some(n=>n!==paths[0].id&&n!==spawns[0].id&&names(n).some(x=>known.has(x))))return [];
+    const out=[];
+    for(const fn of tree.body.filter(x=>x.type==='FunctionDeclaration'&&x.params.length===0)) {
+        if(bindings.some(n=>n!==fn.id&&names(n).includes(fn.id.name)))continue;
+        const locals=vars(fn.body.body);
+        for(const {init:call} of locals) {
+            if(call?.type!=='CallExpression'||call.optional||!id(call.callee,'spawnSync')
+                ||!prop(call.arguments[0],'process','execPath'))continue;
+            const args=call.arguments[1];
+            if(args?.type!=='ArrayExpression'||args.elements.length!==1||args.elements[0]?.type!=='Identifier')continue;
+            const name=args.elements[0].name;
+            const local=locals.filter(d=>id(d.id,name)&&d.start<call.start);
+            if(out.length>=16||local.length!==1||bindings.some(n=>n!==local[0].id&&names(n).includes(name)))continue;
+            const init=local[0].init;
+            if(init?.type!=='CallExpression'||init.optional||!prop(init.callee,'path','join')||
+                init.arguments.length!==2||!id(init.arguments[0],'__dirname'))continue;
+            const leaf=lit(init.arguments[1]);
+            if(leaf&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}\.(?:js|cjs|mjs)$/.test(leaf))
+                out.push({caller:fn.id.name,line:call.loc.start.line,leaf,scope:'DIRECT_WITHIN_FUNCTION_BODY'});
+        }
+    }
+    return out;
+}
+
 function literalConsoleCall(node) {
     const call=node?.expression;
     return node?.type==='ExpressionStatement' && call?.type==='CallExpression' && !call.optional
@@ -301,6 +357,7 @@ function analyze(parser, source, extension, inventory = false) {
         if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
             deprecationLines:[...deprecationLines].sort((a,b)=>a-b),globalBooleanSignals,globalBooleanSignalsOmitted,
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
+            writtenNodeChildLaunches:source.includes('spawnSync')?writtenNodeChildLaunches(tree):[],
             flow:flow.measure(parser,source,extension,true,tree)});
         return result;
     } catch (_) { return { state: 'PARSE_OR_BUDGET_UNAVAILABLE', units: [] }; }

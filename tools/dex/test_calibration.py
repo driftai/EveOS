@@ -85,6 +85,31 @@ class Contracts(unittest.TestCase):
                 self.assertIsNone(check(source.replace(old,new)))
         self.assertIsNone(written_row_projection(owner+owner,source,'owner','inspect_rows','use'))
 
+    def test_pinned_javascript_child_launch_is_written_only(self):
+        import os
+        from pathlib import Path
+        from types import SimpleNamespace
+        from advisory_source import SourceInventory
+        code = ("const path = require('node:path'); const {spawnSync} = require('node:child_process');\n"
+                "function run() { const child = path.join(__dirname, 'sibling.cjs');\n"
+                "const result = spawnSync(process.execPath, [child]); return result.status; }")
+        parser=Path(os.environ['DEX_TEST_PARSER'])
+        entry=SimpleNamespace(path='tools/smoke/parent.cjs')
+        with SourceInventory(parser) as probe:
+            probe.observe('valid',entry,None,code,[])
+            for n,(old,new) in enumerate((('sibling.cjs','../sibling.cjs'),
+                    ("'sibling.cjs'",'dynamicName'),('[child]','[child, ...flags]'),
+                    ('function run()', 'function run(spawnSync)'),
+                    ('const result = spawnSync', 'child = replacement; const result = spawnSync'))):
+                probe.observe(str(n),entry,None,code.replace(old,new),[])
+            self.assertEqual(probe.cells['valid']['writtenNodeChildLaunches'],
+                    [dict(caller='run',line=3,scope='DIRECT_WITHIN_FUNCTION_BODY',
+                          path='tools/smoke/sibling.cjs',executionEstablished=False)])
+            self.assertFalse(any(probe.cells[str(n)]['writtenNodeChildLaunches'] for n in range(5)))
+        with SourceInventory(None) as unavailable:
+            unavailable.observe('unavailable',entry,None,code,[])
+            self.assertFalse(unavailable.cells['unavailable']['writtenNodeChildLaunches'])
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

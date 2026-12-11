@@ -378,7 +378,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
         if facts:
             profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
-                            'roles','deprecationLines','storageWrites','storageWritesOmitted') if facts.get(field)})
+                            'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches') if facts.get(field)})
         if commands[cid]:
             profile['commands']=sorted(commands[cid])
         if found:
