@@ -183,13 +183,17 @@
     // Prepared owner capabilities are ephemeral components of the existing Core storage owner.
     function attachPreparedRestorePersistence(coreStorage, getOrdinaryEpoch, withOrdinaryLocalGuard) {
         const preparedKeys = runtime.reviewedOwnerKeys.slice(0, 5), preparedWrites = new WeakMap(), preparedJournal = 'eve.modular.transaction.pending.v1';
-        runtime.prepareCorePersistence = async function(expected, { library = false } = {}) {
+        runtime.prepareCorePersistence = async function(expected, { library = false, connections = false } = {}) {
             try {
                 const mod = window.EveDataStore?._modularSync, db = window.IDBStore, epoch = getOrdinaryEpoch(), revision = mod?.state?.localStateEpoch;
                 const captured = coreStorage.captureOwnerPersistence(), wire = runtime.ownerWire;
                 if (!captured || !db?.isAvailable?.() || typeof wire !== 'function' || window.__eveCoreDataLoaded !== true) return null;
                 const libraryOwner = library === true ? window.EveLibrary?.Storage?.capturePreparedLibraryPersistence?.() : null;
-                if (library === true && !libraryOwner) return null;
+                if ((library === true || connections === true) && !libraryOwner) return null;
+                const connectionsOwner = connections === true ? window.EveLibrary?.ConnectionsCore?.capturePreparedConnectionPersistence?.({
+                    links:captured.eveV22Data,buckets:JSON.parse(libraryOwner.json),config:captured.eveV22Config
+                }) : null;
+                if (connections === true && !connectionsOwner) return null;
                 const desired = new Map(preparedKeys.map(key => [key,wire(captured[key])])), used = new Set(), acknowledged = new Set();
                 const current = () => getOrdinaryEpoch() === epoch && db === window.IDBStore
                     && runtime === window.EveStorageRuntime && coreStorage === window.EveCoreStorage
@@ -202,8 +206,11 @@
                 const cleanKey = key => !coreStorage._writeQueue[key] && !Object.hasOwn(coreStorage._memoryFallback,key)
                     && localStorage.getItem(key) === null;
                 const libraryCurrent = () => unchanged() && libraryOwner?.current() === true;
-                if (!preparedKeys.every(cleanKey) || (libraryOwner && (!cleanKey(libraryOwner.key) || !libraryCurrent()))) return null;
-                const record = await mod?.prepareCoreRestoreIntent(expected,libraryOwner ? libraryCurrent : unchanged);
+                const connectionsCurrent = () => libraryCurrent() && connectionsOwner?.current() === true;
+                if (!preparedKeys.every(cleanKey) || (libraryOwner && (!cleanKey(libraryOwner.key) || !libraryCurrent()))
+                    || (connectionsOwner && (!cleanKey(connectionsOwner.key) || !connectionsCurrent()))) return null;
+                const record = await mod?.prepareCoreRestoreIntent(expected,connectionsOwner ? connectionsCurrent
+                    : libraryOwner ? libraryCurrent : unchanged);
                 if (!record) return null;
                 const matches = row => row?.schema === 1 && row.kind === 'restore-prepared' && Object.keys(row).length === 5
                     && row.id === record.id && row.expected === expected && row.wire === record.wire;
@@ -235,20 +242,23 @@
                 }
                 const operation = {id:record.id,verify,save:key => desired.has(key) ? save(key,desired.get(key),unchanged,
                     token => coreStorage.saveJson(key,JSON.parse(desired.get(key)),{preparedIntent:token})) : Promise.resolve(false)};
-                if (libraryOwner) {
-                    const {key,json} = libraryOwner, physical = coreStorage._idbKey(key);
-                    operation.saveLibrary = async () => (await verify()).ok === true && save(key,json,libraryCurrent,libraryOwner.persist);
-                    operation.verifyLibrary = async () => {
+                function attachOwner(name, owner, ownerCurrent, beforeWrite) {
+                    const {key,json} = owner, physical = coreStorage._idbKey(key);
+                    operation['save'+name] = async () => await beforeWrite() === true && save(key,json,ownerCurrent,owner.persist);
+                    operation['verify'+name] = async () => {
                         const held = {ok:false,settlementAuthorized:false};
                         try {
-                            if (!acknowledged.has(key) || !libraryCurrent()) return held;
+                            if (!acknowledged.has(key) || !ownerCurrent()) return held;
                             const view = await db.readPair(preparedJournal,physical);
-                            if (!libraryCurrent() || !cleanKey(key) || !view?.[preparedJournal]?.present
+                            if (!ownerCurrent() || !cleanKey(key) || !view?.[preparedJournal]?.present
                                 || !matches(view[preparedJournal].value) || !view?.[physical]?.present || wire(view[physical].value) !== json) return held;
                             return {ok:true,id:record.id,keysVerified:1,settlementAuthorized:false};
                         } catch { return held; }
                     };
                 }
+                if (libraryOwner) attachOwner('Library',libraryOwner,libraryCurrent,async () => (await verify()).ok);
+                if (connectionsOwner) attachOwner('Connections',connectionsOwner,connectionsCurrent,async () =>
+                    (await verify()).ok === true && (await operation.verifyLibrary()).ok === true);
                 return Object.freeze(operation);
             } catch { return null; }
         };

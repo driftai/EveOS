@@ -27,20 +27,22 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         }
     }
 
-    async function persistConnections(nextConnections) {
+    async function persistConnections(nextConnections, preparedIntent) {
         if (window.__eveCoreStartupHold) return false;
         const payload = Array.isArray(nextConnections) ? nextConnections.map(item => ({ ...item })) : [];
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
             return storage.saveJson(Core.STORAGE_KEY, payload, {
                 localFallbackKey: Core.STORAGE_KEY,
-                cleanupLocalKeys: [Core.STORAGE_KEY]
+                cleanupLocalKeys: [Core.STORAGE_KEY],
+                ...(preparedIntent === undefined ? {} : {preparedIntent})
             }).catch((error) => {
                 console.error('Failed to persist library connections:', error);
                 return false;
             });
         }
 
+        if (preparedIntent !== undefined) return false;
         try {
             const serialized = JSON.stringify(payload);
             const write = () => { localStorage.setItem(Core.STORAGE_KEY, serialized); return true; };
@@ -295,8 +297,28 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         return current() ? current : null;
     }
 
+    // Keep the native owner quiet: no alias publication, repair, or event before the exact write.
+    function capturePreparedConnectionPersistence({links,buckets,config}) {
+        const quiet = captureTerminalConnectionQuiet(), storage = getCoreStorage(), owner = window.EveLibrary;
+        const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
+        if (!quiet || !storage || typeof wire !== 'function') return null;
+        try {
+            const before = getAll(), checked = previewReviewedConnections(before,links,buckets,config);
+            if (!checked || wire(checked) !== wire(before) || wire(owner.Connections) !== wire(before)) return null;
+            const json = wire(checked);
+            const current = () => {
+                try { return quiet() && window.EveLibrary === owner && getCoreStorage() === storage
+                    && window.EveStorageRuntime === runtime && wire(getAll()) === json && wire(owner.Connections) === json; }
+                catch { return false; }
+            };
+            return Object.freeze({key:Core.STORAGE_KEY,json,current,persist:token => current()
+                ? persistConnections(JSON.parse(json),token) : Promise.resolve(false)});
+        } catch { return null; }
+    }
+
     Object.assign(Core, {
         captureTerminalConnectionQuiet,
+        capturePreparedConnectionPersistence,
         installHeldTerminalConnections(next, lease) {
             if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !captureTerminalConnectionQuiet() || !Array.isArray(next)) return null;
             const old = Core.connections, alias = window.EveLibrary.Connections;
