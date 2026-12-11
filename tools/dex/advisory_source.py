@@ -180,6 +180,31 @@ def summary_flow(measured):
                 directlyUnreachable=measured['provenUnreachableSites'],limitation=measured['limitation'])
 
 
+def written_python_function(source, name):
+    """Return one exact written top-level function, with no import or execution."""
+    if len(source)>262144 or not isinstance(name,str) or not SYMBOL.fullmatch(name):
+        return None
+    try:
+        matches=[node for node in ast.parse(source).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==name]
+    except (ValueError,SyntaxError,RecursionError):
+        return None
+    if len(matches)!=1 or matches[0].decorator_list:
+        return None
+    node=matches[0]
+    return ''.join(source.splitlines(keepends=True)[node.lineno-1:node.end_lineno])
+
+
+def historical_python_contrast(current, historical, name, healthy_sha, defective_sha):
+    """Verify the source portions of a function-only contrast; never certify effects."""
+    healthy=written_python_function(current,name)
+    defective=written_python_function(historical,name)
+    if not healthy or not defective or healthy==defective:
+        return None
+    if (sha(healthy.encode()),sha(defective.encode()))!=(healthy_sha,defective_sha):
+        return None
+    return dict(function=name,healthyFunctionSha256=healthy_sha,defectiveFunctionSha256=defective_sha,
+                comparisonSurface='EXACT_WRITTEN_FUNCTIONS',executionEstablished=False,independentEffectRequired=True)
+
 def written_unittest_assertion(source, test_name, line, text):
     """Bind one literal unittest assertion to a unique written class and method."""
     from relationships import python_binding_obscured

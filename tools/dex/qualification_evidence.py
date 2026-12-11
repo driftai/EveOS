@@ -353,8 +353,8 @@ def sensitivity_applicability(original, target, ledger_pin, inputs, changed, his
 
 def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, report_bytes=None, lifecycle=None):
     """Verify the one maintained bulk-counting control without executing the report or a test."""
-    import ast
     import re
+    from advisory_source import written_python_function, written_unittest_assertion
     from runtime_statement_evidence import fixture_files
     from snapshot import snapshot
 
@@ -400,10 +400,8 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
 
     control=report['control']
     source=git(repo,'cat-file','blob',original[SENSITIVITY_SOURCE]['oid']).decode().replace('\r\n','\n')
-    definition=next((node for node in ast.parse(source).body
-                     if isinstance(node,ast.FunctionDef) and node.name=='method_coverage'),None)
-    require(definition is not None,'Sensitivity source function is unavailable')
-    function=''.join(source.splitlines(keepends=True)[definition.lineno-1:definition.end_lineno])
+    function=written_python_function(source,'method_coverage')
+    require(function is not None,'Sensitivity source function is unavailable')
     old="stats['candidateSightings']+=count*cells"
     new="stats['candidateSightings']+=cells"
     require(control['path']==SENSITIVITY_SOURCE and control['changeFrom']==old and control['changeTo']==new
@@ -413,7 +411,6 @@ def verify_producer_sensitivity(repo, packet, scope, target, binding=None, *, re
     probes=report['probes']
     failure=probes.get('collapse-repeated-sightings',{})
     test=git(repo,'cat-file','blob',original[SENSITIVITY_TEST_PATH]['oid']).decode()
-    from advisory_source import written_unittest_assertion
     line=failure.get('line')
     require(set(probes)=={'healthy','collapse-repeated-sightings'} and probes['healthy']=={'result':'PASS'}
             and failure.get('result')=='EXACT_ASSERTION_FAILURE'

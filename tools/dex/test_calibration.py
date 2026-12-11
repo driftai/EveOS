@@ -224,6 +224,21 @@ class Contracts(unittest.TestCase):
         self.assertEqual(inspect(prefix+'        self.assertEqual(value,\n                         2)\n',
                                  first='self.assertEqual(value,')['endLine'],4)
 
+    def test_historical_function_contrast_refuses_stale_or_ambiguous_source(self):
+        from advisory_source import historical_python_contrast
+        from cell_review import sha
+        healthy='def check(x):\n    return x is None\n'
+        changed='def check(x):\n    return True\n'
+        a,b=sha(healthy.encode()),sha(changed.encode())
+        check=lambda old, pin=b:historical_python_contrast(healthy,old,'check',a,pin)
+        self.assertEqual(check(changed)['comparisonSurface'],'EXACT_WRITTEN_FUNCTIONS')
+        self.assertFalse(check(changed)['executionEstablished'])
+        self.assertTrue(check(changed)['independentEffectRequired'])
+        self.assertIsNone(check(changed+'\n'+changed))
+        self.assertIsNone(check(changed+'\n',pin='0'*64))
+        self.assertIsNone(check('@decorator\n'+changed))
+        self.assertIsNone(check(healthy,pin=a))
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',
