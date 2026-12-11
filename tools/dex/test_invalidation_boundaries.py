@@ -22,7 +22,9 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
     def test_separate_reviews_merge_only_disjoint_current_scopes(self):
         from advisory_health import independent_scopes
         def bundle(key,scope,criticality='unreviewed'):
-            row=dict(id='cell',criticality=criticality,clauses={scope:{'witness':key}})
+            result=dict(witness=key,coverage='INCOMPLETE',disqualifying={'unit':'broken-required-contract'} if key=='second' else {})
+            holds=['EVIDENCE_INCOMPLETE']+(['DISQUALIFYING_FINDING'] if result['disqualifying'] else [])+['CLAUSE_DENOMINATOR_UNVERIFIED']
+            row=dict(id='cell',criticality=criticality,clauses={scope:result},holds=holds)
             return {'cell':row},{('cell',scope)},{'cell'},{'reviewSha256':key}
         pick='advisory_health.verified_independent_scope'
         def load(left,right):
@@ -30,7 +32,10 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
                 return independent_scopes(None,[],{},'head',object(),None,additional=[object()])
         first=bundle('first','test-vitality')
         rows,summary=load(first,bundle('second','contract-divergence'))
-        self.assertEqual(rows['cell']['clauses'],{'test-vitality':{'witness':'first'},'contract-divergence':{'witness':'second'}})
+        self.assertEqual({k:v['witness'] for k,v in rows['cell']['clauses'].items()},{'test-vitality':'first','contract-divergence':'second'})
+        reversed_rows,_=load(bundle('second','contract-divergence'),bundle('first','test-vitality'))
+        self.assertEqual(rows['cell']['holds'],reversed_rows['cell']['holds'])
+        self.assertIn('DISQUALIFYING_FINDING',rows['cell']['holds'])
         self.assertEqual(summary['admissionAuthority'],'NOT_GRANTED')
         with self.assertRaisesRegex(ValueError,'Overlapping independent review scopes'):
             load(bundle('first','test-vitality'),bundle('second','test-vitality'))

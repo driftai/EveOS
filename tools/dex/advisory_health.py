@@ -96,6 +96,9 @@ def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser, *, a
         for cid,kind in scopes:
             joined[cid]['clauses'][kind]=rows[cid]['clauses'][kind]
         seen.update(scopes)
+    from cell_review_policy import review_disposition
+    for row in joined.values():
+        row.update(review_disposition(row['clauses'],row['criticality']))
     return joined,dict(state='SEPARATELY_BOUND_REVIEWS',reviews=authorities,admissionAuthority='NOT_GRANTED')
 
 

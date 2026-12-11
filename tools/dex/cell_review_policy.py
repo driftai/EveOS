@@ -230,6 +230,22 @@ def population(rows, entries):
                    units=units)
 
 
+def review_disposition(clauses, criticality):
+    holds = []
+    if criticality=='unreviewed' or any(row['coverage'] not in ('COMPLETE','NOT_APPLICABLE') for row in clauses.values()):
+        holds.append('EVIDENCE_INCOMPLETE')
+    if any(row.get('disqualifying') for row in clauses.values()):
+        holds.append('DISQUALIFYING_FINDING')
+    if any(row.get('disposition') in ('BOUNDARY','AT_RISK','NEAR_DEAD') for row in clauses.values()):
+        holds.append('FRESHNESS_REVIEW_REQUIRED')
+    # Exact signatures bind claims, not exhaustiveness of the declared denominator.
+    # Until a source-derived, independently governed clause inventory exists,
+    # even a complete reviewed scope cannot authorize whole-cell admission.
+    scope_disposition = 'HELD' if holds else 'REVIEWED_SCOPE_ELIGIBLE'
+    holds.append('CLAUSE_DENOMINATOR_UNVERIFIED')
+    return dict(holds=holds,scopeDisposition=scope_disposition,admission='HELD')
+
+
 def assess(entries, ledger, scope, review, witnesses, *, measured_scopes=None):
     validate(ledger)
     require(all((doc['commit'],doc['tree'])==(ledger['commit'],ledger['tree']) for doc in (scope,review)),
@@ -265,20 +281,8 @@ def assess(entries, ledger, scope, review, witnesses, *, measured_scopes=None):
         for kind, result in clauses.items():
             if (cid,kind) in scopes and scopes[cid,kind].get('basis') is not None:
                 result['basis'] = scopes[cid,kind]['basis']
-        holds = []
-        if criticality=='unreviewed' or any(row['coverage'] not in ('COMPLETE','NOT_APPLICABLE') for row in clauses.values()):
-            holds.append('EVIDENCE_INCOMPLETE')
-        if any(row.get('disqualifying') for row in clauses.values()):
-            holds.append('DISQUALIFYING_FINDING')
-        if any(row.get('disposition') in ('BOUNDARY','AT_RISK','NEAR_DEAD') for row in clauses.values()):
-            holds.append('FRESHNESS_REVIEW_REQUIRED')
-        # Exact signatures bind claims, not exhaustiveness of the declared denominator.
-        # Until a source-derived, independently governed clause inventory exists,
-        # even a complete reviewed scope cannot authorize whole-cell admission.
-        scope_disposition = 'HELD' if holds else 'REVIEWED_SCOPE_ELIGIBLE'
-        holds.append('CLAUSE_DENOMINATOR_UNVERIFIED')
         rows.append(dict(id=cid,path=cell['path'],revision=cell['oid'],mode=cell['mode'],criticality=criticality,
-                         clauses=clauses,holds=holds,scopeDisposition=scope_disposition,admission='HELD'))
+                         clauses=clauses,**review_disposition(clauses,criticality)))
     report = dict(schema=SCHEMA,commit=ledger['commit'],tree=ledger['tree'],activeCells=len(rows),
                   heldCells=sum(bool(row['holds']) for row in rows),aggregates=list(population(rows,entries)),
                   sourceDerivedScopes=sum(row.get('basis') is not None for row in scopes.values()),
