@@ -48,6 +48,32 @@ class DiscoveryTests(unittest.TestCase):
         for n,v in {'index.html':'<script src="shared.js?v=2"></script>','second.html':'<script src="shared.js?v=3"></script>','shared.js':'// shared','secret.json':'["unrelated.js"]','unrelated.js':'// dormant'}.items():(root/n).write_text(v,encoding='utf-8')
         git('add','.');git('commit','-m','fixture');commit,tree,entries=snapshot(root)
         return dict(schema='eveos.dex.awareness.v1',commit=commit,tree=tree,nodes=[dict(id=e.path,path=e.path,oid=e.oid,mode=e.mode,category='configuration' if e.path.endswith('.json') else 'source-candidate',subsystem='root',coverage='candidate-analysis',flags=[]) for e in entries],edges=[],groups=[])
+    def test_affect_only_dex_execution_is_not_promoted_to_release_or_statement_evidence(self):
+        from qualification_evidence import parse_report
+        from unittest.mock import patch
+        ledger=dict(commit='1'*40,tree='2'*40)
+        ran=dict(status='PASS',execution='executed',exitCode=0)
+        gate=dict(ran,gate='dex-contracts',dependencies=['guardrails'],category='browser-owned',
+                  resources=['playwright'],seconds=4)
+        guard=dict(ran,gate='guardrails',dependencies=[])
+        report=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',
+                    status='PASS',releaseEligible=False,qualificationScope='partial',dependencyClosureComplete=True,
+                    expectedGates=2,observedGates=2,inputSourceMaterial=dict(head=ledger['commit'],tree=ledger['tree'],workingChanges=[]),
+                    metadata=dict(affectedClasses=['dex-contracts'],dexContractInputs=['tools/dex/snapshot.py'],
+                                  changedFiles=['tools/dex/snapshot.py'],unclassifiedFiles=[]),gates=[guard,gate])
+        with patch('qualification_evidence.git',return_value=canonical({'gates':[]})):
+            engineering={}
+            payload=canonical(report)
+            observed,captures,profile,_=parse_report(Path('.'),ledger,payload,engineering=engineering)
+            self.assertEqual((observed,captures,profile),({}, {}, 'affected'))
+            bounded,=engineering.values()
+            self.assertEqual(bounded['scope'],'RECORDED_AFFECTED_ENGINEERING_GATE_ONLY')
+            self.assertFalse(bounded['releaseQualification'] or bounded['statementCoverage'] or bounded['wholeClauseCarried'])
+            for alternative in (dict(gate,execution='reused'),dict(gate,exitCode=1),dict(gate,dependencies=[])):
+                no_outcome={}
+                parse_report(Path('.'),ledger,canonical(dict(report,gates=[guard,alternative])),engineering=no_outcome)
+                self.assertEqual(no_outcome,{})
+
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git
         from unittest.mock import patch

@@ -47,7 +47,7 @@ def registered_dependencies(policy, exact):
     return paths
 
 
-def parse_report(repo, ledger, raw, *, release_only=False):
+def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
     from cohort_packet import RELEASE_MANIFEST, qualified_release
     head,tree=ledger['commit'],ledger['tree']
     manifest=json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'))
@@ -83,14 +83,18 @@ def parse_report(repo, ledger, raw, *, release_only=False):
             name,digest=entry['fixture'],entry['sha256']
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
+    if engineering is not None and not release_only:
+        from role_obligations import recorded_affected_dex_gate
+        if outcome:=recorded_affected_dex_gate(report):
+            engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
 
 
-def gate_results(repo, ledger, binding):
+def gate_results(repo, ledger, binding, *, engineering=None):
     path,pin=binding
     raw=read_bounded(path.absolute())
     require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
-    return parse_report(repo,ledger,raw)
+    return parse_report(repo,ledger,raw,engineering=engineering)
 
 
 def verify_origin(doc, gate_data, policies):
@@ -126,13 +130,13 @@ def replay_events(capture, source, collector):
     return [list(row) for row in convert_ranges(events,run.decode('utf-8-sig'),source.decode('utf-8-sig'))]
 
 
-def contract_observations(repo, entries, ledger, bindings):
+def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
     if not bindings:
         return {},{}
     exact={row.path:row for row in entries}
     policies=catalog(repo,ledger['commit'])
     require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),'Repeated qualification report')
-    reports={binding[1]:gate_results(repo,ledger,binding) for binding in bindings}
+    reports={binding[1]:gate_results(repo,ledger,binding,engineering=engineering) for binding in bindings}
     observations=defaultdict(list)
     for name,policy in sorted(policies.items()):
         matching=[dict(sha256=pin,profile=profile) for pin,(gates,_,profile,_) in sorted(reports.items())

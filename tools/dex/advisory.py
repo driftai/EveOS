@@ -339,7 +339,8 @@ def clause_coverage(rows, groups):
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
     from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
-    native_contracts,reports=contract_observations(repo,entries,ledger,qualifications)
+    engineering={}
+    native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -431,4 +432,6 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                     executionCaptures=sorted({name for _,name in used}),
                     acquisition=acquisition(repo,ledger['commit'],policies,reports,native_contracts,execution,by_id),
                     reports=[dict(sha256=pin,profile=data[2]) for pin,data in sorted(reports.items())]))
+    if engineering:
+        report['nativeQualification']['affectedEngineeringGates']=[dict(reportSha256=pin,**item) for pin,item in sorted(engineering.items())]
     return report,dict(groups=groups,deprecations=deprecations,storageWriteGroups=write_groups)

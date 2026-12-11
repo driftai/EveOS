@@ -145,6 +145,44 @@ def documented_operator_uses(repo, entries, documents, *, selected=None):
     return dict(result)
 
 
+def recorded_affected_dex_gate(report):
+    """Read the narrow DEX-only engineering gate result without expanding registered evidence."""
+    from math import isfinite
+    from ledger import valid_path
+
+    if (report.get('profile')!='affected' or report.get('status')!='PASS'
+            or report.get('qualificationScope')!='partial' or report.get('dependencyClosureComplete') is not True
+            or report.get('observedGates')!=2 or report.get('expectedGates')!=2):
+        return None
+    gates=report.get('gates')
+    meta=report.get('metadata')
+    if not isinstance(gates,list) or len(gates)!=2 or not isinstance(meta,dict):
+        return None
+    if not all(isinstance(row,dict) and row.get('gate') in ('guardrails','dex-contracts')
+               and row.get('status')=='PASS' and row.get('execution')=='executed'
+               and type(row.get('exitCode')) is int and row['exitCode']==0 for row in gates):
+        return None
+    by_name={row['gate']:row for row in gates}
+    gate=by_name.get('dex-contracts')
+    if ('guardrails' not in by_name or not gate or gate.get('dependencies')!=['guardrails']
+            or gate.get('qualificationNpmScript') is not None
+            or (gate.get('category'),gate.get('resources')) not in (('pure',[]),('browser-owned',['playwright']))):
+        return None
+    inputs,changed=meta.get('dexContractInputs'),meta.get('changedFiles')
+    if (meta.get('affectedClasses')!=['dex-contracts'] or meta.get('unclassifiedFiles')!=[]
+            or not isinstance(changed,list) or not all(isinstance(path,str) for path in changed)
+            or not isinstance(inputs,list) or not 0<len(inputs)<=256
+            or not all(valid_path(path) and path.startswith('tools/dex/') for path in inputs)
+            or len(set(inputs))!=len(inputs) or not set(inputs)<=set(changed)):
+        return None
+    duration=gate.get('seconds')
+    return dict(scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',gate='dex-contracts',recordedOutcome='EXECUTED_PASS',
+                selectedInputs=sorted(inputs),reportedCategory=gate['category'],reportedResources=gate['resources'],
+                seconds=duration if type(duration) in (int,float) and isfinite(duration) and duration>=0 else None,
+                commandAttestation='NOT_RECORDED_BY_THIS_REPORT',releaseQualification=False,
+                statementCoverage=False,wholeClauseCarried=False)
+
+
 def declared_file_uses(repo, commit, entries):
     """Bound literal qualification obligations; never schedule or claim execution."""
     regular={entry.path:entry.oid for entry in entries if entry.mode in ('100644','100755')}
