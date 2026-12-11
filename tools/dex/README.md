@@ -38,6 +38,8 @@ The independent reviewer authors the existing scope, review, and observation art
 
 A bound independent whole-clause denominator declaration can appear in the ordinary scorecard without signed admission. It says the reviewed population is complete, not that all outcomes passed or that any identity was issued. Admission still requires the distinct exact authority, release, and signed registration.
 
+For a bounded independent readback, add `review-cells --reviewed-only`. The command still verifies the exact authority and assesses the full draft ledger. It writes only declared review-cell rows to `reviewed-scoped-cells.jsonl`, with explicit emitted and omitted row counts in the full summary. Default output is unchanged. A compact output is not a complete cell inventory or a signed admission.
+
 Every cell with ten determinate producer assessments counts as producer-complete. Review readiness requires all ten assessments to be finding-free. Each finding needs a documented disposition before admission.
 
 Use `scorecard --require-complete-admission` to write the exact report and fail when cells lack current signed whole-cell admissions or classification. The report's `signedAdmissionCoverage` gives the missing cells and clause obligations. Genesis and lifecycle activation require their own owner-authorized decisions and gates.

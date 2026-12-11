@@ -151,13 +151,32 @@ def assess(entries, ledger, review, review_hash):
     return rows,report
 
 
-def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=None, authority_digest=None, *, flow_parser=None):
+def write_assessment_readback(out, rows, report, *, declared_ids=None):
+    name = 'reviewed-cells.jsonl'
+    if declared_ids is not None:
+        chosen = [row for row in rows if row['id'] in declared_ids]
+        require({row['id'] for row in chosen} == declared_ids, 'Compact readback omits a declared review cell')
+        name = 'reviewed-scoped-cells.jsonl'
+        report['artifactScope'] = dict(kind='DECLARED_REVIEW_CELLS_ONLY', rows=len(chosen),
+                                       omittedUnclaimedRows=len(rows)-len(chosen))
+    else:
+        chosen = rows
+    output = out/name
+    with output.open('xb') as stream:
+        for row in chosen:
+            stream.write(canonical(row))
+    report['artifactHashes'] = {name:sha(output.read_bytes())}
+    (out/'summary.json').write_bytes(canonical(report))
+
+
+def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=None, authority_digest=None, *, flow_parser=None, reviewed_only=False):
     commit,tree,entries = snapshot(repo, ref)
     ledger_raw = read_bounded(ledger_path)
     ledger = json.loads(ledger_raw, object_pairs_hook=unique_fields)
     require((ledger['commit'],ledger['tree']) == (commit,tree), 'Ledger references a different snapshot')
     require((authority_file is None) == (authority_digest is None), 'Authority file and exact digest are required together')
     if authority_file is None:
+        require(not reviewed_only, 'Compact readback requires exact independent review authority')
         require(flow_parser is None, 'Source-derived scope requires independent review authority')
         review = trusted_review(review_dir, expected_hash)
         require(review['ledgerSha256'] == sha(ledger_raw), 'Review references a different draft ledger')
@@ -174,10 +193,7 @@ def run(repo, ref, ledger_path, review_dir, expected_hash, out, authority_file=N
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Assessment output must be outside the checkout')
     out.mkdir(parents=True,exist_ok=False)
-    with (out/'reviewed-cells.jsonl').open('xb') as stream:
-        for row in rows:
-            stream.write(canonical(row))
-    report['artifactHashes'] = {'reviewed-cells.jsonl': sha((out/'reviewed-cells.jsonl').read_bytes())}
-    (out/'summary.json').write_bytes(canonical(report))
+    write_assessment_readback(out,rows,report,
+                              declared_ids={cell['id'] for cell in review['cells']} if reviewed_only else None)
     print(f"DEX_CELL_REVIEW examined={len(rows)} held={report['heldCells']}")
     return report

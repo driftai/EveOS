@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import uuid
 
-from cell_review import SCHEMA, assess, sha, trusted_review, measure
+from cell_review import SCHEMA, assess, sha, trusted_review, measure, write_assessment_readback
 from ledger import seed
 from snapshot import Entry
 
@@ -50,6 +50,19 @@ class ReviewContract(unittest.TestCase):
         altered['cells'][0]['clauses'][0]['witness']='missing.log'
         with self.assertRaisesRegex(ValueError,'missing independent witness'):
             assess(self.entries,self.ledger,altered,'fixture')
+
+    def test_compact_readback_keeps_full_authority_summary_and_exact_rows(self):
+        rows, report = assess(self.entries, self.ledger, self.review, 'fixture')
+        ident = self.ids['a.js']
+        with tempfile.TemporaryDirectory(prefix='dex-cell-readback-') as tmp:
+            root = Path(tmp)
+            write_assessment_readback(root, rows, report, declared_ids={ident})
+            raw = (root/'reviewed-scoped-cells.jsonl').read_bytes()
+            self.assertEqual(json.loads(raw), next(row for row in rows if row['id']==ident))
+            self.assertEqual(report['heldCells'], 2)
+            self.assertEqual(report['artifactScope']['omittedUnclaimedRows'], 1)
+            self.assertEqual(report['artifactHashes'], {'reviewed-scoped-cells.jsonl':sha(raw)})
+            self.assertFalse((root/'reviewed-cells.jsonl').exists())
 
     def test_no_empty_or_boolean_coverage(self):
         clause=self.review['cells'][0]['clauses'][0]

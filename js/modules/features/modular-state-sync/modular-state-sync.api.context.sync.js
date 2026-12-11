@@ -22,16 +22,18 @@ window.EveDataStore = window.EveDataStore || {};
     const isClear = r => r === undefined || (r?.schema === 1 && r.kind === 'clear' && validId(r.id)
         && Object.keys(r).length === 3);
     const heldOnly = kind => kind === 'selection' || kind === 'restore-prepared';
+    const exactLength = r => r.kind === 'selection' ? 8 : r.kind === 'restore-prepared' && r.detached !== undefined ? 6 : 5;
     function validPending(r) {
         if (r?.schema !== 1 || !['save', 'restore', 'conflict', 'selection', 'restore-prepared'].includes(r.kind) || !validId(r.id)
             || !validToken(r.expected) || typeof r.wire !== 'string' || !r.wire.length
-            || r.wire.length > maxWire || Object.keys(r).length !== (r.kind === 'selection' ? 8 : 5)
-            || (r.kind === 'selection' && !selectionIntent(r)) || (r.kind === 'restore-prepared' && !existingToken(r.expected))) return false;
+            || r.wire.length > maxWire || Object.keys(r).length !== exactLength(r) || (r.detached !== undefined && ns.validateDetachedRestoreBinding?.(r.detached) !== true)
+            || (r.kind === 'selection' && !selectionIntent(r)) || (r.kind === 'restore-prepared' && !existingToken(r.expected))
+            || (r.kind !== 'restore-prepared' && r.detached !== undefined)) return false;
         try { const v = JSON.parse(r.wire); return !!v && typeof v === 'object' && !Array.isArray(v); }
         catch { return false; }
     }
     const samePending = (a, b) => a?.schema === 1 && b?.schema === 1 && a.kind === b.kind && a.id === b.id
-        && Object.keys(a).length === (a.kind === 'selection' ? 8 : 5)
+        && Object.keys(a).length === exactLength(a) && JSON.stringify(a.detached) === JSON.stringify(b.detached)
         && a.expected === b.expected && a.wire === b.wire && (a.kind !== 'selection' ||
             (a.sourcePath === b.sourcePath && a.targetPath === b.targetPath && a.targetFingerprint === b.targetFingerprint));
     function hasTransactionJournalFence() {
@@ -48,7 +50,7 @@ window.EveDataStore = window.EveDataStore || {};
                 || (key === JOURNAL && value?.kind !== 'selection'
                 && (await Promise.all(selectionStages.map(stage => db.hasKey?.(stage)))).some(present => present !== false))) return { ok: false };
             if (isClear(value)) return { ok: true, pending: null, value };
-            return validPending(value) ? { ok: true, pending: value, value } : { ok: false };
+            return validPending(value) && (value.detached === undefined || await ns.verifyDetachedRestoreWire?.(value) === true) ? { ok: true, pending: value, value } : { ok: false };
         } catch { return { ok: false }; }
     }
     async function beginTransactionJournal(expected, snapshot, kind = 'save', intent = {}) {
@@ -56,12 +58,15 @@ window.EveDataStore = window.EveDataStore || {};
             const db = window.IDBStore;
             if (!validToken(expected) || !snapshot?.json || snapshot.json.length > maxWire || !db?.setIf) return null;
             // Sticky marker is only a downgrade fence; never a save authority.
-            window.localStorage.setItem(FENCE, '1');
+            if (intent.detached !== undefined && !hasTransactionJournalFence()) return null;
+            if (intent.detached === undefined) window.localStorage.setItem(FENCE, '1');
             if (!hasTransactionJournalFence()) return null;
             const id = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
             const record = { schema: 1, kind, id, expected, wire: snapshot.json, ...(kind === 'selection' ?
                 { sourcePath: intent.sourcePath, targetPath: intent.targetPath, targetFingerprint: intent.targetFingerprint } : {}) };
-            if (!validPending(record) || !await db.setIf(JOURNAL, record, old => isClear(old) && (intent.current?.() ?? true), { absentKeys: selectionStages })) return null;
+            if (kind === 'restore-prepared' && intent.detached !== undefined) record.detached = intent.detached;
+            if (!validPending(record) || (record.detached !== undefined && await ns.verifyDetachedRestoreWire?.(record) !== true) || !await db.setIf(JOURNAL, record,
+                old => isClear(old) && (intent.current?.() ?? true), {absentKeys:selectionStages,witnesses:intent.witnesses})) return null;
             const witness = await readJournal();
             return witness.ok && samePending(witness.pending, record) ? record : null;
         } catch { return null; }
@@ -125,7 +130,7 @@ window.EveDataStore = window.EveDataStore || {};
         const r = entry.pending;
         return { ok: true, pending: r ? { id: r.id, kind: r.kind, expected: r.expected, chars: r.wire.length,
             ...(r.kind === 'selection' ? { sourcePath: r.sourcePath, targetPath: r.targetPath, targetFingerprint: r.targetFingerprint } : {}),
-            ...(options.includeWire === true ? { wire: r.wire } : {}) } : null };
+            ...(r.detached ? {detached:r.detached} : {}), ...(options.includeWire === true ? { wire: r.wire } : {}) } : null };
     }
     // Explicit keep-remote decision only when the caller has already made
     // local state equivalent to the reviewed remote. Archive pending bytes

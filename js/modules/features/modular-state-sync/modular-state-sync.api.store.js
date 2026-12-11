@@ -11,6 +11,21 @@ window.EveDataStore = window.EveDataStore || {};
 
     const { state } = ns;
 
+    const detachedDigests = ['sourceSha256','targetSha256','predecessorProjectionSha256','projectionSha256'];
+    const detachedKeys = ['eveLibraryConnections','eveLibraryData','eveV22BookmarkFolders','eveV22Config',
+        'eveV22ConstellationDetached','eveV22Data','eveV22QuickPins'];
+    function validateDetachedRestoreBinding(value) {
+        if (value === undefined) return true;
+        return !!value && Object.keys(value).length === detachedDigests.length+1
+            && detachedDigests.every(k => typeof value[k] === 'string' && /^[a-f0-9]{64}$/.test(value[k]))
+            && Array.isArray(value.changedKeys) && value.changedKeys.length > 0 && value.changedKeys.length <= detachedKeys.length
+            && value.changedKeys.every((key,i) => detachedKeys.includes(key) && (i===0 || key > value.changedKeys[i-1]));
+    }
+    async function verifyDetachedRestoreWire(r) {
+        if (r.detached === undefined) return true;
+        const hash = await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(r.wire));
+        return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('') === r.detached.targetSha256;
+    }
     // Advisory mode for consumers, never a generation or mutation authority.
     async function getStoreOperationMode() {
         if (!ns.isHttpContext()) return 'held';
@@ -404,7 +419,7 @@ window.EveDataStore = window.EveDataStore || {};
         };
     }
 
-    ns.prepareCoreRestoreIntent = prepareCoreRestoreIntent;
+    Object.assign(ns,{prepareCoreRestoreIntent,validateDetachedRestoreBinding,verifyDetachedRestoreWire});
     ns.inspectPreparedAudioflixNoChange = inspectPreparedAudioflixNoChange;
     Object.assign(ns, {
         getStoreOperationMode,

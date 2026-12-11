@@ -93,6 +93,7 @@ def main():
     assessment.add_argument('--authority-sha256')
     assessment.add_argument('--flow-parser',type=Path,help='Pinned Acorn input for verifying source-derived review scopes')
     assessment.add_argument('--ref',default='HEAD')
+    assessment.add_argument('--reviewed-only',action='store_true',help='Write only declared independent review rows; keep full population and hold counts')
     pack = sub.add_parser('prepare-review-pack')
     for name in ('repo','ledger','out'):
         pack.add_argument('--'+name,type=Path,required=True)
@@ -234,7 +235,7 @@ def main():
     elif args.command=='review-cells':
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,
-            args.authority,args.authority_sha256,flow_parser=args.flow_parser)
+            args.authority,args.authority_sha256,flow_parser=args.flow_parser,reviewed_only=args.reviewed_only)
     elif args.command=='prepare-review-pack':
         from review_pack import run
         run(args.repo,args.ref,args.ledger,args.path,args.cursor,args.batch_size,args.out,flow_parser=args.flow_parser)

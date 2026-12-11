@@ -57,13 +57,19 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     // Detached intake only. Never call applyState or reserve authority here.
     // Native AudioFlix and Knowledge must pass through unchanged in this scope.
     async function inspectCanonicalPreparedRestore(candidate, expected) {
+        const result = await captureCanonicalPreparedRestore(candidate,expected);
+        return result.observation || result;
+    }
+
+    async function captureCanonicalPreparedRestore(candidate, expected) {
         const refuse = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
         const root = window.EveDataStore, store = root?.Store, sync = root?._modularSync;
         const runtime = window.EveStorageRuntime, storage = window.EveCoreStorage, db = window.IDBStore;
         const request = sync?.requestJson, wire = runtime?.ownerWire, epoch = sync?.state?.localStateEpoch;
         const helpers = () => [store?.isReviewedSelectionShape,store?.previewReviewedNativeCoreProjection,
             store?.verifyReviewedStorePersistence,sync?.inspectPreparedAudioflixNoChange,sync?.guardSelectionRecovery,
-            sync?.transactionPayload,sync?.transactionEquivalent,sync?.captureStatePayloadAsync,storage?.captureOwnerPersistence];
+            sync?.transactionPayload,sync?.transactionEquivalent,sync?.captureStatePayloadAsync,sync?.transactionWireJson,
+            sync?.beginTransactionJournal,storage?.captureOwnerPersistence,storage?._idbKey,db?.setIf,root?.captureKnowledgePersistenceWitness];
         const owned = helpers();
         const current = () => window.EveDataStore === root && root?.Store === store && root?._modularSync === sync
             && window.EveStorageRuntime === runtime && window.EveCoreStorage === storage && window.IDBStore === db
@@ -72,9 +78,10 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             && !sync.state.transactionConflict && !window.__eveCoreStartupHold && helpers().every((fn,i) => fn === owned[i]);
         try {
             if (typeof wire !== 'function' || typeof expected !== 'string' || expected.endsWith(':absent')
-                || !current() || !store?.isReviewedSelectionShape?.(candidate) || !await sync.guardSelectionRecovery())
+                || !current() || !store?.isReviewedSelectionShape?.(candidate))
                 return refuse('unsupported-detached-intake');
             const targetWire = wire(candidate), target = JSON.parse(targetWire);
+            if (!await sync.guardSelectionRecovery() || !current() || wire(candidate) !== targetWire) return refuse('restore-intake-changed');
             const keys = value => Object.keys(value).sort().join(',');
             if (keys(target) !== 'audioflix,bookmarks,knowledge,library,metadata'
                 || keys(target.bookmarks) !== 'config,folders,links,pins' || keys(target.library) !== 'categories,connections')
@@ -101,18 +108,48 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             const audio = await sync.inspectPreparedAudioflixNoChange?.(expected);
             if (audio?.ok !== true) return refuse('incomplete-owner-predecessor');
             const again = await load();
-            if (!again || !sync.transactionEquivalent(before,again)) return refuse('restore-predecessor-changed');
+            if (!again || wire(before) !== wire(again)) return refuse('restore-predecessor-changed');
             const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
                 new TextEncoder().encode(value))), n => n.toString(16).padStart(2,'0')).join('');
-            const [sourceSha256,targetSha256,projectionSha256] = await Promise.all([digest(wire(before)),digest(targetWire),digest(wire(projected))]);
+            const [sourceSha256,targetSha256,predecessorProjectionSha256,projectionSha256] =
+                await Promise.all([digest(wire(before)),digest(targetWire),digest(originalWire),digest(wire(projected))]);
             if (!await sync.guardSelectionRecovery() || !(await store.verifyReviewedStorePersistence?.(original,before.knowledge))?.ok)
                 return refuse('incomplete-owner-predecessor');
             if (!current() || wire(candidate) !== targetWire || wire(storage.captureOwnerPersistence()) !== originalWire)
                 return refuse('restore-intake-changed');
             const changedKeys = Object.keys(projected).filter(key => wire(projected[key]) !== wire(original[key])).sort();
-            return {ok:true,generation:expected,sourceSha256,targetSha256,projectionSha256,changedKeys,
-                writeAuthorized:false,settlementAuthorized:false};
+            const binding = {sourceSha256,targetSha256,predecessorProjectionSha256,projectionSha256,changedKeys};
+            const knowledge = root.captureKnowledgePersistenceWitness?.(before.knowledge), audioSource = store.captureReviewedAudioflixSource?.();
+            if (!knowledge || !audioSource) return refuse('incomplete-owner-predecessor');
+            const validate = () => current() && knowledge.current() && audioSource.current()
+                && wire(candidate) === targetWire && wire(storage.captureOwnerPersistence()) === originalWire;
+            if (!validate()) return refuse('restore-intake-changed');
+            return {observation:{ok:true,generation:expected,...binding,writeAuthorized:false,settlementAuthorized:false},
+                binding,targetWire,validate,codec:sync.transactionWireJson,
+                witnesses:Object.keys(original).map(key => ({key:storage._idbKey(key),
+                    accept:value => { try { return wire(value) === wire(original[key]); } catch { return false; } }}))};
         } catch { return refuse('restore-intake-unavailable'); }
+    }
+
+    // Reserve reviewed bytes only, in the same pending slot. A detached journal
+    // cannot mint or recover a Core/Library/Connections execution credential.
+    async function reserveCanonicalPreparedRestore(candidate, expected, reviewed) {
+        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
+        try {
+            const sync = window.EveDataStore?._modularSync, wire = window.EveStorageRuntime?.ownerWire;
+            if (reviewed?.ok !== true || reviewed.generation !== expected || reviewed.writeAuthorized !== false
+                || reviewed.settlementAuthorized !== false || typeof wire !== 'function') return held('exact-detached-review-required');
+            const reviewedWire = wire(reviewed);
+            const plan = await captureCanonicalPreparedRestore(candidate,expected);
+            if (!plan.observation?.ok || wire(plan.observation) !== reviewedWire || wire(reviewed) !== reviewedWire
+                || !plan.binding.changedKeys.length || plan.codec?.(plan.targetWire) !== plan.targetWire || !plan.validate())
+                return held(plan.reason || 'detached-review-changed');
+            const record = await sync.beginTransactionJournal(expected,{json:plan.targetWire},'restore-prepared',{
+                detached:plan.binding,witnesses:plan.witnesses,current:() => plan.validate() && wire(reviewed) === reviewedWire
+            });
+            return record?.id ? {ok:true,id:record.id,generation:expected,...record.detached,
+                writeAuthorized:false,settlementAuthorized:false} : held('detached-reservation-unacknowledged');
+        } catch { return held('detached-reservation-unavailable'); }
     }
 
     async function persistRestoredState(options = {}) {
@@ -231,6 +268,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     Object.assign(ns, {
         robustParseJson,
         inspectCanonicalPreparedRestore,
+        reserveCanonicalPreparedRestore,
         persistRestoredState,
         persistAndReloadAfterRestore
     });
