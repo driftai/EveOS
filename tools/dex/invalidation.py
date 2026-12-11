@@ -9,7 +9,7 @@ from subprocess import CalledProcessError
 
 from awareness import SCHEMA
 from cell_review import sha, unique_fields
-from cell_review_policy import DOC_FORMATS, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope
+from cell_review_policy import DOC_FORMATS, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope, registered_route_premises
 from documentation_observations import ATX, CAP, document_lines
 from snapshot import git
 
@@ -310,13 +310,13 @@ def markdown_applicability(repo, base, target, path, old, current):
 def registered_route_continuity(path, prior, current):
     reason = ROUTE_DATA_EXCLUSION
     policy = 'tools/dex/cell_review_policy.py'
-    premises = set(ROUTE_DATA_PINS)|{policy}
+    premises = set(registered_route_premises(prior) or ROUTE_DATA_PINS)|{policy}
     mismatches = sorted(name for name in premises if name not in prior or prior[name]!=current.get(name))
     retained = not mismatches and excludes_executable_scope(path,prior.get(path,{}).get('mode'),reason,prior)
     return dict(state='UNCHANGED_EXCLUSION_PREMISES' if retained else 'REVIEW_REQUIRED',
                 currentApplicability='NON_EXECUTABLE_WITHIN_REGISTERED_ROUTE_SCOPE' if retained else 'REVIEW_REQUIRED',
                 recheckedPremises=sorted(premises),changedPremises=mismatches,
-                limits='Only the registered declaration, parser and two callers; other consumers are unverified.',
+                limits='Only the exact reviewed declaration and consuming premises; other consumers are unverified.',
                 wholeAssessmentCarried=False)
 
 def runtime_receipt_dependencies(execution, current, *, repo=None, commit=None):

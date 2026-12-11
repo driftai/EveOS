@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from cell_review import ARTIFACT_NAME, canonical, require, sha, unique_fields
 from documentation_observations import observations as documentation_observations
-from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS, excludes_executable_scope
+from cell_review_policy import ROUTE_DATA_EXCLUSION, excludes_executable_scope, registered_route_premises
 from js_measurement import EXTENSIONS
 from review_pack_measurement import ANALYZER_FILES, MAX_UNITS, measure_review_scopes
 from snapshot import git
@@ -180,7 +180,7 @@ class Populations:
                 require(kind=='dead-code' and excludes_executable_scope(path,self.exact[path]['mode'],ROUTE_DATA_EXCLUSION,self.exact),
                         'Storage route exclusion requires its exact registered declaration and readers')
                 self.storage_inventory()
-                return dict(unit='registered-data-exclusion',units=[],observations={},dependencies=tuple(ROUTE_DATA_PINS),
+                return dict(unit='registered-data-exclusion',units=[],observations={},dependencies=registered_route_premises(self.exact),
                             semantics='The verified JSON declares routes. Referenced scripts own execution.')
             return dict(unit='documented-exclusion', units=[], observations={}, dependencies=())
         method = STATEMENTS if kind == 'dead-code' and cid in self.measured else proposed.get('method', UNESTABLISHED)

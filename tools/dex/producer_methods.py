@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from advisory_health import MEASURES
 from cell_review import CLAUSES, require, unique_fields
-from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
+from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope, registered_route_premises
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
@@ -305,7 +305,7 @@ class ProducerMethods:
         if kind=='dead-code' and path==ROUTE_DATA_PATH and excludes_executable_scope(
                 path,self.source.exact[path]['mode'],ROUTE_DATA_EXCLUSION,self.source.exact):
             return dict(applicability='not-applicable',reason=ROUTE_DATA_EXCLUSION,
-                        evidence=sorted({POLICY,*ROUTE_DATA_PINS}),
+                        evidence=sorted({POLICY,*registered_route_premises(self.source.exact)}),
                         denominator='The exact registered JSON routing declaration has no executable statement units.',
                         counterevidence='Reader changes, dynamic evaluation and external consumers need separate review.')
         if kind=='dead-code' and PurePosixPath(path).suffix.lower()=='.md':
@@ -374,7 +374,7 @@ class ProducerMethods:
                 observation('UNKNOWN',f'{len(writes)} parsed mutation candidates, including {dynamic} with computed '
                             f'keys or operations. {advisory.get("storageWritesOmitted",0)} sites exceeded the scan budget.'))
         route_pair = kind=='dup-code' and path in (ROUTE_DATA_PATH,ROUTE_POLICY) and excludes_executable_scope(
-            ROUTE_DATA_PATH,self.source.exact.get(ROUTE_DATA_PATH,{}).get('mode'),ROUTE_DATA_EXCLUSION,self.source.exact)
+            ROUTE_DATA_PATH,self.source.exact.get(ROUTE_DATA_PATH,{}).get('mode'),ROUTE_DATA_EXCLUSION,self.source.exact) and set(registered_route_premises(self.source.exact))==ROUTE_DATA_PINS.keys()
         if route_pair:
             peer = ROUTE_POLICY if path==ROUTE_DATA_PATH else ROUTE_DATA_PATH
             subjects['declaration-enforcement-boundary']=(peer,

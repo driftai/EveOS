@@ -24,13 +24,25 @@ ROUTE_DATA_PINS = {
 }
 
 
-# Both reviewed versions are correlated: never accept a mix of their blobs.
+# Each route-data revision is correlated: never accept a mix of its premises.
 _ROUTE_DATA_PIN_SETS = (
     ROUTE_DATA_PINS,
     {**ROUTE_DATA_PINS,
      ROUTE_DATA_PATH:'d7bee60b9800eec7c7077a5252f1869055cb1f8c',
      'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'35a9c5ec23439da2c46e338203dec7b20291fa56'},
+    {ROUTE_DATA_PATH:'162f8288a3e0d2622db83848e49f24167f6df675',
+     'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'c89f6c5b4da2afad7f7ce1d7169905586f909193',
+     'tools/fixtures/storage/server.py':'075b644c26ab46299adb51fd022d14f0a09a7685',
+     'tools/fixtures/storage/drive.py':'b3b07e559cdf4629ef7aaf9ac5047a030b62f905',
+     'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
+     'tools/fixtures/catalog.json':'f2fb036835bb4ea3a635b5e23272ce0d52ee5040',
+     'tools/qualification/eveos_affected_selection.py':'dc03921cf8cd1b23de4a932b70f28da50c08c369'},
 )
+
+
+def registered_route_premises(dependencies):
+    return next((tuple(pins) for pins in _ROUTE_DATA_PIN_SETS if all(
+        dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in pins.items())), ())
 
 
 def excludes_executable_scope(path, mode, reason, dependencies):
@@ -39,8 +51,7 @@ def excludes_executable_scope(path, mode, reason, dependencies):
     if reason=='documentation-excluded-from-executable-scope':
         return Path(path).suffix.lower() in DOC_FORMATS
     return (mode=='100644' and reason==ROUTE_DATA_EXCLUSION and path==ROUTE_DATA_PATH
-            and any(all(dependencies.get(src)==dict(mode='100644',oid=oid) for src,oid in pins.items())
-                    for pins in _ROUTE_DATA_PIN_SETS))
+            and bool(registered_route_premises(dependencies)))
 HARD_FINDINGS = {'authority-violation','data-loss','privacy-violation','broken-required-contract'}
 MAX_UNITS = 100000
 

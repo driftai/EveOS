@@ -19,6 +19,29 @@ from snapshot import snapshot
 
 
 class ReviewedDependencyComparisonTests(unittest.TestCase):
+    def test_current_storage_data_scope_binds_ancillary_callers(self):
+        from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS
+        from cell_review_policy import excludes_executable_scope, registered_route_premises
+        from invalidation import registered_route_continuity
+
+        repo=Path(__file__).resolve().parents[2]
+        _,_,entries=snapshot(repo)
+        exact={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        current=set(registered_route_premises(exact))
+        extra={'tools/fixtures/run.py','tools/fixtures/catalog.json','tools/qualification/eveos_affected_selection.py'}
+        if exact[ROUTE_DATA_PATH]['oid']!='162f8288a3e0d2622db83848e49f24167f6df675':
+            self.skipTest('Current-declaration control is pinned to this exact revision')
+        self.assertEqual(current,set(ROUTE_DATA_PINS)|extra)
+        self.assertTrue(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,exact))
+        prior={path:exact[path] for path in current|{'tools/dex/cell_review_policy.py'}}
+        for path in sorted(current):
+            changed=dict(prior,**{path:dict(mode='100644',oid='0'*40)})
+            old=dict(prior,**{path:dict(mode='100644',oid=ROUTE_DATA_PINS.get(path,'0'*40))})
+            self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,old))
+            self.assertIn(path,registered_route_continuity(ROUTE_DATA_PATH,prior,changed)['changedPremises'])
+            self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,changed))
+        self.assertFalse(excludes_executable_scope('other.json','100644',ROUTE_DATA_EXCLUSION,exact))
+
     def test_exact_adverse_dependency_enters_ordinary_committed_candidates(self):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
