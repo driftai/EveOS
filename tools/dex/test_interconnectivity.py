@@ -47,6 +47,50 @@ class ContextTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'excerpt differs'):
                 attach_source_responsibilities(Path('.'),v,[row],(Path('case.json'),'a'*64))
 
+    def test_registered_engineering_entry_requires_a_written_bound_call(self):
+        from pathlib import Path
+        from interconnectivity import source_context_entry_candidates
+
+        def row(cid,path,category='source-candidate'):
+            return dict(id=cid,path=path,mode='100644',revision=cid+'-blob',category=category)
+        caller=row('cli','tools/cli.py')
+        target=row('selector','tools/selector.py')
+        fern=row('fern','tools/GUIDE.md','documentation')
+        rows=[caller,target,fern]
+        evidence=[dict(cell='selector',context='planning',basis=dict(text='def plan():')),
+                  dict(cell='selector',context='other',basis=dict(text='def other():')),
+                  dict(cell='fern',context='documentation',basis=dict(text='Documentation guide.'))]
+        edges=[dict(source='cli',target=cid,kind='python-import-candidate') for cid in ('selector','fern')]
+        role=dict(kind='EXPLICIT_NPM_REGISTRATION',targetId='cli',targetRevision='cli-blob',
+                  runtime='python',script='qualify:affected',fingerprint='role-pin')
+        body=dict(selector=b'def plan():\n    return []\n',
+                  cli=b'from selector import plan\ndef main():\n    return plan()\n')
+        def checked(candidate=role, graph=edges, cells=rows, claim=evidence):
+            source={key+'-blob':val for key,val in body.items()}
+            def read(_repo,_command,kind,oid):
+                return str(len(source[oid])).encode() if kind=='-s' else source[oid]
+            with patch('snapshot.git',side_effect=read):
+                return list(source_context_entry_candidates(Path('.'),cells,claim,graph,[candidate]))
+        subject,evidence_row=checked()[0]
+        self.assertEqual(subject,('selector','planning'))
+        self.assertEqual(len(checked()),1)
+        self.assertEqual(evidence_row['sites'],[dict(caller='main',symbol='plan',line=3)])
+        self.assertEqual(evidence_row['rootCommands'],[dict(script='qualify:affected',registration='role-pin')])
+        self.assertEqual((evidence_row['authority'],evidence_row['execution']),('NOT_ASSERTED','NOT_INFERRED'))
+        self.assertEqual(checked(candidate=dict(role,targetRevision='stale')),[])
+        self.assertEqual(checked(graph=[]),[])
+        self.assertEqual(checked(claim=[evidence[-1]]),[])
+        self.assertEqual(checked(claim=[*evidence,dict(evidence[0],context='also-planning')]),[])
+        self.assertEqual(checked(cells=[dict(caller,path='elsewhere/cli.py'),target,fern]),[])
+        for source in (b'from selector import plan\ndef main():\n    return 1\n',
+                       b'from selector import plan\ndef main(plan):\n    return plan()\n'):
+            with self.subTest(source=source):
+                body['cli']=source
+                self.assertEqual(checked(),[])
+        body['cli']=b'from selector import plan\ndef main():\n    return plan()\n'
+        body['selector']+=b'def plan():\n    return None\n'
+        self.assertEqual(checked(),[])
+
     def test_advisory_applicability_keeps_limits_and_drops_stale_claims(self):
         from advisory_query import View
         v=View.__new__(View)

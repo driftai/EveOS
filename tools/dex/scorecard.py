@@ -419,7 +419,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     attach_fixture_participation(context,rows,registered_fixture_participation(repo,entries))
     if responsibility_binding:
         from interconnectivity import attach_source_responsibilities
-        summary['sourceResponsibilities'] = attach_source_responsibilities(repo,context,rows,responsibility_binding)
+        summary['sourceResponsibilities'] = attach_source_responsibilities(repo,context,rows,responsibility_binding,graph['edges'],roles)
     raw = b''.join(canonical(row) for row in rows)
     artifacts = {'graph.json':canonical(graph),'contexts.json':canonical(context),'asset-evidence.json':canonical(assets),
                  'registered-roles.json':canonical(roles),'relationship-review-queues.json':canonical(queues),

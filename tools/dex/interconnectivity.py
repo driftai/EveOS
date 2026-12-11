@@ -186,7 +186,60 @@ def attach_fixture_participation(view, rows, evidence):
             row['registeredFixtureContexts'] = by_path[row['path']]
 
 
-def attach_source_responsibilities(repo, view, rows, binding):
+def source_context_entry_candidates(repo, rows, reports, edges, roles):
+    """Project registered Python entry/call candidates without establishing membership."""
+    import re
+    from relationships import python_delegation_sites
+    from snapshot import git
+
+    cells = {row['id']:row for row in rows if row.get('category')=='source-candidate'
+             and row['mode'] in ('100644','100755') and PurePosixPath(row['path']).suffix=='.py'}
+    subjects = defaultdict(dict)
+    for report in reports:
+        # Only a proposal explicitly anchored at the written target definition
+        # can use that call as support. A different label/anchor gets no edge.
+        match = re.match(r'^(?:async )?def ([A-Za-z_]\w*)\(',report['basis']['text'])
+        if report['cell'] in cells and match:
+            subjects[report['cell']][report['context']] = match[1]
+    registrations = defaultdict(set)
+    for role in roles:
+        root = cells.get(role['targetId'])
+        if (root and role['kind']=='EXPLICIT_NPM_REGISTRATION' and role['runtime'] in ('python','python3')
+                and role['targetRevision']==root['revision']):
+            registrations[root['id']].add((role['script'],role['fingerprint']))
+    incoming = defaultdict(set)
+    for edge in edges:
+        if (edge['kind']=='python-import-candidate' and edge['target'] in subjects
+                and edge['source']!=edge['target'] and edge['source'] in registrations):
+            incoming[edge['target']].add(edge['source'])
+
+    def read(row):
+        oid = row['revision']
+        if int(git(repo,'cat-file','-s',oid))>262144:
+            return b''
+        return git(repo,'cat-file','blob',oid)
+
+    for subject, callers in incoming.items():
+        target = cells[subject]
+        path = PurePosixPath(target['path'])
+        owner = read(target)
+        for cid in sorted(callers,key=lambda key:cells[key]['path'])[:8]:
+            root = cells[cid]
+            if PurePosixPath(root['path']).parent!=path.parent:
+                continue
+            calls = python_delegation_sites(owner,read(root),path.stem)
+            for context,symbol in subjects[subject].items():
+                if list(subjects[subject].values()).count(symbol)!=1:
+                    continue
+                sites = [dict(caller=caller,symbol=name,line=line) for caller,name,line in calls if name==symbol]
+                if sites:
+                    yield (subject,context),dict(rootCell=cid,rootPath=root['path'],rootRevision=root['revision'],
+                        rootCommands=[dict(script=name,registration=fingerprint) for name,fingerprint in sorted(registrations[cid])[:8]],
+                        subjectCell=subject,subjectRevision=target['revision'],subjectSymbol=symbol,sites=sites[:8],
+                        kind='REGISTERED_PYTHON_ENTRY_WITH_WRITTEN_CALL_CANDIDATE',authority='NOT_ASSERTED',execution='NOT_INFERRED')
+
+
+def attach_source_responsibilities(repo, view, rows, binding, edges=(), roles=()):
     """Bind a scoped capability proposal to immutable source, without authority."""
     from cell_review import ARTIFACT_NAME, require
     from cell_review_policy import read_json
@@ -224,6 +277,14 @@ def attach_source_responsibilities(repo, view, rows, binding):
         report = dict(**item,cell=cell['id'],state='SOURCE_ANCHORED_PROPOSAL_ONLY')
         reports.append(report)
         cell.setdefault('sourceResponsibilityCandidates',[]).append(name)
+    entries = defaultdict(list)
+    if edges and roles:
+        for cell,entry in source_context_entry_candidates(repo,rows,reports,edges,roles):
+            entries[cell].append(entry)
+    for report in reports:
+        key = (report['cell'],report['context'])
+        if key in entries:
+            report['engineeringEntryCandidates'] = entries[key]
     view['sourceResponsibilityEvidence'] = dict(sha256=pin,claims=reports,authority='NOT_ASSERTED')
     return dict(sha256=pin,claims=len(reports),authority='NOT_ASSERTED')
 

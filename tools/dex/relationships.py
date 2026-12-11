@@ -1,5 +1,6 @@
 """Conservative relationship candidates from tracked text, never executable imports."""
 from pathlib import PurePosixPath
+from collections import Counter
 import ast
 import posixpath
 import re
@@ -207,6 +208,17 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                 elif loop_globals and isinstance(stmt,(ast.For,ast.AsyncFor)):
                     pending.extend((arm,depth+1,True) for arm in (stmt.body,stmt.orelse) if arm)
     return tuple(sorted(found))
+
+
+def python_delegation_sites(owner, consumer, module):
+    """Written same-module delegation to unique definitions; not runtime binding."""
+    try:
+        definitions = Counter(node.name for node in ast.parse(owner).body
+                              if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)))
+    except (SyntaxError,ValueError,RecursionError):
+        return ()
+    return tuple(site for site in explicit_python_calls(consumer,module,class_methods=True)
+                 if definitions[site[1]]==1)
 
 
 def inspect(path, text, paths, category):

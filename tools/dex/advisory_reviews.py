@@ -275,7 +275,7 @@ def compare_representation(repo, root, proofs, premise_path, cells, commit, tree
 
 
 def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
-    from relationships import explicit_python_calls
+    from relationships import python_delegation_sites
 
     matches=[proof for proof in proofs if proof['path']==premise_path]
     require(len(matches)==1,'Delegation must name one pinned evidence file')
@@ -302,22 +302,16 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
         oid=revisions[path]
         return (git(repo,'cat-file','blob',oid)
                 if int(git(repo,'cat-file','-s',oid))<=262144 else b'')
-    target=source(owner)
-    try:
-        owners=sum(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==symbol
-                   for node in ast.parse(target).body)
-    except (SyntaxError,ValueError,RecursionError):
-        owners=0
-    consuming=source(consumer)
-    calls=explicit_python_calls(consuming,PurePosixPath(owner).stem,class_methods=True)
+    target,consuming=source(owner),source(consumer)
+    calls=python_delegation_sites(target,consuming,PurePosixPath(owner).stem)
     lines=[line for name,target_symbol,line in calls if (name,target_symbol)==(caller,symbol)]
     supplemental={}
     if claim.get('compareDecoderPolicy'):
         from advisory_source import written_json_decoder_comparison
         supplemental['decoderComparison']=written_json_decoder_comparison(consuming,caller,target,symbol)
-    return dict(result='WRITTEN_DELEGATION' if owners==1 and lines else 'UNKNOWN',
+    return dict(result='WRITTEN_DELEGATION' if lines else 'UNKNOWN',
                 owner=owner,consumer=consumer,symbol=symbol,caller=caller,
-                lines=lines if owners==1 else [],premiseEvidence=proof,
+                lines=lines,premiseEvidence=proof,
                 effectiveBindingEstablished=False,wholeClauseClosed=False,**supplemental)
 
 
