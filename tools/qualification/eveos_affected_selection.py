@@ -108,7 +108,7 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
 
 # Explicitly supported DEX source and test contracts. Unknown births keep the
 # ordinary fallback until their ownership and test coverage have been reviewed.
-DEX_TOOLS = frozenset('advisory advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness calibration cell_review cell_review_policy classification cohort_admission cohort_packet clause_bounds clause_evidence context_assessment '
+DEX_TOOLS = frozenset('advisory advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence calibration cell_review cell_review_policy classification cohort_admission cohort_packet clause_bounds clause_evidence context_assessment '
                       'dex discovery documentation_observations flow_evidence identity index_admission interconnectivity invalidation '
                       'js_measurement ledger ledger_branch_replay ledger_genesis markdown_fragments producer_methods qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
                       'role_obligations scorecard snapshot structural_measurement taxonomy workbench'.split())
