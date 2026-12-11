@@ -27,7 +27,9 @@ A move witness is draft evidence, not independent identity authority. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
 partial or conflicting directory. The summary binds the resulting ledger and
-merge event bytes by SHA-256. There is no automatic issuance. The lower-level
+merge event bytes by SHA-256. There is no automatic issuance. When independently evidenced sides converge
+on the same record, a draft can report both branches; that does not decide
+whether the convergent identity is eligible for permanent issuance. The lower-level
 `ledger.reconcile()` compares structure only; `reconcile_branches()` is the
 native draft-producing owner and verifies the applicable Git lineage first.
 
@@ -80,6 +82,15 @@ common record or deterministic branch birth. A tombstone is absent from the
 tip tree, so a matching tip inventory alone does not verify it. Complex
 retirement histories after moves, type changes or split/merge births remain
 held for explicit lineage evidence.
+
+To declare ancestry at birth, repeat `advance-ledger-draft --derived-from BORN_PATH PARENT_ID`
+for each parent of that destination. Each parent must be a distinct active
+identity in the exact prior draft, and the destination must be a new birth,
+not a move or restoration. The native birth event and resulting ledger both
+bind the parent set. A complete branch replay (including within a bounded merge
+plan) verifies the recorded declaration against the same transition and exact
+packet; the standalone simple-birth verifier does not infer ancestry from Git.
+Draft structural validity does not independently authorize the claimed ancestry.
 
 A newly active branch identity must bind a deterministic ID to an exact Git
 birth and an uninterrupted same-path, same-mode history to the verified tip.

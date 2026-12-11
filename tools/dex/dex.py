@@ -84,6 +84,7 @@ def main():
     advance.add_argument('--ref',default='HEAD')
     advance.add_argument('--move',action='append',nargs=2,default=[],metavar=('FROM','TO'))
     advance.add_argument('--restore',action='append',nargs=2,default=[],metavar=('ID','PATH'))
+    advance.add_argument('--derived-from',action='append',nargs=2,default=[],metavar=('BORN_PATH','PARENT_ID'))
     assessment = sub.add_parser('review-cells')
     for name in ('repo','ledger','evidence','out'):
         assessment.add_argument('--'+name,type=Path,required=True)
@@ -216,7 +217,7 @@ def main():
     elif args.command=='advance-ledger-draft':
         from ledger_genesis import advance_draft
         advance_draft(args.repo,args.prior_ledger,args.prior_sha256,args.ref,args.out,
-                      moves=args.move,restorations=args.restore)
+                      moves=args.move,restorations=args.restore,derivations=args.derived_from)
     elif args.command=='review-cells':
         from cell_review import run
         run(args.repo,args.ref,args.ledger,args.evidence,args.review_sha256,args.out,

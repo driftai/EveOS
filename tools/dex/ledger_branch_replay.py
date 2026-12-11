@@ -18,10 +18,15 @@ OBJECT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 def declarations(data):
     events = json.loads(data, object_pairs_hook=unique_fields)
     require(isinstance(events, list), 'Branch step events must be a JSON array')
-    moves, restores = [], []
+    moves, restores, derivations = [], [], []
     for event in events:
         require(isinstance(event, dict), 'Branch step event must be a JSON object')
         kind = event.get('kind')
+        if kind=='birth' and 'parents' in event:
+            path,parents = event.get('path'),event['parents']
+            require(isinstance(path,str) and isinstance(parents,list) and parents and
+                    all(isinstance(parent,str) for parent in parents), 'Invalid derived birth declaration')
+            derivations.extend((path,parent) for parent in parents)
         if kind not in ('move', 'restore'):
             continue
         source = event.get('priorPath' if kind == 'move' else 'id')
@@ -29,7 +34,7 @@ def declarations(data):
         require(isinstance(source, str) and isinstance(target, str),
                 'Branch step transition declaration must name an exact source and path')
         (moves if kind == 'move' else restores).append((source, target))
-    return moves, restores
+    return moves, restores, derivations
 
 
 def local_ref(root, value):
@@ -104,9 +109,9 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
         require(summary.get('priorLedgerSha256') == digest and summary.get('parent') == prior['commit'],
                 'Branch step does not bind the preceding pinned draft and parent')
         recorded_events = read_bounded(directory / EVENTS)
-        moves, restorations = declarations(recorded_events)
+        moves, restorations, derivations = declarations(recorded_events)
         current, packet, generated = advance_edge(repo, prior, digest, summary['commit'],
-                                                  moves=moves, restorations=restorations)
+                                                  moves=moves, restorations=restorations, derivations=derivations)
         require(sha(packet[SUMMARY]) == pin,
                 'Branch step summary does not match native replay')
         require(packet[EVENTS] == recorded_events,

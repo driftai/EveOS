@@ -1,0 +1,153 @@
+"""Native DEX fixtures for explicit derived identity and replay."""
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import unittest
+import uuid
+
+import test_dex
+from cell_registry import build as project_registry
+from ledger import seed, transition
+from ledger_genesis import advance_draft, canonical, reconcile_branches
+from snapshot import snapshot
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class DerivedLineage(unittest.TestCase):
+    def test_native_ancestry_survives_lifecycle_and_bounded_nested_merge(self):
+        fx = test_dex.GenesisContract()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        initial = snapshot(fx.root)
+        ids = {entry.path: str(uuid.uuid4()) for entry in initial[2]}
+        a,b,retired_parent = (ids[p] for p in ('tools/demo/a.js','tools/demo/b.js','vendor/lib.js'))
+        other_active = ids['package.json']
+        expected_parents = sorted([a,b])
+        draft = seed(*initial,ids)
+        fx.git('rm','-q','--','vendor/lib.js')
+        fx.git('commit','-qm','Reserve a retired identity in the common draft')
+        base,_ = transition(draft,*snapshot(fx.root))
+        base_file = fx.base / 'base.json'
+        base_file.write_bytes(canonical(base))
+
+        target,moved = 'tools/demo/derived.js','tools/demo/derived-moved.js'
+        original,revised = b'export const derived = 1;\n',b'export const derived = 2;\n'
+        fx.write(target,original)
+        fx.git('add','--',target)
+        fx.git('commit','-qm','Create declared derived cell')
+        birth_commit = snapshot(fx.root)[0]
+        for label,parents in [('unknown',[a,str(uuid.uuid4())]),('retired',[a,retired_parent]),
+                              ('duplicate',[a,a])]:
+            out = fx.base / label
+            with self.subTest(parent=label), self.assertRaisesRegex(ValueError,'distinct active prior identities'):
+                advance_draft(fx.root,base_file,sha(base_file),birth_commit,out,
+                              derivations=[(target,p) for p in parents])
+            self.assertFalse(out.exists())
+
+        started = fx.base / 'derived-birth'
+        cli = Path(__file__).with_name('dex.py')
+        result = subprocess.run([sys.executable,'-B',str(cli),'advance-ledger-draft',
+            '--repo',str(fx.root),'--prior-ledger',str(base_file),'--prior-sha256',sha(base_file),
+            '--ref',birth_commit,'--out',str(started),'--derived-from',target,a,
+            '--derived-from',target,b],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr + result.stdout)
+        left_tip = started / 'identity-ledger-draft.json'
+        child = next(r for r in json.loads(left_tip.read_bytes())['records'] if r['path']==target)
+        uid = child['id']
+        self.assertEqual(child['parents'],expected_parents)
+        self.assertEqual(json.loads((started / 'lineage-advance-events.json').read_bytes())[0]['parents'],
+                         expected_parents)
+        traces = [('left',started,sha(started / 'summary.json'))]
+
+        def take(label, prior, **kwargs):
+            packet = fx.base / label
+            advance_draft(fx.root,prior,sha(prior),'HEAD',packet,**kwargs)
+            return packet / 'identity-ledger-draft.json'
+
+        def retain(label, prior, **kwargs):
+            path = take(label,prior,**kwargs)
+            row = next(r for r in json.loads(path.read_bytes())['records'] if r['id']==uid)
+            self.assertEqual(row['parents'],expected_parents)
+            traces.append(('left',path.parent,sha(path.parent / 'summary.json')))
+            return path
+
+        fx.write(target,revised)
+        fx.git('commit','-qam','Revise derived child')
+        left_tip = retain('derived-revised',left_tip)
+        fx.git('mv','--',target,moved)
+        fx.git('commit','-qm','Move derived child')
+        left_tip = retain('derived-moved',left_tip,moves=[(target,moved)])
+        fx.git('rm','-q','--',moved)
+        fx.git('commit','-qm','Retire derived child')
+        left_tip = retain('derived-retired',left_tip)
+        fx.write(moved,revised)
+        fx.git('add','--',moved)
+        fx.git('commit','-qm','Restore derived child')
+        left_tip = retain('derived-restored',left_tip,restorations=[(uid,moved)])
+
+        left_commit = snapshot(fx.root)[0]
+        fx.git('switch','-q','--detach',base['commit'])
+        fx.write('docs/README.md',b'# Inner independent revision\n')
+        fx.git('commit','-qam','Edit independent inner parent')
+        right_tip = take('inner-right',base_file)
+        traces.append(('right',right_tip.parent,sha(right_tip.parent / 'summary.json')))
+        fx.git('merge','--no-ff','-qm','Merge both verified inner sides',left_commit)
+        inner_commit = snapshot(fx.root)[0]
+        paths = (base_file,left_tip,right_tip)
+        pins = tuple(map(sha,paths))
+        unproved = fx.base / 'unproved-derived'
+        with self.assertRaisesRegex(ValueError,'exact simple birth'):
+            reconcile_branches(fx.root,*paths,inner_commit,unproved,input_pins=pins)
+        self.assertFalse(unproved.exists())
+        event_file = started / 'lineage-advance-events.json'
+        authentic = event_file.read_bytes()
+        substitute = json.loads(authentic)
+        substitute[0]['parents'] = sorted([a,other_active])
+        event_file.write_bytes(canonical(substitute))
+        with self.assertRaisesRegex(ValueError,'summary does not match native replay'):
+            reconcile_branches(fx.root,*paths,inner_commit,unproved,input_pins=pins,branch_steps=traces)
+        self.assertFalse(unproved.exists())
+        event_file.write_bytes(authentic)
+
+        inner = fx.base / 'inner-derived'
+        reconcile_branches(fx.root,*paths,inner_commit,inner,input_pins=pins,branch_steps=traces)
+        plan = fx.base / 'inner-plan.json'
+        plan.write_bytes(canonical({'schema':'eveos.dex.merge-replay-plan.v1','packet':inner.name,
+            'summarySha256':sha(inner / 'summary.json'),'left':left_tip.relative_to(fx.base).as_posix(),
+            'right':right_tip.relative_to(fx.base).as_posix(),
+            'steps':[{'side':side,'packet':packet.name,'sha256':pin} for side,packet,pin in traces]}))
+        fx.git('switch','-q','--detach',base['commit'])
+        fx.write('tools/demo/tests/a.test.js',b'// Independent outer revision\n')
+        fx.git('commit','-qam','Edit independent outer parent')
+        outer_right = take('outer-right',base_file)
+        fx.git('merge','--no-ff','-qm','Compose bounded inner merge',inner_commit)
+        paths = (base_file,inner / 'identity-ledger-draft.json',outer_right)
+        out = fx.base / 'outer-derived'
+        report = reconcile_branches(fx.root,*paths,'HEAD',out,input_pins=tuple(map(sha,paths)),
+                                    branch_steps=[('left',plan,sha(plan))])
+        final_row = next(r for r in json.loads((out / 'identity-ledger-draft.json').read_bytes())['records']
+                         if r['id']==uid)
+        self.assertEqual((final_row['path'],final_row['parents'],final_row['state']),
+                         (moved,expected_parents,'active'))
+        self.assertEqual(report['branchReplayWitnesses']['left'][0]['kind'],'merge')
+        self.assertEqual(report['identityIssuance'],'DRAFT_NOT_ISSUED')
+
+        ledger_path = out / 'identity-ledger-draft.json'
+        db_path = fx.base / 'derived-registry.sqlite3'
+        projection = project_registry(fx.root,'HEAD',ledger_path,sha(ledger_path),db_path)
+        self.assertEqual(projection['independentlyAdmittedCells'],0)
+        with closing(sqlite3.connect(db_path)) as registry:
+            self.assertEqual(registry.execute('SELECT parent FROM parent_ids WHERE child=? ORDER BY parent',(uid,)).fetchall(),
+                             [(p,) for p in expected_parents])
+            self.assertEqual(registry.execute('SELECT authority FROM evidence').fetchall(),[('PRODUCER_DRAFT',)])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

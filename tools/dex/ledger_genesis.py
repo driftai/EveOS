@@ -1,6 +1,6 @@
 """Build a portable draft ledger from independently reconciled Genesis evidence."""
 from pathlib import Path
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 import argparse
 import hashlib
@@ -126,7 +126,6 @@ def branch_history(repo, common, tip, label):
     if previous!=tip:
         raise ValueError(label+' history does not reach the exact branch tip')
     return chain
-
 def simple_branch_birth(row, chain, object_at, label):
     uid,path,start = row['id'],row['path'],row.get('born')
     if (not isinstance(start,str) or start not in chain or row.get('parents')
@@ -137,7 +136,6 @@ def simple_branch_birth(row, chain, object_at, label):
     if not single or object_at(parent,path) is not None or not obj or obj[0]!=row['mode']:
         raise ValueError(label+' birth object or mode is unsupported: '+uid)
     return start
-
 def require_continuous_branch_path(repo, row, start, stop, chain, object_at, label, *, allow_merges=False):
     if stop==start:
         return
@@ -353,7 +351,7 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, **op
     print(f"DEX_LEDGER_MERGE_DRAFT records={summary['records']} events={summary['events']}")
     return summary
 
-def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=()):
+def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=(), derivations=()):
     """Build the canonical native packet for one exact Git edge without writing."""
     commit,tree,entries = snapshot(repo,ref)
     if git(repo,'show','-s','--format=%P',commit).decode().split()!=[prior['commit']]:
@@ -361,7 +359,10 @@ def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=()):
     mapping,revivals = dict(moves),dict(restorations)
     if len(mapping)!=len(moves) or len(revivals)!=len(restorations):
         raise ValueError('Duplicate explicit transition source')
-    ledger,events = transition(prior,commit,tree,entries,moves=mapping,restores=revivals)
+    parents = defaultdict(list)
+    for path,parent in derivations:
+        parents[path].append(parent)
+    ledger,events = transition(prior,commit,tree,entries,moves=mapping,restores=revivals,derived_from=parents)
     raw = canonical(ledger)
     summary=dict(commit=commit,tree=tree,parent=prior['commit'],priorLedgerSha256=digest,
                  ledgerSha256=hashlib.sha256(raw).hexdigest(),events=dict(Counter(e['kind'] for e in events)),
@@ -369,14 +370,14 @@ def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=()):
     return ledger,{'identity-ledger-draft.json':raw,'lineage-advance-events.json':canonical(events),
                    'summary.json':canonical(summary)},summary
 
-def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restorations=()):
+def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restorations=(), derivations=()):
     """Replay one exact committed parent edge; merges retain their separate review path."""
     from cell_review_policy import read_json
     from cohort_packet import publish_packet
 
     prior = read_json(prior_path.resolve(),digest)
     profiles_from_draft(*snapshot(repo,prior['commit']),prior)
-    _,packet,summary = advance_edge(repo,prior,digest,ref,moves=moves,restorations=restorations)
+    _,packet,summary = advance_edge(repo,prior,digest,ref,moves=moves,restorations=restorations,derivations=derivations)
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):
         raise ValueError('Draft advance evidence must be outside the checkout')
