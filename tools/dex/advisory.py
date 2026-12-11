@@ -17,7 +17,8 @@ METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py',
          'qualification_evidence.py','qualification_observations.json')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
-       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,'same-symbol':7}
+       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,
+       'guarded-owner-route':7,'same-symbol':8}
 
 
 def receipt_ids(receipts):
@@ -50,6 +51,34 @@ def storage_write_groups(rows, source):
         for (family,operation,scope,disposition),sites in sorted(groups.items(),
             key=lambda pair:(-len(pair[1]),pair[0]))
     ]
+
+
+def guarded_owner_routes(rows, source):
+    owners=defaultdict(list)
+    for cell,facts in source.items():
+        if rows[cell]['category']=='test-candidate':
+            continue
+        for symbol in facts['symbols']:
+            owners[symbol['name']].append((cell,symbol))
+    for name,declared in sorted(owners.items()):
+        if len(declared)!=1:
+            continue
+        predecessor,symbol=declared[0]
+        if not (route:=symbol.get('ownerRoute')):
+            continue
+        target=route['target']
+        destinations=owners.get(target,())
+        if len(destinations)!=1 or destinations[0][0]==predecessor:
+            continue
+        successor,definition=destinations[0]
+        if not definition.get('topLevelMember') or definition.get('ownerRoute'):
+            continue
+        sites=dict(predecessor=predecessor,successor=successor,sourceDefinitionLine=symbol['line'],
+                   successorDefinitionLine=definition['line'],**route)
+        yield dict(id=sha(canonical(['guarded-owner-route',name,target,predecessor,successor])),
+                   kind='guarded-owner-route',key=name,members=[predecessor,successor],
+                   subsystems=sorted({rows[c]['subsystem'] for c in (predecessor,successor)}),
+                   status='INVESTIGATE',ownerRoute=sites)
 
 
 def candidates(rows, source, graph):
@@ -117,6 +146,7 @@ def candidates(rows, source, graph):
                                       symbol=unit.get('symbol'))
                                   for cid,unit in sorted(shapes[kind,key],key=lambda item:(item[0],item[1]['ordinal']))]
         result.append(group)
+    result.extend(guarded_owner_routes(rows,source))
     result.sort(key=lambda group:(ORDER[group['kind']],-len(group['subsystems']),len(group['members']),group['key']))
     peers=Counter()
     for (kind,_),units in shapes.items():
@@ -148,7 +178,10 @@ def clause_coverage(rows, groups):
         'test-vitality':dict(cells=population('direct-fixture-results'),method='exact fixture and direct input pairs',limit='Behavior coverage requires exact assertions and interfaces'),
         'dup-code':dict(cells=len(definition_candidates),scannedCells=supporting('definitionOverlap'),
                         method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
-        'outdated-code':dict(cells=supporting('deprecationLines'),method='source deprecation annotations',limit='Successor, compatibility and retirement are unverified'),
+        'outdated-code':dict(cells=len({row['id'] for row in rows if row['advisory'].get('deprecationLines')}
+            | {group['ownerRoute']['predecessor'] for group in groups if group['kind']=='guarded-owner-route'}),
+            method='source deprecation annotations and exact guarded delegation leads',
+            limit='Written route only; actual ownership, compatibility and retirement are unverified'),
         'categorization':dict(cells=len(rows),method='native physical classifier and effective context membership',limit='Logical ownership requires review'),
         'fragmentation':dict(cells=grouped('multiple-state-writers','competing-global-owners'),method='shared lexical state writers and global owners',limit='Overlap may be intentional and uses lexical reachability'),
         'contract-divergence':dict(cells=grouped('shared-api-literal','boolean-signal-contract'),method='shared literal routes and parsed global Boolean signals',limit='Verify receiver scope, ownership, timing, consumer meaning and failure behavior'),

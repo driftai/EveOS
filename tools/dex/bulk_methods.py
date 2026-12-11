@@ -26,6 +26,7 @@ GROUP_METHODS = {
     'competing-global-owners':'fragmentation',
     'shared-api-literal':'contract-divergence',
     'boolean-signal-contract':'contract-divergence',
+    'guarded-owner-route':'outdated-code',
 }
 
 
@@ -40,9 +41,15 @@ def group_index(candidates, known):
                 'Bulk source group contains invalid or duplicate members')
         # The stable group ID does not bind the current evidence observations.
         observation_pin = sha(canonical(group))
-        for cell in members:
-            index[cell][GROUP_METHODS[kind]].append(
-                dict(method=kind, group=group['id'], population=len(members), observationsSha256=observation_pin))
+        if kind=='guarded-owner-route':
+            route=group['ownerRoute']
+            require({route['predecessor'],route['successor']}==set(members),'Guarded route members differ')
+            index[route['predecessor']]['outdated-code'].append(
+                dict(method=kind,group=group['id'],population=len(members),observationsSha256=observation_pin,**route))
+        else:
+            for cell in members:
+                index[cell][GROUP_METHODS[kind]].append(
+                    dict(method=kind, group=group['id'], population=len(members), observationsSha256=observation_pin))
     return index
 
 
@@ -98,7 +105,7 @@ def project(row, groups, backlinks=(), file_uses=()):
     if (shape := advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
         candidates.setdefault('dup-code',[]).append(dict(method='parsed-definition-overlap',**shape))
     if deprecated := advisory.get('deprecationLines'):
-        candidates['outdated-code'] = [dict(method='source-deprecation-annotation',lines=deprecated)]
+        candidates.setdefault('outdated-code',[]).append(dict(method='source-deprecation-annotation',lines=deprecated))
     records = []
     for clause in sorted(populations.keys() | candidates.keys()):
         measures = populations.get(clause,{})

@@ -396,6 +396,14 @@ class ProducerMethods:
                     observation('PASS',f"Fresh gate {contract['gate']} emitted the registered result for this exact "
                                 f"source. Contract scope: {contract['scope']}."))
         if kind=='outdated-code':
+            routes=[g['ownerRoute'] for g in self.view.group_membership[row['id']]
+                    if g['kind']=='guarded-owner-route' and g['ownerRoute']['predecessor']==row['id']]
+            for number,route in enumerate(routes[:8],1):
+                successor=self.view.rows[route['successor']]['path']
+                subjects[f'guarded-owner-route-{number}']=(successor,
+                    'Verify actual routing, compatibility and remaining obligations of the old owner.',
+                    observation('UNKNOWN',f"Written delegation at line {route['line']} targets a unique named source "
+                                f"definition at line {route['successorDefinitionLine']}; alternate path: {route['hasExplicitFallback']}."))
             if lines:=advisory.get('deprecationLines'):
                 points=', '.join(map(str,lines))
                 subjects['deprecation-declaration']=(path,'Bind the declared successor to this exact responsibility.',

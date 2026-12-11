@@ -388,6 +388,13 @@ behavior must be independently checked. The result never closes the clause.
 
 ### Bounded supersession evidence
 
+Advisory and bulk discovery surface an exact named JavaScript delegation lead
+when a distinct predecessor checks a named owner and forwards the same method's
+arguments to a uniquely observed declaration. Only the predecessor receives an
+Outdated Code candidate. The lead records a separate fallback path when written;
+it establishes neither runtime routing nor authority, equivalence or obsolescence.
+Shared shape or a matching name without the written guard and call is not a lead.
+
 An Outdated Code item in `review-advisory` can name a `supersessionContract`
 among its pinned proof files. The premise binds the exact snapshot and review
 cells, names predecessor and successor, and lists the obligations and affected

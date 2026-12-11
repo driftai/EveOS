@@ -188,6 +188,10 @@ class SourceInventory:
                     facts['definitionState']='MEASURED' if facts['definitions'] else 'NO_ELIGIBLE_DEFINITIONS'
         facts['symbols']=[row for row in facts['symbols'] if SYMBOL.fullmatch(row['name'])
                           and not SECRET_PATTERN.search(row['name'])]
+        for symbol in facts['symbols']:
+            route=symbol.get('ownerRoute')
+            if route and (not SYMBOL.fullmatch(route['target']) or SECRET_PATTERN.search(route['target'])):
+                del symbol['ownerRoute']
         for definition in facts['definitions']:
             if definition.get('symbol') and (not SYMBOL.fullmatch(definition['symbol'])
                                              or SECRET_PATTERN.search(definition['symbol'])):

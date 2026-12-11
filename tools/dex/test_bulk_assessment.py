@@ -17,6 +17,49 @@ from snapshot import Entry
 
 
 class BulkAssessmentTest(unittest.TestCase):
+    def test_guarded_written_owner_route_is_a_predecessor_only_candidate(self):
+        import os
+        from types import SimpleNamespace
+        from advisory import candidates
+        from advisory_source import SourceInventory
+        from producer_methods import ProducerMethods
+        facade = ("Old.run = function(input) { if (window.New && typeof New.run === 'function') "
+                  "return New.run(input); return []; };")
+        scripts = {'old.js':facade, 'new.js':'New.run = input => actual(input);',
+                   'overlap.js':facade.replace('Old.run','Overlap.run').replace('return New.run(input)', 'return New.run(5)'),
+                   'shadow.js':facade.replace('Old.run','Shadow.run').replace('return [];', 'var New = {};'),
+                   'misc.js':'Other.run = input => actual(input);',
+                   'nested.js':'register(() => { '+facade.replace('Old.run','Nested.run')+' });'}
+        rows={p:dict(path=p,category='source-candidate',subsystem='fixture') for p in scripts}
+        with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+            for name,body in scripts.items():
+                inventory.observe(name,SimpleNamespace(path=name),{},body,())
+            groups,_,_=candidates(rows,inventory.cells,{'groups':[]})
+        route,=[group for group in groups if group['kind']=='guarded-owner-route']
+        self.assertEqual(route['members'],['old.js','new.js'])
+        self.assertTrue(route['ownerRoute']['hasExplicitFallback'])
+        from bulk_methods import group_index, project
+        indexed=group_index(dict(groups=groups),rows.keys())
+        self.assertNotIn('outdated-code',indexed['new.js'])
+        result=project(dict(path='old.js',category='unclassified',advisory=dict(populations={},deprecationLines=[2])),
+                       indexed['old.js'])
+        evidence,=[record for record in result if record[0]=='outdated-code']
+        self.assertEqual(evidence[1:3],('CANDIDATE',0))
+        self.assertIn(b'guarded-owner-route',evidence[4])
+        self.assertIn(b'source-deprecation-annotation',evidence[4])
+        self.assertEqual(route['status'],'INVESTIGATE')
+        owner=ProducerMethods.__new__(ProducerMethods)
+        owner.view=SimpleNamespace(group_membership={'old.js':[route]},rows=rows,
+                                   relationship_rows=lambda *a: ())
+        owner.source=SimpleNamespace(exact={p:{'mode':'100644'} for p in rows})
+        proposal=owner.partial(dict(id='old.js',path='old.js',advisory={}), 'outdated-code')
+        self.assertEqual(proposal['subjects']['guarded-owner-route-1']['path'],'new.js')
+        self.assertTrue(all(o['result']=='UNKNOWN' for o in proposal['observations'].values()))
+        rows['ambiguous.js']=rows['new.js']
+        ambiguous=dict(inventory.cells)
+        ambiguous['ambiguous.js']=ambiguous['new.js']
+        self.assertFalse(any(g['kind']=='guarded-owner-route' for g in candidates(rows,ambiguous,{'groups':[]})[0]))
+
     def setUp(self):
         temp = TemporaryDirectory(prefix='dex-bulk-test-')
         self.addCleanup(temp.cleanup)
