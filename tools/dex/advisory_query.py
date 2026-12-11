@@ -356,12 +356,8 @@ def compare(repo, earlier, current):
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
-    from advisory import include_historical_cohort_dependencies
-    def objects(view):
-        return {row['path']:(cid,row['revision'],row.get('mode')) for cid,row in view.rows.items()}
-    previous_objects,current_objects=objects(earlier),objects(current)
-    changes=[dict(path=path) for path in sorted(previous_objects.keys()|current_objects.keys())
-             if previous_objects.get(path)!=current_objects.get(path)]
+    from advisory import cohort_change_events, include_historical_cohort_dependencies
+    changes=cohort_change_events(earlier.rows.values(),current.rows.values())
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
     def memberships(view):
         return {group['id']:group for group in view.candidates['groups']}
@@ -388,6 +384,8 @@ def compare(repo, earlier, current):
                           candidateImpacts=cohort['affectedCandidates'],
                           historicalCohortRechecks=cohort.get('historicalCohortRechecks',[]),
                           historicalCohortProvenanceUnavailable=cohort.get('historicalCohortProvenanceUnavailable',[]),
+                          priorHistoricalCohortContinuity=earlier.summary.get('historicalCohortContinuity',
+                              dict(state='LEGACY_SCORECARD_PROVENANCE_UNAVAILABLE')),
                           changedAdvisoryGroups=len(lost)+len(gained)+len(refreshed),
                           refreshedAdvisoryGroups=len(refreshed),
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],

@@ -32,7 +32,6 @@ def exact_ledger(repo, ref, path):
         raise ValueError('Scorecard ledger snapshot mismatch' if error.kind=='snapshot' else 'Scorecard ledger differs from Git inventory') from error
     return ledger, entries, sha(raw)
 
-
 def structural_observations(repo, entries):
     policy = next((entry for entry in entries if entry.path == SIZE_POLICY),None)
     require(policy and policy.mode=='100644' and policy.kind=='blob', 'Owning size policy unavailable')
@@ -111,7 +110,6 @@ def command_roles(repo, entries, graph):
     paths = {node['path']:dict(node,revision=node['oid']) for node in graph['nodes']}
     return registrations(raw,paths[manifest.path],paths)
 
-
 def fixture_observations(repo, ledger, binding):
     if binding is None:
         return {}, None
@@ -175,7 +173,6 @@ def fixture_observations(repo, ledger, binding):
     require(findings, 'Receipt has no measured browser fixture')
     return rows,dict(receiptSha256=expected,fixturePassCount=len(findings),boundCells=len(rows),fixtures=findings,
                      interpretation=fixture_intake_identity(repo,commit))
-
 
 def render(ledger, graph, contexts, structure, documents, fixture_links,
            proposed, reviewed, candidates, roles, prior=None, impacts=None):
@@ -282,7 +279,6 @@ def admitted_cohorts(repo, commit, ledger, parser, bindings, trust):
         receipts.append(digest)
     return recorded,receipts
 
-
 def apply_admissions(rows, summary, admitted, receipts):
     summary['admissionReceipts'] = receipts
     for row in rows:
@@ -305,7 +301,7 @@ def apply_admissions(rows, summary, admitted, receipts):
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
         qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None,
-        prior_replay=(), prior_merge=None):
+        prior_replay=(), prior_merge=None, prior_scorecard_binding=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
@@ -314,6 +310,8 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     prior = None
     require(not (prior_replay or prior_merge) or prior_path is not None,'Scorecard lifecycle replay requires a prior ledger')
     require(not (prior_replay and prior_merge),'Choose only one scorecard lifecycle comparison')
+    require(not prior_scorecard_binding or (prior_path is not None and advisory),
+            'Historical cohort hints require advisory mode and an exact prior ledger')
     if prior_path is not None:
         prior_hint = json.loads(read_bounded(prior_path.absolute()), object_pairs_hook=unique_fields)
         prior, _, prior_hash = exact_ledger(repo,prior_hint['commit'],prior_path)
@@ -411,7 +409,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
                                     for item in recorded.values()))
     extra_artifacts={}
     if advisory:
-        from advisory import attach
+        from advisory import attach, inherit_historical_cohorts
+        summary['historicalCohortContinuity']=inherit_historical_cohorts(
+            repo,prior,prior_hash if prior is not None else None,rows,prior_scorecard_binding)
         qualifications=(*([qualification] if qualification else []),*qualification_runs)
         summary['advisory'],candidate_data=attach(repo,entries,ledger,ledger_hash,rows,graph,context,roles,source,receipts,qualifications)
         extra_artifacts['advisory-candidates.json']=canonical(candidate_data)

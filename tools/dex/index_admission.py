@@ -54,7 +54,9 @@ def preview_current(repo, scorecard, scorecard_pin, ledger_path):
     stage=preview_index(repo,view,view.commit,view.tree,reserved=reserved)
     stage=include_historical_contract_peers(view,stage,active)
     stage=include_historical_cohort_dependencies(view,stage)
-    return dict(stage,ledgerSha256=pin,scorecardSha256=view.scorecard_sha256)
+    return dict(stage,ledgerSha256=pin,scorecardSha256=view.scorecard_sha256,
+                historicalCohortContinuity=view.summary.get('historicalCohortContinuity',
+                    dict(state='LEGACY_SCORECARD_PROVENANCE_UNAVAILABLE')))
 
 
 def include_historical_contract_peers(view, result, active):

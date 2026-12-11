@@ -101,6 +101,11 @@ When a pinned scorecard includes verified producer cohorts, staged preview and
 committed advisory comparison list unchanged cells whose declared assessment inputs or bundled runtime
 receipt inputs changed. A historical row lacking projected provenance is
 reported as unavailable; a hint is not a carried result or an admission.
+On regeneration, supply the exact `--prior-ledger` and
+`--prior-scorecard DIRECTORY SHA256` to retain these historical hints for
+unchanged cells. This preserves known pending review paths without carrying
+current results. If the predecessor scorecard was not supplied, provenance
+is reported as not supplied rather than presumed unchanged.
 
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an

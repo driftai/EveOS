@@ -134,6 +134,8 @@ def main():
     scorecard.add_argument('--qualification-receipt-sha256')
     scorecard.add_argument('--qualification-run',action='append',nargs=2,default=[],metavar=('REPORT','SHA256'))
     scorecard.add_argument('--advisory',action='store_true',help='Include capability and bounded health evidence')
+    scorecard.add_argument('--prior-scorecard',nargs=2,metavar=('DIRECTORY','SHA256'),
+                           help='Retain historical cohort review hints with an exact prior ledger')
     scorecard.add_argument('--markdown-reference-pwsh',type=Path,
                            help='Compare native Markdown fragment results with local PowerShell 7 Markdig')
     scorecard.add_argument('--require-complete-admission',action='store_true',
@@ -265,6 +267,7 @@ def main():
         report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,prior_replay=args.prior_replay_step,
             prior_merge=prior_merge,
+            prior_scorecard_binding=(Path(args.prior_scorecard[0]),args.prior_scorecard[1]) if args.prior_scorecard else None,
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))

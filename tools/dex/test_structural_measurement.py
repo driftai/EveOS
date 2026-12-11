@@ -250,22 +250,50 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertEqual((measured['wholeClause'],measured['score'],report['completeWholeClauses']),
                              ('UNKNOWN',None,0))
             self.assertEqual(packet['admission'],'AWAITING_INDEPENDENT_REVIEW_AND_AUTHORITY')
+            # A -> B: regenerate on an unrelated commit without a current producer cohort.
+            from advisory_query import View, compare
+            identities={row['path']:row['id'] for row in rows}
+            (repo/'unrelated.md').write_text('# No dependent change\n',encoding='utf-8')
+            git(repo,'add','unrelated.md')
+            git(repo,'commit','-qm','Unrelated middle revision')
+            identities['unrelated.md']=str(uuid.uuid4())
+            mid_commit,mid_tree,mid_entries=snapshot(repo)
+            middle=root/'middle-ledger.json'
+            middle.write_bytes(canonical(seed(mid_commit,mid_tree,mid_entries,identities)))
+            without=root/'middle-without-projection'
+            baseline=run(repo,mid_commit,middle,without,advisory=True,prior_path=ledger)
+            self.assertEqual(baseline['historicalCohortContinuity']['state'],'PREDECESSOR_SCORECARD_NOT_SUPPLIED')
+            mid_card=root/'middle-scorecard'
+            base_pin=sha((scorecard/'summary.json').read_bytes())
+            middle_summary=run(repo,mid_commit,middle,mid_card,advisory=True,prior_path=ledger,
+                               prior_scorecard_binding=(scorecard,base_pin))
+            self.assertEqual(middle_summary['historicalCohortContinuity']['pendingReviewHints'],0)
+            middle_view=View(repo,mid_commit,mid_card)
+            evidence=middle_view.rows[identities['gamma.py']]['clauses']['dup-code']
+            self.assertFalse(evidence.get('producerCohort'))
+            self.assertEqual(evidence['historicalProducerCohort']['sourceCommit'],commit)
+            self.assertFalse(evidence['historicalProducerCohort']['wholeAssessmentCarried'])
+            # B -> C: an ordinary staged change still selects the unchanged candidate.
             (repo/'state_owner.py').write_text(pure,encoding='utf-8')
-            # Ordinary stage selection consumes the producer scope already attached to the row.
             from index_admission import preview_current
             git(repo,'add','state_owner.py')
-            stage=preview_current(repo,scorecard,sha((scorecard/'summary.json').read_bytes()),ledger)
+            middle_pin=sha((mid_card/'summary.json').read_bytes())
+            stage=preview_current(repo,mid_card,middle_pin,middle)
             self.assertTrue(any(x['path']=='gamma.py' and not x['wholeAssessmentCarried']
                                 for x in stage['historicalCohortRechecks']))
             git(repo,'commit','-qam','Owner revision changes without changing the forwarding cell')
-            from advisory_query import View, compare
             new_commit,new_tree,new_entries=snapshot(repo)
             successor=root/'successor-ledger.json'
-            identities={row['path']:row['id'] for row in rows}
             successor.write_bytes(canonical(seed(new_commit,new_tree,new_entries,identities)))
             new_card=root/'successor-scorecard'
-            run(repo,new_commit,successor,new_card,advisory=True)
-            impact=compare(repo,View(repo,commit,scorecard),View(repo,new_commit,new_card))
+            latest=run(repo,new_commit,successor,new_card,advisory=True,prior_path=middle,
+                       prior_scorecard_binding=(mid_card,middle_pin))
+            self.assertGreater(latest['historicalCohortContinuity']['pendingReviewHints'],0)
+            new_view=View(repo,new_commit,new_card)
+            impact=compare(repo,middle_view,new_view)
+            missing=compare(repo,View(repo,mid_commit,without),new_view)
+            self.assertEqual(missing['priorHistoricalCohortContinuity']['state'],'PREDECESSOR_SCORECARD_NOT_SUPPLIED')
+            self.assertFalse(missing['historicalCohortRechecks'])
             self.assertTrue(any(x['path']=='gamma.py' and not x['wholeAssessmentCarried']
                                 for x in impact['historicalCohortRechecks']))
             report=change_report(repo,'HEAD',packet,scope)
