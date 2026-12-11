@@ -207,7 +207,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
     // Inspect durable selection recovery before automatic capture or legacy mutation.
     async function guardSelectionRecovery(allowTransactionRecovery = false) {
-        try { const r = await ns.inspectTransactionRecovery(); return r?.ok === true && (!r.pending || (allowTransactionRecovery && r.pending.kind !== 'selection')); }
+        try { const r = await ns.inspectTransactionRecovery(); return r?.ok === true && (!r.pending || (allowTransactionRecovery && !['selection','restore-prepared'].includes(r.pending.kind))); }
         catch { return false; }
     }
     async function guardLegacyOperation() {

@@ -21,11 +21,12 @@ window.EveDataStore = window.EveDataStore || {};
     const selectionIntent = r => pathValid(r.sourcePath) && pathValid(r.targetPath) && r.sourcePath !== r.targetPath && fingerprint(r.targetFingerprint) && existingToken(r.expected);
     const isClear = r => r === undefined || (r?.schema === 1 && r.kind === 'clear' && validId(r.id)
         && Object.keys(r).length === 3);
+    const heldOnly = kind => kind === 'selection' || kind === 'restore-prepared';
     function validPending(r) {
-        if (r?.schema !== 1 || !['save', 'restore', 'conflict', 'selection'].includes(r.kind) || !validId(r.id)
+        if (r?.schema !== 1 || !['save', 'restore', 'conflict', 'selection', 'restore-prepared'].includes(r.kind) || !validId(r.id)
             || !validToken(r.expected) || typeof r.wire !== 'string' || !r.wire.length
             || r.wire.length > maxWire || Object.keys(r).length !== (r.kind === 'selection' ? 8 : 5)
-            || (r.kind === 'selection' && !selectionIntent(r))) return false;
+            || (r.kind === 'selection' && !selectionIntent(r)) || (r.kind === 'restore-prepared' && !existingToken(r.expected))) return false;
         try { const v = JSON.parse(r.wire); return !!v && typeof v === 'object' && !Array.isArray(v); }
         catch { return false; }
     }
@@ -60,7 +61,7 @@ window.EveDataStore = window.EveDataStore || {};
             const id = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
             const record = { schema: 1, kind, id, expected, wire: snapshot.json, ...(kind === 'selection' ?
                 { sourcePath: intent.sourcePath, targetPath: intent.targetPath, targetFingerprint: intent.targetFingerprint } : {}) };
-            if (!validPending(record) || !await db.setIf(JOURNAL, record, isClear, { absentKeys: selectionStages })) return null;
+            if (!validPending(record) || !await db.setIf(JOURNAL, record, old => isClear(old) && (intent.current?.() ?? true), { absentKeys: selectionStages })) return null;
             const witness = await readJournal();
             return witness.ok && samePending(witness.pending, record) ? record : null;
         } catch { return null; }
@@ -68,7 +69,7 @@ window.EveDataStore = window.EveDataStore || {};
     async function finishTransactionJournal(record, archive = false, current = () => true) {
         try {
             const db = window.IDBStore;
-            if (!validPending(record) || record.kind === 'selection') return false;
+            if (!validPending(record) || heldOnly(record.kind)) return false;
             const clear = { schema: 1, kind: 'clear', id: record.id };
             const key = ARCHIVE + record.id;
             if (archive) {
@@ -106,7 +107,7 @@ window.EveDataStore = window.EveDataStore || {};
         const entry = await readJournal();
         if (!entry.ok) return false;
         if (!entry.pending) return true;
-        if (!reconcile || entry.pending.kind === 'selection') return false;
+        if (!reconcile || heldOnly(entry.pending.kind)) return false;
         try {
             const reviewed = await reviewRemote(entry.pending);
             if (!reviewed || !ns.transactionEquivalent(JSON.parse(entry.pending.wire), reviewed.remote)) return false;
@@ -136,7 +137,7 @@ window.EveDataStore = window.EveDataStore || {};
         state.transactionBusy = true;
         try {
             const entry = await readJournal();
-            if (!entry.ok || entry.pending?.id !== options.id || entry.pending.kind === 'selection') return { ok: false };
+            if (!entry.ok || entry.pending?.id !== options.id || heldOnly(entry.pending.kind)) return { ok: false };
             const reviewed = await reviewRemote(entry.pending, options.expectedGeneration);
             if (!reviewed || !await finishTransactionJournal(entry.pending, true, reviewed.current) || !reviewed.current()) return { ok: false };
             ns.acceptTransaction(reviewed.local.hash, reviewed.status);

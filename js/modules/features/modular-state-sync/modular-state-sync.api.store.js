@@ -56,6 +56,22 @@ window.EveDataStore = window.EveDataStore || {};
         };
     }
 
+    // Internal isolated preparation only: retaining intent grants no owner-write permission.
+    async function prepareCoreRestoreIntent(expected, ownerCurrent) {
+        const state = ns.state, db = window.IDBStore, epoch = state.localStateEpoch;
+        if (!ns.isHttpContext() || (typeof expected !== 'string' || expected.endsWith(':absent')) || state.transactionBusy || typeof ownerCurrent !== 'function') return null;
+        const current = () => ns.state === state && window.IDBStore === db && state.localStateEpoch === epoch
+            && state.transactionGeneration === expected && !state.transactionConflict && ownerCurrent() === true;
+        state.transactionBusy = true;
+        try {
+            if (!current() || !await ns.guardSelectionRecovery()) return null;
+            const snapshot = ns.transactionPayload(await ns.captureStatePayloadAsync({forceFresh:true}));
+            const {ok,payload} = await ns.requestJson('/api/eve-state/modular/load');
+            if (!snapshot?.hash || !ok || payload?.ok !== true || payload.status?.protocol !== 'transaction-v3'
+                || payload.status.generation !== expected || !current()) return null;
+            return await ns.beginTransactionJournal(expected, snapshot, 'restore-prepared', {current});
+        } catch { return null; } finally { state.transactionBusy = false; }
+    }
     async function getStorePath(options = {}) {
         if (!ns.isHttpContext()) {
             return { ok: false, error: 'Store path endpoint requires server mode (localhost or LAN URL).' };
@@ -352,6 +368,7 @@ window.EveDataStore = window.EveDataStore || {};
         };
     }
 
+    ns.prepareCoreRestoreIntent = prepareCoreRestoreIntent;
     Object.assign(ns, {
         getStoreOperationMode,
         prepareRestoreGenerationGuard,

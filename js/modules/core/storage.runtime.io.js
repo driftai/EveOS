@@ -46,26 +46,24 @@
         }).catch(() => false);
     }
 
-    // Exact JSON structure, with ordered arrays and unordered object keys.
-    // Reject unsupported values rather than silently dropping them.
-    function ownerWire(value) {
-        if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-        if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
-        if (Array.isArray(value)) {
-            if (Object.keys(value).length !== value.length || Array.from(value.keys()).some(i => !Object.hasOwn(value, i))) throw Error('invalid-array');
-            return '[' + value.map(ownerWire).join(',') + ']';
-        }
-        if (value && Object.prototype.toString.call(value) === '[object Object]') {
-            return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + ownerWire(value[k])).join(',') + '}';
-        }
-        throw Error('invalid-value');
-    }
+    const ownerWire = runtime.ownerWire;
     const ownerKeys = runtime.reviewedOwnerKeys;
 
     Object.assign(coreStorage, {
         saveJson: async function (key, value, options = {}) {
             const storageKey = String(key || '').trim();
             if (!storageKey || window.__eveCoreStartupHold || this._wipeBusy) return false;
+
+            if (options.preparedIntent !== undefined) {
+                // The prepared branch never enters ordinary fallback or repairs unrelated mirrors.
+                const db = window.IDBStore, intentKey = this._idbKey(storageKey);
+                const captured = JSON.parse(ownerWire(value));
+                const token = options.preparedIntent;
+                return this._enqueueWrite(storageKey, async () => {
+                    if (db !== window.IDBStore || !await db.set(intentKey,captured,{preparedIntent:token})) return false;
+                    return runtime.finishPreparedCoreWrite(db,token,intentKey);
+                });
+            }
 
             const cleanupLocalKeys = Array.isArray(options.cleanupLocalKeys) && options.cleanupLocalKeys.length
                 ? options.cleanupLocalKeys.slice()

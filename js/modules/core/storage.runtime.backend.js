@@ -28,42 +28,6 @@
         }
     };
 
-    // A prospective terminal core snapshot is evidence, not startup permission.
-    // The caller must separately qualify owner and backend authority before activation.
-    runtime.inspectTerminalCore = async function(expected, wire) {
-        const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
-        try {
-            const db = window.IDBStore, hex = /^[a-f0-9]{64}$/;
-            const id = expected?.id, epoch = expected?.epoch;
-            if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(epoch) || epoch < 1
-                || typeof expected.archiveDigest !== 'string' || !hex.test(expected.archiveDigest)
-                || typeof expected.coreDigest !== 'string' || !hex.test(expected.coreDigest)) return held('terminal-proof-invalid');
-            const marker = {schema:1,kind:'native-selection-terminal',id,epoch,archiveDigest:expected.archiveDigest,coreDigest:expected.coreDigest};
-            const keys = ownerKeys;
-            const journal = 'eve.modular.transaction.pending.v1', terminal = 'eve.modular.selection.terminal.v1';
-            const archiveKey = 'eve.modular.transaction.archive.v1.'+id;
-            const stages = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
-            const read = () => db.readSelectionCoreSnapshot({terminalId:id,includeKnowledge:true,includeAudio:true});
-            const digest = async value => Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(wire(value)))), b => b.toString(16).padStart(2,'0')).join('');
-            const same = (a,b) => wire(a)===wire(b);
-            const view = await read();
-            if (!view || window.IDBStore!==db || !db.isAvailable() || view[terminal]?.present!==true
-                || !same(view[terminal].value,marker) || view[journal]?.present!==true
-                || !same(view[journal].value,{schema:1,kind:'clear',id}) || stages.some(k => view[k]?.present!==false)
-                || view[archiveKey]?.present!==true || keys.some(k => view['core_'+k]?.present!==true)) return held('terminal-core-witness-held');
-            const archive = view[archiveKey].value, {evidenceDigest,...body} = archive;
-            if (archive.schema!==1 || archive.kind!=='native-selection-archived' || archive.id!==id
-                || evidenceDigest!==marker.archiveDigest || await digest(body)!==evidenceDigest) return held('terminal-archive-mismatch');
-            const core = Object.fromEntries(keys.map(k => [k,view['core_'+k].value]));
-            if (await digest(core)!==marker.coreDigest) return held('terminal-core-digest-mismatch');
-            // Re-read the same complete IDB snapshot after async verification. No fallback,
-            // migration, localStorage writes, cache hydration or admission epoch acquisition.
-            const after = await read();
-            if (!after || window.IDBStore!==db || !db.isAvailable() || !same(after,view)) return held('terminal-snapshot-changed');
-            return {ok:true,core,epoch,id,requiresReconciliation:true,writeAuthorized:false,settlementAuthorized:false};
-        } catch { return held('terminal-core-unavailable'); }
-    };
-
     // Bind queued work to the owner present when the operation starts.
     // Active generation credentials require explicit admission.
     let ordinaryIntents = new WeakMap();
@@ -81,9 +45,58 @@
             window.EveCoreStorage === coreStorage && !window.__eveCoreStartupHold && !coreStorage._wipeBusy;
     };
 
-    // Local writes share the selection lock with terminal promotion. The
-    // acknowledged path must revalidate the same IndexedDB owner after its await.
-    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, requireLock = false, intent, intentKey } = {}) {
+    const preparedKeys = ownerKeys.slice(0, 5), preparedWrites = new WeakMap(), preparedJournal = 'eve.modular.transaction.pending.v1';
+    runtime.prepareCorePersistence = async function(expected) {
+        try {
+            const mod = window.EveDataStore?._modularSync, db = window.IDBStore, epoch = ordinaryIntents, revision = mod?.state?.localStateEpoch;
+            const captured = coreStorage.captureOwnerPersistence(), wire = runtime.ownerWire;
+            if (!captured || !db?.isAvailable?.() || typeof wire !== 'function' || window.__eveCoreDataLoaded !== true) return null;
+            const desired = new Map(preparedKeys.map(key => [key,wire(captured[key])])), used = new Set();
+            const current = () => ordinaryIntents === epoch && db === window.IDBStore
+                && runtime === window.EveStorageRuntime && coreStorage === window.EveCoreStorage
+                && mod === window.EveDataStore?._modularSync && mod.state.transactionGeneration === expected && mod.state.localStateEpoch === revision
+                && !window.__eveCoreStartupHold && !coreStorage._wipeBusy && db.isAvailable();
+            const unchanged = () => {
+                try { const owner = current() && coreStorage.captureOwnerPersistence(); return !!owner && [...desired].every(([key,json]) => wire(owner[key]) === json); }
+                catch { return false; }
+            };
+            if (preparedKeys.some(key => coreStorage._writeQueue[key] || Object.hasOwn(coreStorage._memoryFallback,key)
+                || localStorage.getItem(key) !== null)) return null;
+            const record = await mod?.prepareCoreRestoreIntent(expected,unchanged);
+            if (!record) return null;
+            const matches = row => row?.schema === 1 && row.kind === 'restore-prepared' && Object.keys(row).length === 5
+                && row.id === record.id && row.expected === expected && row.wire === record.wire;
+            return Object.freeze({id:record.id,save:async key => {
+                try {
+                    if (!desired.has(key) || used.has(key) || !unchanged()) return false;
+                    const json = desired.get(key), token = Object.freeze({});
+                    used.add(key);
+                    preparedWrites.set(token,{ db, matches, key:coreStorage._idbKey(key), json, unchanged, state:'issued' });
+                    return await coreStorage.saveJson(key,JSON.parse(json),{preparedIntent:token});
+                } catch { return false; }
+            }});
+        } catch { return null; }
+    };
+    runtime.claimPreparedCoreWrite = (token,key,value,pending) => {
+        const row = preparedWrites.get(token);
+        if (!row || row.state !== 'issued' || key !== row.key || !row.unchanged() || !row.matches(pending)
+            || runtime.ownerWire(value) !== row.json) return false;
+        row.state = 'claimed';
+        return true;
+    };
+    runtime.finishPreparedCoreWrite = async (db,token,key) => {
+        const row = preparedWrites.get(token);
+        if (row?.state !== 'claimed' || row.db !== db || row.key !== key) return false;
+        row.state = 'settled';
+        const mirror = () => key !== coreStorage._idbKey(runtime.EVE_CONFIG_KEY) ||
+            (localStorage.setItem(runtime.EVE_THEME_BOOT_KEY,smartCompress(coreStorage.getThemeBootConfig(JSON.parse(row.json)))),true);
+        return withOrdinaryLocalGuard(mirror,{acknowledgedDb:db,mode:'shared',wait:true,preparedAck:async () => {
+            const view = await db.readPair(preparedJournal,key);
+            return row.unchanged() && view?.[preparedJournal]?.present && row.matches(view[preparedJournal].value)
+                && view?.[key]?.present && runtime.ownerWire(view[key].value) === row.json;
+        }});
+    };
+    async function withOrdinaryLocalGuard(task, { acknowledgedDb, mode = 'exclusive', wait = false, requireLock = false, intent, intentKey, preparedAck } = {}) {
         const intentCurrent = () => intent === undefined || runtime.isOrdinaryWriteIntentCurrent(intent, intentKey);
         const held = reason => { if (!window.__eveCoreStartupHold) window.__eveCoreStartupHold = {reason}; return false; };
         const fence = () => localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
@@ -91,6 +104,7 @@
             if (window.__eveCoreStartupHold || coreStorage._wipeBusy || !intentCurrent()) return false;
             const db = window.IDBStore, seen = fence();
             if (acknowledgedDb && acknowledgedDb !== db) return held('acknowledged-indexeddb-owner-changed');
+            if (preparedAck) return await preparedAck() === true && !window.__eveCoreStartupHold && task();
             const legacyFile = !seen && location.protocol === 'file:' && typeof indexedDB === 'undefined';
             if (acknowledgedDb || (!legacyFile && (window.__eveCoreAdmissionObserved || seen || db?.isAvailable?.()))) {
                 if (typeof db?.inspectSelectionStartup !== 'function') return held('fallback-admission-unavailable');
@@ -98,6 +112,7 @@
                 try { result = await Promise.race([db.inspectSelectionStartup(), new Promise(resolve => {
                     timer = setTimeout(() => resolve({ok:false,reason:'fallback-admission-timeout'}),5000);
                 })]); } finally { clearTimeout(timer); }
+                if (result?.reason === 'restore-prepared') return false;
                 if (db !== window.IDBStore || result?.ok !== true || ((seen || fence()) && result.reason === 'journal-absent'))
                     return held(result?.ok ? 'fallback-admission-changed' : result?.reason || 'fallback-admission-unverified');
             }

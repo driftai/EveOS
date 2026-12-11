@@ -4,7 +4,7 @@
 
     const DB_NAME = 'EveOS_DataStore';
     const DB_VERSION = 1;
-    const STORE_NAME = 'keyval';
+    const STORE_NAME = 'keyval', JOURNAL = 'eve.modular.transaction.pending.v1';
     const TERMINAL_STAGE = 'eve.modular.selection.terminal.v1', ADMISSION = 'eve.modular.selection.admission.v1';
     const AUDIO_STAGE = 'eve.modular.selection.audio.v1';
     const STAGES = ['prepare','core','knowledge','audio'].map(k => 'eve.modular.selection.'+k+'.v1');
@@ -14,9 +14,7 @@
     const protectedArchive = key => selectionArchive(key) || ownerArchive(key) || key === ADMISSION;
 
     function inspectSelectionJournal(s, finish) {
-        const held = reason => finish({ ok: false, reason });
-        const allowed = reason => finish({ ok: true, reason });
-        const key = 'eve.modular.transaction.pending.v1';
+        const held = reason => finish({ok:false,reason}), allowed = reason => finish({ok:true,reason});
         const terminal = s.count(TERMINAL_STAGE), admission = s.count(ADMISSION);
         const history = window.EveIndexedDbSelectionPromotion?.countAdmissionHistory?.(s);
         const stages = STAGES.map(key=>s.count(key));
@@ -28,7 +26,7 @@
                 || typeof r.wire !== 'string' || !r.wire.length || r.wire.length > 64 * 1024 * 1024) return false;
             try { const v = JSON.parse(r.wire); return !!v && typeof v === 'object' && !Array.isArray(v); } catch { return false; }
         };
-        const count = s.count(key), read = s.get(key);
+        const count = s.count(JOURNAL), read = s.get(JOURNAL);
         read.onsuccess = () => {
             try {
                 const v = read.result;
@@ -37,6 +35,7 @@
                 if (count.result === 0) return allowed('journal-absent');
                 if (count.result !== 1 || v === undefined) return held('journal-unverified');
                 if (v?.kind === 'selection') return held('selection-pending');
+                if (v?.kind === 'restore-prepared') return finish({ok:false,reason:'restore-prepared'},v);
                 if (pending(v)) return allowed('nonselection-recovery');
                 if (v?.schema !== 1 || v.kind !== 'clear' || !validId(v.id) || Object.keys(v).length !== 3) return held('journal-unverified');
                 const archiveKey = 'eve.modular.transaction.archive.v1.' + v.id;
@@ -52,16 +51,16 @@
 
     function inspectHeldBoundary(store, finish) {
         const terminal = store.count(TERMINAL_STAGE), admission = store.count(ADMISSION);
-        const history = window.EveIndexedDbSelectionPromotion?.countAdmissionHistory?.(store);
-        (history || admission).onsuccess = () => {
+        const history = window.EveIndexedDbSelectionPromotion?.countAdmissionHistory?.(store), journal = store.get(JOURNAL);
+        journal.onsuccess = () => {
             const allowed = terminal.result + admission.result + (history?.result ?? 0) === 0;
             if (!allowed) window.__eveCoreStartupHold = {reason:'terminal-epoch-requires-admission'};
-            finish(allowed);
+            finish(allowed && journal.result?.kind !== 'restore-prepared');
         };
     }
 
     function admitOrdinaryWrite(result) {
-        if (window.__eveCoreStartupHold) return false;
+        if (window.__eveCoreStartupHold || result.reason === 'restore-prepared') return false;
         const fence = typeof localStorage !== 'undefined' && localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
         if (result.ok !== true || (fence && result.reason === 'journal-absent')) {
             window.__eveCoreStartupHold = { reason: result.ok ? 'missing-fenced-journal' : result.reason };
@@ -70,13 +69,13 @@
         return true;
     }
 
-    async function mutateRecord(owner, key, options, write, method) {
+    async function mutateRecord(owner, key, options, write, method, value) {
         if (protectedArchive(key) || key === TERMINAL_STAGE) return false;
-        const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined;
+        const guarded = options.requireSelectionAdmission === true || options.ordinaryIntent !== undefined || options.preparedIntent !== undefined;
         try {
             const db = await owner.init();
             return await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readwrite'), store = tx.objectStore(STORE_NAME);
+                const tx = db.transaction(STORE_NAME, 'readwrite', options.preparedIntent === undefined ? {} : {durability:'strict'}), store = tx.objectStore(STORE_NAME);
                 let written = false;
                 tx.oncomplete = () => resolve(written);
                 tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB ' + method + ' failed'));
@@ -85,8 +84,10 @@
                         if (accepted()) { if (!observedOnly) write(store); written = true; }
                     } catch (error) { tx.abort(); reject(error); }
                 };
-                if (guarded) inspectSelectionJournal(store, result => {
+                if (guarded) inspectSelectionJournal(store, (result, pending) => {
                     const runtime = window.EveStorageRuntime, batch = options.batch, compared = batch?.[0]?.before !== undefined;
+                    if (options.preparedIntent !== undefined) return commit(() => method === 'set' && owner === window.IDBStore &&
+                        runtime?.claimPreparedCoreWrite?.(options.preparedIntent,key,value,pending) === true);
                     const accepts = () => admitOrdinaryWrite(result) && (options.ordinaryIntent === undefined ||
                         runtime?.isOrdinaryWriteIntentCurrent?.(options.ordinaryIntent,key) === true) && (!batch || batch.every(row =>
                         runtime?.isOrdinaryWriteIntentCurrent?.(row.intent,row.key) === true &&
@@ -114,7 +115,8 @@
             request.onerror = () => reject(request.error);
         });
     }
-    function readSnapshot(db,keys) {
+    async function readSnapshot(owner,keys) {
+        let db; try { db = await owner.init(); } catch { return null; }
         return new Promise(resolve => {
             const tx = db.transaction(STORE_NAME, 'readonly'), store = tx.objectStore(STORE_NAME);
             const requests = keys.map(key => ({ key, count: store.count(key), read: store.get(key) }));
@@ -125,7 +127,7 @@
                     resolve(Object.fromEntries(requests.map(r => [r.key, r.count.result === 1 ? { present: true, value: r.read.result } : { present: false }])));
                 } catch { resolve(null); }
             };
-        });
+        }).catch(() => null);
     }
     const IDBStore = {
         _ready: null,
@@ -204,13 +206,11 @@
             } catch { return { ok: false, reason: 'journal-unavailable' }; }
         },
         readPair: async function(first,second) {
-            if (typeof first!=='string' || typeof second!=='string' || !first || !second || first===second) return null;
-            try { return await readSnapshot(await this.init(),[first,second]); }
-            catch { return null; }
+            return typeof first!=='string' || typeof second!=='string' || !first || !second || first===second ? null : readSnapshot(this,[first,second]);
         },
         // One readonly transaction distinguishes an absent key from a stored undefined value.
         readSelectionCoreSnapshot: async function(options = {}) {
-            const keys = ['eve.modular.transaction.pending.v1', 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
+            const keys = [JOURNAL, 'eve.modular.selection.prepare.v1', 'eve.modular.selection.core.v1',
                 ...['eveV22Data', 'eveV22BookmarkFolders', 'eveV22QuickPins', 'eveV22ConstellationDetached',
                     'eveV22Config', 'eveLibraryData', 'eveLibraryConnections'].map(k => 'core_' + k)];
             if (options.terminalId !== undefined) {
@@ -220,13 +220,10 @@
             if (options.includeKnowledge === true) keys.push('eve.modular.selection.knowledge.v1');
             if (options.includeAudio === true) keys.push(AUDIO_STAGE);
             if (options.includeMirrors === true) keys.push(AUDIO_MIRROR, AUDIO_MIRROR + ':structure');
-            try {
-                const db = await this.init();
-                return await readSnapshot(db,keys);
-            } catch { return null; }
+            return readSnapshot(this,keys);
         },
         set: async function(key, value, options = {}) {
-            return mutateRecord(this,key,options,store=>store.put(value,key),'set');
+            return mutateRecord(this,key,options,store=>store.put(value,key),'set',value);
         },
         setKnowledgeBatch: async function(rows) {
             const runtime = window.EveStorageRuntime, batch = runtime?.prepareKnowledgeImportBatch?.(rows);
@@ -386,7 +383,7 @@
                 if (this !== window.IDBStore) return false;
                 return await new Promise((resolve, reject) => {
                     const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
-                    const store = tx.objectStore(STORE_NAME), key = 'eve.modular.transaction.pending.v1';
+                    const store = tx.objectStore(STORE_NAME), key = JOURNAL;
                     let written = false;
                     tx.oncomplete = () => resolve(written);
                     tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB clear failed'));
