@@ -149,8 +149,13 @@ def explicit_python_calls(text, module, *, class_methods=False):
                 for alias in node.names if alias.name!='*']
 
     def obscures(scope, wanted, allowed):
+        # Comprehension iteration targets do not leak into the surrounding scope.
+        # Keep walking named expressions, which can bind the enclosing scope.
+        iterations={id(target) for node in ast.walk(scope) if isinstance(node,ast.comprehension)
+                    for target in ast.walk(node.target)}
         for node in ast.walk(scope):
-            if isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del)):
+            if (isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del))
+                    and id(node) not in iterations):
                 return True
             if isinstance(node,ast.arg) and node.arg==wanted:
                 return True

@@ -198,6 +198,14 @@ class ProducerCategorization(unittest.TestCase):
         self.assertEqual(explicit_python_calls(data,'owner'),())
         self.assertEqual(explicit_python_calls(data,'owner',class_methods=True),(('Reader.__init__','check',5),))
 
+    def test_comprehension_target_does_not_shadow_outer_import_but_walrus_does(self):
+        from relationships import explicit_python_calls
+        before=b'from owner import index\ndef use(raw):\n    return index(raw)\n'
+        scoped=before+b'def enumerate_other(rows):\n    return [index for index in rows]\n'
+        self.assertEqual(explicit_python_calls(scoped,'owner'),(('use','index',3),))
+        rebound=before+b'values = [(index := value) for value in range(2)]\n'
+        self.assertEqual(explicit_python_calls(rebound,'owner'),())
+
     def test_guard_withholds_pattern_and_exception_captures(self):
         from relationships import explicit_python_calls
         prefix=b'def use(value):\n    from scoped import op as run\n'
