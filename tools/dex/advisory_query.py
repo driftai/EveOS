@@ -35,6 +35,10 @@ class View:
         require((self.graph['commit'],self.graph['tree'])==(self.commit,self.tree),'Advisory graph snapshot differs')
         index(self.graph)
         self.context_view=json.loads(self.artifact('contexts.json'),object_pairs_hook=unique_fields)
+        require((self.context_view.get('commit'),self.context_view.get('tree'))==(self.commit,self.tree),
+                'Advisory context snapshot differs')
+        require(all(m['cell'] in self.rows and (m.get('via') is None or m['via'] in self.rows)
+                    for m in self.context_view['memberships']), 'Advisory context membership references a foreign cell')
         self.contexts,self.memberships,effective,_=context_index(self.context_view)
         self.context_cells=scoped_memberships(self.context_view,self.contexts,effective)
         self.candidates=json.loads(self.artifact('advisory-candidates.json'),object_pairs_hook=unique_fields)

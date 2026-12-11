@@ -247,7 +247,8 @@ class Contracts(unittest.TestCase):
             report=preview_current(repo,score,scorecard(baseline),ledger)
             self.assertEqual(report['events'],[dict(path='unit.py',id=A,kind='revision-proposal')])
             for field,value in [('revision','f'*40),('mode','100755'),('path','peer.py'),('id',B)]:
-                with self.subTest(field=field), self.assertRaisesRegex(ValueError,'scorecard rows'):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError,
+                        'foreign cell' if field=='id' else 'scorecard rows'):
                     preview_current(repo,score,scorecard({**baseline,field:value}),ledger)
             exact=canonical(baseline)
             duplicate_key=exact.replace(b'{',b'{"revision":"stale",',1)
@@ -267,6 +268,13 @@ class Contracts(unittest.TestCase):
                 ambiguous=canonical(payload).replace(b'{',b'{"'+key+b'":[],',1)
                 with self.subTest(artifact=artifact), self.assertRaisesRegex(ValueError,'Duplicate'):
                     View(repo,'HEAD',score,scorecard(baseline,**{artifact:ambiguous}))
+            context=build_contexts(graph)
+            foreign_member=dict(context,memberships=[dict(context['memberships'][0],cell='foreign-cell')])
+            for bad,issue in ((dict(context,commit='f'*40),'context snapshot differs'),
+                              (dict(context,tree='f'*40),'context snapshot differs'),
+                              (foreign_member,'context membership references a foreign cell')):
+                with self.subTest(issue=issue), self.assertRaisesRegex(ValueError,issue):
+                    View(repo,'HEAD',score,scorecard(baseline,**{'contexts.json':canonical(bad)}))
             self.assertEqual(git(repo,'diff','--cached','--raw','--no-abbrev'),original)
 
     def test_staged_preview_uses_current_pinned_advisory_view(self):

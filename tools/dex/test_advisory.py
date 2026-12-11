@@ -331,7 +331,7 @@ class AdvisorySnapshotTests(unittest.TestCase):
               for name in names]
         graph=dict(schema=GRAPH_SCHEMA,**identity,nodes=[{key:value for key,value in row.items() if key!='advisory'}
                    for row in rows],groups=[],edges=[dict(source='consumer',target='scheduler',kind='js-module-candidate')])
-        contexts=dict(schema=CONTEXT_SCHEMA,contexts=[dict(id='context',label='Queue',kind='declared')],links=[],
+        contexts=dict(schema=CONTEXT_SCHEMA,**identity,contexts=[dict(id='context',label='Queue',kind='declared')],links=[],
                       memberships=[dict(context='context',cell=name,kind='declared-member') for name in names])
         groups=[dict(id='shape',kind='exact-definition',members=['scheduler','peer'])] if peer else []
         if definition_line is not None:
