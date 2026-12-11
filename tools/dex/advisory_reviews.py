@@ -183,7 +183,7 @@ def historical_supersession(repo, commit, predecessor, successor, binding, revis
     return binding
 
 
-def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
+def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree, parser=None):
     """Reconcile evidence-stated obligations, never infer them from source age."""
     matches=[proof for proof in proofs if proof['path']==premise_path]
     require(len(matches)==1,'Supersession must name one pinned evidence file')
@@ -193,7 +193,7 @@ def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
     premise=json.loads(raw,object_pairs_hook=unique_fields)
     expected={row['path']:row['revision'] for row in cells}
     fields={'schema','commit','tree','revisions','predecessor','successor','scope','consumerClosure','obligations'}
-    require(isinstance(premise,dict) and fields<=premise.keys()<=fields|{'history'}
+    require(isinstance(premise,dict) and fields<=premise.keys()<=fields|{'history','retainedRouteEvidence'}
             and premise['schema']=='eveos.dex.supersession-premise.v1'
             and (premise['commit'],premise['tree'],premise['revisions'])==(commit,tree,expected),
             'Supersession must bind the exact snapshot and cell revisions')
@@ -221,9 +221,20 @@ def compare_supersession(repo, root, proofs, premise_path, cells, commit, tree):
             unknown.append(name)
     result=('RETAINED_OBLIGATION' if remaining else 'UNKNOWN'
             if unknown or premise['consumerClosure']!='bounded' else 'COVERED_IN_SCOPE')
-    return dict(result=result,scope=premise['scope'],predecessor=old,successor=new,
+    corroboration=dict(state='STATED_PREMISES_ONLY')
+    if 'retainedRouteEvidence' in premise:
+        from structural_measurement import retained_route_observation
+        corroboration=retained_route_observation(repo,root,proofs,premise['retainedRouteEvidence'],
+                                                 expected,old,new,rows,commit,tree,parser)
+        if corroboration['state']=='SOURCE_CORROBORATED':
+            remaining=[corroboration['obligation']]
+            unknown=sorted(rows.keys()-set(remaining))
+            result='RETAINED_OBLIGATION'
+        else:
+            result,remaining,unknown='UNKNOWN',[],sorted(rows)
+    return dict(result=result,scope=premise['scope'],predecessor=old,successor=new,corroboration=corroboration,
                 reviewedObligations=len(rows),retained=remaining,unresolved=unknown,
-                consumerClosure=premise['consumerClosure'],premiseEvidence=proof,
+                consumerClosure='unresolved' if 'retainedRouteEvidence' in premise else premise['consumerClosure'],premiseEvidence=proof,
                 retirementAuthorized=False,**(dict(history=history) if history is not None else {}))
 
 
@@ -310,7 +321,7 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
                 effectiveBindingEstablished=False,wholeClauseClosed=False,**supplemental)
 
 
-def build(repo, view, plan, evidence_root):
+def build(repo, view, plan, evidence_root, parser=None):
     root=evidence_root.absolute()
     require(root.is_dir() and root.resolve()==root,'Use an exact external evidence directory')
     raw=read_bounded(plan.absolute())
@@ -371,7 +382,7 @@ def build(repo, view, plan, evidence_root):
         if 'supersessionContract' in item:
             require(clause=='outdated-code' and not repair and comparison is None and prerequisite is None,
                     'Supersession comparison needs an Outdated Code investigation')
-            supersession=compare_supersession(repo,root,proofs,item['supersessionContract'],cells,view.commit,view.tree)
+            supersession=compare_supersession(repo,root,proofs,item['supersessionContract'],cells,view.commit,view.tree,parser)
             require(disposition=='unresolved',
                     'Bounded supersession evidence does not issue a finding or retirement decision')
         if 'representationContract' in item:

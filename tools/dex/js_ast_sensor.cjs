@@ -59,11 +59,19 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+function literalConsoleCall(node) {
+    const call=node?.expression;
+    return node?.type==='ExpressionStatement' && call?.type==='CallExpression' && !call.optional
+        && ['console.log','console.warn'].includes(nameOf(call.callee))
+        && call.arguments.every(arg => arg.type==='Literal' && typeof arg.value==='string');
+}
+
 function guardedOwnerRoute(body, name, params) {
     if (!/^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*$/.test(name)
         || body.type!=='BlockStatement' || params.some(param =>
             param.type!=='Identifier' && !(param.type==='AssignmentPattern' && param.left.type==='Identifier'))) return null;
-    const [head] = body.body;
+    const offset=literalConsoleCall(body.body[0]) ? 1 : 0;
+    const head=body.body[offset];
     const guard = head?.test, receiver = nameOf(guard?.left);
     const check = guard?.right;
     const arm = head?.consequent;
@@ -77,17 +85,26 @@ function guardedOwnerRoute(body, name, params) {
         || statement?.type!=='ReturnStatement' || call?.type!=='CallExpression' || call.optional
         || !/^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*$/.test(target)
         || nameOf(check.left.argument)!==target || receiver!=='window.'+target.split('.')[0]
-        || target===name || target.split('.')[1]!==name.split('.')[1]) return null;
+        || target===name) return null;
     const names = params.map(param => (param.left || param).name);
     // Limit fallback shapes so local declarations or rebinding do not turn a guard
     // into misleading source evidence. Their contract is not evaluated here.
-    const tails = [...body.body.slice(1), ...(head.alternate ? [head.alternate] : [])];
+    const tails = [...body.body.slice(offset+1), ...(head.alternate ? [head.alternate] : [])];
     if (names.includes('window') || names.includes(target.split('.')[0])
         || tails.some(node => node.type!=='ReturnStatement' &&
             !(node.type==='ExpressionStatement' && node.expression.type==='CallExpression'))
         || call.arguments.length!==names.length || call.arguments.some((arg,i) =>
             arg.type!=='Identifier' || arg.name!==names[i])) return null;
-    return {target,line:head.loc.start.line,hasExplicitFallback:Boolean(head.alternate || body.body.length>1)};
+    const boundedTail=!head.alternate && (tails.length===1 || tails.length===2 && literalConsoleCall(tails[0]));
+    const fallbackValue=boundedTail && tails.at(-1)?.type==='ReturnStatement' ? tails.at(-1).argument : null;
+    let fallback=null;
+    if (fallbackValue?.type==='ArrayExpression' && fallbackValue.elements.length===0) fallback='empty-array';
+    if (fallbackValue?.type==='CallExpression' && !fallbackValue.optional
+        && /^([A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*$/.test(nameOf(fallbackValue.callee))
+        && nameOf(fallbackValue.callee)!==target
+        && fallbackValue.arguments.length===names.length
+        && fallbackValue.arguments.every((arg,i)=>arg.type==='Identifier' && arg.name===names[i])) fallback='distinct-call';
+    return {target,line:head.loc.start.line,hasExplicitFallback:Boolean(tails.length),fallback};
 }
 
 const booleanLiteral = node => node?.type==='Literal' && typeof node.value==='boolean';
@@ -250,7 +267,8 @@ function analyze(parser, source, extension, inventory = false) {
             if (inventory && name && (binding || node.type === 'ClassDeclaration')) {
                 const topLevelMember = topLevelAssignments.has(parent) && functionType &&
                     /^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*$/.test(name);
-                const ownerRoute = topLevelMember ? guardedOwnerRoute(node.body,name,node.params) : null;
+                const ownerRoute = functionType && parent?.type==='AssignmentExpression' && parent.operator==='='
+                    ? guardedOwnerRoute(node.body,name,node.params) : null;
                 if (symbols.length < 256) symbols.push({name,kind:node.type,line:node.loc.start.line,
                     ...(functionType && forwardingBody(node.body) ? {forwarding:true} : {}),
                     ...(topLevelMember ? {topLevelMember} : {}), ...(ownerRoute ? {ownerRoute} : {})});

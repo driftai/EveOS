@@ -168,6 +168,7 @@ def main():
         elif name=='review-advisory':
             command.add_argument('--plan',type=Path,required=True)
             command.add_argument('--evidence-root',type=Path,required=True)
+            command.add_argument('--flow-parser',type=Path)
         else:
             command.add_argument('--key',required=True)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
@@ -288,7 +289,7 @@ def main():
             result=view.result(benchmark=evaluate(view.search,view.paths,args.queries,args.limit))
         elif args.command=='review-advisory':
             from advisory_reviews import build
-            result=build(args.repo,view,args.plan,args.evidence_root)
+            result=build(args.repo,view,args.plan,args.evidence_root,args.flow_parser)
         elif args.command=='compare-advisory':
             earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
             result=compare(args.repo,earlier,view)

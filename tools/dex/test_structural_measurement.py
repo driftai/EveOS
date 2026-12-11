@@ -20,6 +20,85 @@ FUNC='''def process(items):
 
 
 class Tests(unittest.TestCase):
+    def test_bound_retained_route_does_not_certify_global_supersession(self):
+        import os
+        from advisory_reviews import compare_supersession
+        from snapshot import git
+
+        with tempfile.TemporaryDirectory() as temp:
+            root=pathlib.Path(temp)
+            repo=root/'source'
+            repo.mkdir()
+            git(repo,'init','-q')
+            git(repo,'config','user.email','fixture@example.invalid')
+            git(repo,'config','user.name','Fixture')
+            sources={'old.js':("Old.run = function(input) { if (window.New && typeof New.run === 'function') "
+                               "return New.run(input); console.warn('not ready'); return []; };"),
+                     'new.js':'New.run = input => execute(input);',
+                     'caller.js':("(function () { Caller.open = function(input) { console.log('attempt'); "
+                                  "if (window.Old && typeof Old.run === 'function') return Old.run(input); "
+                                  "return Caller.backup(input); }; })();")}
+            for name,body in sources.items():
+                (repo/name).write_bytes(body.encode('utf-8'))
+            git(repo,'add','.')
+            git(repo,'commit','-qm','Test three exact route roles')
+
+            def current():
+                commit,tree,entries=snapshot(repo)
+                return commit,tree,{row.path:row.oid for row in entries}
+            commit,tree,revisions=current()
+            bindings={key:dict(path=path,revision=revisions[path],symbol=symbol) for key,path,symbol in
+                      (('predecessor','old.js','Old.run'),('successor','new.js','New.run'),
+                       ('consumer','caller.js','Caller.open'))}
+            report=dict(schema='eveos.dex.retained-route-observation.v1',commit=commit,tree=tree,bindings=bindings,
+                        obligation='route',cases=dict(both='delegated',successorMissing='facade-empty',
+                                                      predecessorMissing='caller-fallback'))
+            observation_path=root/'receipt.json'
+            raw_report=canonical(report)
+            observation_path.write_bytes(raw_report)
+
+            def compare(*, use=True, proof_digest=None, parser=True):
+                commit,tree,revisions=current()
+                premise=canonical(dict(schema='eveos.dex.supersession-premise.v1',commit=commit,tree=tree,
+                    revisions=revisions,predecessor='old.js',successor='new.js',scope='Exact written compatibility lane',
+                    consumerClosure='bounded',retainedRouteEvidence='receipt.json',obligations={'route':dict(
+                        consumer='caller.js',coverage='equivalent',activation='routed',basis='Claimed complete migration.')}))
+                (root/'premise.json').write_bytes(premise)
+                proofs=[dict(path='premise.json',sha256=sha(premise))]
+                if use:
+                    proofs.append(dict(path='receipt.json',sha256=proof_digest or sha(observation_path.read_bytes())))
+                cells=[dict(path=path,revision=rev) for path,rev in revisions.items()]
+                acorn=pathlib.Path(os.environ['DEX_TEST_PARSER']) if parser else None
+                return compare_supersession(repo,root,proofs,'premise.json',cells,commit,tree,acorn)
+
+            proven=compare()
+            self.assertEqual((proven['result'],proven['retained']),('RETAINED_OBLIGATION',['route']))
+            self.assertEqual(proven['corroboration']['reportedFixtureExecution'],'NOT_INDEPENDENTLY_REPLAYED')
+            self.assertFalse(proven['retirementAuthorized'])
+            self.assertEqual(compare(use=False)['result'],'UNKNOWN')
+            self.assertEqual(compare(parser=False)['result'],'UNKNOWN')
+            observation_path.write_bytes(canonical(dict(report,cases=dict(both='delegated'))))
+            self.assertEqual(compare()['result'],'UNKNOWN')
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                compare(proof_digest=sha(raw_report))
+            observation_path.write_bytes(raw_report)
+            (repo/'guide.md').write_bytes(b'# Unrelated documentation')
+            git(repo,'add','guide.md')
+            git(repo,'commit','-qm','Keep the route sources unchanged')
+            retained=compare()['corroboration']
+            self.assertEqual((retained['state'],retained['sameSnapshot']),('SOURCE_CORROBORATED',False))
+            (repo/'new.js').write_bytes(b'New.run = input => aDifferentImplementation(input);')
+            git(repo,'commit','-qam','Change relevant successor object')
+            self.assertEqual(compare()['corroboration']['state'],'HISTORICAL_UNREVIEWED')
+            commit,tree,revisions=current()
+            (repo/'caller.js').write_bytes(b'Caller.open = input => New.run(input);')
+            git(repo,'commit','-qam','Move caller directly to the successor')
+            commit,tree,revisions=current()
+            bindings['consumer']['revision']=revisions['caller.js']
+            bindings['successor']['revision']=revisions['new.js']
+            observation_path.write_bytes(canonical(dict(report,commit=commit,tree=tree,bindings=bindings)))
+            self.assertEqual(compare()['corroboration']['reason'],'WRITTEN_ROUTE_CONTRAST_NOT_CORROBORATED')
+
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory();cls.root=pathlib.Path(cls.tmp.name)

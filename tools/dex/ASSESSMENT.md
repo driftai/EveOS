@@ -414,6 +414,17 @@ new top-level Python function names. DEX verifies ancestry, both source blobs
 and the two declared anchors without executing the historical source. That
 verifies identity, not behavioral equivalence.
 
+For a guarded JavaScript compatibility route, a supersession premise can name
+one pinned `retainedRouteEvidence` receipt. Supply the pinned `--flow-parser` to
+`review-advisory`. The narrow method requires exact predecessor, successor and
+consumer source objects and the delegated, successor-unavailable, and
+predecessor-unavailable contrasts. It rechecks the written named route and
+distinct fallback syntax without executing application source. Missing,
+inapplicable or unsupported evidence leaves the comparison UNKNOWN. A
+corroborated route supports only a retained written obligation, not runtime
+activation, an authenticated execution receipt, consumer closure or retirement.
+Other comparisons remain explicitly stated-premise evaluations.
+
 ### Functional categorization inputs
 
 The producer can record exact declared browser probe and mounted-dependency

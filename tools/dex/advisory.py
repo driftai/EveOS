@@ -67,6 +67,8 @@ def guarded_owner_routes(rows, source):
         if not (route:=symbol.get('ownerRoute')):
             continue
         target=route['target']
+        if not symbol.get('topLevelMember') or target.rsplit('.',1)[-1]!=name.rsplit('.',1)[-1]:
+            continue
         destinations=owners.get(target,())
         if len(destinations)!=1 or destinations[0][0]==predecessor:
             continue

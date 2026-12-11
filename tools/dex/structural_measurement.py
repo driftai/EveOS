@@ -100,6 +100,92 @@ def boolean_forwarder_comparison(left, right, owners):
         return dict(state='EQUIVALENT_WITHIN_MODEL',bindings=[a[0],b[0]])
     return dict(state='UNKNOWN',reason='Different owners or effects are not qualified for equivalence.')
 
+def retained_route_observation(repo, root, proofs, path, expected, old, new, obligations, commit, tree, parser):
+    """Corroborate one declared retained path against exact source without executing it."""
+    import json
+    from types import SimpleNamespace
+    from advisory_source import SourceInventory
+    from cell_review import read_bounded, require, sha, unique_fields
+    from snapshot import git
+
+    matches=[p for p in proofs if p['path']==path]
+    if not matches:
+        return dict(state='UNKNOWN',reason='ROUTE_OBSERVATION_MISSING')
+    require(len(matches)==1,'Retained route observation must have one exact proof')
+    proof=matches[0]
+    raw=read_bounded(root/proof['path'])
+    require(sha(raw)==proof['sha256'],'Retained route observation digest differs')
+    data=json.loads(raw,object_pairs_hook=unique_fields)
+    fields={'schema','commit','tree','bindings','obligation','cases'}
+    require(isinstance(data,dict) and data.keys()==fields
+            and data['schema']=='eveos.dex.retained-route-observation.v1',
+            'Retained route observation format differs')
+    require(all(isinstance(data[key],str) and len(data[key]) in (40,64)
+                and all(char in '0123456789abcdef' for char in data[key]) for key in ('commit','tree')),
+            'Invalid retained route snapshot identity')
+    current=(data['commit'],data['tree'])==(commit,tree)
+    bindings=data['bindings']
+    require(isinstance(bindings,dict) and bindings.keys()=={'predecessor','successor','consumer'},
+            'Retained route needs three exact source roles')
+    require(all(isinstance(b,dict) and b.keys()=={'path','revision','symbol'}
+                and all(isinstance(value,str) for value in b.values()) for b in bindings.values()),
+            'Invalid retained route source binding')
+    before,after,caller=(bindings[key] for key in ('predecessor','successor','consumer'))
+    require((before['path'],after['path'])==(old,new) and len({b['path'] for b in bindings.values()})==3,
+            'Retained route roles differ from the declared supersession scope')
+    obligation=data['obligation']
+    require(isinstance(obligation,str) and obligation in obligations and
+            obligations[obligation]['consumer']==caller['path'],'Retained route does not bind its claimed consumer')
+    if any(expected.get(b['path'])!=b['revision'] for b in bindings.values()):
+        return dict(state='UNKNOWN' if current else 'HISTORICAL_UNREVIEWED',
+                    reason='ROUTE_SOURCE_REVISION_DIFFERS',evidence=proof)
+    paths=[':(literal)'+b['path'] for b in bindings.values()]
+    def source_objects(ref):
+        raw=git(repo,'ls-tree','-r','-l','-z',ref,'--',*paths)
+        return {name.decode():head.decode().split() for head,name in
+                (row.split(b'\t',1) for row in raw.split(b'\0') if row)}
+    if not current:
+        git(repo,'merge-base','--is-ancestor',data['commit'],commit)
+        require(git(repo,'rev-parse',data['commit']+'^{tree}').decode().strip()==data['tree'],
+                'Retained route observation tree differs')
+    historical=source_objects(data['commit'])
+    objects=historical if current else source_objects(commit)
+    if historical!=objects or any(path not in objects or objects[path][2]!=expected[path]
+                                  for path in (b['path'] for b in bindings.values())):
+        return dict(state='UNKNOWN',reason='ROUTE_SOURCE_OBJECT_DIFFERS',evidence=proof)
+    if not parser:
+        return dict(state='UNKNOWN',reason='PINNED_ROUTE_PARSER_REQUIRED',evidence=proof)
+    if data['cases']!={'both':'delegated','successorMissing':'facade-empty','predecessorMissing':'caller-fallback'}:
+        return dict(state='UNKNOWN',reason='ROUTE_CONTRAST_NOT_ESTABLISHED',evidence=proof)
+    facts={}
+    with SourceInventory(parser) as inventory:
+        for role,b in bindings.items():
+            path=b['path']
+            mode,kind,oid,size=objects[path]
+            if (mode not in ('100644','100755') or kind!='blob' or int(size)>256*1024 or not path.endswith('.js')):
+                return dict(state='UNKNOWN',reason='ROUTE_SOURCE_UNSUPPORTED',evidence=proof)
+            try: source=git(repo,'cat-file','blob',oid).decode('utf-8')
+            except UnicodeDecodeError:
+                return dict(state='UNKNOWN',reason='ROUTE_SOURCE_UNSUPPORTED',evidence=proof)
+            inventory.observe(role,SimpleNamespace(path=path),{},source,())
+            cell=inventory.cells[role]
+            matches=[s for s in cell['symbols'] if s['name']==b['symbol']]
+            if cell.get('symbolsOmitted') or len(matches)!=1:
+                return dict(state='UNKNOWN',reason='ROUTE_DECLARATION_UNRESOLVED',evidence=proof)
+            facts[role]=matches[0]
+    def has_route(role,target,fallback):
+        route=facts[role].get('ownerRoute',{})
+        return (route.get('target'),route.get('fallback'))==(target,fallback)
+    if (not facts['predecessor'].get('topLevelMember') or not facts['successor'].get('topLevelMember')
+            or not has_route('predecessor',after['symbol'],'empty-array')
+            or not has_route('consumer',before['symbol'],'distinct-call')):
+        return dict(state='UNKNOWN',reason='WRITTEN_ROUTE_CONTRAST_NOT_CORROBORATED',evidence=proof)
+    return dict(state='SOURCE_CORROBORATED',obligation=obligation,evidence=proof,
+                observationCommit=data['commit'],sameSnapshot=current,
+                reportedFixtureExecution='NOT_INDEPENDENTLY_REPLAYED',currentActivation='UNVERIFIED',
+                consumerClosure='UNPROVEN',wholeClauseClosed=False)
+
+
 def completion_signal_observation(cases, *, same_operation=False):
     """Interpret exact observed phases, not a guessed binding or a whole contract."""
     expected={'pending':(True,False),'completed':(True,True),'refused':(False,False),'failed':(True,False),'missing':(None,False)}
