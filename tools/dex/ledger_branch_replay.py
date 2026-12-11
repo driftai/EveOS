@@ -208,13 +208,18 @@ def partial_merge_presence(impacts, prior_pin, current_pin):
             or not isinstance(root.get('parents'), list) or len(root['parents']) != 2 or
             (root.get('priorLedgerSha256'), root.get('ledgerSha256')) != (prior_pin, current_pin)):
         return set()
+    side = next(label for label in ('left', 'right') if coverage[label] == 'VERIFIED_REPLAY')
+    tips = plan.get('verifiedReplayTips')
+    if (not isinstance(tips, dict) or tips.keys() != {side} or not isinstance(tips[side], str)
+            or tips[side] not in root['parents']):
+        return set()
+
     def from_proven_side(step):
         scope = step.get('scope') if isinstance(step, dict) else None
         if not isinstance(scope, list) or not scope or not isinstance(scope[0], dict):
             return False
         frame = scope[0]
-        return (frame.get('merge') == root['commit'] and frame.get('tip') in root['parents']
-                and frame.get('side') in ('left', 'right') and coverage[frame['side']] == 'VERIFIED_REPLAY'
+        return ((frame.get('merge'), frame.get('side'), frame.get('tip')) == (root['commit'], side, tips[side])
                 and isinstance(step.get('presencePaths'), list))
     return {path for step in steps[:-1] if from_proven_side(step)
             for path in step.get('presencePaths', ()) if isinstance(path, str)}
@@ -281,6 +286,9 @@ def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, a
     result['historicalCoverage']={side:'VERIFIED_REPLAY' if side in sides else 'LEGACY_ENDPOINT_ONLY'
                                   for side in ('left','right')}
     if len(sides)==1:
-        result.update(comparisonScope='VERIFIED_PARTIAL_MERGE_REPLAY',completeness='UNPROVEN')
+        # The recomputed summary binds each declared branch label to its verified tip.
+        # Git's parent order is independent of the caller's left/right labels.
+        tips={side:summary['branchReplayWitnesses'][side][-1]['commit'] for side in sides}
+        result.update(comparisonScope='VERIFIED_PARTIAL_MERGE_REPLAY',completeness='UNPROVEN',verifiedReplayTips=tips)
     return result
 

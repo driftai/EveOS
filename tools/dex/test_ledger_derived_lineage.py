@@ -84,7 +84,6 @@ class DerivedLineage(unittest.TestCase):
             packet = fx.base / label
             advance_draft(fx.root,prior,sha(prior),'HEAD',packet,**kwargs)
             return packet / 'identity-ledger-draft.json'
-
         def retain(label, prior, **kwargs):
             path = take(label,prior,**kwargs)
             row = next(r for r in json.loads(path.read_bytes())['records'] if r['id']==uid)
@@ -231,12 +230,15 @@ class DerivedLineage(unittest.TestCase):
         reconcile_branches(fx.root,*paths,'HEAD',partial_out,input_pins=options[-1],branch_steps=outer_steps[:1])
         partial=assess_merge_packet(fx.root,partial_out,sha(partial_out / 'summary.json'),paths,options[-1],
                                     outer_steps[:1],allow_partial=True)
-        self.assertEqual(partial['comparisonScope'],'VERIFIED_PARTIAL_MERGE_REPLAY')
-        self.assertEqual(partial['historicalCoverage'],{'left':'VERIFIED_REPLAY','right':'LEGACY_ENDPOINT_ONLY'})
+        self.assertEqual((partial['comparisonScope'],partial['historicalCoverage']),('VERIFIED_PARTIAL_MERGE_REPLAY',{'left':'VERIFIED_REPLAY','right':'LEGACY_ENDPOINT_ONLY'}))
         self.assertNotIn(('right',),{tuple(s['side'] for s in proof['scope']) for proof in partial['lifecycleSteps']})
         self.assertEqual(partial['qualification'],'NOT_QUALIFIED')
         pins=(sha(base_file),sha(out / 'identity-ledger-draft.json'))
+        self.assertEqual(partial['verifiedReplayTips'],{'left':inner_commit})
         self.assertIn(moved,cohort_presence_inputs(None,partial,*pins))
+        forged=dict(partial,lifecycleSteps=[dict(p,scope=[dict(p['scope'][0],tip=partial['lifecycleSteps'][-1]['parents'][0]),*p['scope'][1:]]) if p['scope'] else p for p in partial['lifecycleSteps']])
+        self.assertNotEqual(partial['lifecycleSteps'][-1]['parents'][0],inner_commit)
+        self.assertFalse(cohort_presence_inputs(None,forged,*pins))
         self.assertFalse(cohort_lifecycle_events(partial,*pins))
         ledger_path = out / 'identity-ledger-draft.json'
         db_path = fx.base / 'derived-registry.sqlite3'
@@ -246,7 +248,6 @@ class DerivedLineage(unittest.TestCase):
             self.assertEqual(registry.execute('SELECT parent FROM parent_ids WHERE child=? ORDER BY parent',(uid,)).fetchall(),
                              [(p,) for p in expected_parents])
             self.assertEqual(registry.execute('SELECT authority FROM evidence').fetchall(),[('PRODUCER_DRAFT',)])
-
         descendant_path='tools/demo/descendant.js'
         fx.write(descendant_path,b'export const distant = 11;\n')
         fx.git('add','--',descendant_path)
@@ -267,7 +268,6 @@ class DerivedLineage(unittest.TestCase):
         self.assertIn('declared-lineage-peer',candidates[b])
         self.assertNotIn(ids['docs/README.md'],candidates)
         self.assertEqual(plan['qualification'],'NOT_QUALIFIED')
-
         parent_path = 'tools/demo/a.js'
         fx.git('rm','-q','--',parent_path)
         fx.git('commit','-qm','Retire a declared parent while retaining the child')
