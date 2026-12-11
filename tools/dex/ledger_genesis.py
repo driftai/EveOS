@@ -141,7 +141,7 @@ def simple_branch_birth(row, chain, object_at, label):
     return start
 
 
-def require_continuous_branch_path(repo, row, start, stop, chain, object_at, label):
+def require_continuous_branch_path(repo, row, start, stop, chain, object_at, label, *, allow_merges=False):
     if stop==start:
         return
     path = row['path']
@@ -149,7 +149,7 @@ def require_continuous_branch_path(repo, row, start, stop, chain, object_at, lab
                   start+'..'+stop,'--',':(literal)'+path).decode().splitlines()
     for rev in changes:
         obj = object_at(rev,path)
-        if rev not in chain or not chain[rev][1] or not obj or obj[0]!=row['mode']:
+        if (not allow_merges and (rev not in chain or not chain[rev][1])) or not obj or obj[0]!=row['mode']:
             raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
 
 
@@ -161,15 +161,15 @@ def verify_established_active_paths(repo, base, branches):
         tip = draft['commit']
         changed = set(git(repo,'log','--format=','--name-only','-z','--no-renames','--full-history',
                           '--diff-merges=separate',common+'..'+tip).decode('utf-8').split('\0'))
-        retained = [row for row in draft['records'] if row['state']=='active' and
-                    row['path'] in changed and
-                    (row['path'],row['mode'])==(original.get(row['id'],{}).get('path'),
-                                                original.get(row['id'],{}).get('mode'))]
-        if retained:
-            chain = branch_history(repo,common,tip,'Established active')
-            for row in retained:
-                require_continuous_branch_path(repo,row,common,tip,chain,
-                    lambda rev,path:path_object(repo,rev,path),'Established active')
+        for row in draft['records']:
+            prior = original.get(row['id'])
+            if prior is None or row['state']!='active':
+                continue
+            if (row['path'],row['mode'])!=(prior['path'],prior['mode']):
+                raise ValueError('Established identity move or mode change needs explicit lineage review: '+row['id'])
+            if row['path'] in changed:
+                require_continuous_branch_path(repo,row,common,tip,None,
+                    lambda rev,path:path_object(repo,rev,path),'Established active',allow_merges=True)
 
 
 def branch_active_birth_proofs(repo, base, branches):

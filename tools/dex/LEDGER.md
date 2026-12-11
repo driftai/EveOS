@@ -15,7 +15,10 @@ parents of the candidate merge, and preserves recorded IDs for compatible
 changes. A competing revision, colliding birth, missing reserved ID, changed
 ancestry or novel object in the merger requires explicit review. An established
 active identity continuing at the same path and mode must also have continuous
-Git history; removing and recreating the path is not continuity, even with identical bytes. The output
+Git history; removing and recreating the path is not continuity, even with identical bytes.
+Nested history can retain an established identity only when all touched states
+preserve its path and mode. An endpoint move or mode change remains held for
+explicit lineage review in the merge route; single-edge draft move semantics remain unchanged. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
 partial or conflicting directory. There is no automatic issuance.
