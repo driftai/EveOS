@@ -59,6 +59,27 @@ class Contracts(unittest.TestCase):
             with self.subTest(body=body[:50]):
                 self.assertIsNone(inspect(body))
 
+    def test_written_projection_abstains_on_rebinding_escape_or_dynamic_keys(self):
+        from advisory_source import written_row_projection
+        owner=b'def inspect_rows(): return {}\n'
+        source=(b'from owner import inspect_rows as collect\ndef use(enabled):\n    if enabled:\n'
+                b'        result = collect()\n        return {row["id"] for row in result["rows"]}\n')
+        check=lambda text:written_row_projection(owner,text,'owner','inspect_rows','use')
+        hit=check(source)
+        self.assertEqual((hit['keys'],hit['callLine'],hit['projectionLine']),(['rows','id'],4,5))
+        self.assertFalse(hit['semanticCompatibilityEstablished'])
+        self.assertEqual(check(source.replace(b'{row["id"]',b'[row["id"]').replace(b'["rows"]}',b'["rows"]]'))['keys'],['rows','id'])
+        for old,new in ((b'result["rows"]',b'result[key]'),(b'row["id"]',b'row[key]'),
+                        (b'row["id"]',b'other["id"]'),(b'["rows"]}',b'["rows"] if row}'),
+                        (b'result =',b'collect = other\n        result ='),
+                        (b'        return',b'        consume(result)\n        return'),
+                        (b'for row in',b'for row, unused in'),
+                        (b'        result = collect()',b'        consume(result)\n        result = collect()'),
+                        (b'        return',b'        result = other()\n        return')):
+            with self.subTest(old=old,new=new):
+                self.assertIsNone(check(source.replace(old,new)))
+        self.assertIsNone(written_row_projection(owner+owner,source,'owner','inspect_rows','use'))
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

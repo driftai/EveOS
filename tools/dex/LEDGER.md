@@ -112,7 +112,10 @@ reported as unavailable; a hint is not a carried result or an admission.
 On regeneration, supply the exact `--prior-ledger` and
 `--prior-scorecard DIRECTORY SHA256` to retain these historical hints for
 unchanged cells. This preserves known pending review paths without carrying
-current results. If the predecessor scorecard was not supplied, provenance
+current results. Review the existing qualification `--plan` before augmenting
+it with every graph candidate: an unverified evidence hint is not a confirmed
+contract change. This does not replace any mandatory gate. If the predecessor
+scorecard was not supplied, provenance
 is reported as not supplied rather than presumed unchanged. Impact reports
 mark the historical analyzer unverified when the prior graph is rebuilt;
 a rebuilt graph cannot establish that the historical analyzer was unchanged. A verified

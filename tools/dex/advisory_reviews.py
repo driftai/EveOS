@@ -285,8 +285,8 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
     claim=json.loads(raw,object_pairs_hook=unique_fields)
     revisions={row['path']:row['revision'] for row in cells}
     fields={'schema','commit','tree','revisions','owner','consumer','symbol','caller'}
-    require(isinstance(claim,dict) and fields<=claim.keys()<=fields|{'compareDecoderPolicy'}
-            and type(claim.get('compareDecoderPolicy',False)) is bool
+    require(isinstance(claim,dict) and fields<=claim.keys()<=fields|{'compareDecoderPolicy','observeRowProjection'}
+            and all(type(claim.get(k,False)) is bool for k in ('compareDecoderPolicy','observeRowProjection'))
             and claim['schema']=='eveos.dex.delegation-premise.v1'
             and (claim['commit'],claim['tree'],claim['revisions'])==(commit,tree,revisions),
             'Delegation must bind the exact snapshot and cells')
@@ -311,6 +311,9 @@ def compare_delegation(repo, root, proofs, premise_path, cells, commit, tree):
     if claim.get('compareDecoderPolicy'):
         from advisory_source import written_json_decoder_comparison
         supplemental['decoderComparison']=written_json_decoder_comparison(consuming,caller,target,symbol)
+    if claim.get('observeRowProjection'):
+        from advisory_source import written_row_projection
+        supplemental['writtenResultProjection']=written_row_projection(target,consuming,PurePosixPath(owner).stem,symbol,caller)
     return dict(result='WRITTEN_DELEGATION' if lines else 'UNKNOWN',
                 owner=owner,consumer=consumer,symbol=symbol,caller=caller,
                 lines=lines,premiseEvidence=proof,

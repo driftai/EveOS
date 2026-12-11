@@ -22,6 +22,77 @@ MAX_LITERALS = 96
 DEPRECATION = re.compile(r'^\s*(?:(?:/\*+|\*|//)\s*@deprecated\b|@(?:warnings\.)?deprecated\b)',re.I)
 
 
+def written_row_projection(owner_raw, raw, module, symbol, caller):
+    """Recognize one literal row projection, not return schema or runtime semantics."""
+    from relationships import python_binding_obscured
+    if max(len(raw),len(owner_raw))>262144 or '.' in caller:
+        return None
+    try:
+        tree=ast.parse(raw)
+        owner_defs=ast.parse(owner_raw).body
+    except (SyntaxError,ValueError,RecursionError):
+        return None
+    funcs=[x for x in tree.body if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef))
+           and x.name==caller and not x.decorator_list]
+    if len(funcs)!=1:
+        return None
+    fn=funcs[0]
+    if sum(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==symbol
+           for node in owner_defs)!=1:
+        return None
+    names=[(node,alias.asname or symbol) for node in tree.body
+           if isinstance(node,ast.ImportFrom) and node.level==0 and node.module==module and node.lineno<fn.lineno
+           for alias in node.names if alias.name==symbol]
+    if len(names)!=1 or python_binding_obscured(tree,names[0][1],names[0][0]):
+        return None
+    local=names[0][1]
+    suites=[fn.body]
+    owners=[]
+    while suites:
+        suite=suites.pop()
+        for stmt in suite:
+            if isinstance(stmt,ast.If):
+                suites.extend((stmt.body,stmt.orelse))
+            if (isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name)
+                    and isinstance(stmt.value,ast.Call) and isinstance(stmt.value.func,ast.Name) and stmt.value.func.id==local):
+                owners.append((suite,stmt))
+    if len(owners)!=1:
+        return None
+    suite,owner=owners[0]
+    result=owner.targets[0]
+    if any(isinstance(x,(ast.Global,ast.Nonlocal)) and result.id in x.names for x in ast.walk(fn)):
+        return None
+    uses=[x for x in ast.walk(fn) if isinstance(x,ast.Name) and x.id==result.id and x is not result]
+    if len(uses)!=1 or not isinstance(uses[0].ctx,ast.Load):
+        return None
+    for stmt in suite[suite.index(owner)+1:]:
+        if not isinstance(stmt,(ast.Assign,ast.Return)):
+            continue
+        value=stmt.value
+        if not isinstance(value,(ast.ListComp,ast.SetComp)) or len(value.generators)!=1:
+            continue
+        gen=value.generators[0]
+        if (gen.ifs or gen.is_async or not isinstance(gen.target,ast.Name)
+                or gen.target.id==result.id):
+            continue
+        def literal_index(node, base):
+            return (node.slice.value if isinstance(node,ast.Subscript)
+                    and isinstance(node.ctx,ast.Load) and node.value is base
+                    and isinstance(node.slice,ast.Constant) and type(node.slice.value) is str else None)
+        group=literal_index(gen.iter,uses[0])
+        leaf=value.elt
+        base=leaf.value if isinstance(leaf,ast.Subscript) else None
+        field=(literal_index(leaf,base) if isinstance(base,ast.Name)
+               and isinstance(base.ctx,ast.Load) and base.id==gen.target.id else None)
+        if group is not None and field is not None:
+            from pathlib import Path
+            return dict(state='WRITTEN_LITERAL_ROW_PROJECTION',keys=[group,field],
+                        callLine=owner.value.lineno,projectionLine=value.lineno,
+                        evaluatorInputs={name:sha(Path(__file__).with_name(name).read_bytes())
+                                         for name in ('advisory_source.py','relationships.py')},
+                        runtimeBindingEstablished=False,semanticCompatibilityEstablished=False)
+    return None
+
 def written_json_decoder_policy(raw, callable_name):
     """Describe one explicitly spelled json.loads call, never execute a decoder."""
     if len(raw)>262144:
