@@ -173,7 +173,6 @@ class ProducerScopeRulesTest(unittest.TestCase):
         exact[reader]['oid']='0'*40
         self.assertEqual(scope()['readers'],{})
 
-
 class ProducerBatchTest(unittest.TestCase):
     def setUp(self):
         fixture=test_dex.GenesisContract()
@@ -290,7 +289,6 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertEqual(actual[kind]['semanticSource']['packetSha256'],pin)
         self.assertEqual(actual['test-vitality']['disposition'],'UNRESOLVED')
         self.assertEqual(result['independentlyAdmittedCellsAdded'],0)
-
     def test_partial_run_resumes_into_native_registry_without_promoting_holds(self):
         partial=self.execute(max_batches=1)
         self.assertFalse(partial['complete'])
@@ -299,18 +297,21 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertTrue(completed['complete'])
         self.assertEqual(completed['obligationsStillMissing'],0)
         self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
-        self.assertEqual(completed['dispositionsByClause']['categorization']['READY_FOR_REVIEW'],2)
-        self.assertEqual(completed['dispositionsByClause']['structural-hygiene']['READY_FOR_REVIEW'],2)
+        # The fixture catalog's owner is pinned; the current qualification adapter is not.
+        for kind in ('categorization','structural-hygiene'):
+            ready={cell['path'] for row in completed['packets'] for cell in
+                   json.loads((self.output/row['path']/'packet.json').read_bytes())['cells']
+                   if cell['clauses'][kind]['disposition']=='READY_FOR_REVIEW'}
+            self.assertEqual(ready,{'tools/fixtures/catalog.json'})
         self.assertEqual(completed['dispositionsByClause']['dead-code']['UNRESOLVED'],completed['activeCells'])
         new=build(self.repo,self.head,self.ledger,sha(self.ledger.read_bytes()),self.root/'updated.sqlite3',
                   producer_runs=[(self.output,completed['producerManifestSha256'])])
         self.assertEqual(new['unassessedClauses'],0)
-        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],4)
+        self.assertEqual(new['producerClauses']['READY_FOR_REVIEW'],2)
         self.assertEqual(new['independentlyAdmittedCells'],0)
         replay=self.execute()
         self.assertFalse(any(row['created'] for row in replay['packets']))
         self.assertEqual(replay['producerManifestSha256'],completed['producerManifestSha256'])
-
     def test_refuses_tampered_shard_and_different_inputs(self):
         self.execute(max_batches=1)
         with self.assertRaisesRegex(ValueError,'binding differs'):
@@ -321,7 +322,6 @@ class ProducerBatchTest(unittest.TestCase):
         scope.write_bytes(canonical(data))
         with self.assertRaisesRegex(ValueError,'hash mismatch'):
             self.execute()
-
     def test_pinned_sample_resumes_and_leaves_outside_obligations_missing(self):
         selected=['tools/fixtures/catalog.json','tools/dex/producer_methods.py']
         run=self.execute(cells=selected)
