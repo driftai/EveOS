@@ -106,10 +106,10 @@ def synchronized_asset_references(base, files, root=ROOT):
 # ordinary fallback until their ownership and test coverage have been reviewed.
 DEX_TOOLS = frozenset('advisory_reviews assessment awareness calibration cell_review cell_review_policy classification cohort_admission cohort_packet clause_bounds clause_evidence context_assessment '
                       'dex discovery documentation_observations flow_evidence identity index_admission interconnectivity invalidation '
-                      'js_measurement ledger ledger_genesis registry relationships renewal review_pack review_pack_measurement review_workbench '
+                      'js_measurement ledger ledger_genesis qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
                       'role_obligations scorecard snapshot structural_measurement taxonomy workbench'.split())
 DEX_TESTS = frozenset('advisory assessment awareness calibration cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery flow_evidence '
-                      'interconnectivity js_measurement ledger review_pack review_workbench structural_measurement workbench'.split())
+                      'interconnectivity js_measurement ledger qualification_evidence review_pack review_workbench structural_measurement workbench'.split())
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/test_cache_renewal.cjs'})

@@ -124,7 +124,8 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/ledger.py','tools/dex/LEDGER.md'],'fixture')
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
-        for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py'):
+        for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py',
+                     'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py'):
             with self.subTest(path=path):
                 gates,metadata = runner.affected_plan_for_files([path],'fixture')
                 self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
@@ -159,6 +160,7 @@ class TimedQualificationTests(unittest.TestCase):
         _, metadata = runner.affected_plan_for_files([audio, loader, settings], 'fixture')
         scope = {row['id']:row['inputs'] for row in metadata['additionalFixtureEvidenceRequired']}
         self.assertEqual(scope, {'storage.browser.selection-store':sorted([audio,loader]),
+                                 'storage.browser.selection-native':sorted([audio,loader]),
                                  'storage.browser.core-persist':[loader], 'storage.browser.settings':[settings]})
 
     def test_graph_augmentation_requires_bound_clean_trees(self):
