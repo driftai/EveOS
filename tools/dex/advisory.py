@@ -95,8 +95,9 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     count=pending_count=0
     for row in rows:
         old=view.rows.get(row['id'])
-        if old is None or cohort_object(old)!=cohort_object(row):
+        if old is None:
             continue
+        revised=cohort_object(old)!=cohort_object(row)
         for kind,clause in row['clauses'].items():
             carried=[]
             current_key=cohort_hint_key(clause.get('producerCohort',{}))
@@ -107,6 +108,9 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
                       'disposition','observedUnits','runtimeObservedUnits','reassessmentInputs') if key in previous}
                 change=changes.get((row['id'],kind,cohort_hint_key(previous)),{})
                 pending=previous.get('pendingChanges',{})
+                if revised and not any(pending.values()):
+                    continue
+                subject_state=('REVISED_SUBJECT_REVIEW_REQUIRED' if old['path']==row['path'] else 'MOVED_SUBJECT_REVIEW_REQUIRED')
                 inputs=previous.get('reassessmentInputs') or {}
                 paths=set(inputs.get('assessmentPaths',()))|{path for values in inputs.get('runtimePaths',{}).values() for path in values}
                 lifecycle=sorted(set(pending.get('presenceInputs',()))|interrupted.intersection(paths))
@@ -118,6 +122,8 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
                 hint.update(sourceCommit=previous.get('sourceCommit',view.commit),
                             sourceScorecardSha256=previous.get('sourceScorecardSha256',pin),
                             state='HISTORICAL_REVIEW_HINT_ONLY',wholeAssessmentCarried=False,
+                            sourceSubject=previous.get('sourceSubject',dict(path=old['path'],revision=old['revision'],mode=old.get('mode'))),
+                            subjectState=subject_state if revised else previous.get('subjectState','UNCHANGED_SUBJECT'),
                             pendingChanges=dict(assessmentInputs=assessment,presenceInputs=lifecycle,
                                                 runtimeInputs={digest:sorted(paths) for digest,paths in sorted(runtime.items())}))
                 carried.append(hint)
@@ -161,6 +167,7 @@ def include_historical_cohort_dependencies(view, result):
                     | ({'historical-assessment-input:'+kind} if assessment else set())
                     | ({'historical-runtime-input:'+kind} if runtime else set()))
                 rechecks.append(dict(id=cid,path=path,clause=kind,scopeFingerprint=inputs['scopeFingerprint'],
+                    historicalSubjectState=cohort.get('subjectState','UNCHANGED_SUBJECT'),
                     changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False))
     return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
                 historicalCohortRechecks=rechecks,historicalCohortProvenanceUnavailable=unavailable)

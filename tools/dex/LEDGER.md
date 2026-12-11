@@ -110,6 +110,9 @@ retirement or restoration of a bound input persists as a review reason
 distinct from an endpoint object change. Narrower or unresolved successor
 producer scopes do not discard outstanding historical scopes. Equivalent
 input hints can be deduplicated, but a producer result does not close review.
+A revised or relocated subject with the same known draft identity retains only
+already-pending historical responsibilities, marked as requiring subject review.
+This does not qualify move continuity or rebind old measurements to the new source.
 
 Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
 --ref COMMIT --out DIRECTORY` to replay one committed parent edge into an

@@ -333,6 +333,23 @@ class ForwarderScopeTest(unittest.TestCase):
             next_stage=preview_current(repo,tip_card,sha((tip_card/'summary.json').read_bytes()),tip_ledger)
             self.assertTrue(any(x['path']=='gamma.py' and x['changedAssessmentInputs']==['state_owner.py']
                                 for x in next_stage['historicalCohortRechecks']))
+            # E: revision of the assessed subject itself does not discharge the old pending responsibility.
+            (repo/'state_owner.py').write_text(pure,encoding='utf-8')
+            (repo/'gamma.py').write_text(samples['gamma.py']+'# Subject revision\n',encoding='utf-8')
+            git(repo,'add','state_owner.py','gamma.py')
+            git(repo,'commit','-qm','Revise subject without resolving owner obligation')
+            revised,revised_tree,revised_entries=snapshot(repo)
+            revised_ledger=root/'revised-ledger.json'
+            revised_ledger.write_bytes(canonical(seed(revised,revised_tree,revised_entries,identities)))
+            revised_card=root/'revised-card'
+            run(repo,revised,revised_ledger,revised_card,advisory=True,prior_path=tip_ledger,
+                prior_scorecard_binding=(tip_card,sha((tip_card/'summary.json').read_bytes())))
+            subject=View(repo,revised,revised_card).rows[identities['gamma.py']]
+            stale,=subject['clauses']['dup-code']['historicalProducerCohorts']
+            self.assertEqual(stale['subjectState'],'REVISED_SUBJECT_REVIEW_REQUIRED')
+            self.assertNotEqual(stale['sourceSubject']['revision'],subject['revision'])
+            self.assertIn('state_owner.py',stale['pendingChanges']['assessmentInputs'])
+            self.assertFalse(stale['wholeAssessmentCarried'])
 
 class SharedPythonSourceShapeTests(unittest.TestCase):
     def test_shared_shape_preserves_separate_sensors_and_compile_guard(self):
