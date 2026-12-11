@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -225,8 +226,14 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
 
 
 def self_test():
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    evidence = EVIDENCE/f'self-test-{stamp}'; evidence.mkdir(parents=True)
+    # Synthetic control logs need repo-relative paths during the check,
+    # but are not durable qualification evidence.
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='self-test-scratch-', dir=EVIDENCE) as scratch:
+        return _self_test(Path(scratch))
+
+
+def _self_test(evidence):
     sleeper = lambda label, resource=(), code=0, depends=(): gate(label,
         [sys.executable, '-c', f'import time; time.sleep(.12); raise SystemExit({code})'],
         resource, depends, 'pure')
