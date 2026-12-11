@@ -202,7 +202,7 @@ class ProducerBatchTest(unittest.TestCase):
         self.release.write_bytes(canonical(dict(schema='eveos.timed-qualification.v3',profile='release',
             releaseEligible=True,status='PASS',reusedChecks=0,expectedGates=1,executedChecks=1,observedGates=1,skippedChecks=[],
             coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),qualificationScope='full-release',
-            dependencyClosureComplete=True,inputSourceStable=True,gates=[dict(gate='fixture-gate',status='PASS',execution='executed',exitCode=0)],
+            dependencyClosureComplete=True,inputSourceStable=True,gates=[dict(gate='fixture-gate',status='PASS',execution='executed',exitCode=0,dependencies=[])],
             inputSourceMaterial=dict(head=head,tree=tree,status=[],workingChanges={}))))
         self.release_pin=sha(self.release.read_bytes())
         self.output=self.root/'producer'

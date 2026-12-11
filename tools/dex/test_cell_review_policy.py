@@ -390,7 +390,7 @@ class NativeProducerFixtureEvidence(unittest.TestCase):
             observedGates=1,qualificationScope='full-release',dependencyClosureComplete=True,
             coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
             inputSourceMaterial=dict(head=commit,tree=tree,status=[],workingChanges={}),
-            gates=[dict(gate='example',status='PASS',execution='executed',exitCode=0,qualificationNpmScript='example')])
+            gates=[dict(gate='example',status='PASS',execution='executed',exitCode=0,dependencies=[],qualificationNpmScript='example')])
 
         def verify(name, markers=None):
             folder=f.base/name

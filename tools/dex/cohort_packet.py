@@ -39,23 +39,23 @@ def text(value):
     return isinstance(value,str) and 8<=len(value.strip())<=2400
 
 def qualified_release(raw, commit, tree, manifest):
-    receipt = json.loads(raw,object_pairs_hook=unique_fields)
-    source = receipt.get('inputSourceMaterial',{})
-    gates = receipt.get('gates',[])
-    names, required = [row['gate'] for row in gates], {row['id'] for row in manifest['gates']}
-    require(manifest.get('schema')=='eveos.qualification-manifest.v3' and set(names)==required
-            and len(required)==len(manifest['gates']) and receipt.get('coverageManifestIdentity')==sha(canonical(manifest).rstrip(b'\n'))
+    receipt=json.loads(raw,object_pairs_hook=unique_fields)
+    source,gates=receipt.get('inputSourceMaterial',{}),receipt.get('gates',[])
+    required={row['id']:row.get('dependsOn',[]) for row in manifest['gates']}
+    position,n={row['gate']:i for i,row in enumerate(gates)},len(required)
+    counts=tuple(receipt.get(key) for key in ('expectedGates','observedGates','executedChecks','reusedChecks'))
+    require(manifest.get('schema')=='eveos.qualification-manifest.v3' and position.keys()==required.keys()
+            and n>0 and len(gates)==n==len(manifest['gates']) and all(type(c) is int for c in counts) and counts==(n,n,n,0)
+            and receipt.get('coverageManifestIdentity')==sha(canonical(manifest).rstrip(b'\n'))
             and receipt.get('schema')=='eveos.timed-qualification.v3' and receipt.get('profile') in ('verify','release')
             and receipt.get('qualificationScope')=='full-release' and receipt.get('releaseEligible') is True
-            and receipt.get('status')=='PASS' and receipt.get('dependencyClosureComplete') is True
-            and receipt.get('reusedChecks')==0 and receipt.get('skippedChecks')==[] and receipt.get('inputSourceStable') is True
-            and len(set(names))==len(gates)==receipt.get('expectedGates')==receipt.get('observedGates')==receipt.get('executedChecks')>0
-            and all(row['status']=='PASS' and row.get('execution')=='executed' and type(row.get('exitCode')) is int
-                    and row['exitCode']==0 for row in gates)
-            and (source.get('head'),source.get('tree'))==(commit,tree) and source.get('status')==[] and source.get('workingChanges')=={},
+            and receipt.get('status')=='PASS' and receipt.get('dependencyClosureComplete') is True and receipt.get('skippedChecks')==[]
+            and receipt.get('inputSourceStable') is True and tuple(source.get(k) for k in ('head','tree','status','workingChanges'))==(commit,tree,[],{})
+            and all(row['status']=='PASS' and row.get('execution')=='executed' and type(row.get('exitCode')) is int and row['exitCode']==0
+                    and isinstance(row.get('dependencies'),list) and row['dependencies']==required[row['gate']]
+                    and all(position.get(dep,n)<position[row['gate']] for dep in row['dependencies']) for row in gates),
             'Release evidence is not fresh, complete and bound to the cohort source')
-    return names
-
+    return list(position)
 
 class CohortSource:
     """Share one verified immutable snapshot between packets in a batch run."""

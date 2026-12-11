@@ -244,7 +244,7 @@ class DiscoveryTests(unittest.TestCase):
         from qualification_evidence import sha
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture')])
         head,tree='1'*40,'2'*40
-        gate=dict(gate='fixture',status='PASS',execution='executed',exitCode=0)
+        gate=dict(gate='fixture',status='PASS',execution='executed',exitCode=0,dependencies=[])
         source=dict(head=head,tree=tree,status=[],workingChanges={})
         report=dict(schema='eveos.timed-qualification.v3',profile='release',qualificationScope='full-release',
                     status='PASS',releaseEligible=True,reusedChecks=0,skippedChecks=[],expectedGates=1,
@@ -255,9 +255,23 @@ class DiscoveryTests(unittest.TestCase):
                 dict(gates=[dict(gate,execution='not-executed',exitCode=None)]),
                 dict(gates=[dict(gate,exitCode=False)]),dict(gates=[dict(gate,exitCode=1)]),
                 dict(inputSourceStable=False),dict(dependencyClosureComplete=False),dict(observedGates=0),
-                dict(qualificationScope='partial'),dict(inputSourceMaterial=dict(source,status=[' M source.py']))):
+                dict(qualificationScope='partial'),dict(inputSourceMaterial=dict(source,status=[' M source.py'])),
+                dict(expectedGates=True,observedGates=True,executedChecks=True,reusedChecks=False),
+                dict(expectedGates=1.0),dict(gates=[dict(gate,dependencies=['fixture'])])):
             with self.subTest(variant=variant), self.assertRaisesRegex(ValueError,'is not fresh'):
                 qualified_release(canonical(dict(report,**variant)),head,tree,manifest)
+        cycle=dict(manifest,gates=[dict(id='fixture',dependsOn=['fixture'])])
+        contradictory=dict(report,gates=[dict(gate,dependencies=['fixture'])],
+                           coverageManifestIdentity=sha(canonical(cycle).rstrip(b'\n')))
+        with self.assertRaisesRegex(ValueError,'is not fresh'):
+            qualified_release(canonical(contradictory),head,tree,cycle)
+        chain=dict(manifest,gates=[dict(id='fixture',dependsOn=[]),dict(id='second',dependsOn=['fixture'])])
+        completed=dict(report,expectedGates=2,observedGates=2,executedChecks=2,
+                       gates=[gate,dict(gate,gate='second',dependencies=['fixture'])],
+                       coverageManifestIdentity=sha(canonical(chain).rstrip(b'\n')))
+        self.assertEqual(qualified_release(canonical(completed),head,tree,chain),['fixture','second'])
+        with self.assertRaisesRegex(ValueError,'is not fresh'):
+            qualified_release(canonical(dict(completed,gates=completed['gates'][::-1])),head,tree,chain)
 
     def test_pinned_git_snapshot_combines_commit_and_tree_without_changing_inventory(self):
         from snapshot import git

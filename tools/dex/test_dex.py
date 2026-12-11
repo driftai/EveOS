@@ -91,7 +91,7 @@ class GenesisContract(unittest.TestCase):
             observedGates=1,qualificationScope='full-release',dependencyClosureComplete=True,inputSourceStable=True,
             coverageManifestIdentity=sha(canonical(manifest).rstrip(b'\n')),
             inputSourceMaterial=dict(head=commit,tree=tree,status=[],workingChanges={}),
-            gates=[dict(gate='fixture-check',status='PASS',execution='executed',exitCode=0)])))
+            gates=[dict(gate='fixture-check',status='PASS',execution='executed',exitCode=0,dependencies=[])])))
         packet=prepare(self.root,commit,ledger_path,plan_path,scope_dir,release)
         self.assertEqual(packet['readyForReviewCells'],1)
         packet_pin=sha((scope_dir/'packet.json').read_bytes())
