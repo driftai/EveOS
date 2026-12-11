@@ -13,6 +13,7 @@ from cell_registry import SCHEMA
 from cell_review import canonical, sha
 from documentation_observations import UNIT
 from registry import build, connect_readonly
+from snapshot import Entry
 
 
 class BulkAssessmentTest(unittest.TestCase):
@@ -56,7 +57,8 @@ class BulkAssessmentTest(unittest.TestCase):
         (self.scorecard/'summary.json').write_bytes(summary)
         self.registry_pin = sha(self.source.read_bytes())
         self.score_pin = sha(summary)
-        fake = patch('bulk_assessment.git', side_effect=lambda repo,*args: tree.encode() if args[-1].endswith('^{tree}') else commit.encode())
+        entries=[Entry(row[1],row[3],'blob',row[2],12) for row in cells]
+        fake = patch('bulk_assessment.snapshot', return_value=(commit,tree,entries))
         self.addCleanup(fake.stop)
         fake.start()
 
@@ -106,6 +108,24 @@ class BulkAssessmentTest(unittest.TestCase):
             self.assertEqual(second[:3],first[:3])
             self.assertNotEqual(first[3],second[3])
         self.assertEqual(result(previous,'c'),result(current,'c'))
+
+    def test_file_use_candidate_never_represents_execution_or_displaces_producer(self):
+        path,revision='a.md','c'*40
+        proof=dict(state='REGISTERED_NOT_EXECUTION',path=path,revision=revision,fixture='demo',role='declared-source')
+        with patch('bulk_assessment.declared_file_uses',return_value={path:[proof]}):
+            report=self.run_bulk()
+            self.assertEqual(report['wholeClauseDecisionsAdded'],0)
+            self.assertEqual(report['clauses']['dead-file']['bulk'],{'CANDIDATE':1,'UNRESOLVED':2})
+            with closing(connect_readonly(self.output)) as db:
+                body,units=db.execute("""SELECT body,measured_units FROM bulk_witnesses JOIN bulk_clause_evidence
+                    ON digest=witness_sha256 WHERE cell='a' AND clause='dead-file'""").fetchone()
+                self.assertEqual(units,0)
+                self.assertEqual(json.loads(body)['candidates'],[dict(method='source-bound-file-use',**proof)])
+                self.assertEqual(db.execute("SELECT bulk_status FROM assessment_obligations WHERE cell='a' AND "
+                                             "clause='structural-hygiene'").fetchone()[0],'PRODUCER_PACKET')
+            with self.assertRaisesRegex(ValueError,'current revision or method'):
+                with patch('bulk_assessment.declared_file_uses',return_value={path:[dict(proof,path='same-blob.md')]}):
+                    self.run_bulk()
 
     def test_backlink_witnesses_require_both_revisions_and_deduplicate_sources(self):
         artifact='documentation-file-links.json'

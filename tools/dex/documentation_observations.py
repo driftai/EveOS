@@ -48,6 +48,7 @@ SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 
 def document_lines(lines, *, command_examples=False, only_fences=None):
     fence = None
+    pending = []
     language = ''
     comment = False
     raw_html = None
@@ -57,8 +58,13 @@ def document_lines(lines, *, command_examples=False, only_fences=None):
         if fence:
             if match and match[1][0]==fence[0] and len(match[1])>=len(fence) and not line[match.end():].strip():
                 fence = None
+                yield from pending
+                pending.clear()
             elif command_examples and language in (COMMAND_FENCES if only_fences is None else only_fences):
-                yield number,line
+                if only_fences is None:
+                    yield number,line
+                else:
+                    pending.append((number,line))
             continue
         if comment:
             comment = line.rfind('<!--') > line.rfind('-->')

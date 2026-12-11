@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import PurePosixPath
 from clause_evidence import require, canonical, sha
-from snapshot import git
+from snapshot import blob_prefixes, git
 
 TOKEN = re.compile(r'[A-Za-z0-9_./:@=+-]+')
 SCRIPT = re.compile(r'[A-Za-z0-9_.:-]+')
@@ -99,7 +99,7 @@ def operator_invocations(lines, target, link_lines):
     """Recognize only direct written PowerShell recipes, not parameter validity or use."""
     from documentation_observations import ATX, document_lines
     for number,line in document_lines(lines,command_examples=True,only_fences={'powershell','pwsh'}):
-        if len(line)>4096:
+        if len(line)>4096 or (number>1 and lines[number-2].rstrip().endswith(chr(96))):
             continue
         command=line.split()
         if (len(command)<3 or len(command)%2==0 or not OPERATOR_SCRIPT.fullmatch(command[0])
@@ -114,6 +114,35 @@ def operator_invocations(lines, target, link_lines):
                and not any(ATX.match(item) for item in lines[point:number-1])]
         if links:
             yield dict(commandLine=number,linkLine=max(links),writtenOptions=[flag[1:] for flag in flags])
+
+
+def documented_operator_uses(repo, entries, documents, *, selected=None):
+    from documentation_observations import CAP, link_destinations, resolve_destination
+    regular={entry.path:entry for entry in entries if entry.mode in ('100644','100755')}
+    guides={}
+    for path,doc in sorted(documents.items()):
+        guide=regular.get(path)
+        if not guide or guide.oid!=doc['revision']:
+            continue
+        points=defaultdict(set)
+        for link in doc['links']:
+            target=regular.get(link['destination'])
+            if (target and target.path.endswith('.ps1') and (selected is None or selected==target.path)
+                    and link['result']=='PASS' and link['targetRevision']==target.oid):
+                points[target].add((link['line'],link['declared']))
+        if points:
+            guides[guide]=points
+    blobs=blob_prefixes(repo,guides,limit=CAP,prefix_lines=None) if guides else {}
+    result=defaultdict(list)
+    for guide,targets in guides.items():
+        lines=blobs.get(guide.oid,(None,))[0] or ()
+        links=set(link_destinations(lines))
+        for target,points in targets.items():
+            exact={line for line,value in points & links if resolve_destination(guide.path,value)[0]==target.path}
+            for command in operator_invocations(lines,target.path,exact):
+                result[target.path].append(dict(state='DOCUMENTED_OPERATOR_INVOCATION',guide=guide.path,
+                    guideRevision=guide.oid,path=target.path,revision=target.oid,**command))
+    return dict(result)
 
 
 def declared_file_uses(repo, commit, entries):
@@ -157,6 +186,6 @@ def declared_file_uses(repo, commit, entries):
         for role,paths in (('fixture-entry',[entry]),('declared-source',fixture['sources']),
                            ('declared-dependency',fixture['dependencies'])):
             for path in sorted(set(paths)&regular.keys()):
-                uses[path].append(dict(fixture=name,gate=gate,role=role,revision=regular[path],
+                uses[path].append(dict(fixture=name,gate=gate,role=role,path=path,revision=regular[path],
                     state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins))
     return dict(uses)

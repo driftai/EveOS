@@ -7,7 +7,7 @@ from advisory_search import rank, terms
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, scoped_memberships
 from invalidation import index, plan
-from snapshot import blob_prefixes, git, snapshot
+from snapshot import git, snapshot
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
 
@@ -121,33 +121,16 @@ class View:
                     scope='DECLARATIONS_ARE_NOT_EXECUTION; MISSING_EVIDENCE_IS_UNKNOWN')
 
     def operator_use(self,row,limit):
-        from documentation_observations import CAP, link_destinations, resolve_destination
-        from role_obligations import operator_invocations
+        from role_obligations import documented_operator_uses
         artifact='documentation-file-links.json'
         target=self._file_use_entries.get(row['path'])
         if (not target or target.mode not in ('100644','100755') or not target.path.endswith('.ps1')
                 or artifact not in self.summary['artifactHashes']):
             return []
         require(target.oid==row['revision'],'Operator target differs from the scorecard revision')
-        docs={}
-        for path,doc in json.loads(self.artifact(artifact),object_pairs_hook=unique_fields).items():
-            points={(link['line'],link['declared']) for link in doc['links'] if link['result']=='PASS'
-                    and (link['destination'],link['targetRevision'])==(target.path,target.oid)}
-            guide=self._file_use_entries.get(path)
-            if points and guide and guide.oid==doc['revision'] and guide.mode in ('100644','100755'):
-                docs[guide]=points
-        text=blob_prefixes(self.repo,docs,limit=CAP,prefix_lines=None) if docs else {}
-        result=[]
-        for guide,points in sorted(docs.items(),key=lambda item:item[0].path):
-            lines=text.get(guide.oid,(None,))[0] or ()
-            exact_points={line for line,value in points.intersection(link_destinations(lines))
-                          if resolve_destination(guide.path,value)[0]==target.path}
-            for command in operator_invocations(lines,target.path,exact_points):
-                result.append(dict(state='DOCUMENTED_OPERATOR_INVOCATION',guide=guide.path,
-                                   guideRevision=guide.oid,path=target.path,revision=target.oid,**command))
-                if len(result)>=limit:
-                    return result
-        return result
+        documents=json.loads(self.artifact(artifact),object_pairs_hook=unique_fields)
+        reports=documented_operator_uses(self.repo,self._file_use_entries.values(),documents,selected=target.path)
+        return reports.get(target.path,[])[:limit]
 
     def profile(self,key,limit):
         cid=self.identify(key)

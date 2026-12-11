@@ -249,6 +249,8 @@ class QualificationUseDeclarationsTests(unittest.TestCase):
             (['[Tool](ops/prepare.ps1)','```pwsh',command.replace('ops/','decoy/'),'```'],[1],False),
             (['[Tool](ops/prepare.ps1)','```pwsh',command+' -input duplicate','```'],[1],False),
             (['[Tool](ops/prepare.ps1)','```pwsh',command+' ; write','```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh','Write-Output '+chr(96),command,'```'],[1],False),
+            (['[Tool](ops/prepare.ps1)','```pwsh',command],[1],False),
             (['[Tool](ops/prepare.ps1)','```pwsh',command,'```'],[],False),
         ]
         for lines,links,eligible in cases:

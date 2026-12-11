@@ -70,7 +70,7 @@ def documentation_backlinks(documents, inventory):
     return {target:sorted(proofs.values(),key=lambda proof:proof['path']) for target,proofs in backlinks.items()}
 
 
-def project(row, groups, backlinks=()):
+def project(row, groups, backlinks=(), file_uses=()):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
     populations = defaultdict(dict)
@@ -85,6 +85,11 @@ def project(row, groups, backlinks=()):
         populations['documentation-vitality']['tracked-documentation-backlinks'] = dict(
             eligible=len(backlinks),beneficial=len(backlinks),adverse=0,unknown=0,dormant=0,complementary=0,excluded=0)
     candidates = {clause:list(items) for clause,items in groups.items()}
+    if file_uses:
+        require(all((use['path'],use['revision'])==(row['path'],row['revision']) and use['state'] in
+                    ('REGISTERED_NOT_EXECUTION','DOCUMENTED_OPERATOR_INVOCATION') for use in file_uses),
+                'Bulk file-use evidence is not bound to its current revision or method')
+        candidates['dead-file'] = [dict(method='source-bound-file-use',**use) for use in file_uses]
     if row['category'] != 'unclassified':
         candidates['categorization'] = [dict(method='native-classification',category=row['category'],
             functionalMemberships=row['functionalMemberships'])]

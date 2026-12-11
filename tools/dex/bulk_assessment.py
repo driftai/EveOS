@@ -13,7 +13,8 @@ from bulk_methods import NEXT_EVIDENCE, documentation_backlinks, group_index, pr
 from cell_review import CLAUSES, HEX, canonical, require, sha, unique_fields
 from cohort_packet import external
 from registry import connect_readonly
-from snapshot import git
+from role_obligations import declared_file_uses, documented_operator_uses
+from snapshot import snapshot
 
 SCHEMA = "eveos.dex.bulk-assessment.v1"
 MAX_REGISTRY_BYTES = 128 * 1024 * 1024
@@ -60,7 +61,7 @@ def load_json(raw):
     return json.loads(raw,object_pairs_hook=unique_fields)
 
 
-def scorecard_profiles(directory, pin, inventory):
+def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
     summary = load_json(pinned(directory/'summary.json',pin))
     require(summary.get('advisory',{}).get('schema')=='eveos.dex.advisory.v1',
             'Bulk assessment requires a native advisory scorecard')
@@ -69,10 +70,13 @@ def scorecard_profiles(directory, pin, inventory):
     require(sha(raw)==summary['cellRowsSha256'],'Scorecard cell artifact identities differ')
     groups = group_index(load_json(pinned(directory/'advisory-candidates.json',
         hashes['advisory-candidates.json'])),inventory.keys())
-    backlinks = {}
+    backlinks,documents = {},{}
     if 'documentation-file-links.json' in hashes:
         artifact = 'documentation-file-links.json'
-        backlinks = documentation_backlinks(load_json(pinned(directory/artifact,hashes[artifact])),inventory)
+        documents = load_json(pinned(directory/artifact,hashes[artifact]))
+        backlinks = documentation_backlinks(documents,inventory)
+    declarations=declared_file_uses(repo,commit,entries)
+    operator=documented_operator_uses(repo,entries,documents)
     results = {}
     for line in raw.splitlines():
         row = load_json(line)
@@ -80,7 +84,8 @@ def scorecard_profiles(directory, pin, inventory):
         actual = tuple(row[field] for field in ('path','revision','mode','subsystem','category'))
         require(cell not in results and inventory.get(cell)==actual,
                 'Bulk scorecard cell differs from the pinned draft inventory')
-        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()))
+        uses=(*declarations.get(row['path'],()),*operator.get(row['path'],()))
+        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses)
     require(results.keys()==inventory.keys() and len(results)==summary['activeCells'],
             'Bulk scorecard and registry cell populations differ')
     return summary,results
@@ -217,16 +222,19 @@ def apply(repo, ref, baseline_path, baseline_pin, scorecard, scorecard_pin, outp
             'Bulk output must be a separate working copy outside the checkout')
     raw=pinned(baseline_path,baseline_pin,MAX_REGISTRY_BYTES)
     head,tree,ledger,inventory,packet_rows=base_inventory(baseline_path)
-    exact=git(repo,'rev-parse','--verify',ref+'^{commit}').decode().strip()
-    exact_tree=git(repo,'rev-parse',exact+'^{tree}').decode().strip()
-    summary,profiles=scorecard_profiles(scorecard,scorecard_pin,inventory)
-    require((head,tree)==(exact,exact_tree) and (head,tree,ledger)==
+    exact,exact_tree,entries=snapshot(repo,ref)
+    require((head,tree)==(exact,exact_tree) and {row[:3] for row in inventory.values()}==
+            {(entry.path,entry.oid,entry.mode) for entry in entries},
+            'Bulk registry cells differ from their exact Git objects')
+    summary,profiles=scorecard_profiles(repo,exact,entries,scorecard,scorecard_pin,inventory)
+    require((head,tree,ledger)==
             (summary['commit'],summary['tree'],summary['ledgerSha256']),
             'Bulk registry, scorecard and Git snapshot differ')
     pinned(baseline_path,baseline_pin,MAX_REGISTRY_BYTES)
     owner=Path(__file__).resolve().parent
     evaluators={name:sha((owner/name).read_bytes().replace(b'\r\n',b'\n')) for name in
-                ('bulk_assessment.py','bulk_methods.py','advisory_health.py','cell_review.py','documentation_observations.py')}
+                ('bulk_assessment.py','bulk_methods.py','advisory_health.py','cell_review.py','documentation_observations.py',
+                 'cohort_packet.py','qualification_evidence.py','role_obligations.py','snapshot.py')}
     binding=dict(commit=head,tree=tree,ledgerSha256=ledger,sourceRegistrySha256=baseline_pin,
                  scorecardSha256=scorecard_pin,evaluators=evaluators)
     encoded=canonical(binding)

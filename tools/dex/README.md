@@ -103,7 +103,11 @@ python -B tools/dex/dex.py assess-cell-registry --repo . --ref <commit> --regist
 
 Use `--max-batches` to stop after a known number of atomic batches. The report
 includes per-clause counts, method-specific measured units, witness bytes and
-invocation throughput. Bulk documentation evidence includes verified tracked
+invocation throughput. Dead File review imports exact qualification declarations
+and linked, standalone PowerShell operator recipes as candidates. Neither adds
+measured units, claims execution, or authorizes retirement. Historical-only
+reproducibility observations stay with their verified comparison rather than
+inheriting current applicability. Bulk documentation evidence includes verified tracked
 Markdown backlinks. Each distinct source document counts once per target and
 the witness retains both exact revisions and one source line. File destinations
 include GitHub-style root-relative paths. This measurement covers file references.
