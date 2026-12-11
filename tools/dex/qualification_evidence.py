@@ -69,7 +69,7 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
         gate=row['gate']
         if gate not in scripts or row.get('qualificationNpmScript') not in scripts[gate]:
             continue
-        if row['status']!='PASS' or row.get('execution')!='executed' or row.get('exitCode')!=0:
+        if row['status']!='PASS' or row.get('execution')!='executed' or type(row.get('exitCode')) is not int or row['exitCode']!=0:
             continue
         require(gate not in observed,'Repeated native qualification gate')
         markers=row.get('qualificationObservationMarkers',[])

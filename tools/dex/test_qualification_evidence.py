@@ -50,7 +50,7 @@ class QualificationEvidenceTests(unittest.TestCase):
         with patch('qualification_evidence.git',return_value=self.manifest):
             accepted=parse_report(Path('.'),self.ledger,canonical(report))
             self.assertEqual(verify_origin(doc,accepted,{'sample':self.policy}),'sample')
-            for changes in ({'execution':'reused'},{'qualificationNpmScript':'smoke:other'},{'status':'FAIL'}):
+            for changes in ({'execution':'reused'},{'qualificationNpmScript':'smoke:other'},{'status':'FAIL'},{'exitCode':False},{'exitCode':0.0}):
                 with self.subTest(changes=changes):
                     wrong=dict(report,gates=[dict(passed,**changes)])
                     with self.assertRaisesRegex(ValueError,'exact passing gate'):
