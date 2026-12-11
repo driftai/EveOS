@@ -14,7 +14,7 @@ class Tests(unittest.TestCase):
         from types import SimpleNamespace
         from awareness import build_graph
         from index_admission import preview_index, reconcile_committed_preview
-        from ledger import seed
+        from ledger import seed, transition
         from snapshot import snapshot
         from test_dex import GenesisContract
         from uuid import NAMESPACE_URL, uuid5
@@ -29,15 +29,18 @@ class Tests(unittest.TestCase):
         graph=build_graph(repo,base,ledger,None)
         earlier=SimpleNamespace(commit=base,tree=tree,graph=graph,rows={cid:{} for cid in ids.values()},
                                 scorecard_sha256='a'*64,summary={'ledgerSha256':'b'*64})
-        path='tools/demo/a.js'
+        path,birth='tools/demo/a.js','tools/new-pending-owner.py'
         fixture.write(path,b'export const a = 2;\n')
-        fixture.git('add',path)
+        fixture.write(birth,b'print(1)\n')
+        fixture.git('add',path,birth)
         preview=preview_index(repo,earlier,base,tree)
-        self.assertEqual(preview['stagedChanges'],1)
-        fixture.git('restore','--staged',path)
+        self.assertEqual(preview['stagedChanges'],2)
+        proposal,=[e for e in preview['events'] if e['path']==birth]
+        self.assertEqual(proposal['kind'],'birth-proposal')
+        fixture.git('restore','--staged',path,birth)
         withdrawn=preview_index(repo,earlier,base,tree)
         self.assertEqual(withdrawn['stagedChanges'],0)
-        fixture.git('add',path)
+        fixture.git('add',path,birth)
         artifact=fixture.base/'staged-preview.json'
         preview.update(scorecardSha256=earlier.scorecard_sha256,ledgerSha256=earlier.summary['ledgerSha256'])
         raw=canonical(preview)
@@ -46,6 +49,11 @@ class Tests(unittest.TestCase):
         fixture.write(path,b'export const a = 3;\n')
         fixture.git('commit','-qm','Exact staged tree')
         exact=SimpleNamespace(commit=fixture.head())
+        committed,tree,entries=snapshot(repo,exact.commit)
+        draft,_=transition(ledger,committed,tree,entries)
+        born,=[r for r in draft['records'] if r['path']==birth and r['state']=='active']
+        self.assertNotEqual(born['id'],proposal['id'])
+        self.assertNotIn(proposal['id'],{r['id'] for r in draft['records']})
         comparison=dict(candidateImpacts=[dict(id=ids[path])])
         matched=reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(raw))
         self.assertEqual(matched['state'],'EXACT_STAGED_DELTA_COMMITTED')
