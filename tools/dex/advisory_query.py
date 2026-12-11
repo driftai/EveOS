@@ -398,8 +398,8 @@ def compare(repo, earlier, current):
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
-    from advisory_source import written_delegation_rechecks
-    queue=merge_review_reassessments(cohort['affectedCandidates'],(*rechecks,*written_delegation_rechecks(earlier.rows,current.rows)),exact_reasons=True)
+    from advisory_source import compare_written_delegations
+    queue=merge_review_reassessments(cohort['affectedCandidates'],(*rechecks,*compare_written_delegations(earlier,current)),exact_reasons=True)
     from cell_review_policy import project_reassessments
     project_reassessments(reviews,queue,current.rows)
     def memberships(view):

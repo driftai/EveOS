@@ -183,6 +183,32 @@ class Contracts(unittest.TestCase):
                          ['historical-written-delegation-parent-recheck'])
         self.assertEqual(delta['semanticReuseApproved'],0)
 
+    def test_delegated_registration_rechecks_unchanged_source_without_assuming_removal(self):
+        from types import SimpleNamespace
+        from advisory_source import compare_written_delegations
+        from cell_review import canonical
+        records={'parent':dict(id='parent',path='p.cjs',revision='p1',mode='100644'),
+                 'child':dict(id='child',path='c.cjs',revision='c1',mode='100644')}
+        registration=dict(targetId='parent',targetRevision='p1',runtime='node',kind='EXPLICIT_NPM_REGISTRATION',
+                          script='smoke:example',ordinal=0,manifestRevision='m1',fingerprint='old-role')
+        hit=dict(parent=records['parent'],childRevision='c1',writtenScope='DIRECT_WITHIN_FUNCTION_BODY',
+                 executionEstablished=False,parentRegistration=[registration])
+        previous={**records,'child':dict(records['child'],advisory={'writtenDelegatedUse':{'leads':[hit]}})}
+        def view(rows,data):
+            return SimpleNamespace(rows=rows,summary={'artifactHashes':{} if data is None else {'registered-roles.json':'pin'}},
+                                   artifact=lambda name:canonical(data))
+        old=view(previous,[registration])
+        changed='historical-written-delegation-registration-recheck'
+        unknown='historical-written-delegation-registration-unavailable'
+        cases=[([dict(registration,manifestRevision='m2',fingerprint='rebinding')],[]),
+               ([],[('child','c.cjs',(changed,))]),
+               ([dict(registration,targetId='elsewhere',fingerprint='redirected')],[('child','c.cjs',(changed,))]),
+               (None,[('child','c.cjs',(unknown,))])]
+        for data,expected in cases:
+            self.assertEqual(list(compare_written_delegations(old,view(records,data))),expected)
+        self.assertEqual(list(compare_written_delegations(view(records,[registration]),view(records,[]))),[])
+        self.assertEqual(list(compare_written_delegations(view(previous,[dict(registration,fingerprint='stale')]),view(records,[]))),[])
+
     def test_historical_fingerprint_keeps_ascii_escape_boundary(self):
         from workbench import canonical as workspace_canonical
         value = {'label': 'Z\u00fcrich \u00b7 \u0394 \U0001f6b2',

@@ -207,7 +207,7 @@ def bind_written_node_children(facts, rows, roles):
                 childRegistrationEstablished=False,executionEstablished=False,testEffectiveness='UNKNOWN'))
     return {cid:sorted(items,key=lambda x:(x['parent']['path'],x['line'])) for cid,items in evidence.items()}
 
-def written_delegation_rechecks(prior, current):
+def written_delegation_rechecks(prior, current, *, role_recheck=None):
     """Changed parent source reopens a known lead; missing evidence is not removal."""
     def source(row):
         return (row['path'],row['revision'],row.get('mode')) if row else None
@@ -215,6 +215,7 @@ def written_delegation_rechecks(prior, current):
         child=current.get(cid)
         if child is None:
             continue
+        reasons=set()
         for hit in old_child.get('advisory',{}).get('writtenDelegatedUse',{}).get('leads',()):
             parent=hit['parent']; pid=parent['id']
             old_parent=prior.get(pid)
@@ -223,8 +224,44 @@ def written_delegation_rechecks(prior, current):
                     or (parent['path'],parent['revision'])!=source(old_parent)[:2]):
                 continue
             if source(old_parent)!=source(current.get(pid)):
-                yield cid,child['path'],('historical-written-delegation-parent-recheck',)
-                break
+                reasons.add('historical-written-delegation-parent-recheck')
+            elif role_recheck and hit.get('parentRegistration'):
+                if reason:=role_recheck(parent,hit['parentRegistration']): reasons.add(reason)
+        if reasons:
+            yield cid,child['path'],tuple(sorted(reasons))
+
+def compare_written_delegations(before, after):
+    """Review exact registration roles independently of the wrapper's source tuple."""
+    from cell_review import unique_fields
+    from functools import lru_cache
+
+    @lru_cache(maxsize=2)
+    def roles(previous):
+        view=before if previous else after
+        name='registered-roles.json'
+        if name not in view.summary.get('artifactHashes',{}):
+            return None
+        return [r for r in json.loads(view.artifact(name),object_pairs_hook=unique_fields)
+                if r['kind']=='EXPLICIT_NPM_REGISTRATION' and r['runtime']=='node']
+
+    def role_recheck(parent, witnesses):
+        older=roles(True)
+        if older is None:
+            return 'historical-written-delegation-registration-unavailable'
+        exact={(w['fingerprint'],w['script'],w['manifestRevision']) for w in witnesses}
+        expected=[r for r in older if (r['targetId'],r['targetRevision'])==(parent['id'],parent['revision'])
+                  and (r['fingerprint'],r['script'],r['manifestRevision']) in exact]
+        if not expected:
+            return None
+        newer=roles(False)
+        if newer is None:
+            return 'historical-written-delegation-registration-unavailable'
+        key=lambda r:(r['script'],r['ordinal'],r['targetId'],r['targetRevision'])
+        if {key(r) for r in expected}-{key(r) for r in newer}:
+            return 'historical-written-delegation-registration-recheck'
+        return None
+
+    return written_delegation_rechecks(before.rows,after.rows,role_recheck=role_recheck)
 
 class SourceInventory:
     def __init__(self, parser, retained_ids=()):
