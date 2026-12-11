@@ -106,15 +106,21 @@ def completion_signal_observation(cases, *, same_operation=False):
     if same_operation is not True or not isinstance(cases,dict):
         return dict(state='UNKNOWN',reason='Producer, consumer and postcondition must bind the same operation.')
     seen={}
+    if not cases.keys()<=expected.keys():
+        return dict(state='UNKNOWN',reason='An unrecognized observation phase cannot establish this completion contract.')
     for stage,values in expected.items():
-        row=cases.get(stage)
+        if stage not in cases:
+            continue
+        row=cases[stage]
         if (not isinstance(row,dict) or row.get('acknowledged',object()) is not values[0]
                 or row.get('postcondition') is not values[1] or type(row.get('completionClaim')) is not bool):
-            return dict(state='UNKNOWN',reason='An exact pending, completion, refusal, failed-operation or missing-result control is absent.')
+            return dict(state='UNKNOWN',reason='A supplied phase does not bind the required observed outcome.')
         seen[stage]=row['completionClaim']
     for stage in ('pending','refused','failed','missing'):
-        if seen[stage]:
+        if seen.get(stage) is True:
             return dict(state='BOUNDED_DIVERGENCE',counterexample=stage,meaning='Completion was claimed before or without its postcondition.')
+    if seen.keys()!=expected.keys():
+        return dict(state='UNKNOWN',reason='Compatibility requires every exact control phase.')
     if not seen['completed']:
         return dict(state='UNKNOWN',reason='The completed positive control did not exercise the completion claim.')
     return dict(state='COMPATIBLE_WITHIN_OBSERVED_PHASES',wholeContractEstablished=False)

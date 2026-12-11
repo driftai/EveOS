@@ -155,6 +155,10 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(completion_signal_observation(no_receipt,same_operation=True)['counterexample'],'missing')
         incomplete=dict(cases); incomplete.pop('refused')
         self.assertEqual(completion_signal_observation(incomplete,same_operation=True)['state'],'UNKNOWN')
+        one_exact={'refused':row(False,False,True)}
+        self.assertEqual(completion_signal_observation(one_exact,same_operation=True)['counterexample'],'refused')
+        self.assertEqual(completion_signal_observation(one_exact)['state'],'UNKNOWN')
+        self.assertEqual(completion_signal_observation({'refused':row(None,False,True)},same_operation=True)['state'],'UNKNOWN')
 
     def test_signal_candidate_witness_reopens_only_changed_observations(self):
         from bulk_methods import group_index,project
