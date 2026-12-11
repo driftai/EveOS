@@ -42,10 +42,12 @@ CREATE VIEW assessment_queue AS
 def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256, *, source=None):
     rows = []
     accepted = set()
-    for directory,pin in cohorts:
+    for directory,pin,*manifest_binding in cohorts:
         packet,_ = verified_packet(repo,commit,ledger_path,directory,pin,flow_parser=parser,source=source)
         require(packet['schema']==ROLE_PACKET and packet['ledgerSha256']==ledger_sha256,
                 'Cell registry requires exact source-based producer packets')
+        require(not manifest_binding or manifest_binding==[packet['scopeSha256'],len(packet['cells'])],
+                'Producer manifest scope or cell count differs from the verified packet')
         for cell in packet['cells']:
             require(cell['id'] not in accepted and set(cell['clauses'])==CLAUSES,
                     'Duplicate cell or incomplete clauses in registry packets')

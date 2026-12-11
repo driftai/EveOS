@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from advisory_query import View
 from bulk_assessment import base_inventory, load_json, pinned
-from cell_review import ARTIFACT_NAME, CLAUSES, canonical, read_bounded, require, sha
+from cell_review import ARTIFACT_NAME, CLAUSES, HEX, canonical, read_bounded, require, sha
 from cohort_admission import write_result
 from cohort_packet import CohortSource, external, prepare, verified_packet
 from cohort_populations import SEMANTIC
@@ -343,9 +343,11 @@ def manifest_cohorts(directory, pin, source):
             'Producer manifest evaluator objects differ from the exact snapshot')
     results=[]
     for index,row in enumerate(manifest['packets'],1):
-        require(row['path']==f'producer-{index:05}' and 1<=row['cells']<=48,
-                'Unexpected producer packet sequence')
-        results.append((directory/row['path'],row['packetSha256']))
+        require(row['path']==f'producer-{index:05}' and type(row['cells']) is int and 1<=row['cells']<=48
+                and all(isinstance(row[key],str) and HEX.fullmatch(row[key])
+                        for key in ('packetSha256','scopeSha256')),
+                'Unexpected producer packet sequence or malformed object bindings')
+        results.append((directory/row['path'],row['packetSha256'],row['scopeSha256'],row['cells']))
     return results
 
 

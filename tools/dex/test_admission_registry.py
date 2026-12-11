@@ -171,7 +171,7 @@ class AdmissionRegistryTest(unittest.TestCase):
                                    packets=[packet],evaluatorObjects=owners))
                 manifest.write_bytes(raw)
                 return manifest_cohorts(root,sha(raw),source)
-            returned=[(root/packet['path'],packet['packetSha256'])]
+            returned=[(root/packet['path'],packet['packetSha256'],packet['scopeSha256'],packet['cells'])]
             self.assertEqual(read(SCHEMA,pins),returned)
             with self.assertRaisesRegex(ValueError,'evaluator objects differ'):
                 read(SCHEMA,dict(pins,**{EVALUATOR_OBJECTS[-1]:'0'*40}))
@@ -188,6 +188,20 @@ class AdmissionRegistryTest(unittest.TestCase):
                     read(LEGACY_SCHEMA,dict(recorded,**{EVALUATOR_OBJECTS[count-1]:'0'*40}))
                 with self.assertRaisesRegex(ValueError,'pinned publisher generation'):
                     read(SCHEMA,pins)
+
+    def test_registry_reconciles_manifest_metadata_with_replayed_packet(self):
+        from cell_registry import assessment_rows
+        from cohort_packet import ROLE_PACKET
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            packet=dict(schema=ROLE_PACKET,ledgerSha256='a'*64,scopeSha256='b'*64,cells=[])
+            pin='c'*64
+            with patch('cell_registry.verified_packet',return_value=(packet,{})) as replay:
+                for manifest_scope, count in (('d'*64,0),('b'*64,1)):
+                    with self.assertRaisesRegex(ValueError,'scope or cell count differs'):
+                        assessment_rows(root,'e'*40,root/'ledger.json',None,
+                                        [(root/'packet',pin,manifest_scope,count)],'a'*64)
+                self.assertEqual(replay.call_count,2)
 
     def test_atomic_idempotence_and_cross_output_conflict(self):
         with TemporaryDirectory() as directory:
