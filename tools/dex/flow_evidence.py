@@ -50,7 +50,16 @@ def entry_expression(stmt):
 def python_sites(source, *, include_units=False):
     try:
         tree = ast.parse(source, type_comments=True)
-        if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
+        count = sum(1 for _ in ast.walk(tree))
+    except (SyntaxError, ValueError, TypeError, RecursionError, OverflowError, UnicodeError):
+        return dict(state='PARSE_OR_BUDGET_UNAVAILABLE',sites=0,witnesses=[])
+    return python_tree_sites(tree,count,include_units=include_units)
+
+
+def python_tree_sites(tree, count, *, include_units=False):
+    # This path is for an AST and count computed together from the same source.
+    try:
+        if count > MAX_NODES:
             raise OverflowError('AST budget')
         # ast.parse alone accepts some illegal break/return/nonlocal locations.
         # Compile for syntax/scope validity only; never execute the result.

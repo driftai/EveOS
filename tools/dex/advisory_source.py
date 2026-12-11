@@ -8,10 +8,10 @@ import subprocess
 import sys
 
 from cell_review import canonical, require, sha
-from flow_evidence import python_sites
+from flow_evidence import python_tree_sites
 from js_measurement import EXTENSIONS, PARSER_SHA, SENSOR
 from review_pack_measurement import StatementUnits
-from structural_measurement import definitions
+from structural_measurement import tree_definitions
 
 SYMBOL = re.compile(r'[A-Za-z_$][\w$.]{0,139}',re.ASCII)
 API_ROUTE = re.compile(r"""(["'])(/api/[a-zA-Z0-9][a-zA-Z0-9_./-]{0,150})\1""")
@@ -67,16 +67,21 @@ def written_json_decoder_comparison(left, left_name, right, right_name):
                 effectiveDecoderPolicyEstablished=False,wholeClauseClosed=False)
 
 
-def python_symbols(text):
+def python_shape(text):
     try:
         tree = ast.parse(text,type_comments=True)
     except (SyntaxError, ValueError, RecursionError):
-        return [],0
+        return None,0,[],0
     symbols = []
+    count=omitted=0
     for node in ast.walk(tree):
+        count+=1
         if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
-            symbols.append(dict(name=node.name,line=node.lineno,kind=type(node).__name__))
-    return symbols[:MAX_SYMBOLS],max(0,len(symbols)-MAX_SYMBOLS)
+            if len(symbols)<MAX_SYMBOLS:
+                symbols.append(dict(name=node.name,line=node.lineno,kind=type(node).__name__))
+            else:
+                omitted+=1
+    return tree,count,symbols,omitted
 
 
 def textual_facets(text, suffix):
@@ -171,12 +176,12 @@ class SourceInventory:
             if flow is not None:
                 self.record_flow(cid,'javascript',flow,facts)
         elif suffix=='.py':
-            facts['symbols'],facts['symbolsOmitted']=python_symbols(text)
-            self.record_flow(cid,'python',python_sites(text,include_units=True),facts)
+            tree,count,facts['symbols'],facts['symbolsOmitted']=python_shape(text)
+            self.record_flow(cid,'python',python_tree_sites(tree,count,include_units=True),facts)
             facts['definitionState']='PARSE_OR_BUDGET_UNAVAILABLE'
             if facts['statements']['state'] in ('MEASURED','NO_ELIGIBLE_SITES'):
                 try:
-                    facts['definitions']=definitions(text)
+                    facts['definitions']=tree_definitions(tree,count)
                 except (SyntaxError,ValueError,RecursionError,OverflowError):
                     pass
                 else:

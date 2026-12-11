@@ -33,7 +33,10 @@ def partition(row):
 def definitions(text):
     """Nonoverlapping top-level definitions; no name or literal normalization."""
     tree = ast.parse(text, type_comments=True)
-    count = sum(1 for _ in ast.walk(tree))
+    return tree_definitions(tree,sum(1 for _ in ast.walk(tree)))
+
+
+def tree_definitions(tree, count):
     if count > MAX_AST_NODES:
         raise OverflowError('AST budget exceeded')
     units = []

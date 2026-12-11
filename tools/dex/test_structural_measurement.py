@@ -176,6 +176,28 @@ class ForwarderScopeTest(unittest.TestCase):
             self.assertEqual(changed['semanticAssessment'],'STALE_CLOSURE_UNPROVEN')
             self.assertEqual(report['assessmentsReused'],0)
 
+class SharedPythonSourceShapeTests(unittest.TestCase):
+    def test_shared_shape_preserves_separate_sensors_and_compile_guard(self):
+        from unittest.mock import patch
+        from advisory_source import SourceInventory, python_shape
+        from flow_evidence import python_sites, python_tree_sites
+        from structural_measurement import definitions, tree_definitions
+        from snapshot import Entry
+        source='def check(flag):\n    if flag:\n        return 1\n    return 0\n    value = 3\n'
+        tree,count,symbols,omitted=python_shape(source)
+        self.assertEqual(python_tree_sites(tree,count,include_units=True),python_sites(source,include_units=True))
+        self.assertEqual(tree_definitions(tree,count),definitions(source))
+        self.assertEqual([row['name'] for row in symbols],['check'])
+        self.assertEqual(omitted,0)
+        inventory=SourceInventory(None)
+        entry=Entry('check.py','100644','blob','1'*40,len(source))
+        with patch('ast.parse',wraps=__import__('ast').parse) as parse:
+            inventory.observe('test',entry,{},source,())
+            self.assertEqual(parse.call_count,1)
+        tree,count,_,_=python_shape('return 1\n')
+        self.assertEqual(python_tree_sites(tree,count)['state'],'PARSE_OR_BUDGET_UNAVAILABLE')
+
+
 class CanonicalRepresentationTests(unittest.TestCase):
     def test_recognizes_only_exact_source_forms(self):
         from structural_measurement import canonical_json_representation as identify

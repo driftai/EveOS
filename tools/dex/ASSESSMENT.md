@@ -333,6 +333,14 @@ packet, assessment and scope identities. Conflicting scopes or a different
 release require reconciliation. Independent review and admission still use
 their existing authority checks.
 
+### Python advisory parse cost
+
+Advisory inspection shares one per-source Python AST for its symbol,
+statement and definition observations. The AST is discarded after that
+source; there is no persistent parse cache. The original syntax compile
+check, node budgets, source binding and observation formats still apply.
+Standalone sensors continue to parse independently supplied text.
+
 ### Written delegation in a Fragmentation investigation
 
 A pinned `delegatedDecision` in `review-advisory` compares an exact Python
