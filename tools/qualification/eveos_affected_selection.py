@@ -239,6 +239,11 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
                          'script': script})
         classes.add(label)
 
+    snapshot_smoke = 'tools/smoke/modular_storage_snapshot_smoke.py'
+    if snapshot_smoke in lowered:
+        owned.add(snapshot_smoke)
+        add('modular-storage-snapshot', 'smoke:modular-storage-snapshot', ('ports',))
+
     client_inputs = {path.lower() for path in WORLD_BOOK_CLIENT_INPUTS if '/core/' not in path}
     for label, script, category, resources, prefixes in DOMAIN_RULES:
         matches = {path for path in lowered if path.startswith(prefixes)}
@@ -339,6 +344,9 @@ def validate_affected_selection(gate, npm):
         (['js/modules/features/world-book/world-book.client.js'], ['guardrails', 'world-book-client']),
         (['tools/Bookmark-Intel/server.py', 'tools/smoke/datapack_link_resolver_smoke.js'],
          ['guardrails', 'bookmark-intel', 'datapack']),
+        (['tools/smoke/modular_storage_snapshot_smoke.py'], ['guardrails', 'modular-storage-snapshot']),
+        (['tools/smoke/modular_storage_snapshot_smoke.py', 'unknown.js'], ['fast', 'modular-storage-snapshot']),
+        (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
         (['docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md'], ['guardrails']),
         (['unknown.js', 'tools/WatchFusion/public/playback-sync.js'], ['fast']),
         (['server/modules.py', 'tools/World-Book/app/server.py', 'tools/Nexus-Browser/server.js'], ['deep']),
