@@ -179,10 +179,9 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
 def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
     """Use only evidence returned by the complete native verification callback."""
     from awareness import build_graph
-    from ledger_branch_replay import ancestry
+    from ledger_branch_replay import ancestry, verified_event_paths
     children=defaultdict(set)
-    observed=defaultdict(set)
-    witnessed_steps=[]
+    observed,witnessed_steps=defaultdict(set),[]
 
     def observe(relations, events, proof=None):
         for child,parent in relations:
@@ -192,7 +191,7 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
             observed[event['id']].add(event['kind'])
             step_events.append({k:event[k] for k in ('id','kind','fromBranch') if k in event})
         if proof is not None:
-            witnessed_steps.append(dict(proof,events=step_events))
+            witnessed_steps.append(dict(proof,events=step_events,presencePaths=verified_event_paths(events)))
 
     observe(ancestry(old),[])
     verify(observe)
@@ -361,8 +360,9 @@ def cohort_lifecycle_events(impacts, prior_pin, current_pin):
 
 def cohort_presence_inputs(view, impacts, prior_pin, current_pin):
     events=cohort_lifecycle_events(impacts,prior_pin,current_pin)
-    return {view.rows[cid]['path'] for cid,kinds in events.items()
-            if cid in view.rows and {'retire','restore'}.intersection(kinds)}
+    steps=(impacts or {}).get('cells',impacts or {}).get('lifecycleSteps',()) if events else ()
+    return ({view.rows[cid]['path'] for cid,kinds in events.items() if cid in view.rows and {'retire','restore'}.intersection(kinds)}
+            | {path for step in steps for path in step.get('presencePaths',())})
 
 
 def pending_cohort_changes(previous, change, interrupted, *, subject=None):

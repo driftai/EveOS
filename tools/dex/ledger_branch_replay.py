@@ -52,6 +52,14 @@ def ancestry(ledger):
     return [(row['id'],parent) for row in ledger['records'] for parent in row.get('parents',[])]
 
 
+def verified_event_paths(events):
+    """Project paths from recomputed native presence events, not merge summaries."""
+    return sorted({event[key] for event in events
+                   if event['kind'] in ('birth','retire','restore','move')
+                   for key in (('path','priorPath') if event['kind']=='move' else ('path',))
+                   if event.get(key)})
+
+
 def reconciliation_events(data):
     return [dict(id=e['id'],kind='reconcile-'+e['state'],fromBranch=e['fromBranch'])
             for e in json.loads(data)]

@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from advisory_health import aggregate, cell_outcomes
+from advisory_health import aggregate, cell_outcomes, independent_review_continuity
 from cell_review import canonical, require, sha
 from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
@@ -82,7 +82,19 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
     events=cohort_change_events(view.rows.values(),rows)
     verified=cohort_lifecycle_events(impacts,prior_pin,current_pin)
     interrupted=cohort_presence_inputs(view,impacts,prior_pin,current_pin)
-    active={row['id'] for row in rows}
+    current={row['id']:row for row in rows}
+    reviews=independent_review_continuity(view.rows,current,verified_presence_inputs=interrupted)
+    for observation in reviews['observations']:
+        cid,kind=observation['cell'],observation['clause']
+        if observation['state']!='HISTORICAL_REASSESSMENT_REQUIRED':
+            continue
+        reasons=set(current[cid].get('candidateImpactReasons',[]))
+        if observation['changedDependencies']:
+            reasons.add('historical-independent-review-input:'+kind)
+        if observation['verifiedPresenceInputs']:
+            reasons.add('historical-independent-review-presence:'+kind)
+        current[cid]['candidateImpactReasons']=sorted(reasons)
+    active=current.keys()
     retired_pending=sum(any(hint.get('pendingChanges',{}).values()) for cid,kinds in verified.items()
         if cid in view.rows and cid not in active and 'retire' in kinds
         for clause in view.rows[cid]['clauses'].values() for hint in historical_cohort_sources(clause))
@@ -122,7 +134,7 @@ def inherit_historical_cohorts(repo, prior, prior_pin, rows, binding, impacts=No
                 clause['historicalProducerCohorts']=carried
     return dict(state='PINNED_PREDECESSOR_REVIEW_HINTS',hintsRetained=count,pendingReviewHints=pending_count,
                 retiredPendingScopes=retired_pending,priorCommit=view.commit,
-                priorScorecardSha256=pin,wholeAssessmentCarried=False)
+                priorScorecardSha256=pin,independentReviewContinuity=reviews,wholeAssessmentCarried=False)
 
 
 def include_historical_cohort_dependencies(view, result, *, revised_subjects=False):

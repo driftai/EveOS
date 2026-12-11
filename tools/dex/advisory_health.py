@@ -144,7 +144,7 @@ def staged_review_reassessments(rows, events):
     return rechecks,unavailable
 
 
-def independent_review_continuity(before, after):
+def independent_review_continuity(before, after, *, verified_presence_inputs=()):
     """Select only exact review dependency changes; retain evidence without renewing it."""
     exact={row['path']:dict(mode=row.get('mode'),oid=row.get('revision')) for row in after.values()}
     observations,recheck = [],set()
@@ -154,11 +154,12 @@ def independent_review_continuity(before, after):
         unavailable=sorted(path for path in inputs if path in exact and None in exact[path].values())
         changed=sorted({path for path,obj in inputs.items() if path not in unavailable and exact.get(path)!=obj}
                        | {path for path in absent if path in exact})
+        interrupted=sorted((set(inputs)|set(absent)).intersection(verified_presence_inputs))
         if cid not in after:
             state='HISTORICAL_TARGET_NOT_ACTIVE'
         elif not evidence:
             state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE'
-        elif changed:
+        elif changed or interrupted:
             state='HISTORICAL_REASSESSMENT_REQUIRED'
             recheck.add(cid)
         elif unavailable:
@@ -166,13 +167,14 @@ def independent_review_continuity(before, after):
         else:
             state='HISTORICAL_ADVERSE_NOT_RENEWED' if is_adverse else 'HISTORICAL_REVIEW_NOT_RENEWED'
         observations.append(dict(cell=cid,clause=kind,prior=evidence,state=state,changedDependencies=changed,
-                                 unavailableDependencies=unavailable,reviewCarried=False,isAdverse=is_adverse,
+                                 unavailableDependencies=unavailable,verifiedPresenceInputs=interrupted,reviewCarried=False,isAdverse=is_adverse,
                                  correctionAuthority='NOT_GRANTED_BY_REVIEW'))
     return dict(observations=observations,reassessmentCandidates=sorted(recheck),reviewCarried=False)
 
 
 def adverse_continuity_view(report):
-    observations=[{k:v for k,v in row.items() if k!='isAdverse'} for row in report['observations'] if row['isAdverse']]
+    observations=[{k:v for k,v in row.items() if k not in ('isAdverse','verifiedPresenceInputs')}
+                  for row in report['observations'] if row['isAdverse']]
     return dict(observations=observations,
         reassessmentCandidates=sorted({row['cell'] for row in observations if row['state']=='HISTORICAL_REASSESSMENT_REQUIRED'}),
         reviewCarried=False)

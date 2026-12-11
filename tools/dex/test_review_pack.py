@@ -233,5 +233,92 @@ class ReviewPackTest(unittest.TestCase):
         self.assertEqual(unavailable,[dict(id='guide',clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE')])
 
 
+    def test_verified_successor_reopens_independent_scope_after_restored_input(self):
+        from cell_review_policy import AUTHORITY, SCHEMA, SCOPE, WITNESS
+        from ledger_genesis import advance_draft
+        from scorecard import run as scorecard, SIZE_POLICY
+        from test_dex import GenesisContract
+
+        fx=GenesisContract();fx.setUp();self.addCleanup(fx.doCleanups)
+        from advisory import METHODS
+        own=Path(__file__).resolve().parent
+        for name in METHODS:
+            fx.write('tools/dex/'+name,(own/name).read_bytes())
+        fx.write(SIZE_POLICY,(own.parents[1]/SIZE_POLICY).read_bytes())
+        fx.git('add','tools');fx.git('commit','-qm','Pin existing advisory evaluators')
+        guide,source='docs/README.md','tools/demo/a.js'
+        absent,unrelated='tools/demo/temporary.py','tools/demo/unrelated.py'
+        original=(fx.root/source).read_bytes()
+        commit,tree,entries=snapshot(fx.root)
+        ids={e.path:str(uuid.uuid4()) for e in entries}
+        ledger=fx.base/'baseline.json'
+        ledger.write_bytes(canonical(seed(commit,tree,entries,ids)))
+        oid={e.path:dict(oid=e.oid,mode=e.mode) for e in entries}
+        common=dict(commit=commit,tree=tree,ledgerSha256=sha(ledger.read_bytes()))
+        cid,kind=ids[guide],'structural-hygiene'
+        row=dict(id=cid,kind=kind,applicability='eligible',unit='artifact-contract-subjects',
+                 analyzer=guide,dependencies={path:oid[path] for path in (guide,source)},absentPaths=[absent],units=['organization'])
+        from cell_review_policy import index_scopes
+        for wrong in ([source], ['../temporary.py'], [absent,absent], [absent.replace('/',chr(92))]):
+            with self.subTest(absentPaths=wrong), self.assertRaisesRegex(ValueError,'Invalid scoped absent paths'):
+                index_scopes(dict(scopes=[dict(row,absentPaths=wrong)]),{cid:dict(path=guide)},oid,{})
+        scope=dict(schema=SCOPE,scopes=[row],**common)
+        scope_sha=sha(canonical(scope))
+        observation=dict(id=cid,kind=kind,scopeFingerprint=sha(canonical(row)),
+                         results={'organization':'PASS'},disqualifying={})
+        proof=dict(schema=WITNESS,scopeSha256=scope_sha,observations=[observation])
+        review=dict(schema=SCHEMA,producer='fixture-producer',reviewer='fixture-reviewer',scopeSha256=scope_sha,**common,
+                    witnesses={'observations.json':sha(canonical(proof))},
+                    cells=[dict(id=cid,criticality='normal',clauses=[
+                        dict(kind=kind,witness='observations.json',claimSha256=sha(canonical(observation)))])])
+        review_pin=sha(canonical(review))
+        owner=dict(schema=AUTHORITY,producer=review['producer'],reviewer=review['reviewer'],
+                   scopeSha256=scope_sha,reviewSha256=review_pin,**common)
+        review_dir=fx.base/'independent';review_dir.mkdir()
+        for fname,data in [('scope',scope),('review',review),('authority',owner),('observations',proof)]:
+            (review_dir/(fname+'.json')).write_bytes(canonical(data))
+        before=fx.base/'original-scorecard'
+        scorecard(fx.root,commit,ledger,before,advisory=True,
+                  review_binding=(review_dir,review_pin,review_dir/'authority.json',sha(canonical(owner))))
+
+        fx.git('rm','--',source);fx.git('commit','-qm','Retire exact input')
+        remove=fx.base/'retirement'
+        advance_draft(fx.root,ledger,common['ledgerSha256'],'HEAD',remove)
+        previous=remove/'identity-ledger-draft.json'
+        fx.write(source,original);fx.git('add',source);fx.git('commit','-qm','Restore exact input')
+        restore=fx.base/'restoration'
+        advance_draft(fx.root,previous,sha(previous.read_bytes()),'HEAD',restore,restorations=[(ids[source],source)])
+        restored=restore/'identity-ledger-draft.json'
+        for pathname in (absent,unrelated):
+            fx.write(pathname,b'# transient exact presence\n')
+        fx.git('add','--',absent,unrelated);fx.git('commit','-qm','Introduce two temporary inputs')
+        birth=fx.base/'temporary-birth'
+        advance_draft(fx.root,restored,sha(restored.read_bytes()),'HEAD',birth)
+        previous=birth/'identity-ledger-draft.json'
+        fx.git('rm','--',absent,unrelated);fx.git('commit','-qm','Retire temporary inputs')
+        death=fx.base/'temporary-retirement'
+        advance_draft(fx.root,previous,sha(previous.read_bytes()),'HEAD',death)
+        latest=death/'identity-ledger-draft.json'
+        self.assertEqual(next(row['oid'] for row in json.loads(latest.read_bytes())['records']
+                              if row['id']==ids[source]),oid[source]['oid'])
+        replay=[(folder,sha((folder/'summary.json').read_bytes())) for folder in (remove,restore,birth,death)]
+        after=fx.base/'successor-scorecard'
+        prior_link=(before,sha((before/'summary.json').read_bytes()))
+        endpoint=scorecard(fx.root,'HEAD',latest,fx.base/'endpoint-only',advisory=True,prior_path=ledger,
+                           prior_scorecard_binding=prior_link)
+        no_replay,=endpoint['historicalCohortContinuity']['independentReviewContinuity']['observations']
+        self.assertEqual((no_replay['state'],no_replay['verifiedPresenceInputs']),('HISTORICAL_REVIEW_NOT_RENEWED',[]))
+        summary=scorecard(fx.root,'HEAD',latest,after,advisory=True,prior_path=ledger,prior_replay=replay,
+                          prior_scorecard_binding=prior_link)
+        with_replay,=summary['historicalCohortContinuity']['independentReviewContinuity']['observations']
+        self.assertEqual((with_replay['state'],with_replay['verifiedPresenceInputs'],with_replay['changedDependencies']),
+                         ('HISTORICAL_REASSESSMENT_REQUIRED',sorted([source,absent]),[]))
+        current=next(json.loads(line) for line in (after/'cell-scorecard.jsonl').read_bytes().splitlines()
+                     if (b'"id":"'+cid.encode()+b'"') in line)
+        self.assertIn('historical-independent-review-presence:'+kind,current['candidateImpactReasons'])
+        self.assertNotIn('independentScope',current['clauses'][kind])
+        self.assertEqual((current['qualification'],summary['completeCells']),('HELD',0))
+
+
 if __name__=='__main__':
     unittest.main()
