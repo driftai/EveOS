@@ -206,6 +206,24 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual([event['fromBranch'] for event in outer['lifecycleSteps'][-1]['events']],
                          [event['fromBranch'] for event in raw_merge])
         self.assertEqual(outer['qualification'],'NOT_QUALIFIED')
+        with self.assertRaisesRegex(ValueError,'exact scorecard tip ledger'):
+            assess_merge_packet(*options,outer_steps,_tip_pin='0'*64)
+        merge_card=fx.base / 'merge-scorecard'
+        cmd=[sys.executable,'-B',str(Path(__file__).with_name('dex.py')),'scorecard','--repo',str(fx.root),
+             '--ledger',str(out / 'identity-ledger-draft.json'),'--prior-ledger',str(base_file),'--out',str(merge_card),
+             '--prior-merge-packet',str(out),options[2],'--prior-left',str(paths[1]),sha(paths[1]),
+             '--prior-right',str(paths[2]),sha(paths[2])]
+        for side,packet,pin in outer_steps:
+            cmd.extend(['--prior-branch-step',side,str(packet),pin])
+        score=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(score.returncode,0,score.stderr)
+        merge_impact=json.loads((merge_card / 'impact.json').read_bytes())
+        self.assertEqual(merge_impact['lifecycleSteps'],outer['lifecycleSteps'])
+        self.assertEqual(merge_impact['historicalCoverage'],outer['historicalCoverage'])
+        rows=[json.loads(line) for line in (merge_card / 'cell-scorecard.jsonl').read_bytes().splitlines()]
+        cell=next(row for row in rows if row['id']==uid)
+        self.assertIn('verified-linear-lifecycle-impact',cell['candidateImpactReasons'])
+        self.assertTrue(all(clause['wholeClause']=='UNKNOWN' for clause in cell['clauses'].values()))
         partial_out=fx.base / 'outer-partial'
         reconcile_branches(fx.root,*paths,'HEAD',partial_out,input_pins=options[-1],branch_steps=outer_steps[:1])
         partial=assess_merge_packet(fx.root,partial_out,sha(partial_out / 'summary.json'),paths,options[-1],

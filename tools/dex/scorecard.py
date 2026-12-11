@@ -308,14 +308,16 @@ def apply_admissions(rows, summary, admitted, receipts):
 
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None,
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
-        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None, prior_replay=()):
+        qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None,
+        prior_replay=(), prior_merge=None):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
             'Scorecard admission requires an externally pinned signed registry')
     ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
     prior = None
-    require(not prior_replay or prior_path is not None,'Scorecard lifecycle replay requires a prior ledger')
+    require(not (prior_replay or prior_merge) or prior_path is not None,'Scorecard lifecycle replay requires a prior ledger')
+    require(not (prior_replay and prior_merge),'Choose only one scorecard lifecycle comparison')
     if prior_path is not None:
         prior_hint = json.loads(read_bounded(prior_path.absolute()), object_pairs_hook=unique_fields)
         prior, _, prior_hash = exact_ledger(repo,prior_hint['commit'],prior_path)
@@ -341,7 +343,10 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     impacts=None
     if prior:
         graphs=(enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph)
-        if prior_replay:
+        if prior_merge:
+            from ledger_branch_replay import scorecard_merge_impact
+            impacts=scorecard_merge_impact(repo,prior_merge,prior_path,prior_hash,ledger_hash,graphs)
+        elif prior_replay:
             from invalidation import plan_linear_history
             impacts=plan_linear_history(repo,prior_path,prior_hash,ledger_path,ledger_hash,prior_replay,_graphs=graphs)
         else:

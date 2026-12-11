@@ -121,6 +121,10 @@ def main():
     for name in ('prior-ledger','scope-proposals','flow-parser','review-evidence','authority','fixture-receipt'):
         scorecard.add_argument('--'+name,type=Path)
     scorecard.add_argument('--prior-replay-step',action='append',nargs=2,default=[],metavar=('PACKET','SUMMARY_SHA256'))
+    for flag in ('merge-packet','left','right'):
+        scorecard.add_argument('--prior-'+flag,nargs=2,metavar=('PATH','SHA256'))
+    scorecard.add_argument('--prior-branch-step',action='append',nargs=3,default=[],metavar=('SIDE','PACKET_OR_PLAN','SHA256'))
+    scorecard.add_argument('--prior-allow-partial-history',action='store_true')
     scorecard.add_argument('--review-sha256')
     scorecard.add_argument('--authority-sha256')
     scorecard.add_argument('--fixture-receipt-sha256')
@@ -237,6 +241,10 @@ def main():
         bind(args.repo,args.ledger,args.flow_parser,args.report,args.report_sha256,args.capture_dir,args.out)
     elif args.command=='scorecard':
         from scorecard import run
+        merge=(args.prior_merge_packet,args.prior_left,args.prior_right,args.prior_branch_step)
+        if (any(merge) or args.prior_allow_partial_history) and (not all(merge) or not args.prior_ledger or args.prior_replay_step):
+            p.error('Merge scorecard replay requires a prior ledger, merge and side pins, branch steps, and no linear steps')
+        prior_merge=(*merge[0],*merge[1:],args.prior_allow_partial_history) if all(merge) else None
         review = (args.review_evidence,args.review_sha256,args.authority,args.authority_sha256)
         if any(review) and not all(review):
             p.error('Scorecard independent review requires its evidence, authority and both digests')
@@ -255,6 +263,7 @@ def main():
             renderer=Path(configured)
         report=run(args.repo,args.ref,args.ledger,args.out,prior_path=args.prior_ledger,proposal_path=args.scope_proposals,
             parser=args.flow_parser,review_binding=review if all(review) else None,prior_replay=args.prior_replay_step,
+            prior_merge=prior_merge,
             fixture_binding=fixture if all(fixture) else None,
             cohort_bindings=[(Path(directory),digest) for directory,digest in args.cohort],
             admission_bindings=[tuple(Path(value) if index%2==0 else value for index,value in enumerate(binding))

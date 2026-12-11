@@ -176,7 +176,14 @@ def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, b
             for label, side in zip(('left', 'right'), sides) if grouped[label]}
 
 
-def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, allow_partial=False):
+def scorecard_merge_impact(repo, request, base, base_pin, tip_pin, graphs):
+    packet,pin,left,right,steps,partial=request
+    return assess_merge_packet(repo,packet,pin,(base,left[0],right[0]),(base_pin,left[1],right[1]),steps,
+                               allow_partial=partial,_graphs=graphs,_tip_pin=tip_pin)
+
+
+def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, allow_partial=False,
+                        _graphs=None, _tip_pin=None):
     """Read-only use of the existing top-level merge authority and its packet."""
     from invalidation import lifecycle_plan
     from ledger_genesis import merge_edge
@@ -189,6 +196,8 @@ def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, a
     require(sides=={'left','right'} or (allow_partial and sides in ({'left'},{'right'})),
             'Assessment needs both complete parent replays unless partial history is explicit')
     summary=read_json(packet_dir / SUMMARY,summary_pin)
+    require(_tip_pin is None or summary['ledgerSha256']==_tip_pin,
+            'Merge replay does not describe the exact scorecard tip ledger')
     old,new=read_json(inputs[0],pins[0]),read_json(packet_dir / LEDGER,summary['ledgerSha256'])
 
     def verify(observe):
@@ -209,7 +218,7 @@ def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, a
                 parents=proof['parents'],summarySha256=summary_pin,priorLedgerSha256=pins[0],
                 ledgerSha256=proof['ledgerSha256'],eventsSha256=proof['mergeEventsSha256']))
 
-    result=lifecycle_plan(repo,old,pins[0],new,summary['ledgerSha256'],verify)
+    result=lifecycle_plan(repo,old,pins[0],new,summary['ledgerSha256'],verify,_graphs=_graphs)
     result['historicalCoverage']={side:'VERIFIED_REPLAY' if side in sides else 'LEGACY_ENDPOINT_ONLY'
                                   for side in ('left','right')}
     if len(sides)==1:
