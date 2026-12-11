@@ -357,8 +357,10 @@ def compare(repo, earlier, current):
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
     responsibilities=compare_source_responsibilities(repo,earlier,current)
-    reviews=retain_pending_independent_reviews(independent_review_continuity(earlier.rows,current.rows),
-                                               earlier.summary,current.rows,commit=earlier.commit,scorecard=earlier.scorecard_sha256)
+    reviews=independent_review_continuity(earlier.rows,current.rows)
+    if predecessor_pin:=getattr(earlier,'scorecard_sha256',None):
+        reviews=retain_pending_independent_reviews(reviews,earlier.summary,current.rows,
+                                                   commit=earlier.commit,scorecard=predecessor_pin)
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())

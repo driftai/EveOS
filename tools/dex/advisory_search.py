@@ -53,6 +53,15 @@ def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
     return 'related-candidate', hints
 
 
+def independent_categorization(row):
+    scope=row.get('clauses',{}).get('categorization',{}).get('independentScope',{})
+    claim=scope.get('subjectReview',{})
+    if claim.get('state')=='INDEPENDENT_BOUNDED_SUBJECTS' and claim.get('wholeClauseCarried') is False:
+        # Show the existing exact claim separately; do not use it as a ranking or membership signal.
+        keys=('state','scopeFingerprint','reviewSha256','subjects','omittedSubjects','wholeClauseCarried')
+        return {key:claim[key] for key in keys}
+
+
 def protocol_candidates(rows, subset, query_terms, capability_words):
     """Use rare exact protocol tags to surface a directly relevant cell's peers."""
     by_tag, tags = defaultdict(set), {}
@@ -136,7 +145,9 @@ def rank(view, query, subset, prefix, limit):
     output=[]
     for cid,matched,hits,_,direct,relation,why,symbols,specific,related in sorted(collected,key=order)[:limit]:
         facts=view.rows[cid]['advisory']
-        output.append(dict(**view.locate(cid),matched={key:sorted(value) for key,value in matched.items()},
+        reviewed=independent_categorization(view.rows[cid])
+        output.append(dict(**view.locate(cid),**({'independentCategorization':reviewed} if reviewed else {}),
+            matched={key:sorted(value) for key,value in matched.items()},
             missingTerms=sorted(query_terms-hits),directCapabilityTerms=sorted(direct),responsibility=relation,
             responsibilityEvidence=why,subsystemMatch=specific,symbols=symbols[:limit],
             protocolTags=[tag for tag in facts.get('protocolTags',[])

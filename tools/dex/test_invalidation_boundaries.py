@@ -5,7 +5,6 @@ from subprocess import CalledProcessError
 import sys
 import unittest
 from unittest.mock import patch
-
 from awareness import SCHEMA
 from cohort_populations import DOC_POLICY, FRAGMENT_POLICY
 from flow_evidence import python_sites
@@ -16,7 +15,6 @@ from review_pack_measurement import StatementUnits
 from runtime_python_trace import Trace
 from runtime_statement_evidence import mapped
 from snapshot import snapshot
-
 
 class ReviewedDependencyComparisonTests(unittest.TestCase):
     def test_separate_reviews_merge_only_disjoint_current_scopes(self):
@@ -44,19 +42,21 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
 
     def test_current_storage_data_scope_binds_ancillary_callers(self):
         from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS
-        from cell_review_policy import excludes_executable_scope, registered_route_premises
+        from cell_review_policy import excludes_executable_scope, registered_route_premises, _ROUTE_DATA_PIN_SETS
         from invalidation import registered_route_continuity
 
         repo=Path(__file__).resolve().parents[2]
         _,_,entries=snapshot(repo)
-        exact={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        tip={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        pins=next(value for value in _ROUTE_DATA_PIN_SETS if value[ROUTE_DATA_PATH]=='162f8288a3e0d2622db83848e49f24167f6df675')
+        exact={path:dict(mode='100644',oid=oid) for path,oid in pins.items()}
         current=set(registered_route_premises(exact))
         extra={'tools/fixtures/run.py','tools/fixtures/catalog.json','tools/qualification/eveos_affected_selection.py'}
-        if exact[ROUTE_DATA_PATH]['oid']!='162f8288a3e0d2622db83848e49f24167f6df675':
-            self.skipTest('Current-declaration control is pinned to this exact revision')
         self.assertEqual(current,set(ROUTE_DATA_PINS)|extra)
         self.assertTrue(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,exact))
-        prior={path:exact[path] for path in current|{'tools/dex/cell_review_policy.py'}}
+        if tip.get(ROUTE_DATA_PATH)==exact[ROUTE_DATA_PATH] and not any(all(tip.get(k)==dict(mode='100644',oid=v) for k,v in item.items()) for item in _ROUTE_DATA_PIN_SETS):
+            self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,tip))
+        prior=dict(exact,**{'tools/dex/cell_review_policy.py':tip['tools/dex/cell_review_policy.py']})
         for path in sorted(current):
             changed=dict(prior,**{path:dict(mode='100644',oid='0'*40)})
             old=dict(prior,**{path:dict(mode='100644',oid=ROUTE_DATA_PINS.get(path,'0'*40))})

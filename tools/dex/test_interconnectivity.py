@@ -304,6 +304,27 @@ class ProducerCategorization(unittest.TestCase):
         self.assertEqual(explicit_unittest_methods(text),(('Checks','test_direct',3),))
         self.assertEqual(explicit_unittest_methods(text+b'unittest=adapter\n'),())
 
+    def test_capability_search_separates_exact_independent_categorization_from_rank(self):
+        from collections import defaultdict
+        from types import SimpleNamespace
+        from advisory_search import rank
+        rows={name:dict(path='tools/dex/'+name,subsystem='tools/dex',category='source-candidate',advisory={},clauses={})
+              for name in ('branch_replay.py','replay_peer.py')}
+        view=SimpleNamespace(rows=rows,contexts={},memberships=defaultdict(set),incoming=defaultdict(list),
+                             outgoing=defaultdict(list),group_membership=defaultdict(list),
+                             locate=lambda key:dict(path=rows[key]['path']),result=lambda **fields:fields)
+        before=rank(view,'branch replay',rows,None,8)['results']
+        subjects={'draft-replay-responsibility':'PASS','declared-functional-membership':'UNKNOWN'}
+        rows['branch_replay.py']['clauses']['categorization']={'independentScope':{'subjectReview':dict(
+            state='INDEPENDENT_BOUNDED_SUBJECTS',scopeFingerprint='a'*64,reviewSha256='b'*64,
+            subjects=subjects,omittedSubjects=0,wholeClauseCarried=False)}}
+        after=rank(view,'branch replay',rows,None,8)['results']
+        self.assertEqual([item['path'] for item in before],[item['path'] for item in after])
+        entry=next(item for item in after if item['path'].endswith('branch_replay.py'))
+        self.assertEqual(entry['independentCategorization']['subjects'],subjects)
+        self.assertFalse(entry['independentCategorization']['wholeClauseCarried'])
+        self.assertNotIn('independentCategorization',next(item for item in after if item is not entry))
+
     def test_written_unittest_checks_include_direct_with_bodies_only(self):
         from relationships import explicit_unittest_methods
         text=(b'import unittest\nclass Checks(unittest.TestCase):\n'
