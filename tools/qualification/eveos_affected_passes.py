@@ -55,11 +55,16 @@ class AffectedPasses:
             result.update(inputFingerprint=key, inputScope=witness['paths'])
             if self.fingerprint(spec) != key:
                 result.update(status='HELD', evidenceDisposition='HELD', reason='inputs changed during execution')
-            self.record(spec, key, result, evidence)
         elif prior and result['status'] == 'PASS':
             result.update(status='HELD', evidenceDisposition='HELD', reason=reason)
         result['evidenceCheckSeconds'] = round(verified_at-started+time.monotonic()-executed_at, 4)
         return result
+
+    def retain(self, spec, result, evidence):
+        # Only the orchestration owner can establish that a result was retained.
+        key = result.get('inputFingerprint')
+        if key and result.get('execution') == 'executed' and result.get('status') != 'INTERRUPTED':
+            self.record(spec, key, result, evidence)
 
     def fingerprint(self, spec):
         witness = self.witness(spec)

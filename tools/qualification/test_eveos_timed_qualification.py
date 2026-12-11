@@ -306,19 +306,19 @@ class TimedQualificationTests(unittest.TestCase):
                 path.write_text('first')
             cache = AffectedPasses(root, root/'passes')
             check = runner.gate('world-book-client', ['node', WORLD_BOOK_CLIENT], category='pure')
-
             def execute(_spec, evidence, *, status='PASS'):
                 log = evidence/'executed.log'
                 log.write_text('test evidence')
                 return {'status': status, 'execution': 'executed', 'exitCode': 0 if status == 'PASS' else 1,
                         'log': log.relative_to(root).as_posix(), 'seconds': 0.5}
-
-            def invoke(owner=cache, execution=execute):
+            def invoke(owner=cache, execution=execute, *, retain=True):
                 with tempfile.NamedTemporaryFile(dir=root, delete=True) as token:
                     evidence = root/(pathlib.Path(token.name).name+'-run')
                     evidence.mkdir()
-                return owner.run(execution, check, evidence)
-
+                result = owner.run(execution, check, evidence)
+                if retain: owner.retain(check, result, evidence)
+                return result
+            self.assertEqual(invoke(retain=False)['execution'], 'executed')
             self.assertEqual(invoke()['execution'], 'executed')
             reused = invoke()
             self.assertEqual(reused['evidenceDisposition'], 'REUSED_PASS')

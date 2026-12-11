@@ -179,6 +179,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         say('QUALIFICATION_V3_STARTED', 'profile', profile, 'gates', len(gates), 'workers', jobs,
             'estimate', clock(estimate) if estimate else 'UNKNOWN', 'evidence', evidence)
     runner = partial(run_gate, fresh_nested=profile in {'affected', 'verify', 'release'})
+    cache = None
     if profile == 'affected':
         cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
         runner = partial(cache.run, runner)
@@ -196,6 +197,10 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     except (OSError, ValueError, subprocess.CalledProcessError):
         source_error = 'Final source witness unavailable'
     source_checked_at = time.monotonic()
+    if cache and source_stable:
+        by_label = {item['label']: item for item in gates}
+        for result in results:
+            cache.retain(by_label[result['gate']], result, evidence)
     report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
                          fingerprint, fingerprint_material, interrupted)
     if wall_limit is not None:

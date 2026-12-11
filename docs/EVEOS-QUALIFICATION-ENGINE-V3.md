@@ -124,6 +124,9 @@ an exact one-command subtraction. Any new optimized transitive duplicate fails p
 
 The affected pass cache covers only the two in-process checks. Browser, provider, security,
 service, and full-release checks require fresh execution when selected by timed qualification.
+Only a scheduler-retained local result with a stable source witness can update the cache. A
+completed eligible check can be retained if a different check times out; a worker result that
+misses the deadline or is interrupted cannot become a reused pass.
 
 ## Evidence
 
