@@ -254,6 +254,18 @@ class RawGuardContracts(unittest.TestCase):
         conflict=observe_detached_target_owners(detached,scan(detached))['targets']['typed-4']
         self.assertEqual((conflict['state'],conflict['locations']),('UNRESOLVED',[]))
         unique.write_bytes(prior)
+        from server_modules.eve_state_store_files_shared import build_bookmark_filename
+        inside=next(p for p in detached.rglob('typed-0*.json') if json.loads(p.read_bytes())['bookmark'].get('folderId')=='inner')
+        moved=json.loads(prior); moved['bookmark'].update(category='Card 0',folderId='inner')
+        destination=inside.with_name(build_bookmark_filename(moved['bookmark'],category_name='Card 0'))
+        destination.write_text(json.dumps(moved),encoding='utf-8')
+        ownership=lambda:observe_detached_target_owners(detached,scan(detached))['targets']['typed-4']
+        self.assertEqual((ownership()['state'],ownership()['recognizedPhysicalRecords']),('AMBIGUOUS',2))
+        unique.unlink()
+        self.assertEqual(ownership(),dict(state='OBSERVED',recognizedPhysicalRecords=1,
+            locations=[dict(workspaceId='main',categoryName='Card 0',folderId='inner')]))
+        destination.unlink(); unique.write_bytes(prior)
+        self.assertEqual(observe_detached_target_owners(detached,source)['targets']['typed-4'],targets['typed-4'])
         unsupported=self.file(detached,'tabs/competing-unsupported/tab.json',
             {'schema':'legacy-or-future','id':'main','name':'Main'})
         unclear=observe_detached_target_owners(detached,scan(detached))
