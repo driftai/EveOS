@@ -153,6 +153,25 @@ def require_continuous_branch_path(repo, row, start, stop, chain, object_at, lab
             raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
 
 
+def verify_established_active_paths(repo, base, branches):
+    """Use full path history even when the branch tip still has identical bytes."""
+    original = {row['id']:row for row in base['records'] if row['state']=='active'}
+    common = base['commit']
+    for draft in branches:
+        tip = draft['commit']
+        changed = set(git(repo,'log','--format=','--name-only','-z','--no-renames','--full-history',
+                          '--diff-merges=separate',common+'..'+tip).decode('utf-8').split('\0'))
+        retained = [row for row in draft['records'] if row['state']=='active' and
+                    row['path'] in changed and
+                    (row['path'],row['mode'])==(original.get(row['id'],{}).get('path'),
+                                                original.get(row['id'],{}).get('mode'))]
+        if retained:
+            chain = branch_history(repo,common,tip,'Established active')
+            for row in retained:
+                require_continuous_branch_path(repo,row,common,tip,chain,
+                    lambda rev,path:path_object(repo,rev,path),'Established active')
+
+
 def branch_active_birth_proofs(repo, base, branches):
     """Prove simple new active identities, not explicit complex lineage."""
     prior = {row['id'] for row in base['records']}
@@ -246,6 +265,7 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, *, r
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
+    verify_established_active_paths(repo,base,(left,right))
     birth_evidence = branch_active_birth_proofs(repo,base,(left,right))
     retirement_evidence = branch_retirement_proofs(repo,base,(left,right))
     verified,proofs = restoration_proofs(repo,base,(left,right),restorations)

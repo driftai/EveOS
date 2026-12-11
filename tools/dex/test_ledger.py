@@ -5,10 +5,8 @@ from snapshot import Entry
 from ledger import reconcile,seed,transition,validate
 from taxonomy import refine
 
-
 def entry(path,oid='a'*40,mode='100644'):
     return Entry(path,mode,'blob',oid,1)
-
 
 class LedgerContract(unittest.TestCase):
     def setUp(self):
@@ -56,7 +54,6 @@ class LedgerContract(unittest.TestCase):
         self.assertEqual(self.active(n)['a.js'], self.ids['a.js'])
         revised, _ = transition(n,'5'*40,'6'*40,[self.a,entry(child.path, 'd'*40)])
         self.assertEqual(next(r for r in revised['records'] if r['path']==child.path)['parents'], sorted(parents))
-
     def test_lineage_must_be_explicit_and_acyclic(self):
         for path, parents in [('a.js', [self.ids['b.js']]), ('new.js', [str(uuid.uuid4())]),
                               ('new.js', [self.ids['a.js']]*2)]:
@@ -65,7 +62,6 @@ class LedgerContract(unittest.TestCase):
         records = [dict(r,parents=[self.ids['b.js' if r['path']=='a.js' else 'a.js']]) for r in self.seed['records']]
         with self.assertRaisesRegex(ValueError,'Cyclic identity ancestry'):
             validate(dict(self.seed,records=records))
-
     def test_disjoint_branch_births_and_revisions_reconcile_without_new_ids(self):
         left_entries=[entry('a.js','c'*40),self.b,entry('left.js')]
         right_entries=[self.a,self.b,entry('right.js')]
@@ -101,7 +97,6 @@ class LedgerContract(unittest.TestCase):
         revised,_=transition(revived,'b'*40,'c'*40,[self.b,entry('revived.js','e'*40)])
         with self.assertRaisesRegex(ValueError,'Retired identity'):
             reconcile(ancestor,unchanged,revised,'9'*40,'a'*40,[self.b,entry('revived.js','e'*40)])
-
     def test_repeatable_transition(self):
         self.assertEqual(self.step([self.a,self.b,entry('new.js')]),self.step([self.a,self.b,entry('new.js')]))
 
@@ -126,7 +121,6 @@ class GitDraftBootstrapContract(unittest.TestCase):
         held=bootstrap(original,denied)
         self.assertNotEqual(held.returncode,0)
         self.assertIn('outside the checkout',held.stderr);self.assertFalse(denied.exists())
-
         out=fx.base/'fresh-draft'
         result=bootstrap(original,out)
         self.assertEqual(result.returncode,0,result.stderr)
@@ -231,12 +225,18 @@ class GitRetirementContract(unittest.TestCase):
                     reconcile_branches(fx.root,*paths,merged,output)
                 self.assertFalse(output.exists())
         fx.git('switch','-q','--detach',right['commit'])
-        fx.git('rm','-q','--',native);fx.git('commit','-qm','Remove branch birth')
-        fx.write(native,b'export const child = 2;\n');fx.git('add','--',native)
+        old_bytes=(fx.root/path).read_bytes()
+        fx.git('rm','-q','--',native,path);fx.git('commit','-qm','Remove two active paths')
+        fx.write(native,b'export const child = 2;\n');fx.write(path,old_bytes);fx.git('add','--',native,path)
         fx.git('commit','-qm','Independently recreate same bytes')
         tip,tree,_=snapshot(fx.root)
         with self.assertRaisesRegex(ValueError,'Active birth path history'):
             branch_active_birth_proofs(fx.root,base,(left,dict(right,commit=tip,tree=tree)))
+        paths[1].write_bytes(canonical(left)); paths[2].write_bytes(canonical(dict(right,commit=tip,tree=tree)))
+        fx.git('merge','--no-ff','-qm','Merge recreated paths',left['commit'])
+        with self.assertRaisesRegex(ValueError,'Established active path history'):
+            reconcile_branches(fx.root,*paths,snapshot(fx.root)[0],fx.base/'broken-established')
+        self.assertFalse((fx.base/'broken-established').exists())
 
 class GitRestorationContract(unittest.TestCase):
     def test_reconcile_accepts_only_continuous_exact_restoration_before_revision(self):

@@ -13,7 +13,9 @@ For branches sharing a verified draft, `dex.py reconcile-ledgers` checks the
 exact three ledgers against Git, verifies the single merge base and both
 parents of the candidate merge, and preserves recorded IDs for compatible
 changes. A competing revision, colliding birth, missing reserved ID, changed
-ancestry or novel object in the merger requires explicit review. The output
+ancestry or novel object in the merger requires explicit review. An established
+active identity continuing at the same path and mode must also have continuous
+Git history; removing and recreating the path is not continuity, even with identical bytes. The output
 is external draft evidence. The ledger, events and receipt publish as one
 exact bundle; retries reuse an identical completed bundle and refuse a
 partial or conflicting directory. There is no automatic issuance.
