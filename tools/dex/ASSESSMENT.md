@@ -381,7 +381,8 @@ the declaration observation. A fixture mount does not decide the artifact's
 physical class, prove execution, or establish production ownership. Source
 responsibility proposals and candidate contexts still require review.
 For same-directory Python consumer candidates, a literal import and direct
-written call can also be recorded as a bounded use observation. Shadowed
+written call can also be recorded as a bounded use observation, including a
+conditional arm when its import and call share that arm. Shadowed
 bindings, unused imports and indirect calls do not establish this subject.
 This does not infer effective runtime binding, execution, production context
 or whole-cell responsibility.

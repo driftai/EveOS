@@ -192,7 +192,8 @@ class ProducerMethods:
                 continue
             for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem):
                 key=f'local-use-{len(subjects)+1}'
-                subjects[key]=(path,'Check the bounded local import and written call site.',
+                label=f'Check the bounded import and direct written call at line {line} ({key}).'
+                subjects[key]=(path,label,
                     observation('PASS',f'{caller} contains a direct call to imported {name} (line {line}). '
                                 'Static evidence only; execution, effective binding and ownership are unverified.'))
                 if len(subjects)==8:

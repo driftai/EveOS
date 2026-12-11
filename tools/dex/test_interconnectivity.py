@@ -180,6 +180,14 @@ class ProducerCategorization(unittest.TestCase):
                          (('directly','op',3),('locally','next_op',9)))
         self.assertNotIn(('directly','op',3),explicit_python_calls(source+b'\nfrom arbitrary import *\n','scoped'))
 
+    def test_same_arm_import_and_call_is_not_borrowed_from_sibling(self):
+        from relationships import explicit_python_calls
+        source=(b'def select(kind):\n    if kind == "a":\n'
+                b'        from scoped import collect as run\n        return run()\n'
+                b'    elif kind == "b":\n        from other import collect as run\n'
+                b'        return run()\n    else:\n        return run()\n')
+        self.assertEqual(explicit_python_calls(source,'scoped'),(('select','collect',4),))
+
     def test_registered_role_is_distinct_from_physical_kind_and_functional_ownership(self):
         from types import SimpleNamespace
         from producer_methods import ProducerMethods

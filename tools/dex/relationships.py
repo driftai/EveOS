@@ -127,16 +127,27 @@ def explicit_python_calls(text, module):
     for caller in tree.body:
         if not isinstance(caller,(ast.FunctionDef,ast.AsyncFunctionDef)):
             continue
-        for origin,name,local in (*globals_,*imports(caller.body)):
-            scope=tree if origin in tree.body else caller
-            bindings=[alias.asname or alias.name for alias in origin.names]
-            if bindings.count(local)!=1 or obscures(scope,local,origin):
+        pending=[(caller.body,0)]
+        while pending:
+            body,depth=pending.pop()
+            if depth>64:
                 continue
-            for stmt in caller.body:
-                call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
-                if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
-                        and call.lineno>origin.lineno):
-                    found.add((caller.name,name,call.lineno))
+            # Among conditional arms require the import and the call in the
+            # same direct statement list. Do not propagate another arm's binding.
+            scope=caller if not depth else ast.Module(body=body,type_ignores=[])
+            for origin,name,local in (*(globals_ if not depth else ()),*imports(body)):
+                enclosing=tree if origin in tree.body else scope
+                bindings=[alias.asname or alias.name for alias in origin.names]
+                if bindings.count(local)!=1 or obscures(enclosing,local,origin):
+                    continue
+                for stmt in body:
+                    call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
+                    if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
+                            and call.lineno>origin.lineno):
+                        found.add((caller.name,name,call.lineno))
+            for stmt in body:
+                if isinstance(stmt,ast.If):
+                    pending.extend((arm,depth+1) for arm in (stmt.body,stmt.orelse) if arm)
     return tuple(sorted(found))
 
 
