@@ -245,3 +245,26 @@ def asset_use_candidates(path, exact, known, boot):
                    declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET',duplicateDeclaredOwners=[],
                    dependencies={item:exact[item] for item in sorted(dependencies)},
                    runtimeLoadingEstablished=False,wholeClauseCarried=False)
+
+
+def written_asset_use_subjects(path, source, observation):
+    """Turn an exact written route into a bounded Dead File subject, never current use."""
+    if not hasattr(source,'asset_inventory'):
+        return {},()
+    known,boot=source.asset_inventory
+    if not boot or boot.get('opaque'):
+        return {},()
+    subjects,dependencies={},set()
+    for witness in asset_use_candidates(path,source.exact,known,boot):
+        if not witness['reader'] or witness['duplicateDeclaredOwners']:
+            continue
+        required=dependencies|set(witness['dependencies'])|set(boot['dependencies'])|{path}
+        if len(required)>48:
+            break
+        dependencies=required
+        subject=f'written-boot-role-{len(subjects)+1}'
+        owner=witness['declaration']
+        subjects[subject]=(owner,'Verify the exact tracked target in the written boot declaration and reader route.',
+            observation('PASS',f"{owner} declares this tracked target at literal position {witness['ordinal']} for "
+                               f"{witness['reader']}. Execution, usefulness and complete consumers remain unverified."))
+    return subjects,tuple(sorted(dependencies))

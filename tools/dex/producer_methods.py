@@ -9,7 +9,7 @@ from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
-from manifest_observations import POLICY as MANIFEST_POLICY, written_placement_subjects
+from manifest_observations import POLICY as MANIFEST_POLICY, written_asset_use_subjects, written_placement_subjects
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
@@ -335,7 +335,7 @@ class ProducerMethods:
     def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
-        subjects={}
+        subjects,asset_inputs=written_asset_use_subjects(path,getattr(self,'source',None),observation) if kind=='dead-file' else ({},())
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
         if documentation_role:
             subjects.update(self.documentation_discovery(path))
@@ -427,7 +427,7 @@ class ProducerMethods:
         support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
         if route_pair:
             support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
-        plan=dict(proposed(path,kind,*support,*placement_inputs,subjects=subjects),applicability='undetermined')
+        plan=dict(proposed(path,kind,*support,*placement_inputs,*asset_inputs,subjects=subjects),applicability='undetermined')
         if fixture_claims: plan['fixtureClaims']=fixture_claims
         return plan
 

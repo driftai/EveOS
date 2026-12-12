@@ -40,12 +40,27 @@ class WrittenBootAssetUse(unittest.TestCase):
         self.assertEqual(result['declarationKind'],'MIXED_LITERAL_CHUNK_LOCAL_TARGET')
         self.assertFalse(result['runtimeLoadingEstablished'] or result['wholeClauseCarried'])
         self.assertEqual(set(result['dependencies']),{target,ENTRY_PAGE,*ordered,POLICY})
+        from collections import defaultdict
+        from types import SimpleNamespace
+        from producer_methods import ProducerMethods
+        method=ProducerMethods.__new__(ProducerMethods)
+        method.view=SimpleNamespace(group_membership=defaultdict(list))
+        def proposal(docs):
+            known=declarations(exact,docs)
+            method.source=SimpleNamespace(exact=exact,asset_inventory=(known,boot_population(exact,docs,known)))
+            return method.partial(dict(id='target',path=target,advisory={}), 'dead-file')
+        plan=proposal(original)
+        self.assertEqual(plan['applicability'],'undetermined')
+        self.assertEqual({k:v['result'] for k,v in plan['observations'].items()},
+                         {'written-boot-role-1':'PASS','whole-clause-closure':'UNKNOWN'})
+        self.assertTrue({target,ENTRY_PAGE,*ordered,POLICY}<=set(plan['evidence']))
         self.assertFalse(read(external))
         self.assertFalse(read(documents=dict(original,**{ENTRY_PAGE:[*tags[:2],'<script>opaque()</script>',*tags[2:]]})))
         duplicates=dict(original,**{peer:chunk('js/other.js',target)})
         self.assertEqual([row['declaration'] for row in read(documents=duplicates)],[peer])
         exact[reader]['oid']='b'*40
         self.assertFalse(read())
+        self.assertFalse(proposal(original).get('observations'))
 
 
 class ReviewContract(unittest.TestCase):
