@@ -124,8 +124,11 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
         return {},()
     repo=source.arguments[0]
     subjects,owner_raw,checked={},None,set()
+    not_examined,omitted_seen=set(),set()
+    omitted=0
     counts=dict.fromkeys(('assertion','rejection','materialization','local-binding'),0)
-    for candidate in view.relationship_rows(row['id'],'consumer',64):
+    candidates=view.relationship_rows(row['id'],'consumer',65)
+    for candidate in candidates[:64]:
         test=PurePosixPath(candidate['path'])
         obj=exact.get(str(test),{})
         if (candidate['relationship']!='python-import-candidate' or test.parent!=path.parent
@@ -134,7 +137,8 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
                 or blob_sizes.get(str(test),262145)>262144 or resolve(exact,str(test),path.stem)!=[str(path)]):
             continue
         if len(checked)>=12:
-            break
+            not_examined.add(str(test))
+            continue
         checked.add(test)
         if owner_raw is None:
             for anchor in anchors:
@@ -147,8 +151,6 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             projection=assertion.partition(' via ')[2]
             local=projection.startswith('local ')
             kind='rejection' if rejected else 'local-binding' if local else 'materialization' if projection else 'assertion'
-            if counts[kind]>=8:
-                continue
             if rejected:
                 label=f'Verify {case} at line {line} states {assertion} for {symbol}.'
                 limits='Exception origin, sensitivity and wider coverage remain unverified.'
@@ -173,7 +175,13 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
                 limits=f'Written sibling definition {target}:{definition}. '+limits
                 if len(target)>120:
                     continue
-            if len(label)>240 or any(unit[:2]==(str(test),label) for unit in subjects.values()):
+            key_for_bound=(str(test),label)
+            if any(unit[:2]==key_for_bound for unit in subjects.values()):
+                continue
+            if len(label)>240 or counts[kind]>=8:
+                if key_for_bound not in omitted_seen:
+                    omitted_seen.add(key_for_bound)
+                    omitted+=1
                 continue
             if via:
                 dependencies.add(target)
@@ -182,8 +190,12 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             subjects[key]=(str(test),label,observation('PASS',
                 f'Written {assertion} {relationship} {symbol}; import line {import_line}; '
                 f'call line {call_line}, UTF-8 column {column+1}. {limits}'))
-            if all(count==8 for count in counts.values()):
-                return subjects,(*anchors,*sorted(dependencies))
+    if omitted or not_examined or len(candidates)>64:
+        subjects['written-target-projection-bounds']=(str(path),'Review written witness coverage beyond this bounded projection.',
+            observation('UNKNOWN',f'Discovered but omitted by projection bounds: {omitted}. '
+                f'Eligible consumers not examined: {len(not_examined)} within the indexed slice. '
+                f'Additional indexed consumers outside the slice: {"present" if len(candidates)>64 else "not seen"}. '
+                'These states do not establish witness absence or exhaustive per-file coverage.'))
     return subjects,(*anchors,*sorted(dependencies)) if subjects else ()
 
 

@@ -153,7 +153,8 @@ class ProducerScopeRulesTest(unittest.TestCase):
         self.assertNotIn(path,declarations(exact,dict(documents, **{CHUNK_LOADER:[*CHUNK_ASSEMBLY,'modified();']})))
 
     def test_manifest_assembly_tracks_opaque_contributors_duplicates_and_changed_readers(self):
-        chunk,peer='boot/first.js','boot/peer.js'
+        parts='js/config/manifest/scripts.parts/'
+        chunk,peer=(parts+name for name in ('first.js','peer.js'))
         target='js/a.js'
         reader,revision=READERS['script-chunk']
         page=[f'<script src="{file}"></script>' for file in (chunk,peer,CHUNK_LOADER,ASSET_OWNER,reader)]
@@ -166,6 +167,12 @@ class ProducerScopeRulesTest(unittest.TestCase):
         self.assertEqual(scope()['opaque'],[])
         self.assertEqual(scope()['assetOwners'],{})
         self.assertEqual(scope()['readers'],{'script-chunk':reader})
+        documents[parts+'unregistered.js']=['opaqueNeighbor();']
+        for damaged in ((chunk,),(peer,),(chunk,peer)):
+            saved={name:documents[name] for name in damaged}
+            documents.update({name:['unrecognized();'] for name in damaged})
+            self.assertEqual(scope()['opaque'],list(damaged))
+            documents.update(saved)
         documents[peer]=(CHUNK_START+f"['{target}','https://example.invalid/reference.js']);").splitlines()
         self.assertEqual(scope()['assetOwners'],{target:[chunk,peer]})
         documents[ENTRY_PAGE]=[page[0],'<script>unknownRuntimeContributor()</script>',*page[1:]]

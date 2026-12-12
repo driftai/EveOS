@@ -43,6 +43,28 @@ def fixture(root):
 
 
 class Tests(unittest.TestCase):
+    def test_producer_marks_known_omission_separately_from_unexamined_consumers(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from clause_evidence import written_test_vitality_subjects
+
+        owner='tools/dex/owner.py'
+        tests=[f'tools/dex/test_consumer_{i:02}.py' for i in range(14)]
+        policies=[f'tools/dex/{name}.py' for name in ('flow_evidence','clause_evidence','relationships','advisory_source')]
+        exact={name:dict(mode='100644',oid=name) for name in (owner,*tests,*policies)}
+        source=SimpleNamespace(exact=exact,arguments=[None],verify_policy=Mock())
+        view=SimpleNamespace(relationship_rows=lambda *_:[
+            dict(path=name,revision=name,relationship='python-import-candidate') for name in tests])
+        case=(b'import unittest\nfrom owner import f\nclass Suite(unittest.TestCase):\n'
+              b'    def test_check(self): self.assertRaisesRegex(ValueError, "blocked", f, 1)\n')
+        with patch('snapshot.git',side_effect=lambda *args:b'def f(x): return x\n' if args[-1]==owner else case) as read:
+            facts,_=written_test_vitality_subjects(dict(path=owner,id='cell',revision=owner),
+                source,view,dict.fromkeys(exact,100),lambda result,reason:(result,reason))
+        result,reason=facts.pop('written-target-projection-bounds')[2]
+        self.assertEqual((result,len(facts),read.call_count),('UNKNOWN',8,13))
+        self.assertIn('omitted by projection bounds: 4',reason)
+        self.assertIn('not examined: 2',reason)
+
     def test_written_unittest_callable_rejection_requires_exact_import_and_position(self):
         from flow_evidence import written_target_assertions
         owner=b'def check(value): return value+1\n'

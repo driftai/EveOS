@@ -85,16 +85,20 @@ def literal_assets(text, exact, extensions, *, external=False):
     return tuple(assets)
 
 
-def declarations(exact, documents):
-    if not documents.get(ENTRY_PAGE):
-        return {}
-    scripts = ScriptSources(documents[ENTRY_PAGE]).sources
+def assembly_positions(scripts, documents):
     counts = {}
     for index,(path,valid) in enumerate(scripts):
         counts.setdefault(path,[]).append(index if valid else None)
     owners = ((ASSET_OWNER,ASSET_ASSEMBLY),(CHUNK_LOADER,CHUNK_ASSEMBLY))
-    indexes = {path:row[0] for path,grammar in owners if len(row:=counts.get(path,[]))==1
-               and row[0] is not None and declaration_lines(documents.get(path))==grammar}
+    return counts,{path:row[0] for path,grammar in owners if len(row:=counts.get(path,[]))==1
+                   and row[0] is not None and declaration_lines(documents.get(path))==grammar}
+
+
+def declarations(exact, documents):
+    if not documents.get(ENTRY_PAGE):
+        return {}
+    scripts = ScriptSources(documents[ENTRY_PAGE]).sources
+    counts,indexes = assembly_positions(scripts,documents)
     if ASSET_OWNER not in indexes:
         return {}
     observed = {}
@@ -122,14 +126,20 @@ def declarations(exact, documents):
 
 def boot_population(exact, documents, known):
     """Establish literal peer ownership within the inline-free assembly segment."""
-    if not known:
-        return {}
+    if not documents.get(ENTRY_PAGE): return {}
     registered = ScriptSources(documents[ENTRY_PAGE]).sources
-    counts = Counter(path for path,_ in registered)
-    names = [path for path,valid in registered if valid]
-    chunk_inputs = names[:names.index(CHUNK_LOADER)] if CHUNK_LOADER in names else ()
-    start = min(i for i,(path,_) in enumerate(registered) if path in known)
-    end = next(i for i,(path,valid) in enumerate(registered) if path==ASSET_OWNER and valid)
+    slots,indexes = assembly_positions(registered,documents)
+    if ASSET_OWNER not in indexes:
+        return {}
+    counts = Counter({path:len(positions) for path,positions in slots.items()})
+    end,loader = indexes[ASSET_OWNER],indexes.get(CHUNK_LOADER,-1)
+    chunk_inputs = {path for path,valid in registered[:loader] if valid} if 0<=loader<end else set()
+    parts = CHUNK_LOADER.removesuffix('.js') + '.parts/'
+    # Registration determines the candidate segment even when no declaration parses.
+    candidates = [i for i,(path,_) in enumerate(registered[:end]) if path in known or
+                  i<loader<end and path and path.startswith(parts) and '/' not in path[len(parts):] and path.endswith('.js')]
+    if not candidates: return {}
+    start = min(candidates)
     declarations, script_chunks, opaque = {}, {}, []
     for path,valid in registered[start:end]:
         if not valid or counts[path]!=1:
