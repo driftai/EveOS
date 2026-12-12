@@ -183,6 +183,15 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
+    def test_development_leaf_plans_require_a_bound_owner_proof(self):
+        from eveos_affected_selection import DEVELOPMENT_ASSERTION_LEAVES, build_affected_plan
+        w=DEVELOPMENT_ASSERTION_LEAVES[0]
+        gates,meta=build_affected_plan([w['entry']],'fixture',runner.gate,runner.npm,verified_leaves=(w,))
+        self.assertEqual([g['label'] for g in gates],['guardrails',w['label']])
+        self.assertEqual(meta['verifiedDevelopmentLeaves'][0]['observedReads'],w['observedReads'])
+        self.assertEqual(runner.affected_plan_for_files([w['entry']],'fixture')[0][0]['label'],'fast')
+        with self.assertRaisesRegex(ValueError,'Unbound development leaf'):
+            build_affected_plan(['unknown.js'],'fixture',runner.gate,runner.npm,verified_leaves=(w,))
     def test_dex_gate_checks_parser_before_starting_native_discovery(self):
         from eveos_timed_qualification_execution import dex_parser_issue
         spec=runner.affected_plan_for_files(['tools/dex/ledger.py'],'fixture')[0][1]

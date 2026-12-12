@@ -9,7 +9,7 @@ import sys
 import subprocess
 
 from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
-                                         load_package, transitive_inventory)
+                                         DEVELOPMENT_ASSERTION_LEAVES, load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 
 sys.path.insert(0,str(ROOT / "tools/fixtures"))
@@ -225,7 +225,45 @@ def storage_fixture_impact(files, root=ROOT):
     return impacts
 
 
-def build_affected_plan(files, base, gate, npm, *, synchronized=()):
+def verified_development_leaves(files, fork, root=ROOT):
+    """Only immutable, reproduced assertion deltas get the direct leaf invocation."""
+    changed=set(files)
+    found=[row for row in DEVELOPMENT_ASSERTION_LEAVES if row['entry'] in changed]
+    if (not found or changed-set(row['entry'] for row in found)-DEX_PATHS
+            or any(os.environ.get(k) for k in ('NODE_OPTIONS','NODE_PATH'))):
+        return ()
+    try:
+        if subprocess.check_output(['node','--version'],cwd=root,timeout=5).strip()!=b'v24.13.0':
+            return ()
+        paths=sorted(set().union(*(set(row['inputs'])|{row['entry']} for row in found)))
+        trees={}
+        for ref in (fork,'HEAD'):
+            trees[ref]={}
+            for line in _git(root,'ls-tree','-r','-z',ref,'--',*paths).split(b'\x00'):
+                if not line: continue
+                head,name=line.split(b'\t',1)
+                mode,kind,oid=head.decode('ascii').split()
+                if (mode,kind)==('100644','blob'):
+                    trees[ref][name.decode('utf-8')]=oid
+        for row in found:
+            if (trees[fork].get(row['entry']),trees['HEAD'].get(row['entry']))!=(row['before'],row['after']):
+                return ()
+            if any(trees[ref].get(p)!=oid for ref in (fork,'HEAD') for p,oid in row['inputs'].items()):
+                return ()
+        for p in paths:
+            source=root/p
+            if not stat.S_ISREG(source.lstat().st_mode) or source.is_symlink() or source.resolve(strict=True)!=source.absolute():
+                return ()
+            index=_git(root,'ls-files','--stage','-z','--',p)
+            stamp=f"100644 {trees['HEAD'][p]} 0\t{p}\x00".encode()
+            if index!=stamp or _git(root,'hash-object','--path='+p,p).strip().decode()!=trees['HEAD'][p]:
+                return ()
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        return ()
+    return tuple(found)
+
+
+def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_leaves=()):
     selected, classes, owned = [], set(), set()
     synchronized = set(synchronized)
     storage_impact = storage_fixture_impact(files)
@@ -241,6 +279,12 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
         # Native discovery includes the Chromium page-callback replay contract.
         selected.append(gate('dex-contracts', [sys.executable, *DEX_DISCOVERY_ARGS], resources=('playwright',),
                              depends=('guardrails',), category='browser-owned'))
+    for leaf in verified_leaves:
+        if leaf not in DEVELOPMENT_ASSERTION_LEAVES or leaf['entry'] not in lowered:
+            raise ValueError('Unbound development leaf proof')
+        owned.add(leaf['entry'])
+        classes.add('verified-static-assertion-leaf')
+        selected.append(gate(leaf['label'],['node',leaf['entry']],(),('guardrails',),'pure'))
     if synchronized:
         classes.add('asset-version-only')
 
@@ -342,6 +386,8 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
                                     'structuralRuntimeEntrypoints': sorted(path for path in files if path.lower() in structural_assets),
                                     'dexContractInputs': sorted(dex),
                                     'additionalFixtureEvidenceRequired': storage_impact,
+                                    'verifiedDevelopmentLeaves': [
+                                        {k:row[k] for k in ('entry','before','after','observedReads')} for row in verified_leaves],
                                     'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 

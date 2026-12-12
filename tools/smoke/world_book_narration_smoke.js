@@ -45,9 +45,10 @@ const responseHandler = read('server', 'gemini-backend', 'interactions', 'main_s
 const sessionRegistry = read('server', 'gemini-backend', 'interactions', 'main_server_files',
     'session_management', 'core', 'session_registry.py');
 
-expect(bootstrap.indexOf('narration/cache-ui.js') < bootstrap.indexOf('narration/ui.js'),
+expect(bootstrap.includes('narration/cache-ui.js') && bootstrap.indexOf('narration/cache-ui.js') < bootstrap.indexOf('narration/ui.js'),
     'reader cache UI must load before narration UI');
-expect(bootstrap.indexOf('narration/text.js') < bootstrap.indexOf('narration/integrity.js')
+expect(bootstrap.includes('narration/text.js') && bootstrap.includes('narration/layout.js')
+    && bootstrap.indexOf('narration/text.js') < bootstrap.indexOf('narration/integrity.js')
     && bootstrap.indexOf('narration/integrity.js') < bootstrap.indexOf('narration/store.js')
     && bootstrap.indexOf('narration/layout.js') < bootstrap.indexOf('narration/ui.js'),
     'reader support modules are not loaded in dependency order');
@@ -138,10 +139,12 @@ expect(companion.includes('dataset.clipEngine') && companion.includes('dataset.c
     && companion.includes('dataset.clipRegen') && companion.includes('Changed · regenerate')
     && companion.includes('reload-source'),
     'Reader companion lacks per-clip engine/voice, regenerate, or changed-text controls');
-expect(eveHtml.indexOf('world-book.narration.companion.js')
+expect(eveHtml.includes('world-book.narration.companion.js')
+    && eveHtml.indexOf('world-book.narration.companion.js')
     < eveHtml.indexOf('world-book.narration.bridge.js'),
     'the Reader companion does not load before its host bridge');
-expect(eveHtml.indexOf('world-book.narration.native.js')
+expect(eveHtml.includes('world-book.narration.native.js')
+    && eveHtml.indexOf('world-book.narration.native.js')
     < eveHtml.indexOf('world-book.narration.outputs.js')
     && eveHtml.indexOf('world-book.narration.outputs.js')
     < eveHtml.indexOf('world-book.narration.clips.js')

@@ -19,7 +19,7 @@ import time
 from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
 from eveos_affected_selection import (
     build_affected_plan, changed_files, comparison_base, graph_impacts, synchronized_asset_references,
-    validate_affected_selection,
+    validate_affected_selection, verified_development_leaves,
 )
 from eveos_affected_passes import AffectedPasses
 from eveos_timed_qualification_execution import (
@@ -49,7 +49,8 @@ def affected_plan(base, impact=None, *, root=ROOT):
     impacts = graph_impacts(base,*impact,root,fork=fork) if impact else {}
     files = sorted(set(direct) | impacts.keys())
     synchronized = synchronized_asset_references(base,direct,root,fork=fork)
-    plan, metadata = build_affected_plan(files, base, gate, npm, synchronized=synchronized)
+    leaves = verified_development_leaves(files, fork, root)
+    plan, metadata = build_affected_plan(files, base, gate, npm, synchronized=synchronized, verified_leaves=leaves)
     metadata['comparisonBaseCommit'] = fork
     if impact:
         metadata.update(directChangedFiles=direct,dexImpactReceiptSha256=impact[1],

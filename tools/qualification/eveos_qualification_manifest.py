@@ -118,6 +118,84 @@ DASHBOARD_HYDRATION_TESTS = (
 )
 
 
+
+# Exact independently executable assertion-only development leaves.
+# Each record binds the old and repaired assertion source, the existing
+# registered parent, and the closed inputs of the reproduced Node invocation.
+# These are not release gates; a changed input or unsupported attempt falls back.
+DEVELOPMENT_ASSERTION_LEAVES = [
+  {
+    "label": "agent-nexus-surface",
+    "entry": "tools/smoke/agent_nexus_surface_smoke.js",
+    "before": "ad0b44eb6abe301c3f305a50d25c68e0e77689c7",
+    "after": "8de71934e3497e8ae98d44a3a5ca95842dec2b38",
+    "observedReads": "ae9e7bdad31024c35f4cbf645599f58f90026ea6eb7fae78d514c433a3389be0",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.agent-nexus.css": "efc95df8b97cbb52c3f806217ec3d0d3fa2df2a1",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/smoke/agent_nexus_integration_smoke.js": "f9848ca72ba189e18282ca3d86009d51964747b7",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "nexus-browser-surface",
+    "entry": "tools/smoke/nexus_browser_surface_smoke.js",
+    "before": "395111cb251180b3aa95cc5c9503701d4acea0ad",
+    "after": "d4010aa6c98dee6258d1f4a3705c70e375aec226",
+    "observedReads": "608238133f9171d6f716035b2cc49424b26841f107941a298906b75a5a273344",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.css": "0c192fdd55a556a9153169bb0d9df9b2afd3c697",
+      "css/modules/gemini/gemini_link_surfaces.nexus-browser.css": "c0499e581dee9f70e645bd534531bf87fb95abe3",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "tools/Nexus-Browser/public/detached-state.js": "cb9832e90db53615fcbdfff8023c035cba3b9d18",
+      "tools/Nexus-Browser/public/index.html": "8542a6eef5ce4f5a62437b4516f700d404611e4a",
+      "tools/smoke/nexus_browser_integration_smoke.js": "7c7134833afc96f63e8c95f092132e6088000a8f",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "search-monitor-ai-home",
+    "entry": "tools/smoke/search_monitor_ai_home_smoke.js",
+    "before": "384f85140368d1c3335ad99da7de4d28c6fce084",
+    "after": "1b19c32417130ead23c093952f146ec39fe52017",
+    "observedReads": "718b561cabb59fa1374852c259c036d2efeaa764ca4bf2501673d82a8c3c09a5",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.viewport.css": "d0c3e0562b6231b25507f4e96c780a9191b3f30e",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/gemini-init.js": "4eafbedc64c42834a38afd23e6746972ad10dea7",
+      "js/modules/gemini/html_loaders/layout/mdl_wrap/mdlLayoutWrapperUILoader.js": "e70ce4c89ff85b242162a6b4a85574aec1ea063a",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "js/modules/gemini/search_monitor/searchMonitorAiHome.js": "270a8cac79d0e35ce7e63c8a1e326fb56ba7d6a9",
+      "js/modules/gemini/search_monitor/searchMonitorAiHome.markup.js": "ae5a059361cae9d7d3ba5e75e94d7750c0aff23a",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/Local-MoE-Harness/web/app.js": "948cbfcd64f51192d3e68687d5482a61a0daf174",
+      "tools/Local-MoE-Harness/web/index.html": "309994ecdeed37fe4d15cd4c413c49f0eac02286",
+      "tools/smoke/local_moe_integration_smoke.js": "b249ce197c27cedc2da0c49c518efcd91217ed38",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "tlo-chat-surface",
+    "entry": "tools/smoke/tlo_chat_surface_smoke.js",
+    "before": "fd25834033c6be64ce041333ad714252aaaf675b",
+    "after": "70472bddb0217945df76f7f7e61b887a8c6f43e1",
+    "observedReads": "a9809cdd8f7bdf54ccf60f06d03253e19855e4945e7afe9b6515d77e18911b33",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.tlo-chat.css": "091b09fab4c00472b360691f2a329eaac316341d",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/smoke/agent_nexus_integration_smoke.js": "f9848ca72ba189e18282ca3d86009d51964747b7",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  }
+]
+
 def dashboard_hydration_registrations(scripts):
     for parent, label, entry, oid, line in DASHBOARD_HYDRATION_TESTS:
         command = 'node '+entry
