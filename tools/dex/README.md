@@ -269,6 +269,8 @@ Use repeatable `--qualification-run <report> <sha256>` arguments to combine comp
 
 The registered DEX and fixture tests run through existing repository guardrails. On a bound completed DEX-only affected report, advisory evidence can show the recorded gate outcome separately from registered release gates and statement coverage. It does not renew evidence on another snapshot. Run the DEX contracts gate with the qualified CPython 3.12 interpreter (on Windows, use `py -3.12` if `python` selects an older installation). Set `DEX_TEST_PARSER` to the existing Acorn 8.15.0 file with the SHA-256 pinned in `js_measurement.py`. A successful `--plan` lists selected gates; it does not check execution prerequisites or qualify the gates. Repository-wide health and permanent admission require independently established scope and evidence.
 
+Use the existing `capture-statement-execution` command with `--fixture dex-cohort-review` for the registered `test_cell_review.py` discovery scope. Choose only the exact source paths needed for the question and use the current draft ledger and pinned flow parser. The receipt names that discovery pattern and cannot stand in for `dex-native`, a full affected qualification, per-test attribution, or independent authority. Unobserved statement sites remain unknown.
+
 ### Engineering evidence and written command checks
 
 On the clean isolated checkout with Python 3.12 and repository Node dependencies,
