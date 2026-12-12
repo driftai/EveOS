@@ -33,9 +33,9 @@ The system is intentionally compartmentalized. Workspace tabs, category cards, b
 
 ## Key Files For Modular Structure
 
-1. `js/config/manifest.js` (aggregator), `js/config/manifest/scripts.js`, `js/config/manifest/styles.js`
+1. `EveOS.html`, `js/config/manifest/scripts.js`, `js/config/manifest/styles.js`, and `js/config/manifest.js`
 
-   Script/style load order and module registration. This is the source of truth for frontend composition.
+   The page registers declarations, `scripts.js` assembles script chunks, and `styles.js` declares the stylesheet list. The manifest publishes both lists; the dedicated script and style loaders schedule or load them.
 
 2. `js/modules/core/state.js` and `js/modules/core/storage.js`
 

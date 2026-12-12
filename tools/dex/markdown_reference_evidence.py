@@ -161,7 +161,61 @@ def boot_guide_witness(source, reader):
                 guide=BOOT_GUIDE,guideRevision=exact[BOOT_GUIDE]['oid'],lines=claims,inputs=inputs)
 
 
-def attach_boot_guide(source, reader, result):
+CURRENT_BOOT_GUIDE_REVISION = 'd3c3690e5da7710a98eb2731295b4d5958615b64'
+CURRENT_BOOT_GUIDE_CLAIM = (
+    '6. Load order updates:',
+    '   - `EveOS.html` registers the split script parts in page order. `js/config/manifest/scripts.js` assembles those chunks, and `js/config/manifest.js` publishes the script and style lists.',
+    '   - `js/script-loader.js` schedules the scripts, including deferred work where applicable. `js/style-loader.js` loads the styles separately. Published list order is not proof of runtime execution order.',
+)
+
+
+def current_boot_guide_witness(source, path, known, reader):
+    """Bind a current shared document role to one exact declared member, not a denominator."""
+    from cell_review import canonical, sha
+    from snapshot import git
+
+    if source is None or reader not in BOOT_GUIDE_MEMBER:
+        return None
+    kind_by_reader={'js/script-loader.js':'script-chunk','js/style-loader.js':'stylesheet-catalog'}
+    if known['kind']!=kind_by_reader[reader]:
+        return None
+    exact=source.exact
+    evaluator={BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN}
+    if (any(exact.get(p)!=dict(mode='100644',oid=oid) for p,oid in BOOT_GUIDE_PINS.items())
+            or exact.get(BOOT_GUIDE)!=dict(mode='100644',oid=CURRENT_BOOT_GUIDE_REVISION)
+            or not {path,*evaluator}<=exact.keys()
+            or exact[path]['mode']!='100644'):
+        return None
+    if not hasattr(source,'_current_boot_guide_claims'):
+        for policy in sorted(evaluator):
+            source.verify_policy(policy)
+        repo=source.arguments[0]
+        if int(git(repo,'cat-file','-s',CURRENT_BOOT_GUIDE_REVISION))>CAP:
+            return None
+        try:
+            raw=git(repo,'cat-file','blob',CURRENT_BOOT_GUIDE_REVISION).decode('utf-8')
+        except UnicodeDecodeError:
+            return None
+        source._current_boot_guide_claims=unique_visible_claim(raw.splitlines(),CURRENT_BOOT_GUIDE_CLAIM)
+    lines=source._current_boot_guide_claims
+    if not lines:
+        return None
+    shared={p:exact[p] for p in (BOOT_GUIDE,*BOOT_GUIDE_PINS)}
+    claim=sha(canonical(dict(claim=CURRENT_BOOT_GUIDE_CLAIM,lines=lines,inputs=shared)))
+    member=dict(path=path,source=exact[path],kind=known['kind'],reader=reader)
+    return dict(scope='CURRENT_WRITTEN_BOOT_ROLE_ONLY',guide=BOOT_GUIDE,guideRevision=CURRENT_BOOT_GUIDE_REVISION,
+        lines=lines,claimSha256=claim,membershipSha256=sha(canonical(dict(claim=claim,member=member))),
+        member=member,inputs={**shared,path:exact[path],**{p:exact[p] for p in evaluator}},
+        wholeClauseCarried=False,runtimeExecutionEstablished=False)
+
+
+def attach_boot_guide(source, reader, result, *, path, known):
+    if current:=current_boot_guide_witness(source,path,known,reader):
+        result['dependencies']=sorted(set(result['dependencies'])|current['inputs'].keys())
+        result['measurement']['currentWrittenBootGuide']=current
+        result['observations']['documented-shared-boot-role']=dict(result='PASS',
+            reason='The current guide accurately describes this exact declaration kind and its registered assembly and loader. Other documents, exceptions and runtime remain separate.')
+
     if guide:=boot_guide_witness(source,reader):
         result['dependencies']=sorted(set(result['dependencies'])|guide['inputs'].keys())
         result['measurement']['writtenBootGuide']=guide

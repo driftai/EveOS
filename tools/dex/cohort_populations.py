@@ -338,10 +338,10 @@ class Populations:
             result['observations'].update(size['observations'])
             result['measurement']=dict(measurement,physicalLimit=size['measurement'])
         elif kind!='categorization':
-            self.asset_clause(kind,known,result)
+            self.asset_clause(path,kind,known,result)
         return dict(result,units=sorted(result['observations']))
 
-    def asset_clause(self, kind, known, result):
+    def asset_clause(self, path, kind, known, result):
         if kind=='dead-file':
             result['semantics'] = ('The whole file has a declared role in the tracked boot path. Runtime success, '
                                    'other entry points and consumers are separate observations.')
@@ -372,7 +372,7 @@ class Populations:
             key,reason = closure[kind]
             observations[key] = dict(result='UNKNOWN',reason=reason)
         if kind=='documentation-vitality' and boundary:
-            attach_boot_guide(self.source,reader,result)
+            attach_boot_guide(self.source,reader,result,path=path,known=known)
         if kind=='fragmentation':
             observations['coordination-and-indirection'] = dict(result='PASS' if boundary else 'UNKNOWN',
                 reason=f"One literal payload per declaration. {len(known['owners'])} verified assembly steps "

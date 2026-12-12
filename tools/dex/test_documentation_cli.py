@@ -114,6 +114,38 @@ class DocumentationCLI(unittest.TestCase):
         exact['js/config/manifest.js']=dict(mode='100644',oid='3'*40)
         self.assertIsNone(boot_guide_witness(source,'js/script-loader.js'))
 
+    def test_current_boot_guide_binds_a_shared_claim_to_each_exact_member(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from markdown_reference_evidence import (BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,
+            BOOT_GUIDE_PINS,CURRENT_BOOT_GUIDE_CLAIM,CURRENT_BOOT_GUIDE_REVISION,attach_boot_guide)
+
+        a,b='js/chunk-a.js','js/styles.js'
+        reader='js/script-loader.js'
+        exact={p:dict(mode='100644',oid=oid) for p,oid in {**BOOT_GUIDE_PINS,BOOT_GUIDE:CURRENT_BOOT_GUIDE_REVISION,
+            BOOT_GUIDE_EVALUATOR:'1'*40,BOOT_GUIDE_MARKDOWN:'2'*40,a:'3'*40,b:'4'*40}.items()}
+        calls=[]
+        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=calls.append)
+        doc='\n'.join(CURRENT_BOOT_GUIDE_CLAIM).encode()
+        def derive(path,consumer,kind):
+            result=dict(measurement={},dependencies=[],observations={'documented-contract':{'result':'UNKNOWN'}})
+            attach_boot_guide(source,consumer,result,path=path,known=dict(kind=kind))
+            self.assertEqual(result['observations']['documented-contract']['result'],'UNKNOWN')
+            return result['measurement'].get('currentWrittenBootGuide')
+        with patch('snapshot.git',side_effect=[str(len(doc)).encode(),doc]) as git:
+            script=derive(a,reader,'script-chunk')
+            style=derive(b,'js/style-loader.js','stylesheet-catalog')
+        self.assertEqual(git.call_count,2)
+        self.assertCountEqual(calls,[BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN])
+        self.assertEqual(script['claimSha256'],style['claimSha256'])
+        self.assertNotEqual(script['membershipSha256'],style['membershipSha256'])
+        self.assertIn(a,script['inputs'])
+        self.assertNotIn(a,style['inputs'])
+        self.assertFalse(script['runtimeExecutionEstablished'] or script['wholeClauseCarried'])
+        self.assertIsNone(derive(b,reader,'stylesheet-catalog'))
+        exact['js/config/manifest.js']=dict(mode='100644',oid='5'*40)
+        self.assertIsNone(derive(a,reader,'script-chunk'))
+
     def test_boot_continuity_separates_peer_change_from_same_byte_interruption(self):
         from markdown_reference_evidence import classify_boot_guide_continuity
 
