@@ -105,6 +105,24 @@ class ReviewContract(unittest.TestCase):
 
 
 
+    def test_bulk_next_evidence_separates_exact_fixture_from_changed_review(self):
+        from bulk_methods import scoped_next_evidence
+        pin, fixture = 'a'*64, 'b'*64
+        clause = 'test-vitality'
+        row = dict(id='subject',clauses={clause:dict(producerFixtureObservations=[
+            dict(fixture='sync',observations=38,closure='DIRECT_INPUTS_ONLY',receiptSha256=fixture)])})
+        self.assertEqual(scoped_next_evidence(row,{})[clause]['kind'],'EXACT_FIXTURE_ASSERTION_SCOPE')
+        row['independentReassessments'] = [dict(state='HISTORICAL_REASSESSMENT_REQUIRED',
+                                             clause=clause,obligationSha256=pin,currentEvidence='NO_CURRENT_REVIEW')]
+        scope = dict(cell='subject',clause=clause,changedDependencies=['smoke.js'],verifiedPresenceInputs=[])
+        item = scoped_next_evidence(row,{pin:scope})[clause]
+        self.assertEqual(item['kind'],'CHANGED_REVIEW_INPUTS')
+        self.assertEqual(item['obligations'][0]['changedInputs'],['smoke.js'])
+        with self.assertRaisesRegex(ValueError,'scorecard subject'):
+            scoped_next_evidence(row,{pin:dict(scope,cell='different-cell')})
+        self.assertEqual(scoped_next_evidence(dict(row,clauses={}),{}),{})
+
+
 def exact_admission_review(test, scope, packet, review_dir, ledger_path, scope_dir, packet_pin):
     from cell_review import canonical
     from cell_review_policy import AUTHORITY, SCHEMA as REVIEW_SCHEMA, WITNESS

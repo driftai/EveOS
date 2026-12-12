@@ -143,6 +143,11 @@ scope from the exact ordinary scorecard. The reference exposes scope coverage
 and the adverse-subject count without adding measured units, changing producer
 precedence or carrying a whole-clause decision. Historical comparisons remain
 separate; a stale reference cannot be presented as an exact-snapshot review.
+When the existing scorecard identifies a pending changed-input review, the bulk
+view points to its exact obligation and prior inputs rather than proposing a
+generic rerun. Otherwise, an exact direct fixture receipt suggests mapping its
+assertions before acquiring more. These are evidence priorities, not fresh
+measurements, authorization, or implied gaps in unsupported cases.
 The `bulk_witnesses` table deduplicates bounded observations under the exact
 scorecard pin. Bounded findings and lexical candidates require their own
 adjudication. The existing producer-assessment and signed-admission contracts

@@ -8,6 +8,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
+from advisory_health import pending_independent_review_rows
 from advisory_query import MAX_SCORECARD_BYTES
 from bulk_methods import NEXT_EVIDENCE, documentation_backlinks, group_index, project
 from cell_review import CLAUSES, HEX, canonical, require, sha, unique_fields
@@ -40,10 +41,12 @@ CREATE VIEW assessment_obligations AS
         CASE WHEN a.cell IS NOT NULL AND a.disposition<>'UNRESOLVED' THEN 'PRODUCER_PACKET'
              WHEN c.id>x.last_cell THEN 'PENDING'
              ELSE COALESCE(b.status,'UNRESOLVED') END AS bulk_status,
-        COALESCE(b.measured_units,0) AS measured_units,b.witness_sha256,p.next_evidence
+        COALESCE(b.measured_units,0) AS measured_units,b.witness_sha256,
+        COALESCE(json_extract(CAST(w.body AS TEXT),'$.nextEvidence.action'),p.next_evidence) AS next_evidence
    FROM cells c CROSS JOIN bulk_clause_policy p CROSS JOIN bulk_checkpoint x
    LEFT JOIN producer_assessments a ON a.cell=c.id AND a.clause=p.clause
-   LEFT JOIN bulk_clause_evidence b ON b.cell=c.id AND b.clause=p.clause;
+   LEFT JOIN bulk_clause_evidence b ON b.cell=c.id AND b.clause=p.clause
+   LEFT JOIN bulk_witnesses w ON w.digest=b.witness_sha256;
 """
 
 
@@ -78,6 +81,8 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
     authority = summary.get('independentAuthority') or {}
     reviews = authority.get('reviews',[authority] if authority else [])
     review_pins = {(item.get('reviewSha256'),item.get('scopeSha256')) for item in reviews}
+    pending = {row['obligationSha256']:row for row in pending_independent_review_rows(summary)
+               if 'obligationSha256' in row}
     declarations=declared_file_uses(repo,commit,entries)
     operator=documented_operator_uses(repo,entries,documents)
     results = {}
@@ -88,7 +93,7 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
         require(cell not in results and inventory.get(cell)==actual,
                 'Bulk scorecard cell differs from the pinned draft inventory')
         uses=(*declarations.get(row['path'],()),*operator.get(row['path'],()))
-        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins)
+        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins,pending=pending)
     require(results.keys()==inventory.keys() and len(results)==summary['activeCells'],
             'Bulk scorecard and registry cell populations differ')
     return summary,results

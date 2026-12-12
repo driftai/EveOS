@@ -107,7 +107,37 @@ def independent_references(row, commit, review_pins):
     return references
 
 
-def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=()):
+def scoped_next_evidence(row, pending):
+    """Use existing exact obligation and fixture owners; never infer a gap from absence."""
+    advice = {}
+    for claim in row.get('independentReassessments',()):
+        if claim.get('state') != 'HISTORICAL_REASSESSMENT_REQUIRED':
+            continue
+        kind, pin = claim['clause'], claim.get('obligationSha256')
+        record = pending.get(pin)
+        if record is None:
+            continue
+        require((record['cell'],record['clause']) == (row['id'],kind),
+                'Bulk reassessment obligation differs from its scorecard subject')
+        item = advice.setdefault(kind,dict(kind='CHANGED_REVIEW_INPUTS',
+            action='Reassess the exact changed inputs before relying on this historical review.',
+            obligations=[]))
+        item['obligations'].append(dict(sha256=pin,changedInputs=record['changedDependencies'],
+            interruptedInputs=record['verifiedPresenceInputs'],currentEvidence=claim.get('currentEvidence')))
+    vitality = 'test-vitality'
+    observations = row.get('clauses',{}).get(vitality,{}).get('producerFixtureObservations',())
+    fixtures = sorted({(item['fixture'],item['receiptSha256']) for item in observations
+                       if item.get('closure') == 'DIRECT_INPUTS_ONLY' and item.get('observations',0)>0})
+    if fixtures and vitality not in advice:
+        require(all(isinstance(pin,str) and HEX.fullmatch(pin) for _,pin in fixtures),
+                'Bulk fixture next evidence lacks exact receipt pins')
+        advice[vitality] = dict(kind='EXACT_FIXTURE_ASSERTION_SCOPE',
+            action='Reuse the exact fixture results. Map their assertions to the outstanding behavior and environment before running more.',
+            receipts=[dict(fixture=fixture,sha256=pin) for fixture,pin in fixtures])
+    return advice
+
+
+def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=(), pending=None):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
     populations = defaultdict(dict)
@@ -135,8 +165,9 @@ def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins
     if deprecated := advisory.get('deprecationLines'):
         candidates.setdefault('outdated-code',[]).append(dict(method='source-deprecation-annotation',lines=deprecated))
     references = independent_references(row, commit, review_pins)
+    advice = scoped_next_evidence(row, pending or {})
     records = []
-    for clause in sorted(populations.keys() | candidates.keys() | references.keys()):
+    for clause in sorted(populations.keys() | candidates.keys() | references.keys() | advice.keys()):
         measures = populations.get(clause,{})
         observations = sorted(candidates.get(clause,()),key=canonical)
         measured = sum(counts['beneficial']+counts['adverse'] for counts in measures.values())
@@ -146,6 +177,8 @@ def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins
         evidence = dict(clause=clause,populations=measures,candidates=observations)
         if clause in references:
             evidence['independentReviewReference'] = references[clause]
+        if clause in advice:
+            evidence['nextEvidence'] = advice[clause]
         if clause=='documentation-vitality' and backlinks:
             evidence['trackedDocumentationBacklinks'] = dict(targetPath=row['path'],targetRevision=row['revision'],
                 sources=backlinks)
