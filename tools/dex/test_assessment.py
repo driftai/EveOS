@@ -19,6 +19,44 @@ class BootAssetUseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'VM manifest owner changed'):
             fixture_files(QUICK_PINS,{entry:SimpleNamespace(oid='0'*40)})
 
+    def test_historical_browser_comparison_never_carries_current_authority(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from browser_execution_evidence import historical_browser_fixtures
+        fixture = 'storage.browser.sync'
+        receipt = (Path('historical.json'), 'a'*64)
+        source = dict(mode='100644',oid='b'*40)
+        binding = dict(sha256='c'*64, entries=[dict(path='probe.js',**source)])
+        definition = dict(id=fixture,adapter='browser',lane='synthetic')
+        observed = dict(fixture=fixture,receiptSha256=receipt[1],inputSha256=binding['sha256'],observations=38)
+        report = dict(receiptSha256=receipt[1],fixtures=[observed])
+        prior = SimpleNamespace(commit='prior',tree='old-tree',summary={'producerFixtureEvidence':report})
+        current = SimpleNamespace(commit='current')
+        owner = SimpleNamespace(bind_browser_inputs=lambda *a: binding)
+        def compare(rows=(definition,), revision=source['oid'], presence=(), supplied=receipt):
+            def native_snapshot(repo, commit):
+                return commit,'tree',[SimpleNamespace(path='probe.js',mode='100644',
+                    oid=source['oid'] if commit=='prior' else revision)]
+            def raw_catalog(repo, command, ref):
+                return json.dumps({'fixtures':[definition] if ref.startswith('prior') else rows}).encode()
+            with patch('snapshot.snapshot',side_effect=native_snapshot), patch('browser_execution_evidence.git',side_effect=raw_catalog), \
+                    patch('scorecard.fixture_observations',return_value=({},report)), \
+                    patch('cohort_populations.storage_inventory',return_value=(owner,{})):
+                return historical_browser_fixtures(Path('.'),prior,current,supplied,presence)
+        good = compare()
+        self.assertEqual(good['observations'][0]['state'],'HISTORICAL_MATCHING_DIRECT_INPUTS')
+        self.assertFalse(any(good[key] for key in ('executionCarried','qualificationCarried','statementCreditCarried','independentReviewCarried')))
+        self.assertEqual(good['observations'][0]['uninterruptedLineage'],'NOT_ESTABLISHED')
+        changed,=compare(revision='f'*40)['observations']
+        self.assertEqual((changed['state'],changed['changedDirectInputs']),('HISTORICAL_CHANGED_PREMISES',['probe.js']))
+        self.assertEqual(compare(rows=())['observations'][0]['registration'],'REMOVED')
+        self.assertEqual(compare(rows=(dict(definition,expected=39),))['observations'][0]['registration'],'CHANGED')
+        self.assertEqual(compare(supplied=None)['state'],'ORIGIN_NOT_VERIFIED')
+        self.assertEqual(compare(supplied=(Path('other.json'),'9'*64))['state'],'ORIGIN_NOT_VERIFIED')
+        interrupted,=compare(presence={'probe.js'})['observations']
+        self.assertEqual((interrupted['state'],interrupted['knownInterruptedInputs']),('HISTORICAL_INPUT_INTERRUPTION',['probe.js']))
+
     def test_file_use_keeps_written_boot_candidates_out_of_execution_evidence(self):
         from types import SimpleNamespace
         from advisory_query import View

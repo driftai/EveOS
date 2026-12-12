@@ -175,6 +175,7 @@ def main():
             command.add_argument('--prior-scorecard',type=Path,required=True)
             command.add_argument('--prior-ref',required=True)
             command.add_argument('--prior-sha256')
+            command.add_argument('--prior-fixture-receipt',nargs=2,metavar=('FILE','SHA256'))
             command.add_argument('--staged-preview',nargs=2,metavar=('FILE','SHA256'))
         elif name=='benchmark-advisory':
             command.add_argument('--queries',type=Path,required=True)
@@ -320,7 +321,8 @@ def main():
             result=build(args.repo,view,args.plan,args.evidence_root,args.flow_parser)
         elif args.command=='compare-advisory':
             earlier=View(args.repo,args.prior_ref,args.prior_scorecard,args.prior_sha256)
-            result=compare(args.repo,earlier,view)
+            prior_fixture=(Path(args.prior_fixture_receipt[0]),args.prior_fixture_receipt[1]) if args.prior_fixture_receipt else None
+            result=compare(args.repo,earlier,view,prior_fixture=prior_fixture)
             if args.staged_preview:
                 from index_admission import reconcile_committed_preview
                 artifact,digest=args.staged_preview

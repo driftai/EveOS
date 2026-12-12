@@ -364,11 +364,12 @@ def registered_fixture_context_changes(earlier, current):
     return delta
 
 
-def compare(repo, earlier, current):
+def compare(repo, earlier, current, *, prior_fixture=None):
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
+    from browser_execution_evidence import historical_browser_fixtures
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     predecessor_pin=getattr(earlier,'scorecard_sha256',None)
     summary=getattr(current,'summary',{})
@@ -427,6 +428,7 @@ def compare(repo, earlier, current):
                           advisoryPeers=[dict(id=cid,path=(current.rows.get(cid) or earlier.rows[cid])['path'],
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
+                          historicalBrowserFixtures=historical_browser_fixtures(repo,earlier,current,prior_fixture,presence),
                           contextContinuity=context_review(earlier.context_view,current.context_view,()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
                           sourceResponsibilityContinuity=responsibilities,

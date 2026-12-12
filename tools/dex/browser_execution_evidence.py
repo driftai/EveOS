@@ -3,6 +3,7 @@ from collections import defaultdict
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import re
+from subprocess import CalledProcessError
 from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
@@ -263,6 +264,77 @@ def initial_route_projection(repo, ledger_path, receipt, expected):
                               observation=top if reported else None,rawProfilerIdentityReplay=False),
                 evidenceAuthority='CALLER_PINNED_REPORT_ONLY',independentReviewVerified=False,
                 statementWitnesses=[],fixtureQualification=False,historicalRepair=False,admission=False)
+
+
+def historical_browser_fixtures(repo, earlier, current, receipt=None, presence=()):
+    """Compare historical direct inputs, not environments, runtime or review."""
+    from cohort_populations import storage_inventory
+    from scorecard import fixture_observations
+    from snapshot import snapshot
+
+    original = earlier.summary.get('producerFixtureEvidence') or {}
+    result = dict(state='ORIGIN_NOT_VERIFIED',observations=[],executionCarried=False,qualificationCarried=False,
+                  statementCreditCarried=False,independentReviewCarried=False,
+                  transitiveEquivalence='NOT_ESTABLISHED',environmentEquivalence='NOT_ESTABLISHED')
+    if not original.get('fixtures'):
+        result['state'] = 'NO_HISTORICAL_BROWSER_FIXTURE'
+        return result
+    if not receipt or receipt[1]!=original.get('receiptSha256'):
+        return result
+
+    def source(commit):
+        _,_,entries=snapshot(repo,commit)
+        exact={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
+        catalog=json.loads(git(repo,'show',f'{commit}:{CATALOG}'),object_pairs_hook=unique_fields)
+        fixtures={row['id']:row for row in catalog['fixtures']}
+        require(len(fixtures)==len(catalog['fixtures']),'Ambiguous historical comparison fixture registration')
+        return exact,fixtures
+
+    try:
+        _, verified=fixture_observations(repo,dict(commit=earlier.commit,tree=earlier.tree),receipt)
+        fields=('fixture','observations','receiptSha256','inputSha256','browserReportSha256')
+        pins=lambda fixture:tuple(fixture.get(key) for key in fields)
+        require(sorted(map(pins,verified['fixtures']))==sorted(map(pins,original['fixtures'])),
+                'Historical fixture origin differs from its scorecard')
+        old,definitions=source(earlier.commit)
+        new,registrations=source(current.commit)
+        old_owner,_=storage_inventory(repo,old)
+    except (KeyError,TypeError,ValueError,OSError,CalledProcessError):
+        return result
+    result['state'] = 'HISTORICAL_DIRECT_INPUT_COMPARISON'
+    for observed in verified['fixtures']:
+        name=observed['fixture']
+        definition=definitions[name]
+        bound=old_owner.bind_browser_inputs(repo,earlier.commit,definition['lane'],git)
+        require(bound['sha256']==observed['inputSha256'],'Historical direct input pin differs')
+        paths={entry['path'] for entry in bound['entries']}
+        changed=sorted(path for path in paths if old[path]!=new.get(path))
+        interruption=sorted(paths.intersection(presence))
+        registration=('REMOVED' if name not in registrations else
+                      'EXACT_MATCH' if registrations[name]==definition else 'CHANGED')
+        state='HISTORICAL_DIRECT_INPUTS_UNVERIFIED'
+        if registration!='EXACT_MATCH' or changed:
+            state='HISTORICAL_CHANGED_PREMISES'
+        else:
+            try:
+                owner,_=storage_inventory(repo,new)
+                current_binding=owner.bind_browser_inputs(repo,current.commit,definition['lane'],git)
+                if current_binding==bound:
+                    state=('HISTORICAL_INPUT_INTERRUPTION' if interruption else
+                           'HISTORICAL_MATCHING_DIRECT_INPUTS')
+                else:
+                    changed=sorted(paths.symmetric_difference(row['path'] for row in current_binding['entries']))
+                    state='HISTORICAL_CHANGED_PREMISES'
+            except (KeyError,TypeError,ValueError,OSError,CalledProcessError):
+                pass
+        result['observations'].append(dict(state=state,fixture=name,receiptSha256=observed['receiptSha256'],
+            executionCommit=earlier.commit,comparisonCommit=current.commit,historicalCases=observed['observations'],
+            directInputCount=len(paths),originalInputSha256=bound['sha256'],registration=registration,
+            originalRegistrationSha256=sha(canonical(definition)),
+            currentRegistrationSha256=sha(canonical(registrations[name])) if name in registrations else None,
+            changedDirectInputs=changed,knownInterruptedInputs=interruption,
+            uninterruptedLineage='NOT_ESTABLISHED'))
+    return result
 
 
 def bind_initial_route(repo, ledger, receipt, expected, out):
