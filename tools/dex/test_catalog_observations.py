@@ -3,6 +3,36 @@ import unittest
 
 
 class WrittenPathPresence(unittest.TestCase):
+    def test_document_readers_enrich_dead_file_only_at_the_exact_revision(self):
+        from types import SimpleNamespace
+        from producer_methods import ProducerMethods
+        from producer_batches import bind_document_reader_subjects, DOCUMENT_READER_EVALUATORS, EVALUATOR
+
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.incoming_documents={}
+        methods.view=SimpleNamespace(group_membership={'one':[]})
+        path,reader,inventory='docs/rules.md','tools/audit/guard.mjs','tools/fixtures/context_inventory.py'
+        document=dict(path=path,id='one',advisory={})
+        exact={p:dict(mode='100644',oid=n*40) for p,n in ((path,'a'),(reader,'b'),(inventory,'c'))}
+        checks={(path,'a'*40):[
+            dict(scope='WRITTEN_MARKDOWN_CONTENT_FILTER',reader=reader,readerRevision='b'*40),
+            dict(scope='WRITTEN_ENGINEERING_PATH_CLASSIFICATION',reader=inventory,readerRevision='c'*40)]}
+        def plan():
+            entry=dict(path=path,clauses={'dead-file':methods.partial(document,'dead-file')})
+            bind_document_reader_subjects(entry,exact,checks)
+            return entry['clauses']['dead-file']
+        got=plan()
+        self.assertEqual({k:v['result'] for k,v in got['observations'].items()},{
+            'documented-role':'UNKNOWN','whole-clause-closure':'UNKNOWN',
+            'written-conditional-content-filter':'PASS','written-path-classification':'PASS'})
+        self.assertEqual(got['applicability'],'undetermined')
+        self.assertTrue({*DOCUMENT_READER_EVALUATORS,reader,inventory,EVALUATOR}<=set(got['evidence']))
+        exact[reader]['oid']='d'*40
+        self.assertNotIn('written-conditional-content-filter',plan()['subjects'])
+        self.assertIn('written-path-classification',plan()['subjects'])
+        exact[path]['oid']='e'*40
+        self.assertNotIn('written-path-classification',plan()['subjects'])
+
     def test_document_roles_are_independent_and_do_not_execute_snapshot_code(self):
         from pathlib import Path
         from unittest.mock import patch

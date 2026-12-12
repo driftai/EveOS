@@ -7,6 +7,7 @@ from time import perf_counter
 from zipfile import ZipFile
 
 from advisory_query import View
+from advisory_search import written_document_checks
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, HEX, canonical, read_bounded, require, sha
 from cohort_admission import write_result
@@ -31,6 +32,35 @@ LEGACY_OWNER_COUNTS={
     '3d65b938e35c9687898675ea4d84cd4432179d81':4,
 }
 SEMANTIC_CLAUSES=frozenset({'documentation-vitality','test-vitality','dup-code','outdated-code'})
+DOCUMENT_READER_EVALUATORS=('tools/dex/advisory_search.py','tools/dex/role_obligations.py')
+DOCUMENT_READER_UNITS={
+    'WRITTEN_MARKDOWN_CONTENT_FILTER':(
+        'written-conditional-content-filter',
+        'Verify the written conditional hygiene content filter.',
+        'The guard conditionally screens working-copy or staged Markdown for absolute machine paths. No file-specific execution or actual readership is established.'),
+    'WRITTEN_ENGINEERING_PATH_CLASSIFICATION':(
+        'written-path-classification',
+        'Verify that the context inventory classifies this exact path.',
+        'The inventory classifies the document by path only. No content read, execution or usefulness is established.'),
+}
+
+
+def bind_document_reader_subjects(cell, exact, checks):
+    clause=cell['clauses']['dead-file']
+    if clause['method']!=SEMANTIC or 'documented-role' not in clause['subjects']:
+        return
+    path=cell['path']
+    key=(path,exact[path]['oid'])
+    for item in checks.get(key,()):
+        reader=item['reader']
+        if exact.get(reader,{}).get('oid')!=item['readerRevision']:
+            continue
+        unit,contract,reason=DOCUMENT_READER_UNITS[item['scope']]
+        require(unit not in clause['subjects'],'Duplicate written document reader subject')
+        clause['subjects'][unit]=dict(path=reader,contract=contract)
+        clause['observations'][unit]=dict(result='PASS',reason=reason)
+        clause['evidence']=sorted(set(clause['evidence'])|{reader,EVALUATOR,*DOCUMENT_READER_EVALUATORS})
+
 
 
 def prior_queue(path, pin, source):
@@ -236,6 +266,11 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     binding_path=output/'binding.json'
     publish_once(binding_path,canonical(binding))
     methods=ProducerMethods(source,view)
+    document_checks={}
+    if any(inventory[cell][0].lower().endswith('.md') for cell in pending):
+        for path in DOCUMENT_READER_EVALUATORS:
+            source.verify_policy(path)
+        document_checks=written_document_checks(repo,source.entries)
     require(all(path.is_file() and path.resolve()==path for path in (registry.resolve(),release.resolve())),
             'Producer evidence paths must be canonical files')
 
@@ -248,6 +283,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         executed=set().union(*(ids for _,_,ids in offered))
         plan=methods.plan(name,producer,cells,executed=executed)
         for cell in plan['cells']:
+            if document_checks:
+                bind_document_reader_subjects(cell,source.exact,document_checks)
             for kind,current in cell['clauses'].items():
                 imported=semantics.get((cell['path'],kind))
                 if imported and not any(item['result']=='FAIL' for item in current.get('observations',{}).values()):
