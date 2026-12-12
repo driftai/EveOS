@@ -261,6 +261,7 @@ def initial_route_projection(repo, ledger_path, receipt, expected):
                 route=route,path=path,gitObject=exact[path]['oid'],sourceIdentities=witness,
                 topLevel=dict(state='REPORTED_SAME_SCRIPT_TOP_LEVEL' if reported else 'UNKNOWN',
                               observation=top if reported else None,rawProfilerIdentityReplay=False),
+                evidenceAuthority='CALLER_PINNED_REPORT_ONLY',independentReviewVerified=False,
                 statementWitnesses=[],fixtureQualification=False,historicalRepair=False,admission=False)
 
 
