@@ -466,6 +466,14 @@ or whole-cell responsibility. Explicit unittest subclasses with written
 assertions provide a separate bounded test-source observation without
 assuming discovery, execution, outcomes, or the complete purpose of the tests.
 
+Closed shell-fence npm examples provide a separate Documentation Vitality
+observation when the guide explicitly establishes repository-root context.
+Compare the literal alias against the tracked root or explicit prefix package
+manifest, not an installed dependency. An unsupported shell or directory
+change withholds manifest attribution for the remainder of the fence. A declaration is no
+proof of shell resolution, recipe execution, a release or test outcome.
+Missing and malformed registrations remain unresolved.
+
 ### Responsibility evidence across revisions
 
 `compare-advisory` reconciles previously validated source-backed responsibility

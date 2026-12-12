@@ -6,6 +6,7 @@ import posixpath
 import re
 
 from markdown_fragments import ATX, BACKTICK, apply_fragments, document_lines, link_destinations
+from markdown_npm_evidence import npm_examples
 from relationships import written_argparse_subcommand_options
 from snapshot import blob_prefixes
 UNIT = 'literal-relative-markdown-file-destination'
@@ -334,7 +335,8 @@ def delegated_options(path, source, selectors, exact, read):
 
 
 def command_references(lines, exact, read, *, document=None):
-    """Find literal command documentation and verify bounded argparse declarations."""
+    """Find bounded written argparse options and npm alias declarations."""
+    lines = tuple(lines) if document is not None else lines
     results, declarations, sources, deferred, omitted = [], {}, {}, {}, 0
     for number,line in document_lines(lines,command_examples=True):
         if '<!--' in line:
@@ -382,7 +384,7 @@ def command_references(lines, exact, read, *, document=None):
             contract='Expose deferred literal command references and any unbound deferred owners.',
             unconfirmed=[f'{omitted} eligible references were not assessed after {COMMAND_LIMIT} command observations; '
                          f'{min(len(deferred),DEFERRED_OWNER_LIMIT)} of {len(deferred)} deferred owners are bound']))
-    return results
+    return results + (npm_examples(lines, exact, read, document) if document is not None else [])
 
 
 def resolve_destination(document, value):

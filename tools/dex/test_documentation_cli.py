@@ -3,6 +3,83 @@ import unittest
 
 
 class DocumentationCLI(unittest.TestCase):
+    def test_literal_npm_aliases_bind_separate_exact_manifests_without_recipes(self):
+        from documentation_observations import command_references
+
+        doc='docs/example.md'
+        manifests={'package.json':'{"scripts":{"test":"exit 1","verify":"unknown runtime"}}',
+                   'tools/demo/package.json':'{"scripts":{"test":"echo sample"}}'}
+        exact={p:dict(mode='100644') for p in manifests}
+        exact['tools/link/package.json']=dict(mode='120000')
+        calls=[]
+        lines=[
+            'npm run invisible-prose', '\x60\x60\x60json', 'npm run invisible-json', '\x60\x60\x60',
+            'From the repository root:', '', '\x60\x60\x60powershell', '# read-only declarations',
+            'node tools/smoke/check.js', 'npm.cmd run --silent verify', 'npm --prefix tools/demo run --silent test',
+            'npm.cmd test', 'npm run verify', 'npm run miss', 'npm --prefix tools/link run test',
+            'npm run test && npm run twice', 'npm run test -- --extra', 'npm --prefix tools/../demo run test',
+            '\x60\x60\x60', '\x60\x60\x60bash', 'npm run invisible-unclosed',
+        ]
+        rows=command_references(iter(lines),exact,lambda p:calls.append(p) or manifests[p],document=doc)
+        self.assertEqual(calls,['package.json','tools/demo/package.json'])
+        self.assertEqual([(row['line'],row['path'],row['observed'],row['unconfirmed']) for row in rows],[
+            (10,'package.json',['verify in package.json'],[]),
+            (11,'tools/demo/package.json',['test in tools/demo/package.json'],[]),
+            (12,'package.json',['test in package.json'],[]),
+            (14,'package.json',[],['miss in package.json']),
+            (15,doc,[],['test in tools/link/package.json']),
+        ])
+        self.assertTrue(all(not row['absent'] and row['contract'].endswith('no execution.') for row in rows))
+
+    def test_documented_root_cannot_survive_ambiguous_shell_context(self):
+        from markdown_npm_evidence import npm_examples
+
+        doc='docs/example.md'
+        exact={p:dict(mode='100644') for p in ('package.json','tools/demo/package.json')}
+        found=[]
+        def both_contain_alias(path):
+            found.append(path)
+            return '{"scripts":{"test":"node example.js"}}'
+        for middle in (
+            ['Push-Location tools/demo','npm.cmd run --silent test','Pop-Location'],
+            ['Set-Location tools/demo','npm.cmd --prefix tools/demo run test'],
+            ['npm run something && cd tools/demo','npm.cmd run --silent test'],
+            ["function npm { Write-Output fake }",'npm.cmd run --silent test'],
+        ):
+            with self.subTest(middle=middle):
+                lines=['Run from the EveOS root in Windows PowerShell:', '', '\x60\x60\x60powershell', *middle,'\x60\x60\x60']
+                row,=npm_examples(lines,exact,both_contain_alias,doc)
+                self.assertEqual((row['path'],row['observed'],row['unconfirmed']),
+                                 (doc,[],['test: repository-root context unconfirmed']))
+        self.assertEqual(found,[])
+        fenced=['\x60\x60\x60sh','npm test','\x60\x60\x60']
+        for prefix in ([],['<!--','Run from repository root:','-->',''],
+                       ['\x60\x60\x60text','Run from repository root:','\x60\x60\x60','']):
+            row,=npm_examples([*prefix,*fenced],exact,both_contain_alias,doc)
+            self.assertEqual(row['path'],doc)
+            self.assertFalse(row['observed'])
+        reset=['From the repository root:','\x60\x60\x60sh','npm test','\x60\x60\x60']
+        self.assertEqual(npm_examples(reset,exact,both_contain_alias,doc)[0]['observed'],['test in package.json'])
+
+    def test_npm_malformed_empty_and_capped_populations_abstain(self):
+        from markdown_npm_evidence import LIMIT, npm_examples
+
+        doc='docs/example.md'
+        path='package.json'
+        exact={path:dict(mode='100644')}
+        lines=['From the repository root:','\x60\x60\x60sh','npm run example','\x60\x60\x60']
+        for payload in ('{"scripts":{"example":"true","example":"false"}}',
+                        '{"scripts":{"example":" "}}', '{"scripts":{"example":1}}',
+                        '{"scripts":[]}', '{"scripts":{"example":"true"},"invalid":NaN}', '{'):
+            with self.subTest(payload=payload):
+                row,=npm_examples(lines,exact,lambda _:payload,doc)
+                self.assertEqual((row['observed'],row['absent'],row['unconfirmed']),([],[],['example in package.json']))
+        many=['From the repository root:','\x60\x60\x60sh',*(f'npm run item{i}' for i in range(LIMIT+1)),'\x60\x60\x60']
+        results=npm_examples(many,exact,lambda _:'{"scripts":{}}',doc)
+        self.assertEqual(len(results),LIMIT+1)
+        self.assertEqual(results[-1]['subject'],'npm-script-declaration-population')
+        self.assertTrue(results[-1]['unconfirmed'])
+
     def test_explicit_boot_responsibility_is_not_a_fenced_sample_or_inferred_omission(self):
         from markdown_reference_evidence import BOOT_GUIDE_CLAIM, boot_guide_claims
 
