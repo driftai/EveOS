@@ -133,7 +133,7 @@ def written_boot_registration_delta(before, after, expected, present):
 
 def written_boot_registration_continuity(repo, before, after):
     """Optional advisory: successor cannot erase the predecessor expectation."""
-    from manifest_observations import ENTRY_PAGE, VM_PART, VM_TAIL
+    from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, VM_PART, VM_TAIL
     from snapshot import git
 
     def objects(commit):
@@ -173,5 +173,36 @@ def written_boot_registration_continuity(repo, before, after):
             require_evaluator(repo,pins,name)
     except PopulationEvaluatorUnavailable:
         return dict(state='EXACT_BOOT_EVALUATOR_UNAVAILABLE',wholeAssessmentCarried=False)
-    return dict(written_boot_registration_delta(prior,current,roster,set(new)),
-                predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1],evaluatorPins=pins)
+    from cell_review import canonical, sha
+    delta=written_boot_registration_delta(prior,current,roster,set(new))
+    ordinals={path:i for i,(path,valid) in enumerate(ScriptSources(prior).sources,1) if valid}
+    for finding in delta.get('findings',()):
+        path=finding['path']
+        consumer=ENTRY_PAGE if path==ASSET_OWNER else ASSET_OWNER if path in VM_TAIL else CHUNK_LOADER
+        relationship=dict(kind='WRITTEN_BOOT_REGISTRATION',page=ENTRY_PAGE,pageRevision=old[ENTRY_PAGE][1],
+                          target=path,targetRevision=old[path][1],consumer=consumer,consumerRevision=old[consumer][1],
+                          ordinal=ordinals[path])
+        finding['predecessorRelationship']=relationship
+        finding['predecessorRelationshipSha256']=sha(canonical(relationship))
+    return dict(delta,predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1],
+                evaluatorPins=pins)
+
+
+def boot_registration_reassessments(delta, earlier, current, verified_events):
+    """Target an existing active cell without treating draft retirement as approval."""
+    from manifest_observations import ENTRY_PAGE
+
+    pending=[]
+    for finding in delta.get('findings',()):
+        before=earlier.paths.get(finding['path'])
+        target=current.paths.get(finding['path']) or current.paths.get(ENTRY_PAGE)
+        if target is None or not finding.get('predecessorRelationshipSha256'):
+            continue
+        events=verified_events.get(before,())
+        finding['cellLifecycleContext']=('VERIFIED_DRAFT_CELL_RETIREMENT' if 'retire' in events else
+                                         'NO_BOUND_CELL_RETIREMENT')
+        finding['relationshipRetirementAuthorityEstablished']=False
+        finding['reassessmentCell']=target
+        pending.append((target,current.rows[target]['path'],('written-boot-registration-recheck',
+                         'written-boot-registration:'+finding['state'])))
+    return tuple(pending)

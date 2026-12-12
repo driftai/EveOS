@@ -179,6 +179,22 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertEqual(written_boot_registration_delta(page(ordered[1:]),page(ordered),expected,expected)
                          ['state'],'PREDECESSOR_WRITTEN_POPULATION_UNESTABLISHED')
 
+    def test_boot_recheck_targets_surviving_owner_and_never_approves_retirement(self):
+        from types import SimpleNamespace
+        from asset_discovery import boot_registration_reassessments
+        from manifest_observations import ENTRY_PAGE
+
+        item=dict(path='part.js',state='REMOVED_WRITTEN_REGISTRATION',predecessorRelationshipSha256='a'*64)
+        prior=SimpleNamespace(paths={'part.js':'old'})
+        current=SimpleNamespace(paths={ENTRY_PAGE:'page'},rows={'page':dict(path=ENTRY_PAGE)})
+        queued=boot_registration_reassessments(dict(findings=[item]),prior,current,{'old':{'retire'}})
+        self.assertEqual(queued,(('page',ENTRY_PAGE,('written-boot-registration-recheck',
+                                                    'written-boot-registration:REMOVED_WRITTEN_REGISTRATION')),))
+        self.assertEqual(item['cellLifecycleContext'],'VERIFIED_DRAFT_CELL_RETIREMENT')
+        self.assertFalse(item['relationshipRetirementAuthorityEstablished'])
+        self.assertEqual(boot_registration_reassessments(dict(findings=[item]),prior,
+                         SimpleNamespace(paths={},rows={}),{}),())
+
     def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
         from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
 

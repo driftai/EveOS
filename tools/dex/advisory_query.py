@@ -369,7 +369,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
-    from asset_discovery import written_boot_registration_continuity
+    from asset_discovery import boot_registration_reassessments, written_boot_registration_continuity
     from browser_execution_evidence import historical_browser_fixtures
     from clause_evidence import measurement_coverage_comparison
     responsibilities=compare_source_responsibilities(repo,earlier,current)
@@ -397,7 +397,10 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
     from advisory_source import compare_written_delegations
-    queue=merge_review_reassessments(cohort['affectedCandidates'],(*rechecks,*compare_written_delegations(earlier,current,lifecycle=verified)),exact_reasons=True)
+    boot_delta=written_boot_registration_continuity(repo,earlier.commit,current.commit)
+    boot_rechecks=boot_registration_reassessments(boot_delta,earlier,current,verified)
+    queue=merge_review_reassessments(cohort['affectedCandidates'],
+        (*rechecks,*compare_written_delegations(earlier,current,lifecycle=verified),*boot_rechecks),exact_reasons=True)
     from cell_review_policy import project_reassessments
     project_reassessments(reviews,queue,current.rows)
     def memberships(view):
@@ -433,7 +436,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
                           nativeManifestVmContinuity=manifest_vm_use_continuity(earlier,current),
-                          writtenBootRegistrationContinuity=written_boot_registration_continuity(repo,earlier.commit,current.commit),
+                          writtenBootRegistrationContinuity=boot_delta,
                           historicalBrowserFixtures=historical_browser_fixtures(repo,earlier,current,prior_fixture,presence),
                           contextContinuity=context_review(earlier.context_view,current.context_view,()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
