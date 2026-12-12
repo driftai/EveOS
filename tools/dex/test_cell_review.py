@@ -99,6 +99,15 @@ class WrittenTargetAssertion(unittest.TestCase):
                   b'            verified(1)\n')
         self.assertEqual(written_target_assertions(owner,original,'owner'),
                          (('Suite.test_case','check',5,'assertRaises(ValueError)',2,6,12),))
+        exact_regex=original.replace(b'assertRaises(ValueError)',b'assertRaisesRegex(ValueError, "refused")')
+        self.assertEqual(written_target_assertions(owner,exact_regex,'owner'),
+                         (('Suite.test_case','check',5,"assertRaisesRegex(ValueError, 'refused')",2,6,12),))
+        for edited in (exact_regex.replace(b'"refused"',b'expected'),
+                       exact_regex.replace(b'ValueError',b'Exception'),
+                       exact_regex.replace(b'"refused"',b'""'),
+                       exact_regex.replace(b'"refused"',b'"["'),
+                       exact_regex.replace(b'    def test_case',b'    def assertRaisesRegex(self,*args): pass\n    def test_case')):
+            self.assertEqual(written_target_assertions(owner,edited,'owner'),())
         for altered in (
             original.replace(b'ValueError',b'Exception'),
             original.replace(b'verified(1)',b'other(verified(1))'),

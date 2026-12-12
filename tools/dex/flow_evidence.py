@@ -4,6 +4,7 @@ import ast
 from collections import Counter
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -46,14 +47,27 @@ def written_rejection_operand(stmt):
         return None
     item,=stmt.items
     ctx=item.context_expr
-    if (item.optional_vars is not None or not isinstance(ctx,ast.Call) or ctx.keywords or len(ctx.args)!=1
+    if (item.optional_vars is not None or not isinstance(ctx,ast.Call) or ctx.keywords
             or not isinstance(ctx.func,ast.Attribute) or not isinstance(ctx.func.value,ast.Name)
-            or (ctx.func.value.id,ctx.func.attr)!=('self','assertRaises')
+            or ctx.func.value.id!='self' or ctx.func.attr not in {'assertRaises','assertRaisesRegex'}
+            or len(ctx.args)!=(2 if ctx.func.attr=='assertRaisesRegex' else 1)
             or not isinstance(ctx.args[0],ast.Name) or ctx.args[0].id in {'BaseException','Exception'}):
         return None
+    name=ctx.args[0].id
+    if ctx.func.attr=='assertRaisesRegex':
+        pattern=ctx.args[1]
+        if not isinstance(pattern,ast.Constant) or not isinstance(pattern.value,str) or not 0<len(pattern.value)<=160:
+            return None
+        try:
+            re.compile(pattern.value)
+        except re.error:
+            return None
+        label=f'assertRaisesRegex({name}, {pattern.value!r})'
+    else:
+        label=f'assertRaises({name})'
     body,=stmt.body
     if isinstance(body,ast.Expr) and isinstance(body.value,ast.Call):
-        return body.value,ctx.args[0].id
+        return body.value,name,label
 
 
 def written_local_result_operands(tree, cases):
@@ -163,7 +177,7 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
         return ()
     checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
             'assertIn','assertNotIn','assertIs','assertIsNot'}
-    protected_checks=checks|{'assertRaises'}
+    protected_checks=checks|{'assertRaises','assertRaisesRegex'}
     materializers={name for name in ('list','tuple') if not python_binding_obscured(body,name)}
     cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
     lines=source.splitlines()
@@ -176,8 +190,8 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
                 and node.args[1].value in protected_checks):
             return ()
         if rejection:=written_rejection_operand(node):
-            call,exception=rejection
-            operands[call.lineno,call.col_offset].append((node.lineno,exception,None))
+            call,_,label=rejection
+            operands[call.lineno,call.col_offset].append((node.lineno,label,None))
         if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
             value=node.value.args[0]
             materializer=None
@@ -192,13 +206,13 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
         sites=operands[call_line,column]
         if test not in cases or len(sites)!=1:
             continue
-        (line,exception,materializer),=sites
-        context=written_rejection_operand if exception else None
+        (line,rejection,materializer),=sites
+        context=written_rejection_operand if rejection else None
         proof=written_unittest_assertion(source,test,line,lines[line-1].strip(),context_operand=context)
         assertion=proof['assertion'] if proof else None
-        if (assertion in checks or exception and assertion==f'assertRaises({exception})') and (
+        if (assertion in checks or rejection and assertion==rejection) and (
                 written_python_function(owner,symbol) or reexport and reexport(symbol)):
-            group=facts[3 if materializer and materializer.startswith('local ') else 2 if materializer else bool(exception)]
+            group=facts[3 if materializer and materializer.startswith('local ') else 2 if materializer else bool(rejection)]
             if len(group)<8:
                 group.append((test,symbol,line,f'{assertion} via {materializer}' if materializer else assertion,import_line,call_line,column))
             if all(len(group)==8 for group in facts):

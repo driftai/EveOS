@@ -229,7 +229,7 @@ def written_unittest_assertion(source, test_name, line, text, *, context_operand
         node=pending.pop()
         if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.Lambda)):continue
         if context_operand is not None and getattr(node,'lineno',None)==line and (context:=context_operand(node)):
-            sites.append((f'assertRaises({context[1]})',node.end_lineno))
+            sites.append((context[2] if len(context)==3 else f'assertRaises({context[1]})',node.end_lineno))
         if isinstance(node,ast.Assert) and node.lineno==line:
             sites.append(('assert',node.end_lineno))
         if isinstance(node,ast.Expr) and node.lineno==line and isinstance(node.value,ast.Call):
