@@ -84,6 +84,27 @@ class ReviewContract(unittest.TestCase):
                 trusted_review(root,sha(raw))
 
 
+    def test_bulk_retains_exact_bounded_reference_without_promoting_outcomes(self):
+        from bulk_methods import project
+        commit, path, oid = 'a'*40, 'subject.js', 'c'*40
+        bound = dict(reviewCommit=commit, dependencies={path:dict(mode='100644',oid=oid)})
+        bound.update({key:'b'*64 for key in ('reviewSha256','scopeSha256','scopeFingerprint','claimSha256','witnessSha256')})
+        clause = dict(wholeClause='UNKNOWN', independentScope=dict(coverage='COMPLETE',reviewedInputs=bound,
+                      adverseReview=dict(subjects=['refusal']),unknown=0))
+        row = dict(path=path,mode='100644',revision=oid,category='unclassified',
+                   advisory=dict(populations={}),clauses={'contract-divergence':clause})
+        value, = project(row,{},commit=commit,review_pins={('b'*64,'b'*64)})
+        ref = json.loads(value[4])['independentReviewReference']
+        self.assertEqual(value[:3],('contract-divergence','UNRESOLVED',0))
+        self.assertEqual((ref['reviewScopeCoverage'],ref['adverseSubjectCount'],ref['wholeClauseCarried']),('COMPLETE',1,False))
+        for changes in (dict(commit='d'*40),dict(revision='e'*40),dict(wholeClause='PASS'),dict(unlisted=True)):
+            with self.assertRaisesRegex(ValueError,'exact cell and snapshot'):
+                project(dict(row,revision=changes.get('revision',oid),clauses={
+                    'contract-divergence':dict(clause,wholeClause=changes.get('wholeClause','UNKNOWN'))}),
+                    {},commit=changes.get('commit',commit),review_pins=() if changes.get('unlisted') else {('b'*64,'b'*64)})
+
+
+
 def exact_admission_review(test, scope, packet, review_dir, ledger_path, scope_dir, packet_pin):
     from cell_review import canonical
     from cell_review_policy import AUTHORITY, SCHEMA as REVIEW_SCHEMA, WITNESS

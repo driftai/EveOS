@@ -75,6 +75,9 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
         artifact = 'documentation-file-links.json'
         documents = load_json(pinned(directory/artifact,hashes[artifact]))
         backlinks = documentation_backlinks(documents,inventory)
+    authority = summary.get('independentAuthority') or {}
+    reviews = authority.get('reviews',[authority] if authority else [])
+    review_pins = {(item.get('reviewSha256'),item.get('scopeSha256')) for item in reviews}
     declarations=declared_file_uses(repo,commit,entries)
     operator=documented_operator_uses(repo,entries,documents)
     results = {}
@@ -85,7 +88,7 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
         require(cell not in results and inventory.get(cell)==actual,
                 'Bulk scorecard cell differs from the pinned draft inventory')
         uses=(*declarations.get(row['path'],()),*operator.get(row['path'],()))
-        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses)
+        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins)
     require(results.keys()==inventory.keys() and len(results)==summary['activeCells'],
             'Bulk scorecard and registry cell populations differ')
     return summary,results
@@ -199,6 +202,8 @@ def method_coverage(db):
             JOIN bulk_witnesses w ON w.digest=e.witness_sha256
             GROUP BY e.clause,w.digest ORDER BY e.clause,w.digest'''):
         proof=load_json(raw)
+        if 'independentReviewReference' in proof:
+            methods[clause]['reference:bounded-independent-scope']['obligations']+=cells
         for method,counts in proof['populations'].items():
             stats=methods[clause]['population:'+method]
             stats['obligations']+=cells

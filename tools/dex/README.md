@@ -138,8 +138,12 @@ coverage still require their own evidence. The `assessment_obligations` view enu
 active ID and clause with its original producer disposition, current bulk
 status, revision, next evidence and optional witness digest. An unresolved
 producer packet remains visible without hiding separately measured bulk evidence.
-The
-`bulk_witnesses` table deduplicates bounded observations under the exact
+An open bulk obligation may retain a digest reference to a bounded independent
+scope from the exact ordinary scorecard. The reference exposes scope coverage
+and the adverse-subject count without adding measured units, changing producer
+precedence or carrying a whole-clause decision. Historical comparisons remain
+separate; a stale reference cannot be presented as an exact-snapshot review.
+The `bulk_witnesses` table deduplicates bounded observations under the exact
 scorecard pin. Bounded findings and lexical candidates require their own
 adjudication. The existing producer-assessment and signed-admission contracts
 control review readiness. Resuming with changed input or evaluator pins

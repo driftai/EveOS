@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from advisory_health import MEASURES, bounds
-from cell_review import CLAUSES, canonical, require, sha
+from cell_review import CLAUSES, HEX, canonical, require, sha
 from documentation_observations import UNIT
 
 NEXT_EVIDENCE = {
@@ -79,7 +79,35 @@ def documentation_backlinks(documents, inventory):
     return {target:sorted(proofs.values(),key=lambda proof:proof['path']) for target,proofs in backlinks.items()}
 
 
-def project(row, groups, backlinks=(), file_uses=()):
+def independent_references(row, commit, review_pins):
+    """Link exact ordinary reviews without copying or renewing their decisions."""
+    if commit is None:
+        return {}
+    references = {}
+    for kind, clause in row.get('clauses', {}).items():
+        scope = clause.get('independentScope', {})
+        bound = scope.get('reviewedInputs', {})
+        if not bound:
+            continue
+        pins = {key:bound.get(key) for key in (
+            'reviewSha256','scopeSha256','scopeFingerprint','claimSha256','witnessSha256')}
+        require(kind in CLAUSES and bound.get('reviewCommit') == commit and
+                all(isinstance(pin, str) and HEX.fullmatch(pin) for pin in pins.values()) and
+                (pins['reviewSha256'],pins['scopeSha256']) in review_pins and
+                clause.get('wholeClause') == 'UNKNOWN' and
+                bound.get('dependencies', {}).get(row['path']) == dict(mode=row['mode'],oid=row['revision']),
+                'Bulk independent scope is not bound to the exact cell and snapshot')
+        require(scope.get('coverage') in ('COMPLETE','INCOMPLETE','NOT_APPLICABLE'),
+                'Bulk independent scope lacks reviewed coverage')
+        references[kind] = dict(state='EXACT_BOUNDED_REVIEW_REFERENCE',commit=commit,
+                                reviewScopeCoverage=scope['coverage'],wholeClauseCarried=False,
+                                adverseSubjectCount=len(scope.get('adverseReview',{}).get('subjects',())),
+                                unresolvedScopeUnits=scope.get('unknown'),
+                                correctionAuthority='NOT_GRANTED_BY_REVIEW',**pins)
+    return references
+
+
+def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=()):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
     populations = defaultdict(dict)
@@ -106,8 +134,9 @@ def project(row, groups, backlinks=(), file_uses=()):
         candidates.setdefault('dup-code',[]).append(dict(method='parsed-definition-overlap',**shape))
     if deprecated := advisory.get('deprecationLines'):
         candidates.setdefault('outdated-code',[]).append(dict(method='source-deprecation-annotation',lines=deprecated))
+    references = independent_references(row, commit, review_pins)
     records = []
-    for clause in sorted(populations.keys() | candidates.keys()):
+    for clause in sorted(populations.keys() | candidates.keys() | references.keys()):
         measures = populations.get(clause,{})
         observations = sorted(candidates.get(clause,()),key=canonical)
         measured = sum(counts['beneficial']+counts['adverse'] for counts in measures.values())
@@ -115,6 +144,8 @@ def project(row, groups, backlinks=(), file_uses=()):
         status = ('BOUNDED_FINDING' if adverse else 'BOUNDED_MEASURED' if measured else
                   'CANDIDATE' if observations else 'UNRESOLVED')
         evidence = dict(clause=clause,populations=measures,candidates=observations)
+        if clause in references:
+            evidence['independentReviewReference'] = references[clause]
         if clause=='documentation-vitality' and backlinks:
             evidence['trackedDocumentationBacklinks'] = dict(targetPath=row['path'],targetRevision=row['revision'],
                 sources=backlinks)
