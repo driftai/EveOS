@@ -21,6 +21,29 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_written_rejection_projection_keeps_regex_and_callable_out_of_result_checks(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from clause_evidence import written_test_vitality_subjects
+
+        owner='tools/dex/owner.py'
+        test='tools/dex/test_owner.py'
+        paths=(owner,test,*(f'tools/dex/{name}.py' for name in
+                            ('clause_evidence','advisory_source','relationships','flow_evidence')))
+        exact={path:dict(mode='100644',oid=path) for path in paths}
+        source=SimpleNamespace(exact=exact,arguments=[None],verify_policy=Mock())
+        view=SimpleNamespace(relationship_rows=lambda *_:[dict(path=test,revision=test,relationship='python-import-candidate')])
+        test_source=(b'import unittest\nfrom owner import f\nclass Suite(unittest.TestCase):\n    def test_probe(self):\n'
+                     b'        self.assertRaises(ValueError, f, 1)\n'
+                     b'        with self.assertRaisesRegex(ValueError, "blocked"): f(1)\n'
+                     b'        self.assertEqual(f(0), 0)\n')
+        observation=lambda result,reason:dict(result=result,reason=reason)
+        with patch('snapshot.git',side_effect=lambda *args: {owner:b'def f(x): return x\n',test:test_source}[args[-1]]):
+            result,_=written_test_vitality_subjects(dict(path=owner,id='cell',revision=owner),source,view,dict.fromkeys(paths,100),observation)
+        self.assertEqual(set(result),{'written-target-assertion-1','written-target-rejection-1','written-target-rejection-2'})
+        self.assertIn('names the bound callable',result['written-target-rejection-1'][2]['reason'])
+        self.assertIn('encloses a single call',result['written-target-rejection-2'][2]['reason'])
+
     def test_equal_reported_totals_do_not_hide_which_cell_lost_coverage(self):
         from types import SimpleNamespace
         from clause_evidence import measurement_coverage_comparison

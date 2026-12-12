@@ -295,6 +295,9 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                 value=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
                 if context_operand is not None and (context:=context_operand(stmt)):
                     value=context[0]
+                    if isinstance(value,ast.Name):
+                        calls.append(value)
+                        continue
                 if expression_sites and isinstance(stmt,ast.If):
                     value=stmt.test
                 if expression_sites:
@@ -303,7 +306,8 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                     calls.append(value)
             for origin,name,local in (*external,*local_bindings,*inherited):
                 for call in calls:
-                    if call.func.id==local and call.lineno>origin.lineno:
+                    called=call.id if isinstance(call,ast.Name) else call.func.id
+                    if called==local and call.lineno>origin.lineno:
                         found.add((caller_name,name,call.lineno,call.col_offset,origin.lineno) if with_site else (caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):

@@ -143,7 +143,7 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             lookup=written_reexports(owner_raw,path,exact,blob_sizes,lambda oid:git(repo,'cat-file','blob',oid))
         facts=written_target_assertions(owner_raw,git(repo,'cat-file','blob',obj['oid']),path.stem,reexport=lookup)
         for case,symbol,line,assertion,import_line,call_line,column in facts:
-            rejected=assertion.startswith('assertRaises(')
+            rejected=assertion.startswith(('assertRaises(', 'assertRaisesRegex('))
             projection=assertion.partition(' via ')[2]
             local=projection.startswith('local ')
             kind='rejection' if rejected else 'local-binding' if local else 'materialization' if projection else 'assertion'
@@ -152,7 +152,8 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             if rejected:
                 label=f'Verify {case} at line {line} states {assertion} for {symbol}.'
                 limits='Exception origin, sensitivity and wider coverage remain unverified.'
-                relationship='encloses a single call to'
+                relationship=('names the bound callable' if assertion.endswith(' callable')
+                              else 'encloses a single call to')
             elif local:
                 label=f'Verify {case} at line {line} asserts a {projection.removeprefix("local ")} from {symbol}.'
                 limits='Only the adjacent written local result is linked; execution and sensitivity remain unverified.'

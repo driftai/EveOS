@@ -43,6 +43,33 @@ def fixture(root):
 
 
 class Tests(unittest.TestCase):
+    def test_written_unittest_callable_rejection_requires_exact_import_and_position(self):
+        from flow_evidence import written_target_assertions
+        owner=b'def check(value): return value+1\n'
+        header=(b'import unittest\nfrom owner import check as guard\n'
+                b'class Suite(unittest.TestCase):\n    def test_case(self):\n')
+        def analyze(line):
+            return written_target_assertions(owner,header+b'        '+line+b'\n','owner')
+        fact,=analyze(b'self.assertRaises(ValueError, guard, *case, value=1)')
+        self.assertEqual(fact[:5],('Suite.test_case','check',5,'assertRaises(ValueError) callable',2))
+        fact,=analyze(b'self.assertRaisesRegex(ValueError, "wrong scope", guard, 1)')
+        self.assertEqual(fact[3],"assertRaisesRegex(ValueError, 'wrong scope') callable")
+        for line in [
+            b'self.assertRaises(ValueError, guard(1), 1)',
+            b'self.assertRaises(ValueError, lambda: guard(1))',
+            b'self.assertRaises(ValueError, getattr(other, "guard"), guard)',
+            b'self.assertRaises(ValueError, other, guard)',
+            b'self.assertRaises(Exception, guard, 1)',
+            b'self.assertRaises(ValueError, guard, **unknown)',
+            b'self.assertRaises(ValueError, guard, expected_exception=ValueError)',
+            b'self.assertRaisesRegex(ValueError, pattern, guard, 1)',
+            b'self.assertRaisesRegex(ValueError, "[", guard, 1)',
+            b'self.assertRaisesRegex(ValueError, "wrong", guard, expected_regex="wrong")',
+            b'guard=other; self.assertRaises(ValueError, guard, 1)',
+        ]:
+            with self.subTest(line=line):
+                self.assertFalse(analyze(line))
+
     def test_written_sibling_reexport_requires_one_intact_binding_at_both_ends(self):
         from flow_evidence import written_reexports, written_target_assertions
         path=Path('tools/owner.py')

@@ -42,17 +42,37 @@ def written_function_span(source, name):
 
 
 def written_rejection_operand(stmt):
-    """One direct call under a recognized written unittest exception context."""
-    if not isinstance(stmt,ast.With) or len(stmt.items)!=1 or len(stmt.body)!=1:
+    """A written unittest rejection around one direct call or one named callable."""
+    if isinstance(stmt,ast.With) and len(stmt.items)==1 and len(stmt.body)==1:
+        item,=stmt.items
+        if item.optional_vars is not None:
+            return None
+        ctx=item.context_expr
+        body,=stmt.body
+        if not isinstance(body,ast.Expr) or not isinstance(body.value,ast.Call):
+            return None
+        target,form=body.value,'context'
+    elif isinstance(stmt,ast.Expr):
+        ctx=stmt.value
+        target,form=None,'callable'
+    else:
         return None
-    item,=stmt.items
-    ctx=item.context_expr
-    if (item.optional_vars is not None or not isinstance(ctx,ast.Call) or ctx.keywords
-            or not isinstance(ctx.func,ast.Attribute) or not isinstance(ctx.func.value,ast.Name)
-            or ctx.func.value.id!='self' or ctx.func.attr not in {'assertRaises','assertRaisesRegex'}
-            or len(ctx.args)!=(2 if ctx.func.attr=='assertRaisesRegex' else 1)
-            or not isinstance(ctx.args[0],ast.Name) or ctx.args[0].id in {'BaseException','Exception'}):
+    if (not isinstance(ctx,ast.Call) or not isinstance(ctx.func,ast.Attribute)
+            or not isinstance(ctx.func.value,ast.Name) or ctx.func.value.id!='self'
+            or ctx.func.attr not in {'assertRaises','assertRaisesRegex'}):
         return None
+    count=2 if ctx.func.attr=='assertRaisesRegex' else 1
+    if (len(ctx.args)<count or not isinstance(ctx.args[0],ast.Name)
+            or ctx.args[0].id in {'BaseException','Exception'}):
+        return None
+    if form=='context':
+        if len(ctx.args)!=count or ctx.keywords:
+            return None
+    else:
+        reserved={None,'self','expected_exception'}|({'expected_regex'} if count==2 else set())
+        if (len(ctx.args)<=count or not isinstance(target:=ctx.args[count],ast.Name)
+                or any(kw.arg in reserved for kw in ctx.keywords)):
+            return None
     name=ctx.args[0].id
     if ctx.func.attr=='assertRaisesRegex':
         pattern=ctx.args[1]
@@ -65,9 +85,7 @@ def written_rejection_operand(stmt):
         label=f'assertRaisesRegex({name}, {pattern.value!r})'
     else:
         label=f'assertRaises({name})'
-    body,=stmt.body
-    if isinstance(body,ast.Expr) and isinstance(body.value,ast.Call):
-        return body.value,name,label
+    return target,name,label if form=='context' else f'{label} callable'
 
 
 def written_local_result_operands(tree, cases):
@@ -192,7 +210,7 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
         if rejection:=written_rejection_operand(node):
             call,_,label=rejection
             operands[call.lineno,call.col_offset].append((node.lineno,label,None))
-        if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
+        elif isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
             value=node.value.args[0]
             materializer=None
             if (isinstance(value,ast.Call) and isinstance(value.func,ast.Name) and value.func.id in materializers
