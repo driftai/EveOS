@@ -99,7 +99,7 @@ class DeclarativeExecutionScope(unittest.TestCase):
 
 class WrittenTargetAssertion(unittest.TestCase):
     def test_binds_actual_operand_and_refuses_unrelated_or_ambiguous_targets(self):
-        from clause_evidence import written_target_assertions
+        from flow_evidence import written_target_assertions
 
         owner=b'def check(value):\n    return value+1\n'
         original=(b'import unittest\nfrom owner import check as verified\n'
@@ -121,6 +121,38 @@ class WrittenTargetAssertion(unittest.TestCase):
         for altered in variants:
             self.assertEqual(written_target_assertions(owner,altered,'owner'),())
         self.assertEqual(written_target_assertions(owner+owner,original,'owner'),())
+
+
+    def test_marks_only_single_call_exception_intent_without_runtime_credit(self):
+        from flow_evidence import written_target_assertions
+
+        owner=b'def check(value):\n    return value+1\n'
+        original=(b'import unittest\nfrom owner import check as verified\n'
+                  b'class Suite(unittest.TestCase):\n    def test_case(self):\n'
+                  b'        with self.assertRaises(ValueError):\n'
+                  b'            verified(1)\n')
+        self.assertEqual(written_target_assertions(owner,original,'owner'),
+                         (('Suite.test_case','check',5,'assertRaises(ValueError)',2,6,12),))
+        for altered in (
+            original.replace(b'ValueError',b'Exception'),
+            original.replace(b'verified(1)',b'other(verified(1))'),
+            original.replace(b'            verified(1)',b'            other()\n            verified(1)'),
+            original.replace(b'ValueError):',b'ValueError) as observed:'),
+            original.replace(b'    def test_case',b'    def assertRaises(self,*args): pass\n    def test_case'),
+        ):
+            self.assertEqual(written_target_assertions(owner,altered,'owner'),())
+
+
+    def test_exception_budget_cannot_displace_direct_assertions(self):
+        from flow_evidence import written_target_assertions
+
+        header='import unittest\nfrom owner import check\nclass Suite(unittest.TestCase):\n'
+        rejections=''.join(f'    def test_a{i}(self):\n        with self.assertRaises(ValueError): check(1)\n'
+                           for i in range(10))
+        direct='    def test_z(self):\n        self.assertEqual(check(1), 2)\n'
+        result=written_target_assertions(b'def check(value): return value+1\n',(header+rejections+direct).encode(),'owner')
+        self.assertEqual((len(result),result[0][0]),(9,'Suite.test_z'))
+        self.assertTrue(all(row[3]=='assertRaises(ValueError)' for row in result[1:]))
 
 
 class ReviewContract(unittest.TestCase):

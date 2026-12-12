@@ -193,7 +193,6 @@ def written_python_function(source, name):
     node=matches[0]
     return ''.join(source.splitlines(keepends=True)[node.lineno-1:node.end_lineno])
 
-
 def historical_python_contrast(current, historical, name, healthy_sha, defective_sha):
     """Verify the source portions of a function-only contrast; never certify effects."""
     healthy=written_python_function(current,name)
@@ -204,8 +203,7 @@ def historical_python_contrast(current, historical, name, healthy_sha, defective
         return None
     return dict(function=name,healthyFunctionSha256=healthy_sha,defectiveFunctionSha256=defective_sha,
                 comparisonSurface='EXACT_WRITTEN_FUNCTIONS',executionEstablished=False,independentEffectRequired=True)
-
-def written_unittest_assertion(source, test_name, line, text):
+def written_unittest_assertion(source, test_name, line, text, *, context_operand=None):
     """Bind one literal unittest assertion to a unique written class and method."""
     from relationships import python_binding_obscured
     if (len(source)>262144 or type(line) is not int or not isinstance(text,str)
@@ -231,6 +229,8 @@ def written_unittest_assertion(source, test_name, line, text):
     while pending:
         node=pending.pop()
         if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.Lambda)):continue
+        if context_operand is not None and getattr(node,'lineno',None)==line and (context:=context_operand(node)):
+            sites.append((f'assertRaises({context[1]})',node.end_lineno))
         if isinstance(node,ast.Assert) and node.lineno==line:
             sites.append(('assert',node.end_lineno))
         if isinstance(node,ast.Expr) and node.lineno==line and isinstance(node.value,ast.Call):

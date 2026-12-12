@@ -209,8 +209,6 @@ def explicit_unittest_methods(text):
                 cases.append((node.name,method.name,method.lineno))
     return tuple(sorted(set(cases)))
 
-
-
 def written_import_call_sites(expression):
     """Inspect calls in the current lexical expression, never an inner binding scope."""
     pending = [expression] if expression is not None else []
@@ -239,7 +237,7 @@ def bounded_written_calls(pools, limit):
 
 
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
-                          try_globals=False, guarded_locals=False, expression_sites=False, with_site=False):
+                          try_globals=False, guarded_locals=False, expression_sites=False, with_site=False, context_operand=None):
     """Literal calls under explicitly supported, conservative lexical bindings."""
     if len(text)>262144:
         return ()
@@ -295,6 +293,8 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             calls=[]
             for stmt in body:
                 value=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
+                if context_operand is not None and (context:=context_operand(stmt)):
+                    value=context[0]
                 if expression_sites and isinstance(stmt,ast.If):
                     value=stmt.test
                 if expression_sites:

@@ -20,6 +20,75 @@ LANES = {'source-candidate','source-fragment','script-candidate','git-hook','tes
 MAX_NODES = 100000
 
 
+def written_rejection_operand(stmt):
+    """One direct call under a recognized written unittest exception context."""
+    if not isinstance(stmt,ast.With) or len(stmt.items)!=1 or len(stmt.body)!=1:
+        return None
+    item,=stmt.items
+    ctx=item.context_expr
+    if (item.optional_vars is not None or not isinstance(ctx,ast.Call) or ctx.keywords or len(ctx.args)!=1
+            or not isinstance(ctx.func,ast.Attribute) or not isinstance(ctx.func.value,ast.Name)
+            or (ctx.func.value.id,ctx.func.attr)!=('self','assertRaises')
+            or not isinstance(ctx.args[0],ast.Name) or ctx.args[0].id in {'BaseException','Exception'}):
+        return None
+    body,=stmt.body
+    if isinstance(body,ast.Expr) and isinstance(body.value,ast.Call):
+        return body.value,ctx.args[0].id
+
+
+def written_target_assertions(owner_raw, test_raw, module):
+    """Attribute only an exact written actual operand, never execution or sensitivity."""
+    import ast
+    from advisory_source import written_python_function, written_unittest_assertion
+    from relationships import explicit_python_calls, explicit_unittest_methods
+    from collections import defaultdict
+    if max(len(owner_raw),len(test_raw))>262144:
+        return ()
+    try:
+        owner=owner_raw.decode('utf-8-sig')
+        source=test_raw.decode('utf-8-sig')
+        body=ast.parse(source)
+    except (ValueError,SyntaxError,UnicodeError,RecursionError):
+        return ()
+    checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
+            'assertIn','assertNotIn','assertIs','assertIsNot'}
+    protected_checks=checks|{'assertRaises'}
+    cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
+    lines=source.splitlines()
+    operands=defaultdict(list)
+    for node in ast.walk(body):
+        if (isinstance(node,ast.Attribute) and node.attr in protected_checks and isinstance(node.ctx,(ast.Store,ast.Del))
+                or isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in protected_checks
+                or isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in {'setattr','delattr'}
+                and len(node.args)>=2 and isinstance(node.args[1],ast.Constant) and isinstance(node.args[1].value,str)
+                and node.args[1].value in protected_checks):
+            return ()
+        if rejection:=written_rejection_operand(node):
+            call,exception=rejection
+            operands[call.lineno,call.col_offset].append((node.lineno,exception))
+        if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
+            value=node.value.args[0]
+            if isinstance(value,ast.Call):
+                operands[value.lineno,value.col_offset].append((node.lineno,None))
+    facts=([],[])
+    for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
+                                                                        expression_sites=True,with_site=True,context_operand=written_rejection_operand):
+        sites=operands[call_line,column]
+        if test not in cases or len(sites)!=1:
+            continue
+        (line,exception),=sites
+        context=written_rejection_operand if exception else None
+        proof=written_unittest_assertion(source,test,line,lines[line-1].strip(),context_operand=context)
+        assertion=proof['assertion'] if proof else None
+        if (assertion in checks or exception and assertion==f'assertRaises({exception})') and written_python_function(owner,symbol):
+            group=facts[bool(exception)]
+            if len(group)<8:
+                group.append((test,symbol,line,assertion,import_line,call_line,column))
+            if all(len(group)==8 for group in facts):
+                break
+    return tuple(facts[0]+facts[1])
+
+
 def entry_expression(stmt):
     # Source spans for evaluations that establish entry into their statement.
     # A first protected statement also proves entry into its own try suite.
