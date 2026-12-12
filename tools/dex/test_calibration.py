@@ -234,6 +234,14 @@ class Contracts(unittest.TestCase):
         self.assertEqual(inspect(prefix+'        self.assertEqual(value,\n                         2)\n',
                                  first='self.assertEqual(value,')['endLine'],4)
 
+    def test_direct_written_class_method_for_historical_source_comparison(self):
+        from advisory_source import written_python_function
+        src='class Owner:\n    def run(self):\n        return 1\n'
+        self.assertEqual(written_python_function(src,'Owner.run'),'    def run(self):\n        return 1\n')
+        for text in (src+src,'@decorator\n'+src,src.replace('    def run','    @wrapper\n    def run')):
+            self.assertIsNone(written_python_function(text,'Owner.run'))
+        self.assertIsNone(written_python_function(src,'run'))
+
     def test_historical_function_contrast_refuses_stale_or_ambiguous_source(self):
         from advisory_source import historical_python_contrast
         from cell_review import sha

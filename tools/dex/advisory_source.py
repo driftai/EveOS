@@ -181,17 +181,14 @@ def summary_flow(measured):
 
 
 def written_python_function(source, name):
-    """Return one exact written top-level function, with no import or execution."""
+    """Return one exact written function or method, with no import of its source or execution."""
+    from flow_evidence import written_function_span
     if len(source)>262144 or not isinstance(name,str) or not SYMBOL.fullmatch(name):
         return None
-    try:
-        matches=[node for node in ast.parse(source).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==name]
-    except (ValueError,SyntaxError,RecursionError):
-        return None
-    if len(matches)!=1 or matches[0].decorator_list:
-        return None
-    node=matches[0]
-    return ''.join(source.splitlines(keepends=True)[node.lineno-1:node.end_lineno])
+    if span:=written_function_span(source,name):
+        start,end=span
+        return ''.join(source.splitlines(keepends=True)[start-1:end])
+    return None
 
 def historical_python_contrast(current, historical, name, healthy_sha, defective_sha):
     """Verify the source portions of a function-only contrast; never certify effects."""

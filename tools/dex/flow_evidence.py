@@ -20,6 +20,26 @@ LANES = {'source-candidate','source-fragment','script-candidate','git-hook','tes
 MAX_NODES = 100000
 
 
+def written_function_span(source, name):
+    """One undecorated written function or direct class method; no runtime binding."""
+    parts=name.split('.')
+    if not 1<=len(parts)<=2:
+        return None
+    try:
+        body=ast.parse(source).body
+    except (ValueError,SyntaxError,RecursionError):
+        return None
+    if len(parts)==2:
+        owners=[node for node in body if isinstance(node,ast.ClassDef) and node.name==parts[0]]
+        if len(owners)!=1 or owners[0].decorator_list:
+            return None
+        body=owners[0].body
+    matches=[node for node in body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==parts[-1]]
+    if len(matches)!=1 or matches[0].decorator_list:
+        return None
+    return matches[0].lineno,matches[0].end_lineno
+
+
 def written_rejection_operand(stmt):
     """One direct call under a recognized written unittest exception context."""
     if not isinstance(stmt,ast.With) or len(stmt.items)!=1 or len(stmt.body)!=1:
