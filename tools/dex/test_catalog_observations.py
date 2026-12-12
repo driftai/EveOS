@@ -3,6 +3,36 @@ import unittest
 
 
 class WrittenPathPresence(unittest.TestCase):
+    def test_document_roles_are_independent_and_do_not_execute_snapshot_code(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from snapshot import Entry
+        from advisory_search import written_document_checks, _CONTEXT_INVENTORY, _HYGIENE
+
+        def file(path, oid='a'*40, mode='100644'):
+            return Entry(path, mode, 'blob', oid, None)
+
+        guard, inventory=file(*_HYGIENE),file(*_CONTEXT_INVENTORY)
+        doc, other=file('docs/topic.md'),file('archive/topic.MD')
+        targets=[doc,other,file('link.md',mode='120000'),file('docs/topic.md.txt')]
+        key=doc.path,doc.oid
+        local=(Path(__file__).resolve().parents[2]/inventory.path).read_bytes()
+        with patch('role_obligations.git',return_value=local) as read:
+            result=written_document_checks(None,[guard,inventory,*targets])
+            self.assertEqual(set(result),{key,(other.path,other.oid)})
+            check,category=result[key]
+            self.assertEqual(check['inputs'],['working-copy-if-present','index-if-staged-ACMR'])
+            self.assertEqual(result[other.path,other.oid],[check])
+            self.assertEqual(category['category'],'docs')
+            self.assertFalse(category['contentReadEstablished'])
+            self.assertFalse(any(x['executionEstablished'] for x in result[key]))
+            self.assertEqual(written_document_checks(None,[file(guard.path),inventory,doc]),{key:[category]})
+            read.return_value=b'raise AssertionError("candidate was executed")'
+            self.assertEqual(written_document_checks(None,[guard,inventory,doc]),{key:[check]})
+            read.reset_mock()
+            self.assertEqual(written_document_checks(None,[file(inventory.path),doc]),{})
+            read.assert_not_called()
+
     def test_presence_readers_bind_separately_without_content_or_execution_credit(self):
         from types import SimpleNamespace
         from unittest.mock import patch

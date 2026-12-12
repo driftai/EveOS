@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 from advisory_source import bind_written_node_children, retain_retired_producer_scopes
-from advisory_search import written_loader_routes, written_path_presence_uses
+from advisory_search import written_document_checks, written_loader_routes, written_path_presence_uses
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
@@ -334,9 +334,10 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
     from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
     engineering={}
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
-    manifest_uses=manifest_vm_file_uses(engineering)
-    presence_uses=written_path_presence_uses(repo, entries)
-    loader_routes=written_loader_routes(repo,entries)
+    indexed_uses=(('nativeManifestVmUse',manifest_vm_file_uses(engineering)),
+                  ('writtenPathPresenceUses',written_path_presence_uses(repo,entries)),
+                  ('writtenLoaderRoute',written_loader_routes(repo,entries)),
+                  ('writtenDocumentChecks',written_document_checks(repo,entries)))
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -369,12 +370,9 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contracts=native_contracts.get(row['path'],[])
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
-        if written_uses:=presence_uses.get((row['path'],row['revision'])):
-            profile['writtenPathPresenceUses']=written_uses
-        if route:=loader_routes.get((row['path'],row['revision'])):
-            profile['writtenLoaderRoute']=route
-        if phase_uses:=manifest_uses.get((row['path'],row['revision'])):
-            profile['nativeManifestVmUse']=phase_uses
+        for field,index in indexed_uses:
+            if use:=index.get((row['path'],row['revision'])):
+                profile[field]=use
         if facts:
             profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
                             'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches') if facts.get(field)})

@@ -332,3 +332,35 @@ def loader_routes(exact,known,boot):
                          firstOrdinal=first,lastOrdinal=positions[kind],localhostCounts=dict(phases),
                          scope='WRITTEN_LOADER_ROUTE_ONLY')
     return routes
+
+
+_CONTEXT_INVENTORY = ('tools/fixtures/context_inventory.py','6fa4d0d18b105cb36b561d4b141aba2de305edd1')
+_HYGIENE = _PATH_PRESENCE_READERS[0][:2]
+
+
+def written_document_checks(repo, entries):
+    """Conditional wildcard content filters and path-only discovery are different roles."""
+    from role_obligations import verified_qualification_traversal
+    objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
+    docs=[path for path in objects if path.lower().endswith('.md')]
+    if not docs:
+        return {}
+    guard,guard_oid=_HYGIENE
+    owner,oid=_CONTEXT_INVENTORY
+    classify=(verified_qualification_traversal(repo,objects,member='classify',owner=owner)
+              if objects.get(owner)==oid else None)
+    uses={}
+    for path in docs:
+        checks=[]
+        if objects.get(guard)==guard_oid:
+            checks.append(dict(reader=guard,readerRevision=guard_oid,
+                scope='WRITTEN_MARKDOWN_CONTENT_FILTER',check='absolute-machine-path',
+                inputs=['working-copy-if-present','index-if-staged-ACMR'],
+                executionEstablished=False))
+        if classify and (category:=classify(path)):
+            checks.append(dict(reader=owner,readerRevision=oid,
+                scope='WRITTEN_ENGINEERING_PATH_CLASSIFICATION',category=category,
+                contentReadEstablished=False,executionEstablished=False))
+        if checks:
+            uses[path,objects[path]]=checks
+    return uses

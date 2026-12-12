@@ -315,14 +315,13 @@ def affected_dex_selection(repo, head, report, command):
 QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'
 
 
-def verified_qualification_traversal(repo, regular, *, member='transitive_inventory'):
+def verified_qualification_traversal(repo, regular, *, member='transitive_inventory', owner=QUALIFICATION_TRAVERSAL):
     from types import ModuleType
     from subprocess import CalledProcessError
-
-    oid=regular.get(QUALIFICATION_TRAVERSAL)
-    if not oid:
+    oid=regular.get(owner)
+    if not oid or owner not in (QUALIFICATION_TRAVERSAL,'tools/fixtures/context_inventory.py'):
         return None
-    path=Path(__file__).resolve().parents[2]/QUALIFICATION_TRAVERSAL
+    path=Path(__file__).resolve().parents[2]/owner
     try:
         local=path.read_bytes()
         committed=git(repo,'cat-file','blob',oid)

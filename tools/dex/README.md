@@ -313,3 +313,10 @@ loaders. Target revision remains part of the cell identity. Opaque assembly,
 conflicting targets and unreviewed reader revisions withhold the projection.
 Missing routes establish no absence. The projection cannot establish actual
 insertion, startup admission, completed loading or application execution.
+
+The same advisory cell profile exposes `writtenDocumentChecks` on matching
+Markdown revisions. The hygiene guard checks existing working files and staged
+ACMR entries for personal paths. The context inventory classifies path names
+without reading document contents. These separately pinned roles establish
+neither execution nor meaningful readership, accuracy or whole-clause status.
+Changing either reader withholds its own projection.
