@@ -383,7 +383,7 @@ class TimedQualificationTests(unittest.TestCase):
             self.assertEqual(skipped,[{'gate':'child','reason':'dependency failed'}])
             self.assertEqual([(row['status'],row['execution'],row['exitCode']) for row in results],
                              [('FAIL','not-executed',None)])
-            self.assertTrue((root/'bad.log').read_text(encoding='utf-8').strip())
+            self.assertTrue((root/'bad.log').read_text(encoding='utf-8').strip() and 'logSha256' not in results[0])
             report=runner.make_report('affected',root,[refused,child],results,skipped,0,'fixture',1,{},'fixture',{})
             self.assertEqual((report['status'],report['executedChecks'],report['releaseEligible']),
                              ('FAIL',0,False))
@@ -391,7 +391,7 @@ class TimedQualificationTests(unittest.TestCase):
     def test_wall_limit_retains_pass_and_reports_owned_gate_without_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
             root=pathlib.Path(folder); out=root/'sample'
-            fast=runner.gate('fast-fixture',[sys.executable,'-c','pass'])
+            fast=runner.gate('fast-fixture',[sys.executable,'-c','import sys; sys.stdout.buffer.write(b"line\\r\\nraw\\rmarker\\n")'])
             slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; print("started",flush=True); time.sleep(20)'],
                              depends=('fast-fixture',))
             pending=runner.gate('pending-fixture',fast['argv'],depends=('slow-fixture',))
@@ -401,7 +401,7 @@ class TimedQualificationTests(unittest.TestCase):
                     runner,'source_fingerprint',return_value=('fixture',{})):
                 runner.run('affected',out,jobs=1,fresh=True,wall_limit=2)
                 normal=runner.run('affected',root/'normal',jobs=1,fresh=True)
-            self.assertEqual((normal['status'],normal.get('interruptionReason')),('PASS',None))
+            self.assertEqual((normal['status'],normal.get('interruptionReason'),normal['gates'][0]['logSha256']),('PASS',None,hashlib.sha256(b'line\r\nraw\rmarker\n').hexdigest()))
             report=json.loads((out/'report.json').read_bytes())
             self.assertEqual((report['status'],report['interruptionReason'],report['releaseEligible']),('INTERRUPTED','WALL_LIMIT',False))
             self.assertEqual([(x['gate'],x['status']) for x in report['gates']],[('fast-fixture','PASS')])

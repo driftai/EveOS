@@ -1,6 +1,8 @@
 """Resource-aware qualification execution shared by all timed profiles."""
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import hashlib
+from io import BufferedReader, RawIOBase, TextIOWrapper
 import json
 import os
 from pathlib import Path
@@ -124,6 +126,22 @@ def dex_parser_issue(label, python, environment, *, witness=None):
     return 'DEX parser validation failed. Set DEX_TEST_PARSER to the pinned Acorn file.'
 
 
+class _GateLogBytes(RawIOBase):
+    """Bind the same raw bytes consumed by the existing gate-log parser."""
+    def __init__(self, stream):
+        super().__init__()
+        self.stream, self.digest = stream, hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, data):
+        size = self.stream.readinto(data)
+        if size:
+            self.digest.update(memoryview(data)[:size])
+        return size
+
+
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
     environment = os.environ.copy()
@@ -197,22 +215,24 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
     retries = timeouts = 0
     qualification_observations, captures = set(), set()
     tail = deque(maxlen=24)
-    with dest.open(encoding='utf-8', errors='replace') as log:
-        for line in log:
-            retries += len(RETRY.findall(line))
-            timeouts += len(TIMEOUT.findall(line))
-            tail.append(line.rstrip())
-            marker = re.match(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)',line)
-            if marker and marker[0] in expected_markers:
-                qualification_observations.add(marker[0])
-            captured = re.fullmatch(r'DEX_QUALIFICATION_CAPTURE ([a-z0-9-]{2,64}) ([0-9a-f]{64})',line.rstrip('\r\n'))
-            if captured and captured[1] in expected_captures:
-                captures.add(captured.groups())
+    with dest.open('rb', buffering=0) as raw:
+        witnessed = _GateLogBytes(raw)
+        with TextIOWrapper(BufferedReader(witnessed), encoding='utf-8', errors='replace') as log:
+            for line in log:
+                retries += len(RETRY.findall(line))
+                timeouts += len(TIMEOUT.findall(line))
+                tail.append(line.rstrip())
+                marker = re.match(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)',line)
+                if marker and marker[0] in expected_markers:
+                    qualification_observations.add(marker[0])
+                captured = re.fullmatch(r'DEX_QUALIFICATION_CAPTURE ([a-z0-9-]{2,64}) ([0-9a-f]{64})',line.rstrip('\r\n'))
+                if captured and captured[1] in expected_captures:
+                    captures.add(captured.groups())
     status = 'PASS' if exit_code == 0 else 'FAIL'
     result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
               'resources': spec.get('resources', []), 'category': spec.get('category'),
               'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
-              'log': str(dest.relative_to(ROOT)), 'cpuSeconds': None,
+              'log': str(dest.relative_to(ROOT)), 'logSha256': witnessed.digest.hexdigest(), 'cpuSeconds': None,
               'phaseSeconds': {'processLaunch': round(launched_at-started, 4),
                                'processExecution': round(ended-launched_at, 4)},
               'retryMentions': retries, 'timeoutMentions': timeouts,
