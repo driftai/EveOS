@@ -42,6 +42,8 @@ matched items beyond that limit. Missing links cannot establish absence.
 
 An observed CALL span identifies entry at the written unittest call site
 somewhere in that suite, including context construction for exception guards.
+The separate target CALL span requires an exact named call expression in that
+method. Callable-form guards pass a name to unittest and have no such span.
 A successful test can skip a branch. Neither a suite result nor a matching
 opcode proves the target ran for that assertion, the origin of an exception,
 sensitivity to a fault or whole protection. Positions require matching

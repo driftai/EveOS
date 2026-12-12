@@ -26,15 +26,18 @@ class PythonExecutionLinks(unittest.TestCase):
 
     def test_successful_case_can_leave_an_assertion_unreached(self):
         files = {
-            'subject.py': b'def answer():\n    return 42\n',
+            'subject.py': b'def answer():\n    return 42\ndef refuse():\n    raise ValueError("held")\n',
             'test_subject.py': b"""import unittest
-from subject import answer
+from subject import answer, refuse
 
 class Contract(unittest.TestCase):
     def test_optional(self):
         self.assertEqual(answer(), 42)
         if answer() == 0:
             self.assertEqual(answer(), -1)
+        with self.assertRaises(ValueError):
+            refuse()
+        self.assertRaises(ValueError, refuse)
 """
         }
         with TemporaryDirectory() as directory:
@@ -59,7 +62,13 @@ class Contract(unittest.TestCase):
         target = rows[0]['path'],rows[0]['revision']
         group = project()[target]
         self.assertEqual(group['sensitivity'],'UNKNOWN')
-        seen, missed = sorted(group['observations'],key=lambda x:x['assertionLine'])
+        seen, missed, guard, indirect = sorted(group['observations'],key=lambda x:x['assertionLine'])
+        self.assertEqual(guard['targetCallSpan'][0],guard['assertionLine']+1)
+        self.assertEqual(guard['assertionCallSpan'][0],guard['assertionLine'])
+        self.assertEqual(indirect['assertionCall'],'OBSERVED_IN_SUITE')
+        self.assertEqual(indirect['targetCall'],'UNKNOWN')
+        self.assertEqual(seen['targetCall'],'OBSERVED_IN_SUITE')
+        self.assertIsNone(missed['targetCallSpan'])
         self.assertEqual(seen['assertionCall'],'OBSERVED_IN_SUITE')
         self.assertEqual(seen['successfulTest'],'test_subject.Contract.test_optional')
         self.assertEqual(missed['assertionCall'],'UNKNOWN')

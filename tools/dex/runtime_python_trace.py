@@ -321,7 +321,9 @@ def _case_sites(raw, events):
                 owners[position].add(code.co_qualname)
     calls = defaultdict(list)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            calls[node.lineno, node.col_offset].append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             func = node.func
             if isinstance(func.value, ast.Name) and func.value.id == 'self' and func.attr.startswith('assert'):
                 calls[node.lineno, func.attr].append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
@@ -380,8 +382,16 @@ def verified_test_links(repo, entries, receipts):
                     if name not in successful:
                         continue
                     method = assertion.split(' via ')[0].split('(')[0]
-                    spans = calls.get((line,method), ())
-                    site = spans[0] if len(spans)==1 and (case, spans[0]) in reached else None
+                    def observed_span(coordinates):
+                        spans = calls.get(coordinates, ())
+                        if len(spans) == 1 and (case, spans[0]) in reached:
+                            return list(spans[0])
+                        return None
+
+                    site = observed_span((line, method))
+                    # Callable-form guards pass a name into unittest, with no direct
+                    # invocation at that operand. Never substitute the outer CALL.
+                    target_call = None if assertion.endswith(' callable') else observed_span((invoked, column))
                     key = path, target['revision']
                     group = links.setdefault(key,dict(scope='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET',
                         observations=[],omitted=0, sensitivity='UNKNOWN', completeProtection='UNKNOWN',
@@ -392,7 +402,8 @@ def verified_test_links(repo, entries, receipts):
                     group['observations'].append(dict(receiptSha256=digest,fixture=fixture,
                         test=test,testRevision=test_row['revision'],successfulTest=name,
                         symbol=symbol,importLine=imported,targetSite=[invoked,column],assertion=assertion,
-                        assertionLine=line,assertionCallSpan=list(site) if site else None,
+                        targetCallSpan=target_call,targetCall='OBSERVED_IN_SUITE' if target_call else 'UNKNOWN',
+                        assertionLine=line,assertionCallSpan=site,
                         assertionCall='OBSERVED_IN_SUITE' if site else 'UNKNOWN'))
     return links
 
