@@ -48,13 +48,7 @@ If an older workstation still contains Lane 3 `.mjs`/`.cjs` drivers under `data/
 node tools/setup/eveos_local_hygiene.mjs
 ```
 
-After pulling the tracked replacements, known promoted duplicates can be removed without deleting JSON/screenshots/log evidence:
-
-```powershell
-node tools/setup/eveos_local_hygiene.mjs --prune-promoted
-```
-
-Unknown scripts are only reported; promote or review them before deletion.
+For known legacy drivers, follow the [shared retirement procedure](../../docs/REPOSITORY-LAYOUT.md#retiring-known-promoted-drivers). The read-only audit above does not authorize removal.
 
 ## Audioflix Lane 3 live acceptance
 

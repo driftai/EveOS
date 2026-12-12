@@ -19,7 +19,7 @@ The rule is simple: **if EveOS needs a file in order to rebuild, test, diagnose,
 | `tools/setup/` | Fresh-clone bootstrap, doctor, environment wrappers, local hygiene, and canonical verification. |
 | `tests/` | Deterministic regression/contract tests. |
 | `docs/` | Durable operating, reconstruction, architecture, and qualification documentation. |
-| `.github/workflows/` | Minimal-permission, pinned CI automation only. |
+| `.github/workflows/` | Conditional CI destination. [GitHub Actions is currently disabled](EVEOS-ENGINEERING-SAFEGUARDS.md#remote-protection-boundary). Do not track workflows unless separately authorized and enabled; enabled workflows must be least-privilege and pinned. |
 
 The repository root is intentionally a small launch/metadata surface: `EveOS.html`, `audioflix-spotify-engine.html`, `start-server.bat`, package/requirements manifests, README, license, and repository metadata. New feature modules, tests, scripts, or generated logs should not accumulate at the root.
 
@@ -61,7 +61,9 @@ Run the local workspace audit to detect stale reusable source left in ignored ru
 node tools/setup/eveos_local_hygiene.mjs
 ```
 
-Known promoted Lane 3 duplicates can be removed without touching evidence:
+### Retiring known promoted drivers
+
+Only after verifying the tracked replacement, resolving unique unpublished content and establishing authorization for the exact known Lane 3 paths, use the explicit prune option. Byte-identical copies are removed directly. A differing copy is backed up and verified in ignored runtime storage before its original is removed. A backup is not permission to remove unique unpublished work:
 
 ```powershell
 node tools/setup/eveos_local_hygiene.mjs --prune-promoted
