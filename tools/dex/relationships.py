@@ -165,8 +165,29 @@ def explicit_unittest_methods(text):
     return tuple(sorted(set(cases)))
 
 
+
+def written_import_call_sites(expression):
+    """Inspect calls in the current lexical expression, never an inner binding scope."""
+    pending = [expression] if expression is not None else []
+    calls = []
+    for _ in range(256):
+        if not pending:
+            return calls
+        node = pending.pop()
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name):
+            calls.append(node)
+        if isinstance(node,(ast.ListComp,ast.SetComp,ast.DictComp,ast.GeneratorExp)):
+            # Only the first iterable is evaluated in the enclosing lexical scope.
+            if node.generators and not node.generators[0].is_async:
+                pending.append(node.generators[0].iter)
+        elif isinstance(node,(ast.Call,ast.keyword,ast.BoolOp,ast.IfExp,ast.Tuple,ast.List,ast.Dict,ast.Set,
+                              ast.Compare,ast.UnaryOp,ast.BinOp)):
+            pending.extend(ast.iter_child_nodes(node))
+    return calls if not pending else []
+
+
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
-                          try_globals=False, guarded_locals=False):
+                          try_globals=False, guarded_locals=False, expression_sites=False):
     """Literal calls under explicitly supported, conservative lexical bindings."""
     if len(text)>262144:
         return ()
@@ -206,12 +227,19 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
             local_bindings=[(origin,name,local) for origin,name,local in imports(body)
                             if not uses_global and unambiguous(origin,local,scope)]
-            external=globals_ if not depth or uses_global else ()
+            external=globals_ if not depth or uses_global or expression_sites else ()
+            calls=[]
+            for stmt in body:
+                value=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
+                if expression_sites and isinstance(stmt,ast.If):
+                    value=stmt.test
+                if expression_sites:
+                    calls.extend(written_import_call_sites(value))
+                elif isinstance(value,ast.Call) and isinstance(value.func,ast.Name):
+                    calls.append(value)
             for origin,name,local in (*external,*local_bindings,*inherited):
-                for stmt in body:
-                    call=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
-                    if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==local
-                            and call.lineno>origin.lineno):
+                for call in calls:
+                    if call.func.id==local and call.lineno>origin.lineno:
                         found.add((caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):
@@ -223,7 +251,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                                    for arm in (stmt.body,stmt.orelse) if arm)
                 elif loop_globals and isinstance(stmt,(ast.For,ast.AsyncFor)):
                     pending.extend((arm,depth+1,True,()) for arm in (stmt.body,stmt.orelse) if arm)
-                elif try_globals and not depth and isinstance(stmt,ast.Try):
+                elif (expression_sites or try_globals and not depth) and isinstance(stmt,ast.Try):
                     # Protected body only; no inference about exception or finally paths.
                     pending.append((stmt.body,depth+1,True,()))
     return tuple(sorted(found))

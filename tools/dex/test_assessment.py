@@ -186,6 +186,34 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
             signature_source_pair(b'\xef\xbb\xbf'+source,observation)
 
 
+    def test_written_import_expression_sites_respect_binding_boundaries(self):
+        from relationships import explicit_python_calls
+        source = '\n'.join([
+            'from owner import gate, validate',
+            'def consume(mode):',
+            '    if gate(mode):',
+            '        try:',
+            '            result = [item for item in gate(validate()) if validate()]',
+            '            return validate() or (gate, lambda: gate())',
+            '        except RuntimeError:',
+            '            return gate()',
+            '    return [gate() for gate in range(2)]',
+        ])
+        self.assertEqual(explicit_python_calls(source,'owner',loop_globals=True),())
+        sites = explicit_python_calls(source,'owner',loop_globals=True,expression_sites=True)
+        self.assertEqual(sites,(('consume','gate',3),('consume','gate',5),('consume','validate',5),
+                                ('consume','validate',6)))
+        # A nested predicate and a callback on a shared line must not return
+        # as additional positives; an overwritten name remains conservative.
+        shadowed = source+'\nfrom other_owner import gate\n'
+        self.assertEqual(explicit_python_calls(shadowed,'owner',loop_globals=True,expression_sites=True),
+                         (('consume','validate',5),('consume','validate',6)))
+        unrelated = 'from owner import gate\ndef pass_callback():\n    return wrap(gate, lambda: gate())\n'
+        self.assertEqual(explicit_python_calls(unrelated,'owner',expression_sites=True),())
+        budget = 'from owner import gate\ndef oversized():\n    return ('+', '.join(['gate()']*300)+')\n'
+        self.assertEqual(explicit_python_calls(budget,'owner',expression_sites=True),())
+
+
 def fixture():
     nodes=[dict(id=i,path=p,oid=o,mode='100644',category=c,coverage='candidate-analysis',subsystem='x',flags=[]) for i,p,o,c in [
         ('a','a/index.html','1','source-candidate'),('b','b/index.html','2','source-candidate'),('c','shared.js','3','source-candidate'),('d','copy.js','3','source-candidate'),('t','tests/test.js','4','test-candidate'),('r','recovery.py','5','source-candidate')]]
