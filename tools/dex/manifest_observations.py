@@ -406,6 +406,10 @@ def asset_audit_receipt(repo, head, report_path, guard):
 
     if guard.get('qualificationNpmScript')!='test:guardrails:shared' or 'logSha256' not in guard:
         return None
+    command=guard.get('commandEvidence',{})
+    argv=['npm.cmd' if os.name=='nt' else 'npm','run','--silent','test:guardrails:shared']
+    if 'commandEvidence' in guard and command!={'logicalArgv':argv}:
+        return None
     log=report_path.absolute().with_name('guardrails.log')
     root=repo.resolve()
     if (report_path.name!='report.json' or log.parent.parent!=root/'data/runtime/smoke-results/timed-qualification'
@@ -431,4 +435,5 @@ def asset_audit_receipt(repo, head, report_path, guard):
     require(git(root,'rev-parse','HEAD').strip()==head.encode() and not git(root,'status','--porcelain','-z'),
             'Source changed during asset attribution')
     return dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
+                commandAttestation='BOUND_EXECUTED_ARGV' if command else 'UNKNOWN_HISTORICAL_ARGV',
                 inputs=AUDIT_INPUTS,**checked_relationships(data,known,objects,count))

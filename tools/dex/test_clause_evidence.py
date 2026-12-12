@@ -400,6 +400,12 @@ class AffectedSelectionReceiptTests(unittest.TestCase):
                     execute.assert_not_called()
                 return result
         self.assertEqual(bind(receipt),'VERIFIED_AFFECTED_SELECTION')
+        plan['gates'][0]['argv']=['npm.cmd','run','--silent','test:guardrails:shared']
+        attested=deepcopy(receipt)
+        attested['gates'][0]['commandEvidence']={'logicalArgv':plan['gates'][0]['argv'][:]}
+        self.assertEqual(bind(attested),'VERIFIED_AFFECTED_SELECTION')
+        attested['gates'][0]['commandEvidence']['logicalArgv'].append('--')
+        self.assertEqual(bind(attested),'CONTRADICTED_AFFECTED_SELECTION')
         omit=deepcopy(receipt);omit['metadata']['dexContractInputs']=[path]
         self.assertEqual(bind(omit),'CONTRADICTED_AFFECTED_SELECTION')
         added=deepcopy(receipt);additional=deepcopy(plan)

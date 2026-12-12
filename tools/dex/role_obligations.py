@@ -305,12 +305,12 @@ def affected_dex_selection(repo, head, report, command):
         planned=[(g['label'],g['dependsOn'],g['category'],g['resources']) for g in plan['gates']]
         reported=[(g['gate'],g.get('dependencies'),g.get('category'),g.get('resources')) for g in report['gates']]
         if (plan['profile']!='affected' or planned!=reported
+                or ('commandEvidence' in report['gates'][0] and report['gates'][0]['commandEvidence']!={'logicalArgv':plan['gates'][0].get('argv')})
                 or any(metadata[k]!=report['metadata'][k] for k in keys)):
             return 'CONTRADICTED_AFFECTED_SELECTION'
     except (KeyError, OSError, SubprocessError, TypeError, ValueError):
         return unknown
     return 'VERIFIED_AFFECTED_SELECTION'
-
 
 QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'
 

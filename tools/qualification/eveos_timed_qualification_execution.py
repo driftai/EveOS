@@ -143,7 +143,7 @@ class _GateLogBytes(RawIOBase):
 
 
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
-    label, argv = spec['label'], spec['argv']
+    label, argv = spec['label'], list(spec['argv'])
     environment = os.environ.copy()
     if spec.get('ownedBrowser'):
         for key in list(environment):
@@ -241,6 +241,8 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'qualificationNpmScript': npm_script,
               'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
+    if label=='guardrails' and argv==['npm.cmd' if os.name=='nt' else 'npm','run','--silent','test:guardrails:shared']:
+        result['commandEvidence']={'logicalArgv':argv}
     if (label=='dex-contracts' and list(argv)==[sys.executable,*DEX_DISCOVERY_ARGS] and parser_witness):
         result['commandEvidence']=dict(logicalArgv=['python',*argv[1:]],**parser_witness)
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
