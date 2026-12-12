@@ -298,3 +298,18 @@ at most eight regular sibling sources up to 256 KiB each. Ambiguous paths,
 shadowing, decorated definitions and further hops stay unresolved. This checks
 source relationships only. To exercise the controls with DEX_TEST_PARSER set,
 run `py -3.12 -B -m unittest discover -s tools/dex -p test_flow_evidence.py -q`.
+
+### Written loader order
+
+On the reviewed page and loader revisions, `scorecard --advisory` exposes
+`writtenLoaderRoute` in the existing advisory cell profile. Use
+`advisory-cell --repo . --scorecard <directory> --key <asset-path>`.
+The route follows the page's chunk order, independently of the audit VM's
+filename ordering. Manifest ordinals include external literals. Local bucket
+ordinals count only tracked local targets in that localhost bucket. An earlier
+direct ordinal is a separate script tag, not proof of repeated initialization.
+The assembly digest binds the page, ordered declarations, assemblers and
+loaders. Target revision remains part of the cell identity. Opaque assembly,
+conflicting targets and unreviewed reader revisions withhold the projection.
+Missing routes establish no absence. The projection cannot establish actual
+insertion, startup admission, completed loading or application execution.

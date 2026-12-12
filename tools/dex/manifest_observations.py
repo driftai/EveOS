@@ -166,6 +166,7 @@ def boot_population(exact, documents, known):
     later = {asset:chunk for chunk,assets in script_chunks.items() for asset in assets
              if not counts[asset] and asset in exact and multiplicity[asset]==1}
     return dict(dependencies=dependencies,opaque=opaque,earlyScripts=direct,laterScripts=later,
+                orderedDeclarations=list(declarations),
                 mixedScriptDeclarations={path:assets for path,assets in script_chunks.items() if path not in known},
                 assetOwners={asset:[path for path,assets in declarations.items() if asset in assets]
                              for asset,count in multiplicity.items() if count>1},

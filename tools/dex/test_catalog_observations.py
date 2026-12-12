@@ -292,3 +292,43 @@ class CatalogCoordination(unittest.TestCase):
                     self.assertEqual(check(c._PLAN),({},()))
             files['package.json']=b'{"scripts":{},"scripts":{"s":"node test"}}'
             self.assertEqual(check(c._DISPATCH),({},()))
+
+
+class LoaderRouting(unittest.TestCase):
+    def test_boot_order_uses_page_not_sort_order_and_keeps_static_limits(self):
+        from advisory_search import loader_routes, _LOADER_PAGE, _BOOTSTRAP, _BOOTSTRAP_REVISION
+        from manifest_observations import ASSET_OWNER, ENTRY_PAGE, READERS
+
+        first='js/config/manifest/scripts.parts/00-core.js'
+        second='js/config/manifest/scripts.parts/01.js'
+        last='js/config/manifest/scripts.parts/02.js'
+        styles='styles.js'
+        paths=[first,last,second,styles]
+        normal,late='a.js','x/scraper/b.js'
+        known={first:dict(kind='script-chunk',assets=[normal]),
+               second:dict(kind='script-chunk',assets=[late]),
+               styles:dict(kind='stylesheet-catalog',assets=['a.css'])}
+        boot=dict(opaque=[],assetOwners={},orderedDeclarations=paths,earlyScripts={normal:3},
+                  dependencies=paths,readers={k:p for k,(p,_) in READERS.items()},
+                  mixedScriptDeclarations={last:['https://example.invalid/a.js','other.js']})
+        objects={p:'a'*40 for p in [*paths,ASSET_OWNER,normal,late,'other.js','a.css']}
+        objects.update({p:rev for p,rev in READERS.values()})
+        objects.update({_BOOTSTRAP:_BOOTSTRAP_REVISION,ENTRY_PAGE:_LOADER_PAGE})
+        exact={p:dict(mode='100644',oid=oid) for p,oid in objects.items()}
+        rows=loader_routes(exact,known,boot)
+        def route(path):return rows[path,objects[path]]
+        self.assertEqual(route(normal)['earlierDirectOrdinal'],3)
+        self.assertEqual(route(last)['localhostCounts'],dict(external=1,critical=1))
+        self.assertEqual(route('other.js')['manifestOrdinal'],3)
+        self.assertEqual(route('other.js')['localBucketOrdinal'],2)
+        self.assertEqual(route(late)['manifestOrdinal'],4)
+        self.assertEqual(route(late)['localhostBucket'],'deferred')
+        self.assertEqual(route('a.css')['manifestOrdinal'],1)
+        self.assertTrue(all(r['scope']=='WRITTEN_LOADER_ROUTE_ONLY' for r in rows.values()))
+        for change in (dict(opaque=['unknown']),dict(assetOwners={normal:paths}),
+                       dict(orderedDeclarations=paths[1:]),dict(readers={})):
+            self.assertEqual(loader_routes(exact,known,dict(boot,**change)),{})
+        for p in (ENTRY_PAGE,_BOOTSTRAP,boot['readers']['script-chunk']):
+            self.assertEqual(loader_routes({**exact,p:dict(mode='100644',oid='changed')},known,boot),{})
+        updated=loader_routes({**exact,second:dict(mode='100644',oid='changed')},known,boot)
+        self.assertNotEqual(updated[normal,objects[normal]]['assemblySha256'],route(normal)['assemblySha256'])

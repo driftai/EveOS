@@ -258,3 +258,77 @@ def written_dashboard_test_consumers(view,cid,limit):
                 namespaceMember=method,exportLine=line,callLine=link['line'],registration=link['parent'],
                 packageRevision=package.oid,executionEstablished=False,completeTestVitality=False))
     return result[:limit]
+
+
+# Reviewed contiguous, classic script tags through both loaders, including
+# the readiness-only initializer. Revisit before projecting another page.
+_LOADER_PAGE = 'f856ccc2ee55264a8afb4d4d1e79489107fa5cba'
+_BOOTSTRAP = 'js/script-loader.bootstrap.js'
+_BOOTSTRAP_REVISION = '48bccfbb39cf0c4e4de7dcb8c7aee765a007e891'
+
+
+def written_loader_routes(repo, entries):
+    """Join the reviewed page's written order with the exact assembly and reader rules."""
+    from manifest_observations import ENTRY_PAGE, inventory
+    exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    if exact.get(ENTRY_PAGE)!=dict(mode='100644',oid=_LOADER_PAGE):
+        return {}
+    known,boot=inventory(repo,entries,exact,include_boot=True)
+    return loader_routes(exact,known,boot)
+
+
+def loader_routes(exact,known,boot):
+    from cell_review import canonical,sha
+    from manifest_observations import ENTRY_PAGE, ASSET_OWNER, READERS, REGULAR
+
+    if (not known or not boot or boot['opaque'] or boot['assetOwners']
+            or exact.get(ENTRY_PAGE)!=dict(mode='100644',oid=_LOADER_PAGE)
+            or exact.get(_BOOTSTRAP)!=dict(mode='100644',oid=_BOOTSTRAP_REVISION)
+            or any(boot['readers'].get(kind)!=path or exact.get(path)!=dict(mode='100644',oid=oid)
+                   for kind,(path,oid) in READERS.items())):
+        return {}
+    ordered=boot['orderedDeclarations']
+    # The page pin fixes the initial assembly boundary. A newly opaque first
+    # part must not silently shift the ordinal origin to a later declaration.
+    if not ordered or ordered[0]!='js/config/manifest/scripts.parts/00-core.js':
+        return {}
+    deps={ENTRY_PAGE,ASSET_OWNER,_BOOTSTRAP,*boot['dependencies'],*boot['readers'].values()}
+    if any(exact.get(p,{}).get('mode') not in REGULAR for p in deps):
+        return {}
+    scope=sha(canonical([ordered,{p:exact[p] for p in sorted(deps)}]))
+    routes={}
+    positions=Counter()
+    for owner in ordered:
+        item=known.get(owner)
+        kind=item['kind'] if item else 'script-chunk'
+        assets=item['assets'] if item else boot['mixedScriptDeclarations'][owner]
+        if not assets or kind not in READERS:
+            return {}
+        first=positions[kind]+1
+        phases=Counter()
+        for path in assets:
+            positions[kind]+=1
+            if path.startswith('https://'):
+                phases['external']+=1
+                continue
+            if exact.get(path,{}).get('mode') not in REGULAR:
+                return {}
+            phase=('style' if kind=='stylesheet-catalog' else
+                   'deferred' if '/scraper/' in path else 'critical')
+            phases[phase]+=1
+            positions[phase]+=1
+            key=(path,exact[path]['oid'])
+            if key in routes:
+                return {}
+            routes[key]=dict(role='local-target',assemblySha256=scope,owner=owner,
+                ownerRevision=exact[owner]['oid'],reader=READERS[kind][0],
+                manifestOrdinal=positions[kind],localhostBucket=phase,
+                localBucketOrdinal=positions[phase],earlierDirectOrdinal=boot['earlyScripts'].get(path),
+                scope='WRITTEN_LOADER_ROUTE_ONLY')
+        key=(owner,exact[owner]['oid'])
+        if key in routes:
+            return {}
+        routes[key]=dict(role='declaration',assemblySha256=scope,reader=READERS[kind][0],
+                         firstOrdinal=first,lastOrdinal=positions[kind],localhostCounts=dict(phases),
+                         scope='WRITTEN_LOADER_ROUTE_ONLY')
+    return routes
