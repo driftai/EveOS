@@ -4,6 +4,12 @@ from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
 from cell_review import canonical, require, sha
 
+# Candidate grouping is a shared hint, not a measured clause outcome.
+CANDIDATE_GROUP_CLAUSES = {
+    'exact-definition':'dup-code', 'binding-name-independent-definition':'dup-code',
+    'multiple-state-writers':'fragmentation', 'competing-global-owners':'fragmentation',
+    'shared-api-literal':'contract-divergence', 'boolean-signal-contract':'contract-divergence',
+}
 OUTCOMES = ('beneficial','adverse','unknown','dormant','complementary','excluded')
 MEASURES = {
     'tracked-markdown-destinations':dict(clause='documentation-vitality',unit='literal tracked link destination',
@@ -22,7 +28,6 @@ MEASURES = {
     'native-qualification-contract':dict(clause='test-vitality',unit='exact cell and named native qualification contract',
         contract='The registered pass marker and declared fixture inputs are bound to a fresh release.',healthThresholds=False),
 }
-
 
 def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
     """Show validated named subjects without claiming whole-clause or current applicability."""
@@ -61,7 +66,6 @@ def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
                 cells[cid][kind]['adverseReview']=dict(**dependency_inputs,subjects=failed,state='INDEPENDENT_BOUNDED_ADVERSE',
                     correctionAuthority='NOT_GRANTED_BY_REVIEW')
 
-
 def verified_independent_scope(repo, entries, ledger, ledger_hash, binding, parser):
     from cell_review_policy import assess, load_review
     from review_pack_measurement import measure_review_scopes
@@ -77,7 +81,6 @@ def verified_independent_scope(repo, entries, ledger, ledger_hash, binding, pars
     meta=dict(producer=review['producer'],reviewer=review['reviewer'],reviewSha256=review_hash,
               authoritySha256=authority_hash,scopeSha256=review['scopeSha256'],declaredScopeAggregates=report['aggregates'])
     return by_cell,scopes,claimed,meta
-
 
 def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser, *, additional=()):
     bindings=([binding] if binding is not None else [])+list(additional)
@@ -111,12 +114,10 @@ def independent_scopes(repo, entries, ledger, ledger_hash, binding, parser, *, a
         row.update(review_disposition(row['clauses'],row['criticality']))
     return joined,dict(state='SEPARATELY_BOUND_REVIEWS',reviews=authorities,admissionAuthority='NOT_GRANTED')
 
-
 def independent_adverse_work_queue(reviewed):
     cells=sorted(cid for cid,row in reviewed.items()
                  if any('adverseReview' in clause for clause in row['clauses'].values()))
     return {'independently-reviewed-adverse-work':cells} if cells else {}
-
 
 def reviewed_scopes(rows):
     for cid,row in sorted(rows.items()):
@@ -126,7 +127,6 @@ def reviewed_scopes(rows):
             evidence=adverse or scope.get('reviewedInputs')
             if evidence or scope.get('coverage') in ('COMPLETE','INCOMPLETE','NOT_APPLICABLE'):
                 yield cid,row,kind,evidence,bool(adverse)
-
 
 def independent_review_impact_reasons(observation):
     if observation['state']==INDEPENDENT_PENDING:

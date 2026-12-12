@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import PurePosixPath
 
-from advisory_health import MEASURES
+from advisory_health import CANDIDATE_GROUP_CLAUSES, MEASURES
 from cell_review import CLAUSES, require, unique_fields
 from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope, registered_route_premises
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
@@ -40,14 +40,6 @@ CATALOGS = {
     'tools/qualification/eveos_qualification_manifest.v3.json': (
         'tools/qualification/eveos_qualification_manifest.py','eveos.qualification-manifest.v3',
         ('legacyScript','defaultWorkers','deduplications','gates'),'qualification gate scheduling and release coverage'),
-}
-GROUP_CLAUSE = {
-    'exact-definition':'dup-code',
-    'binding-name-independent-definition':'dup-code',
-    'shared-api-literal':'contract-divergence',
-    'boolean-signal-contract':'contract-divergence',
-    'multiple-state-writers':'fragmentation',
-    'competing-global-owners':'fragmentation',
 }
 NEXT = {
     'dead-file':'Verify runtime, indirect, external and dormant consumers before deciding useful file coverage.',
@@ -349,8 +341,9 @@ class ProducerMethods:
             outcome='FAIL' if counts.get('adverse') else 'UNKNOWN' if counts.get('unknown') else 'PASS'
             subjects[name]=(path,definition['contract'],observation(outcome,f'Bounded observations only. {description}.'))
         fixture_claims={}
-        groups=[group for group in self.view.group_membership[row['id']] if GROUP_CLAUSE.get(group['kind'])==kind]
+        groups=[group for group in self.view.group_membership[row['id']] if CANDIDATE_GROUP_CLAUSES.get(group['kind'])==kind]
         if groups:
+            evidence_inputs=(*evidence_inputs,'tools/dex/advisory_health.py')
             total=len(set().union(*(group['members'] for group in groups)))
             subjects['candidate-relations']=(path,'Check the source-backed candidate groups against actual responsibilities.',
                 observation('UNKNOWN',f'{len(groups)} candidate groups across {total} tracked cells require semantic review.'))

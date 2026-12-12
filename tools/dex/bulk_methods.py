@@ -1,7 +1,7 @@
 """Project source-bound scorecard observations into bounded bulk clause evidence."""
 from collections import defaultdict
 
-from advisory_health import MEASURES, bounds
+from advisory_health import CANDIDATE_GROUP_CLAUSES, MEASURES, bounds
 from cell_review import CLAUSES, HEX, canonical, require, sha
 from documentation_observations import UNIT
 
@@ -19,15 +19,7 @@ NEXT_EVIDENCE = {
 }
 assert NEXT_EVIDENCE.keys() == CLAUSES
 
-GROUP_METHODS = {
-    'exact-definition':'dup-code',
-    'binding-name-independent-definition':'dup-code',
-    'multiple-state-writers':'fragmentation',
-    'competing-global-owners':'fragmentation',
-    'shared-api-literal':'contract-divergence',
-    'boolean-signal-contract':'contract-divergence',
-    'guarded-owner-route':'outdated-code',
-}
+GROUP_METHODS = {**CANDIDATE_GROUP_CLAUSES, 'guarded-owner-route':'outdated-code'}
 
 
 def group_index(candidates, known):

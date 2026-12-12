@@ -235,7 +235,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
             'Invalid producer batch budget')
     require(ARTIFACT_NAME.fullmatch(producer),'Invalid producer principal')
     source=CohortSource(repo,ref,ledger)
-    for name in EVALUATOR_OBJECTS:
+    for name in (*EVALUATOR_OBJECTS,'tools/dex/advisory_health.py'):
         source.verify_policy(name)
     commit,tree=source.ledger['commit'],source.ledger['tree']
     view=View(repo,commit,scorecard,scorecard_pin)
