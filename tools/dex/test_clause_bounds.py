@@ -14,6 +14,46 @@ from snapshot import snapshot
 
 
 class CommandDeclarationBounds(unittest.TestCase):
+    def test_dup_code_producer_reports_written_placement_without_qualifying_mixed_chunk(self):
+        from types import SimpleNamespace
+        from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER,
+            CHUNK_START, ENTRY_PAGE, POLICY as MANIFEST_POLICY, READERS, boot_population, declarations)
+        from producer_methods import ProducerMethods
+
+        early,late,first,mixed='early.js','late.js','first.js','mixed.js'
+        reader,revision=READERS['script-chunk']
+        route=(early,first,mixed,CHUNK_LOADER,ASSET_OWNER,reader)
+        tags=[f'<script src="{path}"></script>' for path in route]
+        exact={path:dict(mode='100644',oid=path) for path in (*route,late,'other.js',ENTRY_PAGE,MANIFEST_POLICY)}
+        exact[reader]['oid']=revision
+        documents={ENTRY_PAGE:tags,CHUNK_LOADER:CHUNK_ASSEMBLY,ASSET_OWNER:ASSET_ASSEMBLY,
+                   first:(CHUNK_START+"['other.js']);").splitlines(),
+                   mixed:(CHUNK_START+"['late.js','https://example.invalid/reference.js']);").splitlines()}
+        early_row,late_row=(dict(id=path,path=path,advisory={'definitionOverlap':{'eligible':1,'withExactPeer':1}})
+                            for path in (early,late))
+        candidates=[dict(kind='exact-definition',members=[early,late])]
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(rows={early:early_row,late:late_row},group_membership={early:candidates,late:candidates})
+        def assess(row):
+            known=declarations(exact,documents)
+            self.assertNotIn(mixed,known)
+            methods.source=SimpleNamespace(exact=exact,asset_inventory=(known,boot_population(exact,documents,known)))
+            return methods.partial(row,'dup-code')
+        for row in (early_row,late_row):
+            clause=assess(row)
+            self.assertEqual(clause['observations']['written-placement-1']['result'],'PASS')
+            self.assertTrue({early,late,mixed,reader,MANIFEST_POLICY,ENTRY_PAGE}<=set(clause['evidence']))
+            for subject in ('candidate-definitions','whole-clause-closure'):
+                self.assertEqual(clause['observations'][subject]['result'],'UNKNOWN')
+        for page in ([tags[0].replace('></script>',' async></script>'),*tags[1:]],
+                     [*tags[:2],'<script>ambiguousAssembly()</script>',*tags[2:]],
+                     [*tags,f'<script src="{late}"></script>']):
+            documents[ENTRY_PAGE]=page
+            self.assertNotIn('written-placement-1',assess(early_row)['observations'])
+        documents[ENTRY_PAGE]=tags
+        exact[reader]['oid']='0'*40
+        self.assertNotIn('written-placement-1',assess(early_row)['observations'])
+
     def test_guarded_main_declarations_are_positive_only(self):
         from documentation_observations import command_references
 

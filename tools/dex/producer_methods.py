@@ -9,7 +9,7 @@ from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
-from manifest_observations import POLICY as MANIFEST_POLICY
+from manifest_observations import POLICY as MANIFEST_POLICY, written_placement_subjects
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
@@ -380,6 +380,8 @@ class ProducerMethods:
                 'Compare the registered route declaration with its validating and resolving consumer.',
                 observation('PASS','The declaration owns route data; the resolver owns validation and lane assembly. '
                             'Shared literals enforce the contract; these roles are not interchangeable.'))
+        placement,placement_inputs=written_placement_subjects(path,groups,self.source,self.view,observation) if kind=='dup-code' else ({},())
+        subjects.update(placement)
         if kind=='dup-code' and (shape:=advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
                 observation('UNKNOWN',f"{shape['withExactPeer']} of {shape['eligible']} parsed definitions share an exact "
@@ -425,7 +427,7 @@ class ProducerMethods:
         support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
         if route_pair:
             support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
-        plan=dict(proposed(path,kind,*support,subjects=subjects),applicability='undetermined')
+        plan=dict(proposed(path,kind,*support,*placement_inputs,subjects=subjects),applicability='undetermined')
         if fixture_claims: plan['fixtureClaims']=fixture_claims
         return plan
 

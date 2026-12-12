@@ -130,13 +130,15 @@ def boot_population(exact, documents, known):
     chunk_inputs = names[:names.index(CHUNK_LOADER)] if CHUNK_LOADER in names else ()
     start = min(i for i,(path,_) in enumerate(registered) if path in known)
     end = next(i for i,(path,valid) in enumerate(registered) if path==ASSET_OWNER and valid)
-    declarations, opaque = {}, []
+    declarations, script_chunks, opaque = {}, {}, []
     for path,valid in registered[start:end]:
         if not valid or counts[path]!=1:
             opaque.append(path or 'inline-script')
             continue
         if path in known:
             declarations[path] = known[path]['assets']
+            if known[path]['kind']=='script-chunk':
+                script_chunks[path] = declarations[path]
             continue
         lines = declaration_lines(documents.get(path))
         text = '\n'.join(lines)
@@ -148,6 +150,7 @@ def boot_population(exact, documents, known):
             assets = literal_assets(text[len(CHUNK_START):-2],exact,('.js','.mjs'),external=True)
             if assets:
                 declarations[path] = assets
+                script_chunks[path] = assets
                 continue
         opaque.append(path)
     multiplicity = Counter(asset for assets in declarations.values() for asset in assets)
@@ -157,10 +160,41 @@ def boot_population(exact, documents, known):
         if (counts[path]==1 and (path,True) in registered[end+1:]
                 and exact.get(path,{}).get('oid')==reviewed_oid):
             readers[kind] = path
-    return dict(dependencies=dependencies,opaque=opaque,
+    # This is a written route, not a complete inventory of executable entry points.
+    direct = {path:i+1 for i,(path,valid) in enumerate(registered[:start])
+              if valid and counts[path]==1 and path.endswith('.js') and exact.get(path,{}).get('mode') in REGULAR}
+    later = {asset:chunk for chunk,assets in script_chunks.items() for asset in assets
+             if not counts[asset] and asset in exact and multiplicity[asset]==1}
+    return dict(dependencies=dependencies,opaque=opaque,earlyScripts=direct,laterScripts=later,
                 assetOwners={asset:[path for path,assets in declarations.items() if asset in assets]
                              for asset,count in multiplicity.items() if count>1},
                 peerDeclarations=len(declarations),readers=readers)
+
+
+def written_placement_subjects(path, groups, source, view, make_observation):
+    """Expose verified positional prerequisites for bounded duplicate candidates, not substitutability."""
+    if not groups or not hasattr(source,'asset_inventory'):
+        return {},()
+    boot = source.asset_inventory[1]
+    reader = boot.get('readers',{}).get('script-chunk')
+    if not reader or boot['opaque']:
+        return {},()
+    early,later = boot['earlyScripts'],boot['laterScripts']
+    if path not in early and path not in later:
+        return {},()
+    peers = {view.rows[cid]['path'] for group in groups for cid in group['members']}
+    pairs = [(path,peer) if path in early else (peer,path) for peer in sorted(peers)
+             if peer in (later if path in early else early)]
+    dependencies=set()
+    subjects={}
+    for number,(first,second) in enumerate(pairs[:8],1):
+        dependencies.update((POLICY,ENTRY_PAGE,ASSET_OWNER,reader,first,second,*boot['dependencies']))
+        subjects[f'written-placement-{number}']=(ENTRY_PAGE,
+            'Compare direct script placement with the pinned later manifest-loader route.',
+            make_observation('PASS',f'{first} appears as direct script entry {early[first]}; '
+                f'{second} is declared in {later[second]} for the later {reader} route. '
+                'The later route cannot supply the earlier position; actual execution, caller needs and other routes are separate.'))
+    return subjects,tuple(sorted(dependencies))
 
 
 def inventory(repo, entries, exact, *, include_boot=False):
