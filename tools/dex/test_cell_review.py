@@ -63,6 +63,32 @@ class WrittenBootAssetUse(unittest.TestCase):
         self.assertFalse(proposal(original).get('observations'))
 
 
+class DeclarativeExecutionScope(unittest.TestCase):
+    def test_declarative_execution_scope_distinguishes_real_consumer_contracts(self):
+        from types import SimpleNamespace
+        from cohort_populations import SEMANTIC
+        from manifest_observations import POLICY as MANIFEST_POLICY, _CATALOG_EXECUTION
+        from producer_methods import POLICY, ProducerMethods
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'catalog':[],'other':[]})
+        for path,(revision,role,_,consumers) in _CATALOG_EXECUTION.items():
+            exact={anchor:dict(mode='100644',oid=oid) for anchor,oid in ((path,revision),*consumers)}
+            row=dict(id='catalog',path=path,advisory={})
+            methods.source=SimpleNamespace(exact=exact)
+            clause=methods.partial(row,'dead-code')
+            self.assertEqual(clause['applicability'],'undetermined')
+            self.assertEqual(clause['method'],SEMANTIC)
+            self.assertIn(role,clause['observations']['declared-execution-boundary']['reason'])
+            self.assertEqual({k:v['result'] for k,v in clause['observations'].items()},
+                             {'declared-execution-boundary':'PASS','remaining-executable-applicability':'UNKNOWN',
+                              'whole-clause-closure':'UNKNOWN'})
+            self.assertEqual(set(clause['evidence']),{*exact,MANIFEST_POLICY,POLICY})
+            for anchor in exact:
+                methods.source.exact=dict(exact,**{anchor:dict(mode='100644',oid='f'*40)})
+                self.assertNotIn('observations',methods.partial(row,'dead-code'))
+        self.assertNotIn('observations',methods.partial(dict(id='other',path='other.json',advisory={}), 'dead-code'))
+
+
 class ReviewContract(unittest.TestCase):
     def setUp(self):
         self.entries=[Entry('a.js','100644','blob','1'*40,1), Entry('b.js','100644','blob','2'*40,1)]

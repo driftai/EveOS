@@ -1,4 +1,4 @@
-"""Discover literal EveOS asset declarations from their actual boot registration."""
+"""Discover bounded EveOS manifest roles from their exact consumer contracts."""
 
 from collections import Counter
 from html.parser import HTMLParser
@@ -268,3 +268,43 @@ def written_asset_use_subjects(path, source, observation):
             observation('PASS',f"{owner} declares this tracked target at literal position {witness['ordinal']} for "
                                f"{witness['reader']}. Execution, usefulness and complete consumers remain unverified."))
     return subjects,tuple(sorted(dependencies))
+
+
+_QUALIFICATION_EXECUTION = ('tools/qualification/eveos_timed_qualification_execution.py',
+                            'ee5de262478b18b46dbb7fc72ba110932b0809e7')
+_CATALOG_EXECUTION = {
+    'tools/fixtures/catalog.json': (
+        'f2fb036835bb4ea3a635b5e23272ce0d52ee5040', 'finite-adapter-dispatch',
+        "The fixture runner validates a finite adapter set, then dispatches its own implementation and applies lane or policy settings.",
+        (('tools/fixtures/run.py','bee25ac074670f6bff93414828fca71a87616d51'),)),
+    'tools/qualification/eveos_qualification_manifest.v3.json': (
+        '24a8e53d5d029cb4a65776f19b34668a447b96e2', 'npm-script-selection',
+        "The manifest owner validates gate script names against package scripts and turns them into npm argv; the timed runner owns execution.",
+        (('tools/qualification/eveos_qualification_manifest.py','9e2651922ec97b4bcd6254cbb7bd71da9aac935a'),
+         ('package.json','4cc799efa0417f397c0f2de78fdb6560e09a9ce5'),_QUALIFICATION_EXECUTION)),
+    'tools/dex/qualification_observations.json': (
+        '13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0', 'fixture-entry-and-capture-policy',
+        "The capture owner requires exact entry agreement and an allowed collector; the browser and timed readers bind sources and capture expectations.",
+        (('tools/dex/qualification_capture.py','ce88a74673b3741dddd74f3d1a8e53d49a20d7ab'),
+         ('tools/dex/qualification_browser_capture.cjs','126dbae6aec48e9121d68fdae3d9e468f366dfca'),
+         _QUALIFICATION_EXECUTION)),
+}
+
+
+def manifest_file_subjects(path, kind, source, observation):
+    if kind=='dead-file':
+        return written_asset_use_subjects(path,source,observation)
+    if kind!='dead-code' or path not in _CATALOG_EXECUTION or not hasattr(source,'exact'):
+        return {},()
+    revision,role,reason,consumers=_CATALOG_EXECUTION[path]
+    if not all(source.exact.get(anchor)==dict(mode='100644',oid=oid)
+               for anchor,oid in ((path,revision),*consumers)):
+        return {},()
+    return {
+        'declared-execution-boundary':(
+            consumers[0][0], 'Check how the exact configuration participates in selecting or observing execution.',
+            observation('PASS',f"Bounded consumer contract ({role}): {reason}")),
+        'remaining-executable-applicability':(
+            path, 'Establish the executable population, including any other interpreters or expression-bearing fields.',
+            observation('UNKNOWN','The scoped dispatch evidence neither measures runtime statements nor proves there are no other consumers.')),
+    },(POLICY,*(anchor for anchor,_ in consumers))
