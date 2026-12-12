@@ -105,6 +105,8 @@ The system is intentionally compartmentalized. Workspace tabs, category cards, b
 6. Load order updates:
    - `EveOS.html` registers the split script parts in page order. `js/config/manifest/scripts.js` assembles those chunks, and `js/config/manifest.js` publishes the script and style lists.
    - `js/script-loader.js` schedules the scripts, including deferred work where applicable. `js/style-loader.js` loads the styles separately. Published list order is not proof of runtime execution order.
+   - In local bootstrap contexts (`file:`, `localhost`, and `127.0.0.1`), the script loader defers references containing `/scraper/`. Critical startup does not establish scraper readiness; validate scraper-dependent behavior after deferred initialization and the applicable fallback handoff.
+   - Some AudioFlix modules have earlier direct page registrations and later manifest registrations. Preserve both routes and their readiness guards unless a separately qualified change shows the required behavior is unchanged. Repeated-evaluation protection does not prove either route is redundant.
 
 7. Library rating engine:
    - `js/modules/features/library/ratings/engine.js`

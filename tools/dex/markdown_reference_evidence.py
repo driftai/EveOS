@@ -161,12 +161,45 @@ def boot_guide_witness(source, reader):
                 guide=BOOT_GUIDE,guideRevision=exact[BOOT_GUIDE]['oid'],lines=list(claims),inputs=inputs)
 
 
-CURRENT_BOOT_GUIDE_REVISION = 'd3c3690e5da7710a98eb2731295b4d5958615b64'
+CURRENT_BOOT_GUIDE_REVISION = 'a2207df9b16d59bd51556611591e1f1612d64d4f'
 CURRENT_BOOT_GUIDE_CLAIM = (
     '6. Load order updates:',
     '   - `EveOS.html` registers the split script parts in page order. `js/config/manifest/scripts.js` assembles those chunks, and `js/config/manifest.js` publishes the script and style lists.',
     '   - `js/script-loader.js` schedules the scripts, including deferred work where applicable. `js/style-loader.js` loads the styles separately. Published list order is not proof of runtime execution order.',
 )
+
+
+BOOT_GUIDE_ROUTE_EVALUATOR = 'tools/dex/advisory_search.py'
+BOOT_CONTEXT_CLAIMS = {
+    'local-scraper-deferral': '   - In local bootstrap contexts (`file:`, `localhost`, and `127.0.0.1`), the script loader defers references containing `/scraper/`. Critical startup does not establish scraper readiness; validate scraper-dependent behavior after deferred initialization and the applicable fallback handoff.',
+    'earlier-audioflix-registration': '   - Some AudioFlix modules have earlier direct page registrations and later manifest registrations. Preserve both routes and their readiness guards unless a separately qualified change shows the required behavior is unchanged. Repeated-evaluation protection does not prove either route is redundant.',
+}
+
+
+def guide_contexts(source, path, known, lines):
+    """Reuse written loader routes; never infer an executed or redundant route."""
+    if known['kind']!='script-chunk' or not hasattr(source,'asset_inventory'):
+        return {}
+    from advisory_search import loader_routes
+    if not hasattr(source,'_boot_guide_routes'):
+        source.verify_policy(BOOT_GUIDE_ROUTE_EVALUATOR)
+        source._boot_guide_routes=loader_routes(source.exact,*source.asset_inventory)
+    routes=source._boot_guide_routes
+    exact=source.exact
+    owner=routes.get((path,exact[path]['oid']))
+    if not owner:
+        return {}
+    targets={asset for asset in known['assets'] if asset in exact}
+    values={asset:routes.get((asset,exact[asset]['oid']),{}) for asset in targets}
+    scoped={
+        'local-scraper-deferral':sorted(asset for asset,row in values.items()
+            if row.get('owner')==path and row.get('localhostBucket')=='deferred'),
+        'earlier-audioflix-registration':sorted(asset for asset,row in values.items()
+            if row.get('owner')==path and row.get('earlierDirectOrdinal') is not None
+            and asset.startswith('js/modules/features/audioflix/')),
+    }
+    return {key:dict(lines=list(lines[key]),targets=targets,assemblySha256=owner['assemblySha256'])
+            for key,targets in scoped.items() if targets and lines.get(key)}
 
 
 def current_boot_guide_witness(source, path, known, reader):
@@ -196,17 +229,26 @@ def current_boot_guide_witness(source, path, known, reader):
             raw=git(repo,'cat-file','blob',CURRENT_BOOT_GUIDE_REVISION).decode('utf-8')
         except UnicodeDecodeError:
             return None
-        source._current_boot_guide_claims=unique_visible_claim(raw.splitlines(),CURRENT_BOOT_GUIDE_CLAIM)
+        body=raw.splitlines()
+        source._current_boot_guide_claims=unique_visible_claim(body,CURRENT_BOOT_GUIDE_CLAIM)
+        source._current_boot_context_claims={key:unique_visible_claim(body,(claim,))
+                                             for key,claim in BOOT_CONTEXT_CLAIMS.items()}
     lines=source._current_boot_guide_claims
     if not lines:
         return None
     shared={p:exact[p] for p in (BOOT_GUIDE,*BOOT_GUIDE_PINS)}
     claim=sha(canonical(dict(claim=CURRENT_BOOT_GUIDE_CLAIM,lines=lines,inputs=shared)))
     member=dict(path=path,source=exact[path],kind=known['kind'],reader=reader)
+    contexts=guide_contexts(source,path,known,source._current_boot_context_claims)
+    membership=dict(claim=claim,member=member)
+    if contexts:
+        from advisory_search import _BOOTSTRAP
+        evaluator.update((BOOT_GUIDE_ROUTE_EVALUATOR,_BOOTSTRAP))
+        membership['contexts']=contexts
     return dict(scope='CURRENT_WRITTEN_BOOT_ROLE_ONLY',guide=BOOT_GUIDE,guideRevision=CURRENT_BOOT_GUIDE_REVISION,
-        lines=list(lines),claimSha256=claim,membershipSha256=sha(canonical(dict(claim=claim,member=member))),
+        lines=list(lines),claimSha256=claim,membershipSha256=sha(canonical(membership)),
         member=member,inputs={**shared,path:exact[path],**{p:exact[p] for p in evaluator}},
-        wholeClauseCarried=False,runtimeExecutionEstablished=False)
+        **({'contexts':contexts} if contexts else {}),wholeClauseCarried=False,runtimeExecutionEstablished=False)
 
 
 def attach_boot_guide(source, reader, result, *, path, known):

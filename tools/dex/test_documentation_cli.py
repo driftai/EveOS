@@ -172,6 +172,38 @@ class DocumentationCLI(unittest.TestCase):
         moved=result(dict(pins,**{own:'another'}))
         self.assertEqual(moved['changedClaimDependencies'],[own])
 
+    def test_pinned_guide_exceptions_stay_with_their_exact_script_routes(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from markdown_reference_evidence import guide_contexts, BOOT_GUIDE_ROUTE_EVALUATOR
+
+        owner='part.js'
+        deferred='js/modules/features/scraper/core.js'
+        early='js/modules/features/audioflix/old.js'
+        other='js/modules/features/audioflix/new.js'
+        unrelated='js/modules/features/scraper/foreign.js'
+        exact={p:dict(oid=p) for p in (owner,deferred,early,other,unrelated)}
+        routes={(p,p):value for p,value in {
+            owner:dict(assemblySha256='exact-assembly'),
+            deferred:dict(owner=owner,localhostBucket='deferred',earlierDirectOrdinal=None),
+            early:dict(owner=owner,localhostBucket='critical',earlierDirectOrdinal=3),
+            other:dict(owner=owner,localhostBucket='critical',earlierDirectOrdinal=None),
+            unrelated:dict(owner='elsewhere.js',localhostBucket='deferred'),
+        }.items()}
+        lines={'local-scraper-deferral':(108,), 'earlier-audioflix-registration':(109,)}
+        calls=[]
+        source=SimpleNamespace(exact=exact,asset_inventory=({},{}),verify_policy=calls.append)
+        known=dict(kind='script-chunk',assets=(deferred,early,other,unrelated))
+        with patch('advisory_search.loader_routes',return_value=routes) as reader:
+            self.assertEqual(guide_contexts(source,owner,known,lines),{
+                'local-scraper-deferral':dict(lines=[108],targets=[deferred],assemblySha256='exact-assembly'),
+                'earlier-audioflix-registration':dict(lines=[109],targets=[early],assemblySha256='exact-assembly'),
+            })
+            self.assertEqual(guide_contexts(source,owner,known,{}),{})
+            self.assertEqual(guide_contexts(source,owner,dict(kind='stylesheet-catalog'),lines),{})
+        self.assertEqual(reader.call_count,1)
+        self.assertEqual(calls,[BOOT_GUIDE_ROUTE_EVALUATOR])
+
     def test_documentation_discovery_corpus_rejects_additions_and_changes_not_runtime_drift(self):
         from cell_review_policy import documentation_corpus_pin,documentation_corpus_status
         exact={'docs/a.md':dict(mode='100644',oid='1'*40),'x.js':dict(mode='100644',oid='2'*40)}
