@@ -38,6 +38,39 @@ def positions(code):
     return result
 
 
+class _OwnedTraceChain:
+    """Dispatch a frame to each active owned collector that independently binds its exact code."""
+    def __init__(self, collectors):
+        self.collectors = collectors
+
+    @classmethod
+    def attach(cls, collector, previous):
+        owner, method = getattr(previous,'__self__',None), getattr(previous,'__func__',None)
+        if previous is None:
+            return collector.tracer
+        if isinstance(owner,Trace) and method is Trace.tracer:
+            prior=(owner,)
+        elif isinstance(owner,cls) and method is cls.tracer:
+            prior=owner.collectors
+        else:
+            raise ValueError('An existing trace session would interfere with the acquisition')
+        collectors=tuple(dict.fromkeys((collector,*prior)))
+        return collector.tracer if len(collectors)==1 else cls(collectors).tracer
+
+    def tracer(self, frame, event, arg):
+        callbacks=[callback for collector in self.collectors
+                   if (callback:=collector.tracer(frame,event,arg)) is not None]
+        if len(callbacks)<2:
+            return callbacks[0] if callbacks else None
+
+        def both(inner, kind, value):
+            for callback in callbacks:
+                callback(inner,kind,value)
+            return both
+
+        return both
+
+
 class Trace:
     def __init__(self, sources, flags=0):
         if sys.implementation.name!='cpython' or sys.version_info[:2]<(3,11):
@@ -75,15 +108,14 @@ class Trace:
 
     def run(self, fixture):
         previous, previous_thread = sys.gettrace(),threading.gettrace()
-        if any(value is not None and not isinstance(getattr(value,'__self__',None),Trace)
-               for value in (previous,previous_thread)):
-            raise ValueError('An existing trace session would interfere with the acquisition')
+        active=_OwnedTraceChain.attach(self,previous)
+        future_threads=_OwnedTraceChain.attach(self,previous_thread)
         # CPython 3.12 enables opcode delivery only if a frame requests it before settrace.
         frame = sys._getframe()
         old_opcodes = frame.f_trace_opcodes
         frame.f_trace_opcodes = True
-        threading.settrace(self.tracer)
-        sys.settrace(self.tracer)
+        threading.settrace(future_threads)
+        sys.settrace(active)
         try:
             return fixture()
         finally:

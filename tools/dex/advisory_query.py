@@ -370,6 +370,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
     from browser_execution_evidence import historical_browser_fixtures
+    from clause_evidence import measurement_coverage_comparison
     responsibilities=compare_source_responsibilities(repo,earlier,current)
     predecessor_pin=getattr(earlier,'scorecard_sha256',None)
     summary=getattr(current,'summary',{})
@@ -420,6 +421,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
             if group['id'] in observation_changes:
                 candidate_cells[cid].add('group-observation-changed')
     return current.result(priorCommit=earlier.commit,candidateImpactCount=len(queue),candidateImpacts=queue,
+                          measurementCoverageContinuity=measurement_coverage_comparison(earlier,current),
                           historicalCohortRechecks=cohort.get('historicalCohortRechecks',[]),
                           historicalCohortProvenanceUnavailable=cohort.get('historicalCohortProvenanceUnavailable',[]),
                           priorHistoricalCohortContinuity=earlier.summary.get('historicalCohortContinuity',

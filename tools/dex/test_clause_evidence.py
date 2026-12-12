@@ -21,6 +21,77 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_equal_reported_totals_do_not_hide_which_cell_lost_coverage(self):
+        from types import SimpleNamespace
+        from clause_evidence import measurement_coverage_comparison
+
+        method='tracked-markdown-destinations'
+        def view(cell):
+            summary={'advisory':{'instrument':{'schema':'fixture'}}}
+            row=dict(path=cell+'.md',advisory={'populations':{method:{'adverse':1}}})
+            return SimpleNamespace(rows={cell:row},summary=summary)
+        result=measurement_coverage_comparison(view('before'),view('after'))
+        change,=result['differences']
+        self.assertEqual(change['prior'],change['current'])
+        self.assertEqual(change['coverageLossExamples'][0]['cell'],'before')
+        self.assertEqual(change['interpretation'],'RECORDED_COVERAGE_LOSS')
+        self.assertFalse(result['wholeHealthImprovementEstablished'])
+
+    def test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link(self):
+        import uuid
+        from pathlib import Path
+        from advisory import METHODS
+        from advisory_query import View, compare
+        from ledger import seed
+        from ledger_genesis import advance_draft
+        from scorecard import SIZE_POLICY, run
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract(); self.addCleanup(fixture.doCleanups); fixture.setUp()
+        root=Path(__file__).resolve().parents[2]
+        for path in {SIZE_POLICY,*(f'tools/dex/{name}' for name in METHODS)}:
+            fixture.write(path,(root/path).read_bytes())
+        filepath='docs/unstable.md'
+        original=b'# Guide\n[Missing target](./not-present.md)\n'
+        fixture.write('docs/README.md',b'# Guide\n[Existing target](../tools/demo/a.js)\n')
+        fixture.write(filepath,original)
+        fixture.git('add','--','tools','docs'); fixture.git('commit','-qm','One good and one broken link')
+        initial=snapshot(fixture.root)
+        ids={e.path:str(uuid.uuid4()) for e in initial[2]}
+        ledger=fixture.base/'coverage-ledger.json'; ledger.write_bytes(canonical(seed(*initial,ids)))
+        before=fixture.base/'before-coverage'
+        run(fixture.root,initial[0],ledger,before,advisory=True)
+        prior=View(fixture.root,initial[0],before)
+
+        def advance(path,previous):
+            folder=fixture.base/path
+            advance_draft(fixture.root,previous,sha(previous.read_bytes()),'HEAD',folder)
+            copy=folder/'identity-ledger-draft.json'
+            viewdir=folder/'scorecard'; run(fixture.root,'HEAD',copy,viewdir,advisory=True)
+            return View(fixture.root,'HEAD',viewdir),copy
+
+        fixture.write(filepath,b'\x00\xffopaque\n')
+        fixture.git('add','--',filepath); fixture.git('commit','-qm','Remove observability, not the bad cell')
+        opaque,opaque_ledger=advance('opaque',ledger)
+        fixture.write(filepath,original); fixture.write('docs/not-present.md',b'# Now maintained\n')
+        fixture.git('add','--','docs'); fixture.git('commit','-qm','Add the missing target without changing its link')
+        repaired,_=advance('repaired',opaque_ledger)
+        self.assertEqual({prior.paths[filepath],opaque.paths[filepath],repaired.paths[filepath]},{ids[filepath]})
+        def bounds_report(view):
+            full=compare(fixture.root,prior,view)['measurementCoverageContinuity']
+            self.assertFalse(full['wholeHealthImprovementEstablished'])
+            return next(r for r in full['differences'] if r['method']=='tracked-markdown-destinations')
+        lost= bounds_report(opaque)
+        self.assertEqual((lost['prior']['eligible'],lost['current']['eligible']), (2,1))
+        self.assertEqual((lost['interpretation'],lost['coverageLossCells']),('RECORDED_COVERAGE_LOSS',1))
+        self.assertEqual(lost['coverageLossExamples'][0]['cell'],ids[filepath])
+        self.assertTrue(lost['adverseReductionRequiresCoverageReview'])
+        fixed=bounds_report(repaired)
+        self.assertEqual((fixed['prior']['eligible'],fixed['current']['eligible']), (2,2))
+        self.assertEqual((fixed['prior']['adverse'],fixed['current']['adverse'],fixed['coverageLossCells']), (1,0,0))
+        self.assertFalse(fixed['adverseReductionRequiresCoverageReview'])
+
     def test_native_comparison_reopens_held_scope_after_same_byte_dependency_restoration(self):
         import uuid
         from pathlib import Path

@@ -24,6 +24,44 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def measurement_coverage_comparison(earlier, current):
+    """Return bounded observation changes, never improved health from a reduced population."""
+    from advisory_health import MEASURES, scope_bounds
+
+    before, after = (scope_bounds(row for row in view.rows.values() if row.get('advisory',{}).get('populations'))
+                     for view in (earlier,current))
+    instrument = lambda view:getattr(view,'summary',{}).get('advisory',{}).get('instrument')
+    same_instrument = bool(instrument(earlier)) and instrument(earlier)==instrument(current)
+    losses = defaultdict(list)
+    def count(p):
+        return dict(eligible=sum(p.values())-p.get('excluded',0),
+                    observed=p.get('beneficial',0)+p.get('adverse',0),adverse=p.get('adverse',0))
+    for cell,row in earlier.rows.items():
+        revised=current.rows.get(cell)
+        new_populations=(revised or {}).get('advisory',{}).get('populations',{})
+        for method,population in row.get('advisory',{}).get('populations',{}).items():
+            prev,new=count(population),count(new_populations.get(method,{}))
+            if prev['eligible']>new['eligible'] or prev['observed']>new['observed']:
+                state=('CELL_NOT_IN_CURRENT_VIEW' if revised is None else 'METHOD_NOT_OBSERVED' if method not in new_populations
+                       else 'LOWER_RECORDED_COVERAGE')
+                losses[method].append(dict(cell=cell,priorPath=row['path'],path=(revised or {}).get('path'),
+                                           prior=prev,current=new,state=state))
+    changes=[]
+    for method in sorted(before.keys()|after.keys()):
+        items=sorted(losses.get(method,()),key=lambda row:(row['current']['adverse']-row['prior']['adverse'],row['priorPath'],row['cell']))
+        left,right=before.get(method),after.get(method)
+        if not items and left==right:
+            continue
+        changes.append(dict(method=method,clause=MEASURES[method]['clause'],prior=left,current=right,coverageLossCells=len(items),
+            coverageLossExamples=items[:8],omittedCoverageLossExamples=max(0,len(items)-8),
+            lossCellsWithReducedAdverse=sum(row['prior']['adverse']>row['current']['adverse'] for row in items),
+            interpretation=('RECORDED_COVERAGE_LOSS' if items else 'RECORDED_COUNTS_CHANGED'),
+            adverseReductionRequiresCoverageReview=bool(items and left and left['adverse']>(right or {}).get('adverse',0))))
+    return dict(instrumentIdentity='SAME_REPORTED_INSTRUMENT' if same_instrument else 'CHANGED_OR_UNVERIFIED_INSTRUMENT',
+                differences=changes,scope='Recorded observations only; equal counts do not prove equal populations.',
+                wholeHealthImprovementEstablished=False)
+
+
 def cohort_reassessment_inputs(packet, scope, execution, held=()):
     """Project replay-verified inputs; a held producer observation cannot enter review."""
     by_cell={cell['id']:cell['clauses'] for cell in packet['cells']}

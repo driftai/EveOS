@@ -75,6 +75,48 @@ class Tests(unittest.TestCase):
         complex_units=python_sites('obj.attr = call()\na, b = call()\na += call()',include_units=True)['units']
         self.assertTrue(complex_units and all('entryExpression' not in unit for unit in complex_units))
 
+    def test_owned_nested_opcode_collectors_keep_independent_exact_source_scopes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import sys
+        import threading
+        from cell_review_policy import read_json
+        from runtime_python_trace import Trace
+
+        owner=Path(__file__).with_name('cell_review_policy.py').resolve()
+        source=(owner.name,owner,owner.read_bytes())
+        changed=source[2].replace(b'Exact independent digest required',b'Different fixture-only message',1)
+        self.assertNotEqual(changed,source[2])
+        previous=(sys.gettrace(),threading.gettrace())
+        with tempfile.TemporaryDirectory() as root:
+            missing=Path(root)/'missing.json'
+            def attempt():
+                read_json(missing,'a'*64)
+            reference=Trace([source])
+            with self.assertRaises(ValueError):
+                reference.run(attempt)
+            expected=reference.events[owner.name]
+            self.assertTrue(any(event[-1]=='CALL' for event in expected))
+            for shared,threaded in ((True,False),(False,False),(True,True)):
+                with self.subTest(shared=shared,threaded=threaded):
+                    outer=Trace([source])
+                    inner=Trace([source if shared else (owner.name,owner,changed)])
+                    def nested():
+                        installed=(sys.gettrace(),threading.gettrace())
+                        def invoke():
+                            if threaded:
+                                with ThreadPoolExecutor(max_workers=1) as worker:
+                                    worker.submit(attempt).result(timeout=5)
+                            else:
+                                attempt()
+                        with self.assertRaises(ValueError):
+                            inner.run(invoke)
+                        self.assertEqual((sys.gettrace(),threading.gettrace()),installed)
+                    outer.run(nested)
+                    seen=outer.events[owner.name]
+                    self.assertEqual(seen,expected)
+                    self.assertEqual(dict(inner.events),dict(outer.events) if shared else {})
+                    self.assertEqual((sys.gettrace(),threading.gettrace()),previous)
+
     def test_python_return(self):self.assertEqual(python_sites('def f():\n return 1\n x=2\n')['witnesses'][0]['kind'],'Assign')
     def test_python_raise(self):self.assertEqual(len(python_sites('raise ValueError()\nprint(1)')['witnesses']),1)
     def test_python_branch(self):self.assertFalse(python_sites('def f(x):\n if x: return 1\n print(2)')['witnesses'])
