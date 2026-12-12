@@ -16,7 +16,9 @@ class WrittenPathPresence(unittest.TestCase):
         exact={p:dict(mode='100644',oid=n*40) for p,n in ((path,'a'),(reader,'b'),(inventory,'c'))}
         checks={(path,'a'*40):[
             dict(scope='WRITTEN_MARKDOWN_CONTENT_FILTER',reader=reader,readerRevision='b'*40),
-            dict(scope='WRITTEN_ENGINEERING_PATH_CLASSIFICATION',reader=inventory,readerRevision='c'*40)]}
+            dict(scope='WRITTEN_ENGINEERING_PATH_CLASSIFICATION',reader=inventory,readerRevision='c'*40),
+            dict(scope='WRITTEN_PATH_PRESENCE_REQUIREMENT',reader=reader,readerRevision='b'*40,
+                 check='git-index-membership')]}
         def plan():
             entry=dict(path=path,clauses={'dead-file':methods.partial(document,'dead-file')})
             bind_document_reader_subjects(entry,exact,checks)
@@ -24,11 +26,13 @@ class WrittenPathPresence(unittest.TestCase):
         got=plan()
         self.assertEqual({k:v['result'] for k,v in got['observations'].items()},{
             'documented-role':'UNKNOWN','whole-clause-closure':'UNKNOWN',
-            'written-conditional-content-filter':'PASS','written-path-classification':'PASS'})
+            'written-conditional-content-filter':'PASS','written-path-classification':'PASS',
+            'written-required-path-git-index-membership':'PASS'})
         self.assertEqual(got['applicability'],'undetermined')
         self.assertTrue({*DOCUMENT_READER_EVALUATORS,reader,inventory,EVALUATOR}<=set(got['evidence']))
         exact[reader]['oid']='d'*40
         self.assertNotIn('written-conditional-content-filter',plan()['subjects'])
+        self.assertNotIn('written-required-path-git-index-membership',plan()['subjects'])
         self.assertIn('written-path-classification',plan()['subjects'])
         exact[path]['oid']='e'*40
         self.assertNotIn('written-path-classification',plan()['subjects'])

@@ -7,7 +7,7 @@ from time import perf_counter
 from zipfile import ZipFile
 
 from advisory_query import View
-from advisory_search import written_document_checks
+from advisory_search import written_document_checks, written_path_presence_uses
 from bulk_assessment import base_inventory, load_json, pinned
 from cell_review import ARTIFACT_NAME, CLAUSES, HEX, canonical, read_bounded, require, sha
 from cohort_admission import write_result
@@ -55,7 +55,13 @@ def bind_document_reader_subjects(cell, exact, checks):
         reader=item['reader']
         if exact.get(reader,{}).get('oid')!=item['readerRevision']:
             continue
-        unit,contract,reason=DOCUMENT_READER_UNITS[item['scope']]
+        if item['scope']=='WRITTEN_PATH_PRESENCE_REQUIREMENT':
+            check=item['check']
+            unit='written-required-path-'+check
+            contract='Verify that the named repository check requires this specific path.'
+            reason=f'The exact owner declares a {check} requirement for this path; omission would fail that named check. Continued necessity, content use and readership are not established.'
+        else:
+            unit,contract,reason=DOCUMENT_READER_UNITS[item['scope']]
         require(unit not in clause['subjects'],'Duplicate written document reader subject')
         clause['subjects'][unit]=dict(path=reader,contract=contract)
         clause['observations'][unit]=dict(result='PASS',reason=reason)
@@ -260,17 +266,19 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         binding.update(flowParserSha256=PARSER_SHA,runtimeReceiptSha256=[digest for digest,_,_ in runtime])
     if semantic_packets:
         binding['semanticPacketSha256']=sorted(pin for _,pin in semantic_packets)
+    document_checks={}
+    if any(inventory[cell][0].lower().endswith('.md') for cell in pending):
+        for path in DOCUMENT_READER_EVALUATORS:
+            source.verify_policy(path)
+        document_checks=written_document_checks(repo,source.entries)
+        for key,uses in written_path_presence_uses(repo,source.entries).items():
+            document_checks.setdefault(key,[]).extend(uses)
     output=external(output,repo)
     require(output.parent.is_dir(),'Producer output parent must exist')
     output.mkdir(exist_ok=True)
     binding_path=output/'binding.json'
     publish_once(binding_path,canonical(binding))
     methods=ProducerMethods(source,view)
-    document_checks={}
-    if any(inventory[cell][0].lower().endswith('.md') for cell in pending):
-        for path in DOCUMENT_READER_EVALUATORS:
-            source.verify_policy(path)
-        document_checks=written_document_checks(repo,source.entries)
     require(all(path.is_file() and path.resolve()==path for path in (registry.resolve(),release.resolve())),
             'Producer evidence paths must be canonical files')
 
