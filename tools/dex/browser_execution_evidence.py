@@ -2,6 +2,7 @@
 from collections import defaultdict
 from importlib.util import module_from_spec, spec_from_file_location
 import json
+import re
 from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
@@ -166,6 +167,111 @@ def named_outcomes(raw, lane, expected_names, expected_count, *, containment=Non
         result['initialScriptResponses'] = initial_responses(report)
     return result
 
+
+
+def signature_source_pair(source, observation):
+    """Verify a single reported BOM representation pair, never a statement map."""
+    marker = b'\xef\xbb\xbf'
+    require(source.startswith(marker) and not source[3:].startswith(marker),
+            'Initial CDP source needs exactly one UTF-8 signature')
+    decoded = source[3:].decode('utf-8', errors='strict')
+    length = len(decoded.encode('utf-16-le'))//2
+    require(length>0 and observation.get('leadingUtf8Signature') is True,
+            'Invalid initial CDP source representation')
+    wire_digest, text_digest = sha(source), sha(source[3:])
+    wire, browser, cdp = (observation.get(key) for key in
+                          ('independentSameUrlWire','browserResponse','cdp'))
+    require(isinstance(wire,dict) and wire == dict(status=200,media='text/javascript; charset=utf-8',
+            size=len(source),sha256=wire_digest) and
+            observation.get('rawSha256')==wire_digest and observation.get('rawBytes')==len(source),
+            'Initial CDP source raw wire identity disagrees with Git')
+    require(isinstance(browser,dict) and browser == dict(status=200,resourceType='script',
+            sameMainFrame=True,digest=text_digest,bytes=len(source)-3) and
+            observation.get('decodedSha256')==text_digest,
+            'Initial CDP source browser response identity disagrees with Git decoded text')
+    require(isinstance(cdp,dict) and set(cdp)=={'sha256','scriptId','executionContextId','mainDefaultContext',
+            'start','end','sourceMap','utf16Length','parsedLength','relation'}
+            and cdp['sha256']==text_digest and cdp['relation']=='EXACT_SINGLE_LEADING_BOM_REMOVAL'
+            and cdp['utf16Length']==cdp['parsedLength']==length
+            and cdp['mainDefaultContext'] is True and cdp['sourceMap'] is False and cdp['start']==[0,0]
+            and isinstance(cdp['scriptId'],str) and cdp['scriptId'].isascii() and cdp['scriptId'].isdigit()
+            and 0<len(cdp['scriptId'])<=24 and type(cdp['executionContextId']) is int and cdp['executionContextId']>0,
+            'Initial CDP source script/context or decoded identity differs')
+    # End coordinates use UTF-16 positions, including CR/LF and JavaScript separators.
+    lines = re.split(r'\r\n|[\r\n\u2028\u2029]',decoded)
+    require(cdp['end']==[len(lines)-1,len(lines[-1].encode('utf-16-le'))//2],
+            'Initial CDP source end coordinates differ')
+    return dict(rawWireSha256=wire_digest,rawWireBytes=len(source),wireBasis='INDEPENDENT_SAME_URL_GET',
+                browserExposedSha256=text_digest,cdpSha256=cdp['sha256'],cdpUtf16Length=length,
+                reportedDefaultMainContext=dict(scriptId=cdp['scriptId'],executionContextId=cdp['executionContextId']),
+                relation='EXACT_SINGLE_LEADING_BOM_REMOVAL')
+
+
+def initial_route_projection(repo, ledger_path, receipt, expected):
+    """Read the exact retained initial-load observation, not a fixture PASS or statement receipt."""
+    from cohort_populations import storage_inventory
+    from scorecard import exact_ledger
+    data = read_bounded(receipt.absolute())
+    require(sha(data)==expected,'Initial CDP receipt pin mismatch')
+    record = json.loads(data,object_pairs_hook=unique_fields)
+    require(isinstance(record,dict) and isinstance(record.get('commit'),str)
+            and len(record['commit']) in (40,64) and all(c in '0123456789abcdef' for c in record['commit'])
+            and record.get('fixture')=='selection-native' and all(record.get(k) is False for k in
+                ('probeInvoked','production','historicalRepair','independentDecision')),
+            'Initial CDP receipt is not an isolated first-load observation')
+    ledger, entries, ledger_hash = exact_ledger(repo,record['commit'],ledger_path)
+    require(record.get('tree')==ledger['tree'],'Initial CDP receipt tree differs')
+    exact = {row.path:dict(mode=row.mode,oid=row.oid) for row in entries if row.kind=='blob'}
+    fixture, manifest = storage_inventory(repo,exact)
+    lane = record['fixture']
+    binding = fixture.bind_browser_inputs(repo,ledger['commit'],lane,git)
+    require(record.get('exactFixtureInputs')==binding,'Initial CDP fixture binding differs')
+    o = record.get('observation')
+    require(isinstance(o,dict) and o.get('origin')=='owned-loopback-http' and o.get('phase')=='initial-load-only'
+            and o.get('blockedRequestMethods')==[],'Initial CDP receipt origin is unsupported')
+    route = o.get('route')
+    path = fixture.browser_scripts(manifest,lane).get(route) if isinstance(route,str) else None
+    require(path and record.get('path')==path and exact[path]['oid']==record.get('gitObject'),
+            'Initial CDP route or source object differs')
+    readiness = o.get('readiness')
+    phases = fixture.browser_script_phases(manifest,lane)
+    require(isinstance(readiness,dict) and readiness.get('orderedScripts')==[r for phase in phases for r in phase],
+            'Initial CDP receipt script order differs')
+    env = o.get('environment')
+    require(isinstance(env,dict) and env.get('playwright')=='1.58.2' and env.get('protocol')=='1.3'
+            and all(isinstance(env.get(k),str) and env[k].startswith(v) for k,v in
+                    (('node','v'),('chromium','HeadlessChrome/'))),'Initial CDP environment is unsupported')
+    witness = signature_source_pair(git(repo,'cat-file','blob',exact[path]['oid']),o)
+    runner = record.get('diagnosticJavascript')
+    require(isinstance(runner,str) and sha(runner.encode())==record.get('diagnosticJavascriptSha256'),
+            'Initial CDP receipt diagnostic identity differs')
+    execution = o.get('execution')
+    require(isinstance(execution,dict) and execution.get('scope')=='same-script-id-initial-coverage-offsets-only'
+            and execution.get('statementCredit') is False and isinstance(execution.get('maintainedRangeFilter'),list),
+            'Unsupported initial CDP execution claim')
+    top = execution.get('topLevel')
+    reported = (execution.get('credit') is True and isinstance(top,dict) and set(top)=={'startOffset','endOffset','count'}
+                and all(type(v) is int for v in top.values()) and
+                top['startOffset']==0 and top['endOffset']==witness['cdpUtf16Length'] and top['count']>0)
+    # The retained format reports the one ID after filtering; no separate raw profiler event replay.
+    return dict(schema='eveos.dex.initial-cdp-route-projection.v1', scope='INITIAL_ISOLATED_ROUTE_ONLY',
+                receiptSha256=expected,commit=ledger['commit'],tree=ledger['tree'],ledgerSha256=ledger_hash,
+                intake=fixture_intake_identity(repo,ledger['commit']),fixtureInputsSha256=binding['sha256'],
+                diagnosticJavascriptSha256=record['diagnosticJavascriptSha256'],
+                route=route,path=path,gitObject=exact[path]['oid'],sourceIdentities=witness,
+                topLevel=dict(state='REPORTED_SAME_SCRIPT_TOP_LEVEL' if reported else 'UNKNOWN',
+                              observation=top if reported else None,rawProfilerIdentityReplay=False),
+                statementWitnesses=[],fixtureQualification=False,historicalRepair=False,admission=False)
+
+
+def bind_initial_route(repo, ledger, receipt, expected, out):
+    from cohort_packet import external
+    require(HEX.fullmatch(expected),'Initial CDP receipt requires an exact SHA-256')
+    projection = initial_route_projection(repo,ledger,receipt,expected)
+    raw = canonical(projection)
+    with external(out,repo).open('xb') as stream:
+        stream.write(raw)
+    print('DEX_INITIAL_CDP_ROUTE_BOUND',projection['route'],projection['topLevel']['state'],sha(raw))
 
 def running_text(raw, digest):
     require(isinstance(digest,str) and HEX.fullmatch(digest),'Browser source digest is malformed')

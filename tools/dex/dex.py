@@ -111,8 +111,12 @@ def main():
     parser_check=sub.add_parser('verify-flow-parser',help='Verify a supplied exact Acorn input without launching a fixture')
     parser_check.add_argument('--flow-parser',type=Path,required=True)
     browser = sub.add_parser('bind-browser-execution')
-    for name in ('repo','ledger','flow-parser','fixtures','out'):
+    for name in ('repo','ledger','out'):
         browser.add_argument('--'+name,type=Path,required=True)
+    browser.add_argument('--flow-parser',type=Path)
+    owner = browser.add_mutually_exclusive_group(required=True)
+    owner.add_argument('--fixtures',type=Path)
+    owner.add_argument('--initial-route-observation',nargs=2,metavar=('RECEIPT','SHA256'))
     browser.add_argument('--path',action='append',default=[])
     qualification = sub.add_parser('bind-qualification-execution')
     for name in ('repo','ledger','flow-parser','report','capture-dir','out'):
@@ -248,8 +252,16 @@ def main():
         resolved=verified_flow_parser(args.flow_parser)
         print(json.dumps(dict(status='DEX_FLOW_PARSER_OK',path=str(resolved),sha256=PARSER_SHA)))
     elif args.command=='bind-browser-execution':
-        from browser_execution_evidence import build
-        build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)
+        from browser_execution_evidence import bind_initial_route, build
+        if args.initial_route_observation:
+            if args.flow_parser or args.path:
+                p.error('An initial route observation cannot request statement mapping')
+            receipt, pin = args.initial_route_observation
+            bind_initial_route(args.repo.resolve(),args.ledger,Path(receipt),pin,args.out)
+        else:
+            if args.flow_parser is None:
+                p.error('Browser fixture statement mapping requires --flow-parser')
+            build(args.repo.resolve(),args.ledger,args.flow_parser,args.fixtures,args.path,args.out)
     elif args.command=='bind-qualification-execution':
         from qualification_evidence import bind
         bind(args.repo,args.ledger,args.flow_parser,args.report,args.report_sha256,args.capture_dir,args.out)

@@ -150,6 +150,42 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
                              dict(scope='UNVERIFIED_EXACT_FIXTURE_OWNER_UNAVAILABLE'))
 
 
+    def test_initial_cdp_signature_pair_uses_utf16_not_wire_offsets(self):
+        from browser_execution_evidence import running_text, signature_source_pair
+        from cell_review import sha
+
+        decoded = 'const moon = "🌘";\r\n// 🌒'.encode('utf-8')
+        source = b'\xef\xbb\xbf'+decoded
+        raw_pin, decoded_pin = sha(source), sha(decoded)
+        expected_length = len(decoded.decode().encode('utf-16-le'))//2
+        observation = dict(leadingUtf8Signature=True,rawSha256=raw_pin,rawBytes=len(source),
+                           decodedSha256=decoded_pin)
+        observation['browserResponse'] = dict(status=200,resourceType='script',sameMainFrame=True,
+                                              digest=decoded_pin,bytes=len(decoded))
+        observation['independentSameUrlWire'] = dict(status=200,media='text/javascript; charset=utf-8',
+                                                     size=len(source),sha256=raw_pin)
+        observation['cdp'] = dict(sha256=decoded_pin,scriptId='49',executionContextId=3,mainDefaultContext=True,
+                                  start=[0,0],end=[1,5],sourceMap=False,utf16Length=expected_length,
+                                  parsedLength=expected_length,relation='EXACT_SINGLE_LEADING_BOM_REMOVAL')
+        paired = signature_source_pair(source,observation)
+        self.assertEqual((paired['rawWireBytes'],paired['cdpUtf16Length']), (len(source),expected_length))
+        self.assertNotEqual(len(decoded),expected_length)
+        self.assertEqual(running_text(decoded,decoded_pin), (decoded.decode(),decoded.decode()))
+        with self.assertRaisesRegex(ValueError,'script bytes differ'):
+            running_text(source,decoded_pin)
+        for obj,key,value in (
+                ('cdp','sha256',sha(decoded+b' ')), ('cdp','mainDefaultContext',False),
+                ('cdp','scriptId','other-target'), ('cdp','executionContextId',True),
+                ('cdp','end',[1,6]), ('cdp','utf16Length',len(decoded)), ('cdp','sourceMap',True),
+                ('independentSameUrlWire','sha256',decoded_pin), ('browserResponse','digest',raw_pin)):
+            bad = copy.deepcopy(observation)
+            bad[obj][key] = value
+            with self.subTest(obj=obj,key=key), self.assertRaises(ValueError):
+                signature_source_pair(source,bad)
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            signature_source_pair(b'\xef\xbb\xbf'+source,observation)
+
+
 def fixture():
     nodes=[dict(id=i,path=p,oid=o,mode='100644',category=c,coverage='candidate-analysis',subsystem='x',flags=[]) for i,p,o,c in [
         ('a','a/index.html','1','source-candidate'),('b','b/index.html','2','source-candidate'),('c','shared.js','3','source-candidate'),('d','copy.js','3','source-candidate'),('t','tests/test.js','4','test-candidate'),('r','recovery.py','5','source-candidate')]]
