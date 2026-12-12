@@ -82,3 +82,84 @@ def extract(path,text,paths):
         if found:links.add((found[0],kind))
         elif eligible:flags.add('unresolved-asset-candidate')
     return links,flags
+
+
+
+def written_boot_registration_delta(before, after, expected, present):
+    """Compare a pinned predecessor's plain registrations, not runtime policy."""
+    from collections import defaultdict
+    from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ScriptSources, VM_TAIL
+
+    def positions(lines):
+        result = defaultdict(list)
+        for index, (path, plain) in enumerate(ScriptSources(lines).sources):
+            if path:
+                result[path].append(index if plain else None)
+        return result
+
+    def single(rows, path):
+        found = rows[path]
+        return found[0] if len(found)==1 else None
+
+    old, new = positions(before), positions(after)
+    refusing = dict(state='PREDECESSOR_WRITTEN_POPULATION_UNESTABLISHED',wholeAssessmentCarried=False)
+    if not expected or not set(VM_TAIL)<=expected or any(single(old,p) is None for p in expected):
+        return refusing
+    limits={p:CHUNK_LOADER if p not in VM_TAIL else ASSET_OWNER
+            for p in expected if p!=ASSET_OWNER}
+    if any(single(old,p)>=single(old,owner) for p,owner in limits.items()):
+        return refusing
+    old_order=sorted(expected,key=lambda p:single(old,p))
+    successor_order=sorted((p for p in expected if single(new,p) is not None),
+                           key=lambda p:single(new,p))
+    issues=[]
+    for path in old_order:
+        slots=new[path]
+        owner=limits.get(path)
+        state=('REMOVED_WRITTEN_REGISTRATION' if not slots else
+               'AMBIGUOUS_WRITTEN_REGISTRATION' if len(slots)!=1 else
+               'UNSUPPORTED_WRITTEN_REGISTRATION' if slots[0] is None else
+               'TARGET_NOT_TRACKED_REGULAR_FILE' if path not in present else
+               'ASSEMBLY_BOUNDARY_UNESTABLISHED' if owner and single(new,owner) is None else
+               'AFTER_ASSEMBLY_BOUNDARY' if owner and slots[0]>=single(new,owner) else None)
+        if state:
+            issues.append(dict(path=path,state=state,trackedRegularFile=path in present))
+    surviving=set(successor_order)
+    return dict(state='WRITTEN_REGISTRATIONS_COMPARED',expectedCount=len(expected),
+                plainSuccessorCount=len(successor_order),validPlacementCount=len(expected)-len(issues),
+                relativeOrderChanged=successor_order!=[p for p in old_order if p in surviving],
+                findings=issues,wholeAssessmentCarried=False,runtimeExecutionEstablished=False)
+
+
+def written_boot_registration_continuity(repo, before, after):
+    """Optional advisory: successor cannot erase the predecessor expectation."""
+    from manifest_observations import ENTRY_PAGE, VM_PART, VM_TAIL
+    from snapshot import git
+
+    def objects(commit):
+        raw=git(repo,'ls-tree','-rz',commit,'--',ENTRY_PAGE,'js/config/manifest/scripts.parts',*VM_TAIL)
+        return {path:(mode,oid) for head,path in
+                (line.split('\t',1) for line in raw.decode().split('\0') if line)
+                for mode,kind,oid in [head.split()] if kind=='blob' and mode in ('100644','100755')}
+
+    old,new=objects(before),objects(after)
+    if ENTRY_PAGE not in old:
+        return dict(state='NO_PREDECESSOR_BOOT_PAGE',wholeAssessmentCarried=False)
+    if old==new:
+        return dict(state='BOUND_WRITTEN_INPUTS_UNCHANGED',wholeAssessmentCarried=False)
+    if ENTRY_PAGE not in new:
+        return dict(state='SUCCESSOR_BOOT_PAGE_UNAVAILABLE',wholeAssessmentCarried=False)
+    roster={p for p in old if p in VM_TAIL or VM_PART.fullmatch(p)}
+    def read(pin):
+        oid=pin[1]
+        if int(git(repo,'cat-file','-s',oid))>256*1024:
+            return None
+        try:
+            return git(repo,'cat-file','blob',oid).decode('utf-8').splitlines()
+        except UnicodeDecodeError:
+            return None
+    prior,current=read(old[ENTRY_PAGE]),read(new[ENTRY_PAGE])
+    if not prior or current is None:
+        return dict(state='WRITTEN_BOOT_PAGE_UNAVAILABLE',wholeAssessmentCarried=False)
+    return dict(written_boot_registration_delta(prior,current,roster,set(new)),
+                predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1])

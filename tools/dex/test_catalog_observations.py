@@ -153,6 +153,32 @@ class NativeManifestVmEvidence(unittest.TestCase):
                                 ("a.js","9"*40):[dict(reportSha256="b"*64,evaluationOrdinal=2,scope=scope)]})
         self.assertNotIn(("a.js","0"*40),uses)
 
+    def test_written_boot_membership_preserves_predecessor_when_successor_omits_both(self):
+        from asset_discovery import written_boot_registration_delta
+        from manifest_observations import VM_TAIL
+
+        a='js/config/manifest/scripts.parts/a.js'
+        b='js/config/manifest/scripts.parts/b.js'
+        def page(paths):
+            return [f'<script src="{p}"></script>' for p in paths]
+        ordered=[a,b,*VM_TAIL]
+        expected=set(ordered)
+        for after,present,state in (
+                (page([b,*VM_TAIL]),expected-{a},'REMOVED_WRITTEN_REGISTRATION'),
+                (page(ordered)+page([a]),expected,'AMBIGUOUS_WRITTEN_REGISTRATION'),
+                (page(ordered[1:])+page([a]),expected,'AFTER_ASSEMBLY_BOUNDARY'),
+                ([f'<script defer src="{a}"></script>',*page(ordered[1:])],expected,'UNSUPPORTED_WRITTEN_REGISTRATION'),
+                (page(ordered),expected-{a},'TARGET_NOT_TRACKED_REGULAR_FILE')):
+            with self.subTest(state=state):
+                result=written_boot_registration_delta(page(ordered),after,expected,present)
+                self.assertEqual(result['findings'],[dict(path=a,state=state,trackedRegularFile=a in present)])
+                self.assertFalse(result['wholeAssessmentCarried'] or result['runtimeExecutionEstablished'])
+        reorder=written_boot_registration_delta(page(ordered),page([b,a,*VM_TAIL]),expected,expected)
+        self.assertTrue(reorder['relativeOrderChanged'])
+        self.assertEqual(reorder['findings'],[])
+        self.assertEqual(written_boot_registration_delta(page(ordered[1:]),page(ordered),expected,expected)
+                         ['state'],'PREDECESSOR_WRITTEN_POPULATION_UNESTABLISHED')
+
     def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
         from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
 
