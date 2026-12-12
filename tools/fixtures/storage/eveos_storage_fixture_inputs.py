@@ -5,7 +5,7 @@ import re
 
 INVENTORY = 'tools/fixtures/storage/store-scripts.json'
 COMMON = (
-    INVENTORY, 'tools/fixtures/catalog.json', 'tools/fixtures/run.py',
+    INVENTORY, 'tools/fixtures/catalog.json', 'tools/fixtures/run.py', 'tools/fixtures/fixture_catalog_reader.py',
     'tools/fixtures/storage/eveos_storage_fixture_inputs.py', 'tools/fixtures/storage/drive.py',
     'tools/fixtures/storage/browser.cjs', 'tools/fixtures/storage/server.py',
     'tools/fixtures/storage/statement_coverage.cjs',

@@ -12,6 +12,11 @@ from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_
                                          load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 
+sys.path.insert(0,str(ROOT / "tools/fixtures"))
+try:
+    from fixture_catalog_reader import read_fixture_catalog
+finally:
+    sys.path.pop(0)
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
 
 
@@ -208,7 +213,7 @@ def storage_fixture_impact(files, root=ROOT):
     data = read_inventory(root,lambda _:raw)
     inventory_sha = hashlib.sha256(raw).hexdigest()
     impacts = []
-    catalog = json.loads((root/'tools/fixtures/catalog.json').read_bytes())
+    catalog = read_fixture_catalog(root/'tools/fixtures/catalog.json')
     for row in catalog['fixtures']:
         if row['adapter'] != 'browser':
             continue

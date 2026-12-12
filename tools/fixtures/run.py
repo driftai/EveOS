@@ -14,6 +14,11 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 STORAGE = HERE / 'storage'
+sys.path.insert(0,str(HERE))
+try:
+    from fixture_catalog_reader import read_fixture_catalog
+finally:
+    sys.path.pop(0)
 ENV_KEYS = {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}
 ENV = {k:v for k,v in os.environ.items() if k.upper() in ENV_KEYS}
 ENV.update(PYTHONDONTWRITEBYTECODE='1', GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1', GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0')
@@ -35,7 +40,7 @@ def dump(path, data):
 
 
 def catalog(path=HERE/'catalog.json'):
-    data = read(path)
+    data = read_fixture_catalog(path)
     need(data['schema']==1, 'UNSUPPORTED_CATALOG')
     rows = data['fixtures']
     ids = {row['id']:row for row in rows}

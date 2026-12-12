@@ -333,6 +333,31 @@ class CatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'catalog.json';self.data['fixtures'].append(self.data['fixtures'][0]);p.write_text(json.dumps(self.data))
             with self.assertRaisesRegex(ValueError,'DUPLICATE_FIXTURE_ID'):r.catalog(p)
+    def test_both_catalog_readers_refuse_duplicate_fields(self):
+        sys.path.insert(0,str(r.ROOT/'tools/qualification'))
+        try:
+            from eveos_affected_selection import storage_fixture_impact
+        finally:
+            sys.path.pop(0)
+        path = HERE/'catalog.json'
+        raw = path.read_bytes()
+        seed = b'"schema": 1,'
+        nested = b'"adapter": "browser",'
+        self.assertEqual(raw.count(seed),1)
+        self.assertIn(nested,raw)
+        source = str(path.relative_to(r.ROOT).as_posix())
+        planned = lambda: storage_fixture_impact([source],r.ROOT)
+        self.assertEqual((len(r.catalog()[1]),len(planned())),(19,10))
+        self.assertEqual(len(storage_fixture_impact(['tools/fixtures/fixture_catalog_reader.py'],r.ROOT)),10)
+        read = Path.read_bytes
+        for sample in (raw.replace(seed,seed+seed,1),
+                       raw.replace(seed,b'"schema": 2,'+seed,1),
+                       raw.replace(nested,nested+nested,1)):
+            with patch.object(Path,'read_bytes',lambda p:sample if p==path else read(p)):
+                for consumer in (r.catalog,planned):
+                    with self.assertRaisesRegex(ValueError,'DUPLICATE_CATALOG_FIELD'):
+                        consumer()
+
     def test_context_profile(self):
         self.assertEqual([x['id'] for x in r.plan(self.data,self.ids,'context')],['engineering.context.inventory','storage.consumers'])
     def test_context_inventory(self):
