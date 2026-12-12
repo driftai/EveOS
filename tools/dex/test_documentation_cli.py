@@ -168,6 +168,29 @@ class DocumentationCLI(unittest.TestCase):
         moved=result(dict(pins,**{own:'another'}))
         self.assertEqual(moved['changedClaimDependencies'],[own])
 
+    def test_current_boot_continuity_rechecks_only_bounded_technical_premises(self):
+        from markdown_reference_evidence import classify_boot_guide_continuity
+        from manifest_observations import POLICY
+        path,guide,reader,unrelated='part.js','guide.md','loader.js','another-target.js'
+        inputs={path:'part',guide:'doc',reader:'reader'}
+        old=dict(membershipSha256='member',scope='CURRENT_WRITTEN_BOOT_ROLE_ONLY',inputs=inputs)
+        dependencies={**inputs,POLICY:'native-policy',unrelated:'another'}
+        scope=dict(dependencies=dependencies)
+        history=dict(bindings={name:name for name in dependencies},events={unrelated:[dict(kind='retire')]})
+        changed_other={**dependencies,unrelated:'different'}
+        fit=classify_boot_guide_continuity(path,old,old,scope,changed_other,history)
+        self.assertEqual(fit['state'],'BOOT_PREMISES_RECONFIRMED')
+        self.assertFalse(fit['wholeAssessmentCarried'] or fit['outcomeEvidenceCarried'])
+        history['events'][reader]=[dict(kind='retire'),dict(kind='restore')]
+        restored=classify_boot_guide_continuity(path,old,old,scope,dependencies,history)
+        self.assertEqual(restored['state'],'BOOT_PRESENCE_RECHECK_REQUIRED')
+        self.assertEqual([r['kind'] for r in restored['verifiedPresenceEvents']],['retire','restore'])
+        stale=classify_boot_guide_continuity(path,old,None,scope,{**dependencies,POLICY:'different'},history)
+        self.assertEqual(stale['state'],'BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED')
+        self.assertEqual(stale['changedClaimDependencies'],[POLICY])
+        unbound=classify_boot_guide_continuity(path,old,old,dict(dependencies=inputs),dependencies,history)
+        self.assertEqual(unbound['state'],'BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED')
+
     def test_qualification_history_preserves_boundary_and_holds_ambiguous_markers(self):
         from unittest.mock import patch
         from types import SimpleNamespace

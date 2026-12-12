@@ -380,7 +380,9 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
-        if path and row['kind']=='documentation-vitality' and isinstance(clause.get('measurement'),dict) and isinstance((boot:=clause['measurement'].get('writtenBootGuide')),dict):
+        measurement = clause.get('measurement')
+        if path and row['kind']=='documentation-vitality' and isinstance(measurement,dict) and isinstance(
+                (boot:=measurement.get('currentWrittenBootGuide',measurement.get('writtenBootGuide'))),dict):
             from markdown_reference_evidence import boot_comparison_owner
             boot_compare=boot_compare or boot_comparison_owner(repo,entries,exact)
             result['writtenBootGuideContinuity']=boot_compare(path,boot,row,lifecycle_history)

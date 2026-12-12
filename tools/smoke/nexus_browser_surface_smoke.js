@@ -70,7 +70,7 @@ windowMock.EveOSNexusBrowser.activate().then(() => {
   windowMock.EveOSTloChat = { markup: () => '<div data-agent-id="tlo"></div>', bind() {}, activate() {} };
   vm.runInNewContext(agentSource, context, { filename: agentPath });
   assert.match(windowMock.EveOSAgentNexus.markup(), /Browser transport & Dex/);
-  assert.ok(manifest.indexOf('nexusBrowser.js') < manifest.indexOf('agentNexus.js'), 'Nexus Browser load order drifted');
+  assert.ok(manifest.includes('nexusBrowser.js') && manifest.indexOf('nexusBrowser.js') < manifest.indexOf('agentNexus.js'), 'Nexus Browser load order drifted');
   assert.match(cssFacade, /gemini_link_surfaces\.nexus-browser\.css/);
   assert.match(css, /@media \(max-width: 620px\)/, 'Mobile layout is missing');
   console.log('NEXUS_BROWSER_SURFACE_SMOKE_OK');

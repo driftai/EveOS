@@ -233,7 +233,14 @@ def classify_boot_guide_continuity(path, prior, current, scope, exact, history):
     bound=bool(prior.get('membershipSha256') and required<=dependencies.keys()
                and all(dependencies[p]==obj for p,obj in prior_inputs.items()))
     changed=sorted(p for p in required if dependencies.get(p)!=exact.get(p)) if bound else []
-    interrupted=verified_presence_events(dependencies,history) if bound else []
+    current_role=prior.get('scope')=='CURRENT_WRITTEN_BOOT_ROLE_ONLY'
+    if current_role:
+        from manifest_observations import POLICY
+        required.add(POLICY)
+        bound=bound and POLICY in dependencies
+        changed=sorted(p for p in required if dependencies.get(p)!=exact.get(p)) if bound else []
+    premise_dependencies={p:dependencies[p] for p in required} if bound and current_role else dependencies
+    interrupted=verified_presence_events(premise_dependencies,history) if bound else []
     if not bound or changed or prior!=current:
         state='BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED'
     elif interrupted:
@@ -262,7 +269,9 @@ def boot_comparison_owner(repo, entries, exact):
                 if path in known and boot:
                     reader,_,boundary=asset_reader_boundary(known[path],boot)
                     if boundary:
-                        current=boot_guide_witness(source,reader)
+                        current=(current_boot_guide_witness(source,path,known[path],reader)
+                                 if prior.get('scope')=='CURRENT_WRITTEN_BOOT_ROLE_ONLY'
+                                 else boot_guide_witness(source,reader))
         except PopulationEvaluatorUnavailable:
             pass
         return classify_boot_guide_continuity(path,prior,current,scope,exact,history)
