@@ -21,6 +21,27 @@ FUNC='''function calculate(items) {
 
 
 class Tests(unittest.TestCase):
+    def test_written_order_preconditions_distinguish_presence_and_advisory_scope(self):
+        from types import SimpleNamespace
+        bad="assert(source.indexOf('first') < source.indexOf('second'));"
+        cases={'unproved':bad, 'same':"assert(source.includes('first') && source.indexOf('first') < source.indexOf('second'));",
+               'prior':"assert(source.includes('first'));\n"+bad,
+               'chain':"assert(source.includes('first') && source.indexOf('first') < source.indexOf('second') && source.indexOf('second') < source.indexOf('third'));",
+               'mismatch':"assert(other.includes('first'));\n"+bad,
+               'interrupted':"assert(source.includes('first'));\nsource=replace(source);\n"+bad,
+               'different-receiver':"assert(source.indexOf('first') < other.indexOf('second'));",
+               'inert-comment':'// '+bad}
+        with SourceInventory(self.parser) as probe:
+            for key,text in cases.items():
+                probe.observe(key,SimpleNamespace(path='tools/smoke/check.js'),None,text,[])
+            probe.observe('non-test',SimpleNamespace(path='js/component.js'),None,bad,[])
+            for key in ('same','prior','chain','different-receiver','inert-comment'):
+                self.assertEqual(probe.cells[key]['writtenOrderPreconditionLeads'],[])
+            self.assertNotIn('writtenOrderPreconditionLeads',probe.cells['non-test'])
+            for key,line in (('unproved',1),('mismatch',2),('interrupted',3)):
+                self.assertEqual(probe.cells[key]['writtenOrderPreconditionLeads'],[
+                    dict(line=line,scope='DIRECT_LITERAL_INDEX_ORDER_PRECONDITION_LEAD',executionEstablished=False)])
+
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory();cls.root=Path(cls.temp.name)

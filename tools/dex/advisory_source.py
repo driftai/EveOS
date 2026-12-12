@@ -378,6 +378,8 @@ class SourceInventory:
                 path=PurePosixPath(entry.path).with_name(w['leaf']).as_posix(),executionEstablished=False)
                 for w in response.get('writtenNodeChildLaunches',[]) if SYMBOL.fullmatch(w['caller'])
                 and not SECRET_PATTERN.search(w['caller']+' '+w['leaf'])]
+            if entry.path.startswith(('tools/smoke/','tests/')):
+                facts['writtenOrderPreconditionLeads']=response.get('writtenOrderPreconditionLeads',[])
             facts['storageWrites']=response.get('storageWrites',[])
             facts['storageWritesOmitted']=response.get('storageWritesOmitted',0)
             facts['globalBooleanSignals']=response.get('globalBooleanSignals',[])

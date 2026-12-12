@@ -375,7 +375,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 profile[field]=use
         if facts:
             profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
-                            'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches') if facts.get(field)})
+                            'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches',
+                            'writtenOrderPreconditionLeads') if facts.get(field)})
         if cid in delegated_uses: profile['writtenDelegatedUse']=dict(leads=delegated_uses[cid][:24],omitted=max(0,len(delegated_uses[cid])-24))
         if commands[cid]:
             profile['commands']=sorted(commands[cid])

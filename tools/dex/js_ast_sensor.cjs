@@ -59,6 +59,53 @@ function forwardingBody(body) {
     return value?.type==='CallExpression';
 }
 
+function writtenOrderPreconditionLeads(tree) {
+    // Bounded leads only: a witness outside these direct statements may establish presence.
+    const assertions=new Set(['assert','assert.ok','requireContract','expect','check']);
+    const member=(node,key)=>node?.type==='CallExpression'&&!node.optional&&node.arguments.length===1&&
+        node.callee?.type==='MemberExpression'&&!node.callee.computed&&!node.callee.optional&&
+        node.callee.object?.type==='Identifier'&&node.callee.property?.name===key&&
+        node.arguments[0]?.type==='Literal'&&typeof node.arguments[0].value==='string'
+        ?[node.callee.object.name,node.arguments[0].value]:null;
+    const leads=[],pending=[tree];
+    while(pending.length&&leads.length<24){
+        const block=pending.pop();
+        for(const [,node] of children(block))pending.push(node);
+        if(!['Program','BlockStatement'].includes(block.type))continue;
+        const present=new Set();
+        for(const statement of block.body){
+            const call=statement.type==='ExpressionStatement'?statement.expression:null;
+            if(call?.type!=='CallExpression'||call.optional||!['Identifier','MemberExpression'].includes(call.callee.type)||!assertions.has(nameOf(call.callee))||!call.arguments[0]){
+                present.clear();continue;
+            }
+            const conjuncts=[call.arguments[0]];
+            while(conjuncts.length&&leads.length<24){
+                const part=conjuncts.pop();
+                if(part.type==='LogicalExpression'&&part.operator==='&&'){conjuncts.push(part.right,part.left);continue;}
+                if(constraint(part,present))continue;
+                if(part.type==='BinaryExpression'&&['<','>'].includes(part.operator)){
+                    const [first,second]=part.operator==='<'?[part.left,part.right]:[part.right,part.left];
+                    const a=member(first,'indexOf'),b=member(second,'indexOf');
+                    if(a&&b&&a[0]===b[0]&&a[1]!==b[1]){
+                        if(!present.has(JSON.stringify(a)))leads.push({line:part.loc.start.line,
+                            scope:'DIRECT_LITERAL_INDEX_ORDER_PRECONDITION_LEAD',executionEstablished:false});
+                        // A successful strict comparison of ordinary indices always implies the successor is present.
+                        present.add(JSON.stringify(b));continue;
+                    }
+                }
+                present.clear();
+            }
+        }
+    }
+    return leads.sort((a,b)=>a.line-b.line);
+    function constraint(node,present){
+        const value=member(node,'includes')??
+            (node.type==='BinaryExpression'&&node.operator==='>='&&node.right.value===0?member(node.left,'indexOf'):null);
+        if(!value)return false;
+        present.add(JSON.stringify(value));return true;
+    }
+}
+
 function writtenNodeChildLaunches(tree) {
     // One same-directory literal Node child, with no inferred invocation or outcome.
     const id=(n,s)=>n?.type==='Identifier' && n.name===s;
@@ -358,6 +405,7 @@ function analyze(parser, source, extension, inventory = false) {
             deprecationLines:[...deprecationLines].sort((a,b)=>a-b),globalBooleanSignals,globalBooleanSignalsOmitted,
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
             writtenNodeChildLaunches:source.includes('spawnSync')?writtenNodeChildLaunches(tree):[],
+            writtenOrderPreconditionLeads:source.includes('.indexOf')?writtenOrderPreconditionLeads(tree):[],
             flow:flow.measure(parser,source,extension,true,tree)});
         return result;
     } catch (_) { return { state: 'PARSE_OR_BUDGET_UNAVAILABLE', units: [] }; }
