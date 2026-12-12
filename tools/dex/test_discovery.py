@@ -62,13 +62,14 @@ class DiscoveryTests(unittest.TestCase):
                     metadata=dict(affectedClasses=['dex-contracts'],dexContractInputs=['tools/dex/snapshot.py'],
                                   changedFiles=['tools/dex/snapshot.py'],unclassifiedFiles=[]),gates=[guard,gate])
         with patch('qualification_evidence.git',return_value=canonical({'gates':[]})):
-            engineering={}
-            payload=canonical(report)
-            observed,captures,profile,_=parse_report(Path('.'),ledger,payload,engineering=engineering)
-            self.assertEqual((observed,captures,profile),({}, {}, 'affected'))
-            bounded,=engineering.values()
-            self.assertEqual(bounded['scope'],'RECORDED_AFFECTED_ENGINEERING_GATE_ONLY')
-            self.assertFalse(bounded['releaseQualification'] or bounded['statementCoverage'] or bounded['wholeClauseCarried'])
+            for selected in ('tools/dex/snapshot.py','tools/smoke/quick_pins_live_first_context_smoke.js'):
+                engineering={}
+                meta=dict(report['metadata'],changedFiles=[selected],dexContractInputs=[selected])
+                result=parse_report(Path('.'),ledger,canonical(dict(report,metadata=meta)),engineering=engineering)
+                self.assertEqual(result[:3],({}, {}, 'affected'))
+                bounded,=engineering.values()
+                self.assertEqual((bounded['scope'],bounded['selectedInputs']),('RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',[selected]))
+                self.assertFalse(bounded['releaseQualification'] or bounded['statementCoverage'] or bounded['wholeClauseCarried'])
             for replacement_guard,replacement_gate in (
                     (guard,dict(gate,execution='reused')),(guard,dict(gate,exitCode=1)),
                     (guard,dict(gate,dependencies=[])),(dict(guard,dependencies=['dex-contracts']),gate)):

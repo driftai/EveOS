@@ -193,7 +193,7 @@ def recorded_affected_dex_gate(report):
     """Read the narrow DEX-only engineering gate result without expanding registered evidence."""
     from math import isfinite
     from ledger import valid_path
-
+    from runtime_statement_evidence import NODE_FIXTURES, QUICK_PINS
     counts=tuple(report.get(k) for k in ('expectedGates','observedGates','executedChecks','reusedChecks'))
     if (report.get('profile')!='affected' or report.get('status')!='PASS'
             or report.get('qualificationScope')!='partial' or report.get('dependencyClosureComplete') is not True
@@ -221,7 +221,7 @@ def recorded_affected_dex_gate(report):
     if (meta.get('affectedClasses')!=['dex-contracts'] or meta.get('unclassifiedFiles')!=[]
             or not isinstance(changed,list) or not all(isinstance(path,str) for path in changed)
             or not isinstance(inputs,list) or not 0<len(inputs)<=256
-            or not all(valid_path(path) and path.startswith('tools/dex/') for path in inputs)
+            or not all(valid_path(path) and (path.startswith('tools/dex/') or path==NODE_FIXTURES[QUICK_PINS]) for path in inputs)
             or len(set(inputs))!=len(inputs) or not set(inputs)<=set(changed)):
         return None
     duration=gate.get('seconds')
