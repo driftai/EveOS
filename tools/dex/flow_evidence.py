@@ -60,7 +60,7 @@ def written_rejection_operand(stmt):
             return None
         try:
             re.compile(pattern.value)
-        except re.error:
+        except (re.error,OverflowError,RecursionError):
             return None
         label=f'assertRaisesRegex({name}, {pattern.value!r})'
     else:

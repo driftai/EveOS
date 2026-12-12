@@ -106,6 +106,7 @@ class WrittenTargetAssertion(unittest.TestCase):
                        exact_regex.replace(b'ValueError',b'Exception'),
                        exact_regex.replace(b'"refused"',b'""'),
                        exact_regex.replace(b'"refused"',b'"["'),
+                       exact_regex.replace(b'"refused"',b'"x{9999999999999999999999}"'),
                        exact_regex.replace(b'    def test_case',b'    def assertRaisesRegex(self,*args): pass\n    def test_case')):
             self.assertEqual(written_target_assertions(owner,edited,'owner'),())
         for altered in (
