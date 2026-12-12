@@ -390,7 +390,8 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     impact=plan(earlier.graph,current.graph,responsibility_rechecks=responsibilities['reassessmentCandidates'])
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
-    cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']))
+    cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']),
+                                                   verified_presence_inputs=presence)
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
     from advisory_source import compare_written_delegations

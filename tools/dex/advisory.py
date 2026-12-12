@@ -119,10 +119,11 @@ def inherit_historical_cohorts(view, prior_pin, rows, impacts=None, current_pin=
                 priorScorecardSha256=pin,independentReviewContinuity=reviews,wholeAssessmentCarried=False)
 
 
-def include_historical_cohort_dependencies(view, result, *, revised_subjects=False):
+def include_historical_cohort_dependencies(view, result, *, revised_subjects=False, verified_presence_inputs=()):
     """Use the pinned scorecard's verified scope and receipt dependencies for targeted review."""
     changed={event['path'] for event in result['events']}
-    if not changed:
+    presence=set(verified_presence_inputs)
+    if not (changed or presence):
         return result
     affected={row['id']:dict(row,reasons=list(row['reasons'])) for row in result['affectedCandidates']}
     rechecks,unavailable=[],[]
@@ -141,15 +142,18 @@ def include_historical_cohort_dependencies(view, result, *, revised_subjects=Fal
                 assessment=sorted(changed.intersection(inputs['assessmentPaths']))
                 runtime={pin:sorted(changed.intersection(paths)) for pin,paths in inputs['runtimePaths'].items()
                          if changed.intersection(paths)}
-                if not (assessment or runtime):
+                interrupted=sorted(presence.intersection(set(inputs['assessmentPaths']).union(*inputs['runtimePaths'].values())))
+                if not (assessment or runtime or interrupted):
                     continue
                 target=affected.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))
                 target['reasons']=sorted(set(target['reasons'])
                     | ({'historical-assessment-input:'+kind} if assessment else set())
-                    | ({'historical-runtime-input:'+kind} if runtime else set()))
+                    | ({'historical-runtime-input:'+kind} if runtime else set())
+                    | ({'historical-producer-input-presence:'+kind} if interrupted else set()))
                 rechecks.append(dict(id=cid,path=path,clause=kind,scopeFingerprint=inputs['scopeFingerprint'],
                     historicalSubjectState=cohort.get('subjectState','UNCHANGED_SUBJECT'),
                     changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False,
+                    **({'verifiedPresenceInputs':interrupted} if interrupted else {}),
                     **{key:inputs[key] for key in ('provenance','producerScopeFingerprint') if key in inputs}))
     return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
                 historicalCohortRechecks=rechecks,historicalCohortProvenanceUnavailable=unavailable)

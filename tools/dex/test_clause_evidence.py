@@ -20,6 +20,69 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_native_comparison_reopens_held_scope_after_same_byte_dependency_restoration(self):
+        import uuid
+        from pathlib import Path
+        from advisory import METHODS
+        from advisory_query import View, compare
+        from cohort_packet import POLICY, PURPOSES, ROLE_PLAN, prepare
+        from cohort_populations import POLICY as POPULATIONS
+        from ledger import seed
+        from ledger_genesis import advance_draft
+        from scorecard import SIZE_POLICY, run
+        from snapshot import snapshot
+        from test_dex import GenesisContract
+
+        fixture=GenesisContract(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        owner='tools/demo/a.js'; dependency='tools/demo/b.js'
+        original=(fixture.root/dependency).read_bytes()
+        for file in {*POLICY,POPULATIONS,SIZE_POLICY,*(f'tools/dex/{name}' for name in METHODS)}:
+            fixture.write(file,(Path(__file__).resolve().parents[2]/file).read_bytes())
+        fixture.git('add','tools'); fixture.git('commit','-qm','Pin held producer evaluators')
+        initial=snapshot(fixture.root)
+        ids={e.path:str(uuid.uuid4()) for e in initial[2]}
+        ledger=fixture.base/'initial-ledger.json'; ledger.write_bytes(canonical(seed(*initial,ids)))
+        plan=fixture.base/'held-plan.json'; packet=fixture.base/'held-packet'
+        clauses={kind:dict(method='unestablished-population',applicability='undetermined',evidence=[owner],
+            denominator='All unrelated populations stay unresolved.',counterevidence='No closure or admission assumed.') for kind in PURPOSES}
+        clauses['outdated-code'].update(method='artifact-contract-subjects',evidence=[owner,dependency],
+            subjects={'bounded-observation':dict(path=dependency,contract='Examine the selected bounded dependency.')},
+            observations={'bounded-observation':dict(result='PASS',reason='A bounded synthetic finding; applicability remains held.')})
+        plan.write_bytes(canonical(dict(schema=ROLE_PLAN,cohort='held-replay',producer='test-fixture',cells=[
+            dict(path=owner,role='One held producer source.',criticality='unreviewed',clauses=clauses)])))
+        prepare(fixture.root,initial[0],ledger,plan,packet,None)
+        prior=fixture.base/'prior-scorecard'
+        run(fixture.root,initial[0],ledger,prior,advisory=True,cohort_bindings=[(packet,sha((packet/'packet.json').read_bytes()))])
+        earlier=View(fixture.root,initial[0],prior)
+        self.assertEqual(earlier.rows[ids[owner]]['clauses']['outdated-code']['producerCohort']['reassessmentInputs']['provenance'],
+                         'HELD_PRODUCER_ONLY')
+        fixture.git('rm','-q','--',dependency); fixture.git('commit','-qm','Temporarily retire one exact dependency')
+        retired=fixture.base/'retired'
+        advance_draft(fixture.root,ledger,sha(ledger.read_bytes()),'HEAD',retired)
+        fixture.write(dependency,original)
+        fixture.git('add','--',dependency); fixture.git('commit','-qm','Restore the same input bytes and cell ID')
+        restored=fixture.base/'restored'; previous=retired/'identity-ledger-draft.json'
+        advance_draft(fixture.root,previous,sha(previous.read_bytes()),'HEAD',restored,restorations=[(ids[dependency],dependency)])
+        current=fixture.base/'current-scorecard'
+        replay=[(folder,sha((folder/'summary.json').read_bytes())) for folder in (retired,restored)]
+        run(fixture.root,'HEAD',restored/'identity-ledger-draft.json',current,advisory=True,prior_path=ledger,
+            prior_scorecard_binding=(prior,earlier.scorecard_sha256),prior_replay=replay)
+        now=View(fixture.root,'HEAD',current)
+        self.assertEqual(earlier.tree,now.tree)
+        hint,=now.rows[ids[owner]]['clauses']['outdated-code']['historicalProducerCohorts']
+        self.assertEqual(hint['pendingChanges']['presenceInputs'],[dependency])
+        review=compare(fixture.root,earlier,now)
+        recheck,=review['historicalCohortRechecks']
+        self.assertEqual((recheck['id'],recheck['verifiedPresenceInputs'],recheck['changedAssessmentInputs']),
+                         (ids[owner],[dependency],[]))
+        self.assertEqual(recheck['provenance'],'HELD_PRODUCER_ONLY')
+        self.assertFalse(recheck['wholeAssessmentCarried'])
+        self.assertEqual(review['semanticReuseApproved'],0)
+        from unittest.mock import patch
+        with patch.dict(now.summary,{'historicalCohortContinuity':{}}):
+            endpoint_only=compare(fixture.root,earlier,now)
+        self.assertFalse(endpoint_only['historicalCohortRechecks'])
+
     def test_categorization_reuses_class_method_bindings_only_for_exact_test_pairs(self):
         from types import SimpleNamespace
         from unittest.mock import patch
