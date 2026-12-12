@@ -6,8 +6,8 @@ import posixpath
 import re
 
 from markdown_fragments import apply_fragments
+from relationships import written_argparse_subcommand_options
 from snapshot import blob_prefixes
-
 UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
 COMMAND_LIMIT = 12
@@ -232,7 +232,7 @@ def literal_cli_options(source, selectors=()):
                     positional.add(receiver)
                 parsers[receiver].update(a.value for a in args if a.value.startswith('--'))
             case _:
-                return None
+                return (written_argparse_subcommand_options(steps,owner,selectors),False,True) if partial else None
     if owner not in roots:
         return None
     grouped={root:children[collection] for collection,root in collections.items()}

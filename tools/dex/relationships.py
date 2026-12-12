@@ -5,6 +5,51 @@ import ast
 import posixpath
 import re
 
+def written_argparse_subcommand_options(steps, root, selectors):
+    """Positive source-only fallback on a direct, literal child of a guarded argparse main."""
+    if len(selectors)!=1 or not steps or len(steps)>160:
+        return set()
+    def assigned(node, owner, method):
+        if (isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name)
+                and isinstance(call:=node.value,ast.Call) and isinstance(call.func,ast.Attribute)
+                and isinstance(call.func.value,ast.Name) and (call.func.value.id,call.func.attr)==(owner,method)):
+            return node.targets[0].id,call
+    parser=assigned(steps[0],'argparse','ArgumentParser')
+    collection=assigned(steps[1],root,'add_subparsers') if len(steps)>1 else None
+    if not parser or parser[0]!=root or not collection:
+        return set()
+    found=[(i,hit[0]) for i,node in enumerate(steps[2:],2)
+           if (hit:=assigned(node,collection[0],'add_parser')) and len(hit[1].args)==1
+           and isinstance(hit[1].args[0],ast.Constant) and hit[1].args[0].value==selectors[0]]
+    if len(found)!=1:
+        return set()
+    start,receiver=found[0]
+    owned={root,collection[0],receiver}
+    for name in owned:
+        if sum(isinstance(n,ast.Name) and n.id==name and isinstance(n.ctx,ast.Store)
+               for step in steps for n in ast.walk(step))!=1:
+            return set()
+    if any(isinstance(n,ast.Name) and n.id in owned and isinstance(n.ctx,ast.Del)
+           or isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id in owned and not isinstance(n.ctx,ast.Load)
+           for step in steps for n in ast.walk(step)):
+        return set()
+    def argument(node):
+        call=node.value if isinstance(node,ast.Expr) else None
+        return call.args if (isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute)
+            and isinstance(call.func.value,ast.Name) and (call.func.value.id,call.func.attr)==(receiver,'add_argument')) else ()
+    flags=set()
+    for step in steps[start+1:]:
+        flags.update(v.value for v in argument(step) if isinstance(v,ast.Constant) and isinstance(v.value,str))
+        if (isinstance(step,ast.For) and not step.orelse and isinstance(step.target,ast.Name)
+                and isinstance(step.iter,ast.Tuple) and len(step.iter.elts)<=24 and len(step.body)==1
+                and all(isinstance(x,ast.Constant) and isinstance(x.value,str) for x in step.iter.elts)):
+            args=argument(step.body[0])
+            if (len(args)==1 and isinstance(v:=args[0],ast.BinOp) and isinstance(v.op,ast.Add)
+                    and isinstance(v.left,ast.Constant) and isinstance(v.left.value,str) and v.left.value.startswith('--')
+                    and isinstance(v.right,ast.Name) and v.right.id==step.target.id):
+                flags.update(v.left.value+x.value for x in step.iter.elts)
+    return {flag for flag in flags if re.fullmatch(r'--[a-z][a-z0-9-]*',flag)}
+
 JS = {'.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'}
 SUFFIXES = ('', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.py',
             '/index.js', '/index.ts', '/__init__.py')

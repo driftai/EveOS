@@ -15,7 +15,7 @@ from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
 
 POLICY = 'tools/dex/producer_methods.py'
-DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py')
+DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py','tools/dex/relationships.py')
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
