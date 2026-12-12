@@ -296,8 +296,8 @@ _EVIDENCE = 'tools/dex/qualification_observations.json'
 _ROLE_READERS = {
     'tools/fixtures/run.py':'5f3aa64e057cbade0895548006e5dad10d599295',
     'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8',
-    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
-    'tools/qualification/eveos_timed_qualification_execution.py':'ce37ebed6980c9abef73eba2af13c3ec996464c2',
+    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
+    'tools/qualification/eveos_timed_qualification_execution.py':'45975f74aab981e784fdb28f54894508f80c0c08',
     'tools/dex/qualification_evidence.py':'aefa701fea9f573a3af4442b21784fa1bbe370f2',
 }
 
