@@ -225,6 +225,32 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
         self.assertEqual(bounded_written_calls([primary],8),tuple(primary[:8]))
 
 
+    def test_written_calls_allow_only_unshadowed_first_level_named_helpers(self):
+        from relationships import explicit_python_calls
+        text = '\n'.join([
+            'from receipt import transition',
+            'def outer():',
+            '    def record():',
+            '        transition("record")',
+            '        def deeper():',
+            '            transition("deeper")',
+            '    @wrap',
+            '    def decorated():',
+            '        transition("decorated")',
+            '    if enabled:',
+            '        def conditional():',
+            '            transition("conditional")',
+        ])
+        self.assertEqual(explicit_python_calls(text,'receipt'),())
+        self.assertEqual(explicit_python_calls(text,'receipt',expression_sites=True),(('outer.record','transition',4),))
+        rebound = text.replace('    def record():','    def record(transition):')
+        self.assertEqual(explicit_python_calls(rebound,'receipt',expression_sites=True),())
+        duplicate = text+'\n    def record():\n        transition("replacement")\n'
+        self.assertEqual(explicit_python_calls(duplicate,'receipt',expression_sites=True),())
+        local = 'def outer():\n    def record():\n        from receipt import transition\n        transition("local")\n'
+        self.assertEqual(explicit_python_calls(local,'receipt',expression_sites=True),())
+
+
 def fixture():
     nodes=[dict(id=i,path=p,oid=o,mode='100644',category=c,coverage='candidate-analysis',subsystem='x',flags=[]) for i,p,o,c in [
         ('a','a/index.html','1','source-candidate'),('b','b/index.html','2','source-candidate'),('c','shared.js','3','source-candidate'),('d','copy.js','3','source-candidate'),('t','tests/test.js','4','test-candidate'),('r','recovery.py','5','source-candidate')]]

@@ -217,6 +217,18 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
               if unambiguous(origin,local,tree)]
     functions=(ast.FunctionDef,ast.AsyncFunctionDef)
     callers=[(node.name,node) for node in tree.body if isinstance(node,functions)]
+    nested=set()
+    if expression_sites:
+        outer_counts=Counter(name for name,_ in callers)
+        for name,node in tuple(callers):
+            if outer_counts[name]!=1 or node.decorator_list:
+                continue
+            inner=[child for child in node.body if isinstance(child,functions)]
+            inner_counts=Counter(child.name for child in inner)
+            for child in inner:
+                if inner_counts[child.name]==1 and not child.decorator_list:
+                    callers.append((f'{name}.{child.name}',child))
+                    nested.add(child)
     if class_methods:
         callers.extend((f'{cls.name}.{node.name}',node) for cls in tree.body
                        if isinstance(cls,ast.ClassDef) and not cls.decorator_list
@@ -233,7 +245,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             # a distinct, unshadowed module binding propagates into opted-in blocks.
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
             local_bindings=[(origin,name,local) for origin,name,local in imports(body)
-                            if not uses_global and unambiguous(origin,local,scope)]
+                            if caller not in nested and not uses_global and unambiguous(origin,local,scope)]
             external=globals_ if not depth or uses_global or expression_sites else ()
             calls=[]
             for stmt in body:
