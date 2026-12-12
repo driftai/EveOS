@@ -166,6 +166,7 @@ def boot_population(exact, documents, known):
     later = {asset:chunk for chunk,assets in script_chunks.items() for asset in assets
              if not counts[asset] and asset in exact and multiplicity[asset]==1}
     return dict(dependencies=dependencies,opaque=opaque,earlyScripts=direct,laterScripts=later,
+                mixedScriptDeclarations={path:assets for path,assets in script_chunks.items() if path not in known},
                 assetOwners={asset:[path for path,assets in declarations.items() if asset in assets]
                              for asset,count in multiplicity.items() if count>1},
                 peerDeclarations=len(declarations),readers=readers)
@@ -233,4 +234,14 @@ def asset_use_candidates(path, exact, known, boot):
                    bootPage=ENTRY_PAGE,declaration=owner,ordinal=assets.index(path)+1,reader=reader,
                    duplicateDeclaredOwners=boot.get('assetOwners',{}).get(path,[]),
                    dependencies={item:exact[item] for item in dependencies},
+                   runtimeLoadingEstablished=False,wholeClauseCarried=False)
+    reader=boot.get('readers',{}).get('script-chunk')
+    mixed=boot.get('laterScripts',{}).get(path)
+    assets=boot.get('mixedScriptDeclarations',{}).get(mixed,())
+    if reader and not boot.get('opaque') and path in exact and path in assets:
+        dependencies={path,ENTRY_PAGE,mixed,CHUNK_LOADER,ASSET_OWNER,POLICY,reader,*boot['dependencies']}
+        yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
+                   bootPage=ENTRY_PAGE,declaration=mixed,ordinal=assets.index(path)+1,reader=reader,
+                   declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET',duplicateDeclaredOwners=[],
+                   dependencies={item:exact[item] for item in sorted(dependencies)},
                    runtimeLoadingEstablished=False,wholeClauseCarried=False)

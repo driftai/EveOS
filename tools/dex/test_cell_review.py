@@ -17,6 +17,37 @@ def sample(ident, path, oid, *, passed, failed=0, unknown=0, criticality='normal
                           'fail':failed,'unknown':unknown,'witness':'test.log'}])
 
 
+class WrittenBootAssetUse(unittest.TestCase):
+    def test_mixed_literal_chunk_keeps_only_unique_bound_local_roles(self):
+        from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER,
+            CHUNK_START, ENTRY_PAGE, POLICY, READERS, asset_use_candidates, boot_population, declarations)
+
+        reader,pin=READERS['script-chunk']
+        peer,mixed,target='js/peer.js','js/mixed.js','js/target.js'
+        external='https://example.invalid/declaration.js'
+        ordered=(peer,mixed,CHUNK_LOADER,ASSET_OWNER,reader)
+        tags=[f'<script src="{p}"></script>' for p in ordered]
+        exact={p:dict(mode='100644',oid='a'*40) for p in (*ordered,ENTRY_PAGE,POLICY,'js/other.js',target)}
+        exact[reader]['oid']=pin
+        chunk=lambda *items:(CHUNK_START+repr(list(items))+');').splitlines()
+        original={ENTRY_PAGE:tags,CHUNK_LOADER:CHUNK_ASSEMBLY,ASSET_OWNER:ASSET_ASSEMBLY,
+                  peer:chunk('js/other.js'),mixed:chunk(external,target)}
+        def read(path=target,documents=original):
+            known=declarations(exact,documents)
+            return list(asset_use_candidates(path,exact,known,boot_population(exact,documents,known)))
+        result,=read()
+        self.assertEqual((result['declaration'],result['ordinal'],result['reader']),(mixed,2,reader))
+        self.assertEqual(result['declarationKind'],'MIXED_LITERAL_CHUNK_LOCAL_TARGET')
+        self.assertFalse(result['runtimeLoadingEstablished'] or result['wholeClauseCarried'])
+        self.assertEqual(set(result['dependencies']),{target,ENTRY_PAGE,*ordered,POLICY})
+        self.assertFalse(read(external))
+        self.assertFalse(read(documents=dict(original,**{ENTRY_PAGE:[*tags[:2],'<script>opaque()</script>',*tags[2:]]})))
+        duplicates=dict(original,**{peer:chunk('js/other.js',target)})
+        self.assertEqual([row['declaration'] for row in read(documents=duplicates)],[peer])
+        exact[reader]['oid']='b'*40
+        self.assertFalse(read())
+
+
 class ReviewContract(unittest.TestCase):
     def setUp(self):
         self.entries=[Entry('a.js','100644','blob','1'*40,1), Entry('b.js','100644','blob','2'*40,1)]
