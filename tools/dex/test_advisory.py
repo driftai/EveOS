@@ -203,7 +203,6 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual((changed['priorRevision'],changed['revision'],changed['inputs']),('a','b',None))
 
     def test_historical_native_fixture_checks_registered_inputs_without_reusing_authority(self):
-        from pathlib import Path
         from qualification_evidence import CATALOG, registered_dependencies
         from snapshot import git, snapshot
         with tempfile.TemporaryDirectory() as directory:
@@ -237,8 +236,6 @@ class AdvisoryTests(unittest.TestCase):
             prior.graph={'commit':before}
             prior.candidates={'groups':[]}
             prior.summary={'advisory':{'runtimeIdentity':'A'}}
-            # Stub only graph candidate discovery; the advisory consumer and
-            # both immutable Git fixture input checks still run normally.
             with patch('advisory_query.plan',return_value={'candidates':[]}):
                 replay=compare(repo,prior,unchanged)
             observed=replay['nativeContractContinuity']['observations'][0]
@@ -252,6 +249,7 @@ class AdvisoryTests(unittest.TestCase):
                 report=native_contract_changes(prior,current,repo=repo)['observations'][0]
                 self.assertEqual(report['state'],'HISTORICAL_ONLY')
                 self.assertEqual(report['registeredInputCheck'],state)
+                self.assertEqual(report.get('registeredInputChanges'),{'dependent.py':'revised'} if target==dependent else None)
                 self.assertFalse(report['currentQualificationCarried'])
             (repo/'dependent.py').unlink()
             missing,_,_=commit('Missing registered input')
@@ -265,11 +263,13 @@ class AdvisoryTests(unittest.TestCase):
             (repo/CATALOG).write_bytes(canonical(dict(schema='eveos.dex.qualification-observations.v1',
                 fixtures={'demo':dict(policy,dependencies=['dependent.py','unrelated.py'])})))
             expanded,_,_=commit('Require another already tracked input')
-            self.assertEqual(native_contract_changes(prior,SimpleNamespace(commit=expanded,rows={'s':row}),
-                repo=repo)['observations'][0]['registeredInputCheck'],'REGISTERED_INPUTS_CHANGED')
+            expanded_observation=native_contract_changes(prior,SimpleNamespace(commit=expanded,rows={'s':row}),repo=repo)['observations'][0]
+            self.assertEqual(expanded_observation['registeredInputCheck'],'REGISTERED_INPUTS_CHANGED')
+            self.assertEqual(expanded_observation['registeredInputChanges'],{CATALOG:'revised','unrelated.py':'added'})
             prior.rows['s']['advisory']['nativeContracts'][0]['dependenciesSha256']='0'*64
             invalid=native_contract_changes(prior,current,repo=repo)['observations'][0]
             self.assertEqual(invalid['registeredInputCheck'],'UNVERIFIED')
+            self.assertNotIn('registeredInputChanges',invalid)
 
     def test_scope_populations_match_nested_overlapping_membership(self):
         def context(cid,kind='declared-context'):

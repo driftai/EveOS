@@ -270,7 +270,6 @@ def registered_input_checks(repo, earlier, current, before, after):
     """Explain missing fresh receipts with exact Git inputs, never reused authority."""
     from qualification_evidence import CATALOG, catalog, registered_dependencies
     from snapshot import snapshot
-
     def inventory(view):
         _,_,entries=snapshot(repo,view.commit)
         exact={entry.path:entry for entry in entries}
@@ -295,9 +294,12 @@ def registered_input_checks(repo, earlier, current, before, after):
             prior=objects(old_policy[fixture],old)
             digest=sha(canonical({path:obj[1] for path,obj in prior.items()}))
             if fixture not in new_policy:
-                return digest,'REGISTRATION_REMOVED'
+                return digest,dict(registeredInputCheck='REGISTRATION_REMOVED')
             checked=objects(new_policy[fixture],new)
-            return digest,('EXACT_REGISTERED_INPUTS_UNCHANGED' if prior==checked else 'REGISTERED_INPUTS_CHANGED')
+            changes={path:('added' if path not in prior else 'removed' if path not in checked else 'revised')
+                     for path in sorted(prior.keys()|checked.keys()) if prior.get(path)!=checked.get(path)}
+            return digest, (dict(registeredInputCheck='REGISTERED_INPUTS_CHANGED',registeredInputChanges=changes)
+                            if changes else dict(registeredInputCheck='EXACT_REGISTERED_INPUTS_UNCHANGED'))
         except (KeyError,TypeError,ValueError):
             return None
 
@@ -307,7 +309,7 @@ def registered_input_checks(repo, earlier, current, before, after):
     new,new_policy=inventory(current)
     fixtures={name:reconcile(name) for name in {name for _,name in missing}}
     return {key:(matched[1] if (matched:=fixtures[key[1]])
-                 and before[key][1].get('dependenciesSha256')==matched[0] else 'UNVERIFIED') for key in missing}
+                 and before[key][1].get('dependenciesSha256')==matched[0] else dict(registeredInputCheck='UNVERIFIED')) for key in missing}
 
 
 def native_contract_changes(earlier, current, *, repo=None):
@@ -335,9 +337,7 @@ def native_contract_changes(earlier, current, *, repo=None):
             state = 'FRESH_OBSERVATION_SAME_INPUTS'
         else:
             state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
-        changes.append(dict(currentQualificationCarried=False,
-                            executionComparability='NOT_ESTABLISHED',
-                            **({'registeredInputCheck':checked[key]} if key in checked else {}),
+        changes.append(dict(currentQualificationCarried=False,executionComparability='NOT_ESTABLISHED',**checked.get(key,{}),
                             id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
                             priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
                             priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))
