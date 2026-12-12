@@ -346,17 +346,15 @@ class Populations:
             result['semantics'] = ('The whole file has a declared role in the tracked boot path. Runtime success, '
                                    'other entry points and consumers are separate observations.')
             return
+        from manifest_observations import asset_reader_boundary
         population = self.source.asset_inventory[1]
-        reader = population['readers'].get(known['kind'])
-        overlap = {asset:population['assetOwners'][asset] for asset in known['assets']
-                   if asset in population['assetOwners']}
+        reader,overlap,boundary = asset_reader_boundary(known,population)
         dependencies = set(population['dependencies'])
         if reader:
             dependencies.add(reader)
         result['dependencies'] = sorted(set(result['dependencies'])|dependencies)
         result['measurement'].update(peerDeclarations=population['peerDeclarations'],opaque=population['opaque'],
                                      overlappingAssetOwners=overlap,reviewedReader=reader)
-        boundary = bool(reader and not overlap and not population['opaque'])
         closure = {
             'dup-code': ('equivalent-implementation', 'Compare equivalent assets and verify that any shared code is deliberate.'),
             'outdated-code': ('actual-supersession', 'Verify whether any current consumer has replaced the declared responsibilities.'),

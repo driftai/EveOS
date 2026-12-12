@@ -203,6 +203,12 @@ def written_placement_subjects(path, groups, source, view, make_observation, pro
     return subjects,tuple(sorted(dependencies)) if subjects else ()
 
 
+def asset_reader_boundary(known, population):
+    reader=population['readers'].get(known['kind'])
+    overlap={asset:population['assetOwners'][asset] for asset in known['assets'] if asset in population['assetOwners']}
+    return reader,overlap,bool(reader and not overlap and not population['opaque'])
+
+
 def inventory(repo, entries, exact, *, include_boot=False):
     index = {entry.path:entry for entry in entries if entry.mode in REGULAR}
     entry = index.get(ENTRY_PAGE)
@@ -273,6 +279,9 @@ def written_asset_use_subjects(path, source, observation):
 def manifest_file_subjects(path, kind, source, observation):
     if kind=='dead-file':
         return written_asset_use_subjects(path,source,observation)
+    if kind=='outdated-code':
+        from markdown_reference_evidence import qualification_history_subjects
+        return qualification_history_subjects(path,source,observation)
     from catalog_observations import catalog_subjects, field_subjects
     if kind=='contract-divergence':
         return field_subjects(path,source,observation)

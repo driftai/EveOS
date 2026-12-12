@@ -31,13 +31,10 @@ PURPOSES = {
     'contract-divergence': ('public-boundary','dependent-behavior'),
 }
 assert PURPOSES.keys() == CLAUSES
-
 def load(path):
     return json.loads(read_bounded(path.absolute()),object_pairs_hook=unique_fields)
-
 def text(value):
     return isinstance(value,str) and 8<=len(value.strip())<=2400
-
 def qualified_release(raw, commit, tree, manifest):
     receipt=json.loads(raw,object_pairs_hook=unique_fields)
     source,gates=receipt.get('inputSourceMaterial',{}),receipt.get('gates',[])
@@ -56,7 +53,6 @@ def qualified_release(raw, commit, tree, manifest):
                     and all(position.get(dep,n)<position[row['gate']] for dep in row['dependencies']) for row in gates),
             'Release evidence is not fresh, complete and bound to the cohort source')
     return list(position)
-
 class CohortSource:
     """Share one verified immutable snapshot between packets in a batch run."""
     def __init__(self, repo, ref, ledger_path):
@@ -90,7 +86,6 @@ class CohortSource:
     @property
     def asset_manifest(self):
         return self.asset_inventory[0]
-
 def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None, sensitivity=None, held_inputs=None):
     source = source or CohortSource(repo,ref,ledger_path)
     require(source.arguments==(repo.resolve(),ref,ledger_path.resolve()),'Cohort snapshot inputs differ')
@@ -355,6 +350,7 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
         report,_ = observations(repo,old_entries() if historical else entries,selected={guide})
         return report.get(guide,{}).get('links',())
 
+    boot_compare = None
     rows = []
     for row in scope['scopes']:
         changed = sorted({path for path,obj in row['dependencies'].items() if exact.get(path)!=obj}
@@ -384,6 +380,10 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
+        if path and row['kind']=='documentation-vitality' and isinstance(clause.get('measurement'),dict) and isinstance((boot:=clause['measurement'].get('writtenBootGuide')),dict):
+            from markdown_reference_evidence import boot_comparison_owner
+            boot_compare=boot_compare or boot_comparison_owner(repo,entries,exact)
+            result['writtenBootGuideContinuity']=boot_compare(path,boot,row,lifecycle_history)
         file_use=file_use_applicability(row,changed,lifecycle_history)
         if file_use is not None:
             result['registeredFileUseApplicability']=file_use

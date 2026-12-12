@@ -167,3 +167,126 @@ def attach_boot_guide(source, reader, result):
         result['measurement']['writtenBootGuide']=guide
         result['observations']['written-boot-guide-responsibility']=dict(
             result='FAIL',reason='The exact guide assigns loading to the list-publishing manifest. The dedicated loaders own requests. This is one shared, bounded role mismatch, not whole documentation adequacy or runtime.')
+
+
+def classify_boot_guide_continuity(path, prior, current, scope, exact, history):
+    """Compare technical premises only, not producer or independent assessment authority."""
+    from cell_review_policy import verified_presence_events
+
+    prior_inputs=prior.get('inputs',{})
+    dependencies=scope['dependencies']
+    required={path,*prior_inputs}
+    bound=bool(prior.get('membershipSha256') and required<=dependencies.keys()
+               and all(dependencies[p]==obj for p,obj in prior_inputs.items()))
+    changed=sorted(p for p in required if dependencies.get(p)!=exact.get(p)) if bound else []
+    interrupted=verified_presence_events(dependencies,history) if bound else []
+    if not bound or changed or prior!=current:
+        state='BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED'
+    elif interrupted:
+        state='BOOT_PRESENCE_RECHECK_REQUIRED'
+    else:
+        state='BOOT_PREMISES_RECONFIRMED' if history is not None else 'BOOT_ENDPOINT_ONLY'
+    return dict(state=state,changedClaimDependencies=changed,verifiedPresenceEvents=interrupted,
+                historySupplied=history is not None,wholeAssessmentCarried=False,outcomeEvidenceCarried=False)
+
+
+def boot_comparison_owner(repo, entries, exact):
+    """Use the installed reader and native current inventory once per cohort comparison."""
+    from types import SimpleNamespace
+    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
+    from manifest_observations import POLICY, asset_reader_boundary, inventory
+
+    def compare_at(path, prior, scope, history):
+        current=None
+        try:
+            if (scope['dependencies'].get(POLICY)==exact.get(POLICY)
+                    and scope['dependencies'].get(BOOT_GUIDE_EVALUATOR)==exact.get(BOOT_GUIDE_EVALUATOR)):
+                if not hasattr(source,'asset_inventory'):
+                    require_evaluator(repo,exact,POLICY)
+                    source.asset_inventory=inventory(repo,entries,exact,include_boot=True)
+                known,boot=source.asset_inventory
+                if path in known and boot:
+                    reader,_,boundary=asset_reader_boundary(known[path],boot)
+                    if boundary:
+                        current=boot_guide_witness(source,reader)
+        except PopulationEvaluatorUnavailable:
+            pass
+        return classify_boot_guide_continuity(path,prior,current,scope,exact,history)
+
+    source=SimpleNamespace(exact=exact,arguments=(repo,),
+                           verify_policy=lambda name:require_evaluator(repo,exact,name))
+    return compare_at
+
+
+_QUALIFICATION_BASELINE = 'docs/EVEOS-QUALIFICATION-ENGINE-V2.md'
+_QUALIFICATION_CURRENT = 'docs/EVEOS-QUALIFICATION-ENGINE-V3.md'
+_QUALIFICATION_MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
+_QUALIFICATION_PINS = {
+    _QUALIFICATION_BASELINE:'026d6fd46833709b3f4d3e4bdcf026caeeee619a',
+    _QUALIFICATION_CURRENT:'8d3ebd98095fd695b9021ccbc4435c97b42dd2c9',
+    'package.json':'4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
+    'tools/Nexus-Browser/package.json':'40e42cd3bb01bc4accc1fa4a7eae2971c5e4e450',
+    'tools/qualification/eveos_timed_qualification.py':'033fcbcf66902d861fe9b3c6683bfa64d3ac85be',
+    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
+    _QUALIFICATION_MANIFEST:'24a8e53d5d029cb4a65776f19b34668a447b96e2',
+}
+_QUALIFICATION_HANDOFF = (
+    '> Superseded for release execution by [Qualification Engine v3](EVEOS-QUALIFICATION-ENGINE-V3.md).',
+    '> This document remains the v2 baseline and AudioFlix optimization record.',
+)
+_QUALIFICATION_NEXUS = (
+    'Nexus no longer appends a hidden full release to its focused profile. Run `npm run verify` when',
+    'release evidence is required.',
+)
+
+_QUALIFICATION_LEGACY = (
+    '`npm run verify:legacy` preserves the former sequential command as a rollback/comparison oracle.',
+    'It is not part of a normal v3 release run. Manifest validation compares its ordered top-level',
+)
+
+
+def qualification_history_subjects(path, source, observation):
+    """Bound historical role and current successor separately; do not infer removal."""
+    from cohort_populations import PopulationEvaluatorUnavailable
+    from snapshot import git
+
+    if path not in (_QUALIFICATION_BASELINE,_QUALIFICATION_MANIFEST) or not hasattr(source,'exact'):
+        return {},()
+    history=path==_QUALIFICATION_BASELINE
+    pins={name:oid for name,oid in _QUALIFICATION_PINS.items()
+          if history or name not in (_QUALIFICATION_BASELINE,'tools/Nexus-Browser/package.json')}
+    if not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in pins.items()):
+        return {},()
+    policies=(BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN)
+    try:
+        for name in policies:
+            source.verify_policy(name)
+    except PopulationEvaluatorUnavailable:
+        return {},()
+    repo=source.arguments[0]
+    markers=((path,_QUALIFICATION_HANDOFF),(_QUALIFICATION_CURRENT,_QUALIFICATION_NEXUS)) if history else (
+        (_QUALIFICATION_CURRENT,_QUALIFICATION_LEGACY),)
+    for name,claim in markers:
+        raw=git(repo,'cat-file','blob',_QUALIFICATION_PINS[name])
+        if len(raw)>CAP or not unique_visible_claim(raw.decode('utf-8').splitlines(),claim):
+            return {},()
+    if not history:
+        return {
+            'legacy-parity-oracle-retained':('tools/qualification/eveos_qualification_manifest.py',
+                'Distinguish current parity input obligations from legacy release execution.',
+                observation('PASS','The retained verify:legacy script is read for ordered manifest parity. The registered current release gate script graph does not call that alias.')),
+            'legacy-actual-use-and-retirement':('package.json',
+                'Establish independent rollback use, equivalence obligations, and safe retirement.',
+                observation('UNKNOWN','Parsing the retained alias establishes a maintained input, not live rollback execution or permission to remove it.')),
+        },(*sorted(pins),*policies)
+    return {
+        'explicit-release-authority-handoff':(_QUALIFICATION_CURRENT,
+            'Distinguish the exact written release successor from the superseded release instructions.',
+            observation('PASS','v2 names v3 as its release successor. The pinned CLI plans the Nexus profile separately from release; the old final verify instruction is historical.')),
+        'declared-historical-purpose':(path,
+            'Check the stated reason to retain the previous release documentation.',
+            observation('PASS','v2 retains a baseline and AudioFlix optimization record. This establishes a written historical role, not continued operational authority or retention necessity.')),
+        'complete-supersession-unmeasured':(path,
+            'Review any remaining supported old workflows and the evidence retention requirement.',
+            observation('UNKNOWN','The named release handoff does not establish every historical or current responsibility.')),
+    },(*sorted(pins),*policies)

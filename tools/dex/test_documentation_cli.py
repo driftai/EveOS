@@ -37,6 +37,68 @@ class DocumentationCLI(unittest.TestCase):
         exact['js/config/manifest.js']=dict(mode='100644',oid='3'*40)
         self.assertIsNone(boot_guide_witness(source,'js/script-loader.js'))
 
+    def test_boot_continuity_separates_peer_change_from_same_byte_interruption(self):
+        from markdown_reference_evidence import classify_boot_guide_continuity
+
+        own='scripts.js'; guide='guide.md'; reader='reader.js'; peer='styles.js'
+        pins={own:'file',guide:'guide',reader:'script'}
+        prior=dict(membershipSha256='membership',inputs={guide:'guide',reader:'script'})
+        scope=dict(dependencies=pins)
+        def result(exact, current=prior, history=None):
+            return classify_boot_guide_continuity(own,prior,current,scope,exact,history)
+        unchanged=result(dict(pins,**{peer:'replaced'}))
+        self.assertEqual(unchanged['state'],'BOOT_ENDPOINT_ONLY')
+        self.assertFalse(unchanged['wholeAssessmentCarried'] or unchanged['outcomeEvidenceCarried'])
+        history=dict(bindings={own:'own',reader:'script',peer:'style'},events={'style':[dict(kind='retire')]})
+        self.assertEqual(result(pins,history=history)['state'],'BOOT_PREMISES_RECONFIRMED')
+        history['events']['script']=[dict(kind='retire'),dict(kind='restore')]
+        restored=result(pins,history=history)
+        self.assertEqual(restored['state'],'BOOT_PRESENCE_RECHECK_REQUIRED')
+        self.assertEqual([item['kind'] for item in restored['verifiedPresenceEvents']],['retire','restore'])
+        self.assertEqual(result(pins,current=None)['state'],'BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED')
+        moved=result(dict(pins,**{own:'another'}))
+        self.assertEqual(moved['changedClaimDependencies'],[own])
+
+    def test_qualification_history_preserves_boundary_and_holds_ambiguous_markers(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from markdown_reference_evidence import (
+            _QUALIFICATION_BASELINE,_QUALIFICATION_PINS,_QUALIFICATION_HANDOFF,
+            _QUALIFICATION_NEXUS,qualification_history_subjects,
+        )
+        from producer_methods import observation
+
+        path=_QUALIFICATION_BASELINE
+        exact={name:dict(mode='100644',oid=oid) for name,oid in _QUALIFICATION_PINS.items()}
+        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_:None)
+        raw=lambda lines: '\n'.join(lines).encode()
+        paired=raw(_QUALIFICATION_HANDOFF),raw(_QUALIFICATION_NEXUS)
+        with patch('snapshot.git',side_effect=paired):
+            subjects,inputs=qualification_history_subjects(path,source,observation)
+        self.assertTrue(set(_QUALIFICATION_PINS)<=set(inputs))
+        self.assertEqual(subjects['explicit-release-authority-handoff'][2]['result'],'PASS')
+        self.assertEqual(subjects['complete-supersession-unmeasured'][2]['result'],'UNKNOWN')
+        with patch('snapshot.git',return_value=raw(['<!--',*_QUALIFICATION_HANDOFF,'-->'])):
+            self.assertEqual(qualification_history_subjects(path,source,observation),({},()))
+
+    def test_legacy_oracle_does_not_depend_on_an_unrelated_v2_guide(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from markdown_reference_evidence import (
+            _QUALIFICATION_BASELINE,_QUALIFICATION_MANIFEST,_QUALIFICATION_PINS,
+            _QUALIFICATION_LEGACY,qualification_history_subjects,
+        )
+        from producer_methods import observation
+
+        exact={name:dict(mode='100644',oid=oid) for name,oid in _QUALIFICATION_PINS.items()}
+        del exact[_QUALIFICATION_BASELINE]
+        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_:None)
+        with patch('snapshot.git',return_value='\n'.join(_QUALIFICATION_LEGACY).encode()):
+            subjects,inputs=qualification_history_subjects(_QUALIFICATION_MANIFEST,source,observation)
+        self.assertNotIn(_QUALIFICATION_BASELINE,inputs)
+        self.assertEqual(subjects['legacy-parity-oracle-retained'][2]['result'],'PASS')
+        self.assertEqual(subjects['legacy-actual-use-and-retirement'][2]['result'],'UNKNOWN')
+
     def test_written_cli_options_survive_documentation_only_values_without_new_negative_claims(self):
         from documentation_observations import command_references
 
