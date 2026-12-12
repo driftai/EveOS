@@ -161,3 +161,30 @@ def rank(view, query, subset, prefix, limit):
     return view.result(query=query,terms=sorted(query_terms),capabilityTerms=sorted(capability_words),
         subsystemHints=sorted(anchored),intent=intent,matches=len(collected),
         directCandidates=sum(bool(item[4]) for item in collected),results=output,closure='UNPROVEN')
+
+
+def written_dashboard_test_consumers(view,cid,limit):
+    """Project a narrowly declared written consumer, not execution or test sensitivity."""
+    from role_obligations import recorded_registration_roles, verified_qualification_traversal
+    from snapshot import git
+    exact = view._file_use_entries
+    import json
+    producer=view.rows[cid]; package=exact.get('package.json')
+    if not package or not producer['path'].endswith('/dashboard-hydration-memory.js'):
+        return []
+    targets={p:e.oid for p,e in exact.items() if e.kind=='blob' and e.mode in ('100644','100755')}
+    traversal=verified_qualification_traversal(view.repo,targets,member='dashboard_hydration_registrations')
+    roles=recorded_registration_roles(view)
+    if not traversal or roles is None: return []
+    scripts=json.loads(git(view.repo,'cat-file','blob',package.oid))['scripts']
+    registered={(r['targetId'],r['targetRevision'],r['script'],r['ordinal']) for r in roles
+                if r['kind']=='EXPLICIT_NPM_REGISTRATION' and r['runtime']=='node'}
+    result=[]
+    for link in traversal(scripts):
+        oid,line,method=link['export']; target=view.rows.get(view.paths.get(link['path']))
+        key=(target['id'],link['revision'],link['parent'],link['commandOrdinal']) if target else None
+        if (producer['path'],producer['revision'])==(link['source'],oid) and target and target['revision']==link['revision'] and key in registered:
+            result.append(dict(view.locate(target['id']),relationship='EXACT_WRITTEN_REGISTERED_TEST_CONSUMER',
+                namespaceMember=method,exportLine=line,callLine=link['line'],registration=link['parent'],
+                packageRevision=package.oid,executionEstablished=False,completeTestVitality=False))
+    return result[:limit]

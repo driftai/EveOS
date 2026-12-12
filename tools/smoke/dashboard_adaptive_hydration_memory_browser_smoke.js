@@ -1,5 +1,5 @@
 const path = require('path');
-const { launchChromiumOrConnect } = require('./playwright-browser');
+const { launchChromiumOrConnect, offlineFileContext } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -94,38 +94,41 @@ function buildStaleScoreMemory(categories) {
 }
 
 async function runCase(seedMemory) {
-    const { browser } = await launchChromiumOrConnect({ headless: true });
-    const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
-    const payload = buildLinks();
-    const config = {
-        activeWorkspace: 'main',
-        viewMode: 'grid',
-        workspaces: [{ id: 'main', name: 'Main', icon: 'M', subTabs: [] }],
-        categoryOrder: payload.categories,
-        collapsed: [],
-        collapsedTabs: [],
-        foldersCollapsed: [],
-        linksCollapsed: [],
-        hideStats: [],
-        scrollableCategories: false
-    };
-    if (seedMemory === 'stale') config.dashboardHydrationMemory = buildStaleScoreMemory(payload.categories);
-    else if (seedMemory) config.dashboardHydrationMemory = buildMemory(payload.categories);
-
-    await context.addInitScript((seed) => {
-        localStorage.setItem('eveV22Data', JSON.stringify(seed.links));
-        localStorage.setItem('eveV22Config', JSON.stringify(seed.config));
-        localStorage.setItem('eveV22BookmarkFolders', JSON.stringify({}));
-    }, { links: payload.links, config });
-
-    const page = await context.newPage();
-    const warnings = [];
-    page.on('console', (message) => {
-        if (['error', 'warning'].includes(message.type())) warnings.push(`${message.type()}: ${message.text()}`);
-    });
-    page.on('pageerror', (error) => warnings.push(`pageerror: ${error.message}`));
-
+    const ownedFile = process.argv.includes('--owned-file');
+    const { browser } = await launchChromiumOrConnect({ headless: true, ownedFile });
+    let context;
     try {
+        const viewport = { viewport: { width: 1500, height: 1000 } };
+        context = ownedFile ? await offlineFileContext(browser, REPO_ROOT, viewport) : await browser.newContext(viewport);
+        const payload = buildLinks();
+        const config = {
+            activeWorkspace: 'main',
+            viewMode: 'grid',
+            workspaces: [{ id: 'main', name: 'Main', icon: 'M', subTabs: [] }],
+            categoryOrder: payload.categories,
+            collapsed: [],
+            collapsedTabs: [],
+            foldersCollapsed: [],
+            linksCollapsed: [],
+            hideStats: [],
+            scrollableCategories: false
+        };
+        if (seedMemory === 'stale') config.dashboardHydrationMemory = buildStaleScoreMemory(payload.categories);
+        else if (seedMemory) config.dashboardHydrationMemory = buildMemory(payload.categories);
+
+        await context.addInitScript((seed) => {
+            localStorage.setItem('eveV22Data', JSON.stringify(seed.links));
+            localStorage.setItem('eveV22Config', JSON.stringify(seed.config));
+            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify({}));
+        }, { links: payload.links, config });
+
+        const page = await context.newPage();
+        const warnings = [];
+        page.on('console', (message) => {
+            if (['error', 'warning'].includes(message.type())) warnings.push(`${message.type()}: ${message.text()}`);
+        });
+        page.on('pageerror', (error) => warnings.push(`pageerror: ${error.message}`));
+
         await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
         await page.waitForFunction(() => window.__eveCoreDataLoaded === true, undefined, { timeout: 180000 });
         await page.waitForFunction(() => document.querySelectorAll('.category-card').length >= 6, undefined, { timeout: 120000 });
@@ -175,8 +178,7 @@ async function runCase(seedMemory) {
             };
         });
     } finally {
-        await context.close();
-        await browser.close();
+        try { await context?.close(); } finally { await browser.close(); }
     }
 }
 

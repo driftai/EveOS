@@ -127,6 +127,10 @@ def dex_parser_issue(label, python, environment, *, witness=None):
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
     environment = os.environ.copy()
+    if spec.get('ownedBrowser'):
+        for key in list(environment):
+            if key.upper() in ('NODE_OPTIONS','NODE_PATH'):
+                environment.pop(key)
     parser_witness = {}
     if issue:=dex_parser_issue(label,argv[0],environment,witness=parser_witness):
         say('HELD',label,issue)

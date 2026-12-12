@@ -315,7 +315,7 @@ def affected_dex_selection(repo, head, report, command):
 QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'
 
 
-def verified_qualification_traversal(repo, regular):
+def verified_qualification_traversal(repo, regular, *, member='transitive_inventory'):
     from types import ModuleType
     from subprocess import CalledProcessError
 
@@ -334,7 +334,7 @@ def verified_qualification_traversal(repo, regular):
     module=ModuleType('dex_qualification_command_inventory')
     module.__file__=str(path)
     exec(compile(local,str(path),'exec'),module.__dict__)
-    return module.transitive_inventory
+    return getattr(module,member,None)
 
 
 def fixture_gate_command(command, entry, name, capture_allowed):

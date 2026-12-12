@@ -104,6 +104,29 @@ def transitive_inventory(root_scripts, scripts):
     return records, duplicates
 
 
+
+# Small owner declaration, not a general JavaScript resolver. Static evidence
+# is current only for these exact interface and literal caller objects.
+DASHBOARD_HYDRATION_SOURCE = 'js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.js'
+DASHBOARD_HYDRATION_DECLARATION = ('de048a977c83b83e464c848f41b87ceee3755e4b', 440,
+                                  'window.EveDashboardHydrationMemory.getDiagnostics')
+DASHBOARD_HYDRATION_TESTS = (
+    ('smoke:dashboard-hidden-state', 'dashboard-hydration-memory', '854187b88ee2eda1f2351fc6a85f80ff208f185c', 174),
+    ('smoke:dashboard-core', 'dashboard-hydration-workspace-switch', 'dc824efdd6deb4edfbf6339a59ae25d941c99d38', 148),
+)
+
+
+def dashboard_hydration_registrations(scripts):
+    for parent, label, oid, line in DASHBOARD_HYDRATION_TESTS:
+        entry = 'tools/smoke/'+label.replace('-','_').replace('dashboard_','dashboard_adaptive_',1)+'_browser_smoke.js'
+        command = 'node '+entry
+        parts = _parts(scripts.get(parent,''))
+        if parts.count(command)==1:
+            yield dict(source=DASHBOARD_HYDRATION_SOURCE,export=DASHBOARD_HYDRATION_DECLARATION,
+                       parent=parent,label=label,path=entry,command=command,revision=oid,line=line,
+                       commandOrdinal=parts.index(command))
+
+
 def validate_manifest(manifest=None, package=None):
     manifest = manifest or load_manifest()
     package = package or load_package()

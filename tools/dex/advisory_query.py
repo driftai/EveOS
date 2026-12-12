@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
-from advisory_search import rank, terms
+from advisory_search import rank, terms, written_dashboard_test_consumers
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
@@ -119,7 +119,10 @@ class View:
 
     def file_use(self,cid,limit):
         from role_obligations import review_cell_file_use
-        return review_cell_file_use(self,cid,limit)
+        uses=review_cell_file_use(self,cid,limit)
+        written=written_dashboard_test_consumers(self,cid,limit)
+        if written: uses['writtenTestConsumers']=written
+        return uses
 
     def operator_use(self,row,limit):
         from role_obligations import documented_operator_uses
@@ -211,12 +214,15 @@ class View:
         from interconnectivity import membership_kinds
         context_ids=sorted(self.memberships[cid])[:limit]
         evidence=membership_kinds(self.context_view,((value,cid) for value in context_ids))
+        uses=self.file_use(cid,limit)
+        tests={item['id']:item for item in uses.get('writtenTestConsumers',[])}
+        for item in self.references(cid,'test-candidate',limit): tests.setdefault(item['id'],item)
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
-            fileUseReview=self.file_use(cid,limit),definitionPeerReview=self.definition_peer_review(cid,limit),
+            fileUseReview=uses,definitionPeerReview=self.definition_peer_review(cid,limit),
             signalContractReview=self.signal_contract_review(cid,limit),
             dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
-            candidateTests=self.references(cid,'test-candidate',limit),
+            candidateTests=list(tests.values())[:limit],
             candidateDocumentation=self.references(cid,'documentation',limit),
             functionalContexts=[dict(self.contexts[value],membershipKinds=evidence[value,cid]) for value in context_ids],
             totals=dict(dependencies=len(self.outgoing[cid]),consumers=len(self.incoming[cid]),

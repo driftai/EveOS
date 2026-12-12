@@ -8,7 +8,8 @@ import stat
 import sys
 import subprocess
 
-from eveos_qualification_manifest import ROOT, load_package, transitive_inventory
+from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, ROOT, dashboard_hydration_registrations,
+                                         load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
@@ -186,11 +187,14 @@ def _without_nested_gates(specs, covered_by_profile=()):
         records, _ = transitive_inventory(roots, scripts)
         return {record['id'] for record in records if record['kind'] == 'script'}
 
-    covered = inventory(covered_by_profile) if covered_by_profile else set()
+    profile_rows = transitive_inventory(covered_by_profile,scripts)[0] if covered_by_profile else ()
+    covered = {row['id'] for row in profile_rows if row['kind']=='script'}
+    exact_commands = {row['id'] for row in profile_rows if row['kind']=='command'}
     for spec in specs:
         if 'script' in spec:
             covered.update(inventory([spec['script']]) - {spec['script']})
     return [spec for spec in specs if spec.get('script') not in covered
+            and not (spec.get('ownedBrowser') and ' '.join(spec['argv']) in exact_commands)
             and not (spec['label'] == 'world-book-client' and 'smoke:world-book' in covered)
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
 
@@ -238,6 +242,13 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
                          'script': script})
         classes.add(label)
+
+    if DASHBOARD_HYDRATION_SOURCE in lowered:
+        links = [link for link in dashboard_hydration_registrations(load_package()['scripts'])
+                 if (ROOT/link['path']).is_file()]
+        classes.add('dashboard-hydration-exact-tests' if len(links)==2 else 'dashboard-hydration-registration-incomplete')
+        selected.extend(dict(gate(link['label'], ['node',link['path'],'--owned-file'],
+            resources=('playwright',),depends=('guardrails',),category='browser-owned'),ownedBrowser=True) for link in links)
 
     snapshot_smoke = 'tools/smoke/modular_storage_snapshot_smoke.py'
     if snapshot_smoke in lowered:
@@ -347,6 +358,7 @@ def validate_affected_selection(gate, npm):
         (['tools/smoke/modular_storage_snapshot_smoke.py'], ['guardrails', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'unknown.js'], ['fast', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
+        ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
         (['docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md'], ['guardrails']),
         (['unknown.js', 'tools/WatchFusion/public/playback-sync.js'], ['fast']),
         (['server/modules.py', 'tools/World-Book/app/server.py', 'tools/Nexus-Browser/server.js'], ['deep']),
