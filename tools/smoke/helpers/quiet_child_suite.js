@@ -2,7 +2,35 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+
+function publishOwnedReport(root, destination, name, report) {
+    const timedRoot = path.join(root, 'data', 'runtime', 'smoke-results', 'timed-qualification');
+    const dir = path.resolve(destination);
+    const relative = path.relative(timedRoot, dir).split(path.sep);
+    let partial;
+    try {
+        if (relative.length !== 2 || relative[0] === '..' || path.isAbsolute(relative[0]) ||
+            !/^[a-z0-9-]+[.]child-reports$/.test(relative[1]) || !/^[a-z0-9-]{1,80}$/.test(name) ||
+            path.relative(path.dirname(dir), fs.realpathSync(path.dirname(dir))))
+            throw new Error('invalid timed evidence owner');
+        fs.mkdirSync(dir, { recursive: true });
+        if (path.relative(dir, fs.realpathSync(dir))) throw new Error('redirected timed evidence owner');
+        const finalName = path.join(dir, name + '-' + randomUUID() + '.json');
+        partial = finalName + '.pending';
+        fs.writeFileSync(partial, JSON.stringify(report, null, 2), { flag: 'wx' });
+        fs.renameSync(partial, finalName);
+        partial = undefined;
+    } catch {
+        // Timing is diagnostic: do not fail a suite or publish an ambiguous shared report.
+        console.warn('Timed child report unavailable: ' + name);
+    } finally {
+        if (partial) {
+            try { fs.rmSync(partial, { force: true }); } catch { /* best-effort owned scratch cleanup */ }
+        }
+    }
+}
 
 function createQuietChildSuite({ root, name, artifactDirectory }) {
     const verbose = process.argv.includes('--verbose');
@@ -34,7 +62,6 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
     }
 
     function writeReport(ok) {
-        fs.mkdirSync(directory, { recursive: true });
         const report = {
             schema: 'eveos.quiet-child-suite.v1', name, ok,
             totalSeconds: Number(results.reduce((sum, item) => sum + item.seconds, 0).toFixed(3)),
@@ -44,7 +71,12 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
                 ...(ok ? {} : { stdout, stderr })
             }))
         };
-        fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
+        const timed = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+        if (timed) publishOwnedReport(root, timed, name, report);
+        else {
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
+        }
         return report;
     }
 

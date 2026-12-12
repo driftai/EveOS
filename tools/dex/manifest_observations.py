@@ -424,7 +424,7 @@ def asset_audit_receipt(repo, head, report_path, guard):
     count=sealed_asset_count(raw_log,guard['logSha256'])
     commit,_,entries=snapshot(root)
     objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
-    inputs=dict(AUDIT_INPUTS,**{AUDIT_RUNNER:'ce37ebed6980c9abef73eba2af13c3ec996464c2'}) if command else AUDIT_INPUTS
+    inputs=dict(AUDIT_INPUTS,**{AUDIT_RUNNER:'d23efffac6052cfeb4975f8e58a43ea05992bdee'}) if command else AUDIT_INPUTS
     vm_inputs=dict(inputs,**VM_AUDIT_INPUTS)
     uses_vm=bool(command) and all(objects.get(p)==oid for p,oid in vm_inputs.items())
     if uses_vm:

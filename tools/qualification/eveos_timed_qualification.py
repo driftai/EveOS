@@ -294,6 +294,28 @@ def _self_test(evidence):
         assert results[0]['status'] == 'FAIL' and results[0]['exitCode'] == 7
         assert b'\\u2139' in legacy_console.getvalue()
     assert (evidence/'unicode-failure.log').read_text(encoding='utf-8') == chr(8505)
+    # Two real quiet-child publishers in distinct concurrent gate environments.
+    child = '''const fs=require('node:fs'), p=require('node:path'), assert=require('node:assert/strict');
+const [name, fallback]=process.argv.slice(1), root=process.cwd();
+const dir=process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+const {createQuietChildSuite}=require(p.join(root,'tools/smoke/helpers/quiet_child_suite.js'));
+const run=()=>createQuietChildSuite({root,name,artifactDirectory:fallback}).finish('OWNER_CONTROL');
+run(); run();
+fs.writeFileSync(p.join(dir,'malformed.json'), '{');
+process.env.EVEOS_TIMED_CHILD_REPORT_DIR=fallback;
+run();
+assert.ok(!fs.existsSync(p.join(fallback,'latest.json')));
+delete process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+createQuietChildSuite({root,name:'standalone',artifactDirectory:fallback}).finish('STANDALONE_CONTROL');
+'''
+    owned = [gate(name, ['node','-e',child,name,str(evidence/name)]) for name in ('nested-a','nested-b')]
+    with contextlib.redirect_stdout(io.StringIO()):
+        results, _, _ = run_dag(owned, evidence, jobs=2, heartbeat=120, slow_warning=60)
+    for row in results:
+        assert row['status']=='PASS'
+        assert [x['name'] for x in row['nestedReports']]==[row['gate']]*2
+        assert (evidence/row['gate']/'latest.json').exists()
+
     for invalid in ([gate('a', [], depends=('missing',))],
                     [gate('a', [], depends=('b',)), gate('b', [], depends=('a',))]):
         try: validate_gate_graph(invalid)

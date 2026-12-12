@@ -81,16 +81,26 @@ class ProcessRegistry:
             self.terminate(process)
 
 
-def nested_reports(started_epoch):
-    reports, root = [], ROOT / 'data/runtime/smoke-results'
-    for path in root.glob('**/latest.json') if root.exists() else []:
+def nested_reports(directory):
+    # The gate owns this directory. Shared standalone latest.json is not evidence of membership.
+    reports, directory = [], directory.absolute()
+    try:
+        paths = sorted(directory.glob('*.json')) if directory.resolve() == directory else []
+    except OSError:
+        return reports
+    for path in paths[:64]:
         try:
-            if path.stat().st_mtime + .01 < started_epoch: continue
+            if path.resolve().parent != directory or path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
+                continue
             data = json.loads(path.read_text(encoding='utf-8'))
-            if data.get('schema') == 'eveos.quiet-child-suite.v1':
+            rows = data.get('results') if isinstance(data, dict) else None
+            if (isinstance(rows, list) and data.get('schema') == 'eveos.quiet-child-suite.v1'
+                    and all(isinstance(row, dict) and isinstance(row.get('id'), str)
+                            and type(row.get('seconds')) in (int, float) for row in rows)):
                 reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
-                                'totalSeconds': data.get('totalSeconds'), 'results': data.get('results', [])})
-        except (OSError, ValueError): pass
+                                'totalSeconds': data.get('totalSeconds'), 'results': rows})
+        except (OSError, ValueError):
+            continue
     return reports
 
 
@@ -145,6 +155,8 @@ class _GateLogBytes(RawIOBase):
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], list(spec['argv'])
     environment = os.environ.copy()
+    owned_nested = (evidence / f'{label}.child-reports').absolute()
+    environment['EVEOS_TIMED_CHILD_REPORT_DIR'] = str(owned_nested)
     if spec.get('ownedBrowser'):
         for key in list(environment):
             if key.upper() in ('NODE_OPTIONS','NODE_PATH'):
@@ -175,7 +187,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         capture_path=capture_root/label
         capture_path.mkdir(exist_ok=False)
         environment['EVEOS_DEX_CAPTURE_DIR']=str(capture_path)
-    started, started_epoch = time.monotonic(), time.time()
+    started = time.monotonic()
     dest = evidence / f'{label}.log'; last_notice, warned = started, False
     if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
     with dest.open('xb') as log:
@@ -236,7 +248,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'phaseSeconds': {'processLaunch': round(launched_at-started, 4),
                                'processExecution': round(ended-launched_at, 4)},
               'retryMentions': retries, 'timeoutMentions': timeouts,
-              'nestedReports': nested_reports(started_epoch),
+              'nestedReports': nested_reports(owned_nested),
               'qualificationObservationMarkers': sorted(qualification_observations),
               'qualificationNpmScript': npm_script,
               'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
