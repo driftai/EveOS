@@ -111,14 +111,15 @@ DASHBOARD_HYDRATION_SOURCE = 'js/modules/features/dashboard-hydration-memory/das
 DASHBOARD_HYDRATION_DECLARATION = ('de048a977c83b83e464c848f41b87ceee3755e4b', 440,
                                   'window.EveDashboardHydrationMemory.getDiagnostics')
 DASHBOARD_HYDRATION_TESTS = (
-    ('smoke:dashboard-hidden-state', 'dashboard-hydration-memory', '854187b88ee2eda1f2351fc6a85f80ff208f185c', 174),
-    ('smoke:dashboard-core', 'dashboard-hydration-workspace-switch', 'dc824efdd6deb4edfbf6339a59ae25d941c99d38', 148),
+    ('smoke:dashboard-hidden-state', 'dashboard-hydration-memory',
+     'tools/smoke/dashboard_adaptive_hydration_memory_browser_smoke.js', '854187b88ee2eda1f2351fc6a85f80ff208f185c', 174),
+    ('smoke:dashboard-core', 'dashboard-hydration-workspace-switch',
+     'tools/smoke/dashboard_adaptive_hydration_workspace_switch_browser_smoke.js', 'dc824efdd6deb4edfbf6339a59ae25d941c99d38', 148),
 )
 
 
 def dashboard_hydration_registrations(scripts):
-    for parent, label, oid, line in DASHBOARD_HYDRATION_TESTS:
-        entry = 'tools/smoke/'+label.replace('-','_').replace('dashboard_','dashboard_adaptive_',1)+'_browser_smoke.js'
+    for parent, label, entry, oid, line in DASHBOARD_HYDRATION_TESTS:
         command = 'node '+entry
         parts = _parts(scripts.get(parent,''))
         if parts.count(command)==1:

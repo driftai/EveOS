@@ -167,11 +167,13 @@ def written_dashboard_test_consumers(view,cid,limit):
     """Project a narrowly declared written consumer, not execution or test sensitivity."""
     from role_obligations import recorded_registration_roles, verified_qualification_traversal
     from snapshot import git
-    exact = view._file_use_entries
-    import json
-    producer=view.rows[cid]; package=exact.get('package.json')
-    if not package or not producer['path'].endswith('/dashboard-hydration-memory.js'):
+    producer=view.rows[cid]
+    if not producer['path'].endswith('/dashboard-hydration-memory.js'):
         return []
+    import json
+    exact=getattr(view,'_file_use_entries',{})
+    package=exact.get('package.json')
+    if not package: return []
     targets={p:e.oid for p,e in exact.items() if e.kind=='blob' and e.mode in ('100644','100755')}
     traversal=verified_qualification_traversal(view.repo,targets,member='dashboard_hydration_registrations')
     roles=recorded_registration_roles(view)

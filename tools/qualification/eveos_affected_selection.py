@@ -8,7 +8,7 @@ import stat
 import sys
 import subprocess
 
-from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, ROOT, dashboard_hydration_registrations,
+from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
                                          load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 
@@ -243,10 +243,13 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=()):
                          'script': script})
         classes.add(label)
 
-    if DASHBOARD_HYDRATION_SOURCE in lowered:
+    dashboard_entries = {row[2] for row in DASHBOARD_HYDRATION_TESTS}
+    dashboard_requested = dashboard_entries if DASHBOARD_HYDRATION_SOURCE in lowered else dashboard_entries.intersection(lowered)
+    if dashboard_requested:
         links = [link for link in dashboard_hydration_registrations(load_package()['scripts'])
-                 if (ROOT/link['path']).is_file()]
-        classes.add('dashboard-hydration-exact-tests' if len(links)==2 else 'dashboard-hydration-registration-incomplete')
+                 if link['path'] in dashboard_requested and (ROOT/link['path']).is_file()]
+        classes.add('dashboard-hydration-exact-tests' if len(links)==len(dashboard_requested)
+                    else 'dashboard-hydration-registration-incomplete')
         selected.extend(dict(gate(link['label'], ['node',link['path'],'--owned-file'],
             resources=('playwright',),depends=('guardrails',),category='browser-owned'),ownedBrowser=True) for link in links)
 
@@ -359,6 +362,7 @@ def validate_affected_selection(gate, npm):
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'unknown.js'], ['fast', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
         ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
+        ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
         (['docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md'], ['guardrails']),
         (['unknown.js', 'tools/WatchFusion/public/playback-sync.js'], ['fast']),
         (['server/modules.py', 'tools/World-Book/app/server.py', 'tools/Nexus-Browser/server.js'], ['deep']),
