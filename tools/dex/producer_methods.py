@@ -191,10 +191,10 @@ class ProducerMethods:
             if (candidate['relationship']!='python-import-candidate' or path in pools
                     or consumer.suffix!='.py' or consumer.parent!=parts.parent):
                 continue
-            oid=self.source.exact.get(path,{}).get('oid')
-            if not oid or oid!=candidate['revision'] or self.blob_sizes.get(path,262145)>262144:
+            if not (oid:=self.source.exact.get(path,{}).get('oid')) or oid!=candidate['revision'] or self.blob_sizes.get(path,262145)>262144:
                 continue
-            calls=explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True,expression_sites=True)
+            options=dict(loop_globals=True,expression_sites=True,class_methods=row.get('category')==candidate.get('category')=='test-candidate')
+            calls=explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,**options)
             if calls: pools[path]=[(path,*call) for call in calls[:8]]
             if len(pools)==8: break
         for count,(path,caller,name,line) in enumerate(bounded_written_calls(pools.values(),8),1):

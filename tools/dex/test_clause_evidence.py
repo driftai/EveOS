@@ -20,6 +20,33 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_categorization_reuses_class_method_bindings_only_for_exact_test_pairs(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from producer_methods import ProducerMethods
+
+        consumer,owner='checks/test_caller.py','checks/test_fixture.py'
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.source=SimpleNamespace(exact={consumer:{'oid':'exact'}},arguments=('.',))
+        methods.blob_sizes={consumer:500}
+        edge=dict(path=consumer,revision='exact',category='test-candidate',relationship='python-import-candidate')
+        methods.view=SimpleNamespace(relationship_rows=lambda *_:[edge])
+        raw=(b'class Cases:\n    def test_held(self):\n        from test_fixture import Fixture\n'
+             b'        fixture = Fixture()\n    def test_reference(self):\n        from test_fixture import Fixture\n'
+             b'        return Fixture\n    def test_shadowed(self):\n        from test_fixture import Fixture\n'
+             b'        Fixture = lambda: None\n        return Fixture()\n')
+        row=dict(id='owner',path=owner,category='test-candidate')
+        with patch('producer_methods.git',return_value=raw):
+            subjects,policies=methods.categorical_call_observations(row)
+            candidate,=subjects.values()
+            self.assertIn('Cases.test_held contains a direct call to imported Fixture (line 4)', candidate[2]['reason'])
+            self.assertEqual(policies,('tools/dex/relationships.py',))
+            self.assertEqual(methods.categorical_call_observations(dict(row,category='source-candidate')),({},()))
+            edge['category']='source-candidate'
+            self.assertEqual(methods.categorical_call_observations(row),({},()))
+            edge.update(category='test-candidate',revision='stale')
+            self.assertEqual(methods.categorical_call_observations(row),({},()))
+
     def test_held_producer_reassessment_is_namespaced_and_never_a_review_scope(self):
         from types import SimpleNamespace
         from advisory import cohort_hint_key, include_historical_cohort_dependencies
