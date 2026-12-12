@@ -44,6 +44,9 @@ _ROUTE_DATA_PIN_SETS = (
     _ROUTE_DATA_235_PINS,
     {**_ROUTE_DATA_235_PINS,
      'tools/qualification/eveos_affected_selection.py':'193231ed767134e78b18b76b460c4731e7a5e7db'},
+    {**_ROUTE_DATA_235_PINS,
+     'tools/fixtures/storage/drive.py':'31f6fbd8ef35d18db0006e5d9ea99feb9cc6d639',
+     'tools/qualification/eveos_affected_selection.py':'095b39c8fbf2cdb46d348e5383c6e556d7ed8bfe'},
 )
 
 

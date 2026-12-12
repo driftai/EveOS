@@ -48,7 +48,7 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
         repo=Path(__file__).resolve().parents[2]
         _,_,entries=snapshot(repo)
         tip={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
-        pins=next(value for value in _ROUTE_DATA_PIN_SETS if value[ROUTE_DATA_PATH]=='162f8288a3e0d2622db83848e49f24167f6df675')
+        pins=next(value for value in reversed(_ROUTE_DATA_PIN_SETS) if value[ROUTE_DATA_PATH]=='162f8288a3e0d2622db83848e49f24167f6df675')
         exact={path:dict(mode='100644',oid=oid) for path,oid in pins.items()}
         current=set(registered_route_premises(exact))
         extra={'tools/fixtures/run.py','tools/fixtures/catalog.json','tools/qualification/eveos_affected_selection.py'}
