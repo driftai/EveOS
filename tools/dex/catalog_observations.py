@@ -8,23 +8,24 @@ POLICY = 'tools/dex/catalog_observations.py'
 
 
 _QUALIFICATION_EXECUTION = ('tools/qualification/eveos_timed_qualification_execution.py',
-                            'ee5de262478b18b46dbb7fc72ba110932b0809e7')
+                            '45975f74aab981e784fdb28f54894508f80c0c08')
 _CATALOG_EXECUTION = {
     'tools/fixtures/catalog.json': (
         'f2fb036835bb4ea3a635b5e23272ce0d52ee5040', 'finite-adapter-dispatch',
         "The fixture runner validates a finite adapter set, then dispatches its own implementation and applies lane or policy settings.",
-        (('tools/fixtures/run.py','bee25ac074670f6bff93414828fca71a87616d51'),)),
+        (('tools/fixtures/run.py','5f3aa64e057cbade0895548006e5dad10d599295'),
+         ('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'))),
     'tools/qualification/eveos_qualification_manifest.v3.json': (
         '24a8e53d5d029cb4a65776f19b34668a447b96e2', 'npm-script-selection',
         "The manifest owner validates gate script names against package scripts and turns them into npm argv; the timed runner owns execution.",
-        (('tools/qualification/eveos_qualification_manifest.py','9e2651922ec97b4bcd6254cbb7bd71da9aac935a'),
+        (('tools/qualification/eveos_qualification_manifest.py','7cfad8d09fac469b646b359cfc13f0c9ce8e9960'),
          ('package.json','4cc799efa0417f397c0f2de78fdb6560e09a9ce5'),_QUALIFICATION_EXECUTION)),
     'tools/dex/qualification_observations.json': (
         '13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0', 'fixture-entry-and-capture-policy',
         "The capture owner requires exact entry agreement and an allowed collector; the browser and timed readers bind sources and capture expectations.",
-        (('tools/dex/qualification_capture.py','ce88a74673b3741dddd74f3d1a8e53d49a20d7ab'),
+        (('tools/dex/qualification_capture.py','733c3bc3d5aac3e506cd0023dec7465c1cd8aeed'),
          ('tools/dex/qualification_browser_capture.cjs','126dbae6aec48e9121d68fdae3d9e468f366dfca'),
-         _QUALIFICATION_EXECUTION)),
+         _QUALIFICATION_EXECUTION,('tools/dex/cell_review.py','878a110f4acdc2efefde9bda36783a1874092ed4'))),
 }
 
 # Each subject labels one directly evidenced consumer role, not the catalog's
@@ -96,14 +97,14 @@ def catalog_subjects(path, kind, source, observation):
 _FIELD_RULES = {
     'tools/qualification/eveos_qualification_manifest.v3.json': (
         'gates', 'sourcePatterns', 'tools/qualification/eveos_qualification_manifest.py',
-        '9e2651922ec97b4bcd6254cbb7bd71da9aac935a', 'require-presence-and-retain',
+        '7cfad8d09fac469b646b359cfc13f0c9ce8e9960', 'require-presence-and-retain',
         'Validation requires the key. The gate-spec constructor does not use or forward its value; the manifest identity retains it separately.',
         (('package.json','4cc799efa0417f397c0f2de78fdb6560e09a9ce5'),)),
     'tools/fixtures/catalog.json': (
-        'fixtures', 'expected', 'tools/fixtures/run.py', 'bee25ac074670f6bff93414828fca71a87616d51',
+        'fixtures', 'expected', 'tools/fixtures/run.py', '5f3aa64e057cbade0895548006e5dad10d599295',
         'enforce-outcome',
         'Browser, selection, profile and crash branches enforce expected against the named observed denominator.',
-        ()),
+        (('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'),)),
     'tools/dex/qualification_observations.json': (
         'fixtures', 'dependencies', 'tools/dex/qualification_evidence.py',
         'aefa701fea9f573a3af4442b21784fa1bbe370f2', 'bind-evidence-inputs',
@@ -160,8 +161,9 @@ _FIXTURE_IDENTITY = {
 def fixture_identity_subjects(path, source, observation):
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
         return {},()
-    revision,_,_,((runner,runner_oid),)=_CATALOG_EXECUTION[path]
-    common={path:revision,runner:runner_oid}
+    revision,_,_,readers=_CATALOG_EXECUTION[path]
+    runner=readers[0][0]
+    common={path:revision,**dict(readers)}
     if not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in common.items()):
         return {},()
     if not policy_available(source):
@@ -190,9 +192,10 @@ def fixture_retention_subjects(path, source, observation):
     """Distinguish the retained characterization lane from strict current coverage."""
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
         return {},()
-    revision,_,_,((runner,runner_id),)=_CATALOG_EXECUTION[path]
+    revision,_,_,readers=_CATALOG_EXECUTION[path]
+    runner=readers[0][0]
     guide='tools/fixtures/README.md'
-    pins={path:revision,runner:runner_id,guide:'74f09e83f389fa14c352c21dc97bd7b9286be810'}
+    pins={path:revision,**dict(readers),guide:'74f09e83f389fa14c352c21dc97bd7b9286be810'}
     if (not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in pins.items())
             or not policy_available(source)):
         return {},()

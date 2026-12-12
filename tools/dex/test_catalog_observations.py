@@ -285,8 +285,6 @@ class DeclarativeExecutionScope(unittest.TestCase):
                     del exact[POLICY]
                     self.assertEqual(field_subjects(path,source,observation),({},()))
                     self.assertEqual(read.call_count,1)
-
-
     def test_fixture_identity_keeps_other_adapter_proofs_when_one_reader_changes(self):
         import json
         from unittest.mock import patch
@@ -303,6 +301,8 @@ class DeclarativeExecutionScope(unittest.TestCase):
         payload=json.dumps({'fixtures':[dict(adapter=adapter,expected=1) for adapter in _FIXTURE_IDENTITY]}).encode()
         with patch('catalog_observations.git',return_value=payload):
             before,_=fixture_identity_subjects(_FIXTURE_PATH,source,observation)
+            with patch.dict(exact['tools/fixtures/fixture_catalog_reader.py'],oid='f'*40):
+                self.assertEqual(fixture_identity_subjects(_FIXTURE_PATH,source,observation),({},()))
             exact['tools/fixtures/storage/profile_evidence.py']['oid']='f'*40
             after,inputs=fixture_identity_subjects(_FIXTURE_PATH,source,observation)
         self.assertEqual(set(before)-set(after),{'fixture-population-profile'})
