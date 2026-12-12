@@ -23,6 +23,9 @@ MAX_NODES = 100000
 def entry_expression(stmt):
     # Source spans for evaluations that establish entry into their statement.
     # A first protected statement also proves entry into its own try suite.
+    if isinstance(stmt,ast.Assign) and len(stmt.targets)==1 and isinstance(stmt.targets[0],ast.Name):
+        # The RHS is evaluated before storing to this name, even when evaluation raises.
+        return stmt.value
     if isinstance(stmt, (ast.If, ast.While)):
         test = stmt.test
         # Boolean evaluation starts in the first operand. The compiler can

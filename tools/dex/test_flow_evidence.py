@@ -43,6 +43,38 @@ def fixture(root):
 
 
 class Tests(unittest.TestCase):
+    def test_on_real_policy_input_abort_simple_assignment_enters_but_successor_is_unobserved(self):
+        import ast
+        from cell_review_policy import read_json
+        from runtime_python_trace import Trace, match
+
+        owner=Path(__file__).with_name('cell_review_policy.py').resolve()
+        raw=owner.read_bytes()
+        read,=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name=='read_json']
+        assignment,=[s for s in read.body if isinstance(s,ast.Assign) and isinstance(s.value,ast.Call)
+                     and isinstance(s.value.func,ast.Name) and s.value.func.id=='read_bounded']
+        following=read.body[read.body.index(assignment)+1]
+        flow=python_sites(raw,include_units=True)
+        pair=[dict(unit,ordinal=i) for i,unit in enumerate(flow['units'],1)
+              if (unit['line'],unit['column']) in ((assignment.lineno,assignment.col_offset),(following.lineno,following.col_offset))]
+        first,second=pair
+        self.assertFalse({first['line'],second['line']} & {w['line'] for w in flow['witnesses']})
+        def collect(path,digest,aborts=False):
+            trace=Trace([(owner.name,owner,raw)])
+            if aborts:
+                with self.assertRaises(ValueError):
+                    trace.run(lambda:read_json(path,digest))
+            else:
+                self.assertEqual(trace.run(lambda:read_json(path,digest)),{})
+            return match(pair,[list(e) for e in sorted(trace.events[owner.name])])
+        with tempfile.TemporaryDirectory() as root:
+            file=Path(root)/'fixture.json'
+            self.assertEqual(set(collect(file,'a'*64,aborts=True)),{first['ordinal']})
+            file.write_bytes(b'{}')
+            self.assertEqual(set(collect(file,sha(b'{}'))),{first['ordinal'],second['ordinal']})
+        complex_units=python_sites('obj.attr = call()\na, b = call()\na += call()',include_units=True)['units']
+        self.assertTrue(complex_units and all('entryExpression' not in unit for unit in complex_units))
+
     def test_python_return(self):self.assertEqual(python_sites('def f():\n return 1\n x=2\n')['witnesses'][0]['kind'],'Assign')
     def test_python_raise(self):self.assertEqual(len(python_sites('raise ValueError()\nprint(1)')['witnesses']),1)
     def test_python_branch(self):self.assertFalse(python_sites('def f(x):\n if x: return 1\n print(2)')['witnesses'])
