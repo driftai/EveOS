@@ -44,7 +44,7 @@ FIRST_SELECTOR = re.compile(r'^[ \t]*([a-z][a-z0-9-]{0,40})(?:[ \t]|$)')
 BASIC_ARG_TYPES = frozenset({'int','str','float'})
 SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
 SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
-
+DOC_VALUE = re.compile(r'(?<=[ \t])(?:<[A-Za-z][A-Za-z0-9 _.-]{0,95}>|"\$(?:HOME|PWD)(?:\\[A-Za-z0-9 _.()-]+)*")(?=[ \t]|$)')
 
 def document_lines(lines, *, command_examples=False, only_fences=None):
     fence = None
@@ -246,7 +246,6 @@ def literal_cli_options(source, selectors=()):
         return None
     return parsers[owner],not partial and owner not in forwarding,abbrev[owner]
 
-
 def literal_argument_keyword(k,path_type=False,partial=False):
     if k.arg is None:
         return False
@@ -302,7 +301,8 @@ def command_references(lines, exact, read, *, document=None):
             path=match['path']
             if exact.get(path,{}).get('mode') not in ('100644','100755'):
                 continue
-            literal=documented_long_options(match['args'])
+            args,opaque=DOC_VALUE.subn('document-value',match['args'])
+            literal=documented_long_options(args)
             options=literal if literal is not None else set(LONG_OPTION.findall(match['args']))
             if not options:
                 continue
@@ -321,7 +321,7 @@ def command_references(lines, exact, read, *, document=None):
                 observed = options & declared
                 unresolved = options-observed
                 # A remainder may forward option-looking tokens; default argparse also permits prefixes.
-                unknown = (unresolved if not exhaustive else
+                unknown = (unresolved if not exhaustive or opaque else
                            {name for name in unresolved if abbrev and any(flag.startswith(name) for flag in declared)})
                 results.append(dict(path=path,line=number,options=sorted(options),
                     observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))
