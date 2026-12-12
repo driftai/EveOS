@@ -1,5 +1,6 @@
 """Synthetic adversarial checks for the evidence merger."""
 import copy
+import json
 import unittest
 from clause_evidence import group_reconstruction, exact_reconstruction, indexed, reconcile, canonical, sha
 
@@ -33,7 +34,7 @@ class Tests(unittest.TestCase):
         from snapshot import snapshot
         from test_dex import GenesisContract
 
-        fixture=GenesisContract(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        fixture=GenesisContract(); self.addCleanup(fixture.doCleanups); fixture.setUp()
         owner='tools/demo/a.js'; dependency='tools/demo/b.js'
         original=(fixture.root/dependency).read_bytes()
         for file in {*POLICY,POPULATIONS,SIZE_POLICY,*(f'tools/dex/{name}' for name in METHODS)}:
@@ -82,6 +83,35 @@ class Tests(unittest.TestCase):
         with patch.dict(now.summary,{'historicalCohortContinuity':{}}):
             endpoint_only=compare(fixture.root,earlier,now)
         self.assertFalse(endpoint_only['historicalCohortRechecks'])
+        from bulk_methods import project
+        bulk,=[record for record in project(now.rows[ids[owner]],{}) if record[0]=='outdated-code']
+        self.assertEqual(bulk[:3],('outdated-code','UNRESOLVED',0))
+        guidance=json.loads(bulk[4])['nextEvidence']
+        self.assertEqual(guidance['kind'],'RECHECK_HELD_PRODUCER_INPUTS')
+        self.assertEqual(guidance['heldProducerRechecks'][0]['verifiedPresenceInputs'],[dependency])
+        self.assertFalse(guidance['heldProducerRechecks'][0]['wholeClauseCarried'])
+        from contextlib import closing
+        import sqlite3
+        from bulk_assessment import apply
+        from cell_registry import build as build_registry
+        fixture.write('docs/README.md',b'# Unrelated successor\n')
+        fixture.git('commit','-qam','Advance unrelated text after verified restoration')
+        following=fixture.base/'following'; current_ledger=restored/'identity-ledger-draft.json'
+        advance_draft(fixture.root,current_ledger,sha(current_ledger.read_bytes()),'HEAD',following)
+        future=fixture.base/'following-scorecard'; future_ledger=following/'identity-ledger-draft.json'
+        run(fixture.root,'HEAD',future_ledger,future,advisory=True,prior_path=current_ledger,
+            prior_scorecard_binding=(current,now.scorecard_sha256),
+            prior_replay=[(following,sha((following/'summary.json').read_bytes()))])
+        baseline=fixture.base/'sealed'; working=fixture.base/'bulk'
+        pin=build_registry(fixture.root,'HEAD',future_ledger,sha(future_ledger.read_bytes()),baseline)['registrySha256']
+        apply(fixture.root,'HEAD',baseline,pin,future,sha((future/'summary.json').read_bytes()),working)
+        with closing(sqlite3.connect(working.as_uri()+'?mode=ro',uri=True)) as db:
+            status,measured,action,witness=db.execute(
+                'SELECT a.bulk_status,a.measured_units,a.next_evidence,w.body FROM assessment_obligations a '
+                'JOIN bulk_witnesses w ON w.digest=a.witness_sha256 WHERE a.cell=? AND a.clause=?',
+                (ids[owner],'outdated-code')).fetchone()
+        self.assertEqual((status,measured,action),('UNRESOLVED',0,guidance['action']))
+        self.assertEqual(json.loads(witness)['nextEvidence'],guidance)
 
     def test_categorization_reuses_class_method_bindings_only_for_exact_test_pairs(self):
         from types import SimpleNamespace

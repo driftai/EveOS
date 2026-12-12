@@ -107,6 +107,30 @@ def independent_references(row, commit, review_pins):
     return references
 
 
+def held_producer_rechecks(clause):
+    """Reuse verified scorecard leads without awarding assessment or execution credit."""
+    pending=[]
+    for hint in clause.get('historicalProducerCohorts',()):
+        inputs=hint.get('reassessmentInputs') or {}
+        changes=hint.get('pendingChanges') or {}
+        if inputs.get('provenance')!='HELD_PRODUCER_ONLY' or not any(changes.values()):
+            continue
+        assess,presence,runtime=(changes[key] for key in ('assessmentInputs','presenceInputs','runtimeInputs'))
+        paths=set(inputs['assessmentPaths'])
+        receipts=inputs['runtimePaths']
+        digests=[inputs.get(key) for key in ('scopeFingerprint','producerScopeFingerprint')]+[hint.get('sourceScorecardSha256')]
+        require(hint.get('state')=='HISTORICAL_REVIEW_HINT_ONLY' and hint.get('wholeAssessmentCarried') is False
+                and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in digests)
+                and set(assess)<=paths and runtime.keys()<=receipts.keys()
+                and all(set(changed)<=set(receipts[pin]) for pin,changed in runtime.items())
+                and set(presence)<=paths.union(*receipts.values()),
+                'Bulk held producer recheck differs from its verified input bindings')
+        pending.append(dict(provenance='HELD_PRODUCER_ONLY',scopeFingerprint=digests[0],producerScopeFingerprint=digests[1],
+            sourceScorecardSha256=digests[2],changedAssessmentInputs=assess,verifiedPresenceInputs=presence,
+            changedRuntimeInputs=runtime,wholeClauseCarried=False))
+    return sorted(pending,key=lambda item:item['scopeFingerprint'])
+
+
 def scoped_next_evidence(row, pending):
     """Use existing exact obligation and fixture owners; never infer a gap from absence."""
     advice = {}
@@ -134,6 +158,11 @@ def scoped_next_evidence(row, pending):
         advice[vitality] = dict(kind='EXACT_FIXTURE_ASSERTION_SCOPE',
             action='Reuse the exact fixture results. Map their assertions to the outstanding behavior and environment before running more.',
             receipts=[dict(fixture=fixture,sha256=pin) for fixture,pin in fixtures])
+    for kind,clause in row.get('clauses',{}).items():
+        if scopes:=held_producer_rechecks(clause):
+            primary=advice.setdefault(kind,dict(kind='RECHECK_HELD_PRODUCER_INPUTS',
+                action='Recheck the bound changed or interrupted inputs for this historical producer observation; it does not establish whole-clause coverage.'))
+            primary.update(heldProducerRechecks=scopes[:8],omittedHeldProducerRechecks=max(0,len(scopes)-8))
     return advice
 
 
