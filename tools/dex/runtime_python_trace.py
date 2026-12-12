@@ -210,6 +210,12 @@ def match(units, events):
 
 COHORT_TEST_PATTERN = 'test_cell_review.py'
 REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
+DEX_TEST_PATTERNS = {
+    'dex-cohort-review': COHORT_TEST_PATTERN,
+    'dex-independent-review': REVIEW_TEST_PATTERN,
+    'dex-bulk-review': 'test_bulk_assessment.py',
+    'dex-clause-review': 'test_clause_evidence.py',
+}
 
 
 MAX_PYTHON_TESTS = 4096
@@ -276,7 +282,7 @@ def capture_environment(data, pattern):
 
 def run_fixture(request):
     pattern=request.get('pattern','test*.py')
-    if pattern!='test*.py' and (pattern not in (COHORT_TEST_PATTERN,REVIEW_TEST_PATTERN) or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
+    if pattern!='test*.py' and (pattern not in DEX_TEST_PATTERNS.values() or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
         raise ValueError('Unregistered Python fixture discovery pattern')
     sources = []
     for path, file, digest in request['sources']:

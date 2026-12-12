@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import (COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, capture_environment,
+from runtime_python_trace import (DEX_TEST_PATTERNS as PYTHON_SUBSETS, capture_environment,
                                   match as match_python, verify_capture_environment)
 from snapshot import git
 
@@ -18,7 +18,6 @@ SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
 COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
 PYTHON = 'tools/dex/runtime_python_trace.py'
 NODE = 'tools/dex/runtime_js_runner.cjs'
-PYTHON_SUBSETS = {'dex-cohort-review':COHORT_TEST_PATTERN,'dex-independent-review':REVIEW_TEST_PATTERN}
 PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures',**dict.fromkeys(PYTHON_SUBSETS,'tools/dex')}
 QUICK_PINS = 'quick-pins-live-first-context'
 QUICK_PINS_VM = frozenset('js/modules/features/quick-pins/quick-pins.'+name for name in

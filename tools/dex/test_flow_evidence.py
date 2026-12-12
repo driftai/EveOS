@@ -333,10 +333,11 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
     def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
         from io import StringIO
         from unittest.mock import patch
-        from runtime_python_trace import COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, run_fixture
+        from runtime_python_trace import DEX_TEST_PATTERNS, run_fixture
 
         folder=str(Path(__file__).resolve().parent)
-        for pattern in (COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN):
+        self.assertEqual(len(set(DEX_TEST_PATTERNS.values())),len(DEX_TEST_PATTERNS))
+        for pattern in DEX_TEST_PATTERNS.values():
             request=dict(start=folder,sources=[],pattern=pattern)
             case=unittest.FunctionTestCase(lambda:None)
             with patch.object(unittest.TestLoader,'discover',return_value=unittest.TestSuite([case])) as discover, \
@@ -344,10 +345,10 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
                 observed=run_fixture(request)
             self.assertEqual((observed['pattern'],observed['successfulTests']),(pattern,[case.id()]))
             discover.assert_called_once_with(folder,pattern=pattern)
-        for altered in (dict(request,pattern='test*.py;extra'),dict(request,start=str(Path(folder).parent))):
+        for altered in (dict(request,pattern='test*.py;extra'),dict(request,pattern='test_unregistered.py'),
+                        dict(request,start=str(Path(folder).parent))):
             with self.assertRaisesRegex(ValueError,'Unregistered Python fixture'):
                 run_fixture(altered)
-
 
     def test_registered_fixture_refuses_incomplete_test_outcomes(self):
         from io import StringIO
@@ -378,7 +379,6 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
                         run_fixture(request)
                     self.assertIn('expected failures=1' if name=='test_expected_failure' else 'skipped=1',
                                   stream.getvalue())
-
 
     def test_registered_fixture_binds_names_not_only_the_count(self):
         from io import StringIO
