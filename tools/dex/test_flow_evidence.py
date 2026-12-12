@@ -370,4 +370,28 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'fixture test population'):
             exercise(expected,discovered=('test_first','test_first'))
 
+class QualificationCaptureInput(unittest.TestCase):
+    def test_duplicate_catalog_fields_stop_before_the_registered_entry(self):
+        from unittest.mock import patch
+        import json
+        import qualification_capture as owner
+
+        raw=(owner.ROOT/owner.CATALOG).read_bytes()
+        marker=b'"schema": "eveos.dex.qualification-observations.v1",'
+        self.assertEqual(raw.count(marker),1)
+        name,row=next((name,row) for name,row in json.loads(raw)['fixtures'].items()
+                      if row['collector']=='python')
+        argv=[owner.SCRIPT,name,row['entry']]
+        for value in (raw,raw.replace(marker,marker+marker,1)):
+            with patch.object(owner.sys,'argv',argv), patch.object(owner.sys,'path',list(owner.sys.path)), \
+                 patch.dict(owner.os.environ,{},clear=True), patch.object(Path,'read_bytes',return_value=value), \
+                 patch.object(owner.runpy,'run_path') as entry:
+                if value==raw:
+                    owner.main()
+                    entry.assert_called_once_with(str(owner.ROOT/row['entry']),run_name='__main__')
+                else:
+                    with self.assertRaisesRegex(ValueError,'Duplicate review field'):
+                        owner.main()
+                    entry.assert_not_called()
+
 if __name__=='__main__':unittest.main(verbosity=2)

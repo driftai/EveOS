@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from cell_review import canonical, require, sha
+from cell_review import canonical, require, sha, unique_fields
 from runtime_python_trace import Trace
 from snapshot import git
 
@@ -46,7 +46,7 @@ def run_node(entry,sources):
 
 def main():
     name,relative,*flags=sys.argv[1:]
-    policy=json.loads((ROOT/CATALOG).read_bytes())['fixtures'][name]
+    policy=json.loads((ROOT/CATALOG).read_bytes(),object_pairs_hook=unique_fields)['fixtures'][name]
     require(policy['entry']==relative and policy['collector'] in {'python','node'},'Unexpected qualification fixture entry')
     entry=ROOT/relative
     directory=os.environ.get('EVEOS_DEX_CAPTURE_DIR')
