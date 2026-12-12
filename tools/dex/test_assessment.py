@@ -214,6 +214,17 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
         self.assertEqual(explicit_python_calls(budget,'owner',expression_sites=True),())
 
 
+    def test_written_call_budget_does_not_starve_later_exact_consumers(self):
+        from relationships import bounded_written_calls
+        dense=[('early',i) for i in range(30)]
+        primary=[('timed-owner',i) for i in range(12)]
+        rows=bounded_written_calls([dense,[('one-only',0)],primary],8)
+        self.assertEqual(rows,(('early',0),('one-only',0),('timed-owner',0),('early',1),
+                               ('timed-owner',1),('early',2),('timed-owner',2),('early',3)))
+        self.assertEqual(bounded_written_calls([],8),())
+        self.assertEqual(bounded_written_calls([primary],8),tuple(primary[:8]))
+
+
 def fixture():
     nodes=[dict(id=i,path=p,oid=o,mode='100644',category=c,coverage='candidate-analysis',subsystem='x',flags=[]) for i,p,o,c in [
         ('a','a/index.html','1','source-candidate'),('b','b/index.html','2','source-candidate'),('c','shared.js','3','source-candidate'),('d','copy.js','3','source-candidate'),('t','tests/test.js','4','test-candidate'),('r','recovery.py','5','source-candidate')]]

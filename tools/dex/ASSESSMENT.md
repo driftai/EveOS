@@ -193,6 +193,12 @@ groups unresolved prerequisites by the evidence requirement and artifact
 category, with affected clauses, observed criticality and examples. A group
 can overlap another group when an obligation needs more than one witness.
 
+For bounded written Python consumer proposals, share eight site slots across
+up to twelve exact candidate files: give each qualifying consumer a first slot
+before adding more sites from one file. Omissions are not negative call evidence.
+Keep original prediction-withheld results separate from post-correction replay,
+and do not pool unlike evidence populations or assign unverified blind eligibility.
+
 Add repeatable `--runtime-receipt <execution.json>` and
 `--flow-parser <pinned-acorn>` to reuse registered execution evidence in a
 producer run. The runner routes each receipt to the batches containing its

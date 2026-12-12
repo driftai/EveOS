@@ -186,6 +186,13 @@ def written_import_call_sites(expression):
     return calls if not pending else []
 
 
+def bounded_written_calls(pools, limit):
+    """Give an exact consumer one candidate before taking another from a dense one."""
+    from itertools import islice, zip_longest
+    return tuple(islice((record for group in zip_longest(*pools)
+                         for record in group if record is not None),limit))
+
+
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
                           try_globals=False, guarded_locals=False, expression_sites=False):
     """Literal calls under explicitly supported, conservative lexical bindings."""

@@ -21,7 +21,7 @@ DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/mar
 CONSUMER_REVISIONS = {
     'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
     'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
-    'tools/qualification/eveos_qualification_manifest.py':'4c3277ee5edd9bb106cf342631c58dcc891615e8',
+    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
 }
 ROW_FIELDS = {
     'tools/fixtures/catalog.json': ('fixtures',
@@ -180,30 +180,28 @@ class ProducerMethods:
         return subjects,tuple(sorted(anchors|{'tools/dex/interconnectivity.py'})) if subjects else ()
 
     def categorical_call_observations(self, row):
-        from relationships import explicit_python_calls
+        from relationships import bounded_written_calls, explicit_python_calls
         parts=PurePosixPath(row['path'])
         if parts.suffix!='.py' or not hasattr(self.view,'relationship_rows'):
             return {},()
-        subjects={}
+        pools,subjects={},{}
         for candidate in self.view.relationship_rows(row['id'],'consumer',12):
             path=candidate['path']
             consumer=PurePosixPath(path)
-            if (candidate['relationship']!='python-import-candidate'
+            if (candidate['relationship']!='python-import-candidate' or path in pools
                     or consumer.suffix!='.py' or consumer.parent!=parts.parent):
                 continue
             oid=self.source.exact.get(path,{}).get('oid')
             if not oid or oid!=candidate['revision'] or self.blob_sizes.get(path,262145)>262144:
                 continue
-            for caller,name,line in explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True,expression_sites=True):
-                key=f'local-use-{len(subjects)+1}'
-                label=f'Check the bounded import and direct written call at line {line} ({key}).'
-                subjects[key]=(path,label,
-                    observation('PASS',f'{caller} contains a direct call to imported {name} (line {line}). '
-                                'Static evidence only; execution, effective binding and ownership are unverified.'))
-                if len(subjects)==8:
-                    break
-            if len(subjects)==8:
-                break
+            calls=explicit_python_calls(git(self.source.arguments[0],'cat-file','blob',oid),parts.stem,loop_globals=True,expression_sites=True)
+            if calls: pools[path]=[(path,*call) for call in calls[:8]]
+            if len(pools)==8: break
+        for count,(path,caller,name,line) in enumerate(bounded_written_calls(pools.values(),8),1):
+            key=f'local-use-{count}'
+            label=f'Check the bounded import and direct written call at line {line} ({key}).'
+            subjects[key]=(path,label,observation('PASS',f'{caller} contains a direct call to imported {name} (line {line}). '
+                                                   'Static evidence only; execution, effective binding and ownership are unverified.'))
         return subjects,('tools/dex/relationships.py',) if subjects else ()
 
     def categorization(self, row):
