@@ -161,6 +161,7 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
         self.assertEqual((gates[1]['category'],gates[1]['resources']),('browser-owned',['playwright']))
         for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py','tools/dex/browser_execution_evidence.py',
+                     'tools/dex/cohort_populations.py','tools/dex/markdown_reference_evidence.py',
                      'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py','tools/dex/manifest_observations.py',
                      'tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py','tools/dex/bulk_assessment.py','tools/dex/bulk_methods.py','tools/dex/test_bulk_assessment.py',
                      'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py','tools/dex/runtime_python_trace.py','tools/dex/runtime_statement_evidence.py','tools/dex/runtime_js_runner.cjs','tools/smoke/quick_pins_live_first_context_smoke.js','tools/dex/test_runtime_statement_evidence.py',
@@ -182,7 +183,6 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
-
     def test_dex_gate_checks_parser_before_starting_native_discovery(self):
         from eveos_timed_qualification_execution import dex_parser_issue
         spec=runner.affected_plan_for_files(['tools/dex/ledger.py'],'fixture')[0][1]
