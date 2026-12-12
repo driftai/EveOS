@@ -20,6 +20,31 @@ def fixture():
 
 
 class Tests(unittest.TestCase):
+    def test_held_producer_reassessment_is_namespaced_and_never_a_review_scope(self):
+        from types import SimpleNamespace
+        from advisory import cohort_hint_key, include_historical_cohort_dependencies
+        from clause_evidence import cohort_reassessment_inputs
+        observed=dict(id='cell',kind='dup-code',dependencies={'EveOS.html':{}})
+        producer=dict(scopeFingerprint=sha(canonical(observed)),observations={'placement':{'result':'PASS'}})
+        packet={'cells':[dict(id='cell',clauses={'dup-code':producer})]}
+        official={'scopes':[]}
+        self.assertEqual(cohort_reassessment_inputs(packet,official,()),{})
+        held,=cohort_reassessment_inputs(packet,official,(),{('cell','dup-code'):['EveOS.html']}).values()
+        reviewable,=cohort_reassessment_inputs(packet,{'scopes':[observed]},()).values()
+        self.assertEqual(held['producerScopeFingerprint'],reviewable['scopeFingerprint'])
+        self.assertNotEqual(cohort_hint_key({'reassessmentInputs':held}),cohort_hint_key({'reassessmentInputs':reviewable}))
+        self.assertEqual(official,{'scopes':[]})
+        view=SimpleNamespace(rows={'cell':dict(path='theme.js',clauses={'dup-code':{
+            'producerCohort':dict(reassessmentInputs=held)}})})
+        def compare(path):
+            return include_historical_cohort_dependencies(view,dict(events=[dict(path=path)],affectedCandidates=[]))
+        recheck,=compare('EveOS.html')['historicalCohortRechecks']
+        self.assertEqual(recheck['provenance'],'HELD_PRODUCER_ONLY')
+        self.assertFalse(recheck['wholeAssessmentCarried'])
+        self.assertFalse(compare('unrelated.js')['affectedCandidates'])
+        with self.assertRaisesRegex(ValueError,'overlaps'):
+            cohort_reassessment_inputs(packet,{'scopes':[observed]},(),{('cell','dup-code'):['EveOS.html']})
+
     def test_valid(self):
         r,g,q,s=reconcile(*fixture());self.assertEqual(len(r),3);self.assertEqual(len(g),1);self.assertEqual(len(q['structural-priority-review']),2);self.assertIsNone(s['healthScore'])
     def test_no_match_not_healthy(self):

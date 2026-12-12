@@ -91,7 +91,7 @@ class CohortSource:
     def asset_manifest(self):
         return self.asset_inventory[0]
 
-def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None, sensitivity=None):
+def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None, sensitivity=None, held_inputs=None):
     source = source or CohortSource(repo,ref,ledger_path)
     require(source.arguments==(repo.resolve(),ref,ledger_path.resolve()),'Cohort snapshot inputs differ')
     ledger, entries, ledger_digest = source.ledger,source.entries,source.digest
@@ -133,9 +133,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             policy_paths += (COLLECTOR,)
     else:
         require(not execution,'Runtime observations need a role-specific cohort plan')
-    gate_names = []
-    if release_raw is not None:
-        gate_names = source.release_gates(release_raw)
+    gate_names = source.release_gates(release_raw) if release_raw is not None else []
     scope_rows, cells = [], []
     for item in sorted(source_plan,key=lambda row:row['path']):
         path, criticality, declared = item['path'], item['criticality'], item['clauses']
@@ -219,6 +217,8 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                     scope['runtimeEvidenceSha256'] = sha(canonical(executed))
             if not held:
                 scope_rows.append(scope)
+            elif held_inputs is not None and any(obs['result']!='UNKNOWN' for obs in observed.values()):
+                held_inputs[cell['id'],kind] = sorted(scope['dependencies'].keys()|set(scope.get('absentPaths',())))
             missing = sorted(set(gates)-set(gate_names))
             result = ('UNRESOLVED' if held or any(v['result']=='UNKNOWN' for v in observed.values()) or missing else
                       'FINDING' if hard or any(v['result']=='FAIL' for v in observed.values()) else 'READY_FOR_REVIEW')
@@ -310,15 +310,14 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     publish_packet(external(out,repo),artifacts)
     return packet
 
-def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False, include_plan=False):
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False, include_plan=False, include_held_inputs=False):
     from cell_review_policy import read_json
     from runtime_statement_evidence import read_receipts
     directory = directory.absolute()
     require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
     packet = read_json(directory/'packet.json',digest)
     plan = read_json(directory/'plan.json',packet['planSha256'])
-    release_path = directory/'release-report.json'
-    raw = read_bounded(release_path) if packet['releaseSha256'] is not None else None
+    raw = read_bounded(directory/'release-report.json') if packet['releaseSha256'] is not None else None
     require(raw is None or sha(raw)==packet['releaseSha256'],'Cohort release evidence digest mismatch')
     scope = read_json(directory/'scope.json',packet['scopeSha256'])
     pins = packet.get('executionReceipts',[])
@@ -326,9 +325,10 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
             'Invalid execution receipt digest')
     execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
     proof=read_bounded(directory/SENSITIVITY_ARTIFACT) if SENSITIVITY_PIN in packet else None
-    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof)==(packet,scope),
+    held_inputs = {} if include_held_inputs else None
+    require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof,held_inputs=held_inputs)==(packet,scope),
             'Cohort source, evidence or assessment differs')
-    return (packet,scope,*((execution,) if include_execution else ()),*((plan,) if include_plan else ()))
+    return (packet,scope,*((execution,) if include_execution else ()),*((plan,) if include_plan else ()),*((held_inputs,) if include_held_inputs else ()))
 
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity

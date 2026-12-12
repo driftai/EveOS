@@ -6,13 +6,14 @@ from advisory_source import bind_written_node_children, retain_retired_producer_
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
+from clause_evidence import cohort_reassessment_inputs
 from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
 from relationships import GENERIC
 from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
-         'markdown_fragments.py',
+         'markdown_fragments.py','clause_evidence.py',
          'flow_sensor.cjs','flow_evidence.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
          'qualification_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py')
@@ -20,23 +21,6 @@ GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
        'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,
        'guarded-owner-route':7,'same-symbol':8}
-
-
-def cohort_reassessment_inputs(packet, scope, execution):
-    """Project verified native input references; never transfer assessment authority."""
-    by_cell={cell['id']:cell['clauses'] for cell in packet['cells']}
-    receipts={pin:sorted(json.loads(raw)['dependencies']) for pin,raw in execution}
-    result={}
-    for row in scope['scopes']:
-        cid,kind=row['id'],row['kind']
-        clause=by_cell[cid][kind]
-        pins={w['receiptSha256'] for observation in clause.get('observations',{}).values()
-              for w in observation.get('runtimeWitnesses',())}
-        require(pins<=receipts.keys(),'Verified cohort runtime inputs unavailable')
-        result[cid,kind]=dict(scopeFingerprint=sha(canonical(row)),
-            assessmentPaths=sorted(row['dependencies'].keys()|set(row.get('absentPaths',()))),
-            runtimePaths={pin:receipts[pin] for pin in sorted(pins)})
-    return result
 
 
 def cohort_hint_key(cohort):
@@ -165,7 +149,8 @@ def include_historical_cohort_dependencies(view, result, *, revised_subjects=Fal
                     | ({'historical-runtime-input:'+kind} if runtime else set()))
                 rechecks.append(dict(id=cid,path=path,clause=kind,scopeFingerprint=inputs['scopeFingerprint'],
                     historicalSubjectState=cohort.get('subjectState','UNCHANGED_SUBJECT'),
-                    changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False))
+                    changedAssessmentInputs=assessment,changedRuntimeInputs=runtime,wholeAssessmentCarried=False,
+                    **{key:inputs[key] for key in ('provenance','producerScopeFingerprint') if key in inputs}))
     return dict(result,affectedCandidates=[affected[cid] for cid in sorted(affected)],affectedCandidateCount=len(affected),
                 historicalCohortRechecks=rechecks,historicalCohortProvenanceUnavailable=unavailable)
 

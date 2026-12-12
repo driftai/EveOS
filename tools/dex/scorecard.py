@@ -365,9 +365,9 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         recorded, reassessment = {}, {}
         cohort_summaries = {}
         for directory,digest in cohort_bindings:
-            packet,scope,execution = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,
-                                                       flow_parser=parser,include_execution=True)
-            reassessment.update(cohort_reassessment_inputs(packet,scope,execution))
+            packet,scope,execution,held = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,
+                                                          flow_parser=parser,include_execution=True,include_held_inputs=True)
+            reassessment.update(cohort_reassessment_inputs(packet,scope,execution,held))
             require(packet['cohort'] not in cohort_summaries,'Duplicate producer cohort')
             cohort_summaries[packet['cohort']] = digest
             for item in packet['cells']:

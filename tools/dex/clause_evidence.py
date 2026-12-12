@@ -24,6 +24,26 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def cohort_reassessment_inputs(packet, scope, execution, held=()):
+    """Project replay-verified inputs; a held producer observation cannot enter review."""
+    by_cell={cell['id']:cell['clauses'] for cell in packet['cells']}
+    receipts={pin:sorted(json.loads(raw)['dependencies']) for pin,raw in execution}
+    result={(row['id'],row['kind']):dict(scopeFingerprint=sha(canonical(row)),
+            assessmentPaths=sorted(row['dependencies'].keys()|set(row.get('absentPaths',()))))
+            for row in scope['scopes']}
+    for key,paths in dict(held).items():
+        require(key not in result,'Held producer evidence overlaps an independent review scope')
+        cid,kind=key
+        origin=dict(provenance='HELD_PRODUCER_ONLY',producerScopeFingerprint=by_cell[cid][kind]['scopeFingerprint'])
+        result[key]=dict(scopeFingerprint=sha(canonical(origin)),assessmentPaths=paths,**origin)
+    for (cid,kind),inputs in result.items():
+        pins={w['receiptSha256'] for item in by_cell[cid][kind].get('observations',{}).values()
+              for w in item.get('runtimeWitnesses',())}
+        require(pins<=receipts.keys(),'Verified cohort runtime inputs unavailable')
+        inputs['runtimePaths']={pin:receipts[pin] for pin in sorted(pins)}
+    return result
+
+
 def check_historical_effect_case(repo, mapping, binding):
     """Require a separately verified exact mapping; historical FAIL alone is insufficient."""
     from cell_review_policy import assess, load_review
