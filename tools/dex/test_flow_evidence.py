@@ -279,17 +279,18 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
 
 class FixedCohortTraceDiscovery(unittest.TestCase):
     def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
-        from types import SimpleNamespace
+        from io import StringIO
         from unittest.mock import patch
         from runtime_python_trace import COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, run_fixture
 
         folder=str(Path(__file__).resolve().parent)
-        result=SimpleNamespace(wasSuccessful=lambda:True,skipped=[],expectedFailures=[],testsRun=1)
         for pattern in (COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN):
             request=dict(start=folder,sources=[],pattern=pattern)
-            with patch.object(unittest.TestLoader,'discover',return_value=object()) as discover, \
-                 patch.object(unittest.TextTestRunner,'run',return_value=result):
-                self.assertEqual(run_fixture(request)['pattern'],pattern)
+            case=unittest.FunctionTestCase(lambda:None)
+            with patch.object(unittest.TestLoader,'discover',return_value=unittest.TestSuite([case])) as discover, \
+                 patch('sys.stderr',StringIO()):
+                observed=run_fixture(request)
+            self.assertEqual((observed['pattern'],observed['successfulTests']),(pattern,[case.id()]))
             discover.assert_called_once_with(folder,pattern=pattern)
         for altered in (dict(request,pattern='test*.py;extra'),dict(request,start=str(Path(folder).parent))):
             with self.assertRaisesRegex(ValueError,'Unregistered Python fixture'):
@@ -326,5 +327,47 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
                     self.assertIn('expected failures=1' if name=='test_expected_failure' else 'skipped=1',
                                   stream.getvalue())
 
+
+    def test_registered_fixture_binds_names_not_only_the_count(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from runtime_python_trace import REVIEW_TEST_PATTERN, capture_environment, run_fixture, verify_capture_environment
+
+        class NamedCase(unittest.TestCase):
+            def test_first(self): pass
+            def test_second(self): pass
+            def test_replacement(self): pass
+
+        expected=('test_first','test_second')
+        request=dict(start=str(Path(__file__).resolve().parent),sources=[],pattern=REVIEW_TEST_PATTERN)
+        def exercise(executed,*,without_pass=False,discovered=expected):
+            actual=unittest.TextTestRunner.run
+            def run(runner,suite):
+                children=[NamedCase(name) for name in executed]
+                if without_pass:
+                    def missing(result):
+                        result.startTest(children[1])
+                        result.stopTest(children[1])
+                    children[1].run=missing
+                return actual(runner,unittest.TestSuite(children))
+            with patch.object(unittest.TestLoader,'discover',
+                    return_value=unittest.TestSuite([NamedCase(name) for name in discovered])), \
+                    patch.object(unittest.TextTestRunner,'run',run), patch('sys.stderr',StringIO()):
+                return run_fixture(request)
+
+        healthy=exercise(expected)
+        env=capture_environment(healthy,REVIEW_TEST_PATTERN)
+        self.assertEqual(env['successfulTests'],[NamedCase(name).id() for name in expected])
+        verify_capture_environment(env,REVIEW_TEST_PATTERN)
+        for changed in (dict(env,successfulTests=[]),dict(env,successfulTests=env['successfulTests'][:1]*2)):
+            with self.assertRaisesRegex(ValueError,'fixture test population'):
+                verify_capture_environment(changed,REVIEW_TEST_PATTERN)
+        for executed in (('test_first','test_replacement'),('test_first','test_first'),expected[::-1]):
+            with self.assertRaisesRegex(ValueError,'differs from discovered test population'):
+                exercise(executed)
+        with self.assertRaisesRegex(ValueError,'differs from discovered test population'):
+            exercise(expected,without_pass=True)
+        with self.assertRaisesRegex(ValueError,'fixture test population'):
+            exercise(expected,discovered=('test_first','test_first'))
 
 if __name__=='__main__':unittest.main(verbosity=2)

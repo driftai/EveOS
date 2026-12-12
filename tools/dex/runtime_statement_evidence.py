@@ -10,7 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, match as match_python
+from runtime_python_trace import (COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, capture_environment,
+                                  match as match_python, verify_capture_environment)
 from snapshot import git
 
 SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
@@ -199,7 +200,7 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                 and isinstance(doc['environment'],dict) and doc['environment'],'Runtime evidence is stale or malformed')
         fixture = doc['fixture']
         if fixture in PYTHON_FIXTURES:
-            require(doc['environment'].get('registeredTestPattern')==PYTHON_SUBSETS.get(fixture), 'Python receipt discovery scope differs')
+            verify_capture_environment(doc['environment'],PYTHON_SUBSETS.get(fixture))
         rows = doc['cells']
         require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
                 'Invalid runtime cell population')
@@ -316,9 +317,7 @@ def python_fixture(repo, start, sources, flow_parser, log, pattern=None):
         log.write(result.stdout.decode('utf-8',errors='replace'))
         require(result.returncode==0 and output.is_file(),'Instrumented Python fixture did not pass completely')
         data = json.loads(read_bounded(output))
-    require(data['pattern']==(pattern or 'test*.py'),'Python fixture executed a different discovery pattern')
-    return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter',
-                               **({'registeredTestPattern':pattern} if pattern else {}))
+    return data['events'],capture_environment(data,pattern)
 
 
 def statement_locations(units):

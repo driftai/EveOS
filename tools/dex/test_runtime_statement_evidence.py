@@ -153,6 +153,7 @@ class RuntimeStatementEvidenceTest(unittest.TestCase):
             found,context=python_fixture(repo,directory,{'target.py':(module,raw,raw)},
                                         Path(os.environ['DEX_TEST_PARSER']),log)
             self.assertEqual(context['tests'],1)
+            self.assertEqual(context['successfulTests'],['test_target.TestStart.test_import'])
             measurement=StatementUnits._report('python',python_sites(raw,include_units=True))
             self.assertEqual(set(mapped(measurement,found['target.py'])),{'statement-1','statement-2'})
 

@@ -212,6 +212,60 @@ COHORT_TEST_PATTERN = 'test_cell_review.py'
 REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
 
 
+MAX_PYTHON_TESTS = 4096
+
+
+def discovery_ids(suite, depth=0):
+    if isinstance(suite,unittest.TestCase):
+        yield suite.id()
+        return
+    if depth>=16 or not isinstance(suite,unittest.TestSuite):
+        raise ValueError('Unexpected Python unittest discovery shape')
+    for child in suite:
+        yield from discovery_ids(child,depth+1)
+
+
+def test_population(names, count):
+    if (not isinstance(names,list) or type(count) is not int or not 0<count<=MAX_PYTHON_TESTS
+            or len(names)!=count or not all(isinstance(name,str) and 0<len(name)<=512 and name.isprintable()
+                                           for name in names) or len(set(names))!=count):
+        raise ValueError('Invalid Python fixture test population')
+    return names
+
+
+class ObservedResult(unittest.TextTestResult):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.started = []
+        self.passed = []
+
+    def startTest(self,test):
+        if len(self.started)>=MAX_PYTHON_TESTS:
+            raise ValueError('Python runtime test population exceeds its bound')
+        self.started.append(test.id())
+        super().startTest(test)
+
+    def addSuccess(self,test):
+        if len(self.passed)>=MAX_PYTHON_TESTS:
+            raise ValueError('Python passing test population exceeds its bound')
+        self.passed.append(test.id())
+        super().addSuccess(test)
+
+
+def verify_capture_environment(environment, pattern):
+    if environment.get('registeredTestPattern')!=pattern:
+        raise ValueError('Python receipt discovery scope differs')
+    test_population(environment.get('successfulTests'),environment.get('tests'))
+
+
+def capture_environment(data, pattern):
+    if data['pattern']!=(pattern or 'test*.py'):
+        raise ValueError('Python fixture executed a different discovery pattern')
+    names = test_population(data.get('successfulTests'),data.get('tests'))
+    return dict(tests=len(names),successfulTests=names,captureMode='fresh-interpreter',
+                **({'registeredTestPattern':pattern} if pattern else {}))
+
+
 def run_fixture(request):
     pattern=request.get('pattern','test*.py')
     if pattern!='test*.py' and (pattern not in (COHORT_TEST_PATTERN,REVIEW_TEST_PATTERN) or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
@@ -227,13 +281,20 @@ def run_fixture(request):
     trace = Trace(sources)
 
     def discover():
+        from itertools import islice
         suite = unittest.TestLoader().discover(request['start'],pattern=pattern)
-        return unittest.TextTestRunner(verbosity=0).run(suite)
+        names = list(islice(discovery_ids(suite),MAX_PYTHON_TESTS+1))
+        test_population(names,len(names))
+        result = unittest.TextTestRunner(verbosity=0,resultclass=ObservedResult).run(suite)
+        return names,result
 
-    result = trace.run(discover)
+    names,result = trace.run(discover)
     if not result.wasSuccessful() or result.skipped or result.expectedFailures or not result.testsRun:
         raise ValueError('Instrumented Python fixture did not pass completely')
-    return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,pattern=pattern)
+    if result.testsRun!=len(names) or result.started!=names or result.passed!=names:
+        raise ValueError('Python fixture execution differs from discovered test population')
+    return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,
+                pattern=pattern,successfulTests=names)
 
 
 if __name__=='__main__':
