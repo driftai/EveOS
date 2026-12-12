@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 from advisory_source import bind_written_node_children, retain_retired_producer_scopes
-from advisory_search import written_document_checks, written_loader_routes, written_path_presence_uses
+from advisory_search import advisory_use_indexes
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
@@ -330,14 +330,9 @@ def clause_coverage(rows, groups):
 
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
-    from manifest_observations import manifest_vm_file_uses
     from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
     engineering={}
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
-    indexed_uses=(('nativeManifestVmUse',manifest_vm_file_uses(engineering)),
-                  ('writtenPathPresenceUses',written_path_presence_uses(repo,entries)),
-                  ('writtenLoaderRoute',written_loader_routes(repo,entries)),
-                  ('writtenDocumentChecks',written_document_checks(repo,entries)))
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -356,6 +351,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         commands[role['targetId']].add(role['script'])
     require(receipt_ids(receipts)<=source.measurements.keys(),'Runtime receipt cell was outside the source scan')
     execution=verify_receipts(repo,entries,ledger,ledger_hash,source.measurements,receipts)
+    indexed_uses=advisory_use_indexes(repo,entries,engineering,receipts)
     groups,oversized,definition_peers=candidates(by_id,source.cells,graph)
     group_counts=Counter(group['kind'] for group in groups)
     availability=Counter()

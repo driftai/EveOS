@@ -215,9 +215,17 @@ REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
 MAX_PYTHON_TESTS = 4096
 
 
+def _test_identity(test):
+    owner = unittest.FunctionTestCase if isinstance(test, unittest.FunctionTestCase) else unittest.TestCase
+    name = owner.id(test)
+    if test.id() != name:
+        raise ValueError('Python fixture overrides its discovered test identity')
+    return name
+
+
 def discovery_ids(suite, depth=0):
     if isinstance(suite,unittest.TestCase):
-        yield suite.id()
+        yield _test_identity(suite)
         return
     if depth>=16 or not isinstance(suite,unittest.TestSuite):
         raise ValueError('Unexpected Python unittest discovery shape')
@@ -242,13 +250,13 @@ class ObservedResult(unittest.TextTestResult):
     def startTest(self,test):
         if len(self.started)>=MAX_PYTHON_TESTS:
             raise ValueError('Python runtime test population exceeds its bound')
-        self.started.append(test.id())
+        self.started.append(_test_identity(test))
         super().startTest(test)
 
     def addSuccess(self,test):
         if len(self.passed)>=MAX_PYTHON_TESTS:
             raise ValueError('Python passing test population exceeds its bound')
-        self.passed.append(test.id())
+        self.passed.append(_test_identity(test))
         super().addSuccess(test)
 
 
@@ -295,6 +303,98 @@ def run_fixture(request):
         raise ValueError('Python fixture execution differs from discovered test population')
     return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,
                 pattern=pattern,successfulTests=names)
+
+
+def _case_sites(raw, events):
+    """Intersect the suite's events with exact assertion CALL spans in this interpreter."""
+    import ast
+    try:
+        tree = ast.parse(raw)
+        codes = code_objects(compile(raw, '<receipt>', 'exec', dont_inherit=True))
+    except (ValueError, SyntaxError, RecursionError):
+        return {}, set()
+    observed = {tuple(event) for event in events if event[-1] in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX')}
+    owners = defaultdict(set)
+    for code in codes:
+        for position in positions(code).values():
+            if position in observed:
+                owners[position].add(code.co_qualname)
+    calls = defaultdict(list)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            func = node.func
+            if isinstance(func.value, ast.Name) and func.value.id == 'self' and func.attr.startswith('assert'):
+                calls[node.lineno, func.attr].append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
+    return calls, {(next(iter(names)), pos[:4]) for pos, names in owners.items() if len(names) == 1}
+
+
+def verified_test_links(repo, entries, receipts):
+    """Advisory only. Caller has verified these exact receipts and measured every row."""
+    from pathlib import PurePosixPath
+    import platform
+    from relationships import resolve
+    from flow_evidence import written_target_assertions
+    from runtime_statement_evidence import PYTHON_FIXTURES, PYTHON_SUBSETS
+    from snapshot import git
+
+    if not receipts:
+        return {}
+    objects = {e.path:e for e in entries if e.mode in ('100644','100755')}
+    links = {}
+    cache, pairs = {}, {}
+
+    def read(path):
+        if path not in cache:
+            cache[path] = git(repo, 'cat-file', 'blob', objects[path].oid)
+        return cache[path]
+
+    for digest, raw in receipts:
+        doc = json.loads(raw)
+        fixture = doc['fixture']
+        if fixture not in PYTHON_FIXTURES:
+            continue
+        env = doc['environment']
+        if (env.get('captureMode') != 'fresh-interpreter' or env.get('python') != platform.python_version()
+                or sys.implementation.name != 'cpython' or not env.get('platform')):
+            continue
+        root = PurePosixPath(PYTHON_FIXTURES[fixture])
+        pattern = PYTHON_SUBSETS.get(fixture)
+        successful = set(env['successfulTests'])
+        rows = {r['path']:r for r in doc['cells'] if r['path'].endswith('.py')
+                and PurePosixPath(r['path']).parent == root and (objects[r['path']].size or 0) <= 262144}
+        for test, test_row in sorted(rows.items()):
+            filename = PurePosixPath(test)
+            if not filename.match(pattern or 'test*.py') or not filename.stem.isidentifier():
+                continue
+            source = read(test)
+            calls, reached = _case_sites(source, test_row['events'])
+            for path, target in sorted(rows.items()):
+                module = PurePosixPath(path).stem
+                if (not module.isidentifier() or module.encode() not in source
+                        or resolve(objects, test, module) != [path]):
+                    continue
+                if (path,test) not in pairs:
+                    pairs[path,test] = written_target_assertions(read(path), source, module)
+                for case, symbol, line, assertion, imported, invoked, column in pairs[path,test]:
+                    name = f'{filename.stem}.{case}'
+                    if name not in successful:
+                        continue
+                    method = assertion.split(' via ')[0].split('(')[0]
+                    spans = calls.get((line,method), ())
+                    site = spans[0] if len(spans)==1 and (case, spans[0]) in reached else None
+                    key = path, target['revision']
+                    group = links.setdefault(key,dict(scope='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET',
+                        observations=[],omitted=0, sensitivity='UNKNOWN', completeProtection='UNKNOWN',
+                        limits='Suite-level CALL entry only. No per-invocation causality, result or exception origin.'))
+                    if len(group['observations']) >= 64:
+                        group['omitted'] += 1
+                        continue
+                    group['observations'].append(dict(receiptSha256=digest,fixture=fixture,
+                        test=test,testRevision=test_row['revision'],successfulTest=name,
+                        symbol=symbol,importLine=imported,targetSite=[invoked,column],assertion=assertion,
+                        assertionLine=line,assertionCallSpan=list(site) if site else None,
+                        assertionCall='OBSERVED_IN_SUITE' if site else 'UNKNOWN'))
+    return links
 
 
 if __name__=='__main__':

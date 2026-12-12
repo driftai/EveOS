@@ -338,6 +338,16 @@ _CONTEXT_INVENTORY = ('tools/fixtures/context_inventory.py','6fa4d0d18b105cb36b5
 _HYGIENE = _PATH_PRESENCE_READERS[0][:2]
 
 
+def advisory_use_indexes(repo, entries, engineering, verified_receipts):
+    from manifest_observations import manifest_vm_file_uses
+    from runtime_python_trace import verified_test_links
+    return (('nativeManifestVmUse',manifest_vm_file_uses(engineering)),
+            ('writtenPathPresenceUses',written_path_presence_uses(repo,entries)),
+            ('writtenLoaderRoute',written_loader_routes(repo,entries)),
+            ('writtenDocumentChecks',written_document_checks(repo,entries)),
+            ('pythonTestLinks',verified_test_links(repo,entries,verified_receipts)))
+
+
 def written_document_checks(repo, entries):
     """Conditional wildcard content filters and path-only discovery are different roles."""
     from role_obligations import verified_qualification_traversal

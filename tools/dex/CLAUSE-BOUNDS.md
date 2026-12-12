@@ -21,3 +21,30 @@ duplicate identity, overlapping namespaces or unresolved join withholds this
 observation. A successful join leaves end-to-end settlement UNKNOWN.
 Run the isolated controls with Python 3.12 and repository dependencies using
 `py -3.12 -B -m unittest discover -s tools/dex -p test_catalog_observations.py -q`.
+
+## Python Test Vitality attribution
+
+In a clean isolated checkout use CPython 3.12, the pinned Acorn parser, a
+matching draft and new external output directories. For example, with
+`$ledger`, `$capture` and `$card` set in PowerShell, run
+
+```powershell
+py -3.12 -B tools/dex/dex.py capture-statement-execution --repo . --ledger $ledger --flow-parser $env:DEX_TEST_PARSER --fixture dex-independent-review --path tools/dex/test_cell_review_policy.py --path tools/dex/cohort_packet.py --path tools/dex/qualification_evidence.py --out $capture
+py -3.12 -B tools/dex/dex.py scorecard --repo . --ref HEAD --ledger $ledger --flow-parser $env:DEX_TEST_PARSER --advisory --runtime-receipt "$capture/execution.json" --out $card
+```
+
+Read `advisory.pythonTestLinks` on the target in `cell-scorecard.jsonl`.
+Both files must be measured in the same verified capture. The join matches
+exact successful unittest names and direct sibling imports. It uses the
+existing bounded written assertion detector, without following re-exports.
+Up to 64 observations per target are shown. The omitted count covers only
+matched items beyond that limit. Missing links cannot establish absence.
+
+An observed CALL span identifies entry at the written unittest call site
+somewhere in that suite, including context construction for exception guards.
+A successful test can skip a branch. Neither a suite result nor a matching
+opcode proves the target ran for that assertion, the origin of an exception,
+sensitivity to a fault or whole protection. Positions require matching
+CPython versions. No health or admission credit is transferred.
+Run `py -3.12 -B -m unittest discover -s tools/dex -p test_python_execution.py -q`
+for the isolated skipped-branch and false-identity controls.
