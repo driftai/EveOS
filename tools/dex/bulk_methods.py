@@ -163,6 +163,23 @@ def scoped_next_evidence(row, pending):
             primary=advice.setdefault(kind,dict(kind='RECHECK_HELD_PRODUCER_INPUTS',
                 action='Recheck the bound changed or interrupted inputs for this historical producer observation; it does not establish whole-clause coverage.'))
             primary.update(heldProducerRechecks=scopes[:8],omittedHeldProducerRechecks=max(0,len(scopes)-8))
+    kind='documentation-vitality'
+    doc=row.get('clauses',{}).get(kind,{})
+    if 'literalDestinationScan' in doc:
+        scan=doc['literalDestinationScan']
+        require(isinstance(scan,dict) and scan.keys()=={'state','eligible'} and isinstance(scan['state'],str)
+                and (scan['eligible'] is None or type(scan['eligible']) is int),'Invalid literal destination scan')
+        actions={'EMPTY':'No eligible literal file links. Review content and unsupported destination forms.',
+                 'BYTE_LIMIT':'Source exceeds the Markdown byte bound. Obtain a bounded complete scan.',
+                 'SIZE_UNAVAILABLE':'Recover the exact source size before scanning literal destinations.',
+                 'UNSUPPORTED_TEXT':'Inspect encoding or binary content before assessing literal destinations.'}
+        state=scan['state']
+        observed=doc.get('reproducibleObservation',{}).get('eligible')
+        require((state=='MEASURED' and type(observed) is int and observed>0 and scan['eligible']==observed)
+                or (state in actions and 'reproducibleObservation' not in doc and scan['eligible']==(0 if state=='EMPTY' else None)),
+                'Literal destination scan differs from scorecard evidence')
+        if state in actions:
+            advice.setdefault(kind,dict(kind='LITERAL_DESTINATION_SCAN',action=actions[state]))['literalDestinationScan']=scan
     return advice
 
 

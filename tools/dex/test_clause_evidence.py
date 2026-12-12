@@ -55,6 +55,9 @@ class Tests(unittest.TestCase):
         filepath='docs/unstable.md'
         original=b'# Guide\n[Missing target](./not-present.md)\n'
         fixture.write('docs/README.md',b'# Guide\n[Existing target](../tools/demo/a.js)\n')
+        from documentation_observations import CAP
+        fixture.write('docs/empty.md',b'# No literal links')
+        fixture.write('docs/over.md',b'x'*(CAP+1))
         fixture.write(filepath,original)
         fixture.git('add','--','tools','docs'); fixture.git('commit','-qm','One good and one broken link')
         initial=snapshot(fixture.root)
@@ -82,6 +85,36 @@ class Tests(unittest.TestCase):
             full=compare(fixture.root,prior,view)['measurementCoverageContinuity']
             self.assertFalse(full['wholeHealthImprovementEstablished'])
             return next(r for r in full['differences'] if r['method']=='tracked-markdown-destinations')
+        from bulk_methods import project
+        def scan(view,path,expected,eligible):
+            row=view.rows[ids[path]]
+            clause=row['clauses']['documentation-vitality']
+            self.assertEqual(clause['literalDestinationScan'],dict(state=expected,eligible=eligible))
+            self.assertEqual(clause['wholeClause'],'UNKNOWN')
+            if expected!='MEASURED':
+                self.assertNotIn('reproducibleObservation',clause)
+                self.assertNotIn('tracked-markdown-destinations',row['advisory']['populations'])
+                record,=[r for r in project(row,{}) if r[0]=='documentation-vitality']
+                self.assertEqual(record[1:3],('UNRESOLVED',0))
+                self.assertEqual(json.loads(record[-1])['nextEvidence']['literalDestinationScan'],
+                                 clause['literalDestinationScan'])
+        scan(prior,'docs/empty.md','EMPTY',0)
+        scan(prior,'docs/over.md','BYTE_LIMIT',None)
+        scan(prior,filepath,'MEASURED',1)
+        scan(opaque,filepath,'UNSUPPORTED_TEXT',None)
+        historical=copy.deepcopy(opaque.rows[ids[filepath]])
+        historical['clauses']['documentation-vitality'].pop('literalDestinationScan')
+        self.assertFalse(any(r[0]=='documentation-vitality' for r in project(historical,{})))
+        for bad in (None,{},dict(state='EMPTY',eligible=False),dict(state='UNSUPPORTED_TEXT',eligible=0)):
+            historical['clauses']['documentation-vitality']['literalDestinationScan']=bad
+            with self.assertRaisesRegex(ValueError,'[Ll]iteral destination scan'):
+                project(historical,{})
+        from unittest.mock import patch
+        aborted=fixture.base/'interrupted-scorecard'
+        with patch('documentation_observations.link_destinations',side_effect=RuntimeError('analyzer failed')):
+            with self.assertRaisesRegex(RuntimeError,'analyzer failed'):
+                run(fixture.root,initial[0],ledger,aborted,advisory=True)
+        self.assertFalse(aborted.exists())
         lost= bounds_report(opaque)
         self.assertEqual((lost['prior']['eligible'],lost['current']['eligible']), (2,1))
         self.assertEqual((lost['interpretation'],lost['coverageLossCells']),('RECORDED_COVERAGE_LOSS',1))

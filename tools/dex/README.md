@@ -52,10 +52,19 @@ Every existing smoke, test and qualification run should become an opportunity fo
 
 Add `--statement-execution` to the existing `tools/fixtures/run.py run --profile browser` command. Run `dex.py bind-browser-execution --repo . --ledger <ledger> --flow-parser <Acorn> --fixtures <fixture results> --out <external JSON>` to bind the browser reports, served bytes, route declarations and Chromium phases to the ledger. Then pass the JSON as a runtime receipt when preparing cohorts. Use repeatable `--path` options when the profile contains more than 48 distinct scripts. Both binding and replay require the exact lane initialization order and the registered dependency booleans. Runtime receipts record this compact initialization witness alongside the report digest; this does not expand the observed statement population or independently authenticate external report bytes. Unattributed inline or generated code, source-map aliases and other origins remain outside this evidence.
 
+A Markdown scorecard row records `literalDestinationScan` for the bounded
+literal file-link analyzer. EMPTY means zero eligible links in the supported
+syntax. BYTE_LIMIT, SIZE_UNAVAILABLE and UNSUPPORTED_TEXT leave the count
+unknown. Historical rows without this field establish no empty population.
+Bulk guidance keeps the reason alongside any stronger review action.
+Analyzer errors abort scorecard generation. These states confer no admission.
+
 Python opcode evidence ends when the owning `Trace.run` closes, including on
 fixture failure. A worker created inside a nested acquisition may still serve
 the outer one. Surviving callbacks become inert for the closed acquisition.
 Reusing a collector does not attach a new session to a pre-existing thread.
+Only same-thread nesting can own the shared future-thread hook. Concurrent
+owners are refused before starting the competing fixture. Retry after return.
 Join workers before fixture return for full intended evidence. A missing site
 does not establish non-execution. Run the CPython 3.12 regression from
 `tools/dex` with `python -B -m unittest -q test_flow_evidence.Tests.test_worker_outliving_trace_cannot_mutate_closed_or_reused_collector`.

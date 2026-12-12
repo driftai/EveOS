@@ -161,6 +161,25 @@ with ThreadPoolExecutor(max_workers=1) as pool:
     outer.run(nested)
     assert not inner.events and outer.events==trace.events
 
+# A concurrent second owner could leave the first hook installed after
+# out-of-order teardown, or leak its evidence into unrelated new threads.
+with ThreadPoolExecutor(max_workers=1) as pool:
+    outer, competing = Trace([source]), Trace([source])
+    def contend():
+        installed = threading.gettrace()
+        try:
+            pool.submit(competing.run,observe).result(timeout=5)
+        except ValueError as exc:
+            assert 'Concurrent Python trace owners' in str(exc)
+        else:
+            raise AssertionError('worker replaced active trace owner')
+        assert threading.gettrace()==installed and not outer.events and not competing.events
+        pool.submit(observe).result(timeout=5)
+    outer.run(contend)
+    assert outer.events==trace.events and threading.gettrace() is None
+    pool.submit(competing.run,observe).result(timeout=5)
+    assert competing.events==trace.events and threading.gettrace() is None
+
 # A frame already accepted by a collector may still be between opcodes.
 from unittest.mock import patch
 from hashlib import sha256

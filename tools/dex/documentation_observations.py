@@ -397,18 +397,21 @@ def resolve_destination(document, value):
     return destination,fragment
 
 
-def observations(repo, entries, selected=None, *, reference=None):
+def observations(repo, entries, selected=None, *, reference=None, scans=None):
     paths = {entry.path:entry for entry in entries}
     docs = [entry for entry in entries if (selected is None or entry.path in selected)
             and entry.kind=='blob' and entry.mode in ('100644','100755')
             and PurePosixPath(entry.path).suffix.lower()=='.md']
     text = blob_prefixes(repo,docs,limit=CAP,prefix_lines=None)
+    scans = {} if scans is None else scans
     report = {}
     counts = Counter(documents=len(docs),documentsRead=0,unresolvedDocuments=0,
                      documentsWithEligibleLinks=0,eligibleLinks=0,passedLinks=0,failedLinks=0)
     for document in docs:
-        lines = text.get(document.oid,(None,None))[0]
+        lines = text[document.oid][0] if document.size is not None and document.size<=CAP else None
         if lines is None:
+            scans[document.path] = ('SIZE_UNAVAILABLE' if document.size is None else
+                                    'BYTE_LIMIT' if document.size>CAP else 'UNSUPPORTED_TEXT')
             counts['unresolvedDocuments'] += 1
             continue
         counts['documentsRead'] += 1
@@ -425,13 +428,13 @@ def observations(repo, entries, selected=None, *, reference=None):
                 observation['fragment']=fragment
             links.append(observation)
             counts['passedLinks' if result=='PASS' else 'failedLinks'] += 1
+        scans[document.path] = 'MEASURED' if links else 'EMPTY'
         if links:
             counts['documentsWithEligibleLinks'] += 1
             counts['eligibleLinks'] += len(links)
             report[document.path] = dict(unit=UNIT,revision=document.oid,links=links)
     apply_fragments(repo,paths,text,report,counts,document_lines,CAP)
-    totals = dict(counts)
     if reference is not None:
         from markdown_reference_evidence import compare
-        totals['referenceRenderer'] = compare(repo,paths,text,docs,report,reference)
-    return report, totals
+        counts['referenceRenderer'] = compare(repo,paths,text,docs,report,reference)
+    return report, dict(counts)

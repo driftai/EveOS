@@ -346,10 +346,15 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if markdown_reference_pwsh is not None:
         from markdown_renderer import bind_reference
         reference = bind_reference(repo,entries,markdown_reference_pwsh)
-    documents, document_counts = documentation_observations(repo,entries,reference=reference)
+    scans = {}
+    documents, document_counts = documentation_observations(repo,entries,reference=reference,scans=scans)
     fixture_links, fixture_report = fixture_observations(repo,ledger,fixture_binding)
     rows, summary = render(ledger,graph,context,structural_observations(repo,entries),documents,
                            fixture_links,proposed,reviewed,candidates,roles,prior,impacts)
+    for row in rows:
+        if state := scans.get(row['path']):
+            row['clauses']['documentation-vitality']['literalDestinationScan'] = dict(
+                state=state,eligible=len(documents.get(row['path'],{}).get('links',())) if state in ('MEASURED','EMPTY') else None)
     if admission_bindings:
         admitted,receipts = admitted_cohorts(repo,ledger['commit'],ledger_path,parser,admission_bindings,admission_trust)
         apply_admissions(rows,summary,admitted,receipts)

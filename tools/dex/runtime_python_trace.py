@@ -126,7 +126,19 @@ class Trace:
             codes = code_objects(compile(source,filename,'exec',flags=flags,dont_inherit=True))
             self.allowed[normal] = path,{code_key(code):positions(code) for code in codes}
 
+    # threading.settrace is process-wide. Only same-thread nesting has a
+    # well-defined restore order. Waiting here could deadlock a joining fixture.
+    _ownership = threading.RLock()
+
     def run(self, fixture):
+        if not self._ownership.acquire(blocking=False):
+            raise ValueError('Concurrent Python trace owners cannot share the thread hook')
+        try:
+            return self._acquire(fixture)
+        finally:
+            self._ownership.release()
+
+    def _acquire(self, fixture):
         previous, previous_thread = sys.gettrace(),threading.gettrace()
         session = _TraceSession(self)
         active=_OwnedTraceChain.attach(session,previous)
