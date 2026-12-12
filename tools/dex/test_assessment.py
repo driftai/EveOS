@@ -11,7 +11,9 @@ class BootAssetUseTests(unittest.TestCase):
         from types import SimpleNamespace
         from runtime_statement_evidence import COLLECTOR, NODE, NODE_FIXTURES, QUICK_PINS, QUICK_PINS_VM, fixture_files
         entry=NODE_FIXTURES[QUICK_PINS]
-        bound=SimpleNamespace(oid='8e58b6d3cb1bcb3cfaaecdc33d12f8287fe01752')
+        from snapshot import git
+        repo=Path(__file__).resolve().parents[2]
+        bound=SimpleNamespace(oid=git(repo,'hash-object','--path='+entry,entry).decode().strip())
         self.assertEqual(len(QUICK_PINS_VM),8)
         self.assertEqual(fixture_files(QUICK_PINS,{entry:bound}),{entry,COLLECTOR,NODE,*QUICK_PINS_VM})
         with self.assertRaisesRegex(ValueError,'VM manifest owner changed'):

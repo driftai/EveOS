@@ -117,7 +117,8 @@ DEX_TESTS = frozenset('admission_registry advisory assessment awareness bulk_ass
                       'interconnectivity invalidation_boundaries js_measurement ledger ledger_derived_lineage producer_batches qualification_evidence review_pack review_workbench runtime_statement_evidence structural_measurement workbench'.split())
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
-             | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs'})
+             | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
+                'tools/smoke/quick_pins_live_first_context_smoke.js'})
 
 
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):

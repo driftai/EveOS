@@ -68,7 +68,7 @@ def fixture_files(fixture, exact):
         return paths|{COLLECTOR,PYTHON}
     require(fixture in NODE_FIXTURES,'Runtime evidence requires a registered fixture')
     if fixture==QUICK_PINS:
-        require(getattr(exact.get(NODE_FIXTURES[fixture]),'oid',None)=='8e58b6d3cb1bcb3cfaaecdc33d12f8287fe01752','Quick Pins VM manifest owner changed')
+        require(getattr(exact.get(NODE_FIXTURES[fixture]),'oid',None)=='b06317211142116c4f833b71f556c078e447e3de','Quick Pins VM manifest owner changed')
         return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*QUICK_PINS_VM}
     fixture = NODE_LAUNCH_FAILURES.get(fixture,(fixture,None))[0]
     return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),

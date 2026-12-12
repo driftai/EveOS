@@ -99,4 +99,19 @@ const activePins = windowObject.EveQuickPins.getActiveDockPins({
 assert(activePins.length === 1, 'Card-scoped bookmark pin should be visible from live context without reload');
 assert(activePins[0].label === 'Live Link', 'Dock label should come from the live bookmark');
 
+// Model-only control: a shared raw ID does not collapse different target types.
+const pinModel = windowObject.EveQuickPins._core;
+const sharedTarget = pinModel.buildCardTargetId('fixture-workspace', 'fixture-category');
+const typedTargets = [
+    { id: 'typed-bookmark', targetType: 'bookmark', targetId: sharedTarget, order: 0 },
+    { id: 'typed-card', targetType: 'card', targetId: sharedTarget, order: 1 },
+    { id: 'duplicate-card', targetType: 'card', targetId: sharedTarget, order: 2 }
+];
+const normalizedTypes = pinModel.normalizePins(typedTargets);
+assert(normalizedTypes.length === 2
+    && normalizedTypes[0].id === 'typed-bookmark' && normalizedTypes[0].targetType === 'bookmark'
+    && normalizedTypes[1].id === 'typed-card' && normalizedTypes[1].targetType === 'card'
+    && normalizedTypes.every((entry) => entry.targetId === sharedTarget),
+'Quick Pins normalization should preserve distinct typed targets and deduplicate the same typed target');
+
 console.log('QUICK_PINS_LIVE_FIRST_CONTEXT_SMOKE_OK');
