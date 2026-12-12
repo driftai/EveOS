@@ -43,6 +43,29 @@ def fixture(root):
 
 
 class Tests(unittest.TestCase):
+    def test_written_sibling_reexport_requires_one_intact_binding_at_both_ends(self):
+        from flow_evidence import written_reexports, written_target_assertions
+        path=Path('tools/owner.py')
+        peer='tools/impl.py'
+        test=(b'import unittest\nfrom owner import check\nclass Suite(unittest.TestCase):\n'
+              b'    def test_case(self):\n        self.assertEqual(list(check()), [])\n')
+        owner=b'from impl import check\n'
+        impl=b'def check(): return []\n'
+        graph={peer:dict(mode='100644',oid='peer')}
+        def probe(source=owner,body=impl,paths=graph,size=len(impl)):
+            lookup=written_reexports(source,path,paths,{peer:size},lambda oid:body)
+            return written_target_assertions(source,test,'owner',reexport=lookup)
+        self.assertEqual(written_target_assertions(owner,test,'owner'),())
+        self.assertEqual(len(probe()),1)
+        for change in (b'check=other\n',b'del check\n',b'from another import check\n',b'from x import *\n'):
+            self.assertFalse(probe(owner+change))
+            self.assertFalse(probe(body=impl+change))
+        for source in (b'from impl import other as check',b'if cond: from impl import check',b'from .impl import check'):
+            self.assertFalse(probe(source))
+        self.assertFalse(probe(body=b'from deeper import check'))
+        self.assertFalse(probe(paths={**graph,'impl.py':graph[peer]}))
+        self.assertFalse(probe(size=262145))
+
     def test_on_real_policy_input_abort_simple_assignment_enters_but_successor_is_unobserved(self):
         import ast
         from cell_review_policy import read_json

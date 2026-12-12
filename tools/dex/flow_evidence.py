@@ -68,7 +68,67 @@ def written_local_result_operands(tree, cases):
     return operands
 
 
-def written_target_assertions(owner_raw, test_raw, module):
+def written_reexports(owner_raw, path, exact, sizes, read):
+    """Resolve a single unaliased sibling import on demand, without executing it."""
+    import ast
+    import copy
+    from functools import lru_cache
+    from pathlib import PurePosixPath
+    from advisory_source import written_python_function
+    from relationships import python_binding_obscured, resolve
+
+    try:
+        tree=ast.parse(owner_raw.decode('utf-8-sig'))
+    except (ValueError,SyntaxError,UnicodeError,RecursionError):
+        return lambda name: None
+    path=PurePosixPath(path)
+    siblings={}
+    for node in tree.body:
+        if (isinstance(node,ast.ImportFrom) and not node.level and node.module
+                and node.module.isidentifier() and node.module!=path.stem):
+            for alias in node.names:
+                if alias.asname is None and alias.name!='*':
+                    siblings[alias.name]=node
+    sources={}
+
+    @lru_cache(maxsize=64)
+    def lookup(name):
+        node=siblings.get(name)
+        if (node is None or any(a.name=='*' for a in node.names)
+                or sum((a.asname or a.name)==name for a in node.names)!=1
+                or python_binding_obscured(tree,name,node)):
+            return None
+        target=str(path.with_name(node.module+'.py'))
+        if (resolve(exact,str(path),node.module)!=[target]
+                or exact[target].get('mode') not in ('100644','100755')
+                or sizes.get(target,262145)>262144):
+            return None
+        if target not in sources:
+            if len(sources)>=8:
+                return None
+            raw=read(exact[target]['oid'])
+            try:
+                text=raw.decode('utf-8-sig')
+                module=ast.parse(text)
+            except (ValueError,SyntaxError,UnicodeError,RecursionError):
+                return None
+            sources[target]=text,module
+        text,module=sources[target]
+        if not written_python_function(text,name):
+            return None
+        # Ignore only the selected definition's own binding, never other stores.
+        definition=next(n for n in module.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name==name)
+        remaining=ast.Module(body=[n for n in module.body if n is not definition],type_ignores=[])
+        body=copy.copy(definition)
+        body.name=''
+        if python_binding_obscured(remaining,name) or python_binding_obscured(body,name):
+            return None
+        return target,node.lineno,definition.lineno
+
+    return lookup
+
+
+def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     """Attribute only an exact written actual operand, never execution or sensitivity."""
     import ast
     from advisory_source import written_python_function, written_unittest_assertion
@@ -116,7 +176,8 @@ def written_target_assertions(owner_raw, test_raw, module):
         context=written_rejection_operand if exception else None
         proof=written_unittest_assertion(source,test,line,lines[line-1].strip(),context_operand=context)
         assertion=proof['assertion'] if proof else None
-        if (assertion in checks or exception and assertion==f'assertRaises({exception})') and written_python_function(owner,symbol):
+        if (assertion in checks or exception and assertion==f'assertRaises({exception})') and (
+                written_python_function(owner,symbol) or reexport and reexport(symbol)):
             group=facts[3 if materializer and materializer.startswith('local ') else 2 if materializer else bool(exception)]
             if len(group)<8:
                 group.append((test,symbol,line,f'{assertion} via {materializer}' if materializer else assertion,import_line,call_line,column))

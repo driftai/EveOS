@@ -109,7 +109,8 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
     from pathlib import PurePosixPath
     from snapshot import git
     from relationships import resolve
-    from flow_evidence import written_target_assertions
+    from flow_evidence import written_reexports, written_target_assertions
+    dependencies=set()
 
     path=PurePosixPath(row['path'])
     if (path.suffix!='.py' or not hasattr(source,'arguments') or not hasattr(view,'relationship_rows')
@@ -139,7 +140,9 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             for anchor in anchors:
                 source.verify_policy(anchor)
             owner_raw=git(repo,'cat-file','blob',original['oid'])
-        for case,symbol,line,assertion,import_line,call_line,column in written_target_assertions(owner_raw,git(repo,'cat-file','blob',obj['oid']),path.stem):
+            lookup=written_reexports(owner_raw,path,exact,blob_sizes,lambda oid:git(repo,'cat-file','blob',oid))
+        facts=written_target_assertions(owner_raw,git(repo,'cat-file','blob',obj['oid']),path.stem,reexport=lookup)
+        for case,symbol,line,assertion,import_line,call_line,column in facts:
             rejected=assertion.startswith('assertRaises(')
             projection=assertion.partition(' via ')[2]
             local=projection.startswith('local ')
@@ -162,16 +165,25 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
                 label=f'Verify {case} at line {line} directly checks the result of {symbol}.'
                 limits='Execution, effect and wider coverage remain unverified.'
                 relationship='directly uses the result of'
+            via=lookup(symbol)
+            if via:
+                target,origin,definition=via
+                label+=f' Via re-export at line {origin}.'
+                limits=f'Written sibling definition {target}:{definition}. '+limits
+                if len(target)>120:
+                    continue
             if len(label)>240 or any(unit[:2]==(str(test),label) for unit in subjects.values()):
                 continue
+            if via:
+                dependencies.add(target)
             counts[kind]+=1
             key=f'written-target-{kind}-{counts[kind]}'
             subjects[key]=(str(test),label,observation('PASS',
                 f'Written {assertion} {relationship} {symbol}; import line {import_line}; '
                 f'call line {call_line}, UTF-8 column {column+1}. {limits}'))
             if all(count==8 for count in counts.values()):
-                return subjects,anchors
-    return subjects,anchors if subjects else ()
+                return subjects,(*anchors,*sorted(dependencies))
+    return subjects,(*anchors,*sorted(dependencies)) if subjects else ()
 
 
 def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_binding, *, descriptor, mapping_binding=None, target=None):

@@ -285,3 +285,11 @@ direct exclusion groups and guarded module declarations. Delegated producer opti
 require both reviewed sources and bind the helper as a policy input. Recheck both
 owners before renewing their pins. These partial observations cannot establish
 absence, successful execution or semantic accuracy.
+
+Python Test Vitality can follow one unconditional, unaliased sibling re-export
+when an existing written assertion names the public import. The producer records
+the forwarding line, definition line and additional source dependency. It inspects
+at most eight regular sibling sources up to 256 KiB each. Ambiguous paths,
+shadowing, decorated definitions and further hops stay unresolved. This checks
+source relationships only. To exercise the controls with DEX_TEST_PARSER set,
+run `py -3.12 -B -m unittest discover -s tools/dex -p test_flow_evidence.py -q`.
