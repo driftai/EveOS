@@ -349,5 +349,54 @@ def exact_admission_review(test, scope, packet, review_dir, ledger_path, scope_d
     return review, approvals, exercise
 
 
+class AssetEngineeringEvidence(unittest.TestCase):
+    def test_raw_seal_precedes_unique_marker_and_historical_reports_get_no_credit(self):
+        from manifest_observations import asset_audit_receipt, sealed_asset_count
+        good=b'preceding\r\nRUNTIME_ASSET_VERSIONS_OK (3 assets checked)\n'
+        self.assertEqual(sealed_asset_count(good,sha(good)),3)
+        for raw in (good.replace(b'\r\n',b'\n'),good+good,b'invalid'):
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                sealed_asset_count(raw,sha(good))
+        for raw in (good+good,b'',b'prefix '+good.splitlines()[1],good+b'RUNTIME_ASSET_VERSIONS_FAILED'):
+            with self.assertRaisesRegex(ValueError,'one exact'):
+                sealed_asset_count(raw,sha(raw))
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            directory=root/'data/runtime/smoke-results/timed-qualification/affected-test'
+            directory.mkdir(parents=True)
+            path=directory/'report.json'
+            log=directory/'guardrails.log'
+            log.write_bytes(good)
+            guard=dict(qualificationNpmScript='test:guardrails:shared',log=str(log.relative_to(root)))
+            self.assertIsNone(asset_audit_receipt(root,'HEAD',path,guard))
+            guard['logSha256']=sha(good)
+            release=dict(guard,qualificationNpmScript='test:guardrails')
+            self.assertIsNone(asset_audit_receipt(root,'HEAD',path,release))
+            with self.assertRaisesRegex(ValueError,'another run'):
+                asset_audit_receipt(root,'HEAD',path,dict(guard,log='../guardrails.log'))
+            log.write_bytes(good+b' ')
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                asset_audit_receipt(root,'HEAD',path,guard)
+
+    def test_checked_relationships_need_applicable_exact_ordered_membership(self):
+        from manifest_observations import checked_relationships
+        p,a,b='boot.js','a.js','b.css'
+        known={p:dict(assets=(a,b))}
+        objects={p:'1'*40,a:'2'*40,b:'3'*40}
+        literals=[[0,a,a],[7,b,b]]
+        data=dict(rows=[[p,literals]],graph=[[p,[a,b]],[a,[]],[b,[]]],reachable=[p,a,b])
+        def check(d=data,oids=objects,n=3):
+            return checked_relationships(d,known,oids,n)
+        result=check()
+        self.assertEqual((result['checked'],result['skipped']),(2,0))
+        self.assertNotEqual(result['declarations'],check(oids={**objects,a:'4'*40})['declarations'])
+        with self.assertRaises(ValueError):
+            check(n=4)
+        for changed in (dict(rows=[]),dict(rows=[[p,literals[::-1]]]),dict(rows=[[p,literals[:1]]]),
+                        dict(reachable=[p,a]),dict(graph=[[p,[a]],[a,[]],[b,[]]])):
+            with self.assertRaises(ValueError):
+                check(dict(data,**changed))
+
+
 if __name__=='__main__':
     unittest.main()

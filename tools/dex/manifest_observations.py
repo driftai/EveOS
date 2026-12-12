@@ -339,3 +339,96 @@ def manifest_file_subjects(path, kind, source, observation):
         subjects[key]=(consumers[owner][0], f"Check the bounded reader responsibility for {fields}.",
                        observation('PASS',usage))
     return subjects,(POLICY,*(anchor for anchor,_ in consumers))
+
+
+# Reviewed owners of the read-only command, version applicability and graph.
+# A changed owner needs review before the same attribution can be made.
+AUDIT_INPUTS = {
+    'package.json':'4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
+    'tools/audit/runtime-asset-graph.js':'6cfdf7657bafd89cc0d37b0e43ff7e606f71ea85',
+    'tools/audit/sync-runtime-asset-versions.js':'d43094b358f5ccb8a8fb5ba206714beae8b9ed03',
+    'tools/qualification/eveos_timed_qualification_execution.py':'128ab1d18da91f81f141322ca51e181c8b67f1f7',
+}
+
+# Query only the graph owner. Never execute the version audit here.
+GRAPH_QUERY = """
+const a = require('./tools/audit/runtime-asset-graph.js');
+const paths = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const {graph, reachable} = a.buildReachabilityGraph();
+const rows = paths.map(p => [p, a.collectAssetLiterals(a.read(p)).map(l =>
+    [l.valueStart, l.value, a.resolveReference(p, l.value)])]);
+process.stdout.write(JSON.stringify({graph:[...graph], reachable:[...reachable], rows}));
+"""
+
+
+def sealed_asset_count(raw, digest):
+    from cell_review import require, sha
+    require(sha(raw)==digest, 'Shared guardrails log digest differs')
+    markers=[line for line in raw.splitlines() if b'RUNTIME_ASSET_VERSIONS_' in line]
+    match=len(markers)==1 and re.fullmatch(rb'RUNTIME_ASSET_VERSIONS_OK \(([1-9][0-9]{0,7}) assets checked\)',markers[0])
+    require(match,'Expected one exact asset-version success marker')
+    return int(match[1])
+
+
+def checked_relationships(data, known, objects, count):
+    from pathlib import PurePosixPath
+    from cell_review import canonical, require, sha
+    graph, reachable, rows = data['graph'], set(data['reachable']), data['rows']
+    nodes={path for path,_ in graph}
+    require(len(nodes)==len(graph)==count and nodes<=reachable<=objects.keys()
+            and all(set(edges)<=reachable for _,edges in graph),'Asset graph extent differs')
+    require(known and len(rows)==len(known) and {p for p,_ in rows}==known.keys()<=nodes,
+            'Declaration inventory differs from checked graph')
+    def digest(items):
+        return sha(canonical(items).rstrip(b'\n'))
+    declarations=[]
+    edges=dict(graph)
+    for path, literals in rows:
+        targets=[target for _,_,target in literals]
+        require(targets and tuple(targets)==tuple(known[path]['assets']) and sorted(set(targets))==edges[path]
+                and all(t in reachable and PurePosixPath(t).suffix.lower() in ('.js','.mjs','.css') for t in targets),
+                'Declaration references differ from versioned graph targets')
+        checked=[[offset,value,target,objects[target]] for offset,value,target in literals]
+        declarations.append(dict(path=path,revision=objects[path],checked=len(checked),
+                                 relationshipsSha256=digest(checked)))
+    return dict(transformed=count,reachable=len(reachable),declarations=declarations,
+                graphSha256=digest([[p,objects[p],refs] for p,refs in sorted(graph)]),
+                checked=sum(d['checked'] for d in declarations),skipped=0)
+
+
+def asset_audit_receipt(repo, head, report_path, guard):
+    """Only called after verified affected selection, on the installed clean snapshot."""
+    import os
+    import subprocess
+    import json
+    from cell_review import canonical, read_bounded, require
+    from snapshot import git, snapshot
+
+    if guard.get('qualificationNpmScript')!='test:guardrails:shared' or 'logSha256' not in guard:
+        return None
+    log=report_path.absolute().with_name('guardrails.log')
+    root=repo.resolve()
+    if (report_path.name!='report.json' or log.parent.parent!=root/'data/runtime/smoke-results/timed-qualification'
+            or not log.parent.name.startswith('affected-') or not log.exists()):
+        return None
+    require(guard.get('log')==str(log.relative_to(root)),'Guardrails log belongs to another run')
+    count=sealed_asset_count(read_bounded(log),guard['logSha256'])
+    commit,_,entries=snapshot(root)
+    objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
+    if commit!=head or any(objects.get(p)!=oid for p,oid in AUDIT_INPUTS.items()):
+        return None
+    for p in AUDIT_INPUTS:
+        require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'),
+                'Asset audit owner differs from Git')
+    scripts=json.loads(git(root,'show',head+':package.json'))['scripts']
+    require(scripts['test:guardrails:shared'].split(' && ').count('npm run --silent audit:asset-versions')==1
+            and scripts['audit:asset-versions']=='node tools/audit/sync-runtime-asset-versions.js',
+            'Shared audit command differs')
+    known=inventory(root,entries,{e.path:dict(mode=e.mode,oid=e.oid) for e in entries})
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(('GIT_','NODE_'))}
+    data=json.loads(subprocess.check_output(['node','-e',GRAPH_QUERY],input=canonical(sorted(known)),
+                                            cwd=root,env=env,timeout=60))
+    require(git(root,'rev-parse','HEAD').strip()==head.encode() and not git(root,'status','--porcelain','-z'),
+            'Source changed during asset attribution')
+    return dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
+                inputs=AUDIT_INPUTS,**checked_relationships(data,known,objects,count))

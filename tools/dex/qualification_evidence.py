@@ -48,7 +48,7 @@ def registered_dependencies(policy, exact):
     return paths
 
 
-def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
+def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, report_path=None):
     from cohort_packet import RELEASE_MANIFEST, qualified_release
     head,tree=ledger['commit'],ledger['tree']
     manifest=json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'))
@@ -92,6 +92,10 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None):
                 outcome['commandAttestation']='BOUND_RECORDED_LOGICAL_COMMAND' if witness else 'UNVERIFIED_REPORT_COMMAND'
                 if witness:
                     outcome['commandEvidence']=witness
+                    if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
+                        from manifest_observations import asset_audit_receipt
+                        if audit:=asset_audit_receipt(repo,head,report_path,report['gates'][0]):
+                            outcome['assetVersionAudit']=audit
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
 
@@ -100,7 +104,7 @@ def gate_results(repo, ledger, binding, *, engineering=None):
     path,pin=binding
     raw=read_bounded(path.absolute())
     require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
-    return parse_report(repo,ledger,raw,engineering=engineering)
+    return parse_report(repo,ledger,raw,engineering=engineering,report_path=path)
 
 
 def verify_origin(doc, gate_data, policies):
