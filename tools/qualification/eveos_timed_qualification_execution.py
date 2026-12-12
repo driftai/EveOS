@@ -86,11 +86,11 @@ def nested_reports(directory):
     reports, directory = [], directory.absolute()
     try:
         paths = sorted(directory.glob('*.json')) if directory.resolve() == directory else []
-    except OSError:
+    except (OSError, RuntimeError):
         return reports
     for path in paths[:64]:
         try:
-            if path.resolve().parent != directory or path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
+            if path.is_symlink() or path.resolve().parent != directory or path.stat().st_size > 2 * 1024 * 1024:
                 continue
             data = json.loads(path.read_text(encoding='utf-8'))
             rows = data.get('results') if isinstance(data, dict) else None
@@ -99,7 +99,7 @@ def nested_reports(directory):
                             and type(row.get('seconds')) in (int, float) for row in rows)):
                 reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
                                 'totalSeconds': data.get('totalSeconds'), 'results': rows})
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             continue
     return reports
 

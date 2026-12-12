@@ -72,7 +72,7 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
             }))
         };
         const timed = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
-        if (timed) publishOwnedReport(root, timed, name, report);
+        if (timed !== undefined) publishOwnedReport(root, timed, name, report);
         else {
             fs.mkdirSync(directory, { recursive: true });
             fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));

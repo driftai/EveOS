@@ -302,9 +302,11 @@ const {createQuietChildSuite}=require(p.join(root,'tools/smoke/helpers/quiet_chi
 const run=()=>createQuietChildSuite({root,name,artifactDirectory:fallback}).finish('OWNER_CONTROL');
 run(); run();
 fs.writeFileSync(p.join(dir,'malformed.json'), '{');
-process.env.EVEOS_TIMED_CHILD_REPORT_DIR=fallback;
-run();
-assert.ok(!fs.existsSync(p.join(fallback,'latest.json')));
+for (const destination of [fallback,'']) {
+  process.env.EVEOS_TIMED_CHILD_REPORT_DIR=destination;
+  run();
+  assert.ok(!fs.existsSync(p.join(fallback,'latest.json')));
+}
 delete process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
 createQuietChildSuite({root,name:'standalone',artifactDirectory:fallback}).finish('STANDALONE_CONTROL');
 '''
