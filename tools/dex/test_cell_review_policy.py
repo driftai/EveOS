@@ -104,6 +104,8 @@ class PinnedReviewContract(unittest.TestCase):
         self.assertEqual({k:v['result'] for k,v in result.items()},{'first-party-size':'FAIL','owner-boundary':'UNKNOWN'})
         with self.assertRaisesRegex(ValueError,'native evaluator'):
             bind_population(dict(proposed,observations={'first-party-size':dict(result='PASS')}),population)
+        with self.assertRaisesRegex(ValueError,'contradicts native deterministic evidence'):
+            bind_population(dict(proposed,observations={'first-party-size':dict(result='PASS')}),dict(population,nativeOnly=[]))
         with self.assertRaisesRegex(ValueError,'shadows'):
             evaluator.structural_contracts(owner,{'first-party-size':subjects['owner-boundary']},criteria)
         evaluator.structural = lambda path:evaluator.held('first-party-physical-line-limit','No exact size')

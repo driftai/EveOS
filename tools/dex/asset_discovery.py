@@ -161,5 +161,17 @@ def written_boot_registration_continuity(repo, before, after):
     prior,current=read(old[ENTRY_PAGE]),read(new[ENTRY_PAGE])
     if not prior or current is None:
         return dict(state='WRITTEN_BOOT_PAGE_UNAVAILABLE',wholeAssessmentCarried=False)
+
+    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
+    evaluators=('tools/dex/advisory_query.py','tools/dex/asset_discovery.py','tools/dex/manifest_observations.py')
+    try:
+        records = git(repo,'ls-tree','-z',after,'--',*evaluators).decode().split('\0')
+        pins = {path:dict(mode=mode,oid=oid) for head,path in
+                (item.split('\t',1) for item in records if item)
+                for mode,kind,oid in [head.split()] if kind=='blob'}
+        for name in evaluators:
+            require_evaluator(repo,pins,name)
+    except PopulationEvaluatorUnavailable:
+        return dict(state='EXACT_BOOT_EVALUATOR_UNAVAILABLE',wholeAssessmentCarried=False)
     return dict(written_boot_registration_delta(prior,current,roster,set(new)),
-                predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1])
+                predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1],evaluatorPins=pins)
