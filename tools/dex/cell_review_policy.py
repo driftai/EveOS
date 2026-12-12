@@ -133,6 +133,21 @@ def load_review(directory, review_digest, authority_file, authority_digest):
     return scope,review,witnesses
 
 
+def documentation_corpus_pin(exact):
+    return sha(canonical({p:obj for p,obj in exact.items()
+                          if obj['mode'] in ('100644','100755') and p.lower().endswith('.md')}))
+
+
+def documentation_corpus_status(basis, exact):
+    require(isinstance(basis,dict) and set(basis)=={'receiptSha256','objectsSha256'}
+            and all(isinstance(x,str) and HEX.fullmatch(x) for x in basis.values()),
+            'Invalid documentation discovery corpus binding')
+    current=documentation_corpus_pin(exact)
+    return dict(state='MATCH' if current==basis['objectsSha256'] else 'RECHECK_REQUIRED',
+                expected=basis['objectsSha256'],current=current,receiptSha256=basis['receiptSha256'],
+                wholeAssessmentCarried=False)
+
+
 def index_scopes(scope, records, exact, measured_scopes):
     from ledger import valid_path
     by_cell = {}
@@ -145,6 +160,9 @@ def index_scopes(scope, records, exact, measured_scopes):
         require(isinstance(deps,dict) and row['analyzer'] in deps and deps.get(cell['path'])==exact[cell['path']]
                 and all(exact.get(path)==object_id and path in exact for path,object_id in deps.items()),
                 'Scope includes stale or incomplete dependency evidence')
+        if 'documentationCorpus' in row:
+            require(kind=='documentation-vitality' and documentation_corpus_status(row['documentationCorpus'],exact)['state']=='MATCH',
+                    'Documentation discovery corpus differs from the exact source')
         absent = row.get('absentPaths', [])
         require(isinstance(absent,list) and len(absent)<=MAX_UNITS
                 and all(valid_path(path) and path not in exact for path in absent)

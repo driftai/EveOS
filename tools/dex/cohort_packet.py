@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
-from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope
+from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
 from scorecard import exact_ledger
 from snapshot import git, snapshot
@@ -194,6 +194,10 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
             scope = dict(id=cell['id'],kind=kind,applicability=applicable,units=units,
                          unit=method,analyzer=POLICY[0],
                          dependencies={anchor:exact[anchor] for anchor in sorted({*policy_paths,path,*sources,*extra,*fixture_inputs})})
+            if 'documentationCorpus' in proposed:
+                scope['documentationCorpus']=proposed['documentationCorpus']
+                require(kind=='documentation-vitality' and documentation_corpus_status(scope['documentationCorpus'],exact)['state']=='MATCH',
+                        'Documentation corpus requires exact current binding')
             if bounded:
                 source.verify_policy(ADAPTER)
                 scope['dependencies'][ADAPTER]=exact[ADAPTER]
@@ -358,6 +362,7 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
         result = dict(id=row['id'],kind=row['kind'],changedDependencies=changed,
                       gitEvidence='CHANGED' if changed else 'EXACT_OBJECTS_REUSABLE',
                       semanticAssessment='STALE_CLOSURE_UNPROVEN')
+        if 'documentationCorpus' in row: result['documentationDiscoveryContinuity']=documentation_corpus_status(row['documentationCorpus'],exact)
         cell = cells.get(row['id'],{})
         path = cell.get('path')
         if (path and row['kind']=='dead-code' and row['applicability']=='not-applicable'

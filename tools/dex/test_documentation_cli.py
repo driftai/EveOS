@@ -172,6 +172,20 @@ class DocumentationCLI(unittest.TestCase):
         moved=result(dict(pins,**{own:'another'}))
         self.assertEqual(moved['changedClaimDependencies'],[own])
 
+    def test_documentation_discovery_corpus_rejects_additions_and_changes_not_runtime_drift(self):
+        from cell_review_policy import documentation_corpus_pin,documentation_corpus_status
+        exact={'docs/a.md':dict(mode='100644',oid='1'*40),'x.js':dict(mode='100644',oid='2'*40)}
+        basis=dict(receiptSha256='3'*64,objectsSha256=documentation_corpus_pin(exact))
+        self.assertEqual(documentation_corpus_status(basis,exact)['state'],'MATCH')
+        self.assertEqual(documentation_corpus_status(basis,{**exact,'x.js':dict(mode='100644',oid='3'*40)})['state'],'MATCH')
+        for revised in ({**exact,'docs/b.md':dict(mode='100644',oid='1'*40)}, {'x.js':exact['x.js']},
+                        {**exact,'docs/a.md':dict(mode='100644',oid='4'*40)}):
+            r=documentation_corpus_status(basis,revised)
+            self.assertEqual(r['state'],'RECHECK_REQUIRED')
+            self.assertFalse(r['wholeAssessmentCarried'])
+        with self.assertRaisesRegex(ValueError,'Invalid documentation'):
+            documentation_corpus_status(dict(basis,receiptSha256='invalid'),exact)
+
     def test_current_boot_continuity_rechecks_only_bounded_technical_premises(self):
         from markdown_reference_evidence import classify_boot_guide_continuity
         from manifest_observations import POLICY
