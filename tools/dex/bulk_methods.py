@@ -174,12 +174,36 @@ def scoped_next_evidence(row, pending):
                  'SIZE_UNAVAILABLE':'Recover the exact source size before scanning literal destinations.',
                  'UNSUPPORTED_TEXT':'Inspect encoding or binary content before assessing literal destinations.'}
         state=scan['state']
-        observed=doc.get('reproducibleObservation',{}).get('eligible')
-        require((state=='MEASURED' and type(observed) is int and observed>0 and scan['eligible']==observed)
-                or (state in actions and 'reproducibleObservation' not in doc and scan['eligible']==(0 if state=='EMPTY' else None)),
+        observation=doc.get('reproducibleObservation',{})
+        measured=state=='MEASURED'
+        population=row['advisory']['populations'].get('tracked-markdown-destinations')
+        rendered=None
+        if not measured:
+            require('tracked-markdown-fragments' not in row['advisory']['populations'],
+                    'Literal destination scan has unbound fragment outcomes')
+        if 'reproducibleObservation' in doc:
+            require(isinstance(observation,dict) and observation.get('unit')==UNIT
+                    and observation.get('revision')==row['revision'],'Literal destination scan source differs')
+            observed,failed=observation.get('eligible'),observation.get('failed')
+            require(type(observed) is int and type(failed) is int and 0<=failed<=observed
+                    and observed==scan['eligible'] and population==dict(beneficial=observed-failed,adverse=failed),
+                    'Literal destination scan population differs')
+            rendered=observation.get('renderedFileLinks')
+            if 'renderedFileLinks' in observation:
+                require(isinstance(rendered,dict) and bool(rendered) and rendered.keys()<={'PASS','FAIL','UNASSESSED'}
+                        and all(type(n) is int and n>0 for n in rendered.values()),'Literal destination scan renderer mismatch')
+            require((state=='EMPTY' and rendered) or (measured and observed>0),'Literal destination scan state differs')
+        else:
+            require(not measured and population is None,'Literal destination scan has unbound outcomes')
+        require(measured or (state in actions and scan['eligible']==(0 if state=='EMPTY' else None)),
                 'Literal destination scan differs from scorecard evidence')
         if state in actions:
-            advice.setdefault(kind,dict(kind='LITERAL_DESTINATION_SCAN',action=actions[state]))['literalDestinationScan']=scan
+            item=advice.setdefault(kind,dict(kind='LITERAL_DESTINATION_SCAN',action=actions[state]))
+            item['literalDestinationScan']=scan
+        if rendered:
+            item=advice.setdefault(kind,dict(kind='RENDERED_FILE_LINKS',
+                action='Review rendered links separately from literal links and verify document accuracy.'))
+            item['renderedFileLinks']=rendered
     return advice
 
 

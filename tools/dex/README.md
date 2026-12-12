@@ -57,6 +57,9 @@ literal file-link analyzer. EMPTY means zero eligible links in the supported
 syntax. BYTE_LIMIT, SIZE_UNAVAILABLE and UNSUPPORTED_TEXT leave the count
 unknown. Historical rows without this field establish no empty population.
 Bulk guidance keeps the reason alongside any stronger review action.
+With the optional reference renderer, renderedFileLinks stays separate
+from literal populations. A rendered link inside a blockquote may coexist
+with an EMPTY literal scan. Bulk rejects inconsistent literal counts.
 Analyzer errors abort scorecard generation. These states confer no admission.
 
 Python opcode evidence ends when the owning `Trace.run` closes, including on

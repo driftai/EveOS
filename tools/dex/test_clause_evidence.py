@@ -56,6 +56,9 @@ class Tests(unittest.TestCase):
         original=b'# Guide\n[Missing target](./not-present.md)\n'
         fixture.write('docs/README.md',b'# Guide\n[Existing target](../tools/demo/a.js)\n')
         from documentation_observations import CAP
+        from unittest.mock import patch
+        quoted='docs/quoted.md'
+        fixture.write(quoted,b'> [Guide](README.md)')
         fixture.write('docs/empty.md',b'# No literal links')
         fixture.write('docs/over.md',b'x'*(CAP+1))
         fixture.write(filepath,original)
@@ -64,7 +67,11 @@ class Tests(unittest.TestCase):
         ids={e.path:str(uuid.uuid4()) for e in initial[2]}
         ledger=fixture.base/'coverage-ledger.json'; ledger.write_bytes(canonical(seed(*initial,ids)))
         before=fixture.base/'before-coverage'
-        run(fixture.root,initial[0],ledger,before,advisory=True)
+        def render_quote(bodies):
+            self.assertIn(quoted,bodies)
+            return {},{quoted:['README.md'],filepath:['not-present.md']},{}
+        with patch('markdown_renderer.bind_reference',return_value=render_quote):
+            run(fixture.root,initial[0],ledger,before,advisory=True,markdown_reference_pwsh='fixture')
         prior=View(fixture.root,initial[0],before)
 
         def advance(path,previous):
@@ -109,7 +116,27 @@ class Tests(unittest.TestCase):
             historical['clauses']['documentation-vitality']['literalDestinationScan']=bad
             with self.assertRaisesRegex(ValueError,'[Ll]iteral destination scan'):
                 project(historical,{})
-        from unittest.mock import patch
+        rendered=copy.deepcopy(prior.rows[ids[quoted]])
+        record,=[r for r in project(rendered,{}) if r[0]=='documentation-vitality']
+        self.assertEqual(record[1:3],('UNRESOLVED',0))
+        guidance=json.loads(record[-1])['nextEvidence']
+        self.assertEqual(guidance['literalDestinationScan'],dict(state='EMPTY',eligible=0))
+        self.assertEqual(guidance['renderedFileLinks'],{'PASS':1})
+        mixed,=[r for r in project(prior.rows[ids[filepath]],{}) if r[0]=='documentation-vitality']
+        self.assertEqual(mixed[1:3],('BOUNDED_FINDING',1))
+        self.assertEqual(json.loads(mixed[-1])['nextEvidence']['renderedFileLinks'],{'FAIL':1})
+        with patch.dict(rendered['advisory']['populations'],{'tracked-markdown-fragments':{'beneficial':1}}):
+            with self.assertRaisesRegex(ValueError,'unbound fragment'):
+                project(rendered,{})
+        observation=rendered['clauses']['documentation-vitality']['reproducibleObservation']
+        for bad in ({'eligible':1},{'failed':1},{'renderedFileLinks':{'PASS':True}}):
+            with patch.dict(observation,bad),self.assertRaisesRegex(ValueError,'Literal destination scan'):
+                project(rendered,{})
+        for path in (quoted,'docs/empty.md',filepath):
+            forged=copy.deepcopy(prior.rows[ids[path]])
+            forged['advisory']['populations']['tracked-markdown-destinations']={'beneficial':1,'adverse':0}
+            with self.assertRaisesRegex(ValueError,'Literal destination scan'):
+                project(forged,{})
         aborted=fixture.base/'interrupted-scorecard'
         with patch('documentation_observations.link_destinations',side_effect=RuntimeError('analyzer failed')):
             with self.assertRaisesRegex(RuntimeError,'analyzer failed'):
