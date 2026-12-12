@@ -138,22 +138,22 @@ class TimedQualificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='eveos-asset-selection-') as folder:
             root = pathlib.Path(folder)
             file = root/'EveOS.html'
-
             def git(*args):
                 subprocess.run(['git', *args], cwd=root, capture_output=True, check=True)
-
             git('init')
-            original = b'<script src="js/boot.js?v=deadbeef1234"></script>\n'
+            original = b''.join(b'<script src="js/%s.js?v=deadbeef1234"></script>\n' % name for name in (b'boot', b'feature'))
             file.write_bytes(original)
             git('add', '--', file.name)
             git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                 '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-m', 'fixture')
-            file.write_bytes(original.replace(b'deadbeef1234',b'cafe12345678'))
+            version_only = original.replace(b'deadbeef1234', b'cafe12345678')
+            file.write_bytes(version_only)
             self.assertEqual(runner.synchronized_asset_references('HEAD',[file.name],root),{file.name})
-            file.write_bytes(original.replace(b'boot.js',b'other.js'))
-            git('add','--',file.name)
-            file.write_bytes(original.replace(b'deadbeef1234',b'cafe12345678'))
-            self.assertFalse(runner.synchronized_asset_references('HEAD',[file.name],root))
+            for structural in (original.replace(b'boot.js', b'other.js'), b''.join(reversed(original.splitlines(True)))):
+                file.write_bytes(structural)
+                git('add','--',file.name)
+                file.write_bytes(version_only)
+                self.assertFalse(runner.synchronized_asset_references('HEAD',[file.name],root))
 
     def test_known_dex_changes_schedule_fresh_contracts(self):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/ledger.py','tools/dex/LEDGER.md'],'fixture')
