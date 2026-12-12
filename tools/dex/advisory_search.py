@@ -17,6 +17,33 @@ WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal'
 PRIMARY = frozenset({'symbol','command','api','documentation','file','signal'})
 
 
+def manifest_vm_use_continuity(earlier, current):
+    """Compare file-use observations, never carry them into another snapshot."""
+    def observed(view):
+        return {cid for cid, row in view.rows.items() if row['advisory'].get('nativeManifestVmUse')}
+
+    changes = []
+    for cid in sorted(observed(earlier) | observed(current)):
+        prior, after = earlier.rows.get(cid), current.rows.get(cid)
+        old = prior['advisory'].get('nativeManifestVmUse', []) if prior else []
+        new = after['advisory'].get('nativeManifestVmUse', []) if after else []
+        same = bool(prior and after and (prior['path'], prior['revision']) == (after['path'], after['revision']))
+        if not old:
+            state = 'FIRST_OBSERVATION'
+        elif not after:
+            state = 'CELL_RETIRED'
+        elif not new:
+            state = 'HISTORICAL_ONLY' if same else 'HISTORICAL_ONLY_CHANGED_SUBJECT'
+        else:
+            state = 'FRESH_OBSERVATION_SAME_SUBJECT' if same else 'FRESH_OBSERVATION_CHANGED_SUBJECT'
+        changes.append(dict(id=cid, path=(after or prior)['path'], state=state,
+                            priorRevision=prior['revision'] if prior else None,
+                            revision=after['revision'] if after else None,
+                            priorObservations=old, currentObservations=new,
+                            currentQualificationCarried=False))
+    return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
+
+
 def terms(value):
     value = re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',value)
     value = re.sub(r'([A-Z]+)([A-Z][a-z])',r'\1 \2',value)

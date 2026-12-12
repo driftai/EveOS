@@ -3,6 +3,32 @@ import unittest
 
 
 class NativeManifestVmEvidence(unittest.TestCase):
+    def test_phase_use_continuity_does_not_copy_evidence_or_match_path_only(self):
+        from types import SimpleNamespace
+        from advisory_search import manifest_vm_use_continuity
+
+        def row(path, rev, report=None, ordinal=1):
+            advisory = {}
+            if report:
+                advisory['nativeManifestVmUse'] = [dict(reportSha256=report, evaluationOrdinal=ordinal,
+                                                        scope='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY')]
+            return dict(path=path, revision=rev, advisory=advisory)
+
+        older = SimpleNamespace(rows=dict(same=row('a.js','1','old'), changed=row('b.js','1','old'),
+            moved=row('c.js','1','old'), lost=row('d.js','1','old'), retired=row('e.js','1','old')))
+        newer = SimpleNamespace(rows=dict(same=row('a.js','1','new',3), changed=row('b.js','2','new'),
+            moved=row('c-new.js','1'), lost=row('d.js','1'), replacement=row('e.js','1','new')))
+        result = manifest_vm_use_continuity(older,newer)
+        by_id = {x['id']:x for x in result['observations']}
+        self.assertEqual({k:x['state'] for k,x in by_id.items()}, dict(
+            same='FRESH_OBSERVATION_SAME_SUBJECT', changed='FRESH_OBSERVATION_CHANGED_SUBJECT',
+            moved='HISTORICAL_ONLY_CHANGED_SUBJECT', lost='HISTORICAL_ONLY',
+            retired='CELL_RETIRED', replacement='FIRST_OBSERVATION'))
+        self.assertEqual(by_id['same']['currentObservations'][0]['evaluationOrdinal'],3)
+        self.assertFalse(by_id['lost']['currentObservations'])
+        self.assertFalse(by_id['replacement']['priorObservations'])
+        self.assertFalse(any(x['currentQualificationCarried'] for x in by_id.values()))
+
     def test_index_joins_phase_use_by_exact_revision_without_fake_qualification(self):
         from manifest_observations import manifest_vm_file_uses
         scope = "NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY"
