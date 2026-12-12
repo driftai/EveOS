@@ -64,6 +64,9 @@ class Tests(unittest.TestCase):
         self.assertEqual((result,len(facts),read.call_count),('UNKNOWN',8,13))
         self.assertIn('omitted by projection bounds: 4',reason)
         self.assertIn('not examined: 2',reason)
+        with patch('snapshot.git',return_value=case), patch('flow_evidence.written_reexports',return_value=lambda _:('deep/'+('x'*121),1,1)):
+            projected,_=written_test_vitality_subjects(dict(path=owner,id='cell',revision=owner),source,view,dict.fromkeys(exact,100),lambda a,b:(a,b))
+        self.assertIn('omitted by projection bounds: 12',projected['written-target-projection-bounds'][2][1])
 
     def test_written_unittest_callable_rejection_requires_exact_import_and_position(self):
         from flow_evidence import written_target_assertions

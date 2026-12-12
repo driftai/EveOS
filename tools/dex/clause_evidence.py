@@ -173,12 +173,10 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
                 target,origin,definition=via
                 label+=f' Via re-export at line {origin}.'
                 limits=f'Written sibling definition {target}:{definition}. '+limits
-                if len(target)>120:
-                    continue
             key_for_bound=(str(test),label)
             if any(unit[:2]==key_for_bound for unit in subjects.values()):
                 continue
-            if len(label)>240 or counts[kind]>=8:
+            if len(label)>240 or (via and len(target)>120) or counts[kind]>=8:
                 if key_for_bound not in omitted_seen:
                     omitted_seen.add(key_for_bound)
                     omitted+=1

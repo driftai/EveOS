@@ -179,6 +179,8 @@ class ProducerScopeRulesTest(unittest.TestCase):
         self.assertEqual(scope()['opaque'],['inline-script'])
         exact[reader]['oid']='0'*40
         self.assertEqual(scope()['readers'],{})
+        documents.update({ENTRY_PAGE:page,CHUNK_LOADER:[*CHUNK_ASSEMBLY,'unrecognizedAssembler();']})
+        self.assertEqual(scope()['opaque'],[chunk,peer,CHUNK_LOADER])
 
 class ProducerBatchTest(unittest.TestCase):
     def setUp(self):

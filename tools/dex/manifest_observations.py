@@ -137,7 +137,7 @@ def boot_population(exact, documents, known):
     parts = CHUNK_LOADER.removesuffix('.js') + '.parts/'
     # Registration determines the candidate segment even when no declaration parses.
     candidates = [i for i,(path,_) in enumerate(registered[:end]) if path in known or
-                  i<loader<end and path and path.startswith(parts) and '/' not in path[len(parts):] and path.endswith('.js')]
+                  path and path.startswith(parts) and '/' not in path[len(parts):] and path.endswith('.js')]
     if not candidates: return {}
     start = min(candidates)
     declarations, script_chunks, opaque = {}, {}, []
