@@ -67,6 +67,8 @@ def policy_available(source):
 
 
 def catalog_subjects(path, kind, source, observation):
+    if kind=='fragmentation':
+        return fragmentation_subjects(path,source,observation)
     if kind!='dead-code' or path not in _CATALOG_EXECUTION or not hasattr(source,'exact'):
         return {},()
     revision,role,reason,consumers=_CATALOG_EXECUTION[path]
@@ -284,3 +286,81 @@ def fixture_cardinality_subjects(source, observation):
         observation('PASS',f'A pinned sibling module loader binds the written assertion of {count} entries. '
                     'This is cardinality evidence, not distinct membership or individual test execution.'))
         for i,(cls,test,line,count) in enumerate(fixture_cardinality_anchors(raw),1)}
+
+
+# These readers own the respective written boundaries. Do not use older
+# reader pins from unrelated field assessments to authorize a new role.
+_DISPATCH = 'tools/fixtures/catalog.json'
+_PLAN = 'tools/qualification/eveos_qualification_manifest.v3.json'
+_EVIDENCE = 'tools/dex/qualification_observations.json'
+_ROLE_READERS = {
+    'tools/fixtures/run.py':'5f3aa64e057cbade0895548006e5dad10d599295',
+    'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8',
+    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
+    'tools/qualification/eveos_timed_qualification_execution.py':'ce37ebed6980c9abef73eba2af13c3ec996464c2',
+    'tools/dex/qualification_evidence.py':'aefa701fea9f573a3af4442b21784fa1bbe370f2',
+}
+
+
+def cross_catalog_counts(dispatch, plan, evidence, package):
+    """Measure written joins only. No claim of schema validity or runtime parity."""
+    def names(rows):
+        if not isinstance(rows,list) or not rows:
+            raise ValueError('No declared rows')
+        values=[row['id'] for row in rows]
+        if len(set(values))!=len(rows) or not all(isinstance(v,str) and v for v in values):
+            raise ValueError('Ambiguous row identity')
+        return set(values)
+    if (type(dispatch['schema']) is not int or dispatch['schema']!=1
+            or plan['schema']!='eveos.qualification-manifest.v3'
+            or evidence['schema']!='eveos.dex.qualification-observations.v1'):
+        return None
+    fixtures=names(dispatch['fixtures'])
+    gates=names(plan['gates'])
+    policies=evidence['fixtures']
+    scripts=package['scripts']
+    if (not isinstance(policies,dict) or not policies or not all(policies)
+            or not isinstance(scripts,dict) or fixtures.intersection(policies)):
+        return None
+    if any(not isinstance(row['adapter'],str) or not row['adapter'] for row in dispatch['fixtures']):
+        return None
+    aliases={row[field] for row in plan['gates'] for field in ('legacyScript','script')}
+    if not all(isinstance(k,str) and k and isinstance(scripts.get(k),str) and scripts[k].strip() for k in aliases):
+        return None
+    referenced={row['gate'] for row in policies.values()}
+    if not referenced<=gates or not all(isinstance(row['marker'],str) and row['marker'] for row in policies.values()):
+        return None
+    return len(fixtures),len(gates),len(aliases),len(policies),len(referenced)
+
+
+def fragmentation_subjects(path, source, observation):
+    catalogs=(_DISPATCH,_PLAN,_EVIDENCE,'package.json')
+    if path not in catalogs[:3] or not hasattr(source,'exact') or not policy_available(source):
+        return {},()
+    exact=source.exact
+    if not all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in _ROLE_READERS.items()):
+        return {},()
+    if not all(exact.get(p,{}).get('mode')=='100644' for p in catalogs):
+        return {},()
+    def load(p):
+        raw=git(source.arguments[0],'cat-file','blob',exact[p]['oid'])
+        if len(raw)>512*1024:
+            raise ValueError('Unsupported catalog size')
+        return json.loads(raw,object_pairs_hook=unique_fields)
+    try:
+        counts=cross_catalog_counts(*(load(p) for p in catalogs))
+    except (ValueError,KeyError,TypeError,RecursionError):
+        return {},()
+    if not counts:
+        return {},()
+    fixtures,gates,aliases,policies,used=counts
+    return {
+        'execution-dispatch-owner':(_DISPATCH,'Identify fixture adapter selection separately from evidence naming.',
+            observation('PASS',f'{fixtures} distinct fixture IDs name adapters for the fixture runner and are disjoint from observation IDs.')),
+        'gate-planning-owner':(_PLAN,'Identify the gate scheduling and npm registration boundary.',
+            observation('PASS',f'{gates} gate IDs reference {aliases} distinct registered current or legacy npm names.')),
+        'qualification-evidence-owner':(_EVIDENCE,'Identify declared evidence attribution to registered gates.',
+            observation('PASS',f'{policies} observation IDs specify markers against {used} declared gate IDs.')),
+        'complete-cross-owner-settlement':(path,'Verify each selected workload, outcome and capture across all three owners.',
+            observation('UNKNOWN','Distinct names and registered references cannot establish effective dispatch, capture or settlement.')),
+    },(POLICY,*catalogs,*_ROLE_READERS)

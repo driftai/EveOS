@@ -249,3 +249,46 @@ class Scenario(unittest.TestCase):
             raw.replace(b'assertEqual(len(',b'assertNotEqual(len('),
         ):
             self.assertEqual(fixture_cardinality_anchors(altered),())
+
+class CatalogCoordination(unittest.TestCase):
+    def test_distinct_execution_and_observation_ids_do_not_prove_settlement(self):
+        from catalog_observations import cross_catalog_counts
+        data=dict(schema=1,fixtures=[dict(id='runner',adapter='browser')])
+        gate=dict(id='a',script='current',legacyScript='prior')
+        plan=dict(schema='eveos.qualification-manifest.v3',gates=[gate])
+        rule=dict(gate='a',marker='PASS')
+        obs=dict(schema='eveos.dex.qualification-observations.v1',fixtures={'capture':rule})
+        package=dict(scripts={'current':'node a','prior':'node b'})
+        self.assertEqual(cross_catalog_counts(data,plan,obs,package),(1,1,2,1,1))
+        for altered in (dict(fixtures={'runner':rule}),dict(fixtures={'capture':dict(rule,gate='missing')}),
+                        dict(fixtures={'capture':dict(rule,marker='')}),dict(schema='future')):
+            self.assertIsNone(cross_catalog_counts(data,plan,{**obs,**altered},package))
+        self.assertIsNone(cross_catalog_counts(data,plan,obs,dict(scripts={'current':'node a'})))
+        with self.assertRaises(ValueError):
+            cross_catalog_counts(data,dict(plan,gates=[gate,gate]),obs,package)
+
+    def test_fragmentation_proposals_bind_every_reader_and_reject_duplicate_fields(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import catalog_observations as c
+        from producer_methods import observation
+
+        files={c._DISPATCH:b'{"schema":1,"fixtures":[{"id":"x","adapter":"browser"}]}',
+               c._PLAN:b'{"schema":"eveos.qualification-manifest.v3","gates":[{"id":"g","script":"s","legacyScript":"s"}]}',
+               c._EVIDENCE:b'{"schema":"eveos.dex.qualification-observations.v1","fixtures":{"f":{"marker":"M","gate":"g"}}}',
+               'package.json':b'{"scripts":{"s":"node test"}}'}
+        exact={k:dict(mode='100644',oid=v) for k,v in {**c._ROLE_READERS,**{p:p for p in files},c.POLICY:'policy'}.items()}
+        source=SimpleNamespace(exact=exact,arguments=('.',),verify_policy=lambda _:None)
+        def check(path):
+            return c.catalog_subjects(path,'fragmentation',source,observation)
+        with patch.object(c,'git',side_effect=lambda *args:files[args[-1]]):
+            for path in (c._DISPATCH,c._PLAN,c._EVIDENCE):
+                subjects,inputs=check(path)
+                self.assertEqual(set(inputs),set(exact))
+                self.assertEqual(subjects['complete-cross-owner-settlement'][2]['result'],'UNKNOWN')
+                self.assertEqual(sum(v[2]['result']=='PASS' for v in subjects.values()),3)
+            for reader in c._ROLE_READERS:
+                with patch.dict(exact[reader],oid='changed'):
+                    self.assertEqual(check(c._PLAN),({},()))
+            files['package.json']=b'{"scripts":{},"scripts":{"s":"node test"}}'
+            self.assertEqual(check(c._DISPATCH),({},()))
