@@ -168,10 +168,10 @@ class AdmissionRegistryTest(unittest.TestCase):
             packet=dict(path='producer-00001',cells=1,packetSha256='d'*64,scopeSha256='e'*64)
             def read(schema,owners):
                 raw=canonical(dict(schema=schema,complete=True,**source.ledger,ledgerSha256=source.digest,
-                                   packets=[packet],evaluatorObjects=owners))
+                                   packets=[packet],orderedIdentitiesSha256='1'*64,evaluatorObjects=owners))
                 manifest.write_bytes(raw)
                 return manifest_cohorts(root,sha(raw),source)
-            returned=[(root/packet['path'],packet['packetSha256'],packet['scopeSha256'],packet['cells'])]
+            returned=([(root/packet['path'],packet['packetSha256'],packet['scopeSha256'],packet['cells'])],'1'*64)
             self.assertEqual(read(SCHEMA,pins),returned)
             with self.assertRaisesRegex(ValueError,'evaluator objects differ'):
                 read(SCHEMA,dict(pins,**{EVALUATOR_OBJECTS[-1]:'0'*40}))
@@ -202,6 +202,32 @@ class AdmissionRegistryTest(unittest.TestCase):
                         assessment_rows(root,'e'*40,root/'ledger.json',None,
                                         [(root/'packet',pin,manifest_scope,count)],'a'*64)
                 self.assertEqual(replay.call_count,2)
+
+    def test_registry_refuses_readable_truncated_completed_scoped_manifest(self):
+        from cell_registry import build
+        from test_producer_batches import ProducerBatchTest
+        fixture=ProducerBatchTest();fixture.setUp();self.addCleanup(fixture.doCleanups)
+        selected=['tools/dex/producer_methods.py','tools/dex/producer_batches.py',
+                  'tools/fixtures/catalog.json','tools/fixtures/run.py']
+        result=fixture.execute(cells=selected)
+        self.assertEqual((result['scopeCells'],result['producerRecordsAdded'],len(result['packets'])),(4,40,2))
+        path=fixture.output/'producer-packets.json'
+        original=path.read_bytes()
+        manifest=json.loads(original)
+        args=(fixture.repo,fixture.head,fixture.ledger,sha(fixture.ledger.read_bytes()))
+        prior=build(*args,fixture.root/'complete-scope.sqlite3',
+                    producer_runs=[(fixture.output,result['producerManifestSha256'])])
+        self.assertEqual(sum(prior['producerClauses'].values()),40)
+        self.assertGreater(prior['unassessedClauses'],0) # sampled scope, not whole-population completion
+        changed=canonical(dict(manifest,packets=manifest['packets'][:-1]))
+        target=fixture.root/'truncated-scope.sqlite3'
+        path.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError,'exact ordered population'):
+            build(*args,target,producer_runs=[(fixture.output,sha(changed))])
+        self.assertFalse(target.exists())
+        path.write_bytes(original)
+        again=build(*args,fixture.root/'replayed-scope.sqlite3',producer_runs=[(fixture.output,result['producerManifestSha256'])])
+        self.assertEqual(again['producerClauses'],prior['producerClauses'])
 
     def test_atomic_idempotence_and_cross_output_conflict(self):
         with TemporaryDirectory() as directory:

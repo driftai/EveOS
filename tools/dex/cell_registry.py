@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from cell_review import CLAUSES, require, sha
+from cell_review import CLAUSES, canonical, require, sha
 from cohort_packet import CohortSource, ROLE_PACKET, external, verified_packet
 from ledger_genesis import profiles_from_draft
 from registry import build as build_inventory
@@ -39,15 +39,19 @@ CREATE VIEW assessment_queue AS
 """
 
 
-def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256, *, source=None):
-    rows = []
-    accepted = set()
+def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256, *, source=None, expected_order=None, accepted=None):
+    rows,order = [],[]
+    accepted = set() if accepted is None else accepted
     for directory,pin,*manifest_binding in cohorts:
-        packet,_ = verified_packet(repo,commit,ledger_path,directory,pin,flow_parser=parser,source=source)
+        packet,_,*plans = verified_packet(repo,commit,ledger_path,directory,pin,flow_parser=parser,source=source,
+                                          include_plan=expected_order is not None)
         require(packet['schema']==ROLE_PACKET and packet['ledgerSha256']==ledger_sha256,
                 'Cell registry requires exact source-based producer packets')
         require(not manifest_binding or manifest_binding==[packet['scopeSha256'],len(packet['cells'])],
                 'Producer manifest scope or cell count differs from the verified packet')
+        if plans:
+            by_path={cell['path']:cell['id'] for cell in packet['cells']}
+            order.extend(by_path[row['path']] for row in plans[0]['cells'])
         for cell in packet['cells']:
             require(cell['id'] not in accepted and set(cell['clauses'])==CLAUSES,
                     'Duplicate cell or incomplete clauses in registry packets')
@@ -56,6 +60,8 @@ def assessment_rows(repo, commit, ledger_path, parser, cohorts, ledger_sha256, *
                 rows.append((cell['id'],kind,clause['disposition'],clause['assessmentId'],
                              clause['scopeFingerprint'],pin,packet['releaseSha256'],clause['populationMethod'],
                              sum(row['result']=='UNKNOWN' for row in clause['observations'].values())))
+    require(expected_order is None or sha(canonical(order))==expected_order,
+            'Producer manifest does not cover its exact ordered population')
     return rows
 
 
@@ -70,10 +76,14 @@ def build(repo, ref, ledger_path, ledger_pin, output, *, parser=None, cohorts=()
     rows = [(profiles[e.path]['id'],e.path,e.oid,e.mode,e.size,profiles[e.path]['subsystem'],
              profiles[e.path]['category'],profiles[e.path]['placement'],'draft-ledger',
              profiles[e.path]['basis'],None,'not-assessed') for e in entries]
+    accepted=set()
+    clauses = assessment_rows(repo,ref,ledger_path,parser,cohorts,digest,source=source,accepted=accepted)
     if producer_runs:
         from producer_batches import manifest_cohorts
-        cohorts=[*cohorts,*(packet for directory,pin in producer_runs for packet in manifest_cohorts(directory,pin,source))]
-    clauses = assessment_rows(repo,ref,ledger_path,parser,cohorts,digest,source=source)
+        for directory,pin in producer_runs:
+            packets,order=manifest_cohorts(directory,pin,source)
+            clauses.extend(assessment_rows(repo,ref,ledger_path,parser,packets,digest,source=source,
+                                           expected_order=order,accepted=accepted))
     records = ledger['records']
     with TemporaryDirectory(prefix='dex-cell-registry-',dir=output.parent) as temporary:
         staged = Path(temporary)/'registry.sqlite3'

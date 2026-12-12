@@ -101,7 +101,10 @@ legacy manifests retain only their original publisher-specific object inventory.
 
 After complete execution, pass `--producer-run <directory> <manifest-sha256>`
 to `build-cell-registry` alongside the earlier preserved `--cohort` inputs.
-The native builder replays each packet and rejects duplicate cells. Keep the
+The native builder verifies each packet and checks that the completed manifest
+contains its full pinned ordered identity population. An interrupted or
+truncated manifest cannot claim completion; a completed sample still leaves
+out-of-scope obligations unassessed. Duplicate cells also fail closed. Keep the
 original pre-run registry and the verified run manifest for reproducibility.
 After a code or evidence change, use a fresh exact scorecard, draft registry and
 output. To reconsider an earlier unresolved automated packet, use its original

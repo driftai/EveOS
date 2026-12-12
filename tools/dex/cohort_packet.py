@@ -310,7 +310,7 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     publish_packet(external(out,repo),artifacts)
     return packet
 
-def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False):
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False, include_plan=False):
     from cell_review_policy import read_json
     from runtime_statement_evidence import read_receipts
     directory = directory.absolute()
@@ -328,7 +328,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     proof=read_bounded(directory/SENSITIVITY_ARTIFACT) if SENSITIVITY_PIN in packet else None
     require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof)==(packet,scope),
             'Cohort source, evidence or assessment differs')
-    return (packet,scope,execution) if include_execution else (packet,scope)
+    return (packet,scope,*((execution,) if include_execution else ()),*((plan,) if include_plan else ()))
 
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity

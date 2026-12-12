@@ -348,7 +348,9 @@ def manifest_cohorts(directory, pin, source):
                         for key in ('packetSha256','scopeSha256')),
                 'Unexpected producer packet sequence or malformed object bindings')
         results.append((directory/row['path'],row['packetSha256'],row['scopeSha256'],row['cells']))
-    return results
+    order=manifest.get('orderedIdentitiesSha256')
+    require(isinstance(order,str) and HEX.fullmatch(order),'Producer manifest lacks its pinned ordered population')
+    return results,order
 
 
 def arguments(sub):
