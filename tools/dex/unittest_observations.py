@@ -81,6 +81,26 @@ def written_rejection_operand(stmt):
     return target,name,label if form=='context' else f'{label} callable'
 
 
+def written_literal_result_projection(stmt):
+    """Bind an actual operand to the direct call result selected by literal keys."""
+    if not isinstance(stmt, ast.Expr) or not isinstance(check:=stmt.value, ast.Call) or not check.args:
+        return None
+    if (not isinstance(func:=check.func, ast.Attribute) or not isinstance(func.value, ast.Name)
+            or func.value.id!='self' or not func.attr.startswith('assert')):
+        return None
+    actual, keys = check.args[0], []
+    while isinstance(actual, ast.Subscript):
+        key = actual.slice
+        if (len(keys)==4 or not isinstance(key, ast.Constant)
+                or type(key.value) not in (str,int) or len(repr(key.value))>42):
+            return None
+        keys.append(repr(key.value))
+        actual = actual.value
+    if keys and isinstance(actual, ast.Call) and isinstance(actual.func, ast.Name):
+        return actual, 'literal return path'+''.join(f'[{key}]' for key in reversed(keys))
+    return None
+
+
 def written_local_result_operands(tree, cases):
     """Bind an adjacent local assignment to an assertion's literal actual operand."""
     from collections import defaultdict

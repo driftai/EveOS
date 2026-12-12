@@ -82,6 +82,34 @@ class Contract(unittest.TestCase):
         self.assertTrue(all(x['assertionCall']=='UNKNOWN' for x in empty['observations']))
 
 
+class WrittenReturnProjection(unittest.TestCase):
+    def test_literal_actual_projection_does_not_credit_a_computed_or_expected_operand(self):
+        from flow_evidence import written_target_assertions
+
+        owner = b'def read(): return {"group":[{"state":"held"}]}'
+        source = ('import unittest\nfrom owner import read\n'
+                  'class Cases(unittest.TestCase):\n'
+                  '    def test_result(self):\n'
+                  '        self.assertEqual(read()["group"][0]["state"], "held")\n')
+        def observe(text):
+            return written_target_assertions(owner, text.encode(), 'owner')
+
+        fact, = observe(source)
+        self.assertEqual(fact[1:4], ('read',5,"assertEqual via literal return path['group'][0]['state']"))
+        self.assertEqual(fact[5:], (5,25))
+        for old,new in (
+                ('[0]', '[key]'), ('[0]', '[False]'), ('[0]', '[1:2]'),
+                ('[0]', '["x"]["y"]["z"][0]'),
+                ('read()["group"][0]["state"], "held"', '"held", read()["group"][0]["state"]'),
+                ('read()["group"][0]["state"]', 'other()[read()]'),
+                ('read()["group"][0]["state"]', 'self.read()["group"][0]["state"]'),
+                ('        self.assertEqual', '        read = other\n        self.assertEqual')):
+            with self.subTest(new=new):
+                self.assertEqual(observe(source.replace(old,new)), ())
+        direct = source.replace('["group"][0]["state"]','')
+        self.assertEqual(observe(direct)[0][3], 'assertEqual')
+
+
 class WrittenExceptionIdentity(unittest.TestCase):
     def test_only_specific_written_exception_bindings_receive_guard_credit(self):
         import ast

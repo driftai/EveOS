@@ -4,7 +4,8 @@ import ast
 from collections import Counter
 import json
 import os
-from unittest_observations import exception_identity, written_local_result_operands, written_rejection_operand
+from unittest_observations import (exception_identity, written_literal_result_projection,
+                                   written_local_result_operands, written_rejection_operand)
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -136,6 +137,9 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
             if expected[name]!='SPECIFIC':
                 continue
             operands[call.lineno,call.col_offset].append((node.lineno,label,None))
+        elif projection:=written_literal_result_projection(node):
+            call,selector=projection
+            operands[call.lineno,call.col_offset].append((node.lineno,None,selector))
         elif isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
             value=node.value.args[0]
             materializer=None
@@ -144,9 +148,12 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
                 materializer,value=value.func.id,value.args[0]
             if isinstance(value,ast.Call):
                 operands[value.lineno,value.col_offset].append((node.lineno,None,materializer))
-    facts=([],[],[],[])
+    # Keep projected operands from displacing existing direct and materialized facts.
+    facts=([],[],[],[],[])
+    def operand_context(node):
+        return written_rejection_operand(node) or written_literal_result_projection(node)
     for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
-                                                                        expression_sites=True,with_site=True,context_operand=written_rejection_operand):
+                                                                        expression_sites=True,with_site=True,context_operand=operand_context):
         sites=operands[call_line,column]
         if test not in cases or len(sites)!=1:
             continue
@@ -156,7 +163,10 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
         assertion=proof['assertion'] if proof else None
         if (assertion in checks or rejection and assertion==rejection) and (
                 written_python_function(owner,symbol) or reexport and reexport(symbol)):
-            group=facts[3 if materializer and materializer.startswith('local ') else 2 if materializer else bool(rejection)]
+            method=(4 if materializer and materializer.startswith('literal return path')
+                    else 3 if materializer and materializer.startswith('local ')
+                    else 2 if materializer else bool(rejection))
+            group=facts[method]
             if len(group)<8:
                 group.append((test,symbol,line,f'{assertion} via {materializer}' if materializer else assertion,import_line,call_line,column))
             if all(len(group)==8 for group in facts):

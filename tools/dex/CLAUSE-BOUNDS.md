@@ -35,7 +35,11 @@ py -3.12 -B tools/dex/dex.py scorecard --repo . --ref HEAD --ledger $ledger --fl
 
 Read `advisory.pythonTestLinks` on the target in `cell-scorecard.jsonl`.
 Both files must be measured in the same verified capture. The join matches
-exact successful unittest names and direct sibling imports. It uses the
+exact successful unittest names and direct sibling imports. An actual assertion
+operand can select a direct return value through bounded literal string or integer
+indices. This records the written projection path, not a verified return schema
+or assertion result; computed keys and expected operands are not attributed.
+It uses the
 existing bounded written assertion detector, without following re-exports.
 Up to 64 observations per target are shown. The omitted count covers only
 matched items beyond that limit. Missing links cannot establish absence.
