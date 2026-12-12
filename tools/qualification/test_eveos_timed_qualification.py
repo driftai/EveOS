@@ -163,7 +163,7 @@ class TimedQualificationTests(unittest.TestCase):
         for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py','tools/dex/browser_execution_evidence.py',
                      'tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py','tools/dex/manifest_observations.py',
                      'tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py','tools/dex/bulk_assessment.py','tools/dex/bulk_methods.py','tools/dex/test_bulk_assessment.py',
-                     'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py','tools/dex/runtime_statement_evidence.py','tools/dex/runtime_js_runner.cjs','tools/smoke/quick_pins_live_first_context_smoke.js','tools/dex/test_runtime_statement_evidence.py',
+                     'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py','tools/dex/runtime_python_trace.py','tools/dex/runtime_statement_evidence.py','tools/dex/runtime_js_runner.cjs','tools/smoke/quick_pins_live_first_context_smoke.js','tools/dex/test_runtime_statement_evidence.py',
                      'tools/dex/advisory_source.py','tools/dex/markdown_fragments.py','tools/dex/advisory_search.py','tools/dex/producer_methods.py','tools/dex/test_producer_batches.py','tools/dex/cell_registry.py','tools/dex/producer_batches.py','tools/dex/test_admission_registry.py','tools/dex/test_ledger_derived_lineage.py'):
             with self.subTest(path=path):
                 gates,metadata = runner.affected_plan_for_files([path],'fixture')
