@@ -158,7 +158,7 @@ def boot_guide_witness(source, reader):
     identity=sha(canonical(dict(claim=BOOT_GUIDE_CLAIM,lines=claims,inputs=shared)))
     return dict(scope='WRITTEN_BOOT_RESPONSIBILITIES_ONLY',wholeClauseCarried=False,
                 claimSha256=identity,membershipSha256=sha(canonical(dict(claim=identity,inputs=local))),
-                guide=BOOT_GUIDE,guideRevision=exact[BOOT_GUIDE]['oid'],lines=claims,inputs=inputs)
+                guide=BOOT_GUIDE,guideRevision=exact[BOOT_GUIDE]['oid'],lines=list(claims),inputs=inputs)
 
 
 CURRENT_BOOT_GUIDE_REVISION = 'd3c3690e5da7710a98eb2731295b4d5958615b64'
@@ -204,7 +204,7 @@ def current_boot_guide_witness(source, path, known, reader):
     claim=sha(canonical(dict(claim=CURRENT_BOOT_GUIDE_CLAIM,lines=lines,inputs=shared)))
     member=dict(path=path,source=exact[path],kind=known['kind'],reader=reader)
     return dict(scope='CURRENT_WRITTEN_BOOT_ROLE_ONLY',guide=BOOT_GUIDE,guideRevision=CURRENT_BOOT_GUIDE_REVISION,
-        lines=lines,claimSha256=claim,membershipSha256=sha(canonical(dict(claim=claim,member=member))),
+        lines=list(lines),claimSha256=claim,membershipSha256=sha(canonical(dict(claim=claim,member=member))),
         member=member,inputs={**shared,path:exact[path],**{p:exact[p] for p in evaluator}},
         wholeClauseCarried=False,runtimeExecutionEstablished=False)
 

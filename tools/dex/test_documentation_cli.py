@@ -139,6 +139,10 @@ class DocumentationCLI(unittest.TestCase):
         self.assertCountEqual(calls,[BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN])
         self.assertEqual(script['claimSha256'],style['claimSha256'])
         self.assertNotEqual(script['membershipSha256'],style['membershipSha256'])
+        from cell_review import canonical
+        import json
+        self.assertEqual(json.loads(canonical(script)),script)
+        self.assertEqual(json.loads(canonical(style)),style)
         self.assertIn(a,script['inputs'])
         self.assertNotIn(a,style['inputs'])
         self.assertFalse(script['runtimeExecutionEstablished'] or script['wholeClauseCarried'])
