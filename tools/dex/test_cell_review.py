@@ -364,5 +364,76 @@ class AssetEngineeringEvidence(unittest.TestCase):
                 check(dict(data,**changed))
 
 
+
+class CohortDispatchCompleteness(unittest.TestCase):
+    # Expected names come from the role-plan and consumer contracts, not from
+    # the dispatcher's reported output. This tests routing, not clause closure.
+    CASES = (
+        ('direct-suite-statement-sites','dead-code','a.py','statements'),
+        ('registered-file-execution-witness','dead-file','a.py',None),
+        ('literal-relative-markdown-file-destination','documentation-vitality','a.md','documentation'),
+        ('storage-fixture-route-bindings','contract-divergence','tools/fixtures/storage/store-scripts.json','routes'),
+        ('registered-storage-browser-cases','test-vitality','a.js','browser_cases'),
+        ('first-party-physical-line-limit','structural-hygiene','a.py','structural'),
+        ('first-party-size-and-structure-contracts','structural-hygiene','a.py','structural_contracts'),
+        ('registered-literal-asset-declaration','categorization','a.js','asset_declaration'),
+        ('artifact-contract-subjects','dup-code','a.js','semantic'),
+    )
+
+    def test_expected_methods_match_dispatch_and_accept_their_registered_route(self):
+        import ast
+        import inspect
+        import textwrap
+        from unittest.mock import Mock
+        import cohort_populations as population
+
+        branch = ast.parse(textwrap.dedent(inspect.getsource(population.Populations.build)))
+        observed=set()
+        for n in ast.walk(branch):
+            if not isinstance(n,ast.Compare) or not isinstance(n.left,ast.Name) or n.left.id!='method':
+                continue
+            selected,=n.comparators
+            items=selected.elts if isinstance(selected,ast.Tuple) else (selected,)
+            observed.update(getattr(population,item.id) for item in items)
+        self.assertEqual(observed,{m for m,_,_,_ in self.CASES}|{'unestablished-population'})
+        implementation=population.Populations.__new__(population.Populations)
+        implementation.measured={'checked':None}
+        for method,_,_,handler in self.CASES:
+            if handler:
+                setattr(implementation,handler,Mock(return_value=method))
+        for method,kind,path,handler in self.CASES:
+            with self.subTest(method=method):
+                output=implementation.build(path,'checked',kind,dict(method=method),())
+                if handler:
+                    self.assertEqual(output,method)
+                    getattr(implementation,handler).assert_called_once()
+                else:
+                    self.assertEqual(output['observations']['registered-file-use']['result'],'UNKNOWN')
+                if handler!='semantic':
+                    with self.assertRaises(ValueError):
+                        wrong='dead-code' if handler=='asset_declaration' else 'dup-code'
+                        implementation.build(path,'unmeasured',wrong,dict(method=method),())
+
+    def test_unestablished_and_unregistered_routes_cannot_carry_outcomes(self):
+        from cohort_populations import Populations
+        consumer=Populations.__new__(Populations); consumer.measured={}
+        held=consumer.build('a.py','missing','test-vitality',{},())
+        self.assertEqual((held['unit'],held['observations'],held['units']),
+                         ('unestablished-population',{},[]))
+        for plan in (dict(method='unknown'),dict(units=['invented']),
+                     dict(observations={'invented':{'result':'PASS'}})):
+            with self.assertRaises(ValueError):
+                consumer.build('a.py','missing','test-vitality',plan,())
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from cohort_populations import ROUTE_DATA_EXCLUSION
+        consumer.repo=None; consumer.source=SimpleNamespace(ledger={'commit':'owned'});consumer.exact={'route.json':{'mode':'100644'}}
+        consumer.storage_inventory=lambda:None
+        with patch('cohort_populations.documented_exclusion_population',return_value='verified-doc'):
+            self.assertEqual(consumer.build('a.md','missing','dead-code',dict(applicability='not-applicable'),()),'verified-doc')
+        with patch('cohort_populations.excludes_executable_scope',return_value=True), patch('cohort_populations.registered_route_premises'):
+            self.assertEqual(consumer.build('route.json','missing','dead-code',dict(applicability='not-applicable',reason=ROUTE_DATA_EXCLUSION),())['unit'],'registered-data-exclusion')
+
+
 if __name__=='__main__':
     unittest.main()
