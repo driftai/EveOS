@@ -182,7 +182,7 @@ class ProducerBatchTest(unittest.TestCase):
         self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
         source=Path(__file__).resolve().parents[2]
         for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
-                     'tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
+                     'tools/dex/catalog_observations.py','tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
             fixture.write(path,git(source,'show',CONSUMER_REVISIONS.get(path,'HEAD:'+path)) if path.startswith('tools/fixtures/') else (source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
         fixture.write(RELEASE_MANIFEST,canonical(manifest))

@@ -1,0 +1,91 @@
+import unittest
+
+
+class DeclarativeExecutionScope(unittest.TestCase):
+    def test_declarative_execution_scope_distinguishes_real_consumer_contracts(self):
+        from types import SimpleNamespace
+        from cohort_populations import SEMANTIC
+        from manifest_observations import POLICY as MANIFEST_POLICY
+        from catalog_observations import POLICY as CATALOG_POLICY, _CATALOG_EXECUTION
+        from producer_methods import POLICY, ProducerMethods
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'catalog':[],'other':[]})
+        for path,(revision,role,_,consumers) in _CATALOG_EXECUTION.items():
+            exact={anchor:dict(mode='100644',oid=oid) for anchor,oid in ((path,revision),*consumers)}
+            row=dict(id='catalog',path=path,advisory={})
+            exact[CATALOG_POLICY]=dict(mode='100644',oid='a'*40)
+            methods.source=SimpleNamespace(exact=exact,verify_policy=lambda *_:None)
+            clause=methods.partial(row,'dead-code')
+            self.assertEqual(clause['applicability'],'undetermined')
+            self.assertEqual(clause['method'],SEMANTIC)
+            self.assertIn(role,clause['observations']['declared-execution-boundary']['reason'])
+            field_roles={
+                'finite-adapter-dispatch':{'execution-selection','selection-filters','expected-outcome'},
+                'npm-script-selection':{'command-selection','gate-order-and-resources','required-field-presence'},
+                'fixture-entry-and-capture-policy':{'invocation-agreement','python-capture-configuration',
+                                                    'browser-capture-configuration','timed-capture-expectation'}}
+            self.assertEqual({k:v['result'] for k,v in clause['observations'].items()},
+                             {**dict.fromkeys(field_roles[role],'PASS'),'declared-execution-boundary':'PASS',
+                              'remaining-executable-applicability':'UNKNOWN','whole-clause-closure':'UNKNOWN'})
+            if role=='npm-script-selection':
+                self.assertIn('interpretation of its values remains unestablished',
+                              clause['observations']['required-field-presence']['reason'])
+            self.assertEqual(set(clause['evidence']),{*exact,MANIFEST_POLICY,POLICY})
+            for anchor in set(exact)-{CATALOG_POLICY}:
+                methods.source.exact=dict(exact,**{anchor:dict(mode='100644',oid='f'*40)})
+                self.assertNotIn('observations',methods.partial(row,'dead-code'))
+        self.assertNotIn('observations',methods.partial(dict(id='other',path='other.json',advisory={}), 'dead-code'))
+
+
+    def test_catalog_fields_distinguish_presence_enforcement_and_evidence_binding(self):
+        import json
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIELD_RULES, field_subjects
+        from producer_methods import observation
+
+        for path,(table,field,owner,oid,category,meaning,extra) in _FIELD_RULES.items():
+            with self.subTest(path=path):
+                pins={path:_CATALOG_EXECUTION[path][0],owner:oid,**dict(extra)}
+                exact={name:dict(mode='100644',oid=blob) for name,blob in pins.items()}
+                exact[POLICY]=dict(mode='100644',oid='a'*40)
+                verified=[]
+                source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=verified.append)
+                payload=json.dumps({table:[{field:None},{}]}).encode()
+                with patch('catalog_observations.git',return_value=payload) as read:
+                    subjects,inputs=field_subjects(path,source,observation)
+                    self.assertEqual(set(inputs),{POLICY,*pins})
+                    self.assertEqual(verified,[POLICY])
+                    self.assertEqual(subjects[f'catalog-field-{category}'][2],
+                                     observation('PASS','1/2 records declare the field. '+meaning))
+                    self.assertEqual(subjects['catalog-unmeasured-contract'][2]['result'],'UNKNOWN')
+                    exact[owner]['oid']='f'*40
+                    self.assertEqual(field_subjects(path,source,observation),({},()))
+                    self.assertEqual(read.call_count,1)
+                    exact[owner]['oid']=oid
+                    del exact[POLICY]
+                    self.assertEqual(field_subjects(path,source,observation),({},()))
+                    self.assertEqual(read.call_count,1)
+
+
+    def test_fixture_identity_keeps_other_adapter_proofs_when_one_reader_changes(self):
+        import json
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from catalog_observations import _CATALOG_EXECUTION, _FIXTURE_IDENTITY, _FIXTURE_PATH, fixture_identity_subjects
+        from producer_methods import observation
+        revision,_,_,consumers=_CATALOG_EXECUTION[_FIXTURE_PATH]
+        pins={_FIXTURE_PATH:revision,**dict(consumers)}
+        for _,bindings,_ in _FIXTURE_IDENTITY.values():
+            pins.update(bindings)
+        exact={name:dict(mode='100644',oid=oid) for name,oid in pins.items()}
+        exact['tools/dex/catalog_observations.py']=dict(mode='100644',oid='a'*40)
+        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_: None)
+        payload=json.dumps({'fixtures':[dict(adapter=adapter,expected=1) for adapter in _FIXTURE_IDENTITY]}).encode()
+        with patch('catalog_observations.git',return_value=payload):
+            before,_=fixture_identity_subjects(_FIXTURE_PATH,source,observation)
+            exact['tools/fixtures/storage/profile_evidence.py']['oid']='f'*40
+            after,inputs=fixture_identity_subjects(_FIXTURE_PATH,source,observation)
+        self.assertEqual(set(before)-set(after),{'fixture-population-profile'})
+        self.assertNotIn('tools/fixtures/storage/profile_evidence.py',inputs)
+        self.assertEqual(after['fixture-sensitivity-unmeasured'][2]['result'],'UNKNOWN')

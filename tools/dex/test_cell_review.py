@@ -63,40 +63,6 @@ class WrittenBootAssetUse(unittest.TestCase):
         self.assertFalse(proposal(original).get('observations'))
 
 
-class DeclarativeExecutionScope(unittest.TestCase):
-    def test_declarative_execution_scope_distinguishes_real_consumer_contracts(self):
-        from types import SimpleNamespace
-        from cohort_populations import SEMANTIC
-        from manifest_observations import POLICY as MANIFEST_POLICY, _CATALOG_EXECUTION
-        from producer_methods import POLICY, ProducerMethods
-        methods=ProducerMethods.__new__(ProducerMethods)
-        methods.view=SimpleNamespace(group_membership={'catalog':[],'other':[]})
-        for path,(revision,role,_,consumers) in _CATALOG_EXECUTION.items():
-            exact={anchor:dict(mode='100644',oid=oid) for anchor,oid in ((path,revision),*consumers)}
-            row=dict(id='catalog',path=path,advisory={})
-            methods.source=SimpleNamespace(exact=exact)
-            clause=methods.partial(row,'dead-code')
-            self.assertEqual(clause['applicability'],'undetermined')
-            self.assertEqual(clause['method'],SEMANTIC)
-            self.assertIn(role,clause['observations']['declared-execution-boundary']['reason'])
-            field_roles={
-                'finite-adapter-dispatch':{'execution-selection','selection-filters','expected-outcome'},
-                'npm-script-selection':{'command-selection','gate-order-and-resources','required-field-presence'},
-                'fixture-entry-and-capture-policy':{'invocation-agreement','python-capture-configuration',
-                                                    'browser-capture-configuration','timed-capture-expectation'}}
-            self.assertEqual({k:v['result'] for k,v in clause['observations'].items()},
-                             {**dict.fromkeys(field_roles[role],'PASS'),'declared-execution-boundary':'PASS',
-                              'remaining-executable-applicability':'UNKNOWN','whole-clause-closure':'UNKNOWN'})
-            if role=='npm-script-selection':
-                self.assertIn('interpretation of its values remains unestablished',
-                              clause['observations']['required-field-presence']['reason'])
-            self.assertEqual(set(clause['evidence']),{*exact,MANIFEST_POLICY,POLICY})
-            for anchor in exact:
-                methods.source.exact=dict(exact,**{anchor:dict(mode='100644',oid='f'*40)})
-                self.assertNotIn('observations',methods.partial(row,'dead-code'))
-        self.assertNotIn('observations',methods.partial(dict(id='other',path='other.json',advisory={}), 'dead-code'))
-
-
 class WrittenTargetAssertion(unittest.TestCase):
     def test_binds_actual_operand_and_refuses_unrelated_or_ambiguous_targets(self):
         from flow_evidence import written_target_assertions

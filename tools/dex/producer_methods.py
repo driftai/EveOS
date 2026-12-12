@@ -62,10 +62,8 @@ NEXT = {
     'contract-divergence':'Compare inputs, results, failure behavior and authority against exact interface consumers.',
 }
 
-
 def observation(result, reason):
     return dict(result=result,reason=reason)
-
 
 def proposed(path, kind, *extra, subjects=None):
     evidence = sorted({path,POLICY,*extra})
@@ -78,7 +76,6 @@ def proposed(path, kind, *extra, subjects=None):
                 counterevidence=NEXT[kind],
                 subjects={key:dict(path=owner,contract=contract) for key,(owner,contract,_) in subjects.items()},
                 observations={key:item for key,(_,_,item) in subjects.items()})
-
 
 def catalog_rule(path, definition, documents, exact):
     owner,schema,keys,role=definition
@@ -104,10 +101,8 @@ def catalog_rule(path, definition, documents, exact):
         return None
     return owner,role,keys
 
-
 def load_documents(view):
     return json.loads(view.artifact('documentation-file-links.json'),object_pairs_hook=unique_fields)
-
 
 class ProducerMethods:
     def __init__(self, source, view):
@@ -336,6 +331,11 @@ class ProducerMethods:
         path=row['path']
         advisory=row['advisory']
         subjects,evidence_inputs=written_test_vitality_subjects(row,getattr(self,'source',None),self.view,getattr(self,'blob_sizes',{}),observation) if kind=='test-vitality' else manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
+        if kind=='test-vitality':
+            from catalog_observations import fixture_identity_subjects
+            fixture_subjects,fixture_inputs=fixture_identity_subjects(path,getattr(self,'source',None),observation)
+            subjects.update(fixture_subjects)
+            evidence_inputs=(*evidence_inputs,*fixture_inputs)
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
         if documentation_role:
             subjects.update(self.documentation_discovery(path))
