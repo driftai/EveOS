@@ -180,10 +180,12 @@ def summary_flow(measured):
                 directlyUnreachable=measured['provenUnreachableSites'],limitation=measured['limitation'])
 
 
-def written_python_function(source, name):
+def written_python_function(source, name, *, direct_method=False):
     """Return one exact written function or method, with no import of its source or execution."""
     from flow_evidence import written_function_span
     if len(source)>262144 or not isinstance(name,str) or not SYMBOL.fullmatch(name):
+        return None
+    if '.' in name and not direct_method:
         return None
     if span:=written_function_span(source,name):
         start,end=span
@@ -192,8 +194,8 @@ def written_python_function(source, name):
 
 def historical_python_contrast(current, historical, name, healthy_sha, defective_sha):
     """Verify the source portions of a function-only contrast; never certify effects."""
-    healthy=written_python_function(current,name)
-    defective=written_python_function(historical,name)
+    healthy=written_python_function(current,name,direct_method=True)
+    defective=written_python_function(historical,name,direct_method=True)
     if not healthy or not defective or healthy==defective:
         return None
     if (sha(healthy.encode()),sha(defective.encode()))!=(healthy_sha,defective_sha):

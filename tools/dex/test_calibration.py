@@ -237,9 +237,10 @@ class Contracts(unittest.TestCase):
     def test_direct_written_class_method_for_historical_source_comparison(self):
         from advisory_source import written_python_function
         src='class Owner:\n    def run(self):\n        return 1\n'
-        self.assertEqual(written_python_function(src,'Owner.run'),'    def run(self):\n        return 1\n')
+        self.assertIsNone(written_python_function(src,'Owner.run'))
+        self.assertEqual(written_python_function(src,'Owner.run',direct_method=True),'    def run(self):\n        return 1\n')
         for text in (src+src,'@decorator\n'+src,src.replace('    def run','    @wrapper\n    def run')):
-            self.assertIsNone(written_python_function(text,'Owner.run'))
+            self.assertIsNone(written_python_function(text,'Owner.run',direct_method=True))
         self.assertIsNone(written_python_function(src,'run'))
 
     def test_historical_function_contrast_refuses_stale_or_ambiguous_source(self):
