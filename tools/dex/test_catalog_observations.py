@@ -89,3 +89,28 @@ class DeclarativeExecutionScope(unittest.TestCase):
         self.assertEqual(set(before)-set(after),{'fixture-population-profile'})
         self.assertNotIn('tools/fixtures/storage/profile_evidence.py',inputs)
         self.assertEqual(after['fixture-sensitivity-unmeasured'][2]['result'],'UNKNOWN')
+
+    def test_legacy_fixture_must_stay_outside_the_strict_profile(self):
+        import json
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIXTURE_PATH, fixture_retention_subjects
+        from producer_methods import observation
+
+        revision,_,_,consumers=_CATALOG_EXECUTION[_FIXTURE_PATH]
+        pins={_FIXTURE_PATH:revision,**dict(consumers),POLICY:'1'*40,
+              'tools/fixtures/README.md':'74f09e83f389fa14c352c21dc97bd7b9286be810'}
+        source=SimpleNamespace(exact={p:dict(mode='100644',oid=oid) for p,oid in pins.items()},
+                               arguments=('repo',),verify_policy=lambda *_:None)
+        a='storage.selection.characterize'; b='storage.selection.conditional'
+        body=dict(fixtures=[dict(id=a,qualification='characterization',policy='observed-gap'),
+                            dict(id=b,qualification='strict',policy='conditional')],profiles={'all':[b]})
+        def check():
+            with patch('catalog_observations.git',return_value=json.dumps(body).encode()):
+                return fixture_retention_subjects(_FIXTURE_PATH,source,observation)
+        units,inputs=check()
+        self.assertEqual(set(inputs),set(pins))
+        self.assertEqual(units['legacy-fixture-retention-boundary'][2]['result'],'PASS')
+        self.assertEqual(units['legacy-fixture-current-use'][2]['result'],'UNKNOWN')
+        body['profiles']['all'].append(a)
+        self.assertEqual(check(),({},()))

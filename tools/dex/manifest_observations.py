@@ -280,6 +280,9 @@ def manifest_file_subjects(path, kind, source, observation):
     if kind=='dead-file':
         return written_asset_use_subjects(path,source,observation)
     if kind=='outdated-code':
+        if path=='tools/fixtures/catalog.json':
+            from catalog_observations import fixture_retention_subjects
+            return fixture_retention_subjects(path,source,observation)
         from markdown_reference_evidence import qualification_history_subjects
         return qualification_history_subjects(path,source,observation)
     from catalog_observations import catalog_subjects, field_subjects

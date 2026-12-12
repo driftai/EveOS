@@ -179,3 +179,33 @@ def fixture_identity_subjects(path, source, observation):
             'Bind actual execution and independent sensitivity to each relevant fixture.',
             observation('UNKNOWN','Written result constraints are not current fixture execution or full test adequacy.'))
     return subjects,tuple(sorted(inputs)) if subjects else ()
+
+
+def fixture_retention_subjects(path, source, observation):
+    """Distinguish the retained characterization lane from strict current coverage."""
+    if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
+        return {},()
+    revision,_,_,((runner,runner_id),)=_CATALOG_EXECUTION[path]
+    guide='tools/fixtures/README.md'
+    pins={path:revision,runner:runner_id,guide:'74f09e83f389fa14c352c21dc97bd7b9286be810'}
+    if (not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in pins.items())
+            or not policy_available(source)):
+        return {},()
+    body=json.loads(git(source.arguments[0],'cat-file','blob',revision),object_pairs_hook=unique_fields)
+    rows={row['id']:row for row in body['fixtures']}
+    historical='storage.selection.characterize'
+    current='storage.selection.conditional'
+    strict={name for name,row in rows.items() if row['qualification']=='strict'}
+    if (len(rows)!=len(body['fixtures']) or strict!=set(body['profiles']['all'])
+            or rows.keys()-strict!={historical} or current not in strict
+            or rows[historical]['policy']!='observed-gap' or rows[current]['policy']!='conditional'):
+        return {},()
+    return {
+        'legacy-fixture-retention-boundary':(runner,
+            'Check why the retained historical fixture is not part of current strict coverage.',
+            observation('PASS',f'The historical oracle remains explicitly selectable but is outside the {len(strict)} strict fixtures. '
+                        'The conditional successor belongs to the strict profile. Characterization does not grant safety credit.')),
+        'legacy-fixture-current-use':(guide,
+            'Separate documented preservation from present execution and eventual removal authority.',
+            observation('UNKNOWN','The retained pre-repair oracle was not executed, and its future removability is not established.')),
+    },(POLICY,*sorted(pins))
