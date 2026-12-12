@@ -290,6 +290,33 @@ _CATALOG_EXECUTION = {
          _QUALIFICATION_EXECUTION)),
 }
 
+# Each subject labels one directly evidenced consumer role, not the catalog's
+# total field denominator. Qualified peers may interpret the same field differently.
+_CATALOG_FIELDS = {
+    'tools/fixtures/catalog.json': (
+        (0,'execution-selection','adapter, lane, policy, count',
+         'Select supported runner branches and inputs to their owned implementations.'),
+        (0,'selection-filters','profiles, capabilities, cost',
+         'Select fixture groups or enforce heavy-run opt-in.'),
+        (0,'expected-outcome','expected',
+         'Check browser, selection, profile and crash observation counts.'),
+    ),
+    'tools/qualification/eveos_qualification_manifest.v3.json': (
+        (0,'command-selection','gates[].script, gates[].legacyScript',
+         'Resolve registered npm commands; legacyScript also participates in legacy parity checking.'),
+        (0,'gate-order-and-resources','gates[].dependsOn, gates[].resources, gates[].category',
+         'Validate the dependency graph and project scheduling inputs into gate specifications.'),
+        (0,'required-field-presence','gates[].sourcePatterns',
+         'Require presence during manifest validation; interpretation of its values remains unestablished.'),
+    ),
+    'tools/dex/qualification_observations.json': (
+        (0,'invocation-agreement','entry, collector','Require agreement with the invoked entry and supported Python/Node collector.'),
+        (0,'python-capture-configuration','compilerAnnotations','Select the compiler annotation flag for Python tracing.'),
+        (1,'browser-capture-configuration','statementPoints','Request browser statement-point evidence only when explicitly true.'),
+        (2,'timed-capture-expectation','gate, marker','Select registrations for a gate and derive expected markers, not receipt evidence.'),
+    ),
+}
+
 
 def manifest_file_subjects(path, kind, source, observation):
     if kind=='dead-file':
@@ -300,11 +327,15 @@ def manifest_file_subjects(path, kind, source, observation):
     if not all(source.exact.get(anchor)==dict(mode='100644',oid=oid)
                for anchor,oid in ((path,revision),*consumers)):
         return {},()
-    return {
+    subjects = {
         'declared-execution-boundary':(
             consumers[0][0], 'Check how the exact configuration participates in selecting or observing execution.',
             observation('PASS',f"Bounded consumer contract ({role}): {reason}")),
         'remaining-executable-applicability':(
             path, 'Establish the executable population, including any other interpreters or expression-bearing fields.',
             observation('UNKNOWN','The scoped dispatch evidence neither measures runtime statements nor proves there are no other consumers.')),
-    },(POLICY,*(anchor for anchor,_ in consumers))
+    }
+    for owner,key,fields,usage in _CATALOG_FIELDS[path]:
+        subjects[key]=(consumers[owner][0], f"Check the bounded reader responsibility for {fields}.",
+                       observation('PASS',usage))
+    return subjects,(POLICY,*(anchor for anchor,_ in consumers))

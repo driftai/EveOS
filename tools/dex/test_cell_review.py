@@ -79,9 +79,17 @@ class DeclarativeExecutionScope(unittest.TestCase):
             self.assertEqual(clause['applicability'],'undetermined')
             self.assertEqual(clause['method'],SEMANTIC)
             self.assertIn(role,clause['observations']['declared-execution-boundary']['reason'])
+            field_roles={
+                'finite-adapter-dispatch':{'execution-selection','selection-filters','expected-outcome'},
+                'npm-script-selection':{'command-selection','gate-order-and-resources','required-field-presence'},
+                'fixture-entry-and-capture-policy':{'invocation-agreement','python-capture-configuration',
+                                                    'browser-capture-configuration','timed-capture-expectation'}}
             self.assertEqual({k:v['result'] for k,v in clause['observations'].items()},
-                             {'declared-execution-boundary':'PASS','remaining-executable-applicability':'UNKNOWN',
-                              'whole-clause-closure':'UNKNOWN'})
+                             {**dict.fromkeys(field_roles[role],'PASS'),'declared-execution-boundary':'PASS',
+                              'remaining-executable-applicability':'UNKNOWN','whole-clause-closure':'UNKNOWN'})
+            if role=='npm-script-selection':
+                self.assertIn('interpretation of its values remains unestablished',
+                              clause['observations']['required-field-presence']['reason'])
             self.assertEqual(set(clause['evidence']),{*exact,MANIFEST_POLICY,POLICY})
             for anchor in exact:
                 methods.source.exact=dict(exact,**{anchor:dict(mode='100644',oid='f'*40)})
