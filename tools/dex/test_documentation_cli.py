@@ -3,6 +3,33 @@ import unittest
 
 
 class DocumentationCLI(unittest.TestCase):
+    def test_explicit_boot_responsibility_is_not_a_fenced_sample_or_inferred_omission(self):
+        from markdown_reference_evidence import BOOT_GUIDE_CLAIM, boot_guide_claims
+
+        visible=['',*BOOT_GUIDE_CLAIM,'','Next instruction.']
+        self.assertEqual(boot_guide_claims(visible),(2,3))
+        for altered in (
+            ['```md',*visible,'```'], ['<!--',*visible,'-->'], visible+visible,
+            visible[:2], [*visible[:2],visible[2].replace('now loads','assembles')],
+        ):
+            self.assertEqual(boot_guide_claims(altered),())
+
+    def test_boot_roles_share_identity_and_fail_closed_when_a_boundary_moves(self):
+        from types import SimpleNamespace
+        from markdown_reference_evidence import (BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,
+            BOOT_GUIDE_PINS,BOOT_GUIDE_REVISION,boot_guide_witness)
+
+        exact={path:dict(mode='100644',oid=oid) for path,oid in BOOT_GUIDE_PINS.items()}
+        exact.update({path:dict(mode='100644',oid=oid) for path,oid in (
+            (BOOT_GUIDE,BOOT_GUIDE_REVISION),(BOOT_GUIDE_EVALUATOR,'1'*40),(BOOT_GUIDE_MARKDOWN,'2'*40))})
+        source=SimpleNamespace(exact=exact,_boot_guide_claims=(105,106))
+        script=boot_guide_witness(source,'js/script-loader.js')
+        style=boot_guide_witness(source,'js/style-loader.js')
+        self.assertEqual(script['claimSha256'],style['claimSha256'])
+        self.assertFalse(style['wholeClauseCarried'])
+        exact['js/config/manifest.js']=dict(mode='100644',oid='3'*40)
+        self.assertIsNone(boot_guide_witness(source,'js/script-loader.js'))
+
     def test_written_cli_options_survive_documentation_only_values_without_new_negative_claims(self):
         from documentation_observations import command_references
 

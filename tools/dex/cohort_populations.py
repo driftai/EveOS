@@ -10,7 +10,7 @@ from cell_review_policy import ROUTE_DATA_EXCLUSION, documented_exclusion_popula
 from js_measurement import EXTENSIONS
 from review_pack_measurement import ANALYZER_FILES, MAX_UNITS, measure_review_scopes
 from snapshot import git
-
+from markdown_reference_evidence import attach_boot_guide
 POLICY = 'tools/dex/cohort_populations.py'
 STATEMENTS = 'direct-suite-statement-sites'
 EXECUTED_FILE = 'registered-file-execution-witness'
@@ -51,14 +51,12 @@ def require_evaluator(repo, exact, name):
         raise PopulationEvaluatorUnavailable('Population evaluator differs from the committed tree: '+name)
     return local
 
-
 def storage_inventory(repo, exact):
     evaluator = require_evaluator(repo, exact, ROUTE_POLICY)
     spec = spec_from_file_location('dex_cohort_fixture_inputs', evaluator)
     fixture = module_from_spec(spec)
     spec.loader.exec_module(fixture)
     return fixture, fixture.read_inventory(repo, lambda path: git(repo,'cat-file','blob',exact[path]['oid']))
-
 
 def storage_route_rows(fixture, manifest, exact):
     return {f'{lane}-route-{i}':dict(lane=lane,route=route,path=path,object=exact.get(path))
@@ -375,6 +373,8 @@ class Populations:
         if kind in closure:
             key,reason = closure[kind]
             observations[key] = dict(result='UNKNOWN',reason=reason)
+        if kind=='documentation-vitality' and boundary:
+            attach_boot_guide(self.source,reader,result)
         if kind=='fragmentation':
             observations['coordination-and-indirection'] = dict(result='PASS' if boundary else 'UNKNOWN',
                 reason=f"One literal payload per declaration. {len(known['owners'])} verified assembly steps "

@@ -343,11 +343,12 @@ def manifest_file_subjects(path, kind, source, observation):
 
 # Reviewed owners of the read-only command, version applicability and graph.
 # A changed owner needs review before the same attribution can be made.
+AUDIT_RUNNER = 'tools/qualification/eveos_timed_qualification_execution.py'
 AUDIT_INPUTS = {
     'package.json':'4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
     'tools/audit/runtime-asset-graph.js':'6cfdf7657bafd89cc0d37b0e43ff7e606f71ea85',
     'tools/audit/sync-runtime-asset-versions.js':'d43094b358f5ccb8a8fb5ba206714beae8b9ed03',
-    'tools/qualification/eveos_timed_qualification_execution.py':'128ab1d18da91f81f141322ca51e181c8b67f1f7',
+    AUDIT_RUNNER:'128ab1d18da91f81f141322ca51e181c8b67f1f7',
 }
 
 # Query only the graph owner. Never execute the version audit here.
@@ -403,7 +404,6 @@ def asset_audit_receipt(repo, head, report_path, guard):
     import json
     from cell_review import canonical, read_bounded, require
     from snapshot import git, snapshot
-
     if guard.get('qualificationNpmScript')!='test:guardrails:shared' or 'logSha256' not in guard:
         return None
     command=guard.get('commandEvidence',{})
@@ -419,9 +419,10 @@ def asset_audit_receipt(repo, head, report_path, guard):
     count=sealed_asset_count(read_bounded(log),guard['logSha256'])
     commit,_,entries=snapshot(root)
     objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
-    if commit!=head or any(objects.get(p)!=oid for p,oid in AUDIT_INPUTS.items()):
+    inputs=dict(AUDIT_INPUTS,**{AUDIT_RUNNER:'ce37ebed6980c9abef73eba2af13c3ec996464c2'}) if command else AUDIT_INPUTS
+    if commit!=head or any(objects.get(p)!=oid for p,oid in inputs.items()):
         return None
-    for p in AUDIT_INPUTS:
+    for p in inputs:
         require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'),
                 'Asset audit owner differs from Git')
     scripts=json.loads(git(root,'show',head+':package.json'))['scripts']
@@ -436,4 +437,4 @@ def asset_audit_receipt(repo, head, report_path, guard):
             'Source changed during asset attribution')
     return dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
                 commandAttestation='BOUND_EXECUTED_ARGV' if command else 'UNKNOWN_HISTORICAL_ARGV',
-                inputs=AUDIT_INPUTS,**checked_relationships(data,known,objects,count))
+                inputs=inputs,**checked_relationships(data,known,objects,count))
