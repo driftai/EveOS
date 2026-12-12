@@ -335,7 +335,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
     engineering={}
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
     manifest_uses=manifest_vm_file_uses(engineering)
-    presence_uses=written_path_presence_uses(entries)
+    presence_uses=written_path_presence_uses(repo, entries)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:

@@ -4,6 +4,7 @@ from fractions import Fraction
 import re
 
 from cell_review import require
+from snapshot import git
 
 STOP = frozenset('a an and are before can code do does find for function functions how i in is it manage me module modules of or own owns should the there this to what where which who with would'.split())
 VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','synchronizing':'sync',
@@ -21,21 +22,34 @@ PRIMARY = frozenset({'symbol','command','api','documentation','file','signal'})
 # prerequisites, not Markdown content or the health of the referenced document.
 _PATH_PRESENCE_READERS = (
     ('tools/audit/eveos_repo_hygiene_guard.mjs', 'c7cbc53946bc549c7f88d33bdd6af26afffdbdef',
-     'git-index-membership', ('docs/FRESH-INSTALL.md', 'docs/FRESH_CLONE.md', 'docs/REPOSITORY-LAYOUT.md')),
+     'git-index-membership', 'const durable = [', '];\nfor (const file of durable) if (!trackedSet.has(file))'),
     ('tools/setup/eveos_doctor.mjs', '5fb6bc1a79bca9576ac5e865a062598dfadcef23',
-     'filesystem-existence', ('docs/FRESH_CLONE.md', 'docs/REPOSITORY-LAYOUT.md', 'tools/qualification/README.md')),
+     'filesystem-existence', 'for (const file of [', ']) need(exists(file),'),
 )
 
 
-def written_path_presence_uses(entries):
-    '''Index pinned path requirements, independently of document content semantics.'''
+def direct_markdown_list(source, begin, end):
+    """Read direct literals only from one identified path list in a pinned owner."""
+    if source.count(begin)!=1 or source.count(end)!=1:
+        return ()
+    body, found, _=source.split(begin,1)[1].partition(end)
+    tokens=[token.strip() for token in body.split(',')]
+    if not found or any(not re.fullmatch(r"'[A-Za-z0-9_./-]+'|\.\.\.qualificationRoots", token)
+                        for token in tokens if token):
+        return ()
+    return tuple(sorted({token[1:-1] for token in tokens if token.endswith(".md'")}))
+
+
+def written_path_presence_uses(repo, entries):
+    """Index pinned path requirements, independently of document content semantics."""
     objects = {entry.path: entry for entry in entries}
     uses = {}
-    for reader, revision, check, paths in _PATH_PRESENCE_READERS:
+    for reader, revision, check, begin, end in _PATH_PRESENCE_READERS:
         owner = objects.get(reader)
         if owner is None or (owner.mode, owner.oid) != ('100644', revision):
             continue
-        for path in paths:
+        source = git(repo, 'cat-file', 'blob', revision).decode('utf-8')
+        for path in direct_markdown_list(source, begin, end):
             entry = objects.get(path)
             if entry is not None and entry.mode in ('100644', '100755'):
                 uses.setdefault((path, entry.oid), []).append(dict(

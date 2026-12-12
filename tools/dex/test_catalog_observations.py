@@ -5,6 +5,7 @@ import unittest
 class WrittenPathPresence(unittest.TestCase):
     def test_presence_readers_bind_separately_without_content_or_execution_credit(self):
         from types import SimpleNamespace
+        from unittest.mock import patch
         from advisory_search import written_path_presence_uses
 
         def entry(path, oid, mode='100644'):
@@ -17,7 +18,15 @@ class WrittenPathPresence(unittest.TestCase):
         guide = entry('tools/qualification/README.md', '3'*40, '120000')
         unrelated = entry('other/README.md', '4'*40)
         inputs = [guard, doctor, layout, install, guide, unrelated]
-        result = written_path_presence_uses(inputs)
+        guard_source = b"const durable = ['docs/REPOSITORY-LAYOUT.md','docs/FRESH-INSTALL.md','extra.md', ...qualificationRoots];\nfor (const file of durable) if (!trackedSet.has(file)){}"
+        doctor_source = b"const notes=['other/README.md'];\nfor (const file of ['docs/REPOSITORY-LAYOUT.md','tools/qualification/README.md']) need(exists(file), file);"
+        raw = {guard.oid: guard_source, doctor.oid: doctor_source}
+
+        def observe():
+            with patch('advisory_search.git',side_effect=lambda repo, action, form, oid:raw[oid]):
+                return written_path_presence_uses(None, inputs)
+
+        result = observe()
         key = layout.path, layout.oid
         self.assertEqual([r['check'] for r in result[key]], ['git-index-membership','filesystem-existence'])
         self.assertEqual([r['readerRevision'] for r in result[key]], [guard.oid, doctor.oid])
@@ -25,12 +34,21 @@ class WrittenPathPresence(unittest.TestCase):
                             (r['contentReadEstablished'] or r['executionEstablished']) for r in result[key]))
         self.assertEqual(set(result), {key, (install.path, install.oid)})
         guard.oid = '0'*40
-        result = written_path_presence_uses(inputs)
+        result = observe()
         self.assertEqual(set(result), {key})
         self.assertEqual([r['check'] for r in result[key]], ['filesystem-existence'])
         layout.oid = '5'*40
-        self.assertNotIn(key, written_path_presence_uses(inputs))
-        self.assertIn((layout.path,layout.oid), written_path_presence_uses(inputs))
+        self.assertNotIn(key, observe())
+        self.assertIn((layout.path,layout.oid), observe())
+
+
+    def test_direct_list_abstains_on_ambiguous_or_nonliteral_source(self):
+        from advisory_search import direct_markdown_list
+        self.assertEqual(direct_markdown_list("OPEN 'one.md', 'two.js', ...qualificationRoots END","OPEN","END"),
+                         ('one.md',))
+        for source in ("OPEN 'one.md' END OPEN", "OPEN prefix + 'one.md' END",
+                       "OPEN 'one.md' /* 'comment.md' */ END", "END OPEN 'one.md'", "OPEN 'one.md'"):
+            self.assertEqual(direct_markdown_list(source,"OPEN","END"), (), source)
 
 
 class NativeManifestVmEvidence(unittest.TestCase):
