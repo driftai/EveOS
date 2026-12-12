@@ -80,3 +80,42 @@ class Contract(unittest.TestCase):
         self.assertFalse(project(captureMode='aggregate'))
         empty = project([rows[0],dict(rows[1],events=[])])[target]
         self.assertTrue(all(x['assertionCall']=='UNKNOWN' for x in empty['observations']))
+
+
+class WrittenExceptionIdentity(unittest.TestCase):
+    def test_only_specific_written_exception_bindings_receive_guard_credit(self):
+        import ast
+        from flow_evidence import written_target_assertions
+        from unittest_observations import exception_identity
+
+        owner = b'def guard():\n    raise TypeError("unrelated")\n'
+        source = ('import unittest\nfrom owner import guard\n'
+                  'class Cases(unittest.TestCase):\n'
+                  '    def test_guard(self):\n'
+                  '        with self.assertRaises(ValueError):\n'
+                  '            guard()\n')
+        def observe(text):
+            return written_target_assertions(owner, text.encode(), 'owner')
+
+        self.assertEqual(observe(source)[0][3], 'assertRaises(ValueError)')
+        imported = 'from subprocess import CalledProcessError\n'+source.replace('ValueError','CalledProcessError')
+        self.assertEqual(observe(imported)[0][3], 'assertRaises(CalledProcessError)')
+        alias = 'from builtins import Exception as Failure\n'+source.replace('ValueError','Failure')
+        self.assertEqual(exception_identity(ast.parse(alias),'Failure',6),'BROAD')
+        self.assertEqual(exception_identity(ast.parse(source),'Missing',5),'UNKNOWN')
+        for altered in (
+                alias,
+                'ValueError = Exception\n'+source,
+                'from unknown import ValueError\n'+source,
+                source+'ValueError = Exception\n',
+                source.replace('        with','        ValueError = Exception\n        with'),
+                source+'        ValueError = Exception\n',
+                source.replace('ValueError','(ValueError, Exception)'),
+                imported.replace('import unittest','CalledProcessError = Exception\nimport unittest'),
+                imported.replace('from subprocess import CalledProcessError','import subprocess\nsubprocess = other')
+                        .replace('Raises(CalledProcessError)','Raises(subprocess.CalledProcessError)'),
+                source.replace('        with self.assertRaises(ValueError):\n            guard()',
+                               '        self.assertRaises(ValueError, guard)\n        ValueError = Exception'),
+                'def enclosing(ValueError):\n'+'\n'.join('    '+line for line in source.splitlines())):
+            with self.subTest(source=altered):
+                self.assertFalse(observe(altered))

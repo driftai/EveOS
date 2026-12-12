@@ -50,3 +50,9 @@ sensitivity to a fault or whole protection. Positions require matching
 CPython versions. No health or admission credit is transferred.
 Run `py -3.12 -B -m unittest discover -s tools/dex -p test_python_execution.py -q`
 for the isolated skipped-branch and false-identity controls.
+
+Specific Python exception expectations are limited to unobscured built-ins
+and the explicit unaliased subprocess CalledProcessError import. A known
+broad exception and an unresolved binding both withhold specific credit.
+Bindings elsewhere in the file may conservatively withhold a match. This
+lexical check cannot rule out dynamic changes to modules or built-ins.

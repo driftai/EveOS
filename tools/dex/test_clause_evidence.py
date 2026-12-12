@@ -29,7 +29,7 @@ class Tests(unittest.TestCase):
         owner='tools/dex/owner.py'
         test='tools/dex/test_owner.py'
         paths=(owner,test,*(f'tools/dex/{name}.py' for name in
-                            ('clause_evidence','advisory_source','relationships','flow_evidence')))
+                            ('clause_evidence','advisory_source','relationships','flow_evidence','unittest_observations')))
         exact={path:dict(mode='100644',oid=path) for path in paths}
         source=SimpleNamespace(exact=exact,arguments=[None],verify_policy=Mock())
         view=SimpleNamespace(relationship_rows=lambda *_:[dict(path=test,revision=test,relationship='python-import-candidate')])
