@@ -44,14 +44,13 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
         from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_EXCLUSION, ROUTE_DATA_PINS
         from cell_review_policy import excludes_executable_scope, registered_route_premises, _ROUTE_DATA_PIN_SETS
         from invalidation import registered_route_continuity
-
         repo=Path(__file__).resolve().parents[2]
         _,_,entries=snapshot(repo)
         tip={row.path:dict(mode=row.mode,oid=row.oid) for row in entries}
         pins=next(value for value in reversed(_ROUTE_DATA_PIN_SETS) if value[ROUTE_DATA_PATH]=='162f8288a3e0d2622db83848e49f24167f6df675')
         exact={path:dict(mode='100644',oid=oid) for path,oid in pins.items()}
         current=set(registered_route_premises(exact))
-        extra={'tools/fixtures/run.py','tools/fixtures/catalog.json','tools/qualification/eveos_affected_selection.py'}
+        extra={'tools/fixtures/run.py','tools/fixtures/catalog.json','tools/qualification/eveos_affected_selection.py','tools/fixtures/fixture_catalog_reader.py'}
         self.assertEqual(current,set(ROUTE_DATA_PINS)|extra)
         self.assertTrue(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,exact))
         if tip.get(ROUTE_DATA_PATH)==exact[ROUTE_DATA_PATH] and not any(all(tip.get(k)==dict(mode='100644',oid=v) for k,v in item.items()) for item in _ROUTE_DATA_PIN_SETS):
@@ -63,6 +62,7 @@ class ReviewedDependencyComparisonTests(unittest.TestCase):
             self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,old))
             self.assertIn(path,registered_route_continuity(ROUTE_DATA_PATH,prior,changed)['changedPremises'])
             self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,changed))
+            self.assertFalse(excludes_executable_scope(ROUTE_DATA_PATH,'100644',ROUTE_DATA_EXCLUSION,{k:v for k,v in prior.items() if k!=path}))
         self.assertFalse(excludes_executable_scope('other.json','100644',ROUTE_DATA_EXCLUSION,exact))
 
     def test_exact_adverse_dependency_enters_ordinary_committed_candidates(self):

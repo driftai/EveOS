@@ -47,6 +47,12 @@ _ROUTE_DATA_PIN_SETS = (
     {**_ROUTE_DATA_235_PINS,
      'tools/fixtures/storage/drive.py':'31f6fbd8ef35d18db0006e5d9ea99feb9cc6d639',
      'tools/qualification/eveos_affected_selection.py':'095b39c8fbf2cdb46d348e5383c6e556d7ed8bfe'},
+    {**_ROUTE_DATA_235_PINS,
+     'tools/fixtures/storage/eveos_storage_fixture_inputs.py':'b4b7d6796d6a48e64d9ce8493c62f76a53adbfae',
+     'tools/fixtures/storage/drive.py':'31f6fbd8ef35d18db0006e5d9ea99feb9cc6d639',
+     'tools/fixtures/run.py':'5f3aa64e057cbade0895548006e5dad10d599295',
+     'tools/qualification/eveos_affected_selection.py':'bdedae9cb8adda37b3d2d9909734e2572f294804',
+     'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'},
 )
 
 
