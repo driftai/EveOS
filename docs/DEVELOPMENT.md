@@ -103,7 +103,8 @@ The system is intentionally compartmentalized. Workspace tabs, category cards, b
    - Implemented in `link-form.shared.js` + `link-form.library.js`.
 
 6. Load order updates:
-   - `js/config/manifest.js` now loads split modules before their orchestrators.
+   - `EveOS.html` registers the split script parts in page order. `js/config/manifest/scripts.js` assembles those chunks, and `js/config/manifest.js` publishes the script and style lists.
+   - `js/script-loader.js` schedules the scripts, including deferred work where applicable. `js/style-loader.js` loads the styles separately. Published list order is not proof of runtime execution order.
 
 7. Library rating engine:
    - `js/modules/features/library/ratings/engine.js`
