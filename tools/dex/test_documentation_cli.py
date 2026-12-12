@@ -45,7 +45,7 @@ if __name__=='__main__':
 """
         path='tools/fixture.py'
         command=f'python {path} audit --repo . --out <report path> --verbose --unrelated --group-only'
-        expected=(['--out','--repo','--verbose'],[],['--group-only','--unrelated'])
+        expected=(['--group-only','--out','--repo','--verbose'],[],['--unrelated'])
         for variant,observed in ((source,expected[0]),
                 (source.replace("    other=sub", "    del audit\n    other=sub"),[]),
                 (source.replace("    other=sub", "    audit.add_argument=custom\n    other=sub"),[])):
@@ -53,3 +53,57 @@ if __name__=='__main__':
             self.assertEqual(row['observed'],observed)
             self.assertEqual(row['absent'],[])
             self.assertEqual(row['unconfirmed'],expected[2] if observed else row['options'])
+
+    def test_selected_loop_group_and_guarded_module_have_no_negative_authority(self):
+        from documentation_observations import literal_cli_options
+        source="""import argparse
+def main():
+    p=argparse.ArgumentParser()
+    sub=p.add_subparsers()
+    for key in ('list','check'):
+        cmd=sub.add_parser(key)
+        if key=='check':
+            group=cmd.add_mutually_exclusive_group(required=True)
+            group.add_argument('--strict')
+        else:
+            cmd.add_argument('--long')
+    opts=p.parse_args()
+if __name__=='__main__':
+    main()
+"""
+        for key,flags in [('list',{'--long'}),('check',{'--strict'}),('missing',set())]:
+            self.assertEqual(literal_cli_options(source,(key,)),(flags,False,True))
+        for altered in (source.replace("key=='check'","enabled"),
+                        source.replace("('list','check')","commands"),
+                        source.replace('group.add_argument','group=other; group.add_argument'),
+                        source.replace('cmd=sub','key="list"; cmd=sub')):
+            self.assertFalse(literal_cli_options(altered,('check',))[0])
+        module="""import argparse
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    for k in ('repo','out'): p.add_argument('--'+k)
+    p.add_argument('--ref')
+    opts=p.parse_args()
+    p.add_argument('--late')
+"""
+        self.assertEqual(literal_cli_options(module),({'--ref','--repo','--out'},False,True))
+        for altered in (module.replace('p.parse_args','other.parse_args'),
+                        module.replace('for k','p=other;\n    for k'),
+                        module.replace("('repo','out')","dynamic"),
+                        module.replace("if __name__", "argparse=other\nif __name__")):
+            self.assertIsNone(literal_cli_options(altered))
+
+    def test_reviewed_import_requires_both_exact_sources_and_carries_dependency(self):
+        from documentation_observations import command_references
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[2]
+        owner='tools/dex/dex.py'
+        helper='tools/dex/producer_batches.py'
+        exact={p:{'mode':'100644'} for p in (owner,helper)}
+        lines=[f'python {owner} produce-cell-assessments --jobs 2 --out path --registry-sha256 pin --other']
+        for changed in (None,helper,owner):
+            row,=command_references(lines,exact,lambda p:(root/p).read_text(encoding='utf-8')+
+                                    ('# changed' if p==changed else ''))
+            self.assertEqual(row.get('helper'),None if changed else helper)
+            self.assertEqual(row['observed'],[] if changed else ['--jobs','--out','--registry-sha256'])
+            self.assertEqual(row['absent'],[])

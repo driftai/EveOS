@@ -265,3 +265,23 @@ Use repeatable `--qualification-run <report> <sha256>` arguments to combine comp
 4. Perform genesis review/repair in bounded scopes, then activate mandatory commit/push qualification with existing guards intact. Periodic reconciliation catches missed edges. Do not require runtime network calls for core admission.
 
 The registered DEX and fixture tests run through existing repository guardrails. On a bound completed DEX-only affected report, advisory evidence can show the recorded gate outcome separately from registered release gates and statement coverage. It does not renew evidence on another snapshot. Run the DEX contracts gate with the qualified CPython 3.12 interpreter (on Windows, use `py -3.12` if `python` selects an older installation). Set `DEX_TEST_PARSER` to the existing Acorn 8.15.0 file with the SHA-256 pinned in `js_measurement.py`. A successful `--plan` lists selected gates; it does not check execution prerequisites or qualify the gates. Repository-wide health and permanent admission require independently established scope and evidence.
+
+### Engineering evidence and written command checks
+
+On the clean isolated checkout with Python 3.12 and repository Node dependencies,
+use an already required DEX-only affected run from
+`py -3.12 -B tools/qualification/eveos_timed_qualification.py --profile affected --base <comparison-commit> --fresh`.
+Supply the original report to the advisory scorecard with
+`--advisory --qualification-run <report.json> <sha256>`. Keep guardrails.log alongside
+it in the original run directory. At matching HEAD the reader checks affected selection,
+raw log digest, unique version marker and pinned graph owners before projecting
+`nativeQualification.affectedEngineeringGates[].assetVersionAudit`. The graph query
+reconstructs checked declarations without repeating the audit. One shared execution
+can cover many ordered references. It proves no browser use, release gate, whole
+clause or admission. Unsealed history gets no native attribution.
+
+Written CLI observations include literal command loops, selected equality branches,
+direct exclusion groups and guarded module declarations. Delegated producer options
+require both reviewed sources and bind the helper as a policy input. Recheck both
+owners before renewing their pins. These partial observations cannot establish
+absence, successful execution or semantic accuracy.

@@ -5,37 +5,13 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 
-from markdown_fragments import apply_fragments
+from markdown_fragments import ATX, BACKTICK, apply_fragments, document_lines, link_destinations
 from relationships import written_argparse_subcommand_options
 from snapshot import blob_prefixes
 UNIT = 'literal-relative-markdown-file-destination'
 CAP = 512 * 1024
 COMMAND_LIMIT = 12
 DEFERRED_OWNER_LIMIT = 12
-BACKTICK = chr(96)
-FENCE = re.compile(r'^[ ]{0,3}('+BACKTICK+r'{3,}|~{3,})')
-FRAGMENT = r'#(?:[\w.:-]|%[0-9A-Fa-f]{2}){1,120}'
-SUFFIX = r'\.[A-Za-z0-9]{1,12}(?:'+FRAGMENT+')?'
-DESTINATION = (r'(?:(?P<plain>(?:[A-Za-z0-9._/-]|%20){1,320}'+SUFFIX+'|'+FRAGMENT+
-               r')|<(?P<wrapped>[A-Za-z0-9._/-](?:[A-Za-z0-9._ /-]|%20){0,319}'+SUFFIX+r')>)')
-TITLE = r"""(?:[ \t]+(?:"[^"\\\r\n]{0,200}"|'[^'\\\r\n]{0,200}'|\([^()\\\r\n]{0,200}\)))?"""
-LINK = re.compile(r'(?<![!\\])\[[^\[\]\\<>]{1,120}\]\('+DESTINATION+TITLE+r'[ \t]*\)')
-REFERENCE_DEFINITION = re.compile(r'^ {0,3}\[([^\[\]\\<>^]{1,120})\]:[ \t]*(.*)$')
-REFERENCE_USE = re.compile(r'(?<![!\\])\[([^\[\]\\<>^]{1,120})\]\[([^\[\]\\<>^]{0,120})\]')
-TARGET = re.compile(DESTINATION+TITLE)
-ATX = re.compile(r'^ {0,3}#{1,6}(?:[ \t]|$)')
-RAW_HTML_START = re.compile(r'^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)',re.IGNORECASE)
-# GFM type 6 starts at a block tag and ends at the first blank line.
-BLOCK_TAGS = (
-    'address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt '
-    'fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link '
-    'main menu menuitem nav noframes ol optgroup option p param section source summary table tbody td tfoot th thead '
-    'title tr track ul'
-).split()
-BLOCK_HTML_START = re.compile(r'^ {0,3}</?(?:'+'|'.join(BLOCK_TAGS)+r')(?=[ \t>]|/>|$)',re.IGNORECASE)
-TICKS = re.compile(BACKTICK+'+')
-CODE_MASK = chr(31)
-COMMAND_FENCES = frozenset({'bash','sh','shell','powershell','pwsh','cmd','bat'})
 PYTHON_COMMAND = re.compile(
     r'(?:python(?:3)?|py(?: -3(?:\.\d+)?)?)(?: -B)? (?P<path>tools/[A-Za-z0-9_./-]+\.py)(?P<args>(?: [^\x60]*)?)')
 LONG_OPTION = re.compile(r'(?:^|[ \t])(--[a-z][a-z0-9-]*)(?=[ \t=]|$)')
@@ -46,84 +22,6 @@ SIMPLE_ARG = re.compile(r'(?:[^\s"]+="[^"]*"|"[^"]*"|[^\s"]+)(?=[ \t]|$)')
 SHELL_AMBIGUITY = re.compile(r"""['$%^#<>&\\]|[\x00-\x08\x0a-\x1f]""")
 DOC_VALUE = re.compile(r'(?<=[ \t])(?:<[A-Za-z][A-Za-z0-9 _.-]{0,95}>|"\$(?:HOME|PWD)(?:\\[A-Za-z0-9 _.()-]+)*")(?=[ \t]|$)')
 
-def document_lines(lines, *, command_examples=False, only_fences=None):
-    fence = None
-    pending = []
-    language = ''
-    comment = False
-    raw_html = None
-    block_html = False
-    for number,line in enumerate(lines,1):
-        match = FENCE.match(line)
-        if fence:
-            if match and match[1][0]==fence[0] and len(match[1])>=len(fence) and not line[match.end():].strip():
-                fence = None
-                yield from pending
-                pending.clear()
-            elif command_examples and language in (COMMAND_FENCES if only_fences is None else only_fences):
-                if only_fences is None:
-                    yield number,line
-                else:
-                    pending.append((number,line))
-            continue
-        if comment:
-            comment = line.rfind('<!--') > line.rfind('-->')
-            if '<!--' not in line and '-->' not in line:
-                comment = True
-            continue
-        if block_html:
-            if line.strip(' \t'):
-                continue
-            block_html = False
-        if html := RAW_HTML_START.match(line):
-            raw_html = raw_html or html[1].lower()
-        if raw_html:
-            if f'</{raw_html}>' in line.lower():
-                raw_html = None
-            continue
-        if BLOCK_HTML_START.match(line):
-            block_html = True
-            continue
-        if match:
-            fence = match[1]
-            language = line[match.end():].strip().casefold()
-            continue
-        if line.lstrip(' ').startswith('<!--') and not line.startswith(('    ',chr(9))):
-            comment = '-->' not in line
-            continue
-        if '<!--' in line and BACKTICK not in line and not line.startswith(('    ',chr(9))):
-            comment = line.rfind('<!--') > line.rfind('-->')
-            continue
-        if line.startswith(('    ',chr(9))):
-            continue
-        if only_fences is None:
-            yield number,line
-
-
-def inline_code_mask(line):
-    runs = list(TICKS.finditer(line))
-    if not runs:
-        return line
-    next_close, length_indexes = {},{}
-    for index in reversed(range(len(runs))):
-        length = len(runs[index][0])
-        next_close[index] = length_indexes.get(length)
-        length_indexes[length] = index
-    parts, offset, cursor = [],0,0
-    while cursor<len(runs):
-        opening = runs[cursor]
-        closing = next_close[cursor]
-        if closing is None or (opening.start()>0 and line[opening.start()-1]==chr(92)):
-            return None
-        prefix = line[offset:opening.start()]
-        if prefix.rfind('<')>prefix.rfind('>'):
-            return None
-        end = runs[closing].end()
-        parts.extend((prefix,CODE_MASK*(end-opening.start())))
-        offset,cursor = end,closing+1
-    return ''.join([*parts,line[offset:]])
-
-
 def selector_chain(args):
     selectors=[]
     for _ in range(3):
@@ -133,6 +31,124 @@ def selector_chain(args):
         selectors.append(match[1])
         args=args[match.end():]
     return tuple(selectors)
+
+
+def guarded_module_options(body, selectors):
+    """Positive declarations in a direct module guard with a literal flag loop."""
+    if selectors or len(body)<2 or not isinstance(guard:=body[-1],ast.If) or guard.orelse:
+        return None
+    if ast.unparse(guard.test)!="__name__ == '__main__'" or len(guard.body)>32:
+        return None
+    if sum(ast.unparse(n)=='import argparse' for n in body if isinstance(n,ast.Import))!=1:
+        return None
+    nodes=list(ast.walk(ast.Module(body=body,type_ignores=[])))
+    if sum(isinstance(n,ast.alias) and (n.asname or n.name)=='argparse' for n in nodes)!=1:
+        return None
+    if any(isinstance(n,ast.alias) and (n.name=='*' or (n.asname or n.name)=='__name__')
+           or isinstance(n,ast.Name) and n.id in ('argparse','__name__') and not isinstance(n.ctx,ast.Load)
+           or getattr(n,'name',None)=='argparse' and not isinstance(n,ast.alias)
+           or isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id=='argparse'
+           and not isinstance(n.ctx,ast.Load) for n in nodes):
+        return None
+    match guard.body:
+        case [ast.Assign(targets=[ast.Name(id=root)],value=ast.Call(
+                func=ast.Attribute(value=ast.Name(id='argparse'),attr='ArgumentParser'))), *rest]:
+            pass
+        case _: return None
+    flags=set()
+    for step in rest:
+        if isinstance(step,ast.Assign) and ast.unparse(step.value)==root+'.parse_args()':
+            return flags,False,True
+        match step:
+            case ast.For(target=ast.Name(id=key),iter=ast.Tuple(elts=items),body=[ast.Expr(value=call)],orelse=[]):
+                if key==root or not 0<len(items)<=24 or any(not isinstance(x,ast.Constant)
+                        or not isinstance(x.value,str) for x in items):
+                    return None
+                if not isinstance(call,ast.Call) or len(call.args)!=1 or ast.unparse(call.args[0])!="'--' + "+key:
+                    return None
+                values=['--'+x.value for x in items]
+            case ast.Expr(value=ast.Call(args=[ast.Constant(value=str() as value)]) as call):
+                values=[value]
+            case _: return None
+        if ast.unparse(call.func)!=root+'.add_argument' or any(not OPTION_NAME.fullmatch(v) for v in values):
+            return None
+        flags.update(values)
+
+
+def written_options(steps, root, selectors):
+    """Specialize only a bounded literal command loop. Never infer option absence."""
+    if len(selectors)!=1 or not 2<len(steps)<=160:
+        return set()
+    selected=selectors[0]
+    match steps[1]:
+        case ast.Assign(targets=[ast.Name(id=sub)]): pass
+        case _: return set()
+    candidates=[]
+    for index,step in enumerate(steps[2:],2):
+        match step:
+            case ast.For(target=ast.Name(id=key),iter=ast.Tuple(elts=items),body=[first,*rest],orelse=[]):
+                if not 0<len(items)<=24 or any(not isinstance(x,ast.Constant) or not isinstance(x.value,str) for x in items):
+                    continue
+                if selected not in [x.value for x in items]:
+                    continue
+                match first:
+                    case ast.Assign(targets=[ast.Name(id=receiver)],value=ast.Call(
+                            func=ast.Attribute(value=ast.Name(id=parent),attr='add_parser'),
+                            args=[ast.Name(id=arg)],keywords=[])) if (parent,arg)==(sub,key):
+                        pass
+                    case _: continue
+                if len({x.value for x in items})!=len(items) or len({key,receiver,root,sub})!=4:
+                    return set()
+                scoped=[ast.parse(f'{receiver} = {sub}.add_parser({selected!r})').body[0]]
+                for stmt in rest:
+                    match stmt:
+                        case ast.If(test=ast.Compare(left=ast.Name(id=var),ops=[ast.Eq()],
+                                comparators=[ast.Constant(value=str() as label)])) if var==key:
+                            scoped.extend(stmt.body if label==selected else stmt.orelse)
+                        case ast.Expr() | ast.Assign(): scoped.append(stmt)
+                        case _: return set()
+                if any(isinstance(n,ast.Name) and n.id==key and not isinstance(n.ctx,ast.Load)
+                       for stmt in rest for n in ast.walk(stmt)):
+                    return set()
+                candidates.append((receiver,scoped))
+            case ast.Assign(targets=[ast.Name(id=receiver)],value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id=parent),attr='add_parser'),
+                    args=[ast.Constant(value=label)])) if (parent,label)==(sub,selected):
+                if any(isinstance(n,ast.Name) and n.id==receiver and not isinstance(n.ctx,ast.Load)
+                       for s in steps[:index] for n in ast.walk(s)):
+                    return set()
+                candidates.append((receiver,steps[index:]))
+    if len(candidates)!=1:
+        return set()
+    receiver,scope=candidates[0]
+    for name in (root,sub):
+        if sum(isinstance(n,ast.Name) and n.id==name and not isinstance(n.ctx,ast.Load)
+               for step in steps for n in ast.walk(step))!=1:
+            return set()
+    if any(isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id in (root,sub)
+           and not isinstance(n.ctx,ast.Load) for step in steps for n in ast.walk(step)):
+        return set()
+    normalized=[]
+    groups=set()
+    for stmt in scope:
+        match stmt:
+            case ast.Assign(targets=[ast.Name(id=name)],value=ast.Call(func=ast.Attribute(
+                    value=ast.Name(id=source),attr='add_mutually_exclusive_group'),args=[],keywords=kwargs
+                    )) if source==receiver and all(k.arg=='required' and isinstance(k.value,ast.Constant)
+                        and type(k.value.value)==bool for k in kwargs):
+                if name in (root,sub,receiver) or sum(isinstance(n,ast.Name) and n.id==name
+                        and not isinstance(n.ctx,ast.Load) for s in scope for n in ast.walk(s))!=1:
+                    return set()
+                groups.add(name)
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=name),attr='add_argument')
+                    ) as call) if name in groups:
+                stmt=ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=receiver,ctx=ast.Load()),
+                    attr='add_argument',ctx=ast.Load()),args=call.args,keywords=call.keywords))
+        normalized.append(stmt)
+    if any(isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id in groups
+           and not isinstance(n.ctx,ast.Load) for s in scope for n in ast.walk(s)):
+        return set()
+    return written_argparse_subcommand_options([*steps[:2],*normalized],root,selectors)
 
 
 def main_cli_prefix(body):
@@ -168,6 +184,8 @@ def literal_cli_options(source, selectors=()):
         if body and isinstance(body[0],ast.Expr) and isinstance(body[0].value,ast.Constant):
             body = body[1:]
         partial=bool(body and not isinstance(body[-1],ast.Expr))
+        if partial and (direct:=guarded_module_options(body,selectors)):
+            return direct
         body,path_type=main_cli_prefix(body) if partial else (body,False)
     except (ValueError,SyntaxError,UnicodeError,RecursionError):
         return None
@@ -232,7 +250,7 @@ def literal_cli_options(source, selectors=()):
                     positional.add(receiver)
                 parsers[receiver].update(a.value for a in args if a.value.startswith('--'))
             case _:
-                return (written_argparse_subcommand_options(steps,owner,selectors),False,True) if partial else None
+                return (written_options(steps,owner,selectors),False,True) if partial else None
     if owner not in roots:
         return None
     grouped={root:children[collection] for collection,root in collections.items()}
@@ -288,6 +306,33 @@ def documented_long_options(args):
     return options
 
 
+# Exact reviewed handoff in dex.main: from producer_batches import arguments, execute
+# followed by arguments(sub). Recheck the two owners if either changes.
+def delegated_options(path, source, selectors, exact, read):
+    from hashlib import sha256
+    helper='tools/dex/producer_batches.py'
+    if (path!='tools/dex/dex.py' or selectors!=('produce-cell-assessments',)
+            or exact.get(helper,{}).get('mode')!='100644'
+            or sha256(source.encode()).hexdigest()!='13d337dbbbf46370919e8a0f680bc4cc7d0aed899ee3060b495aa9459f196de1'):
+        return None
+    raw=read(helper)
+    if sha256(raw.encode()).hexdigest()!='afceadde30de37b97b94be62a53b387d3b74675234d64f7c14cd637989609388':
+        return None
+    function,=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name=='arguments']
+    flags=set()
+    for stmt in function.body:
+        match stmt:
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id='cmd'),attr='add_argument'),
+                                         args=[ast.Constant(value=str() as flag)])):
+                flags.add(flag)
+            case ast.For(target=ast.Name(id=key),iter=ast.Tuple(elts=items),body=[ast.Expr(value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id='cmd'),attr='add_argument'),args=[expr]))]):
+                suffixes={"'--' + "+key:'',"'--' + "+key+" + '-sha256'":'-sha256'}
+                if ast.unparse(expr) in suffixes:
+                    flags.update('--'+x.value+suffixes[ast.unparse(expr)] for x in items)
+    return flags,helper
+
+
 def command_references(lines, exact, read, *, document=None):
     """Find literal command documentation and verify bounded argparse declarations."""
     results, declarations, sources, deferred, omitted = [], {}, {}, {}, 0
@@ -314,8 +359,10 @@ def command_references(lines, exact, read, *, document=None):
             if key not in declarations:
                 if path not in sources:
                     sources[path]=read(path)
-                declarations[key]=literal_cli_options(sources[path],key[1])
-            declared=declarations[key] if literal is not None else None
+                delegated=delegated_options(path,sources[path],key[1],exact,read)
+                declarations[key]=((delegated[0],False,True),delegated[1]) if delegated else (
+                    literal_cli_options(sources[path],key[1]),None)
+            declared,helper=declarations[key] if literal is not None else (None,None)
             if options:
                 declared, exhaustive, abbrev = declared if declared is not None else (set(),False,True)
                 observed = options & declared
@@ -323,7 +370,7 @@ def command_references(lines, exact, read, *, document=None):
                 # A remainder may forward option-looking tokens; default argparse also permits prefixes.
                 unknown = (unresolved if not exhaustive or opaque else
                            {name for name in unresolved if abbrev and any(flag.startswith(name) for flag in declared)})
-                results.append(dict(path=path,line=number,options=sorted(options),
+                results.append(dict(path=path,line=number,options=sorted(options),**({'helper':helper} if helper else {}),
                     observed=sorted(observed),absent=sorted(unresolved-unknown),unconfirmed=sorted(unknown)))
             if document is None and len(results)==COMMAND_LIMIT:
                 return results
@@ -336,56 +383,6 @@ def command_references(lines, exact, read, *, document=None):
             unconfirmed=[f'{omitted} eligible references were not assessed after {COMMAND_LIMIT} command observations; '
                          f'{min(len(deferred),DEFERRED_OWNER_LIMIT)} of {len(deferred)} deferred owners are bound']))
     return results
-
-
-def inline_safe_lines(lines):
-    paragraph = []
-    previous = 0
-    for number,line in document_lines(lines):
-        if number!=previous+1 or not line.strip():
-            if all(value is not None for _,value in paragraph):
-                yield from paragraph
-            paragraph = []
-        if line.strip():
-            paragraph.append((number,inline_code_mask(line)))
-        previous = number
-    if all(value is not None for _,value in paragraph):
-        yield from paragraph
-
-
-def reference_key(value):
-    return ' '.join(value.split()).casefold()
-
-
-def link_destinations(lines):
-    relevant=list(inline_safe_lines(lines))
-    continued_definitions=set()
-    references={}
-    definition_lines=set()
-    for number,line in relevant:
-        definition=REFERENCE_DEFINITION.fullmatch(line)
-        if definition and CODE_MASK not in definition[1]:
-            definition_lines.add(number)
-            key=reference_key(definition[1])
-            previous = lines[number-2] if number>1 else ''
-            boundary = not previous.strip() or ATX.match(previous) or number-1 in continued_definitions
-            match=TARGET.fullmatch(definition[2].rstrip()) if boundary else None
-            if match:
-                continued_definitions.add(number)
-            references[key]=(match['plain'] or match['wrapped']) if key not in references and match else None
-    for number,line in relevant:
-        if number in definition_lines:
-            continue
-        inline = list(LINK.finditer(line))
-        remaining = LINK.sub(lambda link: ' '*len(link[0]),line)
-        if '<' in remaining or '>' in remaining:
-            continue
-        targets=[(link.start(),link['plain'] or link['wrapped']) for link in inline]
-        targets.extend((link.start(),references.get(reference_key(link[2] or link[1])))
-                       for link in REFERENCE_USE.finditer(remaining) if CODE_MASK not in link[0])
-        for _,target in sorted(targets,key=lambda row:row[0]):
-            if target and not target.startswith('//'):
-                yield number,target
 
 
 def resolve_destination(document, value):

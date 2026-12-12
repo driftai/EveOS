@@ -252,7 +252,7 @@ class ProducerMethods:
         path=row['path']
         document=self.documents.get(path,{})
         links=document.get('links',())
-        policies=list(DOCUMENTATION_POLICY)
+        policies=[*DOCUMENTATION_POLICY,*sorted({c['helper'] for c in commands if 'helper' in c})]
         subjects={
             'documentation-accuracy':(path,'Check the guide claims against the implementation and intended audiences.',
                 observation('UNKNOWN',NEXT['documentation-vitality'])),
