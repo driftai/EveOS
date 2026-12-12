@@ -302,6 +302,39 @@ AUDIT_INPUTS = {
     AUDIT_RUNNER:'128ab1d18da91f81f141322ca51e181c8b67f1f7',
 }
 
+VM_AUDIT_INPUTS = {
+    'tools/audit/runtime-asset-graph.js':'ca105fd161b8cd5b7c82077e6e924b19e79a9c02',
+    'tools/audit/sync-runtime-asset-versions.js':'da5a76c78f7142bfb8348e66ee456251344724f7',
+}
+
+VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
+VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
+VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
+
+
+def checked_vm_evaluation(raw, objects, page):
+    from cell_review import require
+    import json
+    markers = [line for line in raw.splitlines() if line.startswith(VM_MARKER)]
+    if not markers:
+        return None
+    require(len(markers)==1 and len(markers[0])<=8192,'Ambiguous native manifest VM marker')
+    rows = json.loads(markers[0][len(VM_MARKER):])
+    require(isinstance(rows,list) and 3<len(rows)<=64 and all(isinstance(row,list) and len(row)==2
+            and all(isinstance(x,str) for x in row) for row in rows),'Invalid native manifest VM payload')
+    names = [path for path,_ in rows]
+    parts = {path for path in objects if VM_PART.fullmatch(path)}
+    require(len(names)==len(set(names)) and tuple(names[-3:])==VM_TAIL and set(names[:-3])==parts
+            and all(objects.get(path)==oid for path,oid in rows),'Native manifest VM source identity or population differs')
+    written = [path for path,valid in ScriptSources(page).sources if valid and path in parts]
+    state = ('DIFFERENT_WRITTEN_POPULATION' if len(written)!=len(parts) or set(written)!=parts else
+             'MATCH' if names[:-3]==written else 'DIFFERENT_WRITTEN_ORDER')
+    return dict(scope='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY',binding='EXACT_EVALUATED_GIT_BLOB',
+                orderedSources=[dict(path=path,revision=oid) for path,oid in rows],
+                writtenBrowser=dict(status=state,revision=objects[ENTRY_PAGE],orderedParts=written),
+                statementTrace=False,operandTrace=False,browserExecution=False)
+
+
 # Query only the graph owner. Never execute the version audit here.
 GRAPH_QUERY = """
 const a = require('./tools/audit/runtime-asset-graph.js');
@@ -367,10 +400,15 @@ def asset_audit_receipt(repo, head, report_path, guard):
             or not log.parent.name.startswith('affected-') or not log.exists()):
         return None
     require(guard.get('log')==str(log.relative_to(root)),'Guardrails log belongs to another run')
-    count=sealed_asset_count(read_bounded(log),guard['logSha256'])
+    raw_log=read_bounded(log)
+    count=sealed_asset_count(raw_log,guard['logSha256'])
     commit,_,entries=snapshot(root)
     objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
     inputs=dict(AUDIT_INPUTS,**{AUDIT_RUNNER:'ce37ebed6980c9abef73eba2af13c3ec996464c2'}) if command else AUDIT_INPUTS
+    vm_inputs=dict(inputs,**VM_AUDIT_INPUTS)
+    uses_vm=bool(command) and all(objects.get(p)==oid for p,oid in vm_inputs.items())
+    if uses_vm:
+        inputs=vm_inputs
     if commit!=head or any(objects.get(p)!=oid for p,oid in inputs.items()):
         return None
     for p in inputs:
@@ -386,6 +424,7 @@ def asset_audit_receipt(repo, head, report_path, guard):
                                             cwd=root,env=env,timeout=60))
     require(git(root,'rev-parse','HEAD').strip()==head.encode() and not git(root,'status','--porcelain','-z'),
             'Source changed during asset attribution')
-    return dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
+    phase=checked_vm_evaluation(raw_log,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines()) if uses_vm else None
+    return dict(**({'manifestVmEvaluation':phase} if phase else {}),scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
                 commandAttestation='BOUND_EXECUTED_ARGV' if command else 'UNKNOWN_HISTORICAL_ARGV',
                 inputs=inputs,**checked_relationships(data,known,objects,count))

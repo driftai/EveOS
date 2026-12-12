@@ -84,23 +84,27 @@ function trackedFiles() {
     return [...trackedFileCache];
 }
 
-function evaluateMainManifest() {
+function evaluateMainManifest(onEvaluated) {
     const context = vm.createContext({ window: {} });
     const partDirectory = absolute('js/config/manifest/scripts.parts');
     const parts = fs.readdirSync(partDirectory)
         .filter((name) => name.endsWith('.js'))
         .sort((left, right) => left.localeCompare(right));
 
+    const evaluate = relativePath => {
+        const bytes = fs.readFileSync(absolute(relativePath));
+        new vm.Script(bytes.toString('utf8'), { filename: relativePath }).runInContext(context);
+        if (onEvaluated) onEvaluated(relativePath, bytes);
+    };
     for (const name of parts) {
-        const relativePath = `js/config/manifest/scripts.parts/${name}`;
-        new vm.Script(read(relativePath), { filename: relativePath }).runInContext(context);
+        evaluate(`js/config/manifest/scripts.parts/${name}`);
     }
     for (const relativePath of [
         'js/config/manifest/scripts.js',
         'js/config/manifest/styles.js',
         'js/config/manifest.js'
     ]) {
-        new vm.Script(read(relativePath), { filename: relativePath }).runInContext(context);
+        evaluate(relativePath);
     }
     return context.window.EveModuleManifest || { scripts: [], styles: [] };
 }
@@ -209,22 +213,23 @@ function resolveReference(fromRelativePath, reference) {
     return resolved;
 }
 
-function manifestAssets() {
-    const manifest = evaluateMainManifest();
+function manifestAssets(onEvaluated) {
+    const manifest = evaluateMainManifest(onEvaluated);
     return [...(manifest.scripts || []), ...(manifest.styles || [])]
         .map(stripQuery)
         .filter((asset) => asset && exists(asset));
 }
 
-function entrypoints() {
+function entrypoints(onManifestEvaluated) {
     return [...new Set([
         ...HTML_ENTRYPOINTS,
         ...INDIRECT_ENTRYPOINTS,
-        ...manifestAssets()
+        ...manifestAssets(onManifestEvaluated)
     ].map(normalize).filter(exists))];
 }
 
-function buildReachabilityGraph(roots = entrypoints()) {
+function buildReachabilityGraph(roots, { onManifestEvaluated } = {}) {
+    if (roots === undefined) roots = entrypoints(onManifestEvaluated);
     const graph = new Map();
     const reachable = new Set();
     const queue = [...new Set(roots.map(normalize).filter(exists))];

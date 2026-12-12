@@ -162,11 +162,11 @@ function transform(relativePath, versions) {
     return source;
 }
 
-function calculate() {
+function calculate(onManifestEvaluated) {
     // --write can rewrite a manifest that is itself fingerprinted by a parent entry point.
     // Never carry semantic source from the previous pass into the next dependency calculation.
     semanticSourceCache.clear();
-    const { graph, reachable } = buildReachabilityGraph();
+    const { graph, reachable } = buildReachabilityGraph(undefined, { onManifestEvaluated });
     const versions = buildVersions(graph, reachable);
     const transformed = new Map([...graph.keys()].sort().map((relativePath) => [
         relativePath,
@@ -207,13 +207,18 @@ function main() {
         return 0;
     }
 
-    const { transformed, stale } = calculate();
+    const vm = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' ? [] : null;
+    const { transformed, stale } = calculate(vm && ((name, bytes) => {
+        if (vm.length <= 64) vm.push([name, crypto.createHash('sha1')
+            .update(`blob ${bytes.length}\0`).update(bytes).digest('hex')]);
+    }));
     if (stale.length) {
         console.error('Runtime asset versions are stale:');
         stale.forEach((relativePath) => console.error(`- ${relativePath}`));
         console.error('\nRun npm run build:asset-versions, then include the generated references in the commit.');
         return 1;
     }
+    if (vm?.length && vm.length <= 64) console.log('RUNTIME_ASSET_MANIFEST_VM_V1 ' + JSON.stringify(vm));
     console.log(`RUNTIME_ASSET_VERSIONS_OK (${transformed.size} assets checked)`);
     return 0;
 }

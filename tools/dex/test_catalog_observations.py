@@ -1,4 +1,31 @@
+import json
 import unittest
+
+
+class NativeManifestVmEvidence(unittest.TestCase):
+    def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
+        from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
+
+        prefix='js/config/manifest/scripts.parts/'
+        a,b=prefix+'root.js',prefix+'feature.js'
+        names=[a,b,*VM_TAIL]
+        objects={p:format(i,'040x') for i,p in enumerate([*names,ENTRY_PAGE],1)}
+        rows=[[p,objects[p]] for p in names]
+        page=[f'<script src="{p}?v=123"></script>' for p in (b,a)]
+        raw=lambda data: b'other log bytes\n'+VM_MARKER+json.dumps(data).encode()+b'\n'
+        witness=checked_vm_evaluation(raw(rows),objects,page)
+        self.assertEqual([row['path'] for row in witness['orderedSources']],names)
+        self.assertEqual(witness['writtenBrowser']['status'],'DIFFERENT_WRITTEN_ORDER')
+        self.assertFalse(witness['statementTrace'] or witness['operandTrace'] or witness['browserExecution'])
+        self.assertEqual(checked_vm_evaluation(raw(rows),objects,page[::-1])['writtenBrowser']['status'],'MATCH')
+        self.assertEqual(checked_vm_evaluation(raw(rows),objects,page[:1])['writtenBrowser']['status'],'DIFFERENT_WRITTEN_POPULATION')
+        self.assertIsNone(checked_vm_evaluation(b'RUNTIME_ASSET_VERSIONS_OK (1 assets checked)\n',objects,page))
+        for changed in (rows[:-1], [rows[0],*rows], [rows[1],*rows[2:]],
+                        [rows[1],[a,'1'*40],*rows[2:]], [*rows[:-2],rows[-1],rows[-2]]):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError,'identity or population differs'):
+                checked_vm_evaluation(raw(changed),objects,page)
+        with self.assertRaisesRegex(ValueError,'Ambiguous'):
+            checked_vm_evaluation(raw(rows)*2,objects,page)
 
 
 class DeclarativeExecutionScope(unittest.TestCase):

@@ -158,6 +158,13 @@ other archived files executed or that the current revision is required.
 This affirmative observation is tied to the registered fixture and exact file
 revision. Unobserved execution alone leaves file usage unresolved.
 
+A fresh shared asset audit may seal an ordered list of exact manifest bytes
+successfully evaluated in its Node VM. The engineering reader checks that
+list against Git object identities and reports the browser page's written
+order independently. Earlier logs without the list retain their original
+strength. VM execution does not trace individual statements or operands,
+launch the browser, or execute the assets listed in a declaration.
+
 Executable Dead Code applicability is separate from documentation vitality.
 A documentation exclusion preserves the applicable assessment obligations for
 links, commands, currency and maintained responsibility.
