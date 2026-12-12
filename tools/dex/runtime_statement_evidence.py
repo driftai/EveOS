@@ -10,15 +10,15 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import COHORT_TEST_PATTERN, match as match_python
+from runtime_python_trace import COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, match as match_python
 from snapshot import git
 
 SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
 COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
 PYTHON = 'tools/dex/runtime_python_trace.py'
 NODE = 'tools/dex/runtime_js_runner.cjs'
-PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures','dex-cohort-review':'tools/dex'}
-PYTHON_SUBSETS = {'dex-cohort-review':COHORT_TEST_PATTERN}
+PYTHON_SUBSETS = {'dex-cohort-review':COHORT_TEST_PATTERN,'dex-independent-review':REVIEW_TEST_PATTERN}
+PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures',**dict.fromkeys(PYTHON_SUBSETS,'tools/dex')}
 QUICK_PINS = 'quick-pins-live-first-context'
 QUICK_PINS_VM = frozenset('js/modules/features/quick-pins/quick-pins.'+name for name in
     ('core.base.js','core.store.js','core.context.js','core.actions.js','core.js','main.presentation.js','main.collection.js','main.js'))

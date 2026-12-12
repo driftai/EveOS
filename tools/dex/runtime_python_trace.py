@@ -209,11 +209,12 @@ def match(units, events):
 
 
 COHORT_TEST_PATTERN = 'test_cell_review.py'
+REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
 
 
 def run_fixture(request):
     pattern=request.get('pattern','test*.py')
-    if pattern!='test*.py' and (pattern!=COHORT_TEST_PATTERN or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
+    if pattern!='test*.py' and (pattern not in (COHORT_TEST_PATTERN,REVIEW_TEST_PATTERN) or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
         raise ValueError('Unregistered Python fixture discovery pattern')
     sources = []
     for path, file, digest in request['sources']:
