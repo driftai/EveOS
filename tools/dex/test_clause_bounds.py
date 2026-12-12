@@ -54,6 +54,44 @@ class CommandDeclarationBounds(unittest.TestCase):
         exact[reader]['oid']='0'*40
         self.assertNotIn('written-placement-1',assess(early_row)['observations'])
 
+        from cohort_populations import Populations
+        from cohort_packet import PURPOSES, ROLE_EVIDENCE_LIMIT
+        exact[reader]['oid']=revision
+        exact['other-late.js']=dict(mode='100644',oid='other-late.js')
+        documents[mixed]=(CHUNK_START+"['late.js','other-late.js','https://example.invalid/reference.js']);").splitlines()
+        methods.view.rows['other-late']=dict(path='other-late.js')
+        candidates[0]['members'].append('other-late')
+        clause=assess(early_row)
+        self.assertIn('written-placement-2',clause['observations'])
+        population=Populations.__new__(Populations)
+        population.exact=exact
+        self.assertIn('written-placement-2',population.semantic(clause['subjects'],PURPOSES['dup-code'])['units'])
+        parts=[f'extra-{i}.js' for i in range(ROLE_EVIDENCE_LIMIT)]
+        for i,part in enumerate(parts):
+            asset=f'extra-asset-{i}.js'
+            exact.update({name:dict(mode='100644',oid=name) for name in (part,asset)})
+            documents[part]=(CHUNK_START+f"['{asset}']);").splitlines()
+        documents[ENTRY_PAGE]=[*tags[:2],*(f'<script src="{part}"></script>' for part in parts),*tags[2:]]
+        clause=assess(early_row)
+        self.assertLessEqual(len(clause['evidence']),ROLE_EVIDENCE_LIMIT)
+        self.assertNotIn('written-placement-1',clause['observations'])
+
+    def test_outdated_code_distinguishes_distinct_written_routes_to_one_owner(self):
+        from types import SimpleNamespace
+        from cohort_packet import PURPOSES
+        from cohort_populations import Populations
+        from producer_methods import ProducerMethods
+        methods=ProducerMethods.__new__(ProducerMethods)
+        groups=[dict(kind='guarded-owner-route', members=['old','owner'], ownerRoute=dict(predecessor='old',
+                 successor='owner',line=site,successorDefinitionLine=target,hasExplicitFallback=False)) for site,target in ((12,15),(30,48))]
+        methods.view=SimpleNamespace(rows={'owner':{'path':'owner.js'}},group_membership={'old':groups},relationship_rows=lambda *_:())
+        population=Populations.__new__(Populations)
+        population.exact={p:{'mode':'100644'} for p in ('old.js','owner.js')}
+        methods.source=SimpleNamespace(exact=population.exact)
+        proposal=methods.partial(dict(id='old',path='old.js',advisory={}), 'outdated-code')
+        self.assertEqual(len(population.semantic(proposal['subjects'],PURPOSES['outdated-code'])['units']),3)
+        self.assertTrue(all(row['result']=='UNKNOWN' for row in proposal['observations'].values()))
+
     def test_guarded_main_declarations_are_positive_only(self):
         from documentation_observations import command_references
 

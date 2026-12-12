@@ -10,12 +10,12 @@ from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_exe
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
 from scorecard import exact_ledger
 from snapshot import git, snapshot
-
 SCHEMA = 'eveos.dex.cohort-packet.v1'
 PLAN = 'eveos.dex.cohort-plan.v1'
 ROLE_PLAN = 'eveos.dex.cohort-plan.v2'
 ROLE_PACKET = 'eveos.dex.cohort-packet.v2'
 RELEASE_MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
+ROLE_EVIDENCE_LIMIT = 64
 POLICY = ('tools/dex/cohort_packet.py','tools/dex/cohort_admission.py',
           'tools/dex/cell_review.py','tools/dex/cell_review_policy.py')
 PURPOSES = {
@@ -184,7 +184,7 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
                         and excludes_executable_scope(path,cell['mode'],reason,exact),
                         'Unsupported cohort exclusion')
             sources = proposed.get('evidence')
-            require(isinstance(sources,list) and 0<len(sources)<=(64 if populations else 32) and len(set(sources))==len(sources)
+            require(isinstance(sources,list) and 0<len(sources)<=(ROLE_EVIDENCE_LIMIT if populations else 32) and len(set(sources))==len(sources)
                     and all(anchor in exact and exact[anchor]['mode'] in ('100644','100755') for anchor in sources),
                     'Cohort evidence must reference exact tracked regular files')
             gates = proposed.get('releaseGates',[])

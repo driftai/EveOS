@@ -171,8 +171,10 @@ def boot_population(exact, documents, known):
                 peerDeclarations=len(declarations),readers=readers)
 
 
-def written_placement_subjects(path, groups, source, view, make_observation):
+def written_placement_subjects(path, groups, source, view, make_observation, producer_policy):
     """Expose verified positional prerequisites for bounded duplicate candidates, not substitutability."""
+    from cohort_packet import ROLE_EVIDENCE_LIMIT
+
     if not groups or not hasattr(source,'asset_inventory'):
         return {},()
     boot = source.asset_inventory[1]
@@ -185,16 +187,19 @@ def written_placement_subjects(path, groups, source, view, make_observation):
     peers = {view.rows[cid]['path'] for group in groups for cid in group['members']}
     pairs = [(path,peer) if path in early else (peer,path) for peer in sorted(peers)
              if peer in (later if path in early else early)]
-    dependencies=set()
+    dependencies={POLICY,ENTRY_PAGE,ASSET_OWNER,reader,path,producer_policy,*boot['dependencies']}
     subjects={}
     for number,(first,second) in enumerate(pairs[:8],1):
-        dependencies.update((POLICY,ENTRY_PAGE,ASSET_OWNER,reader,first,second,*boot['dependencies']))
+        inputs=dependencies|{first,second}
+        if len(inputs)>ROLE_EVIDENCE_LIMIT:
+            break
+        dependencies=inputs
         subjects[f'written-placement-{number}']=(ENTRY_PAGE,
-            'Compare direct script placement with the pinned later manifest-loader route.',
+            f'Placement pair {number}: compare the direct script tag with the pinned later manifest-loader route.',
             make_observation('PASS',f'{first} appears as direct script entry {early[first]}; '
                 f'{second} is declared in {later[second]} for the later {reader} route. '
                 'The later route cannot supply the earlier position; actual execution, caller needs and other routes are separate.'))
-    return subjects,tuple(sorted(dependencies))
+    return subjects,tuple(sorted(dependencies)) if subjects else ()
 
 
 def inventory(repo, entries, exact, *, include_boot=False):

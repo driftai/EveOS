@@ -380,7 +380,7 @@ class ProducerMethods:
                 'Compare the registered route declaration with its validating and resolving consumer.',
                 observation('PASS','The declaration owns route data; the resolver owns validation and lane assembly. '
                             'Shared literals enforce the contract; these roles are not interchangeable.'))
-        placement,placement_inputs=written_placement_subjects(path,groups,self.source,self.view,observation) if kind=='dup-code' else ({},())
+        placement,placement_inputs=written_placement_subjects(path,groups,self.source,self.view,observation,POLICY) if kind=='dup-code' else ({},())
         subjects.update(placement)
         if kind=='dup-code' and (shape:=advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',
@@ -402,9 +402,9 @@ class ProducerMethods:
             for number,route in enumerate(routes[:8],1):
                 successor=self.view.rows[route['successor']]['path']
                 subjects[f'guarded-owner-route-{number}']=(successor,
-                    'Verify actual routing, compatibility and remaining obligations of the old owner.',
+                    f"Route {number} at line {route['line']}: verify compatibility and remaining obligations of the old owner.",
                     observation('UNKNOWN',f"Written delegation at line {route['line']} targets a unique named source "
-                                f"definition at line {route['successorDefinitionLine']}; alternate path: {route['hasExplicitFallback']}."))
+                                f"definition at line {route['successorDefinitionLine']}; explicit fallback: {route['hasExplicitFallback']}."))
             if lines:=advisory.get('deprecationLines'):
                 points=', '.join(map(str,lines))
                 subjects['deprecation-declaration']=(path,'Bind the declared successor to this exact responsibility.',
