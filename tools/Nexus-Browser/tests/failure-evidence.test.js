@@ -11,9 +11,13 @@ const { createProviderControlRouting } = require('../dex/provider-control-routin
 const controlReceipt = require('../dex/provider-control-receipt');
 const spawnApi = require('../extension/provider-target-spawn');
 
-test('runtime log stays bounded while preserving newest terminal evidence', async () => {
+test('runtime log stays bounded while preserving newest terminal evidence', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-runtime-log-'));
   const filePath = path.join(dir, 'server.log');
+  t.after(() => {
+    fs.rmSync(filePath, { force: true });
+    fs.rmdirSync(dir);
+  });
   const log = createRuntimeLog({ filePath, maxBytes: 220 });
   for (let i = 0; i < 30; i += 1) log.append(`line-${String(i).padStart(2, '0')} xxxxxxxxxx\n`);
   await log.flush();
@@ -170,10 +174,14 @@ test('qualification failure excerpt isolates the failing test block instead of o
   assert.ok(excerpt.some((line) => /ERR_ASSERTION/.test(line)));
 });
 
-test('diagnose exposes the newest qualification log failure excerpt', () => {
+test('diagnose exposes the newest qualification log failure excerpt', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-qualification-'));
   const older = path.join(dir, 'older.log');
   const latest = path.join(dir, 'latest.log');
+  t.after(() => {
+    for (const file of [older, latest]) fs.rmSync(file, { force: true });
+    fs.rmdirSync(dir);
+  });
   fs.writeFileSync(older, 'not ok 1 - old failure\n', 'utf8');
   fs.writeFileSync(latest, 'setup\nnot ok 2 - newest failure\nAssertionError: boom\n', 'utf8');
   const past = new Date(Date.now() - 5000);
