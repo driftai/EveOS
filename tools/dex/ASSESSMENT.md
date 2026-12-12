@@ -163,7 +163,10 @@ successfully evaluated in its Node VM. The engineering reader checks that
 list against Git object identities and reports the browser page's written
 order independently. Earlier logs without the list retain their original
 strength. VM execution does not trace individual statements or operands,
-launch the browser, or execute the assets listed in a declaration.
+launch the browser, or execute the assets listed in a declaration. The
+existing per-cell advisory profile exposes this phase-specific evidence only
+for the exact file revision, separately from fixture contracts, statement
+reachability and whole-clause decisions.
 
 Executable Dead Code applicability is separate from documentation vitality.
 A documentation exclusion preserves the applicable assessment obligations for

@@ -3,6 +3,17 @@ import unittest
 
 
 class NativeManifestVmEvidence(unittest.TestCase):
+    def test_index_joins_phase_use_by_exact_revision_without_fake_qualification(self):
+        from manifest_observations import manifest_vm_file_uses
+        scope = "NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY"
+        rows = [dict(path="z.js", revision="8"*40),dict(path="a.js", revision="9"*40)]
+        phase = dict(scope=scope, orderedSources=rows)
+        uses = manifest_vm_file_uses({"b"*64:dict(assetVersionAudit=dict(manifestVmEvaluation=phase)),
+                                     "a"*64:dict(assetVersionAudit=dict(checked=1121))})
+        self.assertEqual(uses, {("z.js","8"*40):[dict(reportSha256="b"*64,evaluationOrdinal=1,scope=scope)],
+                                ("a.js","9"*40):[dict(reportSha256="b"*64,evaluationOrdinal=2,scope=scope)]})
+        self.assertNotIn(("a.js","0"*40),uses)
+
     def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
         from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
 

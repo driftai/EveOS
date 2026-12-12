@@ -335,6 +335,15 @@ def checked_vm_evaluation(raw, objects, page):
                 statementTrace=False,operandTrace=False,browserExecution=False)
 
 
+def manifest_vm_file_uses(engineering):
+    result = {}
+    for pin, evidence in sorted(engineering.items()):
+        phase = evidence.get('assetVersionAudit', {}).get('manifestVmEvaluation', {})
+        for number, item in enumerate(phase.get('orderedSources', ()), 1):
+            result.setdefault((item['path'], item['revision']), []).append(dict(
+                reportSha256=pin, evaluationOrdinal=number, scope=phase['scope']))
+    return result
+
 # Query only the graph owner. Never execute the version audit here.
 GRAPH_QUERY = """
 const a = require('./tools/audit/runtime-asset-graph.js');

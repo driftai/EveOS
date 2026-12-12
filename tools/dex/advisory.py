@@ -329,9 +329,11 @@ def clause_coverage(rows, groups):
 
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
+    from manifest_observations import manifest_vm_file_uses
     from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
     engineering={}
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
+    manifest_uses=manifest_vm_file_uses(engineering)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -364,6 +366,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contracts=native_contracts.get(row['path'],[])
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
+        if phase_uses:=manifest_uses.get((row['path'],row['revision'])):
+            profile['nativeManifestVmUse']=phase_uses
         if facts:
             profile.update({field:facts[field] for field in ('symbols','protocolTags','apiLiterals','headings',
                             'roles','deprecationLines','storageWrites','storageWritesOmitted','writtenNodeChildLaunches') if facts.get(field)})
