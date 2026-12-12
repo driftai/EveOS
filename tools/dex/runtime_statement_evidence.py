@@ -10,14 +10,15 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import match as match_python
+from runtime_python_trace import COHORT_TEST_PATTERN, match as match_python
 from snapshot import git
 
 SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
 COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
 PYTHON = 'tools/dex/runtime_python_trace.py'
 NODE = 'tools/dex/runtime_js_runner.cjs'
-PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures'}
+PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures','dex-cohort-review':'tools/dex'}
+PYTHON_SUBSETS = {'dex-cohort-review':COHORT_TEST_PATTERN}
 QUICK_PINS = 'quick-pins-live-first-context'
 QUICK_PINS_VM = frozenset('js/modules/features/quick-pins/quick-pins.'+name for name in
     ('core.base.js','core.store.js','core.context.js','core.actions.js','core.js','main.presentation.js','main.collection.js','main.js'))
@@ -51,15 +52,12 @@ NODE_INPUTS = (
     'tools/fixtures/storage/indexeddb_contracts.cjs',
 )
 
-
 def callback_sources(fixture):
     return ({NODE_FIXTURES[fixture],*CALLBACK_INPUTS.get(fixture,())}
             if fixture in NODE_FIXTURES and fixture not in NODE_LAUNCH_FAILURES else set())
 
-
 def regular(entries):
     return {e.path:e for e in entries if e.mode in ('100644','100755') and e.kind=='blob'}
-
 
 def fixture_files(fixture, exact):
     if fixture in PYTHON_FIXTURES:
@@ -74,7 +72,6 @@ def fixture_files(fixture, exact):
     return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),
             *CALLBACK_INPUTS.get(fixture,())}
 
-
 def working_source(repo, entry):
     local = repo/entry.path
     # Path equality folds case on Windows, but Git cells retain exact path spelling.
@@ -84,7 +81,6 @@ def working_source(repo, entry):
     require(raw.replace(b'\r\n',b'\n')==committed.replace(b'\r\n',b'\n'),
             'Runtime source differs from the exact committed object: '+entry.path)
     return local,raw,committed
-
 
 def utf16_size(text):
     return len(text.encode('utf-16-le'))//2
@@ -202,6 +198,8 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
                 and (doc['commit'],doc['tree'],doc['ledgerSha256'])==(ledger['commit'],ledger['tree'],ledger_hash)
                 and isinstance(doc['environment'],dict) and doc['environment'],'Runtime evidence is stale or malformed')
         fixture = doc['fixture']
+        if fixture in PYTHON_FIXTURES:
+            require(doc['environment'].get('registeredTestPattern')==PYTHON_SUBSETS.get(fixture), 'Python receipt discovery scope differs')
         rows = doc['cells']
         require(isinstance(rows,list) and 0<len(rows)<=48 and len({row['id'] for row in rows})==len(rows),
                 'Invalid runtime cell population')
@@ -305,11 +303,11 @@ def read_receipts(paths, pins=None):
     return receipts
 
 
-def python_fixture(repo, start, sources, flow_parser, log):
+def python_fixture(repo, start, sources, flow_parser, log, pattern=None):
     with TemporaryDirectory(prefix='dex-python-fixture-') as directory:
         spec = Path(directory)/'request.json'
         output = spec.with_name('result.json')
-        spec.write_bytes(canonical(dict(start=str(start),sources=[
+        spec.write_bytes(canonical(dict(start=str(start),pattern=pattern or 'test*.py',sources=[
             (path,str(local),sha(live)) for path,(local,live,_) in sources.items()])))
         env = dict(os.environ,DEX_TEST_PARSER=str(flow_parser))
         result = subprocess.run([sys.executable,'-I','-B',str(repo/PYTHON),str(spec),str(output)],
@@ -318,7 +316,9 @@ def python_fixture(repo, start, sources, flow_parser, log):
         log.write(result.stdout.decode('utf-8',errors='replace'))
         require(result.returncode==0 and output.is_file(),'Instrumented Python fixture did not pass completely')
         data = json.loads(read_bounded(output))
-    return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter')
+    require(data['pattern']==(pattern or 'test*.py'),'Python fixture executed a different discovery pattern')
+    return data['events'],dict(tests=data['tests'],captureMode='fresh-interpreter',
+                               **({'registeredTestPattern':pattern} if pattern else {}))
 
 
 def statement_locations(units):
@@ -412,7 +412,7 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     target.mkdir(parents=True,exist_ok=False)
     with (target/'fixture.log').open('x',encoding='utf-8') as log:
         if is_python:
-            events,runtime = python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log)
+            events,runtime = python_fixture(repo,repo/PYTHON_FIXTURES[fixture],sources,flow_parser,log,PYTHON_SUBSETS.get(fixture))
             callbacks = {}
         else:
             events,runtime,callbacks,node_events = node_fixture(repo,fixture,sources,

@@ -275,4 +275,24 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
             prior,progress,clause,rows,entries=fixture(Path(d));progress[0]['healthScore']=100
             with self.assertRaises(ValueError):validate(prior,progress,clause,rows,entries)
 
+
+
+class FixedCohortTraceDiscovery(unittest.TestCase):
+    def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from runtime_python_trace import COHORT_TEST_PATTERN, run_fixture
+
+        folder=str(Path(__file__).resolve().parent)
+        request=dict(start=folder,sources=[],pattern=COHORT_TEST_PATTERN)
+        result=SimpleNamespace(wasSuccessful=lambda:True,skipped=[],testsRun=1)
+        with patch.object(unittest.TestLoader,'discover',return_value=object()) as discover, \
+             patch.object(unittest.TextTestRunner,'run',return_value=result):
+            self.assertEqual(run_fixture(request)['pattern'],COHORT_TEST_PATTERN)
+        discover.assert_called_once_with(folder,pattern=COHORT_TEST_PATTERN)
+        for altered in (dict(request,pattern='test*.py;extra'),dict(request,start=str(Path(folder).parent))):
+            with self.assertRaisesRegex(ValueError,'Unregistered Python fixture'):
+                run_fixture(altered)
+
+
 if __name__=='__main__':unittest.main(verbosity=2)

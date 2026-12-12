@@ -208,7 +208,13 @@ def match(units, events):
     return result
 
 
+COHORT_TEST_PATTERN = 'test_cell_review.py'
+
+
 def run_fixture(request):
+    pattern=request.get('pattern','test*.py')
+    if pattern!='test*.py' and (pattern!=COHORT_TEST_PATTERN or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
+        raise ValueError('Unregistered Python fixture discovery pattern')
     sources = []
     for path, file, digest in request['sources']:
         local = Path(file)
@@ -220,13 +226,13 @@ def run_fixture(request):
     trace = Trace(sources)
 
     def discover():
-        suite = unittest.TestLoader().discover(request['start'])
+        suite = unittest.TestLoader().discover(request['start'],pattern=pattern)
         return unittest.TextTestRunner(verbosity=0).run(suite)
 
     result = trace.run(discover)
     if not result.wasSuccessful() or result.skipped or not result.testsRun:
         raise ValueError('Instrumented Python fixture did not pass completely')
-    return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun)
+    return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,pattern=pattern)
 
 
 if __name__=='__main__':
