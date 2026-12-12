@@ -172,6 +172,27 @@ class WrittenTargetAssertion(unittest.TestCase):
             self.assertEqual(written_target_assertions(owner,altered,'owner'),())
 
 
+    def test_local_result_must_be_adjacent_and_literal(self):
+        from flow_evidence import written_target_assertions
+
+        owner=b"def grab(): return {'status': 1}\n"
+        base=(b'import unittest\nfrom owner import grab\nclass Suite(unittest.TestCase):\n    def test_a(self):\n'
+              b'        result=grab()\n        self.assertEqual(result["status"],1)\n')
+        fact,=written_target_assertions(owner,base,'owner')
+        self.assertEqual(fact[1:4],('grab',6,"assertEqual via local literal field 'status'"))
+        self.assertEqual(written_target_assertions(owner,base.replace(b'result["status"]',b'result'),'owner')[0][3],
+                         'assertEqual via local whole binding')
+        for altered in (
+            base.replace(b'        self.assertEqual',b'        result["status"]=2\n        self.assertEqual'),
+            base.replace(b'        self.assertEqual',b'        result=other()\n        self.assertEqual'),
+            base.replace(b'result["status"]',b'result[other()]'),
+            base.replace(b'        result=grab',b'        global result\n        result=grab'),
+            base.replace(b'result=grab()',b'result,=grab()'),
+            base.replace(b'result["status"],1',b'1,result["status"]'),
+        ):
+            self.assertEqual(written_target_assertions(owner,altered,'owner'),())
+
+
 class ReviewContract(unittest.TestCase):
     def setUp(self):
         self.entries=[Entry('a.js','100644','blob','1'*40,1), Entry('b.js','100644','blob','2'*40,1)]

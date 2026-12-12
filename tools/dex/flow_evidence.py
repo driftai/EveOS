@@ -36,12 +36,43 @@ def written_rejection_operand(stmt):
         return body.value,ctx.args[0].id
 
 
+def written_local_result_operands(tree, cases):
+    """Bind an adjacent local assignment to an assertion's literal actual operand."""
+    from collections import defaultdict
+
+    operands=defaultdict(list)
+    for cls in tree.body:
+        if not isinstance(cls,ast.ClassDef):
+            continue
+        for method in cls.body:
+            if not isinstance(method,ast.FunctionDef) or f'{cls.name}.{method.name}' not in cases:
+                continue
+            external={name for node in ast.walk(method) if isinstance(node,(ast.Global,ast.Nonlocal))
+                      for name in node.names}
+            for assign,assertion in zip(method.body,method.body[1:]):
+                if (not isinstance(assign,ast.Assign) or len(assign.targets)!=1
+                        or not isinstance(target:=assign.targets[0],ast.Name) or target.id in external
+                        or not isinstance(call:=assign.value,ast.Call) or not isinstance(assertion,ast.Expr)
+                        or not isinstance(check:=assertion.value,ast.Call) or not check.args):
+                    continue
+                actual=check.args[0]
+                if isinstance(actual,ast.Name) and actual.id==target.id:
+                    selector='whole binding'
+                elif (isinstance(actual,ast.Subscript) and isinstance(actual.value,ast.Name)
+                        and actual.value.id==target.id and isinstance(actual.slice,ast.Constant)
+                        and type(key:=actual.slice.value) in (str,int) and len(repr(key))<=42):
+                    selector=f'literal field {key!r}'
+                else:
+                    continue
+                operands[call.lineno,call.col_offset].append((assertion.lineno,None,f'local {selector}'))
+    return operands
+
+
 def written_target_assertions(owner_raw, test_raw, module):
     """Attribute only an exact written actual operand, never execution or sensitivity."""
     import ast
     from advisory_source import written_python_function, written_unittest_assertion
     from relationships import explicit_python_calls, explicit_unittest_methods, python_binding_obscured
-    from collections import defaultdict
     if max(len(owner_raw),len(test_raw))>262144:
         return ()
     try:
@@ -56,7 +87,7 @@ def written_target_assertions(owner_raw, test_raw, module):
     materializers={name for name in ('list','tuple') if not python_binding_obscured(body,name)}
     cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
     lines=source.splitlines()
-    operands=defaultdict(list)
+    operands=written_local_result_operands(body,cases)
     for node in ast.walk(body):
         if (isinstance(node,ast.Attribute) and node.attr in protected_checks and isinstance(node.ctx,(ast.Store,ast.Del))
                 or isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in protected_checks
@@ -75,7 +106,7 @@ def written_target_assertions(owner_raw, test_raw, module):
                 materializer,value=value.func.id,value.args[0]
             if isinstance(value,ast.Call):
                 operands[value.lineno,value.col_offset].append((node.lineno,None,materializer))
-    facts=([],[],[])
+    facts=([],[],[],[])
     for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
                                                                         expression_sites=True,with_site=True,context_operand=written_rejection_operand):
         sites=operands[call_line,column]
@@ -86,12 +117,12 @@ def written_target_assertions(owner_raw, test_raw, module):
         proof=written_unittest_assertion(source,test,line,lines[line-1].strip(),context_operand=context)
         assertion=proof['assertion'] if proof else None
         if (assertion in checks or exception and assertion==f'assertRaises({exception})') and written_python_function(owner,symbol):
-            group=facts[2 if materializer else bool(exception)]
+            group=facts[3 if materializer and materializer.startswith('local ') else 2 if materializer else bool(exception)]
             if len(group)<8:
                 group.append((test,symbol,line,f'{assertion} via {materializer}' if materializer else assertion,import_line,call_line,column))
             if all(len(group)==8 for group in facts):
                 break
-    return tuple(facts[0]+facts[1]+facts[2])
+    return tuple(item for group in facts for item in group)
 
 
 def entry_expression(stmt):
