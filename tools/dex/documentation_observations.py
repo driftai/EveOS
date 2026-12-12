@@ -317,7 +317,7 @@ def delegated_options(path, source, selectors, exact, read):
             or sha256(source.encode()).hexdigest()!='13d337dbbbf46370919e8a0f680bc4cc7d0aed899ee3060b495aa9459f196de1'):
         return None
     raw=read(helper)
-    if sha256(raw.encode()).hexdigest()!='afceadde30de37b97b94be62a53b387d3b74675234d64f7c14cd637989609388':
+    if sha256(raw.encode()).hexdigest()!='d39c6f456b68b7a1be3c31a40a541faca114ca9e6de3e5ae0839e8ea0276845e':
         return None
     function,=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name=='arguments']
     flags=set()
