@@ -2,6 +2,37 @@ import json
 import unittest
 
 
+class WrittenPathPresence(unittest.TestCase):
+    def test_presence_readers_bind_separately_without_content_or_execution_credit(self):
+        from types import SimpleNamespace
+        from advisory_search import written_path_presence_uses
+
+        def entry(path, oid, mode='100644'):
+            return SimpleNamespace(path=path, oid=oid, mode=mode)
+
+        guard = entry('tools/audit/eveos_repo_hygiene_guard.mjs', 'c7cbc53946bc549c7f88d33bdd6af26afffdbdef')
+        doctor = entry('tools/setup/eveos_doctor.mjs', '5fb6bc1a79bca9576ac5e865a062598dfadcef23')
+        layout = entry('docs/REPOSITORY-LAYOUT.md', '1'*40)
+        install = entry('docs/FRESH-INSTALL.md', '2'*40)
+        guide = entry('tools/qualification/README.md', '3'*40, '120000')
+        unrelated = entry('other/README.md', '4'*40)
+        inputs = [guard, doctor, layout, install, guide, unrelated]
+        result = written_path_presence_uses(inputs)
+        key = layout.path, layout.oid
+        self.assertEqual([r['check'] for r in result[key]], ['git-index-membership','filesystem-existence'])
+        self.assertEqual([r['readerRevision'] for r in result[key]], [guard.oid, doctor.oid])
+        self.assertTrue(all(r['scope']=='WRITTEN_PATH_PRESENCE_REQUIREMENT' and not
+                            (r['contentReadEstablished'] or r['executionEstablished']) for r in result[key]))
+        self.assertEqual(set(result), {key, (install.path, install.oid)})
+        guard.oid = '0'*40
+        result = written_path_presence_uses(inputs)
+        self.assertEqual(set(result), {key})
+        self.assertEqual([r['check'] for r in result[key]], ['filesystem-existence'])
+        layout.oid = '5'*40
+        self.assertNotIn(key, written_path_presence_uses(inputs))
+        self.assertIn((layout.path,layout.oid), written_path_presence_uses(inputs))
+
+
 class NativeManifestVmEvidence(unittest.TestCase):
     def test_phase_use_continuity_does_not_copy_evidence_or_match_path_only(self):
         from types import SimpleNamespace

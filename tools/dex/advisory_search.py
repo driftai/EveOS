@@ -17,6 +17,33 @@ WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal'
 PRIMARY = frozenset({'symbol','command','api','documentation','file','signal'})
 
 
+# Exact named readers of maintained repository path lists. These owners test
+# prerequisites, not Markdown content or the health of the referenced document.
+_PATH_PRESENCE_READERS = (
+    ('tools/audit/eveos_repo_hygiene_guard.mjs', 'c7cbc53946bc549c7f88d33bdd6af26afffdbdef',
+     'git-index-membership', ('docs/FRESH-INSTALL.md', 'docs/FRESH_CLONE.md', 'docs/REPOSITORY-LAYOUT.md')),
+    ('tools/setup/eveos_doctor.mjs', '5fb6bc1a79bca9576ac5e865a062598dfadcef23',
+     'filesystem-existence', ('docs/FRESH_CLONE.md', 'docs/REPOSITORY-LAYOUT.md', 'tools/qualification/README.md')),
+)
+
+
+def written_path_presence_uses(entries):
+    '''Index pinned path requirements, independently of document content semantics.'''
+    objects = {entry.path: entry for entry in entries}
+    uses = {}
+    for reader, revision, check, paths in _PATH_PRESENCE_READERS:
+        owner = objects.get(reader)
+        if owner is None or (owner.mode, owner.oid) != ('100644', revision):
+            continue
+        for path in paths:
+            entry = objects.get(path)
+            if entry is not None and entry.mode in ('100644', '100755'):
+                uses.setdefault((path, entry.oid), []).append(dict(
+                    scope='WRITTEN_PATH_PRESENCE_REQUIREMENT', reader=reader, readerRevision=revision,
+                    check=check, contentReadEstablished=False, executionEstablished=False))
+    return uses
+
+
 def manifest_vm_use_continuity(earlier, current):
     """Compare file-use observations, never carry them into another snapshot."""
     def observed(view):

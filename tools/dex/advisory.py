@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 from advisory_source import bind_written_node_children, retain_retired_producer_scopes
+from advisory_search import written_path_presence_uses
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
@@ -334,6 +335,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
     engineering={}
     native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
     manifest_uses=manifest_vm_file_uses(engineering)
+    presence_uses=written_path_presence_uses(entries)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -366,6 +368,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contracts=native_contracts.get(row['path'],[])
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
+        if written_uses:=presence_uses.get((row['path'],row['revision'])):
+            profile['writtenPathPresenceUses']=written_uses
         if phase_uses:=manifest_uses.get((row['path'],row['revision'])):
             profile['nativeManifestVmUse']=phase_uses
         if facts:
