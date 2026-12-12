@@ -123,7 +123,7 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
         return {},()
     repo=source.arguments[0]
     subjects,owner_raw,checked={},None,set()
-    counts={False:0,True:0}
+    counts=dict.fromkeys(('assertion','rejection','materialization'),0)
     for candidate in view.relationship_rows(row['id'],'consumer',64):
         test=PurePosixPath(candidate['path'])
         obj=exact.get(str(test),{})
@@ -141,21 +141,26 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
             owner_raw=git(repo,'cat-file','blob',original['oid'])
         for case,symbol,line,assertion,import_line,call_line,column in written_target_assertions(owner_raw,git(repo,'cat-file','blob',obj['oid']),path.stem):
             rejected=assertion.startswith('assertRaises(')
-            if counts[rejected]>=8:
+            materializer=assertion.partition(' via ')[2]
+            kind='rejection' if rejected else 'materialization' if materializer else 'assertion'
+            if counts[kind]>=8:
                 continue
             if rejected:
                 label=f'Verify {case} at line {line} states {assertion} for {symbol}.'
                 limits='Exception origin, sensitivity and wider coverage remain unverified.'
                 relationship='encloses a single call to'
+            elif materializer:
+                label=f'Verify {case} at line {line} asserts the {materializer} materialization of {symbol}.'
+                limits='Only the materialized result is under written assertion; execution and sensitivity remain unverified.'
+                relationship='checks materialization of the result of'
             else:
                 label=f'Verify {case} at line {line} directly checks the result of {symbol}.'
                 limits='Execution, effect and wider coverage remain unverified.'
                 relationship='directly uses the result of'
             if len(label)>240 or any(unit[:2]==(str(test),label) for unit in subjects.values()):
                 continue
-            counts[rejected]+=1
-            kind='rejection' if rejected else 'assertion'
-            key=f'written-target-{kind}-{counts[rejected]}'
+            counts[kind]+=1
+            key=f'written-target-{kind}-{counts[kind]}'
             subjects[key]=(str(test),label,observation('PASS',
                 f'Written {assertion} {relationship} {symbol}; import line {import_line}; '
                 f'call line {call_line}, UTF-8 column {column+1}. {limits}'))

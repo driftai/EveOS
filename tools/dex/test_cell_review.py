@@ -155,6 +155,23 @@ class WrittenTargetAssertion(unittest.TestCase):
         self.assertTrue(all(row[3]=='assertRaises(ValueError)' for row in result[1:]))
 
 
+    def test_materialization_only_follows_unshadowed_single_operand_wrapper(self):
+        from flow_evidence import written_target_assertions
+
+        owner=b'def check(value):\n    yield value\n'
+        original=(b'import unittest\nfrom owner import check\nclass Suite(unittest.TestCase):\n'
+                  b'    def test_case(self):\n        self.assertEqual(list(check(1)), [1])\n')
+        fact,=written_target_assertions(owner,original,'owner')
+        self.assertEqual((fact[1],fact[3]),('check','assertEqual via list'))
+        for altered in (
+            original.replace(b'list(check(1))',b'sorted(check(1))'),
+            original.replace(b'list(check(1))',b'list(other(check(1)))'),
+            original.replace(b'        self.assertEqual',b'        list=lambda value: [1]\n        self.assertEqual'),
+            original.replace(b'list(check(1)), [1]',b'[1], list(check(1))'),
+        ):
+            self.assertEqual(written_target_assertions(owner,altered,'owner'),())
+
+
 class ReviewContract(unittest.TestCase):
     def setUp(self):
         self.entries=[Entry('a.js','100644','blob','1'*40,1), Entry('b.js','100644','blob','2'*40,1)]

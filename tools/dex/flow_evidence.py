@@ -40,7 +40,7 @@ def written_target_assertions(owner_raw, test_raw, module):
     """Attribute only an exact written actual operand, never execution or sensitivity."""
     import ast
     from advisory_source import written_python_function, written_unittest_assertion
-    from relationships import explicit_python_calls, explicit_unittest_methods
+    from relationships import explicit_python_calls, explicit_unittest_methods, python_binding_obscured
     from collections import defaultdict
     if max(len(owner_raw),len(test_raw))>262144:
         return ()
@@ -53,6 +53,7 @@ def written_target_assertions(owner_raw, test_raw, module):
     checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
             'assertIn','assertNotIn','assertIs','assertIsNot'}
     protected_checks=checks|{'assertRaises'}
+    materializers={name for name in ('list','tuple') if not python_binding_obscured(body,name)}
     cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
     lines=source.splitlines()
     operands=defaultdict(list)
@@ -65,28 +66,32 @@ def written_target_assertions(owner_raw, test_raw, module):
             return ()
         if rejection:=written_rejection_operand(node):
             call,exception=rejection
-            operands[call.lineno,call.col_offset].append((node.lineno,exception))
+            operands[call.lineno,call.col_offset].append((node.lineno,exception,None))
         if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
             value=node.value.args[0]
+            materializer=None
+            if (isinstance(value,ast.Call) and isinstance(value.func,ast.Name) and value.func.id in materializers
+                    and not value.keywords and len(value.args)==1 and isinstance(value.args[0],ast.Call)):
+                materializer,value=value.func.id,value.args[0]
             if isinstance(value,ast.Call):
-                operands[value.lineno,value.col_offset].append((node.lineno,None))
-    facts=([],[])
+                operands[value.lineno,value.col_offset].append((node.lineno,None,materializer))
+    facts=([],[],[])
     for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
                                                                         expression_sites=True,with_site=True,context_operand=written_rejection_operand):
         sites=operands[call_line,column]
         if test not in cases or len(sites)!=1:
             continue
-        (line,exception),=sites
+        (line,exception,materializer),=sites
         context=written_rejection_operand if exception else None
         proof=written_unittest_assertion(source,test,line,lines[line-1].strip(),context_operand=context)
         assertion=proof['assertion'] if proof else None
         if (assertion in checks or exception and assertion==f'assertRaises({exception})') and written_python_function(owner,symbol):
-            group=facts[bool(exception)]
+            group=facts[2 if materializer else bool(exception)]
             if len(group)<8:
-                group.append((test,symbol,line,assertion,import_line,call_line,column))
+                group.append((test,symbol,line,f'{assertion} via {materializer}' if materializer else assertion,import_line,call_line,column))
             if all(len(group)==8 for group in facts):
                 break
-    return tuple(facts[0]+facts[1])
+    return tuple(facts[0]+facts[1]+facts[2])
 
 
 def entry_expression(stmt):
