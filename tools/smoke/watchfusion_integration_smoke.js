@@ -382,8 +382,8 @@ if (require.main === module) {
     sourceContract();
     continuityReattachContract();
     const runtime = embeddedRuntime();
-    if (failures.length) {
-        console.error(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL ${failures.length} | RUNTIME ${runtime.state}`);
+    if (failures.length || runtime.state === 'FAIL') {
+        console.error(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL ${failures.length || 1} | RUNTIME ${runtime.state}`);
         failures.slice(0, 20).forEach((failure) => console.error(`[FAIL] ${failure}`));
         process.exit(1);
     }
