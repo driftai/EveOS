@@ -48,7 +48,7 @@ class _OwnedTraceChain:
         owner, method = getattr(previous,'__self__',None), getattr(previous,'__func__',None)
         if previous is None:
             return collector.tracer
-        if isinstance(owner,Trace) and method is Trace.tracer:
+        if isinstance(owner,_TraceSession) and method is _TraceSession.tracer:
             prior=(owner,)
         elif isinstance(owner,cls) and method is cls.tracer:
             prior=owner.collectors
@@ -71,6 +71,49 @@ class _OwnedTraceChain:
         return both
 
 
+class _TraceSession:
+    """Expire inherited worker callbacks independently for each acquisition."""
+    def __init__(self, collector):
+        self.collector = collector
+        self.owner = threading.get_ident()
+        self.lock = threading.Lock()
+
+    def close(self):
+        with self.lock:
+            self.collector = None
+
+    def tracer(self, frame, event, _):
+        collector = self.collector
+        if collector is None or event!='call':
+            return None
+        key = os.path.normcase(frame.f_code.co_filename)
+        if key not in collector.allowed:
+            return None
+        path,exact = collector.allowed[key]
+        candidates = exact.get(code_key(frame.f_code))
+        if candidates is None:
+            return None
+        frame.f_trace_lines = False
+        frame.f_trace_opcodes = True
+        local_owner = threading.get_ident() == self.owner
+        observed = collector.events[path] if local_owner else None
+
+        def local(inner, kind, _):
+            if kind=='opcode':
+                position = candidates.get(inner.f_lasti)
+                if position is not None:
+                    if local_owner:
+                        if self.collector is not None:
+                            observed.add(position)
+                    else:
+                        with self.lock:
+                            if self.collector is not None:
+                                self.collector.events[path].add(position)
+            return local
+
+        return local
+
+
 class Trace:
     def __init__(self, sources, flags=0):
         if sys.implementation.name!='cpython' or sys.version_info[:2]<(3,11):
@@ -83,45 +126,31 @@ class Trace:
             codes = code_objects(compile(source,filename,'exec',flags=flags,dont_inherit=True))
             self.allowed[normal] = path,{code_key(code):positions(code) for code in codes}
 
-    def tracer(self, frame, event, _):
-        if event!='call':
-            return None
-        key = os.path.normcase(frame.f_code.co_filename)
-        if key not in self.allowed:
-            return None
-        path,exact = self.allowed[key]
-        candidates = exact.get(code_key(frame.f_code))
-        if candidates is None:
-            return None
-        frame.f_trace_lines = False
-        frame.f_trace_opcodes = True
-        observed = self.events[path]
-
-        def local(inner, kind, _):
-            if kind=='opcode':
-                position = candidates.get(inner.f_lasti)
-                if position is not None:
-                    observed.add(position)
-            return local
-
-        return local
-
     def run(self, fixture):
         previous, previous_thread = sys.gettrace(),threading.gettrace()
-        active=_OwnedTraceChain.attach(self,previous)
-        future_threads=_OwnedTraceChain.attach(self,previous_thread)
-        # CPython 3.12 enables opcode delivery only if a frame requests it before settrace.
+        session = _TraceSession(self)
+        active=_OwnedTraceChain.attach(session,previous)
+        future_threads=_OwnedTraceChain.attach(session,previous_thread)
         frame = sys._getframe()
         old_opcodes = frame.f_trace_opcodes
-        frame.f_trace_opcodes = True
-        threading.settrace(future_threads)
-        sys.settrace(active)
         try:
+            threading.settrace(future_threads)
+            # Install the callback before arming opcodes. CPython 3.12.3 can
+            # otherwise crash when a previous worker still has tracing active.
+            sys.settrace(active)
+            frame.f_trace_opcodes = True
+            sys.settrace(active)
             return fixture()
         finally:
-            sys.settrace(previous)
-            threading.settrace(previous_thread)
-            frame.f_trace_opcodes = old_opcodes
+            session.close()
+            # CPython 3.12.3 can crash removing a trace with an opcode request
+            # still armed on this frame while another traced worker survives.
+            frame.f_trace_opcodes = False
+            try:
+                sys.settrace(previous)
+            finally:
+                threading.settrace(previous_thread)
+                frame.f_trace_opcodes = old_opcodes
 
 
 def match(units, events):

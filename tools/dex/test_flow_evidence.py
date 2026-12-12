@@ -117,6 +117,80 @@ class Tests(unittest.TestCase):
                     self.assertEqual(dict(inner.events),dict(outer.events) if shared else {})
                     self.assertEqual((sys.gettrace(),threading.gettrace()),previous)
 
+    def test_worker_outliving_trace_cannot_mutate_closed_or_reused_collector(self):
+        # Bound the CPython trace teardown regression to a child interpreter.
+        import subprocess
+        import sys
+        probe = """
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys, threading
+from cell_review_policy import read_json
+from runtime_python_trace import Trace
+
+owner = Path('cell_review_policy.py').resolve()
+source = (owner.name, owner, owner.read_bytes())
+def observe():
+    try:
+        read_json(owner,'0'*64)
+    except ValueError:
+        return
+    raise AssertionError('expected digest rejection')
+
+with ThreadPoolExecutor(max_workers=1) as pool:
+    trace = Trace([source])
+    def spawn():
+        pool.submit(lambda: None).result(timeout=5)
+        raise RuntimeError('fixture stopped')
+    try:
+        trace.run(spawn)
+    except RuntimeError as exc:
+        assert str(exc)=='fixture stopped'
+    assert sys.gettrace() is None and threading.gettrace() is None
+    pool.submit(observe).result(timeout=5)
+    trace.run(lambda:pool.submit(observe).result(timeout=5))
+    assert not trace.events
+    trace.run(observe)
+    assert trace.events[owner.name]
+
+with ThreadPoolExecutor(max_workers=1) as pool:
+    outer,inner = Trace([source]),Trace([source])
+    def nested():
+        inner.run(lambda:pool.submit(lambda: None).result(timeout=5))
+        pool.submit(observe).result(timeout=5)
+    outer.run(nested)
+    assert not inner.events and outer.events==trace.events
+
+# A frame already accepted by a collector may still be between opcodes.
+from unittest.mock import patch
+from hashlib import sha256
+entered, release = threading.Event(), threading.Event()
+def delayed(path):
+    entered.set()
+    if not release.wait(5):
+        raise TimeoutError('reader not released')
+    return b'{}'
+
+with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_bounded',delayed):
+    pending = Trace([source])
+    def start():
+        result = pool.submit(read_json,owner,sha256(b'{}').hexdigest())
+        assert entered.wait(5)
+        return result
+    try:
+        result = pending.run(start)
+        before = set(pending.events[owner.name])
+        assert before
+    finally:
+        release.set()
+    assert result.result(timeout=5)=={}
+    assert pending.events[owner.name]==before
+"""
+        result=subprocess.run([sys.executable,'-I','-B','-c',
+            "import sys;sys.path.insert(0,'.')"+chr(10)+probe],
+            cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stderr[-1200:])
+
     def test_python_return(self):self.assertEqual(python_sites('def f():\n return 1\n x=2\n')['witnesses'][0]['kind'],'Assign')
     def test_python_raise(self):self.assertEqual(len(python_sites('raise ValueError()\nprint(1)')['witnesses']),1)
     def test_python_branch(self):self.assertFalse(python_sites('def f(x):\n if x: return 1\n print(2)')['witnesses'])

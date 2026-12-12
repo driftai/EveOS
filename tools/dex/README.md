@@ -52,6 +52,14 @@ Every existing smoke, test and qualification run should become an opportunity fo
 
 Add `--statement-execution` to the existing `tools/fixtures/run.py run --profile browser` command. Run `dex.py bind-browser-execution --repo . --ledger <ledger> --flow-parser <Acorn> --fixtures <fixture results> --out <external JSON>` to bind the browser reports, served bytes, route declarations and Chromium phases to the ledger. Then pass the JSON as a runtime receipt when preparing cohorts. Use repeatable `--path` options when the profile contains more than 48 distinct scripts. Both binding and replay require the exact lane initialization order and the registered dependency booleans. Runtime receipts record this compact initialization witness alongside the report digest; this does not expand the observed statement population or independently authenticate external report bytes. Unattributed inline or generated code, source-map aliases and other origins remain outside this evidence.
 
+Python opcode evidence ends when the owning `Trace.run` closes, including on
+fixture failure. A worker created inside a nested acquisition may still serve
+the outer one. Surviving callbacks become inert for the closed acquisition.
+Reusing a collector does not attach a new session to a pre-existing thread.
+Join workers before fixture return for full intended evidence. A missing site
+does not establish non-execution. Run the CPython 3.12 regression from
+`tools/dex` with `python -B -m unittest -q test_flow_evidence.Tests.test_worker_outliving_trace_cannot_mutate_closed_or_reused_collector`.
+
 Run `dex.py capture-statement-execution --repo . --ledger <ledger> --flow-parser <pinned Acorn> --fixture <registered fixture> --path <tracked module> --out <fresh external directory>`. Repeat `--path` for more cells. The command records the exact tree, ledger, fixture inputs, source revisions, instrumentation and environment. `dex-native` and `fixture-catalog` use CPython 3.11 or later. The isolated Python fixture process starts tracing before test discovery. Python compares code and position tables to the committed source before collecting opcodes. An exact opcode at the beginning of a parsed control header or return expression can establish statement entry. Unentered bodies and ambiguous compiler positions remain unresolved. Node uses Inspector block counters and named function entry for eligible first statements. Generated sources, source-map aliases, broad positive ranges and ambiguous statement mappings provide no witness.
 
 `quick-pins-live-first-context` reuses the maintained Quick Pins Node VM smoke. Only its eight exact tracked script inputs are eligible. The fixed smoke revision and relative source names are checked, with exact source bytes verified by the Inspector. This yields bounded entry or block observations without Chrome, breakpoint-point evidence, production state, or a new smoke.
