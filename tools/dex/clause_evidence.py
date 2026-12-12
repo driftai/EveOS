@@ -104,6 +104,96 @@ def check_historical_effect_case(repo, mapping, binding):
     require(len(matches)==1,'Independently reviewed effect-case mapping does not match the exact experiment')
     return dict(mappingSha256=digest,reviewSha256=review_pin,scopeSha256=review['scopeSha256'])
 
+def written_target_assertions(owner_raw, test_raw, module):
+    """Attribute only an exact written actual operand, never execution or sensitivity."""
+    import ast
+    from advisory_source import written_python_function, written_unittest_assertion
+    from relationships import explicit_python_calls, explicit_unittest_methods
+    if max(len(owner_raw),len(test_raw))>262144:
+        return ()
+    try:
+        owner=owner_raw.decode('utf-8-sig')
+        source=test_raw.decode('utf-8-sig')
+        body=ast.parse(source)
+    except (ValueError,SyntaxError,UnicodeError,RecursionError):
+        return ()
+    checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
+            'assertIn','assertNotIn','assertIs','assertIsNot'}
+    cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
+    lines=source.splitlines()
+    operands=defaultdict(list)
+    for node in ast.walk(body):
+        if (isinstance(node,ast.Attribute) and node.attr in checks and isinstance(node.ctx,(ast.Store,ast.Del))
+                or isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in checks
+                or isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in {'setattr','delattr'}
+                and len(node.args)>=2 and isinstance(node.args[1],ast.Constant) and isinstance(node.args[1].value,str)
+                and node.args[1].value in checks):
+            return ()
+        if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call) and node.value.args:
+            value=node.value.args[0]
+            if isinstance(value,ast.Call):
+                operands[value.lineno,value.col_offset].append(node.lineno)
+    facts=[]
+    for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
+                                                                        expression_sites=True,with_site=True):
+        sites=operands[call_line,column]
+        if test not in cases or len(sites)!=1:
+            continue
+        line,=sites
+        proof=written_unittest_assertion(source,test,line,lines[line-1].strip())
+        if proof and proof['assertion'] in checks and written_python_function(owner,symbol):
+            facts.append((test,symbol,line,proof['assertion'],import_line,call_line,column))
+            if len(facts)>=8:
+                break
+    return tuple(facts)
+
+
+def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
+    """Use the existing exact consumer index; unsupported calls and assertions stay open."""
+    from pathlib import PurePosixPath
+    from snapshot import git
+    from relationships import resolve
+
+    path=PurePosixPath(row['path'])
+    if (path.suffix!='.py' or not hasattr(source,'arguments') or not hasattr(view,'relationship_rows')
+            or blob_sizes.get(str(path),262145)>262144):
+        return {},()
+    anchors=('tools/dex/clause_evidence.py','tools/dex/advisory_source.py','tools/dex/relationships.py')
+    exact=source.exact
+    original=exact.get(str(path),{})
+    if (original.get('mode') not in ('100644','100755') or original.get('oid')!=row.get('revision')
+            or not all(name in exact for name in anchors)):
+        return {},()
+    repo=source.arguments[0]
+    subjects,owner_raw,checked={},None,set()
+    for candidate in view.relationship_rows(row['id'],'consumer',64):
+        test=PurePosixPath(candidate['path'])
+        obj=exact.get(str(test),{})
+        if (candidate['relationship']!='python-import-candidate' or test.parent!=path.parent
+                or test.suffix!='.py' or not test.name.startswith('test') or test in checked
+                or obj.get('mode') not in ('100644','100755') or obj.get('oid')!=candidate['revision']
+                or blob_sizes.get(str(test),262145)>262144 or resolve(exact,str(test),path.stem)!=[str(path)]):
+            continue
+        if len(checked)>=12:
+            break
+        checked.add(test)
+        if owner_raw is None:
+            for anchor in anchors:
+                source.verify_policy(anchor)
+            owner_raw=git(repo,'cat-file','blob',original['oid'])
+        for case,symbol,line,assertion,import_line,call_line,column in written_target_assertions(owner_raw,git(repo,'cat-file','blob',obj['oid']),path.stem):
+            label=f'Verify {case} at line {line} directly checks the result of {symbol}.'
+            if len(label)>240 or any(unit[:2]==(str(test),label) for unit in subjects.values()):
+                continue
+            key=f'written-target-assertion-{len(subjects)+1}'
+            subjects[key]=(str(test),label,
+                           observation('PASS',f'Written {assertion} directly uses {symbol} from import line {import_line}; call line {call_line}, UTF-8 column {column+1}. '
+                                               'Execution, effect and wider coverage remain unverified.'))
+            if len(subjects)>=8:
+                return subjects,anchors
+    return subjects,anchors if subjects else ()
+
+
 def verify_historical_test_contrast(repo, raw, pin, reference_ledger, adverse_binding, *, descriptor, mapping_binding=None, target=None):
     """Check a recorded function contrast and exact adverse witness without running tests."""
     from advisory_source import historical_python_contrast, written_unittest_assertion

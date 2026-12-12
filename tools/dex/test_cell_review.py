@@ -97,6 +97,32 @@ class DeclarativeExecutionScope(unittest.TestCase):
         self.assertNotIn('observations',methods.partial(dict(id='other',path='other.json',advisory={}), 'dead-code'))
 
 
+class WrittenTargetAssertion(unittest.TestCase):
+    def test_binds_actual_operand_and_refuses_unrelated_or_ambiguous_targets(self):
+        from clause_evidence import written_target_assertions
+
+        owner=b'def check(value):\n    return value+1\n'
+        original=(b'import unittest\nfrom owner import check as verified\n'
+                  b'class Suite(unittest.TestCase):\n    def test_case(self):\n'
+                  b'        self.assertEqual(\n            verified(1), 2)\n')
+        self.assertEqual(written_target_assertions(owner,original,'owner'),
+                         (('Suite.test_case','check',5,'assertEqual',2,6,12),))
+        variants=(
+            original.replace(b'verified(1), 2',b'2, verified(1)'),
+            original.replace(b'verified(1), 2',b'True or verified(1), 2'),
+            original.replace(b'        self.assertEqual(',b'        verified(1)\n        self.assertEqual(')
+                    .replace(b'verified(1), 2',b'2, 2'),
+            original.replace(b'from owner import',b'from elsewhere import check\nfrom owner import')
+                    .replace(b'verified(1), 2',b'check(1), verified(2)'),
+            original.replace(b'        self.assertEqual(',b'        self.assertEqual=lambda *args: None\n        self.assertEqual('),
+            original.replace(b'    def test_case',b'    def assertEqual(self,*args): pass\n    def test_case'),
+            original.replace(b'        self.assertEqual(',b'        setattr(self,"assertEqual",lambda *args: None)\n        self.assertEqual('),
+        )
+        for altered in variants:
+            self.assertEqual(written_target_assertions(owner,altered,'owner'),())
+        self.assertEqual(written_target_assertions(owner+owner,original,'owner'),())
+
+
 class ReviewContract(unittest.TestCase):
     def setUp(self):
         self.entries=[Entry('a.js','100644','blob','1'*40,1), Entry('b.js','100644','blob','2'*40,1)]

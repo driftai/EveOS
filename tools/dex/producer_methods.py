@@ -13,7 +13,7 @@ from manifest_observations import POLICY as MANIFEST_POLICY, manifest_file_subje
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
-
+from clause_evidence import written_test_vitality_subjects
 POLICY = 'tools/dex/producer_methods.py'
 DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py','tools/dex/relationships.py')
 # This rule records the exact consumer revision against which its scope was reviewed.
@@ -335,7 +335,7 @@ class ProducerMethods:
     def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
-        subjects,manifest_inputs=manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
+        subjects,evidence_inputs=written_test_vitality_subjects(row,getattr(self,'source',None),self.view,getattr(self,'blob_sizes',{}),observation) if kind=='test-vitality' else manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
         if documentation_role:
             subjects.update(self.documentation_discovery(path))
@@ -427,7 +427,7 @@ class ProducerMethods:
         support = DOCUMENTATION_POLICY if documentation_role else (QUALIFICATION_POLICY,) if 'current-fixture-1' in subjects else ()
         if route_pair:
             support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
-        plan=dict(proposed(path,kind,*support,*placement_inputs,*manifest_inputs,subjects=subjects),applicability='undetermined')
+        plan=dict(proposed(path,kind,*support,*placement_inputs,*evidence_inputs,subjects=subjects),applicability='undetermined')
         if fixture_claims: plan['fixtureClaims']=fixture_claims
         return plan
 

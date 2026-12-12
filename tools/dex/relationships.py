@@ -239,7 +239,7 @@ def bounded_written_calls(pools, limit):
 
 
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
-                          try_globals=False, guarded_locals=False, expression_sites=False):
+                          try_globals=False, guarded_locals=False, expression_sites=False, with_site=False):
     """Literal calls under explicitly supported, conservative lexical bindings."""
     if len(text)>262144:
         return ()
@@ -304,7 +304,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             for origin,name,local in (*external,*local_bindings,*inherited):
                 for call in calls:
                     if call.func.id==local and call.lineno>origin.lineno:
-                        found.add((caller_name,name,call.lineno))
+                        found.add((caller_name,name,call.lineno,call.col_offset,origin.lineno) if with_site else (caller_name,name,call.lineno))
             for stmt in body:
                 if isinstance(stmt,ast.If):
                     # Only imports preceding this branch can dominate a call within it.
