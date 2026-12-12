@@ -99,6 +99,11 @@ BOOT_GUIDE_PINS = {
     'js/script-loader.js':'3adba367c01f013853812550d253dac127a8b62a',
     'js/style-loader.js':'6575d8c3a0b95f63414033f1ffcc1284a32f2a9b',
 }
+BOOT_GUIDE_MEMBER = {
+    'js/script-loader.js':'js/config/manifest/scripts.js',
+    'js/style-loader.js':'js/config/manifest/styles.js',
+}
+BOOT_GUIDE_SHARED = ('EveOS.html','js/config/manifest.js')
 BOOT_GUIDE_CLAIM = (
     '6. Load order updates:',
     '   - `js/config/manifest.js` now loads split modules before their orchestrators.',
@@ -125,10 +130,11 @@ def boot_guide_witness(source, reader):
     from cell_review import canonical, sha
     from snapshot import git
 
-    if source is None or reader not in ('js/script-loader.js','js/style-loader.js'):
+    if source is None or reader not in BOOT_GUIDE_MEMBER:
         return None
     exact=source.exact
-    if (not all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in BOOT_GUIDE_PINS.items())
+    membership=(reader,BOOT_GUIDE_MEMBER[reader])
+    if (not all(exact.get(p)==dict(mode='100644',oid=BOOT_GUIDE_PINS[p]) for p in (*BOOT_GUIDE_SHARED,*membership))
             or not {BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN}<=exact.keys()
             or exact[BOOT_GUIDE]!=dict(mode='100644',oid=BOOT_GUIDE_REVISION)):
         return None
@@ -146,9 +152,12 @@ def boot_guide_witness(source, reader):
     claims=source._boot_guide_claims
     if not claims:
         return None
-    inputs={p:exact[p] for p in sorted({BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,*BOOT_GUIDE_PINS})}
+    shared={p:exact[p] for p in (BOOT_GUIDE,*BOOT_GUIDE_SHARED)}
+    local={p:exact[p] for p in membership}
+    inputs={**shared,**local,**{p:exact[p] for p in (BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN)}}
+    identity=sha(canonical(dict(claim=BOOT_GUIDE_CLAIM,lines=claims,inputs=shared)))
     return dict(scope='WRITTEN_BOOT_RESPONSIBILITIES_ONLY',wholeClauseCarried=False,
-                claimSha256=sha(canonical(dict(claim=BOOT_GUIDE_CLAIM,lines=claims,inputs=inputs))),
+                claimSha256=identity,membershipSha256=sha(canonical(dict(claim=identity,inputs=local))),
                 guide=BOOT_GUIDE,guideRevision=exact[BOOT_GUIDE]['oid'],lines=claims,inputs=inputs)
 
 

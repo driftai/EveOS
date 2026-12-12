@@ -27,6 +27,13 @@ class DocumentationCLI(unittest.TestCase):
         style=boot_guide_witness(source,'js/style-loader.js')
         self.assertEqual(script['claimSha256'],style['claimSha256'])
         self.assertFalse(style['wholeClauseCarried'])
+        self.assertNotEqual(script['membershipSha256'],style['membershipSha256'])
+        for peer in ('js/style-loader.js','js/config/manifest/styles.js'):
+            saved=exact[peer]
+            exact[peer]=dict(mode='100644',oid='4'*40)
+            self.assertIsNone(boot_guide_witness(source,'js/style-loader.js'))
+            self.assertEqual(boot_guide_witness(source,'js/script-loader.js'),script)
+            exact[peer]=saved
         exact['js/config/manifest.js']=dict(mode='100644',oid='3'*40)
         self.assertIsNone(boot_guide_witness(source,'js/script-loader.js'))
 
