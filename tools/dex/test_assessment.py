@@ -19,6 +19,74 @@ class BootAssetUseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'VM manifest owner changed'):
             fixture_files(QUICK_PINS,{entry:SimpleNamespace(oid='0'*40)})
 
+    def test_split_keeps_retired_partial_producer_scope_separate(self):
+        import json,pathlib,uuid
+        from test_dex import GenesisContract
+        from advisory import METHODS
+        from cell_review import canonical,sha
+        from cohort_packet import prepare,ROLE_PLAN,PURPOSES,POLICY
+        from cohort_populations import POLICY as POPULATIONS,SEMANTIC,UNESTABLISHED
+        from ledger import seed
+        from ledger_genesis import advance_draft
+        from scorecard import SIZE_POLICY,run
+        from snapshot import snapshot
+        repo=pathlib.Path(__file__).resolve().parents[2]
+        fx=GenesisContract();fx.setUp()
+        try:
+            path='tools/demo/a.js'
+            children=('tools/demo/a-first.js','tools/demo/a-second.js')
+            bodies=(b'export function first(){return 1;}\n',b'export function second(){return 2;}\n')
+            fx.write(path,b''.join(bodies))
+            for owner in {*(f'tools/dex/{part}' for part in METHODS),*POLICY,POPULATIONS,SIZE_POLICY}:
+                fx.write(owner,(repo/owner).read_bytes())
+            fx.git('add','--','tools');fx.git('commit','-qm','Pin exact synthetic split input and scorecard evaluators')
+            old=snapshot(fx.root); ids={e.path:str(uuid.uuid4()) for e in old[2]}; parent=ids[path]
+            draft=fx.base/'initial-ledger.json';draft.write_bytes(canonical(seed(*old,ids)))
+            scopes={k:dict(applicability='undetermined',method=UNESTABLISHED,evidence=[path],
+                    denominator='Not measured by this synthetic one-clause fixture.',counterevidence='Other obligations remain unresolved.') for k in PURPOSES}
+            scopes['test-vitality']=dict(applicability='eligible',method=SEMANTIC,evidence=[path],
+                    denominator='Two synthetic responsibilities deliberately split after a partial producer assessment.',
+                    counterevidence='This fixture has no independent authority. Never treat the new children as reviewed.',
+                    subjects={'first-observed':dict(path=path,contract='The initial first responsibility has a bounded fixture observation.'),
+                                                            'second-unresolved':dict(path=path,contract='The second responsibility lacks behavior evidence.')},
+                    observations={'first-observed':dict(result='PASS',reason='Synthetic observation for the existing controlled scope.'),
+                                                                            'second-unresolved':dict(result='UNKNOWN',reason='Synthetic second responsibility intentionally unresolved.')})
+            plan=fx.base/'initial-plan.json'
+            plan.write_bytes(canonical(dict(schema=ROLE_PLAN,cohort='synthetic-split-assessment',producer='fixture-producer',
+                    cells=[dict(path=path,role='Two separable synthetic responsibilities.',criticality='normal',clauses=scopes)])))
+            packet=fx.base/'initial-packet'; prepare(fx.root,old[0],draft,plan,packet,None)
+            prior=fx.base/'prior-scorecard'
+            before=run(fx.root,old[0],draft,prior,advisory=True,cohort_bindings=[(packet,sha((packet/'packet.json').read_bytes()))])
+            fx.git('rm','-q','--',path)
+            for child,body in zip(children,bodies):fx.write(child,body)
+            fx.git('add','--',*children);fx.git('commit','-qm','Replace one analyzed file with two explicitly derived cells')
+            lineage=fx.base/'successor-lineage'
+            advance_draft(fx.root,draft,sha(draft.read_bytes()),'HEAD',lineage,derivations=[(child,parent) for child in children])
+            after_card=fx.base/'successor-scorecard'
+            after=run(fx.root,'HEAD',lineage/'identity-ledger-draft.json',after_card,advisory=True,prior_path=draft,
+                        prior_scorecard_binding=(prior,sha((prior/'summary.json').read_bytes())),prior_replay=[(lineage,sha((lineage/'summary.json').read_bytes()))])
+            r=lambda directory:{x['path']:x for line in (directory/'cell-scorecard.jsonl').read_bytes().splitlines() if (x:=json.loads(line))}
+            b=r(prior); a=r(after_card)
+            prior_vitality=b[path]['clauses']['test-vitality']['producerCohort']
+            keep={child:{'parents':a[child]['parents'],'wholeClause':a[child]['clauses']['test-vitality']['wholeClause'],
+                                'specificHistory':a[child]['clauses']['test-vitality'].get('historicalProducerCohorts',[]),
+                                'reassessment':a[child].get('candidateImpactReasons')} for child in children}
+            ir=json.loads((after_card/'impact.json').read_bytes())
+            assert all(v['parents']==[parent] and v['wholeClause']=='UNKNOWN' for v in keep.values())
+            assert path not in a and after['clauseObligations']==before['clauseObligations']+10
+            trace,=after['historicalCohortContinuity']['retiredProducerScopes']
+            assert ir['comparisonScope']=='VERIFIED_LINEAR_REPLAY' and prior_vitality['observedUnits']==1
+            assert trace['cell']==parent and trace['clause']=='test-vitality' and trace['assessmentCarried'] is False
+            assert set(trace['derivedCandidates'])=={a[child]['id'] for child in children}
+            assert all(not row['specificHistory'] for row in keep.values()) and after['completeCells']==0
+            fx.write('docs/README.md',b'# Unrelated successor revision\n'); fx.git('commit','-qam','Unrelated successor')
+            previous=lineage/'identity-ledger-draft.json'; final=fx.base/'following-lineage'
+            advance_draft(fx.root,previous,sha(previous.read_bytes()),'HEAD',final)
+            follow=run(fx.root,'HEAD',final/'identity-ledger-draft.json',fx.base/'following-card',advisory=True,prior_path=previous,
+                prior_scorecard_binding=(after_card,sha((after_card/'summary.json').read_bytes())))
+            assert follow['historicalCohortContinuity']['retiredProducerScopes']==[trace]
+        finally:fx.doCleanups()
+
     def test_historical_browser_comparison_never_carries_current_authority(self):
         import json
         from types import SimpleNamespace

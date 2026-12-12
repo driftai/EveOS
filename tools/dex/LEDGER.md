@@ -127,7 +127,10 @@ A revised or relocated subject with the same known draft identity retains only
 already-pending historical responsibilities, marked as requiring subject review.
 A verified move is labeled only from native replay; retirement removes the active
 row and reports pending historical scopes separately. None of these hints rebinds
-old measurements to current source. A subject changed in the same step as an
+old measurements to current source. Verified retirement can retain a reference
+to an incomplete or pending historical producer scope. Children explicitly
+born with the retired parent in that replay are navigation candidates, not
+inheritors of its obligations, results, or authority. A subject changed in the same step as an
 external dependency remains reviewable; an unrelated edit alone is not an owner change.
 
 Use the scorecard relationship queue `independently-reviewed-incomplete-scopes`

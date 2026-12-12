@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
-from advisory_source import bind_written_node_children
+from advisory_source import bind_written_node_children, retain_retired_producer_scopes
 from advisory_health import (aggregate, cell_outcomes, independent_review_continuity,
                              independent_review_impact_reasons, retain_pending_independent_reviews)
 from cell_review import canonical, require, sha
@@ -131,7 +131,7 @@ def inherit_historical_cohorts(view, prior_pin, rows, impacts=None, current_pin=
             if carried:
                 clause['historicalProducerCohorts']=carried
     return dict(state='PINNED_PREDECESSOR_REVIEW_HINTS',hintsRetained=count,pendingReviewHints=pending_count,
-                retiredPendingScopes=retired_pending,priorCommit=view.commit,
+                retiredPendingScopes=retired_pending,retiredProducerScopes=retain_retired_producer_scopes(view,current,verified),priorCommit=view.commit,
                 priorScorecardSha256=pin,independentReviewContinuity=reviews,wholeAssessmentCarried=False)
 
 

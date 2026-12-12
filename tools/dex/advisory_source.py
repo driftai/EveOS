@@ -416,3 +416,25 @@ class SourceInventory:
         facts['statements']=summary_flow(measured)
         if cid in self.retained_ids:
             self.measurements[cid]=dict(measurement=measured)
+def retain_retired_producer_scopes(view, current, verified):
+    from collections import defaultdict
+    from advisory import cohort_hint_key, has_cohort_evidence, historical_cohort_sources
+    prior = view.summary.get('historicalCohortContinuity',{}).get('retiredProducerScopes',())
+    key = lambda row:(row['cell'],row['clause'],row['scopeKey'])
+    results = {key(row):row for row in prior}
+    children = defaultdict(list)
+    for cid,row in current.items():
+        if 'birth' in verified.get(cid,()):
+            for parent in row.get('parents',()):
+                children[parent].append(cid)
+    for cid,kinds in verified.items():
+        if 'retire' not in kinds or cid in current or cid not in view.rows:
+            continue
+        for kind,clause in view.rows[cid]['clauses'].items():
+            for hint in historical_cohort_sources(clause):
+                if (hint.get('disposition')=='UNRESOLVED' and has_cohort_evidence(hint)) or any(hint.get('pendingChanges',{}).values()):
+                    row = dict(cell=cid,clause=kind,scopeKey=cohort_hint_key(hint),sourceCommit=hint.get('sourceCommit',view.commit),
+                               sourceScorecardSha256=hint.get('sourceScorecardSha256',view.scorecard_sha256),
+                               derivedCandidates=sorted(children[cid]),state='HISTORICAL_RETIRED_PRODUCER_SCOPE',assessmentCarried=False)
+                    if row['scopeKey']: results.setdefault(key(row),row)
+    return [results[item] for item in sorted(results)]
