@@ -284,7 +284,7 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
         from runtime_python_trace import COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN, run_fixture
 
         folder=str(Path(__file__).resolve().parent)
-        result=SimpleNamespace(wasSuccessful=lambda:True,skipped=[],testsRun=1)
+        result=SimpleNamespace(wasSuccessful=lambda:True,skipped=[],expectedFailures=[],testsRun=1)
         for pattern in (COHORT_TEST_PATTERN, REVIEW_TEST_PATTERN):
             request=dict(start=folder,sources=[],pattern=pattern)
             with patch.object(unittest.TestLoader,'discover',return_value=object()) as discover, \
@@ -294,6 +294,37 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
         for altered in (dict(request,pattern='test*.py;extra'),dict(request,start=str(Path(folder).parent))):
             with self.assertRaisesRegex(ValueError,'Unregistered Python fixture'):
                 run_fixture(altered)
+
+
+    def test_registered_fixture_refuses_incomplete_test_outcomes(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from runtime_python_trace import REVIEW_TEST_PATTERN, run_fixture
+
+        class Outcome(unittest.TestCase):
+            def test_complete(self):
+                self.assertEqual(1, 1)
+
+            @unittest.expectedFailure
+            def test_expected_failure(self):
+                self.fail('The fixture still has an unresolved expected behavior')
+
+            @unittest.skip('The fixture did not exercise this obligation')
+            def test_skipped(self):
+                self.fail('Unexpected execution')
+
+        request=dict(start=str(Path(__file__).resolve().parent),sources=[],pattern=REVIEW_TEST_PATTERN)
+        for name in ('test_complete','test_expected_failure','test_skipped'):
+            stream=StringIO()
+            with self.subTest(name=name), patch.object(unittest.TestLoader,'discover',
+                    return_value=unittest.TestSuite([Outcome(name)])), patch('sys.stderr',stream):
+                if name=='test_complete':
+                    self.assertEqual(run_fixture(request)['tests'],1)
+                else:
+                    with self.assertRaisesRegex(ValueError,'fixture did not pass completely'):
+                        run_fixture(request)
+                    self.assertIn('expected failures=1' if name=='test_expected_failure' else 'skipped=1',
+                                  stream.getvalue())
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

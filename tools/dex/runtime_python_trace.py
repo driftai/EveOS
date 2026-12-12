@@ -231,7 +231,7 @@ def run_fixture(request):
         return unittest.TextTestRunner(verbosity=0).run(suite)
 
     result = trace.run(discover)
-    if not result.wasSuccessful() or result.skipped or not result.testsRun:
+    if not result.wasSuccessful() or result.skipped or result.expectedFailures or not result.testsRun:
         raise ValueError('Instrumented Python fixture did not pass completely')
     return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,pattern=pattern)
 
