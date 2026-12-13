@@ -357,6 +357,17 @@ def advisory_test_vitality(view, row, entries, limit):
                 **({'verifiedPythonCapture':captured} if captured else {}))
 
 
+def written_registered_input_objects(literals, fixture, exact):
+    paths={*literals.values(),'package.json','tools/qualification/eveos_qualification_manifest.v3.json',
+           fixture['entry'],*fixture['sources'],*fixture['dependencies']}
+    if prefix:=fixture.get('dependencyPrefix'):
+        paths.update(p for p in exact if p.startswith(prefix) and p.endswith('.py'))
+    if fixture.get('collector') in {'node','python'}:
+        paths.update(('tools/dex/qualification_capture.py','tools/dex/runtime_js_runner.cjs','tools/dex/runtime_python_trace.py'))
+    return ({p:(exact[p]['mode'],exact[p]['oid']) for p in sorted(paths)}
+            if all(exact[p]['mode'] in ('100644','100755') for p in paths) else None)
+
+
 def registered_input_checks(repo, earlier, current, before, after):
     """Explain missing fresh receipts with exact Git inputs, never reused authority."""
     from cell_review import canonical, require, sha

@@ -332,6 +332,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity
     from cell_review_policy import file_use_applicability
+    from catalog_observations import dependency_field_continuity
     commit,tree,entries = snapshot(repo,target)
     require(lifecycle_history is None or (lifecycle_history['baseLedgerSha256'],lifecycle_history['targetCommit'])
             == (packet['ledgerSha256'],commit),'Lifecycle replay does not bind this cohort comparison')
@@ -343,17 +344,14 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
     @lru_cache(maxsize=1)
     def old_entries():
         return snapshot(repo,packet['commit'])[2]
-
     @lru_cache(maxsize=1)
     def old_objects():
         return {e.path:dict(mode=e.mode,oid=e.oid) for e in old_entries()}
-
     @lru_cache(maxsize=None)
     def guide_links(guide, historical=False):
         from documentation_observations import observations
         report,_ = observations(repo,old_entries() if historical else entries,selected={guide})
         return report.get(guide,{}).get('links',())
-
     boot_compare = None
     rows = []
     for row in scope['scopes']:
@@ -385,6 +383,9 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
+        if row['kind']=='contract-divergence' and path=='tools/dex/qualification_observations.json' and changed:
+            if field:=dependency_field_continuity(repo,path,clause,row['dependencies'],old_objects(),exact,lifecycle_history,row['id']):
+                result['writtenCatalogFieldContinuity']=dict(field,originalScopeFingerprint=sha(canonical(row)))
         measurement = clause.get('measurement')
         if path and row['kind']=='documentation-vitality' and isinstance(measurement,dict) and isinstance(
                 (boot:=measurement.get('currentWrittenBootGuide',measurement.get('writtenBootGuide'))),dict):

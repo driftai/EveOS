@@ -13,6 +13,11 @@ from registry import query
 
 
 class GenesisContract(unittest.TestCase):
+    def test_written_dependency_slice_rejects_rebinding(self):
+        from flow_evidence import pinned_literal_function
+        import ast; from cell_review import sha
+        source="PIN='owner'\ndef inputs():\n    return PIN\n"; pin=sha(ast.dump(ast.parse(source).body[1],include_attributes=False).encode())
+        self.assertEqual(pinned_literal_function(source,'inputs',('PIN',),pin),(pin,{'PIN':'owner'})); self.assertTrue(all(pinned_literal_function(source+s,'inputs',('PIN',),pin) is None for s in ("PIN='alias'\n","module.PIN='alias'\n","from builtins import setattr as replace\n","def inputs():\n    return PIN\n")))
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

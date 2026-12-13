@@ -22,6 +22,44 @@ LANES = {'source-candidate','source-fragment','script-candidate','git-hook','tes
 MAX_NODES = 100000
 
 
+def pinned_literal_function(source, name, constants, expected):
+    """Read a recognized top-level function and unambiguous literal inputs."""
+    from relationships import python_binding_obscured
+    if len(source)>262144:
+        return None
+    try:
+        tree=ast.parse(source)
+        fn,=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name==name and not n.decorator_list]
+        digest=sha(ast.dump(fn,include_attributes=False).encode())
+        if digest!=expected:
+            return None
+        keep,values=[],{}
+        for key in constants:
+            node,=[n for n in tree.body if isinstance(n,ast.Assign) and len(n.targets)==1
+                   and isinstance(n.targets[0],ast.Name) and n.targets[0].id==key]
+            value=ast.literal_eval(node.value)
+            if not isinstance(value,str):
+                return None
+            values[key]=value
+            keep.append(node)
+        rest=ast.Module(body=[n for n in tree.body if n not in [fn,*keep]],type_ignores=[])
+        names={name,*constants}
+        dynamic={'exec','eval','globals','locals','vars','setattr','delattr','__builtins__','__dict__'}
+        if (any(python_binding_obscured(rest,key) for key in names)
+                or any((isinstance(n,(ast.Global,ast.Nonlocal)) and names.intersection(n.names))
+                       or (isinstance(n,ast.Name) and n.id in dynamic)
+                       or (isinstance(n,ast.alias) and n.name.rsplit('.',1)[-1] in dynamic)
+                       or (isinstance(n,ast.Attribute) and (n.attr in dynamic or
+                           n.attr in names and isinstance(n.ctx,(ast.Store,ast.Del))))
+                       or (isinstance(n,ast.Subscript) and isinstance(n.ctx,(ast.Store,ast.Del))
+                           and isinstance(n.slice,ast.Constant) and isinstance(n.slice.value,str) and n.slice.value in names)
+                       for n in ast.walk(rest))):
+            return None
+        return digest,values
+    except (SyntaxError,ValueError,TypeError,RecursionError):
+        return None
+
+
 def written_function_span(source, name):
     """One undecorated written function or direct class method; no runtime binding."""
     parts=name.split('.')

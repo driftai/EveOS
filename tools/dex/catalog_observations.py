@@ -163,6 +163,60 @@ _FIELD_RULES = {
 }
 
 
+def dependency_field_continuity(repo, path, clause, pins, before, after, history, cell):
+    """Reconstruct a supported written field slice; retain changed full objects."""
+    from cell_review import canonical, sha
+    from ledger_branch_replay import verified_event_paths
+    from subprocess import CalledProcessError
+
+    name='registered_dependencies'
+    unit='catalog-field-bind-evidence-inputs'
+    adapter='tools/dex/qualification_evidence.py'
+    registration='tools/dex/qualification_observations.json'
+    bound=history['bindings'] if history else {}
+    events=(event for p in (path,adapter) for event in history['events'].get(bound.get(p),())) if history else ()
+    if (path!=registration or not history or bound.get(path)!=cell or history['targetBindings'].get(path)!=cell
+            or adapter not in bound or bound[adapter]!=history['targetBindings'].get(adapter)
+            or {path,adapter}.intersection(verified_event_paths(events))
+            or clause.get('subjects',{}).get(unit,{}).get('path')!=adapter
+            or clause.get('observations',{}).get(unit,{}).get('result')!='PASS'
+            or pins.get(path)!=before.get(path) or before.get(path)!=after.get(path)
+            or before.get(path)!=dict(mode='100644',oid=_CATALOG_EXECUTION[path][0])
+            or pins.get(adapter)!=before.get(adapter) or before.get(adapter)==after.get(adapter)
+            or before.get(adapter)!=dict(mode='100644',oid=CONSUMER_REVISIONS[adapter])):
+        return None
+
+    def extract(exact):
+        oid=exact[adapter]['oid']
+        if exact[adapter]['mode']!='100644' or int(git(repo,'cat-file','-s',oid))>262144:
+            raise ValueError('Unsupported adapter object')
+        from flow_evidence import pinned_literal_function
+        source=git(repo,'cat-file','blob',oid).decode('utf-8')
+        return pinned_literal_function(source,name,('CATALOG','ADAPTER','RUNNER'),
+            '696af98fe5e2cfb5fed6fb96f77d60184ab221291422053a57eb757888e885f9')
+
+    from named_case_evidence import written_registered_input_objects
+
+    try:
+        old,new=extract(before),extract(after)
+        if not old or old!=new:
+            return None
+        body=json.loads(git(repo,'cat-file','blob',before[path]['oid']),object_pairs_hook=unique_fields)
+        if body['schema']!='eveos.dex.qualification-observations.v1':
+            return None
+        a,b=({key:written_registered_input_objects(old[1],spec,exact) for key,spec in sorted(body['fixtures'].items())} for exact in (before,after))
+        if not a or any(a[k] is None or b[k] is None or a[k].keys()!=b[k].keys() for k in a):
+            return None
+    except (KeyError,TypeError,ValueError,OSError,CalledProcessError,SyntaxError,RecursionError):
+        return None
+    changed=sorted({p for key in a for p,obj in a[key].items() if b[key].get(p)!=obj})
+    return dict(state='UNCHANGED_WRITTEN_DEPENDENCY_SLICE',unit=unit,functionAstSha256=old[0],literalBindings=old[1],
+                priorOwner=before[adapter],currentOwner=after[adapter],fixtureCount=len(a),
+                pathClosuresSha256=sha(canonical({key:list(values) for key,values in a.items()})),
+                changedInputObjects=changed,recommendation='REVIEW_EXACT_CURRENT_OWNER',
+                runtimeExecutionEstablished=False,wholeAssessmentCarried=False)
+
+
 def field_subjects(path, source, observation):
     if path not in _FIELD_RULES or not hasattr(source,'exact'):
         return {},()
