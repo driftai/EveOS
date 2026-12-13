@@ -50,7 +50,7 @@ class Tests(unittest.TestCase):
 
         owner='tools/dex/owner.py'
         tests=[f'tools/dex/test_consumer_{i:02}.py' for i in range(14)]
-        policies=[f'tools/dex/{name}.py' for name in ('flow_evidence','clause_evidence','relationships','advisory_source','unittest_observations')]
+        policies=[f'tools/dex/{name}.py' for name in ('flow_evidence','clause_evidence','relationships','advisory_source','unittest_observations','python_assertion_bindings')]
         exact={name:dict(mode='100644',oid=name) for name in (owner,*tests,*policies)}
         source=SimpleNamespace(exact=exact,arguments=[None],verify_policy=Mock())
         view=SimpleNamespace(relationship_rows=lambda *_:[

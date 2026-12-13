@@ -57,12 +57,17 @@ def exception_spelling(expr):
 
 def written_rejection_operand(stmt):
     """A written unittest rejection around one direct call or one named callable."""
-    if isinstance(stmt,ast.With) and len(stmt.items)==1 and len(stmt.body)==1:
+    if isinstance(stmt,ast.With) and len(stmt.items)==1 and 1<=len(stmt.body)<=2:
         item,=stmt.items
         if item.optional_vars is not None:
             return None
         ctx=item.context_expr
-        body,=stmt.body
+        if len(stmt.body)==2:
+            assign=stmt.body[0]
+            if not (isinstance(assign,ast.Assign) and len(assign.targets)==1
+                    and isinstance(assign.targets[0],ast.Name) and isinstance(assign.value,(ast.Name,ast.Constant))):
+                return None
+        body=stmt.body[-1]
         if not isinstance(body,ast.Expr) or not isinstance(body.value,ast.Call):
             return None
         target,form=body.value,'context'

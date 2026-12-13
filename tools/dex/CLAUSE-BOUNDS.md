@@ -61,10 +61,20 @@ broad exception and an unresolved binding both withhold specific credit.
 Bindings elsewhere in the file may conservatively withhold a match. This
 lexical check cannot rule out dynamic changes to modules or built-ins.
 
-An uninterrupted run of simple method-local assignments can retain a
-call result or a specific exception through name copies. Each copy binds
-at assignment time. A call starts a new result trail. Branches, arbitrary
-statements and mutation end the previous trail. Built-in exception imports
-may use explicit aliases or a bound builtins module. Tuples receive no
-specific credit. The native readout emits positive written links only.
-Absence cannot distinguish a proven overwrite from missing evidence.
+Written Python assertions use method-local snapshots. Copies bind at
+assignment. A branch join needs the same call site or specific exception
+on each reaching arm. A direct return or raise ends that arm. A second
+simple call with constant arguments can preserve an earlier whole reference,
+without promising unchanged contents. Unhandled statements end the trail.
+Built-in exception imports can use explicit aliases or a bound builtins
+module. Tuples receive no specific credit. The readout emits positive links
+only. Absence cannot distinguish a proven overwrite from missing evidence.
+
+The Python reader isolates sibling method locals, resolves direct module
+imports and simple target aliases, and records source columns for parallel
+tuple copies. It follows the normal arm of a try when every handler exits,
+then applies straight-line finally writes. A guard can capture its class
+before one simple local copy preceding a call. Deferred lambdas, dynamic
+rebinding, open loop joins, arbitrary wrappers, and exception provenance
+remain outside this proof. Exercise the maintained controls from tools/dex
+with py -3.12 -B -m unittest -q test_python_execution.WrittenExceptionIdentity.

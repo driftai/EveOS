@@ -4,8 +4,8 @@ import ast
 from collections import Counter
 import json
 import os
-from unittest_observations import (exception_identity, written_literal_result_projection,
-                                   exception_spelling, written_rejection_operand)
+from unittest_observations import written_literal_result_projection, written_rejection_operand
+from python_assertion_bindings import method_scope, written_bindings
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -102,52 +102,6 @@ def written_reexports(owner_raw, path, exact, sizes, read):
     return lookup
 
 
-def _written_bindings(tree, cases):
-    """Trace name copies within one uninterrupted straight-line assignment run."""
-    from collections import defaultdict
-
-    operands, expected = defaultdict(list), {}
-    for cls in tree.body:
-        if not isinstance(cls,ast.ClassDef):
-            continue
-        for method in cls.body:
-            if not isinstance(method,ast.FunctionDef) or f'{cls.name}.{method.name}' not in cases:
-                continue
-            external={name for node in ast.walk(method) if isinstance(node,(ast.Global,ast.Nonlocal))
-                      for name in node.names}
-            bindings={}
-            previous=None
-            for stmt in method.body:
-                if (isinstance(stmt,ast.Assign) and len(stmt.targets)==1
-                        and isinstance(target:=stmt.targets[0],ast.Name) and target.id not in external):
-                    value=stmt.value
-                    if isinstance(value,ast.Name):
-                        value=bindings.get(value.id,value)
-                    elif not isinstance(value,ast.Constant):
-                        # A call, mutation or computed expression ends all prior proofs.
-                        bindings.clear()
-                    bindings[target.id]=value
-                    previous=stmt.value
-                    continue
-                if rejection:=written_rejection_operand(stmt):
-                    _,name,_=rejection
-                    if name in bindings:
-                        expected[stmt]=bindings[name]
-                elif isinstance(stmt,ast.Expr) and isinstance(check:=stmt.value,ast.Call) and check.args:
-                    actual=check.args[0]
-                    selector='whole binding'
-                    if (isinstance(actual,ast.Subscript) and isinstance(actual.slice,ast.Constant)
-                            and type(key:=actual.slice.value) in (str,int) and len(repr(key))<=42):
-                        actual=actual.value
-                        selector=f'literal field {key!r}'
-                    if isinstance(actual,ast.Name) and isinstance(call:=bindings.get(actual.id),ast.Call):
-                        if call is not previous:
-                            selector='retained '+selector
-                        operands[call.lineno,call.col_offset].append((stmt.lineno,None,f'local {selector}'))
-                bindings.clear()
-    return operands,expected
-
-
 def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     """Attribute only an exact written actual operand, never execution or sensitivity."""
     import ast
@@ -167,8 +121,7 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     materializers={name for name in ('list','tuple') if not python_binding_obscured(body,name)}
     cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
     lines=source.splitlines()
-    operands,bindings=_written_bindings(body,cases)
-    expected={}
+    operands,guards,aliases=written_bindings(body,cases,module)
     for node in ast.walk(body):
         if (isinstance(node,ast.Attribute) and node.attr in protected_checks and isinstance(node.ctx,(ast.Store,ast.Del))
                 or isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in protected_checks
@@ -177,16 +130,8 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
                 and node.args[1].value in protected_checks):
             return ()
         if rejection:=written_rejection_operand(node):
-            call,name,label=rejection
-            origin=bindings.get(node)
-            if origin is not None:
-                name=exception_spelling(origin)
-                if not name:
-                    continue
-            key=name,origin.lineno if origin else node.lineno
-            if key not in expected:
-                expected[key]=exception_identity(body,*key)
-            if expected[key]!='SPECIFIC':
+            call,_,label=rejection
+            if node not in guards:
                 continue
             operands[call.lineno,call.col_offset].append((node.lineno,label,None))
         elif projection:=written_literal_result_projection(node):
@@ -204,8 +149,10 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     facts=([],[],[],[],[])
     def operand_context(node):
         return written_rejection_operand(node) or written_literal_result_projection(node)
-    for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
-                                                                        expression_sites=True,with_site=True,context_operand=operand_context):
+    calls = explicit_python_calls(test_raw, module, class_methods=True, expression_sites=True,
+                                  with_site=True, context_operand=operand_context,
+                                  method_scope=method_scope, aliases=aliases)
+    for test,symbol,call_line,column,import_line in calls:
         sites=operands[call_line,column]
         if test not in cases or len(sites)!=1:
             continue

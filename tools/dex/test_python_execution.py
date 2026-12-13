@@ -139,6 +139,62 @@ class WrittenExceptionIdentity(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 self.assertFalse(observe(prefix+'\n'+guard))
 
+    def test_reaching_operands_preserve_exact_sites_and_isolate_sibling_bindings(self):
+        from flow_evidence import written_target_assertions
+
+        source = ('import unittest\nfrom owner import read\nfrom builtins import TypeError as Error\n'
+                  'class Sample(unittest.TestCase):\n'
+                  '    def test_shadow(self):\n        Error=Exception\n        self.assertRaises(Error, read)\n'
+                  '    def test_probe(self):\n')
+        def observe(case):
+            raw = source+'        '+case.replace('\n','\n        ')+'\n'
+            return written_target_assertions(b'def read(): ...\n',raw.encode(),'owner')
+
+        check = '\nself.assertIsNotNone(copy)'
+        setup = 'first=read(1)\nsecond=read(2)\n'
+        probe = setup+'if self.flag:\n    copy=first\nelse:\n    copy=first'
+        row, = observe(probe+check)
+        self.assertEqual(row[-2:], (9,14))
+        self.assertEqual(observe(probe.replace('else:\n    copy=first','else:\n    copy=second')+check), ())
+        self.assertFalse(observe(setup+'copy=first'+check.replace('copy','copy["state"]')))
+        self.assertFalse(observe('copy=read()\ndef edit():\n    nonlocal copy\n    copy=1\nx=edit()'+check))
+        guard = 'error=Error\nif self.flag:\n    error=Exception'
+        assertion = '\nself.assertRaises(error, read)'
+        self.assertFalse(observe(guard+assertion))
+        fact, = observe(guard+'\n    raise RuntimeError'+assertion)
+        self.assertEqual(fact[0], 'Sample.test_probe')
+        self.assertFalse(observe('error=Error\nwhile flag:\n    error=Exception'+assertion))
+
+    def test_shadowed_import_guard_entry_and_parallel_result_identity(self):
+        from flow_evidence import written_target_assertions
+
+        header = ('import unittest\nfrom owner import first, second\nclass Cases(unittest.TestCase):\n'
+                  '    def test_other(self):\n        first = None\n'
+                  '    def test_read(self):\n')
+        def observe(body):
+            raw = header+'        '+body.replace('\n','\n        ')+'\n'
+            return written_target_assertions(b'def first(x): ...\ndef second(x): ...\n',raw.encode(),'owner')
+
+        guard = 'with self.assertRaises(KeyError):\n    first(1)'
+        self.assertEqual(observe(guard)[0][1], 'first')
+        self.assertEqual(observe('first=second\n'+guard)[0][1], 'second')
+        self.assertFalse(observe('first=unknown\n'+guard))
+        self.assertFalse(observe('if cond: first=second\n'+guard))
+        self.assertFalse(observe('global first\nfirst=other\n'+guard))
+        setup = 'problem=KeyError\nwith self.assertRaises(problem):\n    '
+        self.assertEqual(observe(setup+'problem=Exception\n    first(1)')[0][1], 'first')
+        for action in ('first=second','first=unknown','change()','problem=pick()'):
+            self.assertFalse(observe(setup+action+'\n    first(1)'))
+        self.assertFalse(observe(setup+'later=lambda: first(1)\nlater()'))
+        pair = 'x,y=first(0),first(1)\ny,x=x,y\nself.assertTrue(y)'
+        self.assertEqual(observe(pair)[0][-2:], (7,12))
+        self.assertEqual(observe(pair.replace('True(y)','True(x)'))[0][-2:], (7,21))
+        self.assertFalse(observe(pair.replace('y,x=x,y','y,x=swap(x,y)')))
+        protected = 'try:\n    x=first(0)\nexcept KeyError:\n    return\nself.assertTrue(x)'
+        self.assertEqual(observe(protected)[0][1], 'first')
+        self.assertFalse(observe(protected.replace('return','x=3')))
+        self.assertFalse(observe(protected.replace('except KeyError:\n    return','finally:\n    x=0')))
+
     def test_only_specific_written_exception_bindings_receive_guard_credit(self):
         import ast
         from flow_evidence import written_target_assertions
