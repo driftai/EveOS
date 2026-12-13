@@ -23,7 +23,7 @@ MAX_NODES = 100000
 
 
 def pinned_literal_function(source, name, constants, expected):
-    """Read a recognized top-level function and unambiguous literal inputs."""
+    """Read a supported written function and unambiguous literal inputs (3.12 AST pin)."""
     from relationships import python_binding_obscured
     if len(source)>262144:
         return None
@@ -44,10 +44,16 @@ def pinned_literal_function(source, name, constants, expected):
             keep.append(node)
         rest=ast.Module(body=[n for n in tree.body if n not in [fn,*keep]],type_ignores=[])
         names={name,*constants}
-        dynamic={'exec','eval','globals','locals','vars','setattr','delattr','__builtins__','__dict__'}
+        dynamic={'exec','eval','globals','locals','vars','getattr','setattr','delattr','__builtins__','__dict__',
+                 '__getattribute__','__getattr__','__setattr__','__delattr__'}
+        # A direct lookup of a literal unrelated name is not itself rebinding.
+        literal_lookups={id(n.func) for n in ast.walk(rest)
+                         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='getattr'
+                         and len(n.args) in (2,3) and not n.keywords and isinstance(n.args[1],ast.Constant)
+                         and isinstance(n.args[1].value,str) and n.args[1].value not in names|dynamic}
         if (any(python_binding_obscured(rest,key) for key in names)
                 or any((isinstance(n,(ast.Global,ast.Nonlocal)) and names.intersection(n.names))
-                       or (isinstance(n,ast.Name) and n.id in dynamic)
+                       or (isinstance(n,ast.Name) and n.id in dynamic and id(n) not in literal_lookups)
                        or (isinstance(n,ast.alias) and n.name.rsplit('.',1)[-1] in dynamic)
                        or (isinstance(n,ast.Attribute) and (n.attr in dynamic or
                            n.attr in names and isinstance(n.ctx,(ast.Store,ast.Del))))
