@@ -270,9 +270,10 @@ def registered_input_checks(repo, earlier, current, before, after):
     """Explain missing fresh receipts with exact Git inputs, never reused authority."""
     from qualification_evidence import CATALOG, catalog, registered_dependencies
     from snapshot import snapshot
+    from runtime_statement_evidence import regular
     def inventory(view):
         _,_,entries=snapshot(repo,view.commit)
-        exact={entry.path:entry for entry in entries}
+        exact=regular(entries)
         if CATALOG not in exact or exact[CATALOG].mode not in ('100644','100755'):
             return exact,None
         try:
@@ -305,8 +306,7 @@ def registered_input_checks(repo, earlier, current, before, after):
 
     if not (missing:=before.keys()-after.keys()):
         return {}
-    old,old_policy=inventory(earlier)
-    new,new_policy=inventory(current)
+    (old,old_policy),(new,new_policy)=map(inventory,(earlier,current))
     fixtures={name:reconcile(name) for name in {name for _,name in missing}}
     return {key:(matched[1] if (matched:=fixtures[key[1]])
                  and before[key][1].get('dependenciesSha256')==matched[0] else dict(registeredInputCheck='UNVERIFIED')) for key in missing}

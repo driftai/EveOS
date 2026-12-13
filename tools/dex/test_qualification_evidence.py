@@ -194,14 +194,14 @@ class QualificationEvidenceTests(unittest.TestCase):
     def test_multiple_reports_do_not_duplicate_contract_units(self):
         hint={'example':{'EXAMPLE_PASS'}}
         bindings=[(Path('first'),'a'*64),(Path('second'),'b'*64)]
-        entry=SimpleNamespace(path='subject.py',oid='3'*40)
+        entry=SimpleNamespace(path='subject.py',oid='3'*40,mode='100644',kind='blob')
+        nonregular=SimpleNamespace(path='other.py',oid='4'*40,mode='120000',kind='blob')
         with patch('qualification_evidence.catalog',return_value={'sample':self.policy}), \
-                patch('qualification_evidence.registered_dependencies',return_value={entry.path}), \
+                patch('qualification_evidence.registered_dependencies',return_value={entry.path}) as closure, \
                 patch('qualification_evidence.gate_results',side_effect=[(hint,{},'release',{}),(hint,{},'affected',{})]):
-            records,reports=contract_observations(Path('.'),[entry],self.ledger,bindings)
-        self.assertEqual(len(records[entry.path]),1)
-        self.assertEqual(len(records[entry.path][0]['qualificationReports']),2)
-        self.assertEqual(len(reports),2)
+            records,reports=contract_observations(Path('.'),[entry,nonregular],self.ledger,bindings)
+        closure.assert_called_once_with(self.policy,{entry.path:entry})
+        self.assertEqual((len(records[entry.path]),len(records[entry.path][0]['qualificationReports']),len(reports)),(1,2,2))
 
     def test_acquisition_accounts_for_shared_sites_and_full_gate_time(self):
         manifest=canonical(dict(gates=[dict(id='example',script='smoke:example'),

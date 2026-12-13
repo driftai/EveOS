@@ -209,7 +209,7 @@ class AdvisoryTests(unittest.TestCase):
             repo=Path(directory).resolve()
             for options in [('init','-q'),('config','user.name','Fixture'),('config','user.email','fixture@example.invalid')]:
                 git(repo,*options)
-            policy=dict(entry='fixture.py',sources=['source.py'],dependencies=['dependent.py'])
+            policy=dict(entry='fixture.py',sources=['source.py'],dependencies=['dependent.py'],dependencyPrefix='fixture-inputs/')
             files=registered_dependencies(policy,{})|{'unrelated.py'}
             for path in sorted(files):
                 dest=repo/path
@@ -226,16 +226,12 @@ class AdvisoryTests(unittest.TestCase):
             row=dict(id='s',path='source.py',revision=pins['source.py'],advisory={})
             prior=SimpleNamespace(commit=before,context_view=dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),rows={'s':dict(row,advisory=dict(
                 nativeContracts=[dict(fixture='demo',dependenciesSha256=digest)]))})
-            (repo/'unrelated.py').write_bytes(b'x=2\n')
-            unrelated,_,_=commit('Unrelated revision')
-            (repo/'dependent.py').write_bytes(b'x=2\n')
-            dependent,_,_=commit('Registered input revision')
+            (repo/'unrelated.py').write_bytes(b'x=2\n'); unrelated,_,_=commit('Unrelated revision')
+            (repo/'dependent.py').write_bytes(b'x=2\n'); dependent,_,_=commit('Registered input revision')
             unchanged=SimpleNamespace(commit=unrelated,rows={'s':row},candidates={'groups':[]},
                 context_view=dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),graph={'commit':unrelated},summary={'advisory':{'runtimeIdentity':'B'}},
                 result=lambda **fields:fields)
-            prior.graph={'commit':before}
-            prior.candidates={'groups':[]}
-            prior.summary={'advisory':{'runtimeIdentity':'A'}}
+            prior.graph,prior.candidates,prior.summary={'commit':before},{'groups':[]},{'advisory':{'runtimeIdentity':'A'}}
             with patch('advisory_query.plan',return_value={'candidates':[]}):
                 replay=compare(repo,prior,unchanged)
             observed=replay['nativeContractContinuity']['observations'][0]
@@ -243,6 +239,10 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(observed['executionComparability'],'NOT_ESTABLISHED')
             self.assertEqual(observed['state'],'HISTORICAL_ONLY')
             self.assertEqual(replay['semanticReuseApproved'],0)
+            candidate=SimpleNamespace(path='fixture-inputs/modeled.py',oid='e'*40,mode='120000',kind='blob')
+            with patch('snapshot.snapshot',side_effect=[(before,None,entries),(unrelated,None,[*entries,candidate])]):
+                modeled=native_contract_changes(prior,unchanged,repo=repo)['observations'][0]
+            self.assertEqual(modeled['registeredInputCheck'],'EXACT_REGISTERED_INPUTS_UNCHANGED')
             for target,state in [(unrelated,'EXACT_REGISTERED_INPUTS_UNCHANGED'),
                                  (dependent,'REGISTERED_INPUTS_CHANGED')]:
                 current=SimpleNamespace(commit=target,rows={'s':row})

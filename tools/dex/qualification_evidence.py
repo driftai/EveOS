@@ -143,7 +143,8 @@ def replay_events(capture, source, collector):
 def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
     if not bindings:
         return {},{}
-    exact={row.path:row for row in entries}
+    from runtime_statement_evidence import regular
+    exact=regular(entries)
     policies=catalog(repo,ledger['commit'])
     require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),'Repeated qualification report')
     reports={binding[1]:gate_results(repo,ledger,binding,engineering=engineering) for binding in bindings}
