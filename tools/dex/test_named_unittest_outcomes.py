@@ -105,6 +105,26 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Nonstandard'):
             identify(Disguised())
 
+    def test_written_assertions_refuse_bindings_before_filtering_the_grammar(self):
+        from named_unittest_evidence import _unambiguous_written_assertions
+
+        base='import unittest\nclass Cases(unittest.TestCase):\n    def test_good(self): self.assertTrue(True)\n'
+        self.assertEqual(_unambiguous_written_assertions(base),(('Cases','test_good',3),))
+        for suffix in (
+            '    def test_good(self): pass\n',
+            '    async def test_good(self): pass\n',
+            'class Cases: pass\n',
+            'Cases = object()\n',
+            '    test_good = None\n',
+            'Cases.test_good = None\n',
+            'setattr(Cases, "test_good", None)\n',
+            'delattr(Cases, name)\n',
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(_unambiguous_written_assertions(base+suffix),())
+        self.assertEqual(_unambiguous_written_assertions(base+'Cases.test_other = None\n'),
+                         (('Cases','test_good',3),))
+
     def test_exact_written_join_abstains_on_wrong_paths_and_ambiguous_methods(self):
         from named_unittest_evidence import _written_name_correspondence
         from snapshot import git
@@ -121,7 +141,7 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
                 '    def test_later(self): self.assertEqual(1,1)\n'
                 '    def test_no_written_check(self): pass\n'
                 '    def test_duplicate(self): self.assertTrue(True)\n'
-                '    def test_duplicate(self): self.assertTrue(False)\n',encoding='utf8')
+                '    def test_duplicate(self): pass\n',encoding='utf8')
             (dex/'helper.py').write_text(source+'    def test_good(self): self.assertTrue(True)\n',encoding='utf8')
             git(repo,'add','--all')
             git(repo,'commit','-qm','bounded fixture')

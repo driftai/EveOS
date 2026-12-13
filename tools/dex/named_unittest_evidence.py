@@ -65,10 +65,45 @@ def _named_outcomes(repo, path, gate, witness):
                 assertionSensitivity=False, statementCoverage=False, wholeClauseCarried=False)
 
 
+def _unambiguous_written_assertions(text):
+    """Reject lexical rebinding before using the narrower written assertion grammar."""
+    import ast
+    from relationships import explicit_unittest_methods, python_binding_obscured
+
+    recognized = set(explicit_unittest_methods(text))
+    if not recognized:
+        return ()
+    tree = ast.parse(text)
+    explicit_writes = {(n.value.id,n.attr) for n in ast.walk(tree)
+                       if isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name)
+                       and isinstance(n.ctx,(ast.Store,ast.Del))}
+    for n in ast.walk(tree):
+        if (isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('setattr','delattr')
+                and len(n.args)>=2 and isinstance(n.args[0],ast.Name)):
+            name=n.args[1]
+            explicit_writes.add((n.args[0].id,name.value if isinstance(name,ast.Constant) and isinstance(name.value,str) else None))
+    result=[]
+    for cls in tree.body:
+        if not isinstance(cls,ast.ClassDef):
+            continue
+        outside=ast.Module(body=[n for n in tree.body if n is not cls],type_ignores=[])
+        if python_binding_obscured(outside,cls.name):
+            continue
+        for method in cls.body:
+            if not isinstance(method,ast.FunctionDef):
+                continue
+            key=(cls.name,method.name,method.lineno)
+            if key not in recognized or (cls.name,method.name) in explicit_writes or (cls.name,None) in explicit_writes:
+                continue
+            members=ast.Module(body=[n for n in cls.body if n is not method],type_ignores=[])
+            if not python_binding_obscured(members,method.name):
+                result.append(key)
+    return tuple(sorted(result))
+
+
 def _written_name_correspondence(repo, head, named):
     """Join written assertion candidates to sealed names, not executed source locations."""
     from cell_review import canonical
-    from relationships import explicit_unittest_methods
     from snapshot import blob_prefixes, snapshot
 
     outcomes = named['outcomes']
@@ -87,10 +122,9 @@ def _written_name_correspondence(repo, head, named):
         lines, _ = sources.get(entry.oid,(None,None))
         if lines is None:
             continue
-        methods = explicit_unittest_methods('\n'.join(lines))
-        multiplicity = Counter((cls,method) for cls,method,_ in methods)
-        rows = [(name,line,outcomes[name]) for cls,method,line in methods if multiplicity[cls,method]==1
-                and (name:=targets[entry.path].get((cls,method)))]
+        methods = _unambiguous_written_assertions('\n'.join(lines))
+        rows = [(name,line,outcomes[name]) for cls,method,line in methods
+                if (name:=targets[entry.path].get((cls,method)))]
         if not rows:
             continue
         matched += len(rows)
