@@ -6,7 +6,7 @@ from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
 from snapshot import git
-from qualification_log_evidence import fixture_log_readback, fixture_report_matches
+from qualification_log_evidence import fixture_contract_kind, fixture_log_readback, fixture_report_matches
 from clause_evidence import read_historical_contrast_reference, verify_historical_test_contrast
 
 CATALOG='tools/dex/qualification_observations.json'
@@ -154,7 +154,7 @@ def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
             dependencies=registered_dependencies(policy,exact)
             require(dependencies<=exact.keys(),'Native qualification contract inputs are absent')
             record=dict(fixture=name,gate=policy['gate'],entry=policy['entry'],marker=policy['marker'],scope=policy['scope'],
-                evidenceKind='VALIDATED_FIXTURE_CONTRACT',qualificationReports=matching,dependenciesSha256=sha(canonical(
+                evidenceKind=fixture_contract_kind(matching),qualificationReports=matching,dependenciesSha256=sha(canonical(
                     {path:exact[path].oid for path in dependencies})))
             for path in policy['sources']:
                 observations[path].append(dict(record,revision=exact[path].oid))

@@ -83,3 +83,38 @@ class FixtureLogEvidenceTests(unittest.TestCase):
         with self.log.open('ab') as f:
             f.write(b'UNRELATED_PASS\nDEX_QUALIFICATION_CAPTURE outside '+b'b'*64+b'\n')
         self.assertEqual(self.state(logSha256=sha(self.log.read_bytes()))['state'],'MATCHED_SEALED_GATE_LOG')
+
+    def test_report_only_affected_claim_does_not_reach_use_health_or_producer_pass(self):
+        from advisory_health import cell_outcomes
+        from producer_methods import ProducerMethods
+        from qualification_log_evidence import partition_fixture_contracts
+
+        row=dict(id='one',path='subject.py',revision='3'*40,category='source-candidate',clauses={
+            name:{} for name in ('documentation-vitality','structural-hygiene','test-vitality','dead-file')})
+        methods=ProducerMethods.__new__(ProducerMethods)
+        methods.view=SimpleNamespace(group_membership={'one':[]},relationship_rows=lambda *_: [])
+        methods.source=SimpleNamespace(exact={})
+        for change in ({},dict(logSha256=None),dict(logSha256='a'*64),dict(qualificationCaptures=[])):
+            with self.subTest(change=change):
+                records,_=self.reopen(**change)
+                earned,reported=partition_fixture_contracts(records)
+                exact=not change
+                self.assertEqual(bool(earned),exact)
+                self.assertEqual(bool(reported),not exact)
+                row['advisory']=dict(nativeContracts=earned.get('subject.py',[]),reportedFixtureContracts=reported.get('subject.py',[]))
+                health=cell_outcomes(row,None,{},True,row['advisory']['nativeContracts'])
+                self.assertEqual('native-qualification-contract' in health,exact)
+                self.assertEqual(health['registered-functional-use'],{'beneficial' if exact else 'unknown':1})
+                proof=methods.partial(row,'test-vitality')
+                self.assertEqual('current-fixture-1' in (proof.get('observations') or {}),exact)
+                self.assertEqual(bool(proof.get('fixtureClaims')),exact)
+
+    def test_release_behavior_is_unchanged_and_one_valid_log_does_not_confirm_others(self):
+        from qualification_log_evidence import fixture_contract_kind
+        old=[dict(profile='affected',fixtureLogEvidence=dict(state='CONTRADICTED_LOG_SEAL'))]
+        self.assertEqual(fixture_contract_kind(old),'REPORTED_FIXTURE_CONTRACT_ONLY')
+        self.assertEqual(fixture_contract_kind([*old,dict(profile='release')]),'VALIDATED_FIXTURE_CONTRACT')
+        self.assertEqual(fixture_contract_kind([*old,dict(profile='verify')]),'VALIDATED_FIXTURE_CONTRACT')
+        self.assertEqual(fixture_contract_kind([*old,dict(profile='affected',
+                         fixtureLogEvidence=dict(state='MATCHED_SEALED_GATE_LOG'))]),'VALIDATED_FIXTURE_CONTRACT')
+        self.assertEqual(old[0]['fixtureLogEvidence']['state'],'CONTRADICTED_LOG_SEAL')

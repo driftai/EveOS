@@ -62,3 +62,22 @@ def fixture_report_matches(reports, readbacks, name, policy):
                 row['fixtureLogEvidence']['reportedCaptureSha256']=capture
         result.append(row)
     return result
+
+
+
+def fixture_contract_kind(matches):
+    """Preserve historical release contract semantics, not unconfirmed affected credit."""
+    if any(row['profile'] in ('release','verify') or (
+            row['profile']=='affected' and row.get('fixtureLogEvidence',{}).get('state')=='MATCHED_SEALED_GATE_LOG')
+           for row in matches):
+        return 'VALIDATED_FIXTURE_CONTRACT'
+    return 'REPORTED_FIXTURE_CONTRACT_ONLY'
+
+
+def partition_fixture_contracts(contracts):
+    confirmed,reported={},{}
+    for path,rows in contracts.items():
+        for row in rows:
+            target=confirmed if row['evidenceKind']=='VALIDATED_FIXTURE_CONTRACT' else reported
+            target.setdefault(path,[]).append(row)
+    return confirmed,reported
