@@ -200,8 +200,8 @@ def verified_presence_events(paths, history):
         return []
     bound,events=history['bindings'],history['events']
     return [dict(event,dependency=path) for path in sorted(paths) for event in events.get(bound.get(path),())
-            if event['kind'] in ('retire','restore')
-            or (event['kind']=='move' and path in (event.get('priorPath'),event.get('path')))]
+            if event['kind'] in ('retire','restore','move')
+            and (event.get('path')==path or (event['kind']=='move' and event.get('priorPath')==path))]
 
 def file_use_applicability(scope, changed, history=None):
     """Compare a point-in-time file witness without revising its finding."""

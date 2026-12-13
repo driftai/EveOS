@@ -18,10 +18,10 @@ class LedgerContract(unittest.TestCase):
         n,events=self.step([entry('a.js','c'*40),self.b]);self.assertEqual(self.active(n),self.ids)
         self.assertEqual(events[0]['kind'],'revise')
     def test_explicit_move(self):
-        n,events=self.step([entry('new.js'),self.b],moves={'a.js':'new.js'});self.assertEqual(self.active(n)['new.js'],self.ids['a.js'])
         from cell_review_policy import verified_presence_events
-        expected=dict(events[0],dependency='a.js'); self.assertEqual(expected['kind'],'move')
-        self.assertEqual(verified_presence_events(self.ids,dict(bindings=self.ids,events={self.ids['a.js']:events})),[expected])
+        moved,leave=self.step([entry('new.js'),self.b],moves={'a.js':'new.js'});uid=self.ids['a.js'];self.assertEqual(self.active(moved)['new.js'],uid)
+        retired,away=transition(moved,'5'*40,'6'*40,[self.b]);_,back=transition(retired,'7'*40,'8'*40,[self.a,self.b],restores={uid:'a.js'})
+        self.assertEqual(verified_presence_events(self.ids,dict(bindings=self.ids,events={uid:leave+away+back})),[dict(event,dependency='a.js') for event in leave+back])
     def test_copy_birth(self):
         n,_=self.step([self.a,self.b,entry('copy.js')]);self.assertNotIn(self.active(n)['copy.js'],self.ids.values())
     def test_no_implicit_rename(self):

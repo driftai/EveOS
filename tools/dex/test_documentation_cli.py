@@ -165,7 +165,7 @@ class DocumentationCLI(unittest.TestCase):
         self.assertFalse(unchanged['wholeAssessmentCarried'] or unchanged['outcomeEvidenceCarried'])
         history=dict(bindings={own:'own',reader:'script',peer:'style'},events={'style':[dict(kind='retire')]})
         self.assertEqual(result(pins,history=history)['state'],'BOOT_PREMISES_RECONFIRMED')
-        history['events']['script']=[dict(kind='retire'),dict(kind='restore')]
+        history['events']['script']=[dict(kind='retire',path=reader),dict(kind='restore',path=reader,priorPath=reader)]
         restored=result(pins,history=history)
         self.assertEqual(restored['state'],'BOOT_PRESENCE_RECHECK_REQUIRED')
         self.assertEqual([item['kind'] for item in restored['verifiedPresenceEvents']],['retire','restore'])
@@ -231,7 +231,7 @@ class DocumentationCLI(unittest.TestCase):
         fit=classify_boot_guide_continuity(path,old,old,scope,changed_other,history)
         self.assertEqual(fit['state'],'BOOT_PREMISES_RECONFIRMED')
         self.assertFalse(fit['wholeAssessmentCarried'] or fit['outcomeEvidenceCarried'])
-        history['events'][reader]=[dict(kind='retire'),dict(kind='restore')]
+        history['events'][reader]=[dict(kind='retire',path=reader),dict(kind='restore',path=reader,priorPath=reader)]
         restored=classify_boot_guide_continuity(path,old,old,scope,dependencies,history)
         self.assertEqual(restored['state'],'BOOT_PRESENCE_RECHECK_REQUIRED')
         self.assertEqual([r['kind'] for r in restored['verifiedPresenceEvents']],['retire','restore'])
