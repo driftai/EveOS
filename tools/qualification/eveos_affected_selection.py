@@ -117,13 +117,13 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
 DEX_TOOLS = frozenset('advisory asset_discovery advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence bulk_assessment bulk_methods calibration catalog_observations cell_registry cell_review cell_review_policy classification cohort_admission cohort_packet cohort_populations clause_bounds clause_evidence context_assessment '
                       'dex discovery documentation_observations flow_evidence identity index_admission interconnectivity invalidation '
                       'js_measurement ledger ledger_branch_replay ledger_genesis manifest_observations markdown_fragments markdown_npm_evidence markdown_reference_evidence named_case_evidence producer_batches producer_methods qualification_capture qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
-                      'role_obligations runtime_python_trace runtime_statement_evidence scorecard snapshot structural_measurement taxonomy python_assertion_bindings unittest_observations workbench'.split())
+                      'role_obligations runtime_python_trace runtime_statement_evidence scorecard snapshot structural_measurement taxonomy python_assertion_bindings unittest_observations workbench named_unittest_evidence'.split())
 DEX_TESTS = frozenset('admission_registry advisory assessment awareness bulk_assessment calibration catalog_observations cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery documentation_cli documentation_renderer_scope fixture_written_assertions flow_evidence '
-                      'interconnectivity invalidation_boundaries js_measurement ledger ledger_derived_lineage ledger_merge_lineage producer_batches python_assertion_provenance python_execution qualification_evidence review_pack review_workbench runtime_statement_evidence structural_measurement workbench'.split())
+                      'interconnectivity invalidation_boundaries js_measurement ledger ledger_derived_lineage ledger_merge_lineage named_unittest_outcomes producer_batches python_assertion_provenance python_execution qualification_evidence review_pack review_workbench runtime_statement_evidence structural_measurement workbench'.split())
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
-                'tools/smoke/quick_pins_live_first_context_smoke.js'})
+                'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py'})
 
 
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):

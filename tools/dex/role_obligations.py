@@ -221,7 +221,7 @@ def recorded_affected_dex_gate(report):
     if (meta.get('affectedClasses')!=['dex-contracts'] or meta.get('unclassifiedFiles')!=[]
             or not isinstance(changed,list) or not all(isinstance(path,str) for path in changed)
             or not isinstance(inputs,list) or not 0<len(inputs)<=256
-            or not all(valid_path(path) and (path.startswith('tools/dex/') or path==NODE_FIXTURES[QUICK_PINS]) for path in inputs)
+            or not all(valid_path(path) and (path.startswith('tools/dex/') or path in (NODE_FIXTURES[QUICK_PINS], 'tools/qualification/eveos_named_unittest.py')) for path in inputs)
             or len(set(inputs))!=len(inputs) or not set(inputs)<=set(changed)):
         return None
     duration=gate.get('seconds')
@@ -241,12 +241,12 @@ def affected_dex_command(repo, head, report):
     command=gate.get('commandEvidence')
     if not isinstance(command,dict):
         return None
-    argv=command.get('logicalArgv')
-    digest=command.get('verifiedParserSha256')
+    argv,digest=(command.get(key) for key in ('logicalArgv','verifiedParserSha256'))
     meta=report['metadata']
     base,selector=meta.get('comparisonBaseCommit'),meta.get('dexSelectorRevision')
     material=report['inputSourceMaterial']
-    if (argv!=['python','-B','-m','unittest','discover','-s','tools/dex','-q']
+    if (argv not in (['python','-B','-m','unittest','discover','-s','tools/dex','-q'],
+                     ['python','-B','-m','tools.qualification.eveos_named_unittest','discover','-s','tools/dex','-q'])
             or not isinstance(digest,str) or not re.fullmatch('[0-9a-f]{64}',digest)
             or not all(isinstance(oid,str) and re.fullmatch('[0-9a-f]{40}',oid) for oid in (base,selector))
             or material.get('status')!=[] or material.get('workingChanges')!={}

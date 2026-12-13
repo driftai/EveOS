@@ -231,7 +231,7 @@ class TimedQualificationTests(unittest.TestCase):
                     'subprocess.Popen',return_value=Mock(pid=100,**{'wait.return_value':0})) as launch:
                 result=execution.run_gate(spec,root,registry=runner.ProcessRegistry(),quiet=True)
                 self.assertEqual(result['commandEvidence'],{'logicalArgv':[
-                    'python','-B','-m','unittest','discover','-s','tools/dex','-q'],'verifiedParserSha256':digest})
+                    'python','-B','-m','tools.qualification.eveos_named_unittest','discover','-s','tools/dex','-q'],'verifiedParserSha256':digest})
                 self.assertEqual(launch.call_args.args[0],spec['argv'])
                 self.assertEqual(launch.call_args.kwargs['env']['DEX_TEST_PARSER'],str(root/'private.js'))
                 (root/'dex-contracts.log').unlink()
