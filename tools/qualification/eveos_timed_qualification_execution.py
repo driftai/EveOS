@@ -12,7 +12,10 @@ import sys
 import threading
 import time
 
-from eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+if __package__:
+    from .eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+else:
+    from eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
 
 ROOT = Path(__file__).resolve().parents[2]
 PRINT_LOCK = threading.Lock()
