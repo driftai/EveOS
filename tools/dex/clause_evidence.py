@@ -104,7 +104,7 @@ def check_historical_effect_case(repo, mapping, binding):
     require(len(matches)==1,'Independently reviewed effect-case mapping does not match the exact experiment')
     return dict(mappingSha256=digest,reviewSha256=review_pin,scopeSha256=review['scopeSha256'])
 
-def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
+def written_test_vitality_subjects(row, source, view, blob_sizes, observation, *, linked_cases=None):
     """Use the existing exact consumer index; unsupported calls and assertions stay open."""
     from pathlib import PurePosixPath
     from snapshot import git
@@ -183,6 +183,8 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation):
                 continue
             if via:
                 dependencies.add(target)
+            if linked_cases is not None:
+                linked_cases.setdefault(str(test),set()).add(case)
             counts[kind]+=1
             key=f'written-target-{kind}-{counts[kind]}'
             subjects[key]=(str(test),label,observation('PASS',

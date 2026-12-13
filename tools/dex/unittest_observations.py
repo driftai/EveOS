@@ -271,6 +271,13 @@ def guardrail_named_cases(repo,head,report_path,guard):
     except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):
         return {}
 
+GUARDRAIL_TEST_SUITES=(
+    ('fixtureCatalogCases','RECORDED_CATALOG_TEST_CASES_ONLY','test:fixture-catalog','CatalogTests',
+     'tools/fixtures/test_catalog.py',('tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json')),
+    ('contextAwarenessCases','RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY','test:context-awareness','AwarenessTests',
+     'tools/fixtures/test_context_awareness.py',('tools/fixtures/context_awareness.py','tools/fixtures/context_inventory.py')),
+)
+
 
 def _guardrail_named_cases(repo, head, report_path, guard):
     from subprocess import CalledProcessError
@@ -293,13 +300,7 @@ def _guardrail_named_cases(repo, head, report_path, guard):
     if sha(raw)!=guard.get('logSha256'):
         return None
     result={}
-    suite_specs=(
-        ('fixtureCatalogCases','RECORDED_CATALOG_TEST_CASES_ONLY','test:fixture-catalog','CatalogTests',
-         'tools/fixtures/test_catalog.py',('tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json')),
-        ('contextAwarenessCases','RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY','test:context-awareness','AwarenessTests',
-         'tools/fixtures/test_context_awareness.py',('tools/fixtures/context_awareness.py','tools/fixtures/context_inventory.py')),
-    )
-    for field,scope,task,suite,entry,owners in suite_specs:
+    for field,scope,task,suite,entry,owners in GUARDRAIL_TEST_SUITES:
         try:
             record=_sealed_guardrail_suite(root,head,guard,script,raw,scope,task,suite,entry,owners)
         except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):

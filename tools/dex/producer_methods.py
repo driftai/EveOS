@@ -284,15 +284,20 @@ class ProducerMethods:
     def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
-        subjects,evidence_inputs=written_test_vitality_subjects(row,getattr(self,'source',None),self.view,getattr(self,'blob_sizes',{}),observation) if kind=='test-vitality' else manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
         if kind=='test-vitality':
-            from catalog_observations import fixture_case_execution_subjects, fixture_identity_subjects
+            from catalog_observations import fixture_identity_subjects
+            from named_case_evidence import fixture_case_execution_subjects
+            linked={}
+            subjects,evidence_inputs=written_test_vitality_subjects(row,getattr(self,'source',None),self.view,
+                getattr(self,'blob_sizes',{}),observation,linked_cases=linked)
             fixture_subjects,fixture_inputs=fixture_identity_subjects(path,getattr(self,'source',None),observation)
             executed,execution_inputs=fixture_case_execution_subjects(path,getattr(self,'source',None),self.view,
-                                                                       fixture_subjects,observation)
+                                                                       fixture_subjects,observation,linked_cases=linked)
             subjects.update(fixture_subjects)
             subjects.update(executed)
             evidence_inputs=(*evidence_inputs,*fixture_inputs,*execution_inputs)
+        else:
+            subjects,evidence_inputs=manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
         if documentation_role:
             subjects.update(self.documentation_discovery(path))

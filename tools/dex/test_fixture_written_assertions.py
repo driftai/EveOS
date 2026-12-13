@@ -185,7 +185,7 @@ class Scenario(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         from cell_review import sha
-        from catalog_observations import fixture_case_execution_subjects
+        from named_case_evidence import fixture_case_execution_subjects
         from producer_methods import observation
 
         catalog='tools/fixtures/catalog.json'
@@ -194,7 +194,7 @@ class Scenario(unittest.TestCase):
                'tools/qualification/eveos_timed_qualification_execution.py')
         policies=('tools/dex/unittest_observations.py','tools/dex/qualification_evidence.py')
         source=SimpleNamespace(arguments=('repo',),ledger=dict(commit='1'*40,tree='2'*40),
-            exact={p:dict(mode='100644',oid='a'*40) for p in paths+policies})
+            verify_policy=lambda name:None,exact={p:dict(mode='100644',oid='a'*40) for p in paths+policies})
         case=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=test,suite='CatalogTests',
             caseNames=['test_a','test_without_written_fact'],directInputs={p:'a'*40 for p in paths},
             directInputModes={p:'100644' for p in paths},
@@ -207,7 +207,7 @@ class Scenario(unittest.TestCase):
         written={'fixture-written-cardinality-CatalogTests.test_a':(test,'Written count',{})}
         def get():
             return fixture_case_execution_subjects(catalog,source,view,written,observation)
-        with patch('catalog_observations.git',return_value=b'policy'):
+        with patch('snapshot.git',return_value=b'policy'):
             subjects,inputs=get()
             self.assertEqual(list(subjects),['fixture-reported-pass-CatalogTests.test_a'])
             self.assertIn('not assertion sensitivity',next(iter(subjects.values()))[2]['reason'])
@@ -218,6 +218,21 @@ class Scenario(unittest.TestCase):
                 record[key]=bad
                 self.assertEqual(get(),({},()))
                 record[key]=original
+            # The same join follows a maintained context-awareness assertion to its own suite.
+            awareness='tools/fixtures/test_context_awareness.py'
+            target='tools/fixtures/context_awareness.py'
+            aware_paths=(awareness,target,'tools/fixtures/context_inventory.py','package.json',paths[-1])
+            source.exact.update({p:dict(mode='100644',oid='b'*40) for p in aware_paths[:3]})
+            aw=dict(case,scope='RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY',entry=awareness,suite='AwarenessTests',
+                    caseNames=['test_real','test_unbound'],directInputs={p:source.exact[p]['oid'] for p in aware_paths},
+                    directInputModes={p:'100644' for p in aware_paths})
+            guard['contextAwarenessCases']=aw
+            linked={awareness:{'AwarenessTests.test_real'}}
+            subjects,used=fixture_case_execution_subjects(target,source,view,{},observation,linked_cases=linked)
+            self.assertEqual(set(subjects),{'fixture-reported-pass-AwarenessTests.test_real'})
+            self.assertIn(target,used)
+            self.assertNotIn(catalog,used)
+
 
 
     def test_one_unsupported_guardrail_family_does_not_erase_the_other(self):
