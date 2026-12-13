@@ -139,18 +139,18 @@ def resolve(paths, source, value, *, relative=False):
             if candidate in paths and candidate != source:
                 result.add(candidate)
     return sorted(result)
-
-
 def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None):
-    # Comprehension iteration targets do not leak into the surrounding scope.
-    # Keep walking named expressions, which can bind the enclosing scope.
-    iterations={id(target) for node in ast.walk(scope) if isinstance(node,ast.comprehension)
-                for target in ast.walk(node.target)}
-    for node in ast.walk(scope):
+    nodes=tuple(ast.walk(scope))
+    # Comprehension targets and nested parameters are separate lexical bindings.
+    iterations={target for node in nodes if isinstance(node,ast.comprehension) for target in ast.walk(node.target)}
+    parameters={parameter} if parameter is None else {parameter}|{arg for node in nodes if node is not scope
+        and isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.Lambda)) for arg in ast.iter_child_nodes(node.args)
+        if isinstance(arg,ast.arg)}
+    for node in nodes:
         if (isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del))
-                and id(node) not in iterations):
+                and node not in iterations):
             return True
-        if isinstance(node,ast.arg) and node is not parameter and node.arg==wanted:
+        if isinstance(node,ast.arg) and node not in parameters and node.arg==wanted:
             return True
         if isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name==wanted:
             return True

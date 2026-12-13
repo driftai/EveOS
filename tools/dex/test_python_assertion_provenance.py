@@ -36,6 +36,27 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
                 self.assertFalse(observe('alias(1), '+dynamic))
                 self.assertFalse(observe(dynamic+', alias(1)', 'right'))
 
+    def test_nested_unittest_receiver_is_not_outer_assertion_rebinding(self):
+        from flow_evidence import written_target_assertions
+        from relationships import explicit_unittest_methods
+
+        base = ('import unittest\nfrom owner import decode\n'
+                'class Cases(unittest.TestCase):\n    def test_case(self):\n')
+        nested = ('        class Inner(unittest.TestCase):\n'
+                  '            def test_case(self):\n                self.assertEqual(4, 4)\n')
+        check = '        self.assertEqual(decode(), 1)\n'
+        def observe(body):
+            return written_target_assertions(b'def decode(): ...\n', (base+body).encode(), 'owner')
+
+        result, = observe(nested+check)
+        self.assertEqual(result[:4], ('Cases.test_case','decode',8,'assertEqual'))
+        self.assertEqual(explicit_unittest_methods((base+nested+check).encode()), (('Cases','test_case',4),))
+        for change in ('        self = other\n',
+                       '        def replace():\n            nonlocal self\n            self = other\n',
+                       '        def replace(value=(self := other)):\n            pass\n'):
+            self.assertFalse(observe(nested+change+check))
+        self.assertFalse(observe(nested.replace('self.assertEqual(4, 4)', 'self.assertEqual(decode(), 1)')))
+
     def test_written_dependency_slice_rejects_rebinding(self):
         import ast
         from cell_review import sha
