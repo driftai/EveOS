@@ -410,6 +410,10 @@ class Fixture(unittest.TestCase):
         for bad in (
             authored.replace("with_name('dex.py')","with_name('other.py')"),
             authored.replace("subprocess.run(argv,","subprocess.run(argv,shell=True,"),
+            authored.replace("'--out',str(dest)","'--out',str(dest),'--out=other'"),
+            authored.replace("'--out',str(dest)","'--out',str(dest),'--ou=other'"),
+            authored.replace("'--out',str(dest)","'--','--out',str(dest)"),
+            authored.replace("'--out',str(dest)","'--out',str(dest),'--out'"),
             authored.replace('        run=subprocess.run','        subprocess.run = replacement\n        run=subprocess.run'),
             authored.replace('import json\n','import json\njson.loads = replacement\n'),
             authored.replace('import subprocess\n', 'import subprocess\nsetattr(subprocess, \"run\", replacement)\n'),

@@ -251,17 +251,14 @@ def written_bindings(tree, cases, target):
                     _method_bindings(method, lookup, operands, guards, aliases)
     return operands, guards, aliases
 
-
 def _expr(node, shape):
     return ast.dump(node)==ast.dump(ast.parse(shape,mode='eval').body)
-
 
 def _assignment(statement):
     if (isinstance(statement,ast.Assign) and len(statement.targets)==1
             and isinstance(statement.targets[0],ast.Name)):
         return statement.targets[0].id,statement.value
     return None,None
-
 
 def _unchanged(scope, name, assignment):
     """Require one lexical store, namely the explicit assignment."""
@@ -334,7 +331,6 @@ def dex_cli_dispatches(text, module):
     return results
 
 
-
 def _cli_path(node, method, before):
     shape="Path(__file__).with_name('dex.py')"
     if _expr(node,shape):
@@ -391,8 +387,12 @@ def written_dex_cli_outputs(text, dispatches):
                         or not _expr(entry.func,'str') or len(entry.args)!=1 or entry.keywords
                         or not _cli_path(entry.args[0],method,i) or any(isinstance(n,ast.Starred) for n in values.elts)):
                     continue
-                outputs=[j for j,node in enumerate(values.elts[:-1]) if _expr(node,"'--out'")]
-                if len(outputs)!=1 or not isinstance(directory:=values.elts[outputs[0]+1],ast.Call):
+                # Argparse accepts inline and abbreviated options unless disabled.
+                options=[(j,node.value) for j,node in enumerate(values.elts[4:],4)
+                         if isinstance(node,ast.Constant) and isinstance(node.value,str)
+                         and node.value.startswith('--') and '--out'.startswith(node.value.split('=',1)[0])]
+                if (len(options)!=1 or options[0][1]!='--out' or options[0][0]+1>=len(values.elts)
+                        or not isinstance(directory:=values.elts[options[0][0]+1],ast.Call)):
                     continue
                 if (not _expr(directory.func,'str') or directory.keywords or len(directory.args)!=1
                         or not isinstance(directory.args[0],ast.Name)):
