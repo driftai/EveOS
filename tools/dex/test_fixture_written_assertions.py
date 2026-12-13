@@ -3,55 +3,24 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
-    def test_selected_queue_keeps_test_proof_dimensions_separate(self):
-        from producer_batches import missing_prerequisites
-
-        case='fixture-reported-pass-Tests.test_guard'
-        predicate='written-target-rejection-1'
-        requirements={
-            'written':'test-vitality-establish-exact-written-target',
-            'execution':'test-vitality-bind-exact-named-execution-or-establish-route',
-            'predicate':'test-vitality-bind-written-predicate-to-recorded-outcome',
-            'effect':'test-vitality-independent-effect-and-exact-case-review',
-        }
-        variants=(
-            ({},'written'), ({case:'PASS'},'written'),
-            ({'written-target-projection-bounds':'UNKNOWN'},'written'),
-            ({'current-fixture-1':'PASS'},'predicate'),
-            ({predicate:'PASS',case:'UNKNOWN','current-fixture-1':'PASS'},'execution'),
-            ({'fixture-written-all-test_all':'PASS'},'execution'),
-            ({predicate:'PASS',case:'PASS'},'effect'),
-        )
-        for outcomes,expected in variants:
-            with self.subTest(outcomes=outcomes):
-                observed={k:dict(result=v) for k,v in outcomes.items()}
-                scope=dict(disposition='UNRESOLVED',observations=observed,missingReleaseGates=['protected'],
-                           populationHold=True)
-                packet=dict(cells=[dict(id='exact-cell',clauses={'test-vitality':scope})])
-                rows=list(missing_prerequisites(packet))
-                self.assertEqual({row[2] for row in rows}&set(requirements.values()),{requirements[expected]})
-                self.assertIn('release:protected',{row[2] for row in rows})
-                self.assertIn('establish-test-vitality-population',{row[2] for row in rows})
-                self.assertTrue(all(row[:2]==('exact-cell','test-vitality') for row in rows))
-                if expected=='effect':
-                    inputs={'exact-cell':[dict(namedExecution='NO_BOUND_NAMED_RECEIPT')]}
-                    mixed={row[2] for row in missing_prerequisites(packet,inputs)}
-                    self.assertTrue({requirements['execution'],requirements['effect']}<=mixed)
-                scope['disposition']='READY_FOR_REVIEW'
-                self.assertEqual(list(missing_prerequisites(packet)),[])
-
-    def test_producer_entry_point_exposes_bounded_advisory_only_for_selected_cells(self):
-        from test_producer_batches import ProducerBatchTest
-        fixture=ProducerBatchTest()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
-        result=fixture.execute(cells=['docs/README.md'])
-        self.assertEqual(result['testVitalityProofGaps']['scope'],'SELECTED_PRODUCER_BOUNDED_TEST_CASES_ONLY')
-        self.assertFalse(result['testVitalityProofGaps']['operationAuthorityGranted'])
-        self.assertEqual(result['testVitalityProofGaps']['cells'],[])
-        self.assertTrue(any(row['requirement']=='test-vitality-establish-exact-written-target'
-                            for row in result['missingEvidenceGroups']))
-        self.assertEqual(result['independentlyAdmittedCellsAdded'],0)
+    def test_advisory_proof_cap_keeps_counts_and_abstains_on_stale_target(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from named_case_evidence import advisory_test_vitality
+        path='tools/dex/target.py'
+        view=SimpleNamespace(repo='exact-repo',commit='head',tree='tree')
+        row=dict(path=path,revision='object',mode='100644')
+        entries={path:SimpleNamespace(oid='object',mode='100644',kind='blob',size=20)}
+        cases=[dict(namedExecution=state) for state in ('MATCHED_EXACT_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')]
+        with patch('named_case_evidence.test_vitality_inputs',return_value=({},(),cases)) as gather:
+            result=advisory_test_vitality(view,row,entries,1)
+            self.assertEqual(result['omittedCases'],1)
+            self.assertEqual(dict(result['countsByNamedExecution']),{v['namedExecution']:1 for v in cases})
+            self.assertEqual(result['cases'],cases[:1])
+            self.assertFalse(result['authorityGranted'] or result['wholeClauseCarried'])
+            rejected=advisory_test_vitality(view,dict(row,revision='old'),entries,1)
+            self.assertEqual(rejected['state'],'EXACT_TARGET_UNAVAILABLE')
+            self.assertEqual(gather.call_count,1)
 
     def test_mixed_named_case_proof_uses_exact_entry_and_never_claims_authority(self):
         from named_case_evidence import named_case_proof_gaps

@@ -14,7 +14,6 @@ from manifest_observations import POLICY as MANIFEST_POLICY, manifest_file_subje
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
-from clause_evidence import written_test_vitality_subjects
 POLICY = 'tools/dex/producer_methods.py'
 DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py','tools/dex/relationships.py')
 CATALOGS = {
@@ -244,7 +243,7 @@ class ProducerMethods:
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read,document=path)
 
-    def clause(self, row, kind, *, executed=False, test_proof=None):
+    def clause(self, row, kind, *, executed=False):
         path=row['path']
         if kind=='dead-code' and executed:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
@@ -279,26 +278,15 @@ class ProducerMethods:
             return self.categorization(row)
         if kind=='documentation-vitality' and PurePosixPath(path).suffix.lower()=='.md':
             return self.documentation(row,commands=self.document_commands(path))
-        return self.partial(row,kind,test_proof=test_proof)
+        return self.partial(row,kind)
 
-    def partial(self, row, kind, *, test_proof=None):
+    def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
         if kind=='test-vitality':
-            from catalog_observations import fixture_identity_subjects
-            from named_case_evidence import fixture_case_execution_subjects, named_case_proof_gaps
-            linked={}
-            subjects,evidence_inputs=written_test_vitality_subjects(row,getattr(self,'source',None),self.view,
-                getattr(self,'blob_sizes',{}),observation,linked_cases=linked)
-            fixture_subjects,fixture_inputs=fixture_identity_subjects(path,getattr(self,'source',None),observation)
-            pins={} if test_proof is not None else None
-            executed,execution_inputs=fixture_case_execution_subjects(path,getattr(self,'source',None),self.view,
-                fixture_subjects,observation,linked_cases=linked,receipt_pins=pins)
-            if test_proof is not None:
-                test_proof[row['id']]=named_case_proof_gaps(path,fixture_subjects,linked,executed,receipt_pins=pins)
-            subjects.update(fixture_subjects)
-            subjects.update(executed)
-            evidence_inputs=(*evidence_inputs,*fixture_inputs,*execution_inputs)
+            from named_case_evidence import test_vitality_inputs
+            subjects,evidence_inputs,_=test_vitality_inputs(row,getattr(self,'source',None),self.view,
+                                                           getattr(self,'blob_sizes',{}),observation)
         else:
             subjects,evidence_inputs=manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
@@ -397,11 +385,10 @@ class ProducerMethods:
         if fixture_claims: plan['fixtureClaims']=fixture_claims
         return plan
 
-    def plan(self, cohort, producer, cells, *, executed=frozenset(), test_proof=None):
+    def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows
         return dict(schema='eveos.dex.cohort-plan.v2',cohort=cohort,producer=producer,cells=[
             dict(path=rules[cell]['path'],role=f"Assessment of {rules[cell]['category']} in {rules[cell]['subsystem']}",
                  criticality=rules[cell]['criticality'],
-                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed,test_proof=test_proof)
-                          for kind in sorted(CLAUSES)})
+                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed) for kind in sorted(CLAUSES)})
             for cell in cells])

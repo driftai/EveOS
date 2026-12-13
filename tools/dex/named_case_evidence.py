@@ -1,4 +1,4 @@
-"""Join exact written test identities to independently bounded named execution."""
+"""Project bounded test evidence and compare exact qualification inputs."""
 
 
 def written_case_routes(path, written, linked_cases):
@@ -104,35 +104,135 @@ def fixture_case_execution_subjects(path, source, view, written, observation, *,
                             'Named execution is not assertion sensitivity or an observed fixture outcome.')))
     return subjects,tuple(sorted(dependencies|set(policy)|{joiner})) if subjects else ()
 
+def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory=False):
+    """Reuse the same written and execution owners for producer and advisory readers."""
+    from catalog_observations import fixture_identity_subjects
+    from clause_evidence import written_test_vitality_subjects
 
-def test_vitality_prerequisites(observations, cases=()):
-    """Project only bounded producer evidence; never use another case as substitute proof."""
-    passed={unit for unit,row in observations.items() if row['result']=='PASS'}
-    written=any(unit.startswith('fixture-written-') or
-                (unit.startswith('written-target-') and unit.rsplit('-',1)[-1].isdigit())
-                for unit in passed)
-    joined=any(unit.startswith('fixture-reported-pass-') for unit in passed)
-    if written:
-        # Some cases can be joined while others on the same cell still lack a
-        # registered route or exact input/receipt binding. Neither subsumes the other.
-        result=set()
-        if joined:
-            result.add('test-vitality-independent-effect-and-exact-case-review')
-        if not joined or any(case['namedExecution']!='MATCHED_EXACT_NAMED_RECEIPT' for case in cases):
-            result.add('test-vitality-bind-exact-named-execution-or-establish-route')
-        return result
-    if any(unit.startswith('current-fixture-') or unit in
-           ('direct-fixture-results','native-qualification-contract') for unit in passed):
-        return {'test-vitality-bind-written-predicate-to-recorded-outcome'}
-    return {'test-vitality-establish-exact-written-target'}
+    path=row['path']
+    linked={}
+    written,written_inputs=written_test_vitality_subjects(row,source,view,blob_sizes,
+                                                          observation,linked_cases=linked)
+    fixture,fixture_inputs=fixture_identity_subjects(path,source,observation)
+    pins={} if advisory else None
+    executed,execution_inputs=fixture_case_execution_subjects(path,source,view,fixture,observation,
+                                                              linked_cases=linked,receipt_pins=pins)
+    cases=named_case_proof_gaps(path,fixture,linked,executed,receipt_pins=pins) if advisory else ()
+    return {**written,**fixture,**executed},(*written_inputs,*fixture_inputs,*execution_inputs),cases
 
 
-def summarize_proof_gaps(receipts):
+def advisory_test_vitality(view, row, entries, limit):
+    """Explain the next proof using exact Git, not an assessment or authority record."""
+    from collections import Counter
+    from types import SimpleNamespace
+    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
+
+    path=row['path']
+    if not path.endswith('.py') and path!='tools/fixtures/catalog.json':
+        return None
+    scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
+    entry=entries.get(path)
+    if entry is None or (entry.oid,entry.mode)!=(row['revision'],row.get('mode')):
+        return dict(scope,state='EXACT_TARGET_UNAVAILABLE')
+    exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
+    source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
+                           verify_policy=lambda name:require_evaluator(view.repo,exact,name))
+    sizes={p:e.size for p,e in entries.items() if e.kind=='blob' and isinstance(e.size,int)}
+    try:
+        subjects,_,cases=test_vitality_inputs(row,source,view,sizes,lambda result,reason:dict(result=result,reason=reason),
+                                             advisory=True)
+    except PopulationEvaluatorUnavailable:
+        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE')
+    counts=Counter(item['namedExecution'] for item in cases)
+    native=bool(row.get('advisory',{}).get('nativeContracts'))
+    if cases:
+        next_proof=None
+    elif native:
+        next_proof='BIND_WRITTEN_PREDICATE_TO_RECORDED_OUTCOME'
+    else:
+        next_proof='ESTABLISH_EXACT_WRITTEN_TARGET'
+    return dict(scope,countsByNamedExecution=counts,
+                cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
+                writtenProjectionBounded='written-target-projection-bounds' in subjects,
+                nativeContractObservationPresent=native)
+
+
+def registered_input_checks(repo, earlier, current, before, after):
+    """Explain missing fresh receipts with exact Git inputs, never reused authority."""
+    from cell_review import canonical, require, sha
+    from qualification_evidence import CATALOG, catalog, registered_dependencies
+    from snapshot import snapshot
+    from runtime_statement_evidence import regular
+    def inventory(view):
+        _,_,entries=snapshot(repo,view.commit)
+        exact=regular(entries)
+        if CATALOG not in exact or exact[CATALOG].mode not in ('100644','100755'):
+            return exact,None
+        try:
+            policies=catalog(repo,view.commit)
+        except (KeyError,TypeError,ValueError):
+            return exact,None
+        return exact,policies if isinstance(policies,dict) else None
+
+    def objects(policy, exact):
+        paths=registered_dependencies(policy,exact)
+        require(all(path in exact and exact[path].kind=='blob' and exact[path].mode in ('100644','100755')
+                    for path in paths),'Registered inputs are not complete regular files')
+        return {path:(exact[path].mode,exact[path].oid) for path in paths}
+
+    def reconcile(fixture):
+        try:
+            if old_policy is None or new_policy is None or fixture not in old_policy:
+                return None
+            prior=objects(old_policy[fixture],old)
+            digest=sha(canonical({path:obj[1] for path,obj in prior.items()}))
+            if fixture not in new_policy:
+                return digest,dict(registeredInputCheck='REGISTRATION_REMOVED')
+            checked=objects(new_policy[fixture],new)
+            changes={path:('added' if path not in prior else 'removed' if path not in checked else 'revised')
+                     for path in sorted(prior.keys()|checked.keys()) if prior.get(path)!=checked.get(path)}
+            return digest, (dict(registeredInputCheck='REGISTERED_INPUTS_CHANGED',registeredInputChanges=changes)
+                            if changes else dict(registeredInputCheck='EXACT_REGISTERED_INPUTS_UNCHANGED'))
+        except (KeyError,TypeError,ValueError):
+            return None
+
+    if not (missing:=before.keys()-after.keys()):
+        return {}
+    (old,old_policy),(new,new_policy)=map(inventory,(earlier,current))
+    fixtures={name:reconcile(name) for name in {name for _,name in missing}}
+    return {key:(matched[1] if (matched:=fixtures[key[1]])
+                 and before[key][1].get('dependenciesSha256')==matched[0] else dict(registeredInputCheck='UNVERIFIED')) for key in missing}
+
+
+def native_contract_changes(earlier, current, *, repo=None):
     from collections import Counter
 
-    proof=sorted((row for receipt in receipts for row in receipt.pop('testProof')),key=lambda row:row['cell'])
-    proof_counts=Counter(case['namedExecution'] for row in proof for case in row['cases'])
-    proof_sample=[dict(row,cases=row['cases'][:8],omittedCases=max(0,len(row['cases'])-8)) for row in proof[:12]]
-    return dict(scope='SELECTED_PRODUCER_BOUNDED_TEST_CASES_ONLY',
-                        countsByNamedExecution=proof_counts,cells=proof_sample,omittedCells=max(0,len(proof)-12),
-                        fixtureOutcomeCarried=False, independentSensitivityCarried=False, operationAuthorityGranted=False)
+    def fixture_rows(view):
+        return {(cell['id'],contract['fixture']): (cell,contract)
+                for cell in view.rows.values() for contract in cell['advisory'].get('nativeContracts', ())}
+
+    before, after = fixture_rows(earlier), fixture_rows(current)
+    checked=registered_input_checks(repo,earlier,current,before,after) if repo is not None else {}
+    changes = []
+    for key in sorted(before.keys() | after.keys()):
+        prior_cell, prior = before.get(key, ({},{}))
+        cell, observed = after.get(key, (current.rows.get(key[0],{}),{}))
+        if not prior:
+            state = 'FIRST_OBSERVATION'
+        elif not observed:
+            if not cell:
+                state = 'CELL_RETIRED'
+            elif (prior_cell['path'],prior_cell['revision']) != (cell['path'],cell['revision']):
+                state = 'HISTORICAL_ONLY_CHANGED_SUBJECT'
+            else:
+                state = 'HISTORICAL_ONLY'
+        elif (prior_cell['path'],prior_cell['revision'],prior['dependenciesSha256']) == (
+              cell['path'],cell['revision'],observed['dependenciesSha256']):
+            state = 'FRESH_OBSERVATION_SAME_INPUTS'
+        else:
+            state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
+        changes.append(dict(currentQualificationCarried=False,executionComparability='NOT_ESTABLISHED',**checked.get(key,{}),
+                            id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
+                            priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
+                            priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))
+    return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
