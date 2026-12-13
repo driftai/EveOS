@@ -173,7 +173,7 @@ def _local_only(path):
                                 'tools/qualification/eveos_engineering_safeguards',
                                 'tools/qualification/eveos_publication_scope.py',
                                 'tests/publication_', 'tools/audit/', 'tools/hooks/'))
-            or path == 'tools/qualification/test_eveos_timed_qualification.py'
+            or path in ('tools/qualification/test_eveos_timed_qualification.py', 'tools/fixtures/test_catalog.py')
             or path in ('tools/smoke/qualification_guardrails_contract_smoke.js', PROFILE_RUNNER))
 
 
@@ -420,7 +420,7 @@ def validate_affected_selection(gate, npm):
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
         ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
         ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
-        (['docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md'], ['guardrails']),
+        *(([path], ['guardrails']) for path in ('docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md', 'tools/fixtures/test_catalog.py')),
         *(([path], ['guardrails', 'agents-pointer-contract']) for path in
           ('AGENTS.md', 'docs/agents/AGENTS.md', 'tests/eveos_agents_pointer.test.mjs')),
         (['AGENTS.md', 'docs/agents/AGENTS.md', 'unknown.js'], ['fast', 'agents-pointer-contract']),

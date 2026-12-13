@@ -76,6 +76,11 @@ const baseline = JSON.parse(fs.readFileSync(
 ));
 
 const guardrailScript = String(scripts['test:guardrails:shared'] || '');
+requireTrue(
+    guardrailScript.split(' && ').includes('npm run --silent test:fixture-catalog') &&
+        scripts['test:fixture-catalog'] === 'python -B tools/fixtures/test_catalog.py',
+    'shared guardrails must execute the registered fixture catalog test'
+);
 const audioflixGuardrails = ['smoke:spotify-mode-handoff-regression', 'smoke:audioflix-mode-requirements'];
 requireTrue(
     scripts['test:guardrails'] === ['test:guardrails:shared', ...audioflixGuardrails].map(name => `npm run --silent ${name}`).join(' && ') &&
