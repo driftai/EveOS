@@ -201,12 +201,31 @@ class PythonExecutionLinks(unittest.TestCase):
     def test_discovery_refuses_an_alias_even_if_it_would_be_unique(self):
         from runtime_python_trace import discovery_ids
 
+        calls=[]
         class Disguised(unittest.TestCase):
             def id(self):
+                calls.append('alias')
                 return 'test_subject.Contract.test_optional'
 
         with self.assertRaisesRegex(ValueError, 'overrides'):
             list(discovery_ids(Disguised()))
+        self.assertEqual(calls,[])
+
+    def test_discovery_does_not_execute_case_identity_or_suite_iteration_overrides(self):
+        from runtime_python_trace import discovery_ids
+
+        seen=[]
+        class SameName(unittest.TestCase):
+            def id(self):
+                seen.append('case')
+                return unittest.TestCase.id(self)
+        class IteratingSuite(unittest.TestSuite):
+            def __iter__(self):
+                seen.append('suite')
+                return super().__iter__()
+        for case in (SameName(),IteratingSuite([unittest.FunctionTestCase(lambda:None)])):
+            with self.assertRaises(ValueError):list(discovery_ids(case))
+        self.assertEqual(seen,[])
 
     def test_successful_case_can_leave_an_assertion_unreached(self):
         files = {

@@ -2,12 +2,13 @@
 from collections import defaultdict
 import dis
 from hashlib import sha256
+from inspect import getattr_static
 import json
 import os
 from pathlib import Path
 import sys
 import threading
-from types import CodeType
+from types import CodeType, FunctionType
 import unittest
 
 OPTIMIZATION = {'CACHE','COPY_FREE_VARS','EXTENDED_ARG','NOP','RESUME','RETURN_GENERATOR'}
@@ -18,7 +19,6 @@ def code_objects(root):
     for child in root.co_consts:
         if isinstance(child,CodeType):
             yield from code_objects(child)
-
 
 def code_key(code):
     return code,code.co_linetable,code.co_exceptiontable
@@ -164,7 +164,6 @@ class Trace:
                 threading.settrace(previous_thread)
                 frame.f_trace_opcodes = old_opcodes
 
-
 def match(units, events):
     at_start = defaultdict(list)
     returns = []
@@ -207,7 +206,6 @@ def match(units, events):
             result[unit['ordinal']] = min(candidates)
     return result
 
-
 COHORT_TEST_PATTERN = 'test_cell_review.py'
 REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
 DEX_TEST_PATTERNS = {
@@ -217,27 +215,37 @@ DEX_TEST_PATTERNS = {
     'dex-clause-review': 'test_clause_evidence.py',
 }
 
-
 MAX_PYTHON_TESTS = 4096
 
-
 def _test_identity(test):
-    owner = unittest.FunctionTestCase if isinstance(test, unittest.FunctionTestCase) else unittest.TestCase
-    name = owner.id(test)
-    if test.id() != name:
+    # Static checks must not execute testcase identity machinery during discovery.
+    cls=type(test)
+    bases=type.__dict__['__mro__'].__get__(cls)
+    owner=unittest.FunctionTestCase if any(c is unittest.FunctionTestCase for c in bases) else unittest.TestCase
+    if (type(cls) is not type or not any(c is unittest.TestCase for c in bases)
+            or getattr_static(test,'id',None) is not owner.id
+            or getattr_static(test,'__getattribute__',None) is not object.__getattribute__
+            or getattr_static(test,'__getattr__',None) is not None
+            or getattr_static(test,'__class__',None) is not object.__dict__['__class__']):
         raise ValueError('Python fixture overrides its discovered test identity')
-    return name
-
+    if owner is unittest.FunctionTestCase:
+        function=getattr_static(test,'_testFunc',None)
+        if type(function) is FunctionType:
+            return function.__name__
+    else:
+        parts=(getattr_static(cls,'__module__',None),cls.__qualname__,getattr_static(test,'_testMethodName',None))
+        if all(type(part) is str for part in parts):
+            return '.'.join(parts)
+    raise ValueError('Unsupported Python fixture test identity components')
 
 def discovery_ids(suite, depth=0):
-    if isinstance(suite,unittest.TestCase):
+    if any(c is unittest.TestCase for c in type.__dict__['__mro__'].__get__(type(suite))):
         yield _test_identity(suite)
-        return
-    if depth>=16 or not isinstance(suite,unittest.TestSuite):
+    elif depth<16 and type(suite) is unittest.TestSuite and type(children:=getattr_static(suite,'_tests',None)) is list:
+        for child in children:
+            yield from discovery_ids(child,depth+1)
+    else:
         raise ValueError('Unexpected Python unittest discovery shape')
-    for child in suite:
-        yield from discovery_ids(child,depth+1)
-
 
 def test_population(names, count):
     if (not isinstance(names,list) or type(count) is not int or not 0<count<=MAX_PYTHON_TESTS
@@ -246,12 +254,10 @@ def test_population(names, count):
         raise ValueError('Invalid Python fixture test population')
     return names
 
-
 class ObservedResult(unittest.TextTestResult):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
-        self.started = []
-        self.passed = []
+        self.started, self.passed = [], []
 
     def startTest(self,test):
         if len(self.started)>=MAX_PYTHON_TESTS:
@@ -264,7 +270,6 @@ class ObservedResult(unittest.TextTestResult):
             raise ValueError('Python passing test population exceeds its bound')
         self.passed.append(_test_identity(test))
         super().addSuccess(test)
-
 
 def completed_named_outcomes(names, result):
     """Classify an observed passing execution; missing or ambiguous outcomes abstain."""
@@ -282,12 +287,10 @@ def completed_named_outcomes(names, result):
         return None
     return dict(sorted(terminal))
 
-
 def verify_capture_environment(environment, pattern):
     if environment.get('registeredTestPattern')!=pattern:
         raise ValueError('Python receipt discovery scope differs')
     test_population(environment.get('successfulTests'),environment.get('tests'))
-
 
 def capture_environment(data, pattern):
     if data['pattern']!=(pattern or 'test*.py'):
@@ -295,7 +298,6 @@ def capture_environment(data, pattern):
     names = test_population(data.get('successfulTests'),data.get('tests'))
     return dict(tests=len(names),successfulTests=names,captureMode='fresh-interpreter',
                 **({'registeredTestPattern':pattern} if pattern else {}))
-
 
 def run_fixture(request):
     pattern=request.get('pattern','test*.py')
@@ -326,7 +328,6 @@ def run_fixture(request):
         raise ValueError('Python fixture execution differs from discovered test population')
     return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,
                 pattern=pattern,successfulTests=names)
-
 
 def _case_sites(raw, events):
     """Intersect the suite's events with exact assertion CALL spans in this interpreter."""
@@ -429,7 +430,6 @@ def verified_test_links(repo, entries, receipts):
                         assertionLine=line,assertionCallSpan=site,
                         assertionCall='OBSERVED_IN_SUITE' if site else 'UNKNOWN'))
     return links
-
 
 if __name__=='__main__':
     # Test modules import the same class so nested collectors can restore this trace.
