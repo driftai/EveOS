@@ -290,7 +290,8 @@ clause or admission. Unsealed history gets no native attribution.
 
 The same sealed guardrails receipt can expose passing fixture-catalog test names
 under `fixtureCatalogCases`. The case reader keeps run input Git objects and
-interpreter source digests separate. A missing or unsupported optional case block
+evaluator files' newline-normalized on-disk source digests separate. These digests
+are not independent proof of the already-loaded Python code. A missing or unsupported optional case block
 leaves the engineering receipt usable without named case evidence. Comparison
 separates changed or unverified direct inputs, changed interpreters, present named
 observations and historical-only names. A same-source match can join a written

@@ -173,9 +173,17 @@ class Scenario(unittest.TestCase):
         legacy.graph['nodes'][1].pop('oid')
         incomplete,=named_fixture_case_continuity(old,legacy)
         self.assertEqual((incomplete['changedDirectInputs'],incomplete['unverifiedDirectInputs']),([],[runner]))
-        legacy.graph={}
-        no_graph,=named_fixture_case_continuity(old,legacy)
-        self.assertEqual((no_graph['changedDirectInputs'],no_graph['unverifiedDirectInputs']),([],[runner,file]))
+        for graph in ({},None,[]):
+            legacy.graph=graph
+            no_graph,=named_fixture_case_continuity(old,legacy)
+            self.assertEqual((no_graph['changedDirectInputs'],no_graph['unverifiedDirectInputs']),([],[runner,file]))
+            self.assertEqual(named_fixture_case_continuity(legacy,legacy),[])
+        class ViewWithoutEvidence:
+            summary={}
+            @property
+            def graph(self):
+                raise AssertionError('No graph access without relevant evidence')
+        self.assertEqual(named_fixture_case_continuity(ViewWithoutEvidence(),ViewWithoutEvidence()),[])
         fresh,=named_fixture_case_continuity(old,view('b',changed=True,names=['test_first','test_third']))
         self.assertEqual((fresh['state'],fresh['addedNames'],fresh['removedNames'],fresh['evaluatorComparison']),
                          ('FRESH_AND_PRIOR',['test_third'],['test_second'],'UNESTABLISHED'))

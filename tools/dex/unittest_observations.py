@@ -358,7 +358,8 @@ def named_fixture_engineering_gates(view):
 def named_fixture_case_continuity(earlier, current):
     """Compare reported test identities without carrying execution or sensitivity."""
     def input_objects(view):
-        nodes=getattr(view,'graph',{}).get('nodes')
+        graph=getattr(view,'graph',None)
+        nodes=graph.get('nodes') if isinstance(graph,dict) else None
         return {n['path']:(n.get('oid'),n.get('mode')) for n in nodes} if isinstance(nodes,list) else None
 
     def records(view):
@@ -390,6 +391,8 @@ def named_fixture_case_continuity(earlier, current):
         return scoped
 
     old,new=records(earlier),records(current)
+    if not old and not new:
+        return []
     current_objects=input_objects(current)
     changes=[]
     for entry,suite in sorted(old.keys()|new.keys()):
