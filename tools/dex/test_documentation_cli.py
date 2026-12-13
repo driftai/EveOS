@@ -286,6 +286,36 @@ class DocumentationCLI(unittest.TestCase):
                     self.assertEqual(qualification_history_subjects(path, source, observation), ({}, ()))
                 read.assert_not_called()
 
+    def test_all_producer_catalog_families_require_shared_reader_policy(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from catalog_observations import POLICY, catalog_consumer_pins
+        from cohort_populations import PopulationEvaluatorUnavailable
+        from producer_methods import CATALOGS, ProducerMethods
+
+        exact = {POLICY: dict(mode='100644', oid='policy')}
+        inputs = {}
+        for path, (owner, schema, keys, _) in CATALOGS.items():
+            exact.update({p: dict(mode='100644', oid=oid) for p, oid in catalog_consumer_pins(path, owner)})
+            exact[path] = dict(mode='100644', oid=path)
+            inputs[exact[owner]['oid']] = ([path.rsplit('/', 1)[-1]], 1)
+            field = 'entry' if path.endswith('qualification_observations.json') else 'id'
+            inputs[path] = ([json.dumps(dict(schema=schema, **dict.fromkeys(keys, [{field: 'sample'}])))], 1)
+        entries = [SimpleNamespace(path=p, size=1, kind='blob', **v) for p, v in exact.items()]
+        source = SimpleNamespace(exact=exact, entries=entries, arguments=('repo',), asset_manifest={})
+        view = SimpleNamespace(artifact=lambda _: b'{}')
+        with patch('producer_methods.blob_prefixes', return_value=inputs), patch.object(
+                source, 'verify_policy', create=True) as verify:
+            healthy = ProducerMethods(source, view)
+            self.assertEqual(set(healthy.catalogs), set(CATALOGS))
+            for path in CATALOGS:
+                row = dict(path=path, clauses={'structural-hygiene': {}})
+                for clause in (healthy.categorization(row), healthy.structural(row)):
+                    self.assertIn(POLICY, clause['evidence'])
+            verify.side_effect = PopulationEvaluatorUnavailable('stale catalog evaluator')
+            self.assertEqual(ProducerMethods(source, view).catalogs, {})
+
     def test_legacy_oracle_does_not_depend_on_an_unrelated_v2_guide(self):
         from unittest.mock import patch
         from types import SimpleNamespace

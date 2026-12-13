@@ -102,11 +102,9 @@ def catalog_rule(path, definition, documents, exact):
                                                for row in records):
         return None
     inputs=tuple(p for p,_ in pins)
-    if path=='tools/fixtures/catalog.json':
-        if any(exact[p].get('mode')!='100644' for p in inputs):
-            return None
-        inputs=(*inputs,POLICY)
-    return owner,role,keys,inputs
+    if path=='tools/fixtures/catalog.json' and any(exact[p].get('mode')!='100644' for p in inputs):
+        return None
+    return owner,role,keys,(*inputs,POLICY)
 
 def policy_available(source):
     from cohort_populations import PopulationEvaluatorUnavailable

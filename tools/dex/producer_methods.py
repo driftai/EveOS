@@ -4,7 +4,7 @@ import json
 from pathlib import PurePosixPath
 
 from advisory_health import CANDIDATE_GROUP_CLAUSES, MEASURES
-from catalog_observations import CONSUMER_REVISIONS, POLICY as CATALOG_POLICY, catalog_rule, policy_available
+from catalog_observations import CONSUMER_REVISIONS, catalog_rule, policy_available
 from cell_review import CLAUSES, require, unique_fields
 from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope, registered_route_premises
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
@@ -69,8 +69,7 @@ class ProducerMethods:
         read=blob_prefixes(source.arguments[0],entries,limit=256*1024,prefix_lines=None)
         documents={entry.path:read.get(entry.oid,(None,))[0] for entry in entries}
         self.catalogs={path:rule for path,definition in CATALOGS.items()
-                       if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None
-                       and (CATALOG_POLICY not in rule[3] or policy_available(source))}
+                       if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None} if policy_available(source) else {}
         self.declarations=source.asset_manifest
         self.documents=load_documents(view)
         self.incoming_documents=defaultdict(set)
