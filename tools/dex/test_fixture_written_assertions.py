@@ -1,0 +1,82 @@
+"""Independent controls for written fixture assertion fact extraction."""
+import unittest
+
+
+class FixtureWrittenAssertions(unittest.TestCase):
+    def test_fixed_sibling_loader_binds_only_literal_cardinality_assertions(self):
+        from unittest_observations import fixture_cardinality_anchors
+
+        raw=b"""import importlib.util,unittest
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+class Scenario(unittest.TestCase):
+    def test_count(self): self.assertEqual(len(r.plan(data, ids, 'all')), 18)
+    def test_other(self): self.assertEqual(len(r.plan(data, ids, 'all')), self.expected)
+"""
+        self.assertEqual(fixture_cardinality_anchors(raw),(('Scenario','test_count',8,18),))
+        for altered in (
+            raw.replace(b"HERE / 'run.py'",b"HERE / '../run.py'"),
+            raw+b'\nr=other\n', raw+b'\nlen=other\n', raw+b'\nr.plan=other\n',
+            raw.replace(b'from pathlib import Path',b'from pathlib import PurePath'),
+            raw.replace(b'assertEqual(len(',b'assertNotEqual(len('),
+        ):
+            self.assertEqual(fixture_cardinality_anchors(altered),())
+
+    def test_ordered_overlap_is_not_cardinality_or_unordered_membership(self):
+        from unittest_observations import fixture_written_anchors
+        raw=b"""import importlib.util,unittest
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+class Scenario(unittest.TestCase):
+    def setUp(self): self.data,self.ids=r.catalog()
+    def test_order(self):
+        expected = self.data['profiles']['smoke']
+        overlap = 'base.ready'
+        self.assertIn(overlap, expected)
+        actual = r.plan(self.data, self.ids, 'smoke', [overlap])
+        self.assertEqual([row['id'] for row in actual], expected)
+"""
+        profiles={'smoke':['base.ready','base.second'],'fast':['base.ready','base.second']}
+        self.assertEqual(fixture_written_anchors(raw,profiles),
+                         (('ordered-overlap','Scenario','test_order',14,('smoke','base.ready')),))
+        shifted=raw.replace(b"'smoke'",b"'fast'")
+        self.assertEqual(fixture_written_anchors(shifted,profiles)[0][-1],('fast','base.ready'))
+        self.assertEqual(fixture_written_anchors(raw,{'smoke':['base.second']}),())
+        changes=(
+            (b"r.catalog()",b"other.catalog()"),
+            (b"self.assertIn",b"self.assertNotIn"),
+            (b"'smoke', [overlap]",b"'fast', [overlap]"),
+            (b"[row['id'] for row in actual]",b"{row['id'] for row in actual}"),
+            (b"[row['id'] for row in actual]",b"len(actual)"),
+            (b"actual], expected",b"actual], expected[::-1]"),
+        )
+        for old,new in changes:
+            with self.subTest(replacement=new):
+                self.assertEqual(fixture_written_anchors(raw.replace(old,new),profiles),())
+
+    def test_fixture_written_subjects_never_read_with_stale_test_or_evaluator(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from catalog_observations import (_FIXTURE_ASSERTION_POLICIES, _FIXTURE_ASSERTION_REVISION,
+            _FIXTURE_ASSERTION_TEST, fixture_written_subjects)
+        from cohort_populations import PopulationEvaluatorUnavailable
+        from producer_methods import observation
+
+        verify=Mock()
+        exact={_FIXTURE_ASSERTION_TEST:dict(mode='100644',oid='f'*40),
+               **{policy:dict(mode='100644',oid='0'*40) for policy in _FIXTURE_ASSERTION_POLICIES}}
+        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=verify)
+        with patch('catalog_observations.git') as read:
+            self.assertEqual(fixture_written_subjects(source,observation,{}),{})
+            verify.assert_not_called()
+            exact[_FIXTURE_ASSERTION_TEST]['oid']=_FIXTURE_ASSERTION_REVISION
+            verify.side_effect=PopulationEvaluatorUnavailable('stale relationships')
+            self.assertEqual(fixture_written_subjects(source,observation,{}),{})
+            verify.assert_called_once_with(_FIXTURE_ASSERTION_POLICIES[0])
+            read.assert_not_called()

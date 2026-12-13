@@ -334,27 +334,6 @@ class DeclarativeExecutionScope(unittest.TestCase):
         body['profiles']['all'].append(a)
         self.assertEqual(check(),({},()))
 
-    def test_fixed_sibling_loader_binds_only_literal_cardinality_assertions(self):
-        from catalog_observations import fixture_cardinality_anchors
-
-        raw=b"""import importlib.util,unittest
-from pathlib import Path
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
-class Scenario(unittest.TestCase):
-    def test_count(self): self.assertEqual(len(r.plan(data, ids, 'all')), 18)
-    def test_other(self): self.assertEqual(len(r.plan(data, ids, 'all')), self.expected)
-"""
-        self.assertEqual(fixture_cardinality_anchors(raw),(('Scenario','test_count',8,18),))
-        for altered in (
-            raw.replace(b"HERE / 'run.py'",b"HERE / '../run.py'"),
-            raw+b'\nr=other\n', raw+b'\nlen=other\n', raw+b'\nr.plan=other\n',
-            raw.replace(b'from pathlib import Path',b'from pathlib import PurePath'),
-            raw.replace(b'assertEqual(len(',b'assertNotEqual(len('),
-        ):
-            self.assertEqual(fixture_cardinality_anchors(altered),())
 
 class CatalogCoordination(unittest.TestCase):
     def test_distinct_execution_and_observation_ids_do_not_prove_settlement(self):

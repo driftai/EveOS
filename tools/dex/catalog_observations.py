@@ -218,7 +218,8 @@ def fixture_identity_subjects(path, source, observation):
         return {},()
     if not policy_available(source):
         return {},()
-    body=json.loads(git(source.arguments[0],'cat-file','blob',revision),object_pairs_hook=unique_fields)['fixtures']
+    catalog=json.loads(git(source.arguments[0],'cat-file','blob',revision),object_pairs_hook=unique_fields)
+    body,profiles=catalog['fixtures'],catalog.get('profiles',{})
     subjects,inputs={},set(common)|{POLICY}
     for adapter,(owner,pins,reason) in _FIXTURE_IDENTITY.items():
         count=sum(row['adapter']==adapter and 'expected' in row for row in body)
@@ -228,9 +229,9 @@ def fixture_identity_subjects(path, source, observation):
             subjects['fixture-population-'+adapter]=(owner,
                 f'Reconcile expected count and case identity for {count} registered {adapter} fixtures.',
                 observation('PASS',reason))
-    if cardinalities:=fixture_cardinality_subjects(source,observation):
-        subjects.update(cardinalities)
-        inputs.add(_FIXTURE_CARDINALITY_TEST)
+    if constraints:=fixture_written_subjects(source,observation,profiles):
+        subjects.update(constraints)
+        inputs.update((_FIXTURE_ASSERTION_TEST,*_FIXTURE_ASSERTION_POLICIES))
     if subjects:
         subjects['fixture-sensitivity-unmeasured']=(runner,
             'Bind actual execution and independent sensitivity to each relevant fixture.',
@@ -269,76 +270,36 @@ def fixture_retention_subjects(path, source, observation):
     },(POLICY,*sorted(pins))
 
 
-_FIXTURE_CARDINALITY_TEST = 'tools/fixtures/test_catalog.py'
-_FIXTURE_CARDINALITY_REVISION = '6b41977ae735db955a71270ebfaf810b40257eb6'
+_FIXTURE_ASSERTION_TEST = 'tools/fixtures/test_catalog.py'
+_FIXTURE_ASSERTION_REVISION = '5fdff91b8ced52c1f3d6479274078983e1869705'
+_FIXTURE_ASSERTION_POLICIES = ('tools/dex/unittest_observations.py','tools/dex/relationships.py')
 
 
-def fixture_cardinality_anchors(raw):
-    """A pinned local module loader and direct cardinalities, not runtime or member identity."""
-    import ast
-    from relationships import explicit_unittest_methods, python_binding_obscured
-
-    if len(raw)>65536:
-        return ()
-    try:
-        body=ast.parse(raw)
-    except (SyntaxError,ValueError,RecursionError):
-        return ()
-    loader = ast.parse("""
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
-""").body
-    bindings={
-        'importlib':[n for n in body.body if isinstance(n,ast.Import)
-                     and any(alias.name=='importlib.util' and not alias.asname for alias in n.names)],
-        'Path':[n for n in body.body if isinstance(n,ast.ImportFrom) and n.module=='pathlib' and not n.level
-                and any(alias.name=='Path' and not alias.asname for alias in n.names)],
-    }
-    if any(len(nodes)!=1 or python_binding_obscured(body,name,allowed=nodes[0]) for name,nodes in bindings.items()):
-        return ()
-    if any(isinstance(n,ast.Attribute) and isinstance(n.ctx,(ast.Store,ast.Del))
-           and ast.unparse(n) in ('r.plan','importlib.util') for n in ast.walk(body)):
-        return ()
-    expected=list(map(ast.dump,loader))
-    statements=list(map(ast.dump,body.body))
-    if (sum(statements[i:i+len(expected)]==expected for i in range(len(statements)))!=1
-            or python_binding_obscured(body,'len')
-            or any(sum(isinstance(n,ast.Name) and n.id==name and isinstance(n.ctx,(ast.Store,ast.Del))
-                       for n in ast.walk(body))!=1 for name in ('HERE','spec','r'))):
-        return ()
-    recognized={(cls,name) for cls,name,_ in explicit_unittest_methods(raw)}
-    facts=[]
-    for group in body.body:
-        if not isinstance(group,ast.ClassDef):
-            continue
-        for method in group.body:
-            if not isinstance(method,ast.FunctionDef) or (group.name,method.name) not in recognized or len(method.body)!=1:
-                continue
-            expr=method.body[0]
-            if not isinstance(expr,ast.Expr) or not isinstance(call:=expr.value,ast.Call):
-                continue
-            if ast.unparse(call.func)!='self.assertEqual' or call.keywords or len(call.args)!=2:
-                continue
-            counted,n=call.args
-            if (isinstance(counted,ast.Call) and ast.unparse(counted.func)=='len' and not counted.keywords
-                    and len(counted.args)==1 and isinstance(inner:=counted.args[0],ast.Call)
-                    and ast.unparse(inner.func)=='r.plan' and type(getattr(n,'value',None)) is int and n.value>=0):
-                facts.append((group.name,method.name,expr.lineno,n.value))
-    return tuple(facts) if len(facts)<=8 else ()
-
-
-def fixture_cardinality_subjects(source, observation):
-    path=_FIXTURE_CARDINALITY_TEST
-    if source.exact.get(path)!=dict(mode='100644',oid=_FIXTURE_CARDINALITY_REVISION):
+def fixture_written_subjects(source, observation, profiles):
+    from cohort_populations import PopulationEvaluatorUnavailable
+    from unittest_observations import fixture_written_anchors
+    path=_FIXTURE_ASSERTION_TEST
+    if (source.exact.get(path)!=dict(mode='100644',oid=_FIXTURE_ASSERTION_REVISION)
+            or any(source.exact.get(policy,{}).get('mode')!='100644' for policy in _FIXTURE_ASSERTION_POLICIES)):
         return {}
-    raw=git(source.arguments[0],'cat-file','blob',_FIXTURE_CARDINALITY_REVISION)
-    return {f'fixture-written-cardinality-{i}':(path,
-        f'Check {cls}.{test} at line {line} constrains the count returned by the exact local fixture plan.',
-        observation('PASS',f'A pinned sibling module loader binds the written assertion of {count} entries. '
-                    'This is cardinality evidence, not distinct membership or individual test execution.'))
-        for i,(cls,test,line,count) in enumerate(fixture_cardinality_anchors(raw),1)}
+    try:
+        for policy in _FIXTURE_ASSERTION_POLICIES:
+            source.verify_policy(policy)
+    except PopulationEvaluatorUnavailable:
+        return {}
+    raw=git(source.arguments[0],'cat-file','blob',_FIXTURE_ASSERTION_REVISION)
+    subjects={}
+    for kind,cls,test,line,evidence in fixture_written_anchors(raw,profiles):
+        if kind=='cardinality':
+            reason=f'The direct written assertion constrains the returned count to {evidence}, not membership.'
+        else:
+            profile,member=evidence
+            reason=(f'The written assertion equates the projected row IDs in order to profile {profile!r} '
+                    f'when the already-present fixture {member!r} is explicitly selected again.')
+        subjects[f'fixture-written-{kind}-{cls}.{test}']=(path,
+            f'Check the {kind} assertion in {cls}.{test} at line {line}.',
+            observation('PASS',reason+' Execution and sensitivity remain unverified.'))
+    return subjects
 
 
 # These readers own the respective written boundaries. Do not use older

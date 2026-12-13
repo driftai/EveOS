@@ -131,3 +131,93 @@ def written_local_result_operands(tree, cases):
                     continue
                 operands[call.lineno,call.col_offset].append((assertion.lineno,None,f'local {selector}'))
     return operands
+
+
+def fixture_written_anchors(raw, profiles=None):
+    """Recognize different assertions through the same pinned sibling loader."""
+    from relationships import explicit_unittest_methods, python_binding_obscured
+
+    if len(raw)>65536:
+        return ()
+    try:
+        body=ast.parse(raw)
+    except (SyntaxError,ValueError,RecursionError):
+        return ()
+    loader = ast.parse("""
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+""").body
+    bindings={
+        'importlib':[n for n in body.body if isinstance(n,ast.Import)
+                     and any(alias.name=='importlib.util' and not alias.asname for alias in n.names)],
+        'Path':[n for n in body.body if isinstance(n,ast.ImportFrom) and n.module=='pathlib' and not n.level
+                and any(alias.name=='Path' and not alias.asname for alias in n.names)],
+    }
+    if any(len(nodes)!=1 or python_binding_obscured(body,name,allowed=nodes[0]) for name,nodes in bindings.items()):
+        return ()
+    if any(isinstance(n,ast.Attribute) and isinstance(n.ctx,(ast.Store,ast.Del))
+           and ast.unparse(n) in ('r.plan','importlib.util') for n in ast.walk(body)):
+        return ()
+    expected=list(map(ast.dump,loader))
+    statements=list(map(ast.dump,body.body))
+    if (sum(statements[i:i+len(expected)]==expected for i in range(len(statements)))!=1
+            or python_binding_obscured(body,'len')
+            or any(sum(isinstance(n,ast.Name) and n.id==name and isinstance(n.ctx,(ast.Store,ast.Del))
+                       for n in ast.walk(body))!=1 for name in ('HERE','spec','r'))):
+        return ()
+    # The ordered shape needs exact local setup and the two profile operands
+    # linked without shadowing; recognize only the bounded straight-line form.
+    def dump(items):
+        return tuple(ast.dump(item) for item in items)
+
+    def ordered_operands(statements):
+        first, second, *_ = statements
+        if not (isinstance(first,ast.Assign) and isinstance(first.value,ast.Subscript)
+                and isinstance(first.value.slice,ast.Constant) and type(first.value.slice.value) is str
+                and isinstance(second,ast.Assign) and isinstance(second.value,ast.Constant)
+                and type(second.value.value) is str):
+            return None
+        profile,member=first.value.slice.value,second.value.value
+        members=(profiles or {}).get(profile)
+        if not isinstance(members,list) or member not in members or len(members)>128:
+            return None
+        expected=ast.parse(f"""
+expected = self.data['profiles'][{profile!r}]
+overlap = {member!r}
+self.assertIn(overlap, expected)
+actual = r.plan(self.data, self.ids, {profile!r}, [overlap])
+self.assertEqual([row['id'] for row in actual], expected)
+""").body
+        return (profile,member) if dump(statements)==dump(expected) else None
+
+    recognized=set(explicit_unittest_methods(raw))
+    facts=[]
+    setup=dump(ast.parse("def setUp(self): self.data,self.ids=r.catalog()").body)
+    for group in body.body:
+        if not isinstance(group,ast.ClassDef):
+            continue
+        owned_setup=[n for n in group.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name=='setUp']
+        for method in group.body:
+            if not isinstance(method,ast.FunctionDef) or (group.name,method.name,method.lineno) not in recognized:
+                continue
+            if len(method.body)==5 and dump(owned_setup)==setup and (constraint:=ordered_operands(method.body)):
+                facts.append(('ordered-overlap',group.name,method.name,method.body[-1].lineno,constraint))
+            if len(method.body)!=1:
+                continue
+            expr=method.body[0]
+            if not isinstance(expr,ast.Expr) or not isinstance(call:=expr.value,ast.Call):
+                continue
+            if ast.unparse(call.func)!='self.assertEqual' or call.keywords or len(call.args)!=2:
+                continue
+            counted,n=call.args
+            if (isinstance(counted,ast.Call) and ast.unparse(counted.func)=='len' and not counted.keywords
+                    and len(counted.args)==1 and isinstance(inner:=counted.args[0],ast.Call)
+                    and ast.unparse(inner.func)=='r.plan' and type(getattr(n,'value',None)) is int and n.value>=0):
+                facts.append(('cardinality',group.name,method.name,expr.lineno,n.value))
+    return tuple(facts) if len(facts)<=8 else ()
+
+
+def fixture_cardinality_anchors(raw):
+    return tuple(row[1:] for row in fixture_written_anchors(raw) if row[0]=='cardinality')
