@@ -263,7 +263,13 @@ def validate_manifest(manifest=None, package=None):
     legacy_records, legacy_duplicates = transitive_inventory(expected, scripts)
     optimized_roots = [item['script'] for item in gates]
     optimized_records, optimized_duplicates = transitive_inventory(optimized_roots, scripts)
-    allowed = {item['script']: item for item in manifest.get('deduplications', [])}
+    deduplications = manifest.get('deduplications', [])
+    allowed = {item['script']: item for item in deduplications}
+    by_gate = {gate['id']: gate for gate in gates}
+    changed_roots = {gate['id'] for gate in gates if gate['script'] != gate['legacyScript']}
+    if (len(allowed) != len(deduplications)
+            or changed_roots != {item['removedFromGate'] for item in allowed.values()}):
+        raise ManifestError('optimized gate substitutions require exact deduplication declarations')
     optimized_duplicate_names = {item['script'] for item in optimized_duplicates}
     if optimized_duplicate_names:
         raise ManifestError('optimized release still repeats npm scripts: ' + ', '.join(sorted(optimized_duplicate_names)))
@@ -275,9 +281,17 @@ def validate_manifest(manifest=None, package=None):
     for name, item in allowed.items():
         if legacy_counts.get(name, 0) < 2 or optimized_counts.get(name) != 1:
             raise ManifestError(f'deduplication proof drifted for {name}')
-        original = scripts[expected[[gate['id'] for gate in gates].index(item['removedFromGate'])]]
-        removed = [part for part in _parts(original) if _npm_name(part) != name]
-        if ' && '.join(removed) != scripts[item['optimizedScript']]:
+        removal = by_gate[item['removedFromGate']]
+        authority = by_gate.get(item['authoritativeGate'])
+        if removal['script'] != item['optimizedScript']:
+            raise ManifestError(f'deduplication replacement is not selected by {removal["id"]}')
+        if authority is None or authority is removal or not any(
+                row['kind'] == 'script' and row['id'] == name and row['trail'][0] == authority['script']
+                for row in optimized_records):
+            raise ManifestError(f'deduplication survivor is not in the authoritative gate for {name}')
+        original = _parts(scripts[removal['legacyScript']])
+        remaining = [part for part in original if _npm_name(part) != name]
+        if len(original)-len(remaining) != 1 or ' && '.join(remaining) != scripts[item['optimizedScript']]:
             raise ManifestError(f'optimized script is not an exact one-command subtraction for {name}')
 
     manifest_identity = _sha(json.dumps(manifest, sort_keys=True, separators=(',', ':')))

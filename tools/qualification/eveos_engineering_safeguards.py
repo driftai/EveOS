@@ -162,6 +162,17 @@ def self_test():
     asset_gate['dependsOn'] = ['audit-nexus-browser-port']  # The builder remains an ancestor.
     if current_errors(registry, package, misordered_assets, check_git=False):
         raise AssertionError('valid transitive asset-build dependency was rejected')
+    extra_package = copy.deepcopy(package)
+    extra_package['scripts']['smoke:unrelated-contract'] = 'node tools/setup/eveos_doctor.mjs'
+    for label, gate_id, message in (
+            ('undeclared optimized replacement', 'audit-runtime-assets', 'substitutions require exact deduplication'),
+            ('deduplication replacement not selected', 'capability-surfaces', 'replacement is not selected')):
+        swapped = copy.deepcopy(manifest)
+        next(g for g in swapped['gates'] if g['id'] == gate_id)['script'] = 'smoke:unrelated-contract'
+        _expect_failure(label, registry, extra_package, swapped, message)
+    misbound = copy.deepcopy(manifest)
+    misbound['deduplications'][0]['authoritativeGate'] = 'audit-runtime-assets'
+    _expect_failure('wrong surviving gate', registry, package, misbound, 'survivor is not in the authoritative gate')
     reordered = copy.deepcopy(manifest)
     reordered['gates'][0], reordered['gates'][1] = reordered['gates'][1], reordered['gates'][0]
     _expect_failure('reordered obligations', registry, package, reordered, 'legacy/manifest parity failed:')
@@ -217,7 +228,7 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=10 current=true intentionalUpgrade=true releaseSamples=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=13 current=true intentionalUpgrade=true releaseSamples=true')
     return registry, identity
 
 
