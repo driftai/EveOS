@@ -3,7 +3,6 @@ import ast
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path, PurePosixPath
-
 from cell_review import ARTIFACT_NAME, canonical, require, sha, unique_fields
 from documentation_observations import observations as documentation_observations
 from cell_review_policy import ROUTE_DATA_EXCLUSION, documented_exclusion_population, excludes_executable_scope, registered_route_premises
@@ -349,12 +348,15 @@ class Populations:
         from manifest_observations import asset_reader_boundary
         population = self.source.asset_inventory[1]
         reader,overlap,boundary = asset_reader_boundary(known,population)
-        dependencies = set(population['dependencies'])
-        if reader:
-            dependencies.add(reader)
+        dependencies = set(population['dependencies']) | ({reader} if reader else set())
         result['dependencies'] = sorted(set(result['dependencies'])|dependencies)
         result['measurement'].update(peerDeclarations=population['peerDeclarations'],opaque=population['opaque'],
                                      overlappingAssetOwners=overlap,reviewedReader=reader)
+        if kind=='dup-code':
+            groups = {}
+            for asset in known['assets']:
+                groups.setdefault(self.exact[asset]['oid'],[]).append(asset)
+            result['measurement']['identicalDeclaredBlobs'] = {oid:paths for oid,paths in groups.items() if len(paths)>1}
         closure = {
             'dup-code': ('equivalent-implementation', 'Compare equivalent assets and verify that any shared code is deliberate.'),
             'outdated-code': ('actual-supersession', 'Verify whether any current consumer has replaced the declared responsibilities.'),

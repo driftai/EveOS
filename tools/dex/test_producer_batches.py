@@ -347,17 +347,18 @@ class ProducerBatchTest(unittest.TestCase):
             self.execute(cells=[selected[0]])
 
     def test_manifest_population_replays_and_tracks_exact_asset_dependency(self):
-        stylesheet='css/runtime.css'
+        stylesheet,alias,distinct=('css/'+name+'.css' for name in ('runtime','alias','distinct'))
         declaration='owned/styles.js'
         fixture=self.fixture
-        fixture.write(stylesheet,b'body {color: black}\n')
-        fixture.write(declaration,(STYLES_START+json.dumps([stylesheet])+';').encode())
+        for asset in (stylesheet,alias,distinct):
+            fixture.write(asset,b'body {color: blue}\n' if asset==distinct else b'body {color: black}\n')
+        fixture.write(declaration,(STYLES_START+json.dumps([stylesheet,alias,distinct])+';').encode())
         fixture.write(ASSET_OWNER,'\n'.join(ASSET_ASSEMBLY).encode())
         reader,_=READERS['stylesheet-catalog']
         fixture.write(reader,(Path(__file__).resolve().parents[2]/reader).read_bytes().replace(b'\r\n',b'\n'))
         fixture.write(ENTRY_PAGE,''.join(f'<script src="{path}"></script>' for path in
                                        (declaration,ASSET_OWNER,reader)).encode())
-        fixture.git('add',stylesheet,declaration,ASSET_OWNER,ENTRY_PAGE,reader)
+        fixture.git('add',stylesheet,alias,distinct,declaration,ASSET_OWNER,ENTRY_PAGE,reader)
         fixture.git('commit','-qm','Exact Styles fixture')
         commit,tree,entries=snapshot(self.repo)
         ledger,_=transition(json.loads(self.ledger.read_bytes()),commit,tree,entries)
@@ -365,8 +366,6 @@ class ProducerBatchTest(unittest.TestCase):
         path.write_bytes(canonical(ledger))
         card=self.root/'assets-scorecard'
         run(self.repo,commit,path,card,advisory=True)
-        from advisory_query import View
-        from cohort_packet import CohortSource
         source=CohortSource(self.repo,commit,path)
         view=View(self.repo,commit,card)
         plan=ProducerMethods(source,view).plan('manifest-fixture','producer',[view.identify(declaration)])
@@ -375,12 +374,13 @@ class ProducerBatchTest(unittest.TestCase):
         packet_dir=self.root/'manifest-packet'
         packet=prepare(self.repo,commit,path,plan_file,packet_dir,None)
         actual,scope=verified_packet(self.repo,commit,path,packet_dir,sha(canonical(packet)))
-        self.assertEqual(actual['cells'][0]['clauses']['categorization']['disposition'],'READY_FOR_REVIEW')
-        self.assertEqual(actual['cells'][0]['clauses']['dead-file']['disposition'],'READY_FOR_REVIEW')
-        self.assertEqual(actual['cells'][0]['clauses']['contract-divergence']['disposition'],'READY_FOR_REVIEW')
-        self.assertEqual(actual['cells'][0]['clauses']['fragmentation']['disposition'],'READY_FOR_REVIEW')
+        clauses=actual['cells'][0]['clauses']
+        for kind in ('categorization','dead-file','contract-divergence','fragmentation'):
+            self.assertEqual(clauses[kind]['disposition'],'READY_FOR_REVIEW')
         for kind in ('dup-code','test-vitality','outdated-code','documentation-vitality'):
-            self.assertEqual(actual['cells'][0]['clauses'][kind]['disposition'],'UNRESOLVED')
+            self.assertEqual(clauses[kind]['disposition'],'UNRESOLVED')
+        self.assertEqual(clauses['dup-code']['measurement']['identicalDeclaredBlobs'],{source.exact[stylesheet]['oid']:[stylesheet,alias]})
+        self.assertEqual(clauses['dup-code']['observations']['equivalent-implementation']['result'],'UNKNOWN')
         from cohort_admission import worksheet
         sheet=worksheet(self.repo,actual,scope,sha(canonical(packet)),('contract-divergence',))
         cell=actual['cells'][0]; review=cell['clauses']['contract-divergence']
