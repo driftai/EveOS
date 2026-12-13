@@ -23,7 +23,6 @@ import ledger_genesis
 from ledger_branch_replay import assess_merge_packet, verify_side
 from snapshot import Entry, snapshot
 
-
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -149,6 +148,7 @@ class DerivedLineage(unittest.TestCase):
                           for step in steps[:-1]}, {('left',left_commit),('right',right_commit)})
         self.assertTrue(all(step['scope'][0]['merge']==inner_commit for step in steps[:-1]))
         self.assertEqual(scoped['qualification'],'NOT_QUALIFIED')
+        self.assertIn('verified-merge-lifecycle-impact', next(row['reasons'] for row in scoped['candidates'] if row['id']==uid))
         observed=mock.Mock()
         with self.assertRaisesRegex(ValueError,'does not reach the exact pinned tip'):
             verify_side(fx.root,base,base_file,sha(base_file),json.loads(inner_ledger.read_bytes()),
@@ -224,7 +224,7 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(merge_impact['historicalCoverage'],outer['historicalCoverage'])
         rows=[json.loads(line) for line in (merge_card / 'cell-scorecard.jsonl').read_bytes().splitlines()]
         cell=next(row for row in rows if row['id']==uid)
-        self.assertIn('verified-linear-lifecycle-impact',cell['candidateImpactReasons'])
+        self.assertIn('verified-merge-lifecycle-impact',cell['candidateImpactReasons'])
         self.assertTrue(all(clause['wholeClause']=='UNKNOWN' for clause in cell['clauses'].values()))
         partial_out=fx.base / 'outer-partial'
         reconcile_branches(fx.root,*paths,'HEAD',partial_out,input_pins=options[-1],branch_steps=outer_steps[:1])

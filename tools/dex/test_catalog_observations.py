@@ -348,12 +348,6 @@ class DeclarativeExecutionScope(unittest.TestCase):
 
 
 class CatalogCoordination(unittest.TestCase):
-    def test_written_dependency_slice_rejects_rebinding(self):
-        from flow_evidence import pinned_literal_function
-        import ast; from cell_review import sha
-        source="PIN='owner'\ndef inputs():\n    return PIN\n"; pin=sha(ast.dump(ast.parse(source).body[1],include_attributes=False).encode())
-        self.assertTrue(all(pinned_literal_function(source+s,'inputs',('PIN',),pin)==(pin,{'PIN':'owner'}) for s in ("","getattr(module,'unrelated',None)\n"))); self.assertTrue(all(pinned_literal_function(source+s,'inputs',('PIN',),pin) is None for s in ("PIN='alias'\n","module.PIN='alias'\n","from builtins import setattr as replace\n","def inputs():\n    return PIN\n","module.__setattr__\n","module.__delattr__\n","module.__getattribute__\n","getattr(module,'PIN')\n","getattr(*items,'unrelated')\n","getattr(module,'unrelated',*items)\n","from helpers import inspect_owner as getattr\ngetattr(module,'unrelated')\n")))
-
     def test_distinct_execution_and_observation_ids_do_not_prove_settlement(self):
         from catalog_observations import cross_catalog_counts
         data=dict(schema=1,fixtures=[dict(id='runner',adapter='browser')])

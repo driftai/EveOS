@@ -112,7 +112,7 @@ def index(graph):
     return nodes
 
 
-def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
+def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=(),_merge_replay=False):
     """Compare graph endpoints without interpreting intervening lifecycle events."""
     a,b=index(old),index(new)
     ids=a.keys()|b.keys()
@@ -145,7 +145,7 @@ def plan(old,new,*,responsibility_rechecks=(),_lifecycle_rechecks=()):
         reverse[dst].add((src,kind));forward[src].add((dst,kind))
     queue=deque(sorted(affected));visited=set(affected)
     for i in reviewed: reasons[i].add("responsibility-applicability-recheck")
-    for i in history: reasons[i].add("verified-linear-lifecycle-impact")
+    for i in history: reasons[i].add("verified-merge-lifecycle-impact" if _merge_replay else "verified-linear-lifecycle-impact")
     for i in changed:
         if drift: reasons[i].add('graph-analyzer-changed')
         if i in supporting_changed: reasons[i].add('birth' if i not in a else 'retirement' if i not in b else 'changed-source-or-relationship')
@@ -209,8 +209,9 @@ def lifecycle_plan(repo, old, old_pin, new, new_pin, verify, *, _graphs=None):
         for child in sorted(children[pending.popleft()]-affected):
             affected.add(child)
             pending.append(child)
-    result=plan(old_graph,new_graph,_lifecycle_rechecks=affected & visible)
-    scope='VERIFIED_BOUNDED_MERGE_REPLAY' if any(s['kind']=='merge' for s in witnessed_steps) else 'VERIFIED_LINEAR_REPLAY'
+    merge=any(s['kind']=='merge' for s in witnessed_steps)
+    result=plan(old_graph,new_graph,_lifecycle_rechecks=affected & visible,_merge_replay=merge)
+    scope='VERIFIED_BOUNDED_MERGE_REPLAY' if merge else 'VERIFIED_LINEAR_REPLAY'
     result.update(comparisonScope=scope,oldLedgerSha256=old_pin,newLedgerSha256=new_pin,
                   lifecycleSteps=witnessed_steps,
                   lifecycleEventKinds={i:sorted(observed[i]) for i in sorted(observed)})

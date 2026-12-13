@@ -35,3 +35,26 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
             with self.subTest(dynamic=dynamic):
                 self.assertFalse(observe('alias(1), '+dynamic))
                 self.assertFalse(observe(dynamic+', alias(1)', 'right'))
+
+    def test_written_dependency_slice_rejects_rebinding(self):
+        import ast
+        from cell_review import sha
+        from flow_evidence import pinned_literal_function
+
+        source = "PIN='owner'\ndef inputs():\n    return PIN\n"
+        pin = sha(ast.dump(ast.parse(source).body[1], include_attributes=False).encode())
+
+        def observe(suffix=''):
+            return pinned_literal_function(source+suffix, 'inputs', ('PIN',), pin)
+
+        self.assertEqual(observe(), (pin, {'PIN':'owner'}))
+        self.assertEqual(observe("getattr(module,'unrelated',None)\n"), (pin, {'PIN':'owner'}))
+        for changed in (
+            "PIN='alias'\n", "module.PIN='alias'\n", "from builtins import setattr as replace\n",
+            "def inputs():\n    return PIN\n", "module.__setattr__\n", "module.__delattr__\n",
+            "module.__getattribute__\n", "getattr(module,'PIN')\n", "getattr(*items,'unrelated')\n",
+            "getattr(module,'unrelated',*items)\n",
+            "from helpers import inspect_owner as getattr\ngetattr(module,'unrelated')\n",
+        ):
+            with self.subTest(change=changed):
+                self.assertIsNone(observe(changed))
