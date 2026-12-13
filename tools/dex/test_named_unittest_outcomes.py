@@ -223,7 +223,7 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
             self.assertIsNone(_named_outcomes(repo, report, gate, witness))
 
 
-    def test_advisory_reuses_only_exact_written_and_sealed_passing_names(self):
+    def test_advisory_matches_reported_names_without_authenticating_receipts(self):
         from types import SimpleNamespace
         from unittest.mock import patch
         from named_case_evidence import advisory_test_vitality
@@ -267,13 +267,24 @@ class Cases(unittest.TestCase):
         result, read = advisory()
         read.assert_called_once_with('repo', 'cat-file', 'blob', 'test-source')
         good, skipped, no_assertion = result['cases']
-        self.assertEqual(good['namedExecution'], 'MATCHED_SEALED_DEX_NAMED_PASS')
-        self.assertEqual(good['namedReceipt'], dict(reportSha256='a'*64, artifactSha256='b'*64))
-        self.assertEqual(good['nextProof'], 'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+        self.assertEqual(good['namedExecution'], 'REPORTED_DEX_NAMED_PASS_MATCH')
+        self.assertEqual(good['reportedReceipt'], dict(reportSha256='a'*64, artifactSha256='b'*64))
+        self.assertNotIn('namedReceipt', good)
+        self.assertEqual(good['nextProof'], 'CONFIRM_RETAINED_DEX_NAMED_RECEIPT')
         self.assertEqual(good['sensitivity'], 'NOT_ESTABLISHED_BY_THIS_PROJECTION')
         self.assertFalse(result['wholeClauseCarried'] or result['authorityGranted'])
         self.assertEqual(skipped['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
         self.assertEqual(no_assertion['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
+        for envelope in (dict(gate, reportSha256='c'*64,
+                              namedDexOutcomes=dict(evidence, artifactSha256='d'*64)),
+                         dict(gate, namedDexOutcomes=dict(evidence, outcomes={
+                             **outcomes, 'test_target.Cases.test_skipped': 'PASS'}))):
+            summary['advisory']['nativeQualification']['affectedEngineeringGates'] = [envelope]
+            unconfirmed, _ = advisory()
+            for case in unconfirmed['cases']:
+                self.assertNotIn('namedReceipt', case)
+                if case['namedExecution'] == 'REPORTED_DEX_NAMED_PASS_MATCH':
+                    self.assertEqual(case['nextProof'], 'CONFIRM_RETAINED_DEX_NAMED_RECEIPT')
         for invalid in (dict(gate, commit='other'), dict(gate, tree='other'),
                         dict(gate, releaseQualification=True),
                         dict(gate, namedDexOutcomes=dict(evidence, assertionSensitivity=True)),

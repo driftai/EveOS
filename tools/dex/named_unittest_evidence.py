@@ -153,8 +153,8 @@ def _written_name_correspondence(repo, head, named):
                 files=files,sourceExecutionAttested=False,assertionSensitivity=False,wholeClauseCarried=False)
 
 
-def exact_case_pass_receipts(view, entries, cases):
-    """Reuse sealed DEX names for exact written routes, only as advisory evidence."""
+def reported_case_pass_references(view, entries, cases):
+    """Match scorecard-reported DEX names to written routes; do not authenticate receipts."""
     from pathlib import PurePosixPath
     from snapshot import git
     from unittest_observations import named_fixture_engineering_gates
