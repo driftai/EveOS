@@ -1,11 +1,13 @@
 """Contract tests, including adversarial false-positive controls and immutable inputs."""
 import copy
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from flow_evidence import bounded, empty, measure, python_sites, validate
 from clause_evidence import canonical, sha
 from snapshot import snapshot
@@ -329,31 +331,30 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
             with self.assertRaises(ValueError):validate(prior,progress,clause,rows,entries)
 
 class FixedCohortTraceDiscovery(unittest.TestCase):
-    def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
-        from io import StringIO
-        from unittest.mock import patch
-        from runtime_python_trace import DEX_TEST_PATTERNS, run_fixture
+    folder=str(Path(__file__).resolve().parent)
 
-        folder=str(Path(__file__).resolve().parent)
+    def _run_cases(self, tests, *, pattern=None, stream=None):
+        from runtime_python_trace import REVIEW_TEST_PATTERN, run_fixture
+        request=dict(start=self.folder,sources=[],pattern=REVIEW_TEST_PATTERN if pattern is None else pattern)
+        with patch.object(unittest.TestLoader,'discover',return_value=unittest.TestSuite(tests)) as discover, \
+             patch('sys.stderr',StringIO() if stream is None else stream):
+            return run_fixture(request),discover
+
+    def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
+        from runtime_python_trace import DEX_TEST_PATTERNS, run_fixture
         self.assertEqual(len(set(DEX_TEST_PATTERNS.values())),len(DEX_TEST_PATTERNS))
         for pattern in DEX_TEST_PATTERNS.values():
-            request=dict(start=folder,sources=[],pattern=pattern)
             case=unittest.FunctionTestCase(lambda:None)
-            with patch.object(unittest.TestLoader,'discover',return_value=unittest.TestSuite([case])) as discover, \
-                 patch('sys.stderr',StringIO()):
-                observed=run_fixture(request)
+            observed,discover=self._run_cases([case],pattern=pattern)
             self.assertEqual((observed['pattern'],observed['successfulTests']),(pattern,[case.id()]))
-            discover.assert_called_once_with(folder,pattern=pattern)
+            discover.assert_called_once_with(self.folder,pattern=pattern)
+        request=dict(start=self.folder,sources=[],pattern=pattern)
         for altered in (dict(request,pattern='test*.py;extra'),dict(request,pattern='test_unregistered.py'),
-                        dict(request,start=str(Path(folder).parent))):
+                        dict(request,start=str(Path(self.folder).parent))):
             with self.assertRaisesRegex(ValueError,'Unregistered Python fixture'):
                 run_fixture(altered)
 
     def test_registered_fixture_refuses_incomplete_test_outcomes(self):
-        from io import StringIO
-        from unittest.mock import patch
-        from runtime_python_trace import REVIEW_TEST_PATTERN, run_fixture
-
         class Outcome(unittest.TestCase):
             def test_complete(self):
                 self.assertEqual(1, 1)
@@ -366,23 +367,19 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
             def test_skipped(self):
                 self.fail('Unexpected execution')
 
-        request=dict(start=str(Path(__file__).resolve().parent),sources=[],pattern=REVIEW_TEST_PATTERN)
         for name in ('test_complete','test_expected_failure','test_skipped'):
             stream=StringIO()
-            with self.subTest(name=name), patch.object(unittest.TestLoader,'discover',
-                    return_value=unittest.TestSuite([Outcome(name)])), patch('sys.stderr',stream):
+            with self.subTest(name=name):
                 if name=='test_complete':
-                    self.assertEqual(run_fixture(request)['tests'],1)
+                    self.assertEqual(self._run_cases([Outcome(name)],stream=stream)[0]['tests'],1)
                 else:
                     with self.assertRaisesRegex(ValueError,'fixture did not pass completely'):
-                        run_fixture(request)
+                        self._run_cases([Outcome(name)],stream=stream)
                     self.assertIn('expected failures=1' if name=='test_expected_failure' else 'skipped=1',
                                   stream.getvalue())
 
     def test_registered_fixture_binds_names_not_only_the_count(self):
-        from io import StringIO
-        from unittest.mock import patch
-        from runtime_python_trace import REVIEW_TEST_PATTERN, capture_environment, run_fixture, verify_capture_environment
+        from runtime_python_trace import REVIEW_TEST_PATTERN, capture_environment, verify_capture_environment
 
         class NamedCase(unittest.TestCase):
             def test_first(self): pass
@@ -390,7 +387,6 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
             def test_replacement(self): pass
 
         expected=('test_first','test_second')
-        request=dict(start=str(Path(__file__).resolve().parent),sources=[],pattern=REVIEW_TEST_PATTERN)
         def exercise(executed,*,without_pass=False,discovered=expected):
             actual=unittest.TextTestRunner.run
             def run(runner,suite):
@@ -401,10 +397,8 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
                         result.stopTest(children[1])
                     children[1].run=missing
                 return actual(runner,unittest.TestSuite(children))
-            with patch.object(unittest.TestLoader,'discover',
-                    return_value=unittest.TestSuite([NamedCase(name) for name in discovered])), \
-                    patch.object(unittest.TextTestRunner,'run',run), patch('sys.stderr',StringIO()):
-                return run_fixture(request)
+            with patch.object(unittest.TextTestRunner,'run',run):
+                return self._run_cases([NamedCase(name) for name in discovered])[0]
 
         healthy=exercise(expected)
         env=capture_environment(healthy,REVIEW_TEST_PATTERN)
@@ -423,8 +417,6 @@ class FixedCohortTraceDiscovery(unittest.TestCase):
 
 class QualificationCaptureInput(unittest.TestCase):
     def test_duplicate_catalog_fields_stop_before_the_registered_entry(self):
-        from unittest.mock import patch
-        import json
         import qualification_capture as owner
 
         raw=(owner.ROOT/owner.CATALOG).read_bytes()
