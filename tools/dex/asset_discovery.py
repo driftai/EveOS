@@ -85,6 +85,37 @@ def extract(path,text,paths):
 
 
 
+def declaration_members(repo, rows, paths, entries):
+    """Require exact replay, including external slots, early loads and bucket order."""
+    from advisory_search import written_loader_routes
+    from cell_review import canonical
+
+    expected = written_loader_routes(repo, list(entries.values()))
+    if not expected:
+        return None
+    routes, members = {}, {}
+    for cid,row in rows.items():
+        route = row['advisory'].get('writtenLoaderRoute')
+        if route is None:
+            continue
+        entry = entries.get(row['path'])
+        if (not entry or entry.oid!=row['revision'] or row.get('mode')!=entry.mode
+                or row.get('id')!=cid or paths.get(row['path'])!=cid
+                or canonical(route)!=canonical(expected.get((entry.path,entry.oid)))):
+            return None
+        routes[cid] = route
+        if route['role']=='declaration':
+            members[cid] = []
+    if len(routes)!=len(expected):
+        return None
+    for cid,route in routes.items():
+        if route['role']=='local-target':
+            members[paths[route['owner']]].append(cid)
+    for targets in members.values():
+        targets.sort(key=lambda i:routes[i]['manifestOrdinal'])
+    return routes,members
+
+
 def crossed_registrations(prior, successor, present):
     """One inversion witness per affected registration, even for unchanged middle ranks."""
     ranks = {p:i for i,p in enumerate(successor)}

@@ -81,3 +81,15 @@ the projection absent and preserves the original VM observation.
 The named-test runner and its imported helper must both match the reviewed Git objects
 for the shared audit to contribute under that runner. Older receipts retain their own input
 sets. One fresh shared version audit does not establish protection of boot behavior.
+
+For a script declaration, use Python 3.12 and a retained native scorecard from the same ref.
+
+    python -B tools/dex/dex.py advisory-cell --repo . --ref COMMIT --scorecard DIR --scorecard-sha256 DIGEST --key js/config/manifest/scripts.parts/00-core.js --limit 2
+
+The JSON declarationPeerReview requires exact written loader replay. It groups reported
+cross-owner targets once per group per declaration. A group may recur under another owner.
+The limit bounds example pairs. Their hashes cover complete Git source lines including
+line endings and adjacent punctuation. A matching definition can therefore have different
+line bytes. Inspect global omissions and missing definition evidence even for zero hits.
+Opaque routes remain unavailable. No peer result establishes semantic equivalence,
+redundancy of a declaration, runtime execution, safe removal or clause completion.

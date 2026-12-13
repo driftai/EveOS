@@ -8,7 +8,7 @@ from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
 from named_case_evidence import native_contract_changes
-from snapshot import git, snapshot
+from snapshot import git, snapshot, review_spans, span_digest
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
 
@@ -149,9 +149,68 @@ class View:
         lines=cache[identity]
         start=site['line']
         end=site.get('endLine',start)
-        require(type(start) is int and type(end) is int and 1<=start<=end<=len(lines),
-                'Review span lies outside the exact source')
-        return dict(record,line=start,endLine=end,spanSha256=sha(b''.join(lines[start-1:end])))
+        return dict(record,line=start,endLine=end,spanSha256=span_digest(lines,start,end))
+
+    def declaration_peer_review(self,cid,limit):
+        """Group existing target evidence by declaration without transferring credit to owners."""
+        from asset_discovery import declaration_members
+        route=self.rows[cid]['advisory'].get('writtenLoaderRoute',{})
+        if route.get('role')!='declaration':
+            return None
+        if not hasattr(self,'_declaration_members'):
+            self._declaration_members=declaration_members(self.repo,self.rows,self.paths,getattr(self,'_file_use_entries',{}))
+        if not self._declaration_members:
+            return dict(state='ROUTE_BINDINGS_UNAVAILABLE',wholeClauseCarried=False)
+        routes,members=self._declaration_members
+        targets=members[cid]
+        kinds=('exact-blob','exact-definition','binding-name-independent-definition')
+        counts,groups,seen=Counter(),[],set()
+        affected=set()
+        def locate(key,group,contrast=None):
+            target=routes[key]
+            spans=[s for s in group.get('definitions',()) if s['cell']==key]
+            preferred=next((s for s in spans if s.get('symbol') and s['symbol']!=contrast),None)
+            return dict(self.locate(key),owner=target['owner'],ownerRevision=target['ownerRevision'],
+                        manifestOrdinal=target['manifestOrdinal'],earlierDirectOrdinal=target.get('earlierDirectOrdinal'),
+                        reportedSite=preferred or (spans[0] if spans else None),reportedSiteCount=len(spans))
+        for key in targets:
+            for group in self.group_membership.get(key,()):
+                kind=group['kind']
+                if kind not in kinds or group['id'] in seen:
+                    continue
+                seen.add(group['id'])
+                if len(set(group['members']))!=len(group['members']) or not set(group['members'])<=self.rows.keys():
+                    return dict(state='PEER_MEMBERSHIP_UNAVAILABLE',wholeClauseCarried=False)
+                if kind!='exact-blob' and {s['cell'] for s in group.get('definitions',())}!=set(group['members']):
+                    return dict(state='PEER_MEMBERSHIP_UNAVAILABLE',wholeClauseCarried=False)
+                peers=[i for i in group['members'] if i in routes and routes[i].get('role')=='local-target'
+                       and routes[i]['owner']!=routes[key]['owner']]
+                if not peers:
+                    continue
+                counts[kind]+=1
+                affected.update(i for i in group['members'] if i in routes and routes[i].get('owner')==routes[key]['owner'])
+                if len(groups)<limit:
+                    left=locate(key,group)
+                    symbol=(left['reportedSite'] or {}).get('symbol')
+                    alternatives={s['cell'] for s in group.get('definitions',()) if s.get('symbol') and s['symbol']!=symbol}
+                    peer=min(peers,key=lambda i:(i not in alternatives,i))
+                    groups.append(dict(groupId=group['id'],method=kind,otherOwnerTargets=len(peers),
+                                       example=[left,locate(peer,group,symbol)]))
+        review_spans(self.repo,self._file_use_entries,(item for group in groups for item in group['example']))
+        for group in groups:
+            left,right=group['example']
+            if 'spanSha256' in left and 'spanSha256' in right:
+                group['sameSourceLines']=left['spanSha256']==right['spanSha256']
+        measured=[self.rows[i]['advisory']['definitionOverlap'] for i in targets
+                  if 'definitionOverlap' in self.rows[i]['advisory']]
+        omitted=self.summary['advisory'].get('omittedOversizedGroups',{})
+        return dict(state='REPORTED_CROSS_DECLARATION_CANDIDATES',assemblySha256=route['assemblySha256'],
+                    localTargets=len(targets),externalLiterals=route['localhostCounts'].get('external',0),
+                    targetsWithDefinitionEvidence=len(measured),targetsWithoutDefinitionEvidence=len(targets)-len(measured),
+                    targetsWithCrossOwnerPeers=len(affected),groupCounts=dict(counts),
+                    examples=groups,examplesOmitted=sum(counts.values())-len(groups),
+                    globalOversizedOmissions={k:omitted[k] for k in kinds if k in omitted},
+                    semanticEquivalence='UNKNOWN',wholeClauseCarried=False)
 
     def definition_peer_review(self,cid,limit):
         """Return exact, bounded source spans for the existing structural shortlist."""
@@ -224,6 +283,7 @@ class View:
             **({'testVitalityProofGaps':test_gaps} if test_gaps is not None else {}),
             fileUseReview=uses,definitionPeerReview=self.definition_peer_review(cid,limit),
             signalContractReview=self.signal_contract_review(cid,limit),
+            **({'declarationPeerReview':peers} if (peers:=self.declaration_peer_review(cid,limit)) else {}),
             dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
             candidateTests=list(tests.values())[:limit],

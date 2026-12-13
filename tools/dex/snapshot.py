@@ -49,6 +49,51 @@ def snapshot(root, ref='HEAD'):
 
 def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False, prefix_lines=32):
     """Stream eligible objects once. A None prefix limit retains all lines of the bounded blobs."""
+    def prefix(entry, data):
+        if b'\0' in data:
+            return None, None
+        try:
+            text = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return None, None
+        lines = text.splitlines()
+        count = data.count(b'\n') + int(bool(data) and not data.endswith(b'\n')) if physical_lines else len(lines)
+        return lines[:prefix_lines], count
+    return _batch(root, entries, limit, prefix)
+
+
+def span_digest(lines, start, end):
+    import hashlib
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines):
+        raise ValueError('Review span lies outside the exact source')
+    return hashlib.sha256(b''.join(lines[start-1:end])).hexdigest()
+
+
+def review_spans(root, entries, examples):
+    """Read each displayed Git blob once. Retain only the requested source hashes."""
+    requests = {}
+    selected = {}
+    for item in examples:
+        site = item['reportedSite']
+        if not site:
+            continue
+        entry = entries[item['path']]
+        if (entry.kind != 'blob' or entry.oid != item['revision'] or site['cell'] != item['id']
+                or entry.size is None or entry.size > 1024*1024):
+            raise ValueError('Invalid review source binding or size')
+        selected[entry.oid] = entry
+        start = site['line']
+        requests.setdefault(entry.oid, []).append((start, site.get('endLine', start), item))
+
+    def bind(entry, data):
+        lines = data.splitlines(keepends=True)
+        for start, end, item in requests[entry.oid]:
+            item['spanSha256'] = span_digest(lines, start, end)
+    if selected:
+        _batch(root, selected.values(), 1024*1024, bind)
+
+
+def _batch(root, entries, limit, transform):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
     result = {}
@@ -66,17 +111,7 @@ def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False, prefi
                 data = proc.stdout.read(entry.size)
                 if len(data) != entry.size or proc.stdout.read(1) != b'\n':
                     raise ValueError('Truncated Git object')
-                if b'\0' in data:
-                    result[entry.oid] = (None, None)
-                    continue
-                try:
-                    text = data.decode('utf-8-sig')
-                except UnicodeDecodeError:
-                    result[entry.oid] = (None, None)
-                    continue
-                lines = text.splitlines()
-                count = data.count(b'\n') + int(bool(data) and not data.endswith(b'\n')) if physical_lines else len(lines)
-                result[entry.oid] = (lines[:prefix_lines], count)
+                result[entry.oid] = transform(entry, data)
             proc.stdin.close()
             if proc.wait() != 0:
                 raise ValueError('git cat-file failed')
