@@ -26,13 +26,17 @@ node tools/setup/eveos_verify.mjs
 
 The tracked bootstrap keeps the approval policy global, requires the exact branch and
 HEAD, uses only `workspace-write`, and never retries an unknown execution outcome.
-Its deterministic contract is part of `test:guardrails`:
+Its deterministic contract is part of `test:guardrails`.
+
+From the repository root:
 
 ```powershell
 npm run --silent smoke:codex-exec-bootstrap-contract
 ```
 
-The installed Windows CLI can be checked without model inference or mission dispatch:
+The installed Windows CLI can be checked without model inference or mission dispatch.
+
+From the repository root:
 
 ```powershell
 npm run --silent qualify:codex-exec-bootstrap-native

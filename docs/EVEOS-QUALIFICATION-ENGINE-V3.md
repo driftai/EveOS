@@ -59,6 +59,8 @@ uses its separate explicit invocation and external evidence directory.
 python -B tools/fixtures/run.py run --fixture storage.browser.selection-store --browser-repo <isolated-checkout-with-pinned-playwright> --out <new-external-directory>
 ```
 
+From the repository root:
+
 ```powershell
 npm run --silent qualify:affected:timed -- --plan
 npm run --silent qualify:affected:timed
