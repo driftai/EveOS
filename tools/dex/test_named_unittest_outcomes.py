@@ -119,11 +119,18 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
             'Cases.test_good = None\n',
             'setattr(Cases, "test_good", None)\n',
             'delattr(Cases, name)\n',
+            'type.__setattr__(Cases, "test_good", None)\n',
+            'builtins.setattr(Cases, "test_good", None)\n',
+            'object.__delattr__(Cases, name)\n',
+            'setattr(*(Cases, "test_good", None))\n',
+            'type.__setattr__(**kwargs)\n',
+            'getattr(type, "__setattr__")(Cases, "test_good", None)\n',
+            'getattr(type, unknown)(Cases, "test_good", None)\n',
         ):
             with self.subTest(suffix=suffix):
                 self.assertEqual(_unambiguous_written_assertions(base+suffix),())
-        self.assertEqual(_unambiguous_written_assertions(base+'Cases.test_other = None\n'),
-                         (('Cases','test_good',3),))
+        for suffix in ('Cases.test_other = None\n','type.__setattr__(Cases, "test_other", None)\n'):
+            self.assertEqual(_unambiguous_written_assertions(base+suffix),(('Cases','test_good',3),))
 
     def test_exact_written_join_abstains_on_wrong_paths_and_ambiguous_methods(self):
         from named_unittest_evidence import _written_name_correspondence

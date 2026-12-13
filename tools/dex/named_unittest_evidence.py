@@ -78,10 +78,27 @@ def _unambiguous_written_assertions(text):
                        if isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name)
                        and isinstance(n.ctx,(ast.Store,ast.Del))}
     for n in ast.walk(tree):
-        if (isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('setattr','delattr')
-                and len(n.args)>=2 and isinstance(n.args[0],ast.Name)):
+        if not isinstance(n,ast.Call):
+            continue
+        mutators=('setattr','delattr','__setattr__','__delattr__')
+        callee=n.func
+        reflective = ((isinstance(callee,ast.Name) and callee.id in mutators)
+                      or (isinstance(callee,ast.Attribute) and callee.attr in mutators))
+        if (isinstance(callee,ast.Call) and isinstance(callee.func,ast.Name)
+                and callee.func.id=='getattr' and len(callee.args)>=2):
+            attribute=callee.args[1]
+            if not isinstance(attribute,ast.Constant):
+                return ()  # A directly invoked dynamic member could be a mutator.
+            reflective=isinstance(attribute.value,str) and attribute.value in mutators
+        if not reflective:
+            continue
+        if any(isinstance(a,ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):
+            return ()  # Expanded mutation cannot be assigned to one written binding.
+        if len(n.args)>=2 and isinstance(n.args[0],ast.Name):
             name=n.args[1]
             explicit_writes.add((n.args[0].id,name.value if isinstance(name,ast.Constant) and isinstance(name.value,str) else None))
+        elif n.keywords or (isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name)):
+            return ()  # An unsupported bound/keyword mutation is not a uniqueness proof.
     result=[]
     for cls in tree.body:
         if not isinstance(cls,ast.ClassDef):
