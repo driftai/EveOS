@@ -380,6 +380,7 @@ class WrittenCliOutputRoutesTests(unittest.TestCase):
             'DerivedLineage.test_native_ancestry_survives_lifecycle_and_bounded_nested_merge'})
         self.assertFalse(dex_cli_dispatches(source.replace('from scorecard import run','from scorecard import build'),'scorecard'))
         self.assertFalse(dex_cli_dispatches(source.replace("if __name__=='__main__':","if __name__=='other':"),'scorecard'))
+        self.assertFalse(dex_cli_dispatches(source.replace('args=p.parse_args()',"args=p.parse_args()\n    args.command='scorecard'"),'scorecard'))
         self.assertFalse(dex_cli_dispatches(source.replace("elif args.command=='scorecard':",
                      "elif args.command=='scorecard':\n        run=None"),'scorecard'))
 
@@ -409,6 +410,10 @@ class Fixture(unittest.TestCase):
         for bad in (
             authored.replace("with_name('dex.py')","with_name('other.py')"),
             authored.replace("subprocess.run(argv,","subprocess.run(argv,shell=True,"),
+            authored.replace('        run=subprocess.run','        subprocess.run = replacement\n        run=subprocess.run'),
+            authored.replace('import json\n','import json\njson.loads = replacement\n'),
+            authored.replace('import subprocess\n', 'import subprocess\nsetattr(subprocess, \"run\", replacement)\n'),
+            authored.replace('import json\n','import json\nstr = replacement\n'),
             authored.replace('        run=subprocess.run','        argv[3]="elsewhere"\n        run=subprocess.run'),
             authored.replace('dest/\'impact.json\'','other/\'impact.json\''),
             authored.replace('        measured=json.loads',"        (dest/'impact.json').write_text('{}')\n        measured=json.loads"),

@@ -139,16 +139,19 @@ def resolve(paths, source, value, *, relative=False):
             if candidate in paths and candidate != source:
                 result.add(candidate)
     return sorted(result)
-def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None):
+def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None, attributes=False):
     nodes=tuple(ast.walk(scope))
-    # Comprehension targets and nested parameters are separate lexical bindings.
+    if attributes and any(isinstance(n,ast.Call) and getattr(n.func,'id',None) in ('setattr','delattr')
+                          and n.args and getattr(n.args[0],'id',None)==wanted for n in nodes):
+        return True
     iterations={target for node in nodes if isinstance(node,ast.comprehension) for target in ast.walk(node.target)}
     parameters={parameter} if parameter is None else {parameter}|{arg for node in nodes if node is not scope
         and isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.Lambda)) for arg in ast.iter_child_nodes(node.args)
         if isinstance(arg,ast.arg)}
     for node in nodes:
-        if (isinstance(node,ast.Name) and node.id==wanted and isinstance(node.ctx,(ast.Store,ast.Del))
-                and node not in iterations):
+        if (isinstance(getattr(node,'ctx',None),(ast.Store,ast.Del)) and node not in iterations
+                and (getattr(node,'id',None)==wanted or attributes and isinstance(node,ast.Attribute)
+                     and getattr(node.value,'id',None)==wanted)):
             return True
         if isinstance(node,ast.arg) and node not in parameters and node.arg==wanted:
             return True
@@ -162,7 +165,6 @@ def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None):
                 alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
             return True
     return False
-
 def explicit_unittest_methods(text):
     """Written unittest checks, not test registration, invocation or outcome."""
     if len(text)>262144:
@@ -202,7 +204,6 @@ def explicit_unittest_methods(text):
                    and call.func.attr in checks for call in calls):
                 cases.append((node.name,method.name,method.lineno))
     return tuple(sorted(set(cases)))
-
 def written_import_call_sites(expression):
     """Inspect calls in the current lexical expression, never an inner binding scope."""
     pending = [expression] if expression is not None else []
@@ -221,7 +222,6 @@ def written_import_call_sites(expression):
                               ast.Compare,ast.UnaryOp,ast.BinOp)):
             pending.extend(ast.iter_child_nodes(node))
     return calls if not pending else []
-
 
 def bounded_written_calls(pools, limit):
     """Give an exact consumer one candidate before taking another from a dense one."""

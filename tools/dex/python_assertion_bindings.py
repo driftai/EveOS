@@ -266,7 +266,7 @@ def _assignment(statement):
 def _unchanged(scope, name, assignment):
     """Require one lexical store, namely the explicit assignment."""
     return (not python_binding_obscured(ast.Module(body=[s for s in scope.body if s is not assignment],
-                                                   type_ignores=[]),name)
+                                                   type_ignores=[]),name,attributes=True)
             and not python_binding_obscured(assignment.value,name))
 
 
@@ -320,7 +320,7 @@ def dex_cli_dispatches(text, module):
             continue
         owner,alias=imported[0]
         body=ast.Module(body=branch.body,type_ignores=[])
-        if python_binding_obscured(body,alias,allowed=owner):
+        if python_binding_obscured(body,alias,allowed=owner,attributes=True):
             continue
         calls=[]
         for stmt in branch.body:
@@ -371,16 +371,16 @@ def written_dex_cli_outputs(text, dispatches):
         return ()
     tree=ast.parse(text)
     module=method_scope(tree)
+    if any(python_binding_obscured(module,name) for name in ('str','__file__')): return ()
     for owner,origin in (('sys','import sys'),('subprocess','import subprocess'),('json','import json'),
                          ('Path','from pathlib import Path')):
         entries=[s for s in module.body if ast.dump(s)==ast.dump(ast.parse(origin).body[0])]
-        if len(entries)!=1 or python_binding_obscured(module,owner,allowed=entries[0]):
-            return ()
+        if len(entries)!=1 or python_binding_obscured(module,owner,allowed=entries[0],attributes=True): return ()
     result=[]
     for cls in (n for n in tree.body if isinstance(n,ast.ClassDef)):
         for method in (n for n in cls.body if isinstance(n,ast.FunctionDef)
                        and (cls.name,n.name,n.lineno) in cases):
-            if any(python_binding_obscured(method,name) for name in ('sys','subprocess','json','Path','str')):
+            if any(python_binding_obscured(method,name,attributes=True) for name in ('sys','subprocess','json','Path','str','__file__')):
                 continue
             for i,stmt in enumerate(method.body):
                 argv,values=_assignment(stmt)
