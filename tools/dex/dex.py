@@ -185,6 +185,7 @@ def main():
             command.add_argument('--flow-parser',type=Path)
         else:
             command.add_argument('--key',required=True)
+            if name=='advisory-cell': command.add_argument('--flow-parser',type=Path)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -335,6 +336,10 @@ def main():
         else:
             method={'advisory-cell':view.profile,'advisory-context':view.context,'advisory-impact':view.retirement}
             result=method[args.command](args.key,args.limit)
+            if args.command=='advisory-cell' and args.flow_parser is not None:
+                from markdown_reference_evidence import markdown_consumer_roles
+                path=view.locate(view.identify(args.key))['path']
+                result['markdownConsumerRoles']=markdown_consumer_roles(args.repo,view.commit,path,args.flow_parser,args.limit)
         print(json.dumps(result,indent=2,ensure_ascii=True))
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')

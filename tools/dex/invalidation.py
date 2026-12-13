@@ -251,8 +251,7 @@ def closed_boolean_recheck(repo, obj, names, prior, current):
     witness,observation = bound_boolean_observation(repo,obj,names)
     return dict(state='RECOMPUTED_PRODUCER_OBSERVATION',observation=observation,truthTable=witness)
 
-
-def markdown_consumers(repo, commit, path, objects):
+def markdown_consumers(repo, commit, path, objects, *, occurrence=None):
     """Find tracked, literal references outside the documentation formats."""
     name = Path(path).name
     unique = sum(Path(item).name.casefold()==name.casefold() for item in objects)==1
@@ -268,20 +267,20 @@ def markdown_consumers(repo, commit, path, objects):
     for line in raw.split(b'\n'):
         if not line:
             continue
-        source,_,text = line.decode('utf8',errors='replace').split('\0',2)
+        source,number,text = line.decode('utf8',errors='replace').split('\0',2)
         source = source.removeprefix(commit+':')
         if source==path or Path(source).suffix.lower() in DOC_FORMATS:
             continue
         text = text.replace('\\','/')
-        for candidate in literals.findall(text):
-            literal = candidate.casefold()
+        for match in literals.finditer(text):
+            candidate=match[0]; literal=candidate.casefold()
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source),candidate)).casefold()
             if (literal.lstrip('/')==target or literal.endswith('/'+target) or resolved==target
                     or (unique and literal in (name.casefold(),'./'+name.casefold()))):
                 matches[source] = objects[source]
-                break
+                if occurrence is None: break
+                occurrence(source,int(number),match.start(),match.end(),text)
     return matches
-
 
 def markdown_applicability(repo, base, target, path, old, current):
     """Compare the narrow applicability premises of an existing Markdown exclusion."""

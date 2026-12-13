@@ -141,3 +141,32 @@ if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__)
     for n in ('repo','measurements','summary','parser','out'):a.add_argument('--'+n,type=Path,required=True)
     x=a.parse_args();run(x.repo,x.measurements,x.summary,x.parser,x.out)
+
+def markdown_flow_roles(repo, entries, groups, parser):
+    from snapshot import git
+    eligible={e.path:e for e in entries if e.mode in ('100644','100755') and e.kind=='blob' and e.size is not None}
+    sensor=Path(__file__).with_name('flow_sensor.cjs')
+    env={k:v for k,v in os.environ.items() if k.upper() not in ('NODE_OPTIONS','NODE_PATH')}
+    requests, selected, results, budget=[],[],{},1024*1024
+    for path,spans in groups.items():
+        entry=eligible.get(path)
+        extension=PurePosixPath(path).suffix.lower()
+        if extension not in EXTENSIONS or not entry or entry.size>min(262144,budget): continue
+        data=git(repo,'cat-file','blob',entry.oid)
+        try: source=data.decode('utf-8')
+        except UnicodeError: continue
+        if '\0' in source: continue
+        budget-=len(data); selected.append(path)
+        requests.append(canonical(dict(source=source,extension=extension,commentSpans=spans)))
+    if requests:
+        try:
+            worker=subprocess.run(['node',str(sensor),str(parser),PARSER_SHA],input=b''.join(requests),
+                                  capture_output=True,env=env,timeout=30,check=True)
+            replies=[json.loads(line) for line in worker.stdout.splitlines()]
+        except (OSError,subprocess.SubprocessError,ValueError):
+            replies=[]
+        if len(replies)==len(selected):
+            for path,rows in zip(selected,replies,strict=True):
+                if isinstance(rows,list) and len(rows)==len(groups[path]) and all(x in ('PARSED_COMMENT_ONLY','UNKNOWN') for x in rows):
+                    results[path]=rows
+    return [(path,spans,results.get(path,['UNKNOWN']*len(spans))) for path,spans in sorted(groups.items())]

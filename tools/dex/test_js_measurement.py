@@ -21,6 +21,66 @@ FUNC='''function calculate(items) {
 
 
 class Tests(unittest.TestCase):
+    def test_markdown_advisory_comment_roles_keep_raw_and_material_occurrences(self):
+        from unittest.mock import patch
+        from invalidation import markdown_applicability
+        from markdown_reference_evidence import markdown_consumer_roles
+        from snapshot import git
+        owners=('invalidation.py','markdown_reference_evidence.py','js_measurement.py','flow_sensor.cjs')
+        with tempfile.TemporaryDirectory() as location:
+            repo=Path(location).resolve()
+            git(repo,'init','--template=','-q')
+            for opts in [('user.name','Fixture'),('user.email','fixture@example.invalid'),('commit.gpgsign','false')]:
+                git(repo,'config',*opts)
+            for name in owners:
+                relative=Path('tools/dex')/name
+                (repo/relative).parent.mkdir(parents=True,exist_ok=True)
+                (repo/relative).write_bytes(Path(__file__).with_name(name).read_bytes())
+            for name, content in {'Guide.md':'# Guide\n','Mixed.js':'const x="😀Guide.md"; // Guide.md\n',
+                    'Text.js':'// Guide.md\n','Read.mjs':'import fs from "node:fs"; fs.readFileSync("Guide.md");\n',
+                    'Invalid.js':'const broken=; // Guide.md\n','Shebang.js':'#!/usr/bin/env Guide.md\n','external.py':'print("Guide.md")\n'}.items():
+                (repo/name).write_bytes(content.encode('utf-8'))
+            git(repo,'add','.')
+            git(repo,'commit','-qm','Exact advisory fixtures')
+            commit,_,entries=snapshot(repo)
+            exact={e.path:dict(oid=e.oid,mode=e.mode) for e in entries}
+            proof=markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)
+            raw=markdown_applicability(repo,commit,commit,'Guide.md',exact,exact)['trackedLiteralConsumersAfter']
+            self.assertEqual(proof['candidateSources'],raw)
+            pairs=[(r['source'],r['classification']) for r in proof['observations']]
+            self.assertEqual(pairs,[('Invalid.js','UNKNOWN'),('Mixed.js','UNKNOWN'),('Mixed.js','PARSED_COMMENT_ONLY'),
+                                    ('Read.mjs','UNKNOWN'),('Shebang.js','UNKNOWN'),('Text.js','PARSED_COMMENT_ONLY'),('external.py','UNKNOWN')])
+            self.assertEqual([r['sourceObject'] for r in proof['observations']],[exact[p] for p,_ in pairs])
+            self.assertEqual(proof['parserSha256'],PARSER_SHA)
+            self.assertFalse(proof['wholeAssessmentCarried'])
+            requested='tools/dex/flow_sensor.cjs'
+            missing=[e for e in entries if e.path!=requested]
+            from dataclasses import replace
+            fallback=[replace(e,mode='120000') if e.path==requested else e for e in entries]
+            for inventory in (missing,fallback):
+                with patch('snapshot.snapshot',return_value=(commit,proof['tree'],inventory)):
+                    unavailable=markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)
+                self.assertEqual(unavailable['state'],'EVALUATOR_UNAVAILABLE')
+                self.assertEqual(unavailable['unavailableEvaluators'],[requested])
+                self.assertEqual(unavailable['observations'],[])
+                self.assertFalse(unavailable['wholeAssessmentCarried'])
+            capped=markdown_consumer_roles(repo,commit,'Guide.md',self.parser,1)
+            self.assertEqual((capped['candidateSources'],capped['omitted']),(raw,6))
+            (repo/'Text.js').write_bytes(b'const x="Guide.md";\n')
+            git(repo,'add','Text.js')
+            git(repo,'commit','-qm','Change exact source role')
+            newer=markdown_consumer_roles(repo,'HEAD','Guide.md',self.parser,32)
+            retained=next(r for r in newer['observations'] if r['source']=='Text.js')
+            self.assertNotEqual(retained['sourceObject'],exact['Text.js'])
+            self.assertEqual(retained['classification'],'UNKNOWN')
+            wrong=repo/'wrong-acorn.js'; wrong.write_bytes(b'invalid')
+            with self.assertRaisesRegex(ValueError,'parser hash mismatch'):
+                markdown_consumer_roles(repo,commit,'Guide.md',wrong,32)
+            with patch('markdown_reference_evidence.Path') as pretend:
+                pretend.return_value.resolve.return_value.parents[2]=repo
+                (repo/'tools/dex/flow_sensor.cjs').write_bytes(b'stale')
+                self.assertEqual(markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)['state'],'EVALUATOR_MISMATCH')
+
     def test_written_order_preconditions_distinguish_presence_and_advisory_scope(self):
         from types import SimpleNamespace
         bad="assert(source.indexOf('first') < source.indexOf('second'));"

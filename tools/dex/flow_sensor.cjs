@@ -112,6 +112,21 @@ function measure(parser, source, extension, includeUnits = false, parsed = null)
         return result;
     } catch (_) { return {state:'PARSE_OR_BUDGET_UNAVAILABLE',sites:0,witnesses:[]}; }
 }
+function commentRoles(parser, source, extension, spans) {
+    if (!['.js','.mjs','.cjs'].includes(extension) || typeof source!=='string' ||
+        Buffer.byteLength(source)>262144 || !Array.isArray(spans) || spans.length>100) return null;
+    const comments = [], starts = [0], lines = source.split('\n');
+    for (const line of lines) starts.push(starts.at(-1)+line.length+1);
+    if (!parse(parser,source,extension,()=>{comments.length=0;return {
+        onComment(_block,_text,start,end){if (source.slice(start,start+2)!=='#!') comments.push([start,end]);}
+    };})) return null;
+    return spans.map(([line,start,end]) => {
+        if (![line,start,end].every(Number.isSafeInteger) || line<1 || line>lines.length ||
+            start<0 || end<=start || end>lines[line-1].length) return 'UNKNOWN';
+        const offset=starts[line-1];
+        return comments.some(([a,b])=>a<=offset+start && b>=offset+end) ? 'PARSED_COMMENT_ONLY' : 'UNKNOWN';
+    });
+}
 function main() {
     const parserPath = path.resolve(process.argv[2]);
     if (digest(fs.readFileSync(parserPath)) !== process.argv[3]) throw new Error('Parser integrity mismatch');
@@ -119,7 +134,10 @@ function main() {
     if (parser.version !== '8.15.0') throw new Error('Parser version mismatch');
     const rl = readline.createInterface({input:process.stdin,crlfDelay:Infinity});
     rl.on('line', line=>{
-        try { const row=JSON.parse(line); process.stdout.write(JSON.stringify(measure(parser,row.source,row.extension,row.includeUnits === true))+'\n'); }
+        try { const row=JSON.parse(line); const result=Object.hasOwn(row,'commentSpans')
+            ? commentRoles(parser,row.source,row.extension,row.commentSpans)
+            : measure(parser,row.source,row.extension,row.includeUnits === true);
+            process.stdout.write(JSON.stringify(result)+'\n'); }
         catch (_) { process.exitCode=1; rl.close(); }
     });
 }

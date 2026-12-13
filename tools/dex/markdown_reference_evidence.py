@@ -1,7 +1,7 @@
 """Observe local rendered links without following URLs or accepting remote requests."""
 
 from collections import Counter
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import posixpath
 from urllib.parse import unquote, urlsplit
 
@@ -395,3 +395,40 @@ def qualification_history_subjects(path, source, observation):
             'Review any remaining supported old workflows and the evidence retention requirement.',
             observation('UNKNOWN','The named release handoff does not establish every historical or current responsibility.')),
     },(*sorted(pins),*policies)
+
+def markdown_consumer_roles(repo, commit, target, parser, limit):
+    from collections import defaultdict
+    from cell_review import sha as sha_bytes
+    from invalidation import markdown_consumers
+    from js_measurement import verified_flow_parser, markdown_flow_roles
+    from snapshot import git, snapshot
+    parser=verified_flow_parser(parser); commit,tree,entries=snapshot(repo,commit)
+    exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
+    regular={e.path for e in entries if e.kind=='blob' and e.mode in REGULAR}
+    if target not in regular or PurePosixPath(target).suffix.lower()!='.md':
+        return dict(state='NOT_A_TRACKED_MARKDOWN_TARGET',observations=[])
+    evaluators=('tools/dex/invalidation.py','tools/dex/markdown_reference_evidence.py',
+                'tools/dex/js_measurement.py','tools/dex/flow_sensor.cjs')
+    if missing:=sorted(set(evaluators)-regular):
+        return dict(state='EVALUATOR_UNAVAILABLE',commit=commit,tree=tree,target=target,
+                    unavailableEvaluators=missing,observations=[],wholeAssessmentCarried=False)
+    state=dict(commit=commit,tree=tree,target=target,targetObject=exact[target],
+               evaluators={p:exact[p] for p in evaluators},parserSha256=sha_bytes(parser.read_bytes()),
+               positionUnit='GIT_LF_LINE_AND_ZERO_BASED_UTF16_COLUMNS',wholeAssessmentCarried=False,
+               limits='Parser comment positions only. Tool directives, material reads, dynamic paths and execution are not assessed.')
+    for name in evaluators:
+        actual=(Path(__file__).resolve().parents[2]/name).read_bytes()
+        if actual.replace(b'\r\n',b'\n')!=git(repo,'cat-file','blob',exact[name]['oid']).replace(b'\r\n',b'\n'):
+            return dict(state,state='EVALUATOR_MISMATCH',observations=[])
+    groups=defaultdict(list); total=0
+    def collect(path,line,start,end,text):
+        nonlocal total
+        total+=1
+        if total<=limit:
+            utf16=lambda n:len(text[:n].encode('utf-16-le'))//2
+            groups[path].append((line,utf16(start),utf16(end)))
+    candidates=markdown_consumers(repo,commit,target,exact,occurrence=collect)
+    prepared=markdown_flow_roles(repo,entries,groups,parser)
+    return dict(state,state='ADVISORY_ONLY',candidateSources=candidates,occurrences=total,omitted=max(0,total-limit),
+                observations=[dict(source=p,sourceObject=exact[p],range=span,classification=role)
+                              for p,spans,roles in prepared for span,role in zip(spans,roles,strict=True)])
