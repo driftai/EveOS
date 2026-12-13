@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import stat
+from subprocess import CalledProcessError
 
 from cell_review import HEX, read_bounded, sha, unique_fields
 from unittest_observations import sealed_unittest_summary
@@ -64,6 +65,43 @@ def _named_outcomes(repo, path, gate, witness):
                 assertionSensitivity=False, statementCoverage=False, wholeClauseCarried=False)
 
 
+def _written_name_correspondence(repo, head, named):
+    """Join written assertion candidates to sealed names, not executed source locations."""
+    from cell_review import canonical
+    from relationships import explicit_unittest_methods
+    from snapshot import blob_prefixes, snapshot
+
+    outcomes = named['outcomes']
+    targets = {}
+    for name in outcomes:
+        if match := re.fullmatch(r'(test_[A-Za-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_]*)\.(test[A-Za-z0-9_]*)', name):
+            module, cls, method = match.groups()
+            targets.setdefault(f'tools/dex/{module}.py', {})[(cls,method)] = name
+    if not targets or len(targets)>128:
+        return None
+    _, _, entries = snapshot(repo,head)
+    supported = [e for e in entries if e.path in targets and e.mode in ('100644','100755')]
+    sources = blob_prefixes(repo,supported,limit=256*1024,prefix_lines=None)
+    files, matched = [], 0
+    for entry in supported:
+        lines, _ = sources.get(entry.oid,(None,None))
+        if lines is None:
+            continue
+        methods = explicit_unittest_methods('\n'.join(lines))
+        multiplicity = Counter((cls,method) for cls,method,_ in methods)
+        rows = [(name,line,outcomes[name]) for cls,method,line in methods if multiplicity[cls,method]==1
+                and (name:=targets[entry.path].get((cls,method)))]
+        if not rows:
+            continue
+        matched += len(rows)
+        files.append(dict(path=entry.path,revision=entry.oid,mode=entry.mode,
+                          matchedCases=len(rows),outcomes=dict(Counter(outcome for _,_,outcome in rows)),
+                          nameLineOutcomeSha256=sha(canonical(rows))))
+    return dict(scope='SEALED_NAMES_MATCH_WRITTEN_ASSERTIONS', artifactSha256=named['artifactSha256'],
+                totalNames=len(outcomes),matchedNames=matched,unmatchedNames=len(outcomes)-matched,
+                files=files,sourceExecutionAttested=False,assertionSensitivity=False,wholeClauseCarried=False)
+
+
 def report_named_evidence(repo, head, path, gates, witness):
     from manifest_observations import asset_audit_receipt
     from unittest_observations import guardrail_named_cases
@@ -74,4 +112,10 @@ def report_named_evidence(repo, head, path, gates, witness):
         evidence['assetVersionAudit'] = audit
     if named := _named_outcomes(repo, path, dex, witness):
         evidence['namedDexOutcomes'] = named
+        try:
+            written = _written_name_correspondence(repo,head,named)
+        except (CalledProcessError, OSError, ValueError, RuntimeError):
+            written = None  # Optional correspondence must not remove a valid sealed outcome.
+        if written is not None:
+            evidence['writtenNamedCaseCorrespondence'] = written
     return evidence

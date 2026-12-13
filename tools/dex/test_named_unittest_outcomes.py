@@ -105,6 +105,39 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Nonstandard'):
             identify(Disguised())
 
+    def test_exact_written_join_abstains_on_wrong_paths_and_ambiguous_methods(self):
+        from named_unittest_evidence import _written_name_correspondence
+        from snapshot import git
+
+        with TemporaryDirectory() as work:
+            repo = Path(work)
+            git(repo,'init','-q')
+            git(repo,'config','user.name','Fixture')
+            git(repo,'config','user.email','fixture@example.invalid')
+            dex=repo/'tools/dex'; dex.mkdir(parents=True)
+            source='import unittest\nclass Cases(unittest.TestCase):\n'
+            (dex/'test_fixture.py').write_text(source +
+                '    def test_good(self): self.assertTrue(True)\n'
+                '    def test_later(self): self.assertEqual(1,1)\n'
+                '    def test_no_written_check(self): pass\n'
+                '    def test_duplicate(self): self.assertTrue(True)\n'
+                '    def test_duplicate(self): self.assertTrue(False)\n',encoding='utf8')
+            (dex/'helper.py').write_text(source+'    def test_good(self): self.assertTrue(True)\n',encoding='utf8')
+            git(repo,'add','--all')
+            git(repo,'commit','-qm','bounded fixture')
+            head=git(repo,'rev-parse','HEAD').decode().strip()
+            named=dict(artifactSha256='a'*64,outcomes={
+                'test_fixture.Cases.test_good':'PASS', 'test_fixture.Cases.test_later':'SKIPPED',
+                'test_fixture.Cases.test_no_written_check':'PASS', 'test_fixture.Cases.test_duplicate':'PASS',
+                'helper.Cases.test_good':'PASS', 'nested.test_fixture.Cases.test_good':'PASS'})
+            (dex/'test_fixture.py').write_text('unrelated dirty bytes',encoding='ascii')
+            joined=_written_name_correspondence(repo,head,named)
+            self.assertEqual((joined['totalNames'],joined['matchedNames'],joined['unmatchedNames']),(6,2,4))
+            self.assertEqual(joined['files'][0]['path'],'tools/dex/test_fixture.py')
+            self.assertEqual(joined['files'][0]['outcomes'],{'PASS':1,'SKIPPED':1})
+            self.assertFalse(joined['sourceExecutionAttested'])
+            self.assertFalse(joined['assertionSensitivity'])
+
     def test_reader_binds_profile_namespace_digest_and_terminal_population(self):
         from named_unittest_evidence import _named_outcomes
 
