@@ -1,5 +1,6 @@
 # Exact, bounded reader contracts of the existing configuration catalogs.
 import json
+from pathlib import PurePosixPath
 
 from cell_review import unique_fields
 from snapshot import git
@@ -55,6 +56,57 @@ _CATALOG_FIELDS = {
     ),
 }
 
+
+# This rule records the exact consumer revision against which its scope was reviewed.
+# A changed consumer returns to semantic review even when its schema identifier is unchanged.
+CONSUMER_REVISIONS = {
+    'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
+    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
+}
+ROW_FIELDS = {
+    'tools/fixtures/catalog.json': ('fixtures',
+        'adapter capabilities cost count expected family id lane policy qualification'),
+    'tools/dex/qualification_observations.json': ('fixtures',
+        'collector compilerAnnotations dependencies dependencyPrefix entry gate marker scope sources statementPoints'),
+    'tools/qualification/eveos_qualification_manifest.v3.json': ('gates',
+        'category contracts dependsOn id legacyScript resources script sourcePatterns'),
+}
+def catalog_consumer_pins(path, owner):
+    if path == 'tools/fixtures/catalog.json':
+        pins = _CATALOG_EXECUTION[path][3]
+        return pins if pins[0][0] == owner else ()
+    return ((owner, CONSUMER_REVISIONS[owner]),)
+
+
+def catalog_rule(path, definition, documents, exact):
+    owner,schema,keys,role=definition
+    lines=documents.get(path)
+    consumer=documents.get(owner)
+    pins=catalog_consumer_pins(path,owner)
+    if (not lines or not consumer or not pins or any(exact.get(p,{}).get('oid')!=oid for p,oid in pins)
+            or PurePosixPath(path).name not in '\n'.join(consumer)):
+        return None
+    try:
+        raw=json.loads('\n'.join(lines),object_pairs_hook=unique_fields)
+    except (ValueError,TypeError):
+        return None
+    if not isinstance(raw,dict) or set(raw)!=set(keys)|{'schema'} or raw['schema']!=schema:
+        return None
+    if not all(raw[field] for field in keys):
+        return None
+    field,allowed=ROW_FIELDS[path]
+    records=raw[field]
+    if isinstance(records,dict):
+        records=list(records.values())
+    if not isinstance(records,list) or not all(isinstance(row,dict) and row and row.keys()<=set(allowed.split())
+                                               for row in records):
+        return None
+    inputs=tuple(p for p,_ in pins)
+    if path=='tools/fixtures/catalog.json':
+        if any(exact[p].get('mode')!='100644' for p in inputs):
+            return None
+        inputs=(*inputs,POLICY)
+    return owner,role,keys,inputs
 
 def policy_available(source):
     from cohort_populations import PopulationEvaluatorUnavailable

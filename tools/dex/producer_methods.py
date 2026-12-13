@@ -4,6 +4,7 @@ import json
 from pathlib import PurePosixPath
 
 from advisory_health import CANDIDATE_GROUP_CLAUSES, MEASURES
+from catalog_observations import CONSUMER_REVISIONS, POLICY as CATALOG_POLICY, catalog_rule, policy_available
 from cell_review import CLAUSES, require, unique_fields
 from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope, registered_route_premises
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
@@ -16,21 +17,6 @@ from snapshot import blob_prefixes, git
 from clause_evidence import written_test_vitality_subjects
 POLICY = 'tools/dex/producer_methods.py'
 DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py','tools/dex/relationships.py')
-# This rule records the exact consumer revision against which its scope was reviewed.
-# A changed consumer returns to semantic review even when its schema identifier is unchanged.
-CONSUMER_REVISIONS = {
-    'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
-    'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
-    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
-}
-ROW_FIELDS = {
-    'tools/fixtures/catalog.json': ('fixtures',
-        'adapter capabilities cost count expected family id lane policy qualification'),
-    'tools/dex/qualification_observations.json': ('fixtures',
-        'collector compilerAnnotations dependencies dependencyPrefix entry gate marker scope sources statementPoints'),
-    'tools/qualification/eveos_qualification_manifest.v3.json': ('gates',
-        'category contracts dependsOn id legacyScript resources script sourcePatterns'),
-}
 CATALOGS = {
     'tools/fixtures/catalog.json': (
         'tools/fixtures/run.py',1,('families','fixtures','profiles'),'native fixture registration and execution profiles'),
@@ -69,30 +55,6 @@ def proposed(path, kind, *extra, subjects=None):
                 subjects={key:dict(path=owner,contract=contract) for key,(owner,contract,_) in subjects.items()},
                 observations={key:item for key,(_,_,item) in subjects.items()})
 
-def catalog_rule(path, definition, documents, exact):
-    owner,schema,keys,role=definition
-    lines=documents.get(path)
-    consumer=documents.get(owner)
-    if (not lines or not consumer or exact.get(owner,{}).get('oid')!=CONSUMER_REVISIONS[owner]
-            or PurePosixPath(path).name not in '\n'.join(consumer)):
-        return None
-    try:
-        raw=json.loads('\n'.join(lines),object_pairs_hook=unique_fields)
-    except (ValueError,TypeError):
-        return None
-    if not isinstance(raw,dict) or set(raw)!=set(keys)|{'schema'} or raw['schema']!=schema:
-        return None
-    if not all(raw[field] for field in keys):
-        return None
-    field,allowed=ROW_FIELDS[path]
-    records=raw[field]
-    if isinstance(records,dict):
-        records=list(records.values())
-    if not isinstance(records,list) or not all(isinstance(row,dict) and row and row.keys()<=set(allowed.split())
-                                               for row in records):
-        return None
-    return owner,role,keys
-
 def load_documents(view):
     return json.loads(view.artifact('documentation-file-links.json'),object_pairs_hook=unique_fields)
 
@@ -107,7 +69,8 @@ class ProducerMethods:
         read=blob_prefixes(source.arguments[0],entries,limit=256*1024,prefix_lines=None)
         documents={entry.path:read.get(entry.oid,(None,))[0] for entry in entries}
         self.catalogs={path:rule for path,definition in CATALOGS.items()
-                       if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None}
+                       if (rule:=catalog_rule(path,definition,documents,source.exact)) is not None
+                       and (CATALOG_POLICY not in rule[3] or policy_available(source))}
         self.declarations=source.asset_manifest
         self.documents=load_documents(view)
         self.incoming_documents=defaultdict(set)
@@ -129,8 +92,8 @@ class ProducerMethods:
                 observation(size['result'],f"{size['lines']} physical lines, with a limit of {size['limit']}."))
         known=self.catalogs.get(path)
         if known:
-            owner,role,keys=known
-            owners.append(owner)
+            owner,role,keys,inputs=known
+            owners.extend(inputs)
             subjects['declared-responsibilities']=(path,'Check that every top-level group has a role within one declared catalog.',
                 observation('PASS',f"The schema and all top-level groups ({', '.join(keys)}) implement {role}."))
             subjects['consumer-boundary']=(owner,'Check division of labor between the data artifact and its loader.',
@@ -195,8 +158,8 @@ class ProducerMethods:
         path=row['path']
         known=self.catalogs.get(path)
         if known:
-            owner,role,_=known
-            return proposed(path,'categorization',owner,subjects={
+            owner,role,_,inputs=known
+            return proposed(path,'categorization',*inputs,subjects={
                 'declared-json-format':(path,'Classify the entire strict JSON document according to its declared schema.',
                     observation('PASS','The document is configuration data for one native catalog schema.')),
                 'declared-catalog-consumer':(owner,'Verify the registered catalog consumer and the functional scope of its groups.',

@@ -16,7 +16,8 @@ from ledger import seed, transition
 from manifest_observations import (ASSET_ASSEMBLY, ASSET_OWNER, CHUNK_ASSEMBLY, CHUNK_LOADER, CHUNK_START, ENTRY_PAGE,
                                    POLICY as MANIFEST_POLICY, READERS, STYLES_START, boot_population, declarations)
 from producer_batches import EVALUATOR, execute
-from producer_methods import CATALOGS, CONSUMER_REVISIONS, POLICY, ProducerMethods, catalog_rule
+from producer_methods import CATALOGS, POLICY, ProducerMethods, catalog_rule
+from catalog_observations import catalog_consumer_pins
 from review_pack_measurement import ANALYZER_FILES
 from runtime_statement_evidence import COLLECTOR, PYTHON, acquire
 from scorecard import SIZE_POLICY, run
@@ -117,14 +118,12 @@ class ProducerScopeRulesTest(unittest.TestCase):
         owner=rule[0]
         body=dict(schema=1,families={'storage':'definition'},fixtures=[{'id':'storage.example'}],profiles={'all':['storage.example']})
         documents={path:[json.dumps(body)],owner:['catalog.json']}
-        exact={owner:{'oid':CONSUMER_REVISIONS[owner]}}
-        self.assertIsNotNone(catalog_rule(path,rule,documents,exact))
-        body['fixtures'][0]['unreviewedResponsibility']=True
-        documents[path]=[json.dumps(body)]
-        self.assertIsNone(catalog_rule(path,rule,documents,exact))
-        exact[owner]['oid']='0'*40
-        del body['fixtures'][0]['unreviewedResponsibility']
-        documents[path]=[json.dumps(body)]
+        exact={p:dict(mode='100644',oid=oid) for p,oid in catalog_consumer_pins(path,owner)}
+        self.assertEqual(set(catalog_rule(path,rule,documents,exact)[3]),{*exact,'tools/dex/catalog_observations.py'})
+        for anchor in exact:
+            with self.subTest(anchor=anchor):
+                self.assertIsNone(catalog_rule(path,rule,documents,{**exact,anchor:dict(mode='100644',oid='0'*40)}))
+        body['fixtures'][0]['unreviewedResponsibility']=True; documents[path]=[json.dumps(body)]
         self.assertIsNone(catalog_rule(path,rule,documents,exact))
 
     def test_literal_manifest_roles_follow_registered_owners_across_source_edits(self):
@@ -191,8 +190,8 @@ class ProducerBatchTest(unittest.TestCase):
         self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
         source=Path(__file__).resolve().parents[2]
         for path in (*('tools/dex/'+name for name in METHODS),*PACKET_POLICY,POPULATIONS,POLICY,EVALUATOR,SIZE_POLICY,MANIFEST_POLICY,
-                     'tools/dex/catalog_observations.py','tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/catalog.json'):
-            fixture.write(path,git(source,'show',CONSUMER_REVISIONS.get(path,'HEAD:'+path)) if path.startswith('tools/fixtures/') else (source/path).read_bytes())
+                     'tools/dex/catalog_observations.py','tools/dex/documentation_observations.py','tools/dex/snapshot.py','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json'):
+            fixture.write(path,(source/path).read_bytes())
         manifest=dict(schema='eveos.qualification-manifest.v3',gates=[dict(id='fixture-gate')])
         fixture.write(RELEASE_MANIFEST,canonical(manifest))
         fixture.git('add','tools')
@@ -306,7 +305,7 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertTrue(completed['complete'])
         self.assertEqual(completed['obligationsStillMissing'],0)
         self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
-        expected={p for p,(owner,*_) in CATALOGS.items() if p!=RELEASE_MANIFEST and git(self.repo,'rev-parse','HEAD:'+owner).decode().strip()==CONSUMER_REVISIONS[owner]}
+        expected={p for p,(owner,*_) in CATALOGS.items() if p!=RELEASE_MANIFEST and all(git(self.repo,'rev-parse','HEAD:'+dep).decode().strip()==oid for dep,oid in catalog_consumer_pins(p,owner))}
         for kind in ('categorization','structural-hygiene'):
             ready={cell['path'] for row in completed['packets'] for cell in
                    json.loads((self.output/row['path']/'packet.json').read_bytes())['cells']
