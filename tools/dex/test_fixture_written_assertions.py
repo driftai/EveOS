@@ -95,3 +95,33 @@ class Scenario(unittest.TestCase):
                   raw+b'\n'+cases[0],raw.replace(cases[1],b'interposed\n'+cases[1]))
         for bad in variants:
             self.assertEqual(sealed_unittest_names(bad,'__main__.CatalogTests',names),())
+
+
+    def test_named_cases_attach_only_after_affected_selection_attestation(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from cell_review import canonical
+        from qualification_evidence import parse_report
+
+        head,tree='1'*40,'2'*40
+        report=canonical(dict(schema='eveos.timed-qualification.v3',profile='affected',
+            status='PASS',releaseEligible=False,inputSourceStable=True,
+            inputSourceMaterial=dict(head=head,tree=tree,status=[],workingChanges={}),
+            gates=[dict(gate='guardrails'),dict(gate='dex-contracts',commandEvidence={})]))
+        cases=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',caseNames=['test_a'])
+        for attestation in ('VERIFIED_AFFECTED_SELECTION','UNVERIFIED_AFFECTED_SELECTION'):
+            with (patch('qualification_evidence.git',return_value=b'{"gates":[]}'),
+                  patch('role_obligations.recorded_affected_dex_gate',return_value={'recordedOutcome':'EXECUTED_PASS'}),
+                  patch('role_obligations.affected_dex_command',return_value=dict(selectionAttestation=attestation)),
+                  patch('manifest_observations.asset_audit_receipt',return_value=None),
+                  patch('unittest_observations.catalog_guardrail_cases',return_value=cases) as read):
+                engineering={}
+                parse_report(Path('.'),dict(commit=head,tree=tree),report,engineering=engineering,
+                             report_path=Path('report.json'))
+                result,=engineering.values()
+                if attestation=='VERIFIED_AFFECTED_SELECTION':
+                    self.assertEqual(result['fixtureCatalogCases'],cases)
+                    read.assert_called_once()
+                else:
+                    self.assertNotIn('fixtureCatalogCases',result)
+                    read.assert_not_called()
