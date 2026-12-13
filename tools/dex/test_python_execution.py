@@ -14,6 +14,23 @@ from snapshot import Entry
 
 
 class PythonExecutionLinks(unittest.TestCase):
+    def test_named_artifact_seal_is_optional_and_bounded(self):
+        import sys
+        qualification = Path(__file__).resolve().parents[1]/'qualification'
+        with patch.object(sys, 'path', [str(qualification), *sys.path]):
+            from eveos_timed_qualification_execution import seal_named_unittest_artifact
+
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            path = directory/'dex-named-unittest-outcomes.json'
+            self.assertIsNone(seal_named_unittest_artifact(directory))
+            raw = b'{"schema":"sample-not-validated-here"}'
+            path.write_bytes(raw)
+            self.assertEqual(seal_named_unittest_artifact(directory),
+                             dict(name=path.name, bytes=len(raw), sha256=sha(raw)))
+            path.write_bytes(b'x'*(1024*1024+1))
+            self.assertIsNone(seal_named_unittest_artifact(directory))
+
     def test_optional_gate_observer_never_calls_untrusted_identity_overrides(self):
         import sys
         from runtime_python_trace import completed_named_outcomes

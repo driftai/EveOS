@@ -76,6 +76,20 @@ def optional_unittest_result_type(limit):
     return QualificationResult
 
 
+def seal_named_unittest_artifact(directory):
+    """Bind optional bytes in the already-owned child directory, not their meaning."""
+    name, limit = 'dex-named-unittest-outcomes.json', 1024 * 1024
+    path = (directory / name).absolute()
+    try:
+        if path.resolve(strict=True) != path or not path.is_file():
+            return None
+        with path.open('rb') as stream:
+            raw = stream.read(limit + 1)
+    except (OSError, RuntimeError):
+        return None
+    return dict(name=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()) if 0 < len(raw) <= limit else None
+
+
 def clock(seconds):
     seconds = max(0, round(seconds))
     return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'
