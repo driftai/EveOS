@@ -37,15 +37,29 @@ class ScriptSources(HTMLParser):
         super().__init__()
         self.sources = []
         self.inert = []
+        self.unsupported = False
         self.feed('\n'.join(lines))
         self.close()
+        # Do not infer a repository route through URL resolution or platform aliases.
+        paths = {p for p,_ in self.sources if p}
+        if self.unsupported or len(paths)!=len({p.casefold() for p in paths}):
+            self.unsupported = True
+            self.sources = [(p,False) for p,_ in self.sources]
 
     def handle_starttag(self, tag, attrs):
         if tag in INERT_SCRIPT_PARENTS:
             self.inert.append(tag)
-        if tag=='script' and not self.inert:
+        if self.inert:
+            return
+        if tag=='base' and any(key=='href' for key,_ in attrs):
+            self.unsupported = True
+        if tag=='script':
             valid = len(attrs)==1 and attrs[0][0]=='src'
             sources = [(value.split('?',1)[0],valid) for key,value in attrs if key=='src' and value]
+            for path,_ in sources:
+                if not re.fullmatch(r'[A-Za-z0-9_./-]+',path) or any(
+                        part.endswith('.') or not part for part in path.split('/')):
+                    self.unsupported = True
             self.sources.extend(sources or [(None,False)])
 
     def handle_endtag(self, tag):
@@ -94,10 +108,10 @@ def assembly_positions(scripts, documents):
                    and row[0] is not None and declaration_lines(documents.get(path))==grammar}
 
 
-def declarations(exact, documents):
+def declarations(exact, documents, *, scripts=None):
     if not documents.get(ENTRY_PAGE):
         return {}
-    scripts = ScriptSources(documents[ENTRY_PAGE]).sources
+    scripts = ScriptSources(documents[ENTRY_PAGE]).sources if scripts is None else scripts
     counts,indexes = assembly_positions(scripts,documents)
     if ASSET_OWNER not in indexes:
         return {}
@@ -124,10 +138,10 @@ def declarations(exact, documents):
     return observed
 
 
-def boot_population(exact, documents, known):
+def boot_population(exact, documents, known, *, registered=None):
     """Establish literal peer ownership within the inline-free assembly segment."""
     if not documents.get(ENTRY_PAGE): return {}
-    registered = ScriptSources(documents[ENTRY_PAGE]).sources
+    registered = ScriptSources(documents[ENTRY_PAGE]).sources if registered is None else registered
     slots,indexes = assembly_positions(registered,documents)
     if ASSET_OWNER not in indexes:
         return {}
@@ -183,37 +197,6 @@ def boot_population(exact, documents, known):
                 peerDeclarations=len(declarations),readers=readers)
 
 
-def written_placement_subjects(path, groups, source, view, make_observation, producer_policy):
-    """Expose verified positional prerequisites for bounded duplicate candidates, not substitutability."""
-    from cohort_packet import ROLE_EVIDENCE_LIMIT
-
-    if not groups or not hasattr(source,'asset_inventory'):
-        return {},()
-    boot = source.asset_inventory[1]
-    reader = boot.get('readers',{}).get('script-chunk')
-    if not reader or boot['opaque']:
-        return {},()
-    early,later = boot['earlyScripts'],boot['laterScripts']
-    if path not in early and path not in later:
-        return {},()
-    peers = {view.rows[cid]['path'] for group in groups for cid in group['members']}
-    pairs = [(path,peer) if path in early else (peer,path) for peer in sorted(peers)
-             if peer in (later if path in early else early)]
-    dependencies={POLICY,ENTRY_PAGE,ASSET_OWNER,reader,path,producer_policy,*boot['dependencies']}
-    subjects={}
-    for number,(first,second) in enumerate(pairs[:8],1):
-        inputs=dependencies|{first,second}
-        if len(inputs)>ROLE_EVIDENCE_LIMIT:
-            break
-        dependencies=inputs
-        subjects[f'written-placement-{number}']=(ENTRY_PAGE,
-            f'Placement pair {number}: compare the direct script tag with the pinned later manifest-loader route.',
-            make_observation('PASS',f'{first} appears as direct script entry {early[first]}; '
-                f'{second} is declared in {later[second]} for the later {reader} route. '
-                'The later route cannot supply the earlier position; actual execution, caller needs and other routes are separate.'))
-    return subjects,tuple(sorted(dependencies)) if subjects else ()
-
-
 def asset_reader_boundary(known, population):
     reader=population['readers'].get(known['kind'])
     overlap={asset:population['assetOwners'][asset] for asset in known['assets'] if asset in population['assetOwners']}
@@ -230,13 +213,14 @@ def inventory(repo, entries, exact, *, include_boot=False):
     lines = text.get(entry.oid,(None,))[0]
     if lines is None:
         return ({},{}) if include_boot else {}
-    declared = {path for path,_ in ScriptSources(lines).sources if path is not None}
+    scripts = ScriptSources(lines).sources
+    declared = {path for path,_ in scripts if path is not None}
     inputs = [index[path] for path in sorted(declared & index.keys()) if path.endswith(('.js','.mjs'))]
     values = blob_prefixes(repo,inputs,limit=cap,prefix_lines=None)
     documents = {row.path:values.get(row.oid,(None,))[0] for row in inputs}
     documents[ENTRY_PAGE]=lines
-    known = declarations(exact,documents)
-    return (known,boot_population(exact,documents,known)) if include_boot else known
+    known = declarations(exact,documents,scripts=scripts)
+    return (known,boot_population(exact,documents,known,registered=scripts)) if include_boot else known
 
 
 def asset_use_candidates(path, exact, known, boot):
@@ -246,11 +230,14 @@ def asset_use_candidates(path, exact, known, boot):
         if path not in assets or path not in exact:
             continue
         reader=boot.get('readers',{}).get(declaration['kind'])
-        dependencies=(ENTRY_PAGE,owner,*declaration['owners'],POLICY)+((reader,) if reader else ())
+        dependencies={ENTRY_PAGE,owner,*declaration['owners'],POLICY,*boot.get('dependencies',())}
+        if reader:
+            dependencies.add(reader)
         yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
                    bootPage=ENTRY_PAGE,declaration=owner,ordinal=assets.index(path)+1,reader=reader,
                    duplicateDeclaredOwners=boot.get('assetOwners',{}).get(path,[]),
-                   dependencies={item:exact[item] for item in dependencies},
+                   ownershipPopulation='OPAQUE' if boot.get('opaque') else 'LITERAL_PEERS' if boot.get('dependencies') else 'UNKNOWN',
+                   dependencies={item:exact[item] for item in sorted(dependencies)},
                    runtimeLoadingEstablished=False,wholeClauseCarried=False)
     reader=boot.get('readers',{}).get('script-chunk')
     mixed=boot.get('laterScripts',{}).get(path)
@@ -259,7 +246,7 @@ def asset_use_candidates(path, exact, known, boot):
         dependencies={path,ENTRY_PAGE,mixed,CHUNK_LOADER,ASSET_OWNER,POLICY,reader,*boot['dependencies']}
         yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
                    bootPage=ENTRY_PAGE,declaration=mixed,ordinal=assets.index(path)+1,reader=reader,
-                   declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET',duplicateDeclaredOwners=[],
+                   declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET',duplicateDeclaredOwners=[],ownershipPopulation='LITERAL_PEERS',
                    dependencies={item:exact[item] for item in sorted(dependencies)},
                    runtimeLoadingEstablished=False,wholeClauseCarried=False)
 
@@ -337,8 +324,11 @@ def checked_vm_evaluation(raw, objects, page):
     parts = {path for path in objects if VM_PART.fullmatch(path)}
     require(len(names)==len(set(names)) and tuple(names[-3:])==VM_TAIL and set(names[:-3])==parts
             and all(objects.get(path)==oid for path,oid in rows),'Native manifest VM source identity or population differs')
-    written = [path for path,valid in ScriptSources(page).sources if valid and path in parts]
-    state = ('DIFFERENT_WRITTEN_POPULATION' if len(written)!=len(parts) or set(written)!=parts else
+    parsed = ScriptSources(page)
+    written = [path for path,valid in parsed.sources if valid and path in parts]
+    ambiguous = parsed.unsupported or any(p in parts and not valid for p,valid in parsed.sources)
+    state = ('UNSUPPORTED_WRITTEN_REGISTRATION' if ambiguous else
+             'DIFFERENT_WRITTEN_POPULATION' if len(written)!=len(parts) or set(written)!=parts else
              'MATCH' if names[:-3]==written else 'DIFFERENT_WRITTEN_ORDER')
     return dict(scope='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY',binding='EXACT_EVALUATED_GIT_BLOB',
                 orderedSources=[dict(path=path,revision=oid) for path,oid in rows],

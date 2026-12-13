@@ -53,3 +53,21 @@ It does not infer missing dynamic or semantic relationships, execute user code,
 or change existing hooks. Explicit budget overflow fails rather than pretending
 coverage is complete. Deep semantic discovery, impact proof and mandatory
 admission remain future work. Existing 450/440-line and publication guards stay.
+
+## Written boot registration changes
+
+Run `py -3.12 -B tools/dex/dex.py compare-advisory --repo . --scorecard NEW --ref NEW_COMMIT --prior-scorecard OLD --prior-ref OLD_COMMIT`
+with verified scorecards from related commits and the successor evaluators installed.
+Inspect `writtenBootRegistrationContinuity` alongside the reassessment queue.
+The predecessor needs a complete, unambiguous roster of tracked parts and assembly owners.
+
+- `findings` compares each original registration to its assembly boundary.
+  Losing the tracked page reopens the surviving registrations.
+- `orderChanges` gives one crossing witness per affected surviving registration.
+  Ranks compare common plain registrations only. Absolute ordinal shifts alone do not count.
+- `successorAdditions` compares new tracked script parts and new page references independently
+  of the old denominator. New parts without tags and references without tracked parts need review.
+
+The parser accepts plain local paths with optional queries. Base URLs, noncanonical paths
+and conflicting case variants withhold page attribution. An unsupported page cannot prove removal.
+An audit VM source list remains separate from page correspondence, browser execution and admission.
