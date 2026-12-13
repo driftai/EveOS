@@ -20,6 +20,62 @@ RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
 
+def optional_unittest_result_type(limit):
+    """Observe standard result callbacks without changing the test runner's disposition."""
+    from inspect import getattr_static
+    from unittest import FunctionTestCase, TestCase, TextTestResult
+
+    class QualificationResult(TextTestResult):
+        def __init__(self, *args, **kw):
+            super().__init__(*args, **kw)
+            self.started, self.passed, self._entries = [], [], {}
+            self.evidence_invalid = False
+
+        def _observe(self, case, start=False):
+            if self.evidence_invalid:
+                return None
+            try:
+                owner = FunctionTestCase if isinstance(case, FunctionTestCase) else TestCase
+                if getattr_static(case, 'id', None) is not owner.id:
+                    raise ValueError('Nonstandard testcase identity')
+                name = owner.id(case)
+                if start:
+                    if len(self._entries) >= limit or id(case) in self._entries:
+                        raise ValueError('Duplicate or unbounded testcase identity')
+                    self._entries[id(case)] = case, name
+                    self.started.append(name)
+                else:
+                    original, expected = self._entries[id(case)]
+                    if original is not case or name != expected:
+                        raise ValueError('Testcase identity changed after start')
+                return name
+            except Exception:  # Only optional evidence collection; never catch the unittest callback.
+                self.evidence_invalid = True
+                return None
+
+        def evidence_case_id(self, case):
+            return self._entries[id(case)][1]
+
+        def startTest(self, case):
+            self._observe(case, start=True)
+            super().startTest(case)
+
+        def addSuccess(self, case):
+            if (name := self._observe(case)) is not None:
+                self.passed.append(name)
+            super().addSuccess(case)
+
+        def addSkip(self, case, reason):
+            self._observe(case)
+            super().addSkip(case, reason)
+
+        def addExpectedFailure(self, case, error):
+            self._observe(case)
+            super().addExpectedFailure(case, error)
+
+    return QualificationResult
+
+
 def clock(seconds):
     seconds = max(0, round(seconds))
     return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'

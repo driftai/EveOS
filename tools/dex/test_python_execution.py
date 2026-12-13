@@ -14,6 +14,104 @@ from snapshot import Entry
 
 
 class PythonExecutionLinks(unittest.TestCase):
+    def test_optional_gate_observer_never_calls_untrusted_identity_overrides(self):
+        import sys
+        from runtime_python_trace import completed_named_outcomes
+        qualification = Path(__file__).resolve().parents[1]/'qualification'
+        with patch.object(sys, 'path', [str(qualification), *sys.path]):
+            from eveos_timed_qualification_execution import optional_unittest_result_type
+
+        class CustomIdentity(unittest.TestCase):
+            calls = 0
+
+            def id(self):
+                type(self).calls += 1
+                raise RuntimeError('synthetic custom method must not be called')
+
+            def test_legitimate(self):
+                self.assertTrue(True)
+
+        class ChangedIdentity(unittest.TestCase):
+            def test_legitimate(self):
+                self._testMethodName = 'test_changed_during_execution'
+
+        class Ordinary(unittest.TestCase):
+            def test_legitimate(self):
+                self.assertTrue(True)
+
+        for test, valid in ((Ordinary, True), (CustomIdentity, False), (ChangedIdentity, False)):
+            case = test('test_legitimate')
+            expected = [unittest.TestCase.id(case)]
+            result = unittest.TextTestRunner(stream=io.StringIO(),
+                resultclass=optional_unittest_result_type(32)).run(unittest.TestSuite([case]))
+            self.assertTrue(result.wasSuccessful())
+            self.assertEqual(result.testsRun, 1)
+            self.assertEqual(completed_named_outcomes(expected, result), dict.fromkeys(expected,'PASS') if valid else None)
+        self.assertEqual(CustomIdentity.calls, 0)
+
+        class FormerSkip(unittest.TestCase):
+            @unittest.skip('synthetic')
+            def test_skipped(self):
+                self.fail('not entered')
+
+        class Later(unittest.TestCase):
+            def test_other_case(self):
+                FormerSkip.id = CustomIdentity.id
+
+        suite = unittest.TestSuite([FormerSkip('test_skipped'), Later('test_other_case')])
+        names = [unittest.TestCase.id(case) for case in suite]
+        result = unittest.TextTestRunner(stream=io.StringIO(),
+            resultclass=optional_unittest_result_type(32)).run(suite)
+        self.assertTrue(result.wasSuccessful())
+        self.assertEqual(completed_named_outcomes(names, result), {names[0]: 'SKIPPED', names[1]: 'PASS'})
+        self.assertEqual(CustomIdentity.calls, 0)
+
+    def test_named_completion_excludes_skipped_and_expected_failure(self):
+        from runtime_python_trace import ObservedResult, completed_named_outcomes, discovery_ids
+
+        class Cases(unittest.TestCase):
+            def test_pass(self):
+                self.assertTrue(True)
+
+            @unittest.skip('synthetic skip')
+            def test_skip(self):
+                self.fail('not entered')
+
+            @unittest.expectedFailure
+            def test_expected(self):
+                self.fail('expected')
+
+        suite = unittest.TestLoader().loadTestsFromTestCase(Cases)
+        names = list(discovery_ids(suite))
+        result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=ObservedResult).run(suite)
+        states = completed_named_outcomes(names, result)
+        self.assertEqual(list(states.values()), ['EXPECTED_FAILURE', 'PASS', 'SKIPPED'])
+        result.passed.append(result.passed[0])
+        self.assertIsNone(completed_named_outcomes(names, result))
+
+    def test_named_completion_abstains_after_setup_or_cleanup_failure(self):
+        from runtime_python_trace import ObservedResult, completed_named_outcomes, discovery_ids
+
+        class BrokenSetup(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise RuntimeError('synthetic fixture setup failure')
+
+            def test_never_started(self):
+                self.fail('not entered')
+
+        class BrokenCleanup(unittest.TestCase):
+            def test_body_passes(self):
+                self.addCleanup(self.fail,'synthetic cleanup failure')
+
+        load = unittest.TestLoader().loadTestsFromTestCase
+        suite = unittest.TestSuite([load(BrokenSetup), load(BrokenCleanup)])
+        names = list(discovery_ids(suite))
+        result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=ObservedResult).run(suite)
+        self.assertFalse(result.wasSuccessful())
+        self.assertEqual(result.passed, [])
+        self.assertIsNone(completed_named_outcomes(names, result))
+
     def test_discovery_refuses_an_alias_even_if_it_would_be_unique(self):
         from runtime_python_trace import discovery_ids
 
