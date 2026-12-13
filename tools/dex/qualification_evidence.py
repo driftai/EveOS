@@ -98,6 +98,8 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
         elif report_path and (outcome:=recorded_affected_index_gate(repo,head,report,report_path)):
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
+    if fixture_logs:
+        captures={name:pair for name,pair in captures.items() if not fixture_logs[1].get(pair[0],{}).get('state','').startswith('CONTRADICTED_')}
     return observed,captures,report['profile'],seconds
 def gate_results(repo, ledger, binding, *, engineering=None, fixture_logs=None):
     path,pin=binding
@@ -211,8 +213,8 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     require(not git(repo,'status','--porcelain'),'Qualification binding requires a clean source checkout')
     exact=regular(entries)
     cells={row['path']:row for row in ledger['records'] if row['state']=='active'}
-    gates,captures,_,_=gate_results(repo,ledger,(report,report_sha256))
     policies=catalog(repo,ledger['commit'])
+    gates,captures,_,_=gate_results(repo,ledger,(report,report_sha256),fixture_logs=(policies,{}))
     require(captures and captures.keys()<=policies.keys(),'No registered qualification captures')
     root=capture_root.resolve(strict=True)
     output=external(out,repo)

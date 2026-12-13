@@ -28,6 +28,7 @@ class FixtureLogEvidenceTests(unittest.TestCase):
         self.policy={'sample':dict(collector='python',sources=['subject.py'],gate='example',marker='EXAMPLE_PASS',
                                    entry='fixture.py',scope='Bound fixture scope')}
         self.ledger=dict(commit='1'*40,tree='2'*40)
+        self.manifest=canonical(dict(gates=[dict(id='example',script='smoke:example',legacyScript='smoke:example')]))
 
     def reopen(self, **change):
         data=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',status='PASS',
@@ -36,8 +37,7 @@ class FixtureLogEvidenceTests(unittest.TestCase):
         raw=canonical(data)
         self.report.write_bytes(raw)
         source=SimpleNamespace(path='subject.py',kind='blob',mode='100644',oid='3'*40)
-        manifest=canonical(dict(gates=[dict(id='example',script='smoke:example',legacyScript='smoke:example')]))
-        with patch('qualification_evidence.git',return_value=manifest), \
+        with patch('qualification_evidence.git',return_value=self.manifest), \
              patch('qualification_evidence.catalog',return_value=self.policy), \
              patch('qualification_evidence.registered_dependencies',return_value={'subject.py'}):
             rows,reports=contract_observations(self.repo,[source],self.ledger,[(self.report,sha(raw))])
@@ -118,3 +118,32 @@ class FixtureLogEvidenceTests(unittest.TestCase):
         self.assertEqual(fixture_contract_kind([*old,dict(profile='affected',
                          fixtureLogEvidence=dict(state='MATCHED_SEALED_GATE_LOG'))]),'VALIDATED_FIXTURE_CONTRACT')
         self.assertEqual(old[0]['fixtureLogEvidence']['state'],'CONTRADICTED_LOG_SEAL')
+
+    def test_known_log_contradiction_cannot_bind_capture_origin(self):
+        claim=dict(fixture='qualification:sample',qualificationCaptureSha256=self.pin)
+        for replacement in (dict(logSha256='d'*64),dict(qualificationCaptures=[])):
+            rows,reports=self.reopen(**replacement)
+            self.assertEqual(rows['subject.py'][0]['evidenceKind'],'REPORTED_FIXTURE_CONTRACT_ONLY')
+            with self.assertRaisesRegex(ValueError,'exact passing gate'):
+                verify_origin(claim,next(iter(reports.values())),self.policy)
+        # Missing modern logs do not become established log proof; the historical
+        # path still independently verifies actual capture bytes and populations.
+        rows,reports=self.reopen(logSha256=None)
+        self.assertEqual(rows['subject.py'][0]['evidenceKind'],'REPORTED_FIXTURE_CONTRACT_ONLY')
+        self.assertEqual(verify_origin(claim,next(iter(reports.values())),self.policy),'sample')
+
+    def test_bind_uses_the_same_log_guard_before_touching_capture_output(self):
+        from qualification_evidence import bind
+        _,reports=self.reopen(logSha256='d'*64)
+        pin,=reports
+        fake_entry=SimpleNamespace(path='subject.py',kind='blob',mode='100644',oid='3'*40)
+        destination=self.repo/'not-created'
+        def git(_repo, action, *_):
+            return self.manifest if action=='show' else b''
+        with patch('scorecard.exact_ledger',return_value=(dict(self.ledger,records=[]),[fake_entry],'1'*64)), \
+             patch('qualification_evidence.git',side_effect=git), \
+             patch('qualification_evidence.catalog',return_value=self.policy), \
+             self.assertRaisesRegex(ValueError,'No registered qualification captures'):
+            bind(self.repo,self.repo/'unused-ledger',self.repo/'unused-parser',self.report,pin,
+                 self.repo/'unused-capture',destination)
+        self.assertFalse(destination.exists())
