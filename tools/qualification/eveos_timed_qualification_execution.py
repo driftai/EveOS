@@ -25,7 +25,6 @@ def optional_unittest_result_type(limit):
     from inspect import getattr_static
     from unittest import TestCase, TextTestResult
     from weakref import ref
-
     class QualificationResult(TextTestResult):
         def __init__(self, *args, **kw):
             super().__init__(*args, **kw)
@@ -34,12 +33,13 @@ def optional_unittest_result_type(limit):
 
         @staticmethod
         def evidence_identity(case):
-            if (type(type(case)) is not type or getattr_static(case, 'id', None) is not TestCase.id
+            if (type(cls := type(case)) is not type or getattr_static(case, 'id', None) is not TestCase.id
                     or getattr_static(case, '__getattribute__', None) is not object.__getattribute__
-                    or getattr_static(case, '__getattr__', None) is not None
-                    or type(getattr_static(case, '_testMethodName', None)) is not str):
+                    or getattr_static(case, '__getattr__', None) is not None):
                 raise ValueError('Nonstandard testcase identity machinery')
-            return TestCase.id(case)
+            parts = cls.__module__, cls.__qualname__, getattr_static(case, '_testMethodName', None)
+            if any(type(part) is not str for part in parts): raise ValueError('Nonstandard testcase identity components')
+            return '.'.join(parts)
 
         def _observe(self, case, start=False):
             if self.evidence_invalid: return None

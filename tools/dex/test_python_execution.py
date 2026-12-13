@@ -109,6 +109,32 @@ class PythonExecutionLinks(unittest.TestCase):
             self.assertEqual(completed_named_outcomes(expected, result), dict.fromkeys(expected,'PASS') if valid else None)
         self.assertEqual(CustomIdentity.calls, 0)
 
+        class NonstandardComponent(str):
+            calls = 0
+
+            def __str__(self):
+                NonstandardComponent.calls += 1
+                return super().__str__()
+
+        class ComponentProbe(unittest.TestCase):
+            def test_legitimate(self):
+                self.assertTrue(True)
+
+        def run(case, **options):
+            NonstandardComponent.calls = 0
+            result = unittest.TextTestRunner(stream=io.StringIO(), **options).run(case)
+            return result, NonstandardComponent.calls
+
+        for attribute in ('__module__', '__qualname__'):
+            with self.subTest(attribute=attribute):
+                Unusual = type('Unusual', (ComponentProbe,), {attribute: NonstandardComponent('unusual')})
+                stock, stock_calls = run(Unusual('test_legitimate'))
+                result, observed_calls = run(Unusual('test_legitimate'), resultclass=optional_unittest_result_type(32))
+                self.assertEqual((result.wasSuccessful(), result.testsRun, observed_calls),
+                                 (stock.wasSuccessful(), stock.testsRun, stock_calls))
+                self.assertTrue(result.evidence_invalid)
+                self.assertFalse(result.passed)
+
         class FormerSkip(unittest.TestCase):
             @unittest.skip('synthetic')
             def test_skipped(self):

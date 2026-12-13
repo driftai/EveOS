@@ -103,24 +103,29 @@ def _method_bindings(method, lookup, operands, guards, aliases):
             if bound and bound[0]=='symbol':
                 aliases[expr.lineno,expr.col_offset] = bound[1]
 
+    def simple_call(value):
+        return (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                and value.func.id not in {'exec', 'eval'} and not value.keywords
+                and all(isinstance(arg, ast.Constant) for arg in value.args))
+
     def parallel(stmt, env):
         # All right operands are evaluated before any left name is rebound.
         targets, values = stmt.targets[0].elts, stmt.value.elts
         if (len(targets)!=len(values) or len(values)>16
                 or any(not isinstance(t, ast.Name) or t.id in external for t in targets)):
             return {}
+        if any(not isinstance(value, (ast.Name, ast.Constant))
+               and not (simple_call(value) and not captured) for value in values):
+            return {}
         incoming = {}
         for target,value in zip(targets,values):
             if isinstance(value,ast.Name):
                 incoming[target.id] = read(value.id, value.lineno, env)
-            elif (isinstance(value,ast.Call) and isinstance(value.func,ast.Name) and not value.keywords
-                  and all(isinstance(arg,ast.Constant) for arg in value.args) and not captured):
+            elif simple_call(value):
                 target_site(value,env)
                 incoming[target.id] = ('reference',value)
-            elif isinstance(value,ast.Constant):
+            else:  # Validated constant.
                 incoming[target.id] = None
-            else:
-                return {}
         return incoming
 
     def walk(body, env, depth=0):
@@ -162,8 +167,7 @@ def _method_bindings(method, lookup, operands, guards, aliases):
                     bound = resolve(value.value.id+'.'+value.attr, value.lineno, env)
                 elif isinstance(value, ast.Call):
                     target_site(value, env)
-                    if not (isinstance(value.func, ast.Name) and value.func.id not in {'exec','eval'} and not value.keywords
-                            and all(isinstance(a, ast.Constant) for a in value.args)):
+                    if not simple_call(value):
                         env.clear()
                     else:
                         # A separate call can change an earlier object's contents,
@@ -184,10 +188,13 @@ def _method_bindings(method, lookup, operands, guards, aliases):
                 # path only if every handler terminates before the next check.
                 if stmt.orelse or any(not isinstance(h.body[-1],(ast.Return,ast.Raise)) for h in stmt.handlers):
                     normal = {}
-                if normal is None:
-                    return None
-                env = walk(stmt.finalbody, normal, depth+1)
-                if env is None:
+                if stmt.finalbody:
+                    # Finally also runs after exceptions and terminating paths.
+                    # Only bindings established inside it are common proof.
+                    env = walk(stmt.finalbody, {}, depth+1)
+                else:
+                    env = normal
+                if normal is None or env is None:
                     return None
             elif (isinstance(stmt, ast.FunctionDef) and not stmt.decorator_list and not stmt.args.defaults
                   and not any(stmt.args.kw_defaults) and not stmt.returns and not getattr(stmt,'type_params',())
