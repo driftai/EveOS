@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+from math import isfinite
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from eveos_qualification_manifest import ROOT, load_manifest, load_package, transitive_inventory, validate_manifest
 
@@ -44,7 +47,7 @@ def validate_registry(registry):
         if item.get('id') in ids: errors.append(f"duplicate invariant id: {item.get('id')}")
         ids.add(item.get('id'))
         if not item.get('authoritativeTests'): errors.append(f"invariant {item.get('id')} has no authoritative tests")
-        if not __import__('re').fullmatch(r'[0-9a-f]{40}', str(item.get('recoveryRef', ''))):
+        if not re.fullmatch(r'[0-9a-f]{40}', str(item.get('recoveryRef', ''))):
             errors.append(f"invariant {item.get('id')} recoveryRef must be a full Git SHA")
     return errors
 
@@ -79,39 +82,59 @@ def current_errors(registry=None, package=None, manifest=None, *, check_git=True
     return errors
 
 
-def receipt_errors(receipt, registry=None, manifest=None):
-    registry, manifest = registry or load_registry(), manifest or load_manifest()
-    entry = qualification_entry(registry)
-    expected_manifest = validate_manifest(manifest, load_package())['manifestIdentity']
-    errors = []
+def release_sample_errors(receipt, required_gates, manifest_identity):
+    """Classify benchmark input only; this does not verify a release or its current HEAD."""
+    if not isinstance(receipt, dict):
+        return ['receipt is not an object']
+    source = receipt.get('inputSourceMaterial')
+    source_bound = (isinstance(source, dict)
+                    and all(isinstance(source.get(k), str) and re.fullmatch('[0-9a-f]{40}', source[k])
+                            for k in ('head', 'tree'))
+                    and source.get('status') == [] and source.get('workingChanges') == {})
+    counts = tuple(receipt.get(k) for k in ('expectedGates', 'observedGates', 'executedChecks', 'reusedChecks'))
     checks = [
         (receipt.get('schema') == 'eveos.timed-qualification.v3', 'receipt schema is not v3'),
-        (receipt.get('qualificationScope') == 'full-release', 'receipt is not full-release scope'),
+        (receipt.get('profile') in ('verify', 'release') and receipt.get('qualificationScope') == 'full-release',
+         'receipt is not full-release scope'),
         (receipt.get('status') == 'PASS' and receipt.get('releaseEligible') is True, 'receipt is not release eligible'),
-        (receipt.get('dependencyClosureComplete') is True, 'dependency closure is incomplete'),
+        (receipt.get('dependencyClosureComplete') is True and receipt.get('skippedChecks') == [],
+         'dependency closure is incomplete'),
         (receipt.get('dynamicResultsCached') is False, 'dynamic results were cached'),
-        (receipt.get('reusedChecks', 0) == 0, 'release receipt contains reused checks'),
-        (receipt.get('observedGates') == receipt.get('expectedGates') == entry['requiredObligations'],
-         'receipt does not contain every required obligation'),
-        (receipt.get('coverageManifestIdentity') == expected_manifest, 'receipt manifest identity is stale')]
-    errors.extend(message for passed, message in checks if not passed)
-    return errors
+        (all(type(n) is int for n in counts) and counts == (required_gates, required_gates, required_gates, 0),
+         'receipt does not contain every required fresh obligation'),
+        (receipt.get('inputSourceStable') is True and source_bound, 'receipt lacks a stable, clean source witness'),
+        (receipt.get('coverageManifestIdentity') == manifest_identity, 'receipt manifest identity is stale')]
+    return [message for passed, message in checks if not passed]
 
 
-def performance_warning(registry=None):
-    entry = qualification_entry(registry or load_registry()); values = []
-    for path in sorted(REPORT_ROOT.glob('verify-*/report.json'), reverse=True):
+def recent_release_samples(root, required_gates, manifest_identity):
+    # Folder names provide temporal discovery, not evidence of release scope.
+    roots = [path for profile in ('verify', 'release') for path in root.glob(profile+'-*/report.json')]
+    roots.sort(key=lambda path: path.parent.name.split('-', 1)[1], reverse=True)
+    samples = []
+    for path in roots:
         try:
             report = json.loads(path.read_text(encoding='utf-8'))
-            if report.get('schema') == 'eveos.timed-qualification.v3' and report.get('status') == 'PASS':
-                values.append(float(report['elapsedSeconds']))
-        except (OSError, ValueError, TypeError, KeyError): pass
-        if len(values) == 5: break
+            if release_sample_errors(report, required_gates, manifest_identity):
+                continue
+            seconds = report.get('elapsedSeconds')
+            if type(seconds) in (int, float) and isfinite(seconds) and seconds > 0:
+                samples.append(float(seconds))
+        except (OSError, ValueError, TypeError, OverflowError):
+            continue
+        if len(samples) == 5:
+            break
+    return samples
+
+
+def performance_warning(registry, manifest_identity):
+    entry = qualification_entry(registry)
+    values = recent_release_samples(REPORT_ROOT, entry['requiredObligations'], manifest_identity)
     if len(values) < 2: return None
     perf = entry['performance']; reference = min(float(perf['referenceSeconds']), statistics.median(values))
     threshold = max(float(perf['minimumWarningSeconds']), reference*float(perf['warnRatio']))
     if values[0] > threshold:
-        return f'latest full release {values[0]:.2f}s exceeds advisory threshold {threshold:.2f}s'
+        return f'latest eligible full-release sample {values[0]:.2f}s exceeds advisory threshold {threshold:.2f}s'
     return None
 
 
@@ -144,13 +167,36 @@ def self_test():
     _expect_failure('removed registration', registry, unregistered, manifest, 'lost authoritative regression')
 
     identity = validate_manifest(manifest, package)['manifestIdentity']
-    receipt = {'schema': 'eveos.timed-qualification.v3', 'qualificationScope': 'full-release',
-               'status': 'PASS', 'releaseEligible': True, 'dependencyClosureComplete': True,
-               'dynamicResultsCached': False, 'observedGates': 41, 'expectedGates': 41,
-               'coverageManifestIdentity': identity}
-    if receipt_errors(receipt, registry, manifest): raise AssertionError('valid receipt was rejected')
-    stale = dict(receipt, observedGates=40, coverageManifestIdentity='stale')
-    if len(receipt_errors(stale, registry, manifest)) < 2: raise AssertionError('stale receipt was accepted')
+    required = qualification_entry(registry)['requiredObligations']
+    receipt = {'schema': 'eveos.timed-qualification.v3', 'profile': 'verify', 'qualificationScope': 'full-release',
+               'status': 'PASS', 'releaseEligible': True, 'dependencyClosureComplete': True, 'skippedChecks': [],
+               'dynamicResultsCached': False, 'observedGates': required, 'expectedGates': required,
+               'executedChecks': required, 'reusedChecks': 0, 'inputSourceStable': True,
+               'inputSourceMaterial': {'head': '1'*40, 'tree': '2'*40, 'status': [], 'workingChanges': {}},
+               'coverageManifestIdentity': identity, 'elapsedSeconds': 120}
+    if release_sample_errors(receipt, required, identity): raise AssertionError('valid sample was rejected')
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = (
+            ('verify-20260101T000000Z', receipt),
+            ('release-20260102T000000Z', dict(receipt, profile='release', elapsedSeconds=180)),
+            ('verify-20260103T000000Z', dict(receipt, profile='fast', qualificationScope='partial',
+                                           releaseEligible=False, elapsedSeconds=1)),
+            ('verify-20260104T000000Z', dict(receipt, inputSourceStable=False, elapsedSeconds=2)),
+            ('verify-20260105T000000Z', dict(receipt, status='INTERRUPTED', elapsedSeconds=3)),
+            ('verify-20260106T000000Z', dict(receipt, executedChecks=required-1, elapsedSeconds=4)),
+            ('verify-20260107T000000Z', dict(receipt, coverageManifestIdentity='stale', elapsedSeconds=5)),
+            ('verify-20260108T000000Z', dict(receipt, elapsedSeconds=True)),
+            ('verify-20260109T000000Z', dict(receipt, status='HELD', releaseEligible=False, elapsedSeconds=6)),
+            ('verify-20260110T000000Z', dict(receipt, inputSourceMaterial={'head': 'missing'}, elapsedSeconds=7)),
+            ('verify-20260111T000000Z', []),
+        )
+        for name, report in cases:
+            folder = root/name
+            folder.mkdir()
+            (folder/'report.json').write_text(json.dumps(report), encoding='utf-8')
+        if recent_release_samples(root, required, identity) != [180.0, 120.0]:
+            raise AssertionError('performance benchmark accepted an ineligible or nonnumeric report')
 
     upgraded_registry, upgraded_package, upgraded_manifest = (copy.deepcopy(registry), copy.deepcopy(package),
                                                                copy.deepcopy(manifest))
@@ -163,17 +209,18 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=8 current=true intentionalUpgrade=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=8 current=true intentionalUpgrade=true releaseSamples=true')
+    return registry, identity
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     if args.self_test:
-        try: self_test()
+        try: registry, manifest_identity = self_test()
         except Exception as error:
             print(f'EVEOS_ENGINEERING_SAFEGUARDS_FAIL {error}', file=sys.stderr); return 1
-        warning = performance_warning()
+        warning = performance_warning(registry, manifest_identity)
         if warning: print('EVEOS_ENGINEERING_SAFEGUARDS_WARNING '+warning, file=sys.stderr)
         return 0
     errors = current_errors()
