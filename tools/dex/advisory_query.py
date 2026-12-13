@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
-from advisory_search import manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers, named_fixture_case_continuity
+from advisory_search import manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
@@ -363,8 +363,8 @@ def registered_fixture_context_changes(earlier, current):
                                                if old.get(lane)!=new.get(lane))
     return delta
 
-
 def compare(repo, earlier, current, *, prior_fixture=None):
+    from unittest_observations import named_fixture_case_continuity
     require(earlier.commit!=current.commit,'Comparison requires a different commit')
     git(repo,'merge-base','--is-ancestor',earlier.commit,current.commit)
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,

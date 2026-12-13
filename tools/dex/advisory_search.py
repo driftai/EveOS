@@ -85,62 +85,6 @@ def manifest_vm_use_continuity(earlier, current):
     return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
 
 
-def named_fixture_case_continuity(earlier, current):
-    """Compare reported test identities without carrying execution or sensitivity."""
-    def records(view):
-        objects={node['path']:node.get('oid') for node in view.graph['nodes']}
-        scoped=defaultdict(list)
-        for gate in view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',()):
-            row=gate.get('fixtureCatalogCases')
-            if (not isinstance(row,dict) or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY'
-                    or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)):
-                continue
-            if (any(not isinstance(row.get(k),str) or not row[k] for k in ('entry','suite'))
-                    or not isinstance(row.get('caseNames'),list)
-                    or not 0<len(row['caseNames'])<=128
-                    or any(not isinstance(name,str) for name in row['caseNames'])
-                    or len(set(row['caseNames']))!=len(row['caseNames'])
-                    or not isinstance(row.get('directInputs'),dict)
-                    or row['entry'] not in row['directInputs']
-                    or any(not isinstance(k,str) or not isinstance(v,str) or objects.get(k)!=v or not re.fullmatch('[a-f0-9]{40}',v)
-                           for k,v in row['directInputs'].items())):
-                continue
-            scoped[row['entry'],row['suite']].append(row)
-        return scoped
-
-    old,new=records(earlier),records(current)
-    current_objects={node['path']:node.get('oid') for node in current.graph['nodes']}
-    changes=[]
-    for entry,suite in sorted(old.keys()|new.keys()):
-        prior,after=old.get((entry,suite),[]),new.get((entry,suite),[])
-        old_names={name for row in prior for name in row['caseNames']}
-        new_names={name for row in after for name in row['caseNames']}
-        changed=sorted({path for row in prior for path,oid in row['directInputs'].items()
-                        if current_objects.get(path,'ABSENT') not in (None,oid)})
-        unverified=sorted({path for row in prior for path in row['directInputs']
-                           if path in current_objects and current_objects[path] is None})
-        def evaluators(rows):
-            found=set()
-            for row in rows:
-                e=row.get('evaluatorSourceSha256')
-                if not isinstance(e,dict) or not e or any(not isinstance(k,str) or not isinstance(v,str)
-                        or not re.fullmatch('[a-f0-9]{64}',v) for k,v in e.items()):
-                    return set()
-                found.add(tuple(sorted(e.items())))
-            return found
-        a,b=evaluators(prior),evaluators(after)
-        both=bool(a and b)
-        changes.append(dict(entry=entry,suite=suite,
-            state='FRESH_AND_PRIOR' if prior and after else 'FRESH_ONLY' if after else 'HISTORICAL_ONLY',
-            changedDirectInputs=changed,unverifiedDirectInputs=unverified,
-            previouslyObservedCases=len(old_names),currentlyObservedCases=len(new_names),
-            addedNames=sorted(new_names-old_names) if prior and after else [],
-            removedNames=sorted(old_names-new_names) if prior and after else [],
-            evaluatorComparison='SAME' if both and a==b else 'CHANGED' if both else 'UNESTABLISHED',
-            executionCarried=False,assertionSensitivityCarried=False,wholeClauseCarried=False))
-    return changes
-
-
 def terms(value):
     value = re.sub(r'([a-z0-9])([A-Z])',r'\1 \2',value)
     value = re.sub(r'([A-Z]+)([A-Z][a-z])',r'\1 \2',value)

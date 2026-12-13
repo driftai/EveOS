@@ -1,5 +1,6 @@
 """Written unittest assertion operands and conservative expected exception bindings."""
 import ast
+from collections import defaultdict
 import re
 
 
@@ -284,13 +285,13 @@ def _catalog_guardrail_cases(repo, head, report_path, guard):
     entry='tools/fixtures/test_catalog.py'
     direct=(entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
             'tools/fixtures/catalog.json','tools/qualification/eveos_timed_qualification_execution.py')
-    objects={}
+    objects,modes={},{}
     for row in filter(None,git(root,'ls-tree','-z',head,'--',*direct).split(b'\0')):
         meta,name=row.decode('ascii').split('\t',1)
         mode,kind,oid=meta.split()
         if mode not in ('100644','100755') or kind!='blob' or name in objects:
             return None
-        objects[name]=oid
+        objects[name],modes[name]=oid,mode
     if objects.keys()!=set(direct):
         return None
     package=json.loads(git(root,'cat-file','blob',objects['package.json']),object_pairs_hook=unique_fields)['scripts']
@@ -314,6 +315,76 @@ def _catalog_guardrail_cases(repo, head, report_path, guard):
     evaluator={f'tools/dex/{name}':sha(read_bounded(interpreter/name).replace(b'\r\n',b'\n'))
                for name in ('unittest_observations.py','qualification_evidence.py')}
     return dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=entry,caseNames=list(names),suite='CatalogTests',
-                directInputs=objects,evaluatorSourceSha256=evaluator,logSha256=guard['logSha256'],
+                directInputs=objects,directInputModes=modes,evaluatorSourceSha256=evaluator,logSha256=guard['logSha256'],
                 assertionSensitivity=False,
                 fixtureOutcomeCoverage=False,wholeClauseCarried=False)
+
+def named_fixture_case_continuity(earlier, current):
+    """Compare reported test identities without carrying execution or sensitivity."""
+    def records(view):
+        objects={node['path']:(node.get('oid'),node.get('mode')) for node in view.graph['nodes']}
+        scoped=defaultdict(list)
+        for gate in view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',()):
+            row=gate.get('fixtureCatalogCases')
+            if (not isinstance(row,dict) or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY'
+                    or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)):
+                continue
+            if (any(not isinstance(row.get(k),str) or not row[k] for k in ('entry','suite'))
+                    or not isinstance(row.get('caseNames'),list)
+                    or not 0<len(row['caseNames'])<=128
+                    or any(not isinstance(name,str) for name in row['caseNames'])
+                    or len(set(row['caseNames']))!=len(row['caseNames'])
+                    or not isinstance(row.get('directInputs'),dict)
+                    or row['entry'] not in row['directInputs']
+                    or any(not isinstance(k,str) or not isinstance(v,str) or objects.get(k,(None,None))[0]!=v or not re.fullmatch('[a-f0-9]{40}',v)
+                           for k,v in row['directInputs'].items())):
+                continue
+            modes=row.get('directInputModes')
+            if modes is not None and (not isinstance(modes,dict) or modes.keys()!=row['directInputs'].keys()
+                    or any(mode not in ('100644','100755') or objects[path][1]!=mode for path,mode in modes.items())):
+                continue
+            scoped[row['entry'],row['suite']].append(row)
+        return scoped
+
+    old,new=records(earlier),records(current)
+    current_objects={node['path']:(node.get('oid'),node.get('mode')) for node in current.graph['nodes']}
+    changes=[]
+    for entry,suite in sorted(old.keys()|new.keys()):
+        prior,after=old.get((entry,suite),[]),new.get((entry,suite),[])
+        old_names={name for row in prior for name in row['caseNames']}
+        new_names={name for row in after for name in row['caseNames']}
+        changed,unverified,mode_unknown=set(),set(),set()
+        for row in prior:
+            for path,oid in row['directInputs'].items():
+                if path not in current_objects:
+                    changed.add(path)
+                    continue
+                new_oid,new_mode=current_objects[path]
+                old_mode=(row.get('directInputModes') or {}).get(path)
+                if new_oid is not None and new_oid!=oid or old_mode and new_mode and old_mode!=new_mode:
+                    changed.add(path)
+                if new_oid is None:
+                    unverified.add(path)
+                if not old_mode or not new_mode:
+                    mode_unknown.add(path)
+        def evaluators(rows):
+            found=set()
+            for row in rows:
+                e=row.get('evaluatorSourceSha256')
+                if not isinstance(e,dict) or not e or any(not isinstance(k,str) or not isinstance(v,str)
+                        or not re.fullmatch('[a-f0-9]{64}',v) for k,v in e.items()):
+                    return set()
+                found.add(tuple(sorted(e.items())))
+            return found
+        a,b=evaluators(prior),evaluators(after)
+        both=bool(a and b)
+        changes.append(dict(entry=entry,suite=suite,
+            state='FRESH_AND_PRIOR' if prior and after else 'FRESH_ONLY' if after else 'HISTORICAL_ONLY',
+            changedDirectInputs=sorted(changed),unverifiedDirectInputs=sorted(unverified),
+            unverifiedDirectInputModes=sorted(mode_unknown),
+            previouslyObservedCases=len(old_names),currentlyObservedCases=len(new_names),
+            addedNames=sorted(new_names-old_names) if prior and after else [],
+            removedNames=sorted(old_names-new_names) if prior and after else [],
+            evaluatorComparison='SAME' if both and a==b else 'CHANGED' if both else 'UNESTABLISHED',
+            executionCarried=False,assertionSensitivityCarried=False,wholeClauseCarried=False))
+    return changes

@@ -269,6 +269,7 @@ def fixture_case_execution_subjects(path, source, view, written, observation):
                 or cmd.get('selectionAttestation')!='VERIFIED_AFFECTED_SELECTION'
                 or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY' or row.get('entry')!=entry
                 or row.get('suite')!='CatalogTests' or row.get('directInputs')!=objects
+                or row.get('directInputModes')!={p:source.exact[p]['mode'] for p in direct}
                 or any(row.get(key) is not False for key in
                        ('assertionSensitivity','fixtureOutcomeCoverage','wholeClauseCarried'))):
             continue

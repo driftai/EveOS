@@ -142,16 +142,17 @@ class Scenario(unittest.TestCase):
 
     def test_named_case_continuity_separates_input_and_interpreter_changes(self):
         from types import SimpleNamespace
-        from advisory_search import named_fixture_case_continuity
+        from unittest_observations import named_fixture_case_continuity
 
         file,runner,other='test.py','run.py','unrelated.py'
-        def view(key,changed=False,names=None,evaluator=None,stale=False):
+        def view(key,changed=False,names=None,evaluator=None,stale=False,mode='100644'):
             pins={file:'1'*40,runner:('2' if changed else '3')*40}
-            graph=dict(nodes=[dict(path=path,oid=oid) for path,oid in {**pins,other:key*40}.items()])
+            graph=dict(nodes=[dict(path=path,oid=oid,mode=mode if path==runner else '100644')
+                              for path,oid in {**pins,other:key*40}.items()])
             if stale:
                 pins[file]='f'*40
             witness=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=file,suite='CatalogTests',
-                         caseNames=names,directInputs=pins)
+                         caseNames=names,directInputs=pins,directInputModes={p:mode if p==runner else '100644' for p in pins})
             if evaluator:
                 witness['evaluatorSourceSha256']={'tools/dex/reader.py':evaluator*64}
             gate=dict(tree=key*40,commit=key*40,fixtureCatalogCases=witness)
@@ -160,6 +161,11 @@ class Scenario(unittest.TestCase):
         old=view('a',names=['test_first','test_second'],evaluator='4')
         clean,=named_fixture_case_continuity(old,view('b',names=['test_first','test_second'],evaluator='5'))
         self.assertEqual((clean['changedDirectInputs'],clean['evaluatorComparison']),([],'CHANGED'))
+        mode_changed,=named_fixture_case_continuity(old,view('b',mode='100755'))
+        self.assertEqual(mode_changed['changedDirectInputs'],[runner])
+        old.summary['nativeQualification']['affectedEngineeringGates'][0]['fixtureCatalogCases'].pop('directInputModes')
+        old_modes,=named_fixture_case_continuity(old,view('b',mode='100755'))
+        self.assertEqual((old_modes['changedDirectInputs'],old_modes['unverifiedDirectInputModes']),([],[runner,file]))
         hist,=named_fixture_case_continuity(old,view('b',changed=True))
         self.assertEqual((hist['state'],hist['changedDirectInputs'],hist['removedNames']),
                          ('HISTORICAL_ONLY',[runner],[]))
@@ -191,6 +197,7 @@ class Scenario(unittest.TestCase):
             exact={p:dict(mode='100644',oid='a'*40) for p in paths+policies})
         case=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=test,suite='CatalogTests',
             caseNames=['test_a','test_without_written_fact'],directInputs={p:'a'*40 for p in paths},
+            directInputModes={p:'100644' for p in paths},
             logSha256='c'*64,evaluatorSourceSha256={p:sha(b'policy') for p in policies},
             assertionSensitivity=False,fixtureOutcomeCoverage=False,wholeClauseCarried=False)
         guard=dict(**source.ledger,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
@@ -206,7 +213,7 @@ class Scenario(unittest.TestCase):
             self.assertIn('not assertion sensitivity',next(iter(subjects.values()))[2]['reason'])
             self.assertTrue(set(paths+policies)<=set(inputs))
             for record,key,bad in ((guard,'commit','f'*40),(case,'assertionSensitivity',True),
-                                   (case,'directInputs',{}),(case,'evaluatorSourceSha256',{})):
+                                   (case,'directInputs',{}),(case,'directInputModes',{}),(case,'evaluatorSourceSha256',{})):
                 original=record[key]
                 record[key]=bad
                 self.assertEqual(get(),({},()))
