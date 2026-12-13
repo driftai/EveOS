@@ -4,6 +4,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
 from ledger import validate
@@ -112,3 +113,25 @@ def run(repo, ref, ledger_path, selected, cursor, batch_size, out, *, flow_parse
     (out/'summary.json').write_bytes(canonical(summary))
     print(f'DEX_REVIEW_PACK proposed={len(rows)} remaining={summary["remaining"]}')
     return summary
+
+def publish_packet(destination, artifacts):
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(prefix='.dex-cohort-packet-',dir=destination.parent) as temporary:
+        staged = destination.__class__(temporary)/'packet'
+        staged.mkdir()
+        for name,data in artifacts.items():
+            path = staged/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        if not destination.exists():
+            try:
+                staged.rename(destination)
+                return
+            except OSError:
+                if not destination.is_dir():
+                    raise
+        require(destination.is_dir() and destination.resolve()==destination
+                and all((destination/name).is_file() and (destination/name).resolve()==destination/name
+                        and (destination/name).read_bytes()==data for name,data in artifacts.items())
+                and {child.relative_to(destination).as_posix() for child in destination.rglob('*') if child.is_file()}==artifacts.keys(),
+                'Existing cohort packet differs or is incomplete')

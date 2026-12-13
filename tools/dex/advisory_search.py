@@ -58,6 +58,28 @@ def written_path_presence_uses(repo, entries):
     return uses
 
 
+def advisory_path_presence(row, entries, limit, *, view=None):
+    """A written existence or tracking check is not a documentation content check."""
+    from named_case_evidence import bound_index_audit_receipt
+    uses=[]
+    checks=row.get('advisory',{}).get('writtenPathPresenceUses',[])
+    if not isinstance(checks,list):
+        return None
+    for witness in checks:
+        if not isinstance(witness,dict):
+            continue
+        reader,check=witness.get('reader'),witness.get('check')
+        entry=entries.get(reader) if isinstance(reader,str) else None
+        if (witness.get('scope')=='WRITTEN_PATH_PRESENCE_REQUIREMENT' and entry is not None
+                and entry.mode=='100644' and entry.oid==witness.get('readerRevision')
+                and check in ('git-index-membership','filesystem-existence')):
+            receipt=bound_index_audit_receipt(view,entries,reader,entry) if view is not None and check=='git-index-membership' else None
+            uses.append(dict(entry=reader,entryRevision=entry.oid,check=check,contentTest='NOT_ESTABLISHED',
+                             execution='REPORTED_BOUND_INDEX_AUDIT_PASS' if receipt else 'NOT_ESTABLISHED',
+                             nextProof='REVIEW_INDEX_PRESENCE_SCOPE_ONLY' if receipt else 'BIND_EXISTING_CHECK_RECEIPT_TO_EXACT_PATH',
+                             **({'receipt':receipt} if receipt else {})))
+    return dict(pathChecks=uses[:limit],omittedPathChecks=max(0,len(uses)-limit)) if uses else None
+
 def recorded_affected_index_gate(repo, head, report, report_path):
     """Bind an index audit from a completed guardrail-only run, not a DEX outcome."""
     from subprocess import CalledProcessError

@@ -3,7 +3,7 @@ import json
 from collections import Counter
 from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
-from tempfile import TemporaryDirectory
+from review_pack import publish_packet
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
@@ -270,28 +270,6 @@ def external(out, repo):
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()),'Cohort output must be outside the checkout')
     return out
-
-def publish_packet(destination, artifacts):
-    destination.parent.mkdir(parents=True,exist_ok=True)
-    with TemporaryDirectory(prefix='.dex-cohort-packet-',dir=destination.parent) as temporary:
-        staged = destination.__class__(temporary)/'packet'
-        staged.mkdir()
-        for name,data in artifacts.items():
-            path = staged/name
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(data)
-        if not destination.exists():
-            try:
-                staged.rename(destination)
-                return
-            except OSError:
-                if not destination.is_dir():
-                    raise
-        require(destination.is_dir() and destination.resolve()==destination
-                and all((destination/name).is_file() and (destination/name).resolve()==destination/name
-                        and (destination/name).read_bytes()==data for name,data in artifacts.items())
-                and {child.relative_to(destination).as_posix() for child in destination.rglob('*') if child.is_file()}==artifacts.keys(),
-                'Existing cohort packet differs or is incomplete')
 
 def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None, sensitivity_report=None):
     from runtime_statement_evidence import read_receipts
