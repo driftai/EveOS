@@ -221,3 +221,64 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
             self.assertIsNone(_named_outcomes(repo, report, write(duplicate), witness))
             write(raw.replace(b'PASS', b'SKIP'))
             self.assertIsNone(_named_outcomes(repo, report, gate, witness))
+
+
+    def test_advisory_reuses_only_exact_written_and_sealed_passing_names(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from named_case_evidence import advisory_test_vitality
+        from named_unittest_evidence import ARGV
+
+        target, path = 'tools/dex/target.py', 'tools/dex/test_target.py'
+        source = b'''import unittest
+
+class Cases(unittest.TestCase):
+    def test_good(self):
+        self.assertEqual(1, 1)
+    def test_skipped(self):
+        self.assertEqual(2, 2)
+    def test_no_assertion(self):
+        pass
+'''
+        outcomes = {'test_target.Cases.test_good': 'PASS', 'test_target.Cases.test_skipped': 'SKIPPED',
+                    'test_target.Cases.test_no_assertion': 'PASS'}
+        evidence = dict(scope='SEALED_NAMED_DEX_OUTCOMES', artifactSha256='b'*64, testsRun=3,
+                        outcomes=outcomes, assertionSensitivity=False, statementCoverage=False,
+                        wholeClauseCarried=False)
+        gate = dict(commit='head', tree='tree', scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',
+                    recordedOutcome='EXECUTED_PASS', releaseQualification=False, reportSha256='a'*64,
+                    commandEvidence=dict(logicalArgv=ARGV, selectionAttestation='VERIFIED_AFFECTED_SELECTION'),
+                    namedDexOutcomes=evidence)
+        summary = dict(advisory=dict(nativeQualification=dict(affectedEngineeringGates=[gate])))
+        view = SimpleNamespace(repo='repo', commit='head', tree='tree', summary=summary)
+        row = dict(path=target, revision='source', mode='100644')
+        entries = {target:SimpleNamespace(oid='source', mode='100644', size=20, kind='blob'),
+                   path:SimpleNamespace(oid='test-source', mode='100644', size=len(source), kind='blob')}
+
+        def advisory():
+            cases = [dict(entry=path, case=f'Cases.test_{name}', namedExecution='NAMED_ROUTE_UNESTABLISHED',
+                          nextProof='CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE',
+                          sensitivity='NOT_ESTABLISHED_BY_THIS_PROJECTION')
+                     for name in ('good', 'skipped', 'no_assertion')]
+            with patch('named_case_evidence.test_vitality_inputs', return_value=({}, (), cases)), \
+                    patch('snapshot.git', return_value=source) as read:
+                return advisory_test_vitality(view, row, entries, 5), read
+
+        result, read = advisory()
+        read.assert_called_once_with('repo', 'cat-file', 'blob', 'test-source')
+        good, skipped, no_assertion = result['cases']
+        self.assertEqual(good['namedExecution'], 'MATCHED_SEALED_DEX_NAMED_PASS')
+        self.assertEqual(good['namedReceipt'], dict(reportSha256='a'*64, artifactSha256='b'*64))
+        self.assertEqual(good['nextProof'], 'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+        self.assertEqual(good['sensitivity'], 'NOT_ESTABLISHED_BY_THIS_PROJECTION')
+        self.assertFalse(result['wholeClauseCarried'] or result['authorityGranted'])
+        self.assertEqual(skipped['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
+        self.assertEqual(no_assertion['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
+        for invalid in (dict(gate, commit='other'), dict(gate, tree='other'),
+                        dict(gate, releaseQualification=True),
+                        dict(gate, namedDexOutcomes=dict(evidence, assertionSensitivity=True)),
+                        dict(gate, commandEvidence=dict(gate['commandEvidence'], logicalArgv=['wrong']))):
+            summary['advisory']['nativeQualification']['affectedEngineeringGates'] = [invalid]
+            rejected, read = advisory()
+            read.assert_not_called()
+            self.assertEqual(rejected['countsByNamedExecution'], {'NAMED_ROUTE_UNESTABLISHED':3})

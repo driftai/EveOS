@@ -333,6 +333,15 @@ def advisory_test_vitality(view, row, entries, limit):
                             nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
         captured['omitted']+=max(0,len(captured['cases'])-limit)
         captured['cases']=captured['cases'][:limit]
+    if cases:
+        from named_unittest_evidence import exact_case_pass_receipts
+        pending = [case for case in cases if case['namedExecution'] in
+                   ('NO_BOUND_NAMED_RECEIPT', 'NAMED_ROUTE_UNESTABLISHED')]
+        receipts = exact_case_pass_receipts(view, entries, pending)
+        for case in pending:
+            if pin := receipts.get((case.get('entry'), case.get('case'))):
+                case.update(namedExecution='MATCHED_SEALED_DEX_NAMED_PASS', namedReceipt=pin,
+                            nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:

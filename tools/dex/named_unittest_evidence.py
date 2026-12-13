@@ -8,7 +8,7 @@ from subprocess import CalledProcessError
 
 from cell_review import HEX, read_bounded, sha, unique_fields
 from unittest_observations import sealed_unittest_summary
-from runtime_python_trace import test_population
+from runtime_python_trace import MAX_PYTHON_TESTS, test_population
 
 ARGV = ['python', '-B', '-m', 'tools.qualification.eveos_named_unittest',
         'discover', '-s', 'tools/dex', '-q']
@@ -151,6 +151,65 @@ def _written_name_correspondence(repo, head, named):
     return dict(scope='SEALED_NAMES_MATCH_WRITTEN_ASSERTIONS', artifactSha256=named['artifactSha256'],
                 totalNames=len(outcomes),matchedNames=matched,unmatchedNames=len(outcomes)-matched,
                 files=files,sourceExecutionAttested=False,assertionSensitivity=False,wholeClauseCarried=False)
+
+
+def exact_case_pass_receipts(view, entries, cases):
+    """Reuse sealed DEX names for exact written routes, only as advisory evidence."""
+    from pathlib import PurePosixPath
+    from snapshot import git
+    from unittest_observations import named_fixture_engineering_gates
+
+    if not cases or not isinstance(getattr(view, 'summary', None), dict):
+        return {}
+    gates = []
+    for gate in named_fixture_engineering_gates(view):
+        if not isinstance(gate, dict):
+            continue
+        evidence, command = gate.get('namedDexOutcomes'), gate.get('commandEvidence')
+        if (not isinstance(evidence, dict) or not isinstance(command, dict)
+                or (gate.get('commit'), gate.get('tree')) != (view.commit, view.tree)
+                or gate.get('scope') != 'RECORDED_AFFECTED_ENGINEERING_GATE_ONLY'
+                or gate.get('recordedOutcome') != 'EXECUTED_PASS' or gate.get('releaseQualification') is not False
+                or command.get('selectionAttestation') != 'VERIFIED_AFFECTED_SELECTION'
+                or command.get('logicalArgv') != ARGV or evidence.get('scope') != 'SEALED_NAMED_DEX_OUTCOMES'
+                or any(evidence.get(key) is not False for key in
+                       ('assertionSensitivity', 'statementCoverage', 'wholeClauseCarried'))):
+            continue
+        report, artifact = gate.get('reportSha256'), evidence.get('artifactSha256')
+        outcomes = evidence.get('outcomes')
+        if (not all(isinstance(pin, str) and HEX.fullmatch(pin) for pin in (report, artifact))
+                or not isinstance(outcomes, dict) or type(evidence.get('testsRun')) is not int
+                or not 0 < len(outcomes) == evidence['testsRun'] <= MAX_PYTHON_TESTS):
+            continue
+        gates.append((report, artifact, outcomes))
+    if not gates:
+        return {}
+
+    written, matches = {}, {}
+    for case in cases:
+        path, name = case.get('entry'), case.get('case')
+        if (not isinstance(path, str) or not re.fullmatch(r'tools/dex/test_[A-Za-z0-9_]+\.py', path)
+                or not isinstance(name, str) or not re.fullmatch(r'[A-Za-z_]\w*\.test\w*', name, re.ASCII)):
+            continue
+        entry = entries.get(path)
+        if (entry is None or entry.kind != 'blob' or entry.mode not in ('100644', '100755')
+                or type(entry.size) is not int or not 0 < entry.size <= 256 * 1024):
+            continue
+        qualified = PurePosixPath(path).stem + '.' + name
+        passes = sorted((report, artifact) for report, artifact, outcomes in gates
+                        if outcomes.get(qualified) == 'PASS')
+        if not passes:
+            continue
+        if path not in written:
+            try:
+                source = git(view.repo, 'cat-file', 'blob', entry.oid).decode('utf-8-sig')
+                written[path] = {cls + '.' + method for cls, method, _ in _unambiguous_written_assertions(source)}
+            except (CalledProcessError, OSError, ValueError, RuntimeError):
+                written[path] = set()
+        if name in written[path]:
+            report, artifact = passes[0]
+            matches[path, name] = dict(reportSha256=report, artifactSha256=artifact)
+    return matches
 
 
 def report_named_evidence(repo, head, path, gates, witness):
