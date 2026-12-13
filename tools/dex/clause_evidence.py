@@ -158,8 +158,9 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation, *
                               else 'encloses a single call to')
             elif local:
                 label=f'Verify {case} at line {line} asserts a {projection.removeprefix("local ")} from {symbol}.'
-                limits='Only the adjacent written local result is linked; execution and sensitivity remain unverified.'
-                relationship='checks the adjacent local result of'
+                route='retained' if projection.startswith('local retained ') else 'adjacent'
+                limits=f'Only the {route} written local result is linked; execution and sensitivity remain unverified.'
+                relationship=f'checks the {route} local result of'
             elif projection:
                 label=f'Verify {case} at line {line} asserts the {projection} materialization of {symbol}.'
                 limits='Only the materialized result is under written assertion; execution and sensitivity remain unverified.'

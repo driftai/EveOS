@@ -111,6 +111,34 @@ class WrittenReturnProjection(unittest.TestCase):
 
 
 class WrittenExceptionIdentity(unittest.TestCase):
+    def test_assignment_snapshots_are_method_local_and_stop_at_unknown_effects(self):
+        from flow_evidence import written_target_assertions
+
+        source = ('import unittest\nfrom owner import decode\nimport builtins as errors\n'
+                  'from builtins import KeyError as Missing\nclass Cases(unittest.TestCase):\n')
+        def observe(*methods):
+            body = ''.join(f'    def test_{i}(self):\n        '+case.replace('\n','\n        ')+'\n'
+                           for i,case in enumerate(methods))
+            return written_target_assertions(b'def decode(): ...\n',(source+body).encode(),'owner')
+
+        guard = 'self.assertRaises(problem, decode)'
+        retained = 'value=decode()\ncopy=value\nvalue=None\n'
+        check = 'self.assertEqual(copy["item"], 2)'
+        facts = observe('problem=Exception\n'+guard, 'kind=Missing\nproblem=kind\nkind=Exception\n'+guard,
+                        'with self.assertRaises(errors.IndexError):\n    decode()', retained+check)
+        self.assertEqual({(row[0],row[3]) for row in facts}, {
+            ('Cases.test_1','assertRaises(problem) callable'), ('Cases.test_2','assertRaises(errors.IndexError)'),
+            ('Cases.test_3',"assertEqual via local retained literal field 'item'")})
+        for barrier in ('copy=3','copy=convert(copy)','copy["item"]=2','del copy',
+                        'if flag: copy=3','change(copy)','other=(copy:=3)','copy,=values'):
+            with self.subTest(barrier=barrier):
+                self.assertFalse(observe(retained+barrier+'\n'+check))
+        for prefix in ('problem=Missing\nproblem=Exception','problem=Missing\nif flag: problem=Exception',
+                       'problem=(Missing, TypeError)','problem=other.Missing','errors.IndexError=Exception\nproblem=errors.IndexError',
+                       'errors=other\nproblem=errors.IndexError','global problem\nproblem=Missing'):
+            with self.subTest(prefix=prefix):
+                self.assertFalse(observe(prefix+'\n'+guard))
+
     def test_only_specific_written_exception_bindings_receive_guard_credit(self):
         import ast
         from flow_evidence import written_target_assertions

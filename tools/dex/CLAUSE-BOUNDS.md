@@ -60,3 +60,11 @@ and the explicit unaliased subprocess CalledProcessError import. A known
 broad exception and an unresolved binding both withhold specific credit.
 Bindings elsewhere in the file may conservatively withhold a match. This
 lexical check cannot rule out dynamic changes to modules or built-ins.
+
+An uninterrupted run of simple method-local assignments can retain a
+call result or a specific exception through name copies. Each copy binds
+at assignment time. A call starts a new result trail. Branches, arbitrary
+statements and mutation end the previous trail. Built-in exception imports
+may use explicit aliases or a bound builtins module. Tuples receive no
+specific credit. The native readout emits positive written links only.
+Absence cannot distinguish a proven overwrite from missing evidence.
