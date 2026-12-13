@@ -118,7 +118,7 @@ DEX_TOOLS = frozenset('advisory asset_discovery advisory_health advisory_query a
                       'dex discovery documentation_observations flow_evidence identity index_admission interconnectivity invalidation '
                       'js_measurement ledger ledger_branch_replay ledger_genesis manifest_observations markdown_fragments markdown_npm_evidence markdown_reference_evidence producer_batches producer_methods qualification_capture qualification_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
                       'role_obligations runtime_python_trace runtime_statement_evidence scorecard snapshot structural_measurement taxonomy unittest_observations workbench'.split())
-DEX_TESTS = frozenset('admission_registry advisory assessment awareness bulk_assessment calibration catalog_observations cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery documentation_cli documentation_renderer_scope flow_evidence '
+DEX_TESTS = frozenset('admission_registry advisory assessment awareness bulk_assessment calibration catalog_observations cell_review cell_review_policy clause_bounds clause_evidence cohort_admission dex discovery documentation_cli documentation_renderer_scope fixture_written_assertions flow_evidence '
                       'interconnectivity invalidation_boundaries js_measurement ledger ledger_derived_lineage ledger_merge_lineage producer_batches python_execution qualification_evidence review_pack review_workbench runtime_statement_evidence structural_measurement workbench'.split())
 DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
