@@ -74,20 +74,23 @@ The score estimates conversion consistency and plausibility; it is not metric-de
 
 ## Quick Start
 
-### Windows launcher
+### Inside WatchFusion
 
-Double-click `VoxelVision.bat`, then choose the launch option.
+Choose the **VoxelVision** source tab in WatchFusion. The WatchFusion server mounts the engine at `/voxelvision/`; this integrated mode does not need a separate VoxelVision server.
 
-### Command line
+### Standalone Windows launcher
 
-From the `Side-Builds` repository:
+From the bundled `voxelvision` directory, double-click `VoxelVision.bat` and choose the standalone launch option.
+
+### Standalone command line
+
+From the repository root:
 
 ```powershell
-cd VoxelVision
-npm start
+npm --prefix tools/WatchFusion/voxelvision run start
 ```
 
-Open [http://127.0.0.1:9095](http://127.0.0.1:9095).
+With the default standalone port, open [http://127.0.0.1:9095](http://127.0.0.1:9095).
 
 The repository has no npm package-install step. A recent Node.js runtime and a current Chromium-based browser are recommended. WebGPU provides the intended accelerated path; compatible WASM fallbacks remain available.
 

@@ -274,6 +274,8 @@ Use the existing `capture-statement-execution` command with `--fixture dex-cohor
 
 ### Engineering evidence and written command checks
 
+When a test manually borrows a fixture, register the borrowed fixture's cleanup before calling its setup. Do this at each level of a nested borrow. If an existing finally block owns cleanup, put setup inside that protected block. In a failure-injection check, raise after acquiring a resource and verify that its cleanup runs once; a passing normal setup cannot demonstrate this failure path.
+
 On the clean isolated checkout with Python 3.12 and repository Node dependencies,
 use an already required DEX-only affected run from
 `py -3.12 -B tools/qualification/eveos_timed_qualification.py --profile affected --base <comparison-commit> --fresh`.
