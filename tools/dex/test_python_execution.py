@@ -14,6 +14,49 @@ from snapshot import Entry
 
 
 class PythonExecutionLinks(unittest.TestCase):
+    def test_optional_observer_preserves_case_lifetime_and_avoids_custom_attribute_access(self):
+        import gc
+        import sys
+        from weakref import ref
+        from runtime_python_trace import completed_named_outcomes
+        qualification = Path(__file__).resolve().parents[1]/'qualification'
+        with patch.object(sys,'path',[str(qualification),*sys.path]):
+            from eveos_timed_qualification_execution import optional_unittest_result_type
+
+        class Plain(unittest.TestCase):
+            def test_case(self):
+                self.assertTrue(True)
+
+        case = Plain('test_case')
+        names = [unittest.TestCase.id(case)]
+        reference = ref(case)
+        suite = unittest.TestSuite([case])
+        del case
+        runner = unittest.TextTestRunner(stream=io.StringIO(),resultclass=optional_unittest_result_type(32))
+        observed = runner.run(suite)
+        self.assertEqual(completed_named_outcomes(names, observed),dict.fromkeys(names,'PASS'))
+        gc.collect()
+        self.assertIsNone(reference())
+
+        class CustomAccess(unittest.TestCase):
+            reads = 0
+
+            def __getattribute__(self, name):
+                if name == '_testMethodName':
+                    type(self).reads += 1
+                return super().__getattribute__(name)
+
+            def test_case(self):
+                self.assertTrue(True)
+
+        baseline = unittest.TextTestRunner(stream=io.StringIO()).run(CustomAccess('test_case'))
+        baseline_reads = CustomAccess.reads
+        CustomAccess.reads = 0
+        optional = runner.run(CustomAccess('test_case'))
+        self.assertTrue(baseline.wasSuccessful() and optional.wasSuccessful())
+        self.assertTrue(optional.evidence_invalid)
+        self.assertEqual(CustomAccess.reads,baseline_reads)
+
     def test_named_artifact_seal_is_optional_and_bounded(self):
         import sys
         qualification = Path(__file__).resolve().parents[1]/'qualification'

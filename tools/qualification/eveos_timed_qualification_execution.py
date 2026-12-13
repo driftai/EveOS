@@ -23,7 +23,8 @@ TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 def optional_unittest_result_type(limit):
     """Observe standard result callbacks without changing the test runner's disposition."""
     from inspect import getattr_static
-    from unittest import FunctionTestCase, TestCase, TextTestResult
+    from unittest import TestCase, TextTestResult
+    from weakref import ref
 
     class QualificationResult(TextTestResult):
         def __init__(self, *args, **kw):
@@ -31,22 +32,27 @@ def optional_unittest_result_type(limit):
             self.started, self.passed, self._entries = [], [], {}
             self.evidence_invalid = False
 
+        @staticmethod
+        def evidence_identity(case):
+            if (type(type(case)) is not type or getattr_static(case, 'id', None) is not TestCase.id
+                    or getattr_static(case, '__getattribute__', None) is not object.__getattribute__
+                    or getattr_static(case, '__getattr__', None) is not None
+                    or type(getattr_static(case, '_testMethodName', None)) is not str):
+                raise ValueError('Nonstandard testcase identity machinery')
+            return TestCase.id(case)
+
         def _observe(self, case, start=False):
-            if self.evidence_invalid:
-                return None
+            if self.evidence_invalid: return None
             try:
-                owner = FunctionTestCase if isinstance(case, FunctionTestCase) else TestCase
-                if getattr_static(case, 'id', None) is not owner.id:
-                    raise ValueError('Nonstandard testcase identity')
-                name = owner.id(case)
+                name = self.evidence_identity(case)
                 if start:
                     if len(self._entries) >= limit or id(case) in self._entries:
                         raise ValueError('Duplicate or unbounded testcase identity')
-                    self._entries[id(case)] = case, name
+                    self._entries[id(case)] = ref(case), name
                     self.started.append(name)
                 else:
                     original, expected = self._entries[id(case)]
-                    if original is not case or name != expected:
+                    if original() is not case or name != expected:
                         raise ValueError('Testcase identity changed after start')
                 return name
             except Exception:  # Only optional evidence collection; never catch the unittest callback.
@@ -74,7 +80,6 @@ def optional_unittest_result_type(limit):
             super().addExpectedFailure(case, error)
 
     return QualificationResult
-
 
 def seal_named_unittest_artifact(directory):
     """Bind optional bytes in the already-owned child directory, not their meaning."""
