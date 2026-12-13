@@ -244,6 +244,48 @@ def advisory_path_presence(row, entries, limit, *, view=None):
     return dict(pathChecks=uses[:limit],omittedPathChecks=max(0,len(uses)-limit)) if uses else None
 
 
+def advisory_boot_declaration(view, row, entries):
+    """Separate the shared version audit from a test of boot behavior."""
+    from cell_review import HEX
+    from manifest_observations import AUDIT_INPUTS
+    from unittest_observations import named_fixture_engineering_gates
+
+    route=row.get('advisory',{}).get('writtenLoaderRoute')
+    if not isinstance(route,dict) or (route.get('role'),route.get('scope'))!=('declaration','WRITTEN_LOADER_ROUTE_ONLY'):
+        return None
+    for gate in named_fixture_engineering_gates(view):
+        audit=gate.get('assetVersionAudit',{})
+        if (not isinstance(audit,dict) or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)
+                or gate.get('scope')!='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY'
+                or gate.get('recordedOutcome')!='EXECUTED_PASS' or gate.get('releaseQualification') is not False
+                or gate.get('commandEvidence',{}).get('selectionAttestation')!='VERIFIED_AFFECTED_SELECTION'
+                or audit.get('scope')!='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY'
+                or audit.get('commandAttestation')!='BOUND_EXECUTED_ARGV' or type(audit.get('executions')) is not int
+                or audit['executions']!=1):
+            continue
+        inputs=audit.get('inputs')
+        if not isinstance(inputs,dict) or inputs.keys()!=AUDIT_INPUTS.keys() or any(
+                path not in entries or entries[path].mode not in ('100644','100755') or entries[path].oid!=revision
+                for path,revision in inputs.items()):
+            continue
+        declarations=audit.get('declarations')
+        if not isinstance(declarations,list) or any(not isinstance(x,dict) for x in declarations):
+            continue
+        declared=[x for x in declarations if x.get('path')==row['path']]
+        if len(declared)!=1 or declared[0].get('revision')!=row['revision']:
+            continue
+        bound=declared[0]
+        pins=(gate.get('reportSha256'),audit.get('logSha256'),bound.get('relationshipsSha256'))
+        if (type(bound.get('checked')) is not int or bound['checked']<=0
+                or not all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins)):
+            continue
+        return dict(state='EXACT_SHARED_VERSION_AUDIT',checkedRelationships=bound['checked'],
+                    sharedAuditExecutions=1,reportSha256=pins[0],logSha256=pins[1],relationshipsSha256=pins[2],
+                    bootBehaviorTest='NOT_ESTABLISHED',nextProof='IDENTIFY_EXISTING_BOOT_BEHAVIOR_PREDICATE')
+    return dict(state='NO_BOUND_SHARED_VERSION_AUDIT',bootBehaviorTest='NOT_ESTABLISHED',
+                nextProof='LOOK_FOR_EXISTING_EXACT_AUDIT_OR_BOOT_BEHAVIOR_EVIDENCE')
+
+
 def advisory_test_vitality(view, row, entries, limit):
     """Explain the next proof using exact Git, not an assessment or authority record."""
     from collections import Counter
@@ -251,12 +293,16 @@ def advisory_test_vitality(view, row, entries, limit):
     from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
 
     path=row['path']
-    if not path.endswith(('.py','.md')) and path!='tools/fixtures/catalog.json':
+    boot=path.startswith('js/config/manifest/') and path.endswith('.js')
+    if not boot and not path.endswith(('.py','.md')) and path!='tools/fixtures/catalog.json':
         return None
     scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
     entry=entries.get(path)
     if entry is None or (entry.oid,entry.mode)!=(row['revision'],row.get('mode')):
         return dict(scope,state='EXACT_TARGET_UNAVAILABLE')
+    if boot:
+        boot_proof=advisory_boot_declaration(view,row,entries)
+        return dict(scope,bootDeclaration=boot_proof) if boot_proof else None
     if path.endswith('.md'):
         checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None

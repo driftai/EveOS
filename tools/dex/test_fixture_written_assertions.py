@@ -3,6 +3,37 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
+    def test_boot_audit_remains_one_shared_version_check_not_boot_protection(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from named_case_evidence import advisory_test_vitality
+
+        from manifest_observations import AUDIT_INPUTS
+        owner='tools/audit/sync-runtime-asset-versions.js'
+        target='js/config/manifest/scripts.parts/00-core.js'
+        entries={p:SimpleNamespace(mode='100644',oid='a'*40) for p in (*AUDIT_INPUTS,target)}
+        row=dict(path=target,mode='100644',revision='a'*40,advisory=dict(writtenLoaderRoute=dict(
+            role='declaration',scope='WRITTEN_LOADER_ROUTE_ONLY')))
+        base=dict(commit='commit',tree='tree')
+        gate=dict(**base,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
+                  releaseQualification=False,commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'),
+                  reportSha256='b'*64)
+        declaration=dict(path=target,revision='a'*40,checked=28,relationshipsSha256='c'*64)
+        audit=dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',commandAttestation='BOUND_EXECUTED_ARGV',
+                   executions=1,logSha256='d'*64,inputs=dict.fromkeys(AUDIT_INPUTS,'a'*40),declarations=[declaration])
+        def project(record, **opts):
+            with patch('unittest_observations.named_fixture_engineering_gates',return_value=[dict(gate,assetVersionAudit=record,**opts)]):
+                return advisory_test_vitality(SimpleNamespace(**base),row,entries,4)
+        actual=project(audit)
+        self.assertEqual(actual['bootDeclaration']['checkedRelationships'],28)
+        self.assertEqual(actual['bootDeclaration']['sharedAuditExecutions'],1)
+        self.assertEqual(actual['bootDeclaration']['bootBehaviorTest'],'NOT_ESTABLISHED')
+        self.assertFalse(actual['wholeClauseCarried'] or actual['authorityGranted'])
+        for wrong in (dict(audit,inputs=dict(audit['inputs'],**{owner:'f'*40})),dict(audit,executions=True),
+                      dict(audit,declarations=[declaration,declaration]),
+                      dict(audit,declarations=[dict(declaration,revision='f'*40)])):
+            self.assertEqual(project(wrong)['bootDeclaration']['state'],'NO_BOUND_SHARED_VERSION_AUDIT')
+
     def test_index_audit_requires_unique_sealed_marker_exact_owner_and_route(self):
         import json
         from unittest.mock import patch

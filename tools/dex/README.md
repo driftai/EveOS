@@ -307,6 +307,9 @@ A Markdown presence check is shown as written path evidence. On the same
 exact affected report, a sealed repository-index audit can show its reported
 pass separately. That does not establish the setup doctor's execution, test
 the document content, or qualify a whole clause.
+For boot declarations, an exact shared asset audit binds versioned references,
+not the runtime boot sequence. A report covering several declarations is
+still one execution, and boot behavior protection remains unproved.
 
 Written CLI observations include literal command loops, selected equality branches,
 direct exclusion groups and guarded module declarations. Delegated producer options
