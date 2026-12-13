@@ -266,6 +266,23 @@ class ObservedResult(unittest.TextTestResult):
         super().addSuccess(test)
 
 
+def completed_named_outcomes(names, result):
+    """Classify an observed passing execution; missing or ambiguous outcomes abstain."""
+    if getattr(result,'evidence_invalid',False) or not result.wasSuccessful() or result.started != names or result.testsRun != len(names):
+        return None
+    try:
+        identity = getattr(result, 'evidence_case_id', _test_identity)
+        terminal = [(name, 'PASS') for name in result.passed]
+        for cases, state in ((result.skipped, 'SKIPPED'), (result.expectedFailures, 'EXPECTED_FAILURE')):
+            terminal.extend((identity(test), state) for test, _ in cases)
+        seen = test_population([name for name, _ in terminal], result.testsRun)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return None
+    if set(seen) != set(names):
+        return None
+    return dict(sorted(terminal))
+
+
 def verify_capture_environment(environment, pattern):
     if environment.get('registeredTestPattern')!=pattern:
         raise ValueError('Python receipt discovery scope differs')
@@ -305,7 +322,7 @@ def run_fixture(request):
     names,result = trace.run(discover)
     if not result.wasSuccessful() or result.skipped or result.expectedFailures or not result.testsRun:
         raise ValueError('Instrumented Python fixture did not pass completely')
-    if result.testsRun!=len(names) or result.started!=names or result.passed!=names:
+    if result.passed!=names or completed_named_outcomes(names,result)!=dict.fromkeys(names,'PASS'):
         raise ValueError('Python fixture execution differs from discovered test population')
     return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,
                 pattern=pattern,successfulTests=names)

@@ -4,8 +4,8 @@ import ast
 from collections import Counter
 import json
 import os
-from unittest_observations import (exception_identity, written_literal_result_projection,
-                                   written_local_result_operands, written_rejection_operand)
+from unittest_observations import written_literal_result_projection, written_rejection_operand
+from python_assertion_bindings import method_scope, written_bindings
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -121,8 +121,7 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     materializers={name for name in ('list','tuple') if not python_binding_obscured(body,name)}
     cases={f'{cls}.{name}' for cls,name,_ in explicit_unittest_methods(test_raw)}
     lines=source.splitlines()
-    operands=written_local_result_operands(body,cases)
-    expected={}
+    operands,guards,aliases=written_bindings(body,cases,module)
     for node in ast.walk(body):
         if (isinstance(node,ast.Attribute) and node.attr in protected_checks and isinstance(node.ctx,(ast.Store,ast.Del))
                 or isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in protected_checks
@@ -131,10 +130,8 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
                 and node.args[1].value in protected_checks):
             return ()
         if rejection:=written_rejection_operand(node):
-            call,name,label=rejection
-            if name not in expected:
-                expected[name]=exception_identity(body,name,node.lineno)
-            if expected[name]!='SPECIFIC':
+            call,_,label=rejection
+            if node not in guards:
                 continue
             operands[call.lineno,call.col_offset].append((node.lineno,label,None))
         elif projection:=written_literal_result_projection(node):
@@ -152,8 +149,10 @@ def written_target_assertions(owner_raw, test_raw, module, *, reexport=None):
     facts=([],[],[],[],[])
     def operand_context(node):
         return written_rejection_operand(node) or written_literal_result_projection(node)
-    for test,symbol,call_line,column,import_line in explicit_python_calls(test_raw,module,class_methods=True,
-                                                                        expression_sites=True,with_site=True,context_operand=operand_context):
+    calls = explicit_python_calls(test_raw, module, class_methods=True, expression_sites=True,
+                                  with_site=True, context_operand=operand_context,
+                                  method_scope=method_scope, aliases=aliases)
+    for test,symbol,call_line,column,import_line in calls:
         sites=operands[call_line,column]
         if test not in cases or len(sites)!=1:
             continue

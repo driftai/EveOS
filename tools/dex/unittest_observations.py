@@ -9,40 +9,65 @@ def exception_identity(tree, name, line):
     import builtins
     from relationships import python_binding_obscured
 
-    bindings = [(node, alias.name) for node in tree.body
-                if isinstance(node, ast.ImportFrom) and not node.level
-                for alias in node.names if (alias.asname or alias.name) == name]
-    if len(bindings)>1:
+    local, dot, attr = name.partition('.')
+    imports = [(node, alias.name) for node in tree.body
+               if isinstance(node,(ast.Import,ast.ImportFrom))
+               for alias in node.names if (alias.asname or alias.name.split('.')[0]) == local]
+    if len(imports)>1:
         return 'UNKNOWN'
-    origin, symbol = bindings[0] if bindings else (None, name)
-    if python_binding_obscured(tree, name, origin):
+    origin, symbol = imports[0] if imports else (None,local)
+    if python_binding_obscured(tree,local,origin):
         return 'UNKNOWN'
     if origin:
-        if origin.lineno >= line or any(isinstance(n, ast.Name) and n.id == name and n.lineno <= origin.lineno
+        if origin.lineno >= line or any(isinstance(n,ast.Name) and n.id==local and n.lineno<=origin.lineno
                                          for n in ast.walk(tree)):
             return 'UNKNOWN'
-        if any(alias.name == '*' for alias in origin.names):
+        if dot:
+            if not isinstance(origin,ast.Import) or symbol!='builtins':
+                return 'UNKNOWN'
+            symbol = attr
+        elif not isinstance(origin,ast.ImportFrom) or origin.level:
             return 'UNKNOWN'
-        if origin.module == 'subprocess' and symbol == name == 'CalledProcessError':
+        elif origin.module=='subprocess' and symbol==name=='CalledProcessError':
             return 'SPECIFIC'
-        if origin.module != 'builtins':
+        elif origin.module!='builtins':
             return 'UNKNOWN'
+    elif dot:
+        return 'UNKNOWN'
+    if any((isinstance(n,ast.Attribute) and n.attr==symbol and not isinstance(n.ctx,ast.Load))
+           or (isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('setattr','delattr')
+               and len(n.args)>1 and isinstance(n.args[1],ast.Constant) and n.args[1].value==symbol)
+           for n in ast.walk(tree)):
+        return 'UNKNOWN'
     if symbol in ('BaseException','Exception'):
         return 'BROAD'
     cls = vars(builtins).get(symbol)
-    if symbol != name or not isinstance(cls, type) or not issubclass(cls, BaseException):
+    if not isinstance(cls, type) or not issubclass(cls, BaseException):
         return 'UNKNOWN'
     return 'SPECIFIC'
 
 
+def exception_spelling(expr):
+    if isinstance(expr,ast.Name):
+        return expr.id
+    if isinstance(expr,ast.Attribute) and isinstance(expr.value,ast.Name):
+        return expr.value.id+'.'+expr.attr
+    return None
+
+
 def written_rejection_operand(stmt):
     """A written unittest rejection around one direct call or one named callable."""
-    if isinstance(stmt,ast.With) and len(stmt.items)==1 and len(stmt.body)==1:
+    if isinstance(stmt,ast.With) and len(stmt.items)==1 and 1<=len(stmt.body)<=2:
         item,=stmt.items
         if item.optional_vars is not None:
             return None
         ctx=item.context_expr
-        body,=stmt.body
+        if len(stmt.body)==2:
+            assign=stmt.body[0]
+            if not (isinstance(assign,ast.Assign) and len(assign.targets)==1
+                    and isinstance(assign.targets[0],ast.Name) and isinstance(assign.value,(ast.Name,ast.Constant))):
+                return None
+        body=stmt.body[-1]
         if not isinstance(body,ast.Expr) or not isinstance(body.value,ast.Call):
             return None
         target,form=body.value,'context'
@@ -56,8 +81,7 @@ def written_rejection_operand(stmt):
             or ctx.func.attr not in {'assertRaises','assertRaisesRegex'}):
         return None
     count=2 if ctx.func.attr=='assertRaisesRegex' else 1
-    if (len(ctx.args)<count or not isinstance(ctx.args[0],ast.Name)
-            or ctx.args[0].id in {'BaseException','Exception'}):
+    if len(ctx.args)<count or not (name:=exception_spelling(ctx.args[0])):
         return None
     if form=='context':
         if len(ctx.args)!=count or ctx.keywords:
@@ -67,7 +91,6 @@ def written_rejection_operand(stmt):
         if (len(ctx.args)<=count or not isinstance(target:=ctx.args[count],ast.Name)
                 or any(kw.arg in reserved for kw in ctx.keywords)):
             return None
-    name=ctx.args[0].id
     if ctx.func.attr=='assertRaisesRegex':
         pattern=ctx.args[1]
         if not isinstance(pattern,ast.Constant) or not isinstance(pattern.value,str) or not 0<len(pattern.value)<=160:
@@ -100,38 +123,6 @@ def written_literal_result_projection(stmt):
     if keys and isinstance(actual, ast.Call) and isinstance(actual.func, ast.Name):
         return actual, 'literal return path'+''.join(f'[{key}]' for key in reversed(keys))
     return None
-
-
-def written_local_result_operands(tree, cases):
-    """Bind an adjacent local assignment to an assertion's literal actual operand."""
-    from collections import defaultdict
-
-    operands=defaultdict(list)
-    for cls in tree.body:
-        if not isinstance(cls,ast.ClassDef):
-            continue
-        for method in cls.body:
-            if not isinstance(method,ast.FunctionDef) or f'{cls.name}.{method.name}' not in cases:
-                continue
-            external={name for node in ast.walk(method) if isinstance(node,(ast.Global,ast.Nonlocal))
-                      for name in node.names}
-            for assign,assertion in zip(method.body,method.body[1:]):
-                if (not isinstance(assign,ast.Assign) or len(assign.targets)!=1
-                        or not isinstance(target:=assign.targets[0],ast.Name) or target.id in external
-                        or not isinstance(call:=assign.value,ast.Call) or not isinstance(assertion,ast.Expr)
-                        or not isinstance(check:=assertion.value,ast.Call) or not check.args):
-                    continue
-                actual=check.args[0]
-                if isinstance(actual,ast.Name) and actual.id==target.id:
-                    selector='whole binding'
-                elif (isinstance(actual,ast.Subscript) and isinstance(actual.value,ast.Name)
-                        and actual.value.id==target.id and isinstance(actual.slice,ast.Constant)
-                        and type(key:=actual.slice.value) in (str,int) and len(repr(key))<=42):
-                    selector=f'literal field {key!r}'
-                else:
-                    continue
-                operands[call.lineno,call.col_offset].append((assertion.lineno,None,f'local {selector}'))
-    return operands
 
 
 def fixture_written_anchors(raw, profiles=None):
@@ -251,6 +242,15 @@ def sealed_unittest_names(log, suite, expected):
 
 
 
+def sealed_unittest_summary(log):
+    matches = re.findall(rb'(?m)^-{70}\r?\nRan ([1-9][0-9]{0,3}) tests? in [0-9]+[.][0-9]+s\r?\n\r?\n([^\r\n]+)\r?$', log)
+    if len(matches) != 1:
+        return None
+    total, status = matches[0]
+    if not re.fullmatch(rb'OK(?: \((?:skipped=[1-9][0-9]{0,3}(?:, expected failures=[1-9][0-9]{0,3})?|expected failures=[1-9][0-9]{0,3})\))?', status):
+        return None
+    counts = {key.strip(): value for key,value in re.findall(rb'([a-z ]+)=([0-9]+)', status)}
+    return int(total), int(counts.get(b'skipped',0)), int(counts.get(b'expected failures',0))
 def catalog_guardrail_cases(repo, head, report_path, guard):
     """Keep optional case attribution separate from the valid engineering receipt."""
     from subprocess import CalledProcessError

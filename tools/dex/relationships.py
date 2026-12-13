@@ -173,15 +173,9 @@ def explicit_unittest_methods(text):
         return ()
     imports=[node for node in tree.body if isinstance(node,ast.Import)
              and any(alias.name=='unittest' and alias.asname is None for alias in node.names)]
-    if len(imports)!=1:
+    if (len(imports)!=1 or sum((a.asname or a.name.split('.')[0])=='unittest' for a in imports[0].names)!=1
+            or python_binding_obscured(tree,'unittest',imports[0])):
         return ()
-    for item in ast.walk(tree):
-        if (isinstance(item,ast.Name) and item.id=='unittest' and isinstance(item.ctx,(ast.Store,ast.Del))
-                or isinstance(item,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and item.name=='unittest'):
-            return ()
-        if isinstance(item,(ast.Import,ast.ImportFrom)) and item is not imports[0] and any(
-                name.name=='*' or (name.asname or name.name.split('.')[0])=='unittest' for name in item.names):
-            return ()
     cases=[]
     checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
             'assertIn','assertNotIn','assertRaises','assertRaisesRegex','assertIs','assertIsNot'}
@@ -237,7 +231,7 @@ def bounded_written_calls(pools, limit):
 
 
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
-                          try_globals=False, guarded_locals=False, expression_sites=False, with_site=False, context_operand=None):
+                          try_globals=False, guarded_locals=False, expression_sites=False, with_site=False, context_operand=None, method_scope=None, aliases=None):
     """Literal calls under explicitly supported, conservative lexical bindings."""
     if len(text)>262144:
         return ()
@@ -256,8 +250,8 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                 and not python_binding_obscured(scope,local,origin))
 
     found=set()
-    globals_=[(origin,name,local) for origin,name,local in imports(tree.body)
-              if unambiguous(origin,local,tree)]
+    scope=method_scope(tree) if method_scope else tree
+    globals_=[item for item in imports(tree.body) if unambiguous(item[0],item[2],scope)]
     functions=(ast.FunctionDef,ast.AsyncFunctionDef)
     callers=[(node.name,node) for node in tree.body if isinstance(node,functions)]
     nested=set()
@@ -279,6 +273,8 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
     for caller_name,caller in callers:
         nonlocal_names={name for node in ast.walk(caller) if isinstance(node,(ast.Global,ast.Nonlocal))
                         for name in node.names} if guarded_locals else set()
+        visible=globals_ if method_scope is None else [item for item in globals_
+                 if caller not in nested and not python_binding_obscured(caller,item[2])]
         pending=[(caller.body,0,False,())]
         while pending:
             body,depth,uses_global,inherited=pending.pop()
@@ -289,7 +285,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
             scope=caller if not depth else ast.Module(body=body,type_ignores=[])
             local_bindings=[(origin,name,local) for origin,name,local in imports(body)
                             if caller not in nested and not uses_global and unambiguous(origin,local,scope)]
-            external=globals_ if not depth or uses_global or expression_sites else ()
+            external=visible if not depth or uses_global or expression_sites else ()
             calls=[]
             for stmt in body:
                 value=stmt.value if isinstance(stmt,(ast.Expr,ast.Assign,ast.AnnAssign,ast.Return)) else None
@@ -306,7 +302,7 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                     calls.append(value)
             for origin,name,local in (*external,*local_bindings,*inherited):
                 for call in calls:
-                    called=call.id if isinstance(call,ast.Name) else call.func.id
+                    called=(aliases or {}).get((call.lineno,call.col_offset),call.id if isinstance(call,ast.Name) else call.func.id)
                     if called==local and call.lineno>origin.lineno:
                         found.add((caller_name,name,call.lineno,call.col_offset,origin.lineno) if with_site else (caller_name,name,call.lineno))
             for stmt in body:

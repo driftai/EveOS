@@ -12,9 +12,15 @@ import sys
 import threading
 import time
 
+if __package__:
+    from .eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+else:
+    from eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+
 ROOT = Path(__file__).resolve().parents[2]
 PRINT_LOCK = threading.Lock()
-DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
+DEX_DISCOVERY_ARGS = LOGICAL_ARGV[1:]
+LEGACY_DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
 WALL_EXPIRED = 'wall budget expired'
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
@@ -157,6 +163,8 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
     environment = os.environ.copy()
     owned_nested = (evidence / f'{label}.child-reports').absolute()
     environment['EVEOS_TIMED_CHILD_REPORT_DIR'] = str(owned_nested)
+    named_command = label == 'dex-contracts' and argv == [sys.executable, *DEX_DISCOVERY_ARGS]
+    owned_names = False
     if spec.get('ownedBrowser'):
         for key in list(environment):
             if key.upper() in ('NODE_OPTIONS','NODE_PATH'):
@@ -167,6 +175,12 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         return dict(gate=label,status='HELD',reason=issue,seconds=0,execution='not-executed',
                     exitCode=None,resources=spec.get('resources',[]),category=spec.get('category'),
                     dependencies=spec.get('dependsOn',[]))
+    if named_command:
+        try:
+            owned_nested.mkdir(exist_ok=False)
+            owned_names = True
+        except OSError:
+            environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
     observation_policy = ROOT/'tools/dex/qualification_observations.json'
     fixtures = json.loads(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
     registered = {name:row for name,row in fixtures.items() if row['gate']==label}
@@ -255,8 +269,11 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
     if label=='guardrails' and argv==['npm.cmd' if os.name=='nt' else 'npm','run','--silent','test:guardrails:shared']:
         result['commandEvidence']={'logicalArgv':argv}
-    if (label=='dex-contracts' and list(argv)==[sys.executable,*DEX_DISCOVERY_ARGS] and parser_witness):
+    if label == 'dex-contracts' and parser_witness and (named_command or
+            argv == [sys.executable, *LEGACY_DEX_DISCOVERY_ARGS]):
         result['commandEvidence']=dict(logicalArgv=['python',*argv[1:]],**parser_witness)
+        if owned_names and status == 'PASS' and (seal := seal_named_unittest_artifact(owned_nested)):
+            result['namedUnittestOutcomes'] = seal
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
     if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(tail))
     return result

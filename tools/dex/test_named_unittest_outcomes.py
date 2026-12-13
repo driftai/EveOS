@@ -1,0 +1,223 @@
+"""Native unittest-result parity for the optional named DEX artifact."""
+from hashlib import sha256
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.qualification.eveos_named_unittest import (ARTIFACT, DISCOVERY, LOGICAL_ARGV,
+                                                       _optional_runner, optional_unittest_result_type)
+
+
+class OptionalNamedOutcomeTests(unittest.TestCase):
+    def test_single_discovery_preserves_stock_exit_and_distinguishes_terminals(self):
+        class Cases(unittest.TestCase):
+            def test_green(self):
+                pass
+
+            @unittest.skip('synthetic control')
+            def test_skipped(self):
+                pass
+
+            @unittest.expectedFailure
+            def test_expected_failure(self):
+                self.fail()
+
+            def test_failure(self):
+                self.fail()
+
+            @unittest.expectedFailure
+            def test_unexpected_success(self):
+                pass
+
+        class Loader(unittest.TestLoader):
+            calls = 0
+
+            def discover(self, *args, **kwargs):
+                self.calls += 1
+                return unittest.TestSuite(Cases(name) for name in names)
+
+        def run(runner_type):
+            class Runner(runner_type):
+                def __init__(self, **options):
+                    super().__init__(stream=io.StringIO(), **options)
+            loader = Loader()
+            with self.assertRaises(SystemExit) as exited:
+                unittest.TestProgram(module=None, argv=['unittest', *DISCOVERY],
+                                     testLoader=loader, testRunner=Runner)
+            return exited.exception.code, loader.calls
+
+        cases = [
+            (('test_green', 'test_skipped', 'test_expected_failure'),
+             dict(test_green='PASS', test_skipped='SKIPPED', test_expected_failure='EXPECTED_FAILURE')),
+            (('test_failure',), None),
+            (('test_unexpected_success',), None),
+            ((), None),
+        ]
+        for names, states in cases:
+            with self.subTest(names=names), TemporaryDirectory() as path:
+                directory = Path(path)
+                plain = run(unittest.TextTestRunner)
+                self.assertEqual(run(_optional_runner(directory)), plain)
+                self.assertEqual(plain[1], 1)
+                artifact = directory / ARTIFACT
+                if states is None:
+                    self.assertFalse(artifact.exists())
+                    continue
+                report = json.loads(artifact.read_bytes())
+                self.assertEqual(report['logicalArgv'], list(LOGICAL_ARGV))
+                self.assertEqual(report['testsRun'], len(names))
+                self.assertEqual(report['outcomes'], {
+                    Cases.__module__ + '.' + Cases.__qualname__ + '.' + key: value
+                    for key, value in states.items()
+                })
+                original = artifact.read_bytes()
+                self.assertEqual(run(_optional_runner(directory)), plain)
+                self.assertEqual(artifact.read_bytes(), original)
+
+    def test_custom_suite_runs_once_without_optional_discovery(self):
+        class Suite(unittest.TestSuite):
+            calls = 0
+
+            def run(self, result, debug=False):
+                self.calls += 1
+                return super().run(result, debug)
+
+        class Case(unittest.TestCase):
+            def runTest(self):
+                pass
+
+        with TemporaryDirectory() as path:
+            suite = Suite([Case()])
+            result = _optional_runner(Path(path))(stream=io.StringIO()).run(suite)
+            self.assertTrue(result.wasSuccessful())
+            self.assertEqual(suite.calls, 1)
+            self.assertFalse((Path(path) / ARTIFACT).exists())
+
+    def test_nonstandard_class_descriptor_abstains_without_calling_it(self):
+        class Disguised(unittest.TestCase):
+            @property
+            def __class__(self):
+                self.fail('identity collection must not invoke the custom class descriptor')
+
+        identify = optional_unittest_result_type(32).evidence_identity
+        with self.assertRaisesRegex(ValueError, 'Nonstandard'):
+            identify(Disguised())
+
+    def test_written_assertions_refuse_bindings_before_filtering_the_grammar(self):
+        from named_unittest_evidence import _unambiguous_written_assertions
+
+        base='import unittest\nclass Cases(unittest.TestCase):\n    def test_good(self): self.assertTrue(True)\n'
+        self.assertEqual(_unambiguous_written_assertions(base),(('Cases','test_good',3),))
+        for suffix in (
+            '    def test_good(self): pass\n',
+            '    async def test_good(self): pass\n',
+            'class Cases: pass\n',
+            'Cases = object()\n',
+            '    test_good = None\n',
+            'Cases.test_good = None\n',
+            'setattr(Cases, "test_good", None)\n',
+            'delattr(Cases, name)\n',
+            'type.__setattr__(Cases, "test_good", None)\n',
+            'builtins.setattr(Cases, "test_good", None)\n',
+            'object.__delattr__(Cases, name)\n',
+            'setattr(*(Cases, "test_good", None))\n',
+            'type.__setattr__(**kwargs)\n',
+            'getattr(type, "__setattr__")(Cases, "test_good", None)\n',
+            'getattr(type, unknown)(Cases, "test_good", None)\n',
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(_unambiguous_written_assertions(base+suffix),())
+        for suffix in ('Cases.test_other = None\n','type.__setattr__(Cases, "test_other", None)\n'):
+            self.assertEqual(_unambiguous_written_assertions(base+suffix),(('Cases','test_good',3),))
+
+    def test_exact_written_join_abstains_on_wrong_paths_and_ambiguous_methods(self):
+        from named_unittest_evidence import _written_name_correspondence
+        from snapshot import git
+
+        with TemporaryDirectory() as work:
+            repo = Path(work)
+            git(repo,'init','-q')
+            git(repo,'config','user.name','Fixture')
+            git(repo,'config','user.email','fixture@example.invalid')
+            dex=repo/'tools/dex'; dex.mkdir(parents=True)
+            source='import unittest\nclass Cases(unittest.TestCase):\n'
+            (dex/'test_fixture.py').write_text(source +
+                '    def test_good(self): self.assertTrue(True)\n'
+                '    def test_later(self): self.assertEqual(1,1)\n'
+                '    def test_no_written_check(self): pass\n'
+                '    def test_duplicate(self): self.assertTrue(True)\n'
+                '    def test_duplicate(self): pass\n',encoding='utf8')
+            (dex/'helper.py').write_text(source+'    def test_good(self): self.assertTrue(True)\n',encoding='utf8')
+            git(repo,'add','--all')
+            git(repo,'commit','-qm','bounded fixture')
+            head=git(repo,'rev-parse','HEAD').decode().strip()
+            named=dict(artifactSha256='a'*64,outcomes={
+                'test_fixture.Cases.test_good':'PASS', 'test_fixture.Cases.test_later':'SKIPPED',
+                'test_fixture.Cases.test_no_written_check':'PASS', 'test_fixture.Cases.test_duplicate':'PASS',
+                'helper.Cases.test_good':'PASS', 'nested.test_fixture.Cases.test_good':'PASS'})
+            (dex/'test_fixture.py').write_text('unrelated dirty bytes',encoding='ascii')
+            joined=_written_name_correspondence(repo,head,named)
+            self.assertEqual((joined['totalNames'],joined['matchedNames'],joined['unmatchedNames']),(6,2,4))
+            self.assertEqual(joined['files'][0]['path'],'tools/dex/test_fixture.py')
+            self.assertEqual(joined['files'][0]['outcomes'],{'PASS':1,'SKIPPED':1})
+            self.assertFalse(joined['sourceExecutionAttested'])
+            self.assertFalse(joined['assertionSensitivity'])
+
+    def test_reader_binds_profile_namespace_digest_and_terminal_population(self):
+        from named_unittest_evidence import _named_outcomes
+
+        with TemporaryDirectory() as work:
+            repo = Path(work).resolve()
+            run = repo / 'data/runtime/smoke-results/timed-qualification/affected-20261213T072112924987Z'
+            log = run / 'dex-contracts.log'
+            artifact = run / 'dex-contracts.child-reports' / ARTIFACT
+            artifact.parent.mkdir(parents=True)
+            witness = dict(logicalArgv=list(LOGICAL_ARGV), selectionAttestation='VERIFIED_AFFECTED_SELECTION')
+            evidence = dict(schema='eveos.dex.named-unittest-outcomes.v2', logicalArgv=list(LOGICAL_ARGV),
+                            testsRun=2, outcomes={'fixture.Cases.test_good': 'PASS',
+                                                 'fixture.Cases.test_later': 'SKIPPED'})
+
+            footer = b'-' * 70 + b'\r\nRan 2 tests in 1.000s\r\n\r\nOK (skipped=1)\r\n'
+            log.write_bytes(footer)
+
+            def write(raw):
+                artifact.write_bytes(raw)
+                return dict(gate='dex-contracts', status='PASS', execution='executed', exitCode=0,
+                            log=log.relative_to(repo).as_posix(), logSha256=sha256(log.read_bytes()).hexdigest(),
+                            namedUnittestOutcomes=dict(
+                    name=ARTIFACT, bytes=len(raw), sha256=sha256(raw).hexdigest()))
+
+            raw = json.dumps(evidence).encode()
+            gate = write(raw)
+            report = run / 'report.json'
+            found = _named_outcomes(repo, report, gate, witness)
+            self.assertEqual(found['outcomes'], evidence['outcomes'])
+            self.assertFalse(found['wholeClauseCarried'])
+            mismatching = (
+                footer.replace(b'Ran 2', b'Ran 3'), footer.replace(b'skipped=1', b'expected failures=1'),
+                footer + footer, footer.replace(b'OK', b'FAILED'),
+            )
+            for contradictory in mismatching:
+                log.write_bytes(contradictory)
+                self.assertIsNone(_named_outcomes(repo, report, write(raw), witness))
+            log.write_bytes(footer.replace(b'Ran 2', b'Ran 3').replace(b'skipped=1', b'skipped=1, expected failures=1'))
+            expanded = dict(evidence, testsRun=3, outcomes={**evidence['outcomes'], 'fixture.Cases.test_expected': 'EXPECTED_FAILURE'})
+            self.assertEqual(_named_outcomes(repo, report, write(json.dumps(expanded).encode()), witness)['outcomes'],
+                             expanded['outcomes'])
+            log.write_bytes(footer)
+            self.assertIsNone(_named_outcomes(repo, report, {**gate, 'logSha256': '0'*64}, witness))
+            self.assertIsNone(_named_outcomes(repo, report, {**gate, 'execution': 'reused'}, witness))
+            legacy = {**witness, 'logicalArgv': ['python', '-B', '-m', 'unittest', *DISCOVERY]}
+            self.assertIsNone(_named_outcomes(repo, report, gate, legacy))
+            self.assertIsNone(_named_outcomes(repo, report, {**gate, 'log': 'elsewhere'}, witness))
+            for broken in (
+                dict(evidence, testsRun=True), dict(evidence, testsRun=3), dict(evidence, logicalArgv=legacy['logicalArgv']),
+                dict(evidence, outcomes={'fixture.Cases.test_good': 'FAIL', 'fixture.Cases.test_later': 'SKIPPED'}),
+            ):
+                self.assertIsNone(_named_outcomes(repo, report, write(json.dumps(broken).encode()), witness))
+            duplicate = raw.replace(b'"testsRun": 2', b'"testsRun": 1, "testsRun": 2')
+            self.assertIsNone(_named_outcomes(repo, report, write(duplicate), witness))
+            write(raw.replace(b'PASS', b'SKIP'))
+            self.assertIsNone(_named_outcomes(repo, report, gate, witness))

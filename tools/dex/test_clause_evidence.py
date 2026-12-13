@@ -2,6 +2,11 @@
 import copy
 import json
 import unittest
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from role_obligations import affected_dex_selection
 from clause_evidence import group_reconstruction, exact_reconstruction, indexed, reconcile, canonical, sha
 
 
@@ -29,7 +34,7 @@ class Tests(unittest.TestCase):
         owner='tools/dex/owner.py'
         test='tools/dex/test_owner.py'
         paths=(owner,test,*(f'tools/dex/{name}.py' for name in
-                            ('clause_evidence','advisory_source','relationships','flow_evidence','unittest_observations')))
+                            ('clause_evidence','advisory_source','relationships','flow_evidence','unittest_observations','python_assertion_bindings')))
         exact={path:dict(mode='100644',oid=path) for path in paths}
         source=SimpleNamespace(exact=exact,arguments=[None],verify_policy=Mock())
         view=SimpleNamespace(relationship_rows=lambda *_:[dict(path=test,revision=test,relationship='python-import-candidate')])
@@ -381,16 +386,9 @@ class Tests(unittest.TestCase):
         f=fixture();r=f[2][0];r['units']+=[dict(ordinal=1,fingerprint='same')];r['eligibleJSDefinitions']=2;r['matchedJSDefinitions']=0;r['jsStructuralOverlapPercent']=0.0
         g,_=group_reconstruction({'a':r},'javascript-exact-ast-candidate','eligibleJSDefinitions','matchedJSDefinitions','jsStructuralOverlapPercent','jsState');self.assertEqual(g,[])
 
-
-from copy import deepcopy
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
-from role_obligations import affected_dex_selection
-
-
 class AffectedSelectionReceiptTests(unittest.TestCase):
     def test_only_the_exact_installed_plan_can_bind_receipt_selection(self):
+        import sys
         from subprocess import TimeoutExpired
         root=Path(__file__).resolve().parents[2]
         head,base='a'*40,'b'*40
@@ -400,11 +398,12 @@ class AffectedSelectionReceiptTests(unittest.TestCase):
         resolution={'comparisonBaseCommit':base,'dexContractInputs':[path,second],
                     'changedFiles':[path,second],'affectedClasses':['dex-contracts'],'unclassifiedFiles':[]}
         guard=dict(label='guardrails',dependsOn=[],category='build-dependent',resources=['build-output'])
-        dex=dict(label='dex-contracts',dependsOn=['guardrails'],category='browser-owned',resources=['playwright'])
+        dex=dict(label='dex-contracts',dependsOn=['guardrails'],category='browser-owned',resources=['playwright'],
+                 argv=[sys.executable,'-B','-m','unittest','discover','-s','tools/dex','-q'])
         plan=dict(profile='affected',metadata=resolution,gates=[guard,dex])
         reported=[dict(gate=g['label'],dependencies=g['dependsOn'],category=g['category'],resources=g['resources']) for g in plan['gates']]
         receipt=dict(metadata=deepcopy(resolution),gates=reported,inputSourceMaterial={'indexSha256':sha(b'index')})
-        command=dict(comparisonBaseCommit=base)
+        command=dict(comparisonBaseCommit=base,logicalArgv=['python',*dex['argv'][1:]])
         def git(repo,*args):
             self.assertEqual(repo,root)
             if args[0]=='rev-parse': return head.encode()
@@ -423,6 +422,8 @@ class AffectedSelectionReceiptTests(unittest.TestCase):
                     execute.assert_not_called()
                 return result
         self.assertEqual(bind(receipt),'VERIFIED_AFFECTED_SELECTION')
+        wrong_command=deepcopy(plan);wrong_command['gates'][1]['argv'][-1]='-v'
+        self.assertEqual(bind(receipt,wrong_command),'CONTRADICTED_AFFECTED_SELECTION')
         plan['gates'][0]['argv']=['npm.cmd','run','--silent','test:guardrails:shared']
         attested=deepcopy(receipt)
         attested['gates'][0]['commandEvidence']={'logicalArgv':plan['gates'][0]['argv'][:]}
@@ -442,6 +443,5 @@ class AffectedSelectionReceiptTests(unittest.TestCase):
         self.assertEqual(bind(receipt,requested_head='f'*40),'UNVERIFIED_AFFECTED_SELECTION')
         with patch('role_obligations.git',side_effect=git), patch('subprocess.run',side_effect=TimeoutExpired('plan',30)):
             self.assertEqual(affected_dex_selection(root,head,receipt,command),'UNVERIFIED_AFFECTED_SELECTION')
-
 
 if __name__=='__main__':unittest.main(verbosity=2)
