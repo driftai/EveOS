@@ -114,7 +114,7 @@ class Scenario(unittest.TestCase):
                   patch('role_obligations.recorded_affected_dex_gate',return_value={'recordedOutcome':'EXECUTED_PASS'}),
                   patch('role_obligations.affected_dex_command',return_value=dict(selectionAttestation=attestation)),
                   patch('manifest_observations.asset_audit_receipt',return_value=None),
-                  patch('unittest_observations.catalog_guardrail_cases',return_value=cases) as read):
+                  patch('unittest_observations.guardrail_named_cases',return_value={'fixtureCatalogCases':cases}) as read):
                 engineering={}
                 parse_report(Path('.'),dict(commit=head,tree=tree),report,engineering=engineering,
                              report_path=Path('report.json'))
@@ -218,3 +218,27 @@ class Scenario(unittest.TestCase):
                 record[key]=bad
                 self.assertEqual(get(),({},()))
                 record[key]=original
+
+
+    def test_one_unsupported_guardrail_family_does_not_erase_the_other(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cell_review import sha
+        from unittest_observations import guardrail_named_cases
+
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            out=root/'data/runtime/smoke-results/timed-qualification/affected-example'
+            out.mkdir(parents=True)
+            log=out/'guardrails.log'
+            log.write_bytes(b'sealed')
+            guard=dict(gate='guardrails',status='PASS',execution='executed',exitCode=0,
+                log=log.relative_to(root).as_posix(),logSha256=sha(b'sealed'),
+                qualificationNpmScript='test:guardrails:shared',
+                commandEvidence={'logicalArgv':['npm','run','--silent','test:guardrails:shared']})
+            with patch('unittest_observations._sealed_guardrail_suite',
+                       side_effect=[{'caseNames':['test_a']},ValueError('unavailable awareness input')]) as read:
+                result=guardrail_named_cases(root,'a'*40,out/'report.json',guard)
+                self.assertEqual(result,{'fixtureCatalogCases':{'caseNames':['test_a']}})
+                self.assertEqual(read.call_count,2)

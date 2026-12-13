@@ -260,11 +260,21 @@ def catalog_guardrail_cases(repo, head, report_path, guard):
         return None
 
 
-def _catalog_guardrail_cases(repo, head, report_path, guard):
-    import json
-    from pathlib import Path
-    from cell_review import read_bounded, sha, unique_fields
-    from snapshot import git
+def _catalog_guardrail_cases(repo,head,report_path,guard):
+    return (_guardrail_named_cases(repo,head,report_path,guard) or {}).get('fixtureCatalogCases')
+
+
+def guardrail_named_cases(repo,head,report_path,guard):
+    from subprocess import CalledProcessError
+    try:
+        return _guardrail_named_cases(repo,head,report_path,guard) or {}
+    except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):
+        return {}
+
+
+def _guardrail_named_cases(repo, head, report_path, guard):
+    from subprocess import CalledProcessError
+    from cell_review import read_bounded, sha
     script='test:guardrails:shared'
     commands=({'logicalArgv':[npm,'run','--silent',script]} for npm in ('npm','npm.cmd'))
     if (guard.get('gate')!='guardrails' or guard.get('status')!='PASS' or guard.get('execution')!='executed'
@@ -282,9 +292,29 @@ def _catalog_guardrail_cases(repo, head, report_path, guard):
     raw=read_bounded(log)
     if sha(raw)!=guard.get('logSha256'):
         return None
-    entry='tools/fixtures/test_catalog.py'
-    direct=(entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
-            'tools/fixtures/catalog.json','tools/qualification/eveos_timed_qualification_execution.py')
+    result={}
+    suite_specs=(
+        ('fixtureCatalogCases','RECORDED_CATALOG_TEST_CASES_ONLY','test:fixture-catalog','CatalogTests',
+         'tools/fixtures/test_catalog.py',('tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json')),
+        ('contextAwarenessCases','RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY','test:context-awareness','AwarenessTests',
+         'tools/fixtures/test_context_awareness.py',('tools/fixtures/context_awareness.py','tools/fixtures/context_inventory.py')),
+    )
+    for field,scope,task,suite,entry,owners in suite_specs:
+        try:
+            record=_sealed_guardrail_suite(root,head,guard,script,raw,scope,task,suite,entry,owners)
+        except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):
+            continue
+        if record:
+            result[field]=record
+    return result or None
+
+
+def _sealed_guardrail_suite(root,head,guard,script,raw,scope,task,suite_name,entry,owners):
+    import json
+    from pathlib import Path
+    from cell_review import read_bounded, sha, unique_fields
+    from snapshot import git
+    direct=(entry,'package.json',*owners,'tools/qualification/eveos_timed_qualification_execution.py')
     objects,modes={},{}
     for row in filter(None,git(root,'ls-tree','-z',head,'--',*direct).split(b'\0')):
         meta,name=row.decode('ascii').split('\t',1)
@@ -296,25 +326,25 @@ def _catalog_guardrail_cases(repo, head, report_path, guard):
         return None
     package=json.loads(git(root,'cat-file','blob',objects['package.json']),object_pairs_hook=unique_fields)['scripts']
     if (not isinstance(package,dict) or not isinstance(package.get(script),str)
-            or package[script].split(' && ').count('npm run --silent test:fixture-catalog')!=1
-            or package.get('test:fixture-catalog')!='python -B '+entry):
+            or package[script].split(' && ').count('npm run --silent '+task)!=1
+            or package.get(task)!='python -B '+entry):
         return None
     source=git(root,'cat-file','blob',objects[entry])
     ast_source=ast.parse(source)
     suite=[node for node in ast_source.body if isinstance(node,ast.ClassDef)
-           and node.name=='CatalogTests' and not node.decorator_list and not node.keywords
+           and node.name==suite_name and not node.decorator_list and not node.keywords
            and len(node.bases)==1 and ast.unparse(node.bases[0])=='unittest.TestCase']
     if len(suite)!=1:
         return None
     expected=[node.name for node in suite[0].body if isinstance(node,ast.FunctionDef)
               and node.name.startswith('test_') and not node.decorator_list]
-    names=sealed_unittest_names(raw,'__main__.CatalogTests',expected)
+    names=sealed_unittest_names(raw,'__main__.'+suite_name,expected)
     if not names:
         return None
     interpreter=Path(__file__).resolve().parent
     evaluator={f'tools/dex/{name}':sha(read_bounded(interpreter/name).replace(b'\r\n',b'\n'))
                for name in ('unittest_observations.py','qualification_evidence.py')}
-    return dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=entry,caseNames=list(names),suite='CatalogTests',
+    return dict(scope=scope,entry=entry,caseNames=list(names),suite=suite_name,
                 directInputs=objects,directInputModes=modes,evaluatorSourceSha256=evaluator,logSha256=guard['logSha256'],
                 assertionSensitivity=False,
                 fixtureOutcomeCoverage=False,wholeClauseCarried=False)
@@ -330,25 +360,26 @@ def named_fixture_case_continuity(earlier, current):
         objects={node['path']:(node.get('oid'),node.get('mode')) for node in view.graph['nodes']}
         scoped=defaultdict(list)
         for gate in named_fixture_engineering_gates(view):
-            row=gate.get('fixtureCatalogCases')
-            if (not isinstance(row,dict) or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY'
-                    or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)):
-                continue
-            if (any(not isinstance(row.get(k),str) or not row[k] for k in ('entry','suite'))
-                    or not isinstance(row.get('caseNames'),list)
-                    or not 0<len(row['caseNames'])<=128
-                    or any(not isinstance(name,str) for name in row['caseNames'])
-                    or len(set(row['caseNames']))!=len(row['caseNames'])
-                    or not isinstance(row.get('directInputs'),dict)
-                    or row['entry'] not in row['directInputs']
-                    or any(not isinstance(k,str) or not isinstance(v,str) or objects.get(k,(None,None))[0]!=v or not re.fullmatch('[a-f0-9]{40}',v)
-                           for k,v in row['directInputs'].items())):
-                continue
-            modes=row.get('directInputModes')
-            if modes is not None and (not isinstance(modes,dict) or modes.keys()!=row['directInputs'].keys()
-                    or any(mode not in ('100644','100755') or objects[path][1]!=mode for path,mode in modes.items())):
-                continue
-            scoped[row['entry'],row['suite']].append(row)
+            for field in ('fixtureCatalogCases','contextAwarenessCases'):
+                row=gate.get(field)
+                if (not isinstance(row,dict) or row.get('scope') not in ('RECORDED_CATALOG_TEST_CASES_ONLY','RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY')
+                        or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)):
+                    continue
+                if (any(not isinstance(row.get(k),str) or not row[k] for k in ('entry','suite'))
+                        or not isinstance(row.get('caseNames'),list)
+                        or not 0<len(row['caseNames'])<=128
+                        or any(not isinstance(name,str) for name in row['caseNames'])
+                        or len(set(row['caseNames']))!=len(row['caseNames'])
+                        or not isinstance(row.get('directInputs'),dict)
+                        or row['entry'] not in row['directInputs']
+                        or any(not isinstance(k,str) or not isinstance(v,str) or objects.get(k,(None,None))[0]!=v or not re.fullmatch('[a-f0-9]{40}',v)
+                               for k,v in row['directInputs'].items())):
+                    continue
+                modes=row.get('directInputModes')
+                if modes is not None and (not isinstance(modes,dict) or modes.keys()!=row['directInputs'].keys()
+                        or any(mode not in ('100644','100755') or objects[path][1]!=mode for path,mode in modes.items())):
+                    continue
+                scoped[row['entry'],row['suite']].append(row)
         return scoped
 
     old,new=records(earlier),records(current)

@@ -60,7 +60,7 @@ _CATALOG_FIELDS = {
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
-    'tools/dex/qualification_evidence.py':'e5e38c304031529ffcb1dec51b1798cd74bd5494',
+    'tools/dex/qualification_evidence.py':'4644b63721f8844be38306e7f43d5d4b55d1837c',
     'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
 }
 ROW_FIELDS = {
@@ -157,7 +157,7 @@ _FIELD_RULES = {
         (('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'),)),
     'tools/dex/qualification_observations.json': (
         'fixtures', 'dependencies', 'tools/dex/qualification_evidence.py',
-        'e5e38c304031529ffcb1dec51b1798cd74bd5494', 'bind-evidence-inputs',
+        '4644b63721f8844be38306e7f43d5d4b55d1837c', 'bind-evidence-inputs',
         'The adapter includes declared dependencies in the registered proof input closure; these entries are not runtime hit witnesses.',
         ()),
 }
@@ -372,7 +372,7 @@ _ROLE_READERS = {
     'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8',
     'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
     'tools/qualification/eveos_timed_qualification_execution.py':'45975f74aab981e784fdb28f54894508f80c0c08',
-    'tools/dex/qualification_evidence.py':'e5e38c304031529ffcb1dec51b1798cd74bd5494',
+    'tools/dex/qualification_evidence.py':'4644b63721f8844be38306e7f43d5d4b55d1837c',
 }
 
 

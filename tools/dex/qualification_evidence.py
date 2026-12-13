@@ -93,10 +93,10 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
                     outcome['commandEvidence']=witness
                     if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
                         from manifest_observations import asset_audit_receipt
-                        from unittest_observations import catalog_guardrail_cases
-                        readers=(('fixtureCatalogCases',catalog_guardrail_cases),('assetVersionAudit',asset_audit_receipt))
-                        outcome.update({key:value for key,read in readers
-                                        if (value:=read(repo,head,report_path,report['gates'][0]))})
+                        from unittest_observations import guardrail_named_cases
+                        outcome.update(guardrail_named_cases(repo,head,report_path,report['gates'][0]))
+                        if audit:=asset_audit_receipt(repo,head,report_path,report['gates'][0]):
+                            outcome['assetVersionAudit']=audit
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
 
