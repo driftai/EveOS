@@ -4,7 +4,6 @@ import uuid
 from snapshot import Entry
 from ledger import reconcile,seed,transition,validate
 from taxonomy import refine
-
 def entry(path,oid='a'*40,mode='100644'):
     return Entry(path,mode,'blob',oid,1)
 
@@ -20,7 +19,9 @@ class LedgerContract(unittest.TestCase):
         self.assertEqual(events[0]['kind'],'revise')
     def test_explicit_move(self):
         n,events=self.step([entry('new.js'),self.b],moves={'a.js':'new.js'});self.assertEqual(self.active(n)['new.js'],self.ids['a.js'])
-        self.assertEqual(events[0]['kind'],'move')
+        from cell_review_policy import verified_presence_events
+        expected=dict(events[0],dependency='a.js'); self.assertEqual(expected['kind'],'move')
+        self.assertEqual(verified_presence_events(self.ids,dict(bindings=self.ids,events={self.ids['a.js']:events})),[expected])
     def test_copy_birth(self):
         n,_=self.step([self.a,self.b,entry('copy.js')]);self.assertNotIn(self.active(n)['copy.js'],self.ids.values())
     def test_no_implicit_rename(self):
@@ -436,5 +437,4 @@ class GitRestorationContract(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('frozen object',result.stdout+result.stderr)
         self.assertFalse(output.exists())
-
 if __name__=='__main__':unittest.main(verbosity=2)
