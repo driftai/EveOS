@@ -1,0 +1,85 @@
+"""Controls for optional report-to-log correspondence in the existing native consumer."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from cell_review import canonical, sha
+from qualification_evidence import contract_observations, verify_origin
+from qualification_log_evidence import fixture_log_readback
+
+
+class FixtureLogEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.folder=TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.repo=Path(self.folder.name).resolve()
+        self.run=self.repo/'data/runtime/smoke-results/timed-qualification/affected-20261213T212917937808Z'
+        self.run.mkdir(parents=True)
+        self.report=self.run/'report.json'
+        self.log=self.run/'example.log'
+        self.pin='c'*64
+        self.log.write_bytes(b'EXAMPLE_PASS details\r\nDEX_QUALIFICATION_CAPTURE sample '+self.pin.encode()+b'\r\n')
+        self.gate=dict(gate='example',status='PASS',execution='executed',exitCode=0,
+                       log=self.log.relative_to(self.repo).as_posix(),logSha256=sha(self.log.read_bytes()),
+                       qualificationNpmScript='smoke:example',qualificationObservationMarkers=['EXAMPLE_PASS'],
+                       qualificationCaptures=[dict(fixture='sample',sha256=self.pin)])
+        self.policy={'sample':dict(collector='python',sources=['subject.py'],gate='example',marker='EXAMPLE_PASS',
+                                   entry='fixture.py',scope='Bound fixture scope')}
+        self.ledger=dict(commit='1'*40,tree='2'*40)
+
+    def reopen(self, **change):
+        data=dict(schema='eveos.timed-qualification.v3',inputSourceStable=True,profile='affected',status='PASS',
+                  releaseEligible=False,inputSourceMaterial=dict(head='1'*40,tree='2'*40,status=[],workingChanges={}),
+                  gates=[dict(self.gate,**change)])
+        raw=canonical(data)
+        self.report.write_bytes(raw)
+        source=SimpleNamespace(path='subject.py',kind='blob',mode='100644',oid='3'*40)
+        manifest=canonical(dict(gates=[dict(id='example',script='smoke:example',legacyScript='smoke:example')]))
+        with patch('qualification_evidence.git',return_value=manifest), \
+             patch('qualification_evidence.catalog',return_value=self.policy), \
+             patch('qualification_evidence.registered_dependencies',return_value={'subject.py'}):
+            rows,reports=contract_observations(self.repo,[source],self.ledger,[(self.report,sha(raw))])
+        return rows,reports
+
+    def state(self, **change):
+        rows,_=self.reopen(**change)
+        return rows['subject.py'][0]['qualificationReports'][0]['fixtureLogEvidence']
+
+    def test_exact_log_and_capture_token_reopen_through_the_stock_consumer(self):
+        rows,reports=self.reopen()
+        relation=rows['subject.py'][0]['qualificationReports'][0]
+        self.assertEqual(relation['fixtureLogEvidence'],dict(state='MATCHED_SEALED_GATE_LOG',
+            logSha256=self.gate['logSha256'],reportedCaptureSha256=self.pin))
+        self.assertEqual(verify_origin(dict(fixture='qualification:sample',qualificationCaptureSha256=self.pin),
+                                      reports[relation['sha256']],self.policy),'sample')
+
+    def test_historical_unavailable_and_contradictory_records_do_not_gain_a_log_witness(self):
+        self.assertEqual(self.state(logSha256=None)['state'],'UNSEALED_REPORT')
+        self.assertEqual(self.state(logSha256='bad')['state'],'CONTRADICTED_LOG_SEAL')
+        self.assertEqual(self.state(log='elsewhere.log')['state'],'UNAVAILABLE_GATE_LOG')
+        self.assertEqual(self.state(logSha256='d'*64)['state'],'CONTRADICTED_LOG_SEAL')
+        self.assertEqual(self.state(qualificationCaptures=[])['state'],'CONTRADICTED_LOG_TOKENS')
+        self.log.write_bytes(b'prefix EXAMPLE_PASS\r\nEXAMPLE_PASS_EXTRA\r\n')
+        self.assertEqual(self.state(logSha256=sha(self.log.read_bytes()))['state'],'CONTRADICTED_LOG_TOKENS')
+        self.log.unlink()
+        self.assertEqual(self.state()['state'],'UNAVAILABLE_GATE_LOG')
+
+    def test_unexecuted_wrong_command_and_wrong_source_are_rejected_before_optional_readback(self):
+        for case in (dict(execution='reused'),dict(status='FAIL'),dict(exitCode=False),
+                     dict(qualificationNpmScript='unexpected')):
+            with self.subTest(case=case), patch('qualification_evidence.fixture_log_readback') as read:
+                self.assertEqual(self.reopen(**case)[0],{})
+                read.assert_not_called()
+        with patch('qualification_evidence.fixture_log_readback') as read, self.assertRaisesRegex(ValueError,'stale'):
+            self.ledger['commit']='9'*40
+            self.reopen()
+        read.assert_not_called()
+
+    def test_does_not_bind_a_foreign_receipt_or_credit_unregistered_tokens(self):
+        foreign=self.report.with_name('mirror.json')
+        self.assertEqual(fixture_log_readback(self.repo,foreign,self.gate,self.policy)['state'],'UNAVAILABLE_GATE_LOG')
+        with self.log.open('ab') as f:
+            f.write(b'UNRELATED_PASS\nDEX_QUALIFICATION_CAPTURE outside '+b'b'*64+b'\n')
+        self.assertEqual(self.state(logSha256=sha(self.log.read_bytes()))['state'],'MATCHED_SEALED_GATE_LOG')

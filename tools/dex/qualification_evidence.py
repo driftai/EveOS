@@ -6,13 +6,13 @@ from pathlib import Path
 
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
 from snapshot import git
+from qualification_log_evidence import fixture_log_readback, fixture_report_matches
 from clause_evidence import read_historical_contrast_reference, verify_historical_test_contrast
 
 CATALOG='tools/dex/qualification_observations.json'
 ADAPTER='tools/dex/qualification_evidence.py'
 RUNNER='tools/qualification/eveos_timed_qualification_execution.py'
 CAPTURE_LIMIT=2*1024*1024
-
 def sensitivity_observation(*, reference, changed, contract_effect):
     """Interpret a controlled test witness, not a qualification or coverage score.
 
@@ -45,7 +45,7 @@ def registered_dependencies(policy, exact):
     return paths
 
 
-def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, report_path=None):
+def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, report_path=None, fixture_logs=None):
     from cohort_packet import RELEASE_MANIFEST, qualified_release
     head,tree=ledger['commit'],ledger['tree']
     manifest=json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'))
@@ -81,6 +81,8 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
             name,digest=entry['fixture'],entry['sha256']
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
+        if fixture_logs and markers and report['profile']=='affected':
+            fixture_logs[1][gate]=fixture_log_readback(repo, report_path, row, fixture_logs[0])
     if engineering is not None and not release_only:
         from advisory_search import recorded_affected_index_gate
         from role_obligations import affected_dex_command, recorded_affected_dex_gate
@@ -97,12 +99,11 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
         elif report_path and (outcome:=recorded_affected_index_gate(repo,head,report,report_path)):
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
-
-def gate_results(repo, ledger, binding, *, engineering=None):
+def gate_results(repo, ledger, binding, *, engineering=None, fixture_logs=None):
     path,pin=binding
     raw=read_bounded(path.absolute())
     require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
-    return parse_report(repo,ledger,raw,engineering=engineering,report_path=path)
+    return parse_report(repo,ledger,raw,engineering=engineering,report_path=path,fixture_logs=fixture_logs)
 
 
 def verify_origin(doc, gate_data, policies):
@@ -144,11 +145,11 @@ def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
     exact=regular(entries)
     policies=catalog(repo,ledger['commit'])
     require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),'Repeated qualification report')
-    reports={binding[1]:gate_results(repo,ledger,binding,engineering=engineering) for binding in bindings}
+    readbacks={pin:{} for _,pin in bindings}
+    reports={pin:gate_results(repo,ledger,(path,pin),engineering=engineering,fixture_logs=(policies,readbacks[pin])) for path,pin in bindings}
     observations=defaultdict(list)
     for name,policy in sorted(policies.items()):
-        matching=[dict(sha256=pin,profile=profile) for pin,(gates,_,profile,_) in sorted(reports.items())
-                  if policy['marker'] in gates.get(policy['gate'],set())]
+        matching=fixture_report_matches(reports,readbacks,name,policy)
         if matching:
             dependencies=registered_dependencies(policy,exact)
             require(dependencies<=exact.keys(),'Native qualification contract inputs are absent')
