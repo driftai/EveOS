@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import re
 
 from snapshot import blob_prefixes
+from asset_discovery import manifest_vm_file_uses
 
 POLICY = 'tools/dex/manifest_observations.py'
 ENTRY_PAGE = 'EveOS.html'
@@ -109,9 +110,8 @@ def assembly_positions(scripts, documents):
 
 
 def declarations(exact, documents, *, scripts=None):
-    if not documents.get(ENTRY_PAGE):
-        return {}
-    scripts = ScriptSources(documents[ENTRY_PAGE]).sources if scripts is None else scripts
+    if scripts is None:
+        scripts = ScriptSources(documents.get(ENTRY_PAGE) or ()).sources
     counts,indexes = assembly_positions(scripts,documents)
     if ASSET_OWNER not in indexes:
         return {}
@@ -140,8 +140,8 @@ def declarations(exact, documents, *, scripts=None):
 
 def boot_population(exact, documents, known, *, registered=None):
     """Establish literal peer ownership within the inline-free assembly segment."""
-    if not documents.get(ENTRY_PAGE): return {}
-    registered = ScriptSources(documents[ENTRY_PAGE]).sources if registered is None else registered
+    if registered is None:
+        registered = ScriptSources(documents.get(ENTRY_PAGE) or ()).sources
     slots,indexes = assembly_positions(registered,documents)
     if ASSET_OWNER not in indexes:
         return {}
@@ -205,18 +205,16 @@ def asset_reader_boundary(known, population):
 
 def inventory(repo, entries, exact, *, include_boot=False):
     index = {entry.path:entry for entry in entries if entry.mode in REGULAR}
+    def read(rows):
+        return blob_prefixes(repo,rows,limit=256*1024,prefix_lines=None)
     entry = index.get(ENTRY_PAGE)
-    if entry is None:
-        return ({},{}) if include_boot else {}
-    cap = 256 * 1024
-    text = blob_prefixes(repo,[entry],limit=cap,prefix_lines=None)
-    lines = text.get(entry.oid,(None,))[0]
+    lines = read([entry]).get(entry.oid,(None,))[0] if entry else None
     if lines is None:
         return ({},{}) if include_boot else {}
     scripts = ScriptSources(lines).sources
     declared = {path for path,_ in scripts if path is not None}
     inputs = [index[path] for path in sorted(declared & index.keys()) if path.endswith(('.js','.mjs'))]
-    values = blob_prefixes(repo,inputs,limit=cap,prefix_lines=None)
+    values = read(inputs)
     documents = {row.path:values.get(row.oid,(None,))[0] for row in inputs}
     documents[ENTRY_PAGE]=lines
     known = declarations(exact,documents,scripts=scripts)
@@ -225,30 +223,29 @@ def inventory(repo, entries, exact, *, include_boot=False):
 
 def asset_use_candidates(path, exact, known, boot):
     """Invert only established written declarations; no loading or use is inferred."""
-    for owner, declaration in sorted(known.items()):
-        assets=declaration['assets']
-        if path not in assets or path not in exact:
-            continue
-        reader=boot.get('readers',{}).get(declaration['kind'])
-        dependencies={ENTRY_PAGE,owner,*declaration['owners'],POLICY,*boot.get('dependencies',())}
+    if path not in exact:
+        return
+    peers=boot.get('dependencies',())
+    def witness(owner,assets,reader,dependencies,**extra):
+        inputs={ENTRY_PAGE,owner,POLICY,*peers,*dependencies}
         if reader:
-            dependencies.add(reader)
-        yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
-                   bootPage=ENTRY_PAGE,declaration=owner,ordinal=assets.index(path)+1,reader=reader,
-                   duplicateDeclaredOwners=boot.get('assetOwners',{}).get(path,[]),
-                   ownershipPopulation='OPAQUE' if boot.get('opaque') else 'LITERAL_PEERS' if boot.get('dependencies') else 'UNKNOWN',
-                   dependencies={item:exact[item] for item in sorted(dependencies)},
-                   runtimeLoadingEstablished=False,wholeClauseCarried=False)
-    reader=boot.get('readers',{}).get('script-chunk')
+            inputs.add(reader)
+        return dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
+                    bootPage=ENTRY_PAGE,declaration=owner,ordinal=assets.index(path)+1,reader=reader,
+                    duplicateDeclaredOwners=boot.get('assetOwners',{}).get(path,[]),
+                    ownershipPopulation='OPAQUE' if boot.get('opaque') else 'LITERAL_PEERS' if peers else 'UNKNOWN',
+                    dependencies={item:exact[item] for item in sorted(inputs)},
+                    runtimeLoadingEstablished=False,wholeClauseCarried=False,**extra)
+
+    readers=boot.get('readers',{})
+    for owner,row in sorted(known.items()):
+        if path in row['assets']:
+            yield witness(owner,row['assets'],readers.get(row['kind']),row['owners'])
     mixed=boot.get('laterScripts',{}).get(path)
     assets=boot.get('mixedScriptDeclarations',{}).get(mixed,())
-    if reader and not boot.get('opaque') and path in exact and path in assets:
-        dependencies={path,ENTRY_PAGE,mixed,CHUNK_LOADER,ASSET_OWNER,POLICY,reader,*boot['dependencies']}
-        yield dict(scope='WRITTEN_BOOT_ASSET_DECLARATION',asset=path,assetObject=exact[path],
-                   bootPage=ENTRY_PAGE,declaration=mixed,ordinal=assets.index(path)+1,reader=reader,
-                   declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET',duplicateDeclaredOwners=[],ownershipPopulation='LITERAL_PEERS',
-                   dependencies={item:exact[item] for item in sorted(dependencies)},
-                   runtimeLoadingEstablished=False,wholeClauseCarried=False)
+    if readers.get('script-chunk') and not boot.get('opaque') and path in assets:
+        yield witness(mixed,assets,readers['script-chunk'],(path,CHUNK_LOADER,ASSET_OWNER),
+                      declarationKind='MIXED_LITERAL_CHUNK_LOCAL_TARGET')
 
 
 def written_asset_use_subjects(path, source, observation):
@@ -305,6 +302,12 @@ VM_AUDIT_INPUTS = {
     'tools/audit/runtime-asset-graph.js':'ca105fd161b8cd5b7c82077e6e924b19e79a9c02',
     'tools/audit/sync-runtime-asset-versions.js':'da5a76c78f7142bfb8348e66ee456251344724f7',
 }
+COMMAND_INPUTS = {**AUDIT_INPUTS,AUDIT_RUNNER:'45975f74aab981e784fdb28f54894508f80c0c08'}
+COMMAND_VM_INPUTS = {**COMMAND_INPUTS,**VM_AUDIT_INPUTS}
+NAMED_VM_INPUTS = {**AUDIT_INPUTS,**VM_AUDIT_INPUTS,
+    AUDIT_RUNNER:'7b09da3ac3a808af28855c5306c835461e5ccb01',
+    'tools/qualification/eveos_named_unittest.py':'44863e83e08fb103a9067bfff4e52f0f11798396'}
+BOUND_AUDITS = (NAMED_VM_INPUTS,COMMAND_VM_INPUTS,COMMAND_INPUTS)
 VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
 VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
 VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
@@ -335,15 +338,6 @@ def checked_vm_evaluation(raw, objects, page):
                 writtenBrowser=dict(status=state,revision=objects[ENTRY_PAGE],orderedParts=written),
                 statementTrace=False,operandTrace=False,browserExecution=False)
 
-
-def manifest_vm_file_uses(engineering):
-    result = {}
-    for pin, evidence in sorted(engineering.items()):
-        phase = evidence.get('assetVersionAudit', {}).get('manifestVmEvaluation', {})
-        for number, item in enumerate(phase.get('orderedSources', ()), 1):
-            result.setdefault((item['path'], item['revision']), []).append(dict(
-                reportSha256=pin, evaluationOrdinal=number, scope=phase['scope']))
-    return result
 
 # Query only the graph owner. Never execute the version audit here.
 GRAPH_QUERY = """
@@ -414,13 +408,11 @@ def asset_audit_receipt(repo, head, report_path, guard):
     count=sealed_asset_count(raw_log,guard['logSha256'])
     commit,_,entries=snapshot(root)
     objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
-    inputs=dict(AUDIT_INPUTS,**{AUDIT_RUNNER:'45975f74aab981e784fdb28f54894508f80c0c08'}) if command else AUDIT_INPUTS
-    vm_inputs=dict(inputs,**VM_AUDIT_INPUTS)
-    uses_vm=bool(command) and all(objects.get(p)==oid for p,oid in vm_inputs.items())
-    if uses_vm:
-        inputs=vm_inputs
-    if commit!=head or any(objects.get(p)!=oid for p,oid in inputs.items()):
+    supported=BOUND_AUDITS if command else (AUDIT_INPUTS,)
+    inputs=next((pins for pins in supported if all(objects.get(p)==oid for p,oid in pins.items())),None)
+    if commit!=head or inputs is None:
         return None
+    uses_vm=inputs in (COMMAND_VM_INPUTS,NAMED_VM_INPUTS)
     for p in inputs:
         require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'),
                 'Asset audit owner differs from Git')
@@ -437,4 +429,4 @@ def asset_audit_receipt(repo, head, report_path, guard):
     phase=checked_vm_evaluation(raw_log,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines()) if uses_vm else None
     return dict(**({'manifestVmEvaluation':phase} if phase else {}),scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
                 commandAttestation='BOUND_EXECUTED_ARGV' if command else 'UNKNOWN_HISTORICAL_ARGV',
-                inputs=inputs,**checked_relationships(data,known,objects,count))
+                inputs=dict(inputs),**checked_relationships(data,known,objects,count))

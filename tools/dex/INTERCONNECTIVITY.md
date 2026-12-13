@@ -71,3 +71,13 @@ The predecessor needs a complete, unambiguous roster of tracked parts and assemb
 The parser accepts plain local paths with optional queries. Base URLs, noncanonical paths
 and conflicting case variants withhold page attribution. An unsupported page cannot prove removal.
 An audit VM source list remains separate from page correspondence, browser execution and admission.
+
+When a sealed audit and the reviewed written loader assembly agree on exact part identities,
+the native manifest VM use rows can also show `rangeComparison`. It projects the same
+literal payload widths onto VM source order. Ordinals include external literals. A crossed
+peer can matter even when a range starts at the same ordinal. Missing correspondence leaves
+the projection absent and preserves the original VM observation.
+
+The named-test runner and its imported helper must both match the reviewed Git objects
+for the shared audit to contribute under that runner. Older receipts retain their own input
+sets. One fresh shared version audit does not establish protection of boot behavior.

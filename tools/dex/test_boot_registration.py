@@ -108,3 +108,89 @@ class BootContinuity(unittest.TestCase):
         self.assertEqual(held['ownershipPopulation'],'OPAQUE')
         self.assertEqual(held['dependencies'][peer]['oid'],'changed')
         self.assertFalse(held['runtimeLoadingEstablished'] or held['wholeClauseCarried'])
+
+    def test_unsupported_registrations_do_not_claim_written_correspondence(self):
+        import json
+        from asset_discovery import written_boot_registration_delta
+        from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
+
+        a='js/config/manifest/scripts.parts/first.js'
+        names=[a,*VM_TAIL]
+        objects={p:format(i,'040x') for i,p in enumerate([*names,ENTRY_PAGE],1)}
+        rows=[[p,objects[p]] for p in names]
+        raw=VM_MARKER+json.dumps(rows).encode()
+        page=[f'<script src="{p}"></script>' for p in names]
+        variants=['<base href="other/">',f'<script defer src="{a}"></script>']
+        for url in ('./'+a,a+'#again','js/../'+a,a.upper(),a.replace('first','%66irst')):
+            variants.append(f'<script src="{url}"></script>')
+        for extra in variants:
+            with self.subTest(extra=extra):
+                after=[extra,*page]
+                delta=written_boot_registration_delta(page,after,set(names),set(names))
+                self.assertTrue(any(r['path']==a and 'REMOVED' not in r['state'] for r in delta['findings']))
+                if 'defer' not in extra:
+                    self.assertEqual({r['state'] for r in delta['findings']},{'UNSUPPORTED_WRITTEN_PAGE'})
+                    self.assertEqual(delta['validPlacementCount'],0)
+                phase=checked_vm_evaluation(raw,objects,after)
+                self.assertEqual(phase['writtenBrowser']['status'],'UNSUPPORTED_WRITTEN_REGISTRATION')
+                self.assertEqual([[r['path'],r['revision']] for r in phase['orderedSources']],rows)
+
+    def test_vm_source_order_does_not_prove_browser_order_or_payload_execution(self):
+        from manifest_observations import VM_TAIL, READERS, manifest_vm_file_uses
+
+        a,b,c=('js/config/manifest/scripts.parts/'+x+'.js' for x in 'abc')
+        sources=[dict(path=p,revision=str(i)*40) for i,p in enumerate([c,b,a,*VM_TAIL],1)]
+        browser=dict(status='DIFFERENT_WRITTEN_ORDER',revision='f'*40,orderedParts=[a,b,c])
+        phase=dict(scope='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY',binding='EXACT_EVALUATED_GIT_BLOB',
+                   orderedSources=sources,writtenBrowser=browser)
+        routes={(s['path'],s['revision']):dict(role='declaration',reader=READERS['script-chunk'][0],
+                scope='WRITTEN_LOADER_ROUTE_ONLY',assemblySha256='b'*64,
+                firstOrdinal=start,lastOrdinal=end)
+                for s,(start,end) in zip(sources,[(5,6),(3,4),(1,2)])}
+        def uses(data=phase,index=routes):
+            evidence={'a'*64:dict(assetVersionAudit=dict(manifestVmEvaluation=data))}
+            rows=manifest_vm_file_uses(evidence,index)
+            self.assertEqual(len(rows),6)
+            return {p:observations[0]['rangeComparison'] for (p,_),observations in rows.items()
+                    if 'rangeComparison' in observations[0]}
+        spans=uses()
+        self.assertEqual([(spans[p]['writtenFirst'],spans[p]['projectedFirst']) for p in (a,b,c)],
+                         [(1,5),(3,3),(5,1)])
+        self.assertTrue(all(s['crossedPeer'] for s in spans.values()))
+        self.assertFalse(any(s['actualVmPayloadObserved'] or s['browserExecutionEstablished'] for s in spans.values()))
+        for patch in (dict(status='MATCH'),dict(status='UNSUPPORTED_WRITTEN_REGISTRATION'),
+                      dict(orderedParts=[a,b]),dict(orderedParts=[a,a,c])):
+            self.assertEqual(uses(dict(phase,writtenBrowser=dict(browser,**patch))),{})
+        for patch in (dict(firstOrdinal=6),dict(assemblySha256='c'*64),dict(scope='OTHER')):
+            key=next(iter(routes))
+            self.assertEqual(uses(index={**routes,key:dict(routes[key],**patch)}),{})
+        self.assertEqual(uses(dict(phase,orderedSources=[dict(sources[0],revision='d'*40),*sources[1:]])),{})
+
+    def test_named_runner_requires_the_import_and_preserves_older_command_owners(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from manifest_observations import AUDIT_INPUTS, BOUND_AUDITS, NAMED_VM_INPUTS
+        from named_case_evidence import advisory_boot_declaration
+
+        target='js/config/manifest/scripts.parts/00-core.js'
+        cell=dict(path=target,revision='a'*40,advisory=dict(writtenLoaderRoute=dict(
+            role='declaration',scope='WRITTEN_LOADER_ROUTE_ONLY')))
+        view=SimpleNamespace(commit='head',tree='tree')
+        def state(inputs):
+            audit=dict(inputs=inputs,scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,
+                       commandAttestation='BOUND_EXECUTED_ARGV',logSha256='b'*64,
+                       declarations=[dict(path=target,revision='a'*40,checked=201,relationshipsSha256='c'*64)])
+            gate=dict(commit='head',tree='tree',assetVersionAudit=audit,reportSha256='d'*64,
+                      scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
+                      releaseQualification=False,commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'))
+            entries={p:SimpleNamespace(mode='100644',oid=r) for p,r in inputs.items()}
+            with patch('unittest_observations.named_fixture_engineering_gates',return_value=[gate]):
+                return advisory_boot_declaration(view,cell,entries)['state']
+
+        self.assertEqual(state(AUDIT_INPUTS),'NO_BOUND_SHARED_VERSION_AUDIT')
+        for complete in BOUND_AUDITS:
+            self.assertEqual(state(complete),'EXACT_SHARED_VERSION_AUDIT')
+        for path in NAMED_VM_INPUTS:
+            for variant in ({p:v for p,v in NAMED_VM_INPUTS.items() if p!=path},
+                            {**NAMED_VM_INPUTS,path:'e'*40}):
+                self.assertEqual(state(variant),'NO_BOUND_SHARED_VERSION_AUDIT')

@@ -173,11 +173,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
                 result=written_boot_registration_delta(page(ordered),after,expected,present)
                 self.assertEqual(result['findings'],[dict(path=a,state=state,trackedRegularFile=a in present)])
                 self.assertFalse(result['wholeAssessmentCarried'] or result['runtimeExecutionEstablished'])
-        for url in ('./'+a,a+'#again','js/../'+a,a.upper(),a.replace('a.js','%61.js')):
-            after = page(ordered)+page([url])
-            result = written_boot_registration_delta(page(ordered),after,expected,expected)
-            self.assertEqual({r['state'] for r in result['findings']},{'UNSUPPORTED_WRITTEN_PAGE'})
-            self.assertEqual(result['validPlacementCount'],0)
         reorder=written_boot_registration_delta(page(ordered),page([b,a,*VM_TAIL]),expected,expected)
         self.assertTrue(reorder['relativeOrderChanged'])
         self.assertEqual(reorder['findings'],[])
@@ -216,10 +211,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertFalse(witness['statementTrace'] or witness['operandTrace'] or witness['browserExecution'])
         self.assertEqual(checked_vm_evaluation(raw(rows),objects,page[::-1])['writtenBrowser']['status'],'MATCH')
         self.assertEqual(checked_vm_evaluation(raw(rows),objects,page[:1])['writtenBrowser']['status'],'DIFFERENT_WRITTEN_POPULATION')
-        for extra in ('<base href="other/">',f'<script defer src="{a}"></script>',f'<script src="./{a}"></script>'):
-            changed=checked_vm_evaluation(raw(rows),objects,[extra,*page[::-1]])
-            self.assertEqual(changed['writtenBrowser']['status'],'UNSUPPORTED_WRITTEN_REGISTRATION')
-            self.assertEqual(changed['orderedSources'],witness['orderedSources'])
         self.assertIsNone(checked_vm_evaluation(b'RUNTIME_ASSET_VERSIONS_OK (1 assets checked)\n',objects,page))
         for changed in (rows[:-1], [rows[0],*rows], [rows[1],*rows[2:]],
                         [rows[1],[a,'1'*40],*rows[2:]], [*rows[:-2],rows[-1],rows[-2]]):

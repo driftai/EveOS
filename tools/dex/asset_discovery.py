@@ -104,6 +104,57 @@ def crossed_registrations(prior, successor, present):
             for p in survivors if p in crossed]
 
 
+def projected_manifest_order(phase, routes):
+    """Compare written payload ranges with a static projection of sealed VM source order."""
+    from manifest_observations import VM_TAIL, VM_PART, READERS
+
+    page = phase.get('writtenBrowser',{})
+    if (phase.get('scope')!='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY'
+            or phase.get('binding')!='EXACT_EVALUATED_GIT_BLOB'
+            or page.get('status') not in ('MATCH','DIFFERENT_WRITTEN_ORDER')):
+        return {}
+    sequence = [(s['path'],s['revision']) for s in phase['orderedSources']]
+    if tuple(p for p,_ in sequence[-3:])!=VM_TAIL:
+        return {}
+    parts = sequence[:-3]
+    written = page['orderedParts']
+    paths = [p for p,_ in parts]
+    if (len(set(paths))!=len(paths) or len(written)!=len(paths) or set(written)!=set(paths)
+            or any(not VM_PART.fullmatch(p) for p in paths)
+            or (paths==written)!=(page['status']=='MATCH')):
+        return {}
+    # Only this exact initialization-only file may have no declaration span.
+    flag = ('js/config/manifest/scripts.parts/11-scraper.js','f124a30b2cc1457a9b374d838632634dac857f09')
+    spans = {key:row for key,row in routes.items() if row['role']=='declaration'
+             and row['reader']==READERS['script-chunk'][0]}
+    if not spans or set(spans)!=set(parts)-{flag}:
+        return {}
+    by_path = {p:row for (p,_),row in spans.items()}
+    ordered = [p for p in written if p in by_path]
+    evaluated = [p for p in paths if p in by_path]
+    assembly = by_path[ordered[0]]['assemblySha256']
+    end = 0
+    widths = {}
+    for p in ordered:
+        row = by_path[p]
+        if (row['scope']!='WRITTEN_LOADER_ROUTE_ONLY' or row['assemblySha256']!=assembly
+                or row['firstOrdinal']!=end+1 or row['lastOrdinal']<=end):
+            return {}
+        widths[p] = row['lastOrdinal']-end
+        end = row['lastOrdinal']
+    crossed = {r['path']:r['crossedPath'] for r in crossed_registrations(ordered,evaluated,set(ordered))}
+    result = {}
+    offset = 0
+    for p in evaluated:
+        row = by_path[p]
+        result[p] = dict(scope='STATIC_DECLARATION_RANGES_ONLY',assemblySha256=assembly,
+                         pageRevision=page['revision'],writtenFirst=row['firstOrdinal'],
+                         projectedFirst=offset+1,literalCount=widths[p],crossedPeer=crossed.get(p),
+                         actualVmPayloadObserved=False,browserExecutionEstablished=False)
+        offset += widths[p]
+    return result
+
+
 def written_boot_registration_delta(before, after, expected, present):
     """Compare a pinned predecessor's plain registrations, not runtime policy."""
     from collections import defaultdict
@@ -249,3 +300,16 @@ def boot_registration_reassessments(delta, earlier, current, verified_events):
         pending.append((target,current.rows[target]['path'],('written-boot-registration-recheck',
                          'written-boot-registration:'+finding['state'])))
     return tuple(pending)
+
+
+def manifest_vm_file_uses(engineering, routes=None):
+    result = {}
+    for pin, evidence in sorted(engineering.items()):
+        phase = evidence.get('assetVersionAudit', {}).get('manifestVmEvaluation', {})
+        ranges = projected_manifest_order(phase,routes) if routes else {}
+        for number, item in enumerate(phase.get('orderedSources', ()), 1):
+            row = dict(reportSha256=pin, evaluationOrdinal=number, scope=phase['scope'])
+            if item['path'] in ranges:
+                row['rangeComparison'] = ranges[item['path']]
+            result.setdefault((item['path'],item['revision']),[]).append(row)
+    return result
