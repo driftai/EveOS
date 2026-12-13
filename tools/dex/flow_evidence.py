@@ -49,9 +49,10 @@ def pinned_literal_function(source, name, constants, expected):
         # A direct lookup of a literal unrelated name is not itself rebinding.
         literal_lookups={id(n.func) for n in ast.walk(rest)
                          if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='getattr'
-                         and len(n.args) in (2,3) and not n.keywords and isinstance(n.args[1],ast.Constant)
+                         and len(n.args) in (2,3) and not n.keywords and not any(isinstance(arg,ast.Starred) for arg in n.args)
+                         and isinstance(n.args[1],ast.Constant)
                          and isinstance(n.args[1].value,str) and n.args[1].value not in names|dynamic}
-        if (any(python_binding_obscured(rest,key) for key in names)
+        if (any(python_binding_obscured(rest,key) for key in names|{'getattr'})
                 or any((isinstance(n,(ast.Global,ast.Nonlocal)) and names.intersection(n.names))
                        or (isinstance(n,ast.Name) and n.id in dynamic and id(n) not in literal_lookups)
                        or (isinstance(n,ast.alias) and n.name.rsplit('.',1)[-1] in dynamic)
