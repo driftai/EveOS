@@ -1,4 +1,4 @@
-"""Bounded npm alias witnesses for exact Markdown command examples; never executes recipes."""
+"""Source-bound Markdown npm command and profile claims; never executes recipes."""
 import json
 import re
 
@@ -101,3 +101,97 @@ def npm_examples(lines, exact, read, document):
             subject=f'npm-script-declaration-{len(results)+1}', contract=contract,
             observed=[evidence] if present else [], absent=[], unconfirmed=[] if present else [evidence]))
     return results
+
+
+ARCHIVE = 'docs/EVEOS-QUALIFICATION-ENGINE-V2.md'
+GUIDE = 'docs/EVEOS-QUALIFICATION-ENGINE-V3.md'
+PROFILE_OWNER = 'tools/qualification/eveos_timed_qualification.py'
+PROFILE_POLICY = 'tools/dex/markdown_npm_evidence.py'
+MARKDOWN = ('tools/dex/markdown_reference_evidence.py', 'tools/dex/markdown_fragments.py')
+PINS = {
+    ARCHIVE: '3aaf4e3770f5395b5ea8fffdf3be3f4379a01b88',
+    GUIDE: '9a4340d013950d2cf829755752b83522ac70442d',
+    PROFILE_OWNER: '76ec7375fd523ec8cab2cb5060a501b59a389416',
+    'package.json': '4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
+    'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
+    'tools/qualification/eveos_qualification_manifest.py': '7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
+}
+SCOPE = (
+    '| `npm run qualify:fast:timed` | Fast development feedback | No |',
+    '| `npm run qualify:integration:timed` | Deep integration | No |',
+    '| `npm run qualify:nexus:timed` | Nexus-focused guardrails and tests | No |',
+)
+ARCHIVE_HANDOFF = (
+    '> Historical v2 baseline and AudioFlix optimization record. For current commands,',
+    '> result semantics, and release execution, use [Qualification Engine v3](EVEOS-QUALIFICATION-ENGINE-V3.md).',
+)
+ARCHIVE_STATUS = (
+    'in the ignored gate log. A partial profile can report `PASS` for its selected gates;',
+    'that result cannot qualify a release. A failed or interrupted run cannot qualify a release.',
+)
+ARCHIVE_COMMAND = '| `npm run qualify:nexus:timed` | Partial plus final verify | Nexus unit checks use bounded concurrency; browser, ports and services remain serialized before canonical verify. |'
+
+
+def profile_subjects(path, kind, source, observation):
+    """Assess the authored source contract; no test, receipt, or denominator credit."""
+    from cohort_populations import PopulationEvaluatorUnavailable
+    from documentation_observations import CAP
+    from snapshot import git
+    from markdown_reference_evidence import unique_visible_claim
+
+    if not hasattr(source, 'exact') or not (
+        kind == 'contract-divergence' and path in (ARCHIVE, GUIDE)
+        or kind == 'outdated-code' and path == ARCHIVE
+    ):
+        return {}, ()
+    bindings = {name: oid for name, oid in PINS.items() if path == ARCHIVE or name != ARCHIVE}
+    if any(source.exact.get(name) != dict(mode='100644', oid=oid) for name, oid in bindings.items()):
+        return {}, ()
+    policies = (PROFILE_POLICY, *MARKDOWN)
+    try:
+        for name in policies:
+            source.verify_policy(name)
+    except PopulationEvaluatorUnavailable:
+        return {}, ()
+
+    def claims(name, units):
+        raw = git(source.arguments[0], 'cat-file', 'blob', bindings[name])
+        if len(raw) > CAP: return False
+        lines = raw.decode('utf-8').splitlines()
+        return all(
+            unique_visible_claim(lines, unit) for unit in units)
+
+    if not claims(GUIDE, [(line,) for line in SCOPE]):
+        return {}, ()
+    if path == ARCHIVE and not claims(ARCHIVE, [ARCHIVE_HANDOFF, ARCHIVE_STATUS, (ARCHIVE_COMMAND,)]):
+        return {}, ()
+    subjects = {}
+    if kind == 'contract-divergence':
+        if path == GUIDE:
+            for profile in ('fast', 'integration', 'nexus'):
+                subjects[f'{profile}-partial-release-boundary'] = (PROFILE_OWNER,
+                    'Compare the current documented npm profile with the report owner release eligibility rule.',
+                    observation('PASS', f'The pinned npm alias selects {profile}; the exact report source '
+                                'reserves release eligibility for complete verify or release profiles.'))
+        else:
+            subjects['archived-pass-vs-release-boundary'] = (PROFILE_OWNER,
+                'Compare the archived result wording with current partial-profile eligibility.',
+                observation('PASS', 'The exact archive states partial PASS cannot qualify release; '
+                            'the current report source separates overall status from eligibility.'))
+        subjects['remaining-report-obligations'] = (path,
+            'Establish remaining supported fields, profile behavior and consumers.',
+            observation('UNKNOWN', 'These written release boundaries do not test gate execution, '
+                        'failure propagation, compatibility or complete consumer agreement.'))
+    else:
+        subjects['explicit-release-authority-handoff'] = (GUIDE,
+            'Separate historical command instructions from the current authority.',
+            observation('PASS', 'The exact archive names v3 as the authority. The former Nexus plus verify '
+                        'command description is historical; the pinned current Nexus is a partial profile.'))
+        subjects['declared-historical-purpose'] = (ARCHIVE,
+            'Check the written purpose without implying operational authority.',
+            observation('PASS', 'The archive retains its named baseline and AudioFlix optimization record.'))
+        subjects['complete-supersession-unmeasured'] = (ARCHIVE,
+            'Review remaining historical duties and retention separately.',
+            observation('UNKNOWN', 'Neither current release ownership nor retention necessity covers all '
+                        'historical profiles or other consumer responsibilities.'))
+    return subjects, (*sorted(bindings), *policies)

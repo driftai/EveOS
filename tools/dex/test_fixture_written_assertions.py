@@ -3,6 +3,34 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
+    def test_profile_scope_exact_owners_and_written_limits(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pathlib import Path
+        from manifest_observations import manifest_file_subjects
+        from markdown_npm_evidence import ARCHIVE, GUIDE, PROFILE_OWNER, PINS, SCOPE
+        from producer_methods import observation
+        from snapshot import git
+        repo=Path(__file__).resolve().parents[2]
+        source=SimpleNamespace(arguments=(repo,),exact={p:dict(mode='100644',oid=o) for p,o in PINS.items()},
+                               verify_policy=lambda _:None)
+        for path, passes in ((GUIDE,3),(ARCHIVE,1)):
+            with self.subTest(path=path):
+                rows, inputs=manifest_file_subjects(path,'contract-divergence',source,observation)
+                self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),passes)
+                self.assertEqual(rows['remaining-report-obligations'][2]['result'],'UNKNOWN')
+                self.assertIn(PROFILE_OWNER,inputs)
+        rows, _=manifest_file_subjects(ARCHIVE,'outdated-code',source,observation)
+        self.assertEqual(rows['complete-supersession-unmeasured'][2]['result'],'UNKNOWN')
+        body=git(repo,'cat-file','blob',PINS[GUIDE]); marker=SCOPE[-1].encode()
+        hidden=body.replace(marker,b'<!--\n'+marker+b'\n-->')
+        with patch('snapshot.git',return_value=hidden):
+            self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
+        source.exact[PROFILE_OWNER]['oid']='0'*40
+        with patch('snapshot.git') as read:
+            self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
+            read.assert_not_called()
+
     def test_boot_audit_remains_one_shared_version_check_not_boot_protection(self):
         from types import SimpleNamespace
         from unittest.mock import patch

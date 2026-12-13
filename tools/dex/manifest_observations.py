@@ -290,6 +290,9 @@ def written_asset_use_subjects(path, source, observation):
 def manifest_file_subjects(path, kind, source, observation):
     if kind=='dead-file':
         return written_asset_use_subjects(path,source,observation)
+    from markdown_npm_evidence import profile_subjects
+    if (profile:=profile_subjects(path,kind,source,observation))[0]:
+        return profile
     if kind=='outdated-code':
         if path=='tools/fixtures/catalog.json':
             from catalog_observations import fixture_retention_subjects
@@ -302,7 +305,6 @@ def manifest_file_subjects(path, kind, source, observation):
     subjects,inputs=catalog_subjects(path,kind,source,observation)
     return subjects,(*inputs,POLICY) if inputs else ()
 
-
 # Reviewed owners of the read-only command, version applicability and graph.
 # A changed owner needs review before the same attribution can be made.
 AUDIT_RUNNER = 'tools/qualification/eveos_timed_qualification_execution.py'
@@ -312,12 +314,10 @@ AUDIT_INPUTS = {
     'tools/audit/sync-runtime-asset-versions.js':'d43094b358f5ccb8a8fb5ba206714beae8b9ed03',
     AUDIT_RUNNER:'128ab1d18da91f81f141322ca51e181c8b67f1f7',
 }
-
 VM_AUDIT_INPUTS = {
     'tools/audit/runtime-asset-graph.js':'ca105fd161b8cd5b7c82077e6e924b19e79a9c02',
     'tools/audit/sync-runtime-asset-versions.js':'da5a76c78f7142bfb8348e66ee456251344724f7',
 }
-
 VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
 VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
 VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
