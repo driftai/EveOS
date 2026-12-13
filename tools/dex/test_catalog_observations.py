@@ -3,6 +3,18 @@ import unittest
 
 
 class WrittenPathPresence(unittest.TestCase):
+    def test_verified_guardrail_only_report_binds_index_not_dex(self):
+        from unittest.mock import patch
+        from advisory_search import recorded_affected_index_gate
+        from cell_review import canonical, sha
+        src={}; argv=['npm.cmd','run','--silent','test:guardrails:shared']
+        guard=dict(gate='guardrails',status='PASS',execution='executed',exitCode=0,dependencies=[],qualificationNpmScript=argv[-1],commandEvidence=dict(logicalArgv=argv))
+        report=dict(profile='affected',status='PASS',qualificationScope='partial',dependencyClosureComplete=True,releaseEligible=False,skippedChecks=[dict(gate='verify')],expectedGates=1,observedGates=1,executedChecks=1,reusedChecks=0,gates=[guard],metadata=dict(comparisonBaseCommit='a'*40),inputSourceMaterial=src,inputSourceFingerprint=sha(canonical(src).rstrip()))
+        with patch('advisory_search.git',return_value=b'a'*40), patch('role_obligations.affected_dex_selection',return_value='VERIFIED_AFFECTED_SELECTION') as plan, patch('unittest_observations.guardrail_named_cases',return_value=dict(repositoryIndexAudit={'tracked':1},fixtureCatalogCases={'unscoped':True})):
+            out=recorded_affected_index_gate(None,'b'*40,report,None); self.assertEqual((out['gate'],out['repositoryIndexAudit'],'fixtureCatalogCases' in out),('guardrails',{'tracked':1},False))
+            self.assertIsNone(recorded_affected_index_gate(None,'b'*40,dict(report,skippedChecks=[dict(gate='guardrails')]),None))
+            plan.return_value='CONTRADICTED_AFFECTED_SELECTION'; self.assertIsNone(recorded_affected_index_gate(None,'b'*40,report,None))
+
     def test_document_readers_enrich_dead_file_only_at_the_exact_revision(self):
         from types import SimpleNamespace
         from producer_methods import ProducerMethods

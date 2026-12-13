@@ -29,13 +29,11 @@ def sensitivity_observation(*, reference, changed, contract_effect):
         return 'EQUIVALENT_CONTROL'
     return 'UNCONFIRMED'
 
-
 def catalog(repo, commit):
     raw=git(repo,'show',f'{commit}:{CATALOG}')
     policy=json.loads(raw,object_pairs_hook=unique_fields)
     require(policy['schema']=='eveos.dex.qualification-observations.v1','Unknown native qualification observation policy')
     return policy['fixtures']
-
 
 def registered_dependencies(policy, exact):
     paths={CATALOG,ADAPTER,RUNNER,'package.json','tools/qualification/eveos_qualification_manifest.v3.json',
@@ -84,6 +82,7 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
     if engineering is not None and not release_only:
+        from advisory_search import recorded_affected_index_gate
         from role_obligations import affected_dex_command, recorded_affected_dex_gate
         if outcome:=recorded_affected_dex_gate(report):
             if any('commandEvidence' in gate for gate in report['gates'] if gate['gate']=='dex-contracts'):
@@ -94,6 +93,8 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
                     if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
                         from named_unittest_evidence import report_named_evidence
                         outcome.update(report_named_evidence(repo, head, report_path, report['gates'], witness))
+            engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
+        elif report_path and (outcome:=recorded_affected_index_gate(repo,head,report,report_path)):
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
 
@@ -123,7 +124,6 @@ def capture_rows(raw, name, policy, pin):
             and len(cells)==len(data['cells']) and cells.keys()==set(policy['sources']),
             'Qualification capture population differs from the registered fixture')
     return data['environment'],cells
-
 
 def replay_events(capture, source, collector):
     from runtime_statement_evidence import convert_ranges

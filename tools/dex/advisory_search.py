@@ -58,6 +58,48 @@ def written_path_presence_uses(repo, entries):
     return uses
 
 
+def recorded_affected_index_gate(repo, head, report, report_path):
+    """Bind an index audit from a completed guardrail-only run, not a DEX outcome."""
+    from subprocess import CalledProcessError
+    from cell_review import canonical, sha
+    from role_obligations import affected_dex_selection
+    from unittest_observations import guardrail_named_cases
+
+    counts=tuple(report.get(k) for k in ('expectedGates','observedGates','executedChecks','reusedChecks'))
+    gates,meta,source,skipped=[report.get(k) for k in ('gates','metadata','inputSourceMaterial','skippedChecks')]
+    if (tuple(report.get(k) for k in ('profile','status','qualificationScope'))!=('affected','PASS','partial')
+            or report.get('dependencyClosureComplete') is not True or report.get('releaseEligible') is not False
+            or counts!=(1,1,1,0) or any(type(n) is not int for n in counts)
+            or not isinstance(skipped,list) or any(not isinstance(row,dict) or not isinstance(row.get('gate'),str)
+                                                   or row['gate']=='guardrails' for row in skipped)
+            or not isinstance(gates,list) or len(gates)!=1 or not all(isinstance(x,dict) for x in (gates[0],meta,source))):
+        return None
+    guard=gates[0]
+    base=meta.get('comparisonBaseCommit')
+    script='test:guardrails:shared'
+    command=guard.get('commandEvidence')
+    argv=command.get('logicalArgv') if isinstance(command,dict) else None
+    if (guard.get('gate')!='guardrails' or guard.get('dependencies')!=[] or guard.get('qualificationNpmScript')!=script
+            or (guard.get('status'),guard.get('execution'))!=('PASS','executed') or type(guard.get('exitCode')) is not int
+            or guard['exitCode']!=0 or argv not in [[n,'run','--silent',script] for n in ('npm','npm.cmd')]
+            or not isinstance(base,str) or not re.fullmatch('[0-9a-f]{40}',base) or 'dexImpactReceiptSha256' in meta
+            or sha(canonical(source).rstrip(b'\n'))!=report.get('inputSourceFingerprint')):
+        return None
+    try:
+        if git(repo,'merge-base',base,head).strip()!=base.encode():
+            return None
+    except (OSError,CalledProcessError):
+        return None
+    witness=dict(logicalArgv=argv,comparisonBaseCommit=base,selectionAttestation=affected_dex_selection(repo,head,report,dict(comparisonBaseCommit=base)))
+    if witness['selectionAttestation']!='VERIFIED_AFFECTED_SELECTION':
+        return None
+    audit=guardrail_named_cases(repo,head,report_path,guard).get('repositoryIndexAudit')
+    if audit:
+        return dict(scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',gate='guardrails',recordedOutcome='EXECUTED_PASS',
+                    commandEvidence=witness,repositoryIndexAudit=audit,releaseQualification=False,statementCoverage=False,
+                    wholeClauseCarried=False)
+
+
 def manifest_vm_use_continuity(earlier, current):
     """Compare file-use observations, never carry them into another snapshot."""
     def observed(view):
