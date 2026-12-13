@@ -354,7 +354,6 @@ class NestedPacketComposition(unittest.TestCase):
         base,_ = transition(genesis,*snapshot(fx.root))
         base_file = fx.base / 'base.json'
         base_file.write_bytes(canonical(base))
-
         def digest(file):
             return hashlib.sha256(file.read_bytes()).hexdigest()
 
@@ -368,7 +367,6 @@ class NestedPacketComposition(unittest.TestCase):
             out = fx.base / label
             advance_draft(fx.root,prior,digest(prior),'HEAD',out,restorations=restores)
             return out / 'identity-ledger-draft.json'
-
         restored = advance('restore-original',base_file,target,original_bytes,[(uid,target)])
         revised = advance('revise-restored',restored,target,later_bytes)
         re_retired = advance('retire-revised',revised,target,None)
@@ -406,6 +404,11 @@ class NestedPacketComposition(unittest.TestCase):
                 return
             return reconcile_branches(fx.root,*paths,outer,out,input_pins=pins,branch_steps=steps)
 
+        from cohort_admission import compare_history
+        cohort=compare_history(fx.root,json.loads((inner / 'summary.json').read_bytes())['commit'],
+                               base_file,digest(base_file),(inner / 'identity-ledger-draft.json',digest(inner / 'identity-ledger-draft.json')),
+                               [(plan_file,digest(plan_file))],allow_bounded_merge=True)
+        self.assertEqual([e['kind'] for e in cohort['events'][uid] if e.get('branchScope')],['restore','revise','retire'])
         result = verify('outer-verified')
         self.assertEqual(result['branchReplayWitnesses']['left'][0]['kind'],'merge')
         self.assertEqual(result['branchReplayWitnesses']['left'][0]['planSha256'],digest(plan_file))

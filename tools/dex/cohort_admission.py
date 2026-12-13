@@ -253,24 +253,31 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
     return packet,scope,execution,reproducibility
 
 
-def compare_history(repo, target, old_path, old_pin, target_ledger, steps):
+def compare_history(repo, target, old_path, old_pin, target_ledger, steps, *, allow_bounded_merge=False):
     from collections import defaultdict
     from ledger_branch_replay import bind_linear_range
     from snapshot import snapshot
 
-    repo,old,new,verify=bind_linear_range(repo,old_path,old_pin,*target_ledger,steps)
+    repo,old,new,verify=bind_linear_range(repo,old_path,old_pin,*target_ledger,steps,
+                                        allow_bounded_merge=allow_bounded_merge)
     require((new['commit'],new['tree'])==snapshot(repo,target)[:2],
             'Cohort replay does not describe the exact comparison target')
     observed=defaultdict(list)
+    merges=[]
 
     def observe(_relations,events,proof):
+        if proof['kind']=='merge':
+            merges.append({key:proof[key] for key in ('commit','parents','summarySha256','eventsSha256')})
         for event in events:
-            observed[event['id']].append(dict(event,commit=proof['commit'],eventsSha256=proof['eventsSha256']))
+            bound=dict(event,commit=proof['commit'],eventsSha256=proof['eventsSha256'])
+            if proof.get('scope'):
+                bound['branchScope']=proof['scope']
+            observed[event['id']].append(bound)
 
     verify(observe)
     active=lambda ledger:{r['path']:r['id'] for r in ledger['records'] if r['state']=='active'}
     return dict(baseLedgerSha256=old_pin,targetCommit=new['commit'],targetLedgerSha256=target_ledger[1],
-                bindings=active(old),targetBindings=active(new),events=observed)
+                bindings=active(old),targetBindings=active(new),events=observed,verifiedMerges=merges)
 
 
 def cli(args):
@@ -300,11 +307,15 @@ def cli(args):
             else:
                 packet,scope,execution = verified_packet(*bundle,flow_parser=args.flow_parser,include_execution=True)
             history=None
-            if args.replay_step or args.target_ledger:
+            if args.replay_step or args.target_ledger or args.allow_bounded_merge_replay:
                 require(args.replay_step and args.target_ledger,'Cohort replay requires ordered steps and an exact target ledger pin')
-                history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step)
+                history=compare_history(args.repo,args.target,args.ledger,packet['ledgerSha256'],args.target_ledger,args.replay_step,
+                                        allow_bounded_merge=args.allow_bounded_merge_replay)
             result = change_report(args.repo,history['targetCommit'] if history else args.target,packet,scope,
                                    execution=execution,lifecycle_history=history)
+            if history and history['verifiedMerges']:
+                result['verifiedMergeHistory']=dict(merges=history['verifiedMerges'],
+                    targetLedgerSha256=history['targetLedgerSha256'],wholeAssessmentCarried=False)
             from qualification_evidence import (SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, read_historical_contrast_reference,
                                                 verify_producer_sensitivity)
             witness=getattr(args,'sensitivity_report',None)
@@ -358,7 +369,9 @@ def add_arguments(sub):
             cmd.add_argument('--historical-evaluator',action='store_true',
                              help='Isolate and verify the exact pinned historical Git evaluator before comparing')
             cmd.add_argument('--target-ledger',nargs=2,metavar=('PATH','SHA256'))
-            cmd.add_argument('--replay-step',action='append',nargs=2,default=[],metavar=('PACKET','SUMMARY_SHA256'))
+            cmd.add_argument('--replay-step',action='append',nargs=2,default=[],metavar=('PACKET_OR_PLAN','SHA256'))
+            cmd.add_argument('--allow-bounded-merge-replay',action='store_true',
+                             help='Opt in to pinned merge plans with complete replay of both parents')
         if name in ('admit-cohort','register-admission-cohort','replay-admission-cohort'):
             for key in ('review-evidence','authority'):
                 cmd.add_argument('--'+key,type=Path,required=True)

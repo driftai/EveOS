@@ -288,6 +288,13 @@ A confirmed passing name can guide independent sensitivity review. It does
 not establish executed source lines, defect detection, or whole-clause closure.
 Without the report, matches projected from the scorecard remain reported only.
 
+For a verified merge in that lifecycle path, give
+`compare-cohort --allow-bounded-merge-replay` an exact target ledger and
+ordered `--replay-step PACKET_OR_PLAN SHA256` arguments. A merge step must
+pin the native merge packet and both complete parent replays. Refusal of a
+missing or mismatched parent is intentional. Verified branch events can reopen
+specific evidence without carrying an assessment approval.
+
 Use the existing `capture-statement-execution` command with `--fixture dex-cohort-review` for the registered `test_cell_review.py` discovery scope. Choose only the exact source paths needed for the question and use the current draft ledger and pinned flow parser. The receipt names that discovery pattern and cannot stand in for `dex-native`, a full affected qualification, per-test attribution, or independent authority. Unobserved statement sites remain unknown. The parallel `--fixture dex-independent-review` scope runs only `test_cell_review_policy.py`; module initialization in either capture is not evidence that independent-review functions or validation decisions were exercised. The existing collector also accepts exact named bulk and clause review discovery scopes (`dex-bulk-review` and `dex-clause-review`) for `test_bulk_assessment.py` and `test_clause_evidence.py`. These are bounded statement evidence, not full `dex-native` or affected qualification. Current Python captures record the ordered discovered test identities only when the same identities start and finish successfully in that order. Skips, expected failures and substitutions are refused. This binds the observed discovery population, not proof that discovery includes every intended obligation or that individual statement entries belong to a particular case.
 
 ### Engineering evidence and written command checks
