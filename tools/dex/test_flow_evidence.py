@@ -287,18 +287,18 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
 
     def test_python_return(self):self.assertEqual(python_sites('def f():\n return 1\n x=2\n')['witnesses'][0]['kind'],'Assign')
     def test_python_raise(self):self.assertEqual(len(python_sites('raise ValueError()\nprint(1)')['witnesses']),1)
-    def test_python_branch(self):self.assertFalse(python_sites('def f(x):\n if x: return 1\n print(2)')['witnesses'])
-    def test_python_finally(self):self.assertFalse(python_sites('def f():\n try: return 1\n finally: print(2)')['witnesses'])
+    def test_python_branch(self):self.assertEqual(python_sites('def f(x):\n if x: return 1\n print(2)'),dict(state='MEASURED',sites=3,witnesses=[]))
+    def test_python_finally(self):self.assertEqual(python_sites('def f():\n try: return 1\n finally: print(2)'),dict(state='MEASURED',sites=3,witnesses=[]))
     def test_python_loop(self):self.assertEqual(len(python_sites('for x in []:\n continue\n print(x)\nprint(0)')['witnesses']),1)
     def test_python_illegal(self):self.assertEqual(python_sites('return 1\nprint(2)')['state'],'PARSE_OR_BUDGET_UNAVAILABLE')
     def test_python_empty(self):self.assertEqual(python_sites('# hi')['state'],'NO_ELIGIBLE_SITES')
     def test_python_no_execution(self):self.assertEqual(python_sites('raise RuntimeError("never execute")')['sites'],1)
     def test_js_return(self):self.assertEqual(len(js('function f(){return 1; console.log(2);}')['witnesses']),1)
-    def test_js_hoisting(self):self.assertFalse(js('function f(){return g(); function g(){return 1;}}')['witnesses'])
-    def test_js_var_hoisting(self):self.assertFalse(js('function f(){return x; var x=1;}')['witnesses'])
-    def test_js_branch(self):self.assertFalse(js('function f(x){if(x)return 1; console.log(2);}')['witnesses'])
+    def test_js_hoisting(self):self.assertEqual(js('function f(){return g(); function g(){return 1;}}'),dict(state='MEASURED',sites=2,witnesses=[]))
+    def test_js_var_hoisting(self):self.assertEqual(js('function f(){return x; var x=1;}'),dict(state='MEASURED',sites=1,witnesses=[]))
+    def test_js_branch(self):self.assertEqual(js('function f(x){if(x)return 1; console.log(2);}'),dict(state='MEASURED',sites=2,witnesses=[]))
     def test_js_switch(self):self.assertEqual(len(js('switch(x){case 0:break; f(); case 1:g();}')['witnesses']),1)
-    def test_js_try(self):self.assertFalse(js('function f(){try{return 1;}finally{g();}}')['witnesses'])
+    def test_js_try(self):self.assertEqual(js('function f(){try{return 1;}finally{g();}}'),dict(state='MEASURED',sites=3,witnesses=[]))
     def test_js_parse(self):self.assertEqual(js('function {')['state'],'PARSE_OR_BUDGET_UNAVAILABLE')
     def test_bound(self):
         p=bounded(python_sites('def f():\n return 1\n x=2\n'))
@@ -326,8 +326,6 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
         with tempfile.TemporaryDirectory() as d:
             prior,progress,clause,rows,entries=fixture(Path(d));progress[0]['healthScore']=100
             with self.assertRaises(ValueError):validate(prior,progress,clause,rows,entries)
-
-
 
 class FixedCohortTraceDiscovery(unittest.TestCase):
     def test_registered_narrow_focus_does_not_accept_arbitrary_discovery(self):
