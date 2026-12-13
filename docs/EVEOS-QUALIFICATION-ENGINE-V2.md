@@ -1,7 +1,7 @@
 # EveOS Qualification Engine v2
 
-> Superseded for release execution by [Qualification Engine v3](EVEOS-QUALIFICATION-ENGINE-V3.md).
-> This document remains the v2 baseline and AudioFlix optimization record.
+> Historical v2 baseline and AudioFlix optimization record. For current commands,
+> result semantics, and release execution, use [Qualification Engine v3](EVEOS-QUALIFICATION-ENGINE-V3.md).
 
 ## Purpose
 
@@ -43,7 +43,8 @@ Each run writes ignored evidence under `data/runtime/smoke-results/timed-qualifi
 - nested quiet-suite timing, including individual AudioFlix managed-browser children.
 
 The console prints progress heartbeats and one result line per gate. Complete stdout/stderr stays
-in the ignored gate log. A failed, interrupted or partial run cannot produce `PASS`.
+in the ignored gate log. A partial profile can report `PASS` for its selected gates;
+that result cannot qualify a release. A failed or interrupted run cannot qualify a release.
 
 ## AudioFlix necessity audit
 
@@ -78,4 +79,4 @@ fell from about 272s to about 168s. The complete Spotify playback/observer stage
 - Estimates are labeled and come only from the last successful same-profile report.
 - Provider, hardware, browser-profile and lifecycle acceptance is never reused from cache.
 
-To force exhaustive fresh qualification, run `npm run verify:timed` (or `npm run verify`).
+For current exhaustive qualification, follow the [v3 release instructions](EVEOS-QUALIFICATION-ENGINE-V3.md#release-authority).
