@@ -173,9 +173,14 @@ because the target returns. Resolved history and its successor witness stay visi
 may still be adverse; resolution neither grants correction authority nor
 carries qualification, whole-clause approval, or admission.
 
-Use `dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH
---ref COMMIT --out DIRECTORY` to replay one committed parent edge into an
-external draft. Explicit `--move FROM TO` and `--restore ID PATH` use the same
+From the repository root, replay one committed parent edge into an external
+draft (replace FILE, HASH, COMMIT and DIRECTORY with the exact inputs):
+
+```powershell
+python -B tools/dex/dex.py advance-ledger-draft --repo . --prior-ledger FILE --prior-sha256 HASH --ref COMMIT --out DIRECTORY
+```
+
+Explicit `--move FROM TO` and `--restore ID PATH` use the same
 transition rules. An intervening commit or merge must not be collapsed into
 an apparent edit. Pin each real parent edge or use the separate merge command;
 the resulting receipt has no issuance or publication authority.
