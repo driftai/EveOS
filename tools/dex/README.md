@@ -288,6 +288,15 @@ reconstructs checked declarations without repeating the audit. One shared execut
 can cover many ordered references. It proves no browser use, release gate, whole
 clause or admission. Unsealed history gets no native attribution.
 
+The same sealed guardrails receipt can expose passing fixture-catalog test names
+under `fixtureCatalogCases`. The case reader keeps run input Git objects and
+interpreter source digests separate. A missing or unsupported optional case block
+leaves the engineering receipt usable without named case evidence. Comparison
+separates changed or unverified direct inputs, changed interpreters, present named
+observations and historical-only names. A same-source match can join a written
+test predicate to a reported passing execution; neither proves its sensitivity,
+the underlying fixture outcome or whole-clause coverage.
+
 Written CLI observations include literal command loops, selected equality branches,
 direct exclusion groups and guarded module declarations. Delegated producer options
 require both reviewed sources and bind the helper as a policy input. Recheck both
