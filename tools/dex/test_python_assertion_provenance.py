@@ -79,3 +79,66 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
         ):
             with self.subTest(change=changed):
                 self.assertIsNone(observe(changed))
+
+
+
+class NamedTestEntryEvidenceBoundaries(unittest.TestCase):
+    def specimen(self):
+        from types import SimpleNamespace
+        from named_unittest_evidence import ARGV
+
+        name='test_specimen'
+        path=f'tools/dex/{name}.py'
+        entry=SimpleNamespace(path=path,oid='1'*40,mode='100644',kind='blob',size=41)
+        view=SimpleNamespace(repo='exact-repo',commit='2'*40,tree='3'*40,summary={})
+        receipt=dict(commit=view.commit,tree=view.tree,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',
+            recordedOutcome='EXECUTED_PASS',releaseQualification=False,reportSha256='4'*64,
+            commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION',logicalArgv=ARGV),
+            namedDexOutcomes=dict(scope='SEALED_NAMED_DEX_OUTCOMES',artifactSha256='5'*64,testsRun=4,
+                outcomes={name+'.Cases.test_one':'PASS',name+'.Cases.test_two':'SKIPPED',
+                          name+'.Cases.test_three':'EXPECTED_FAILURE','test_else.Cases.test_four':'PASS'},
+                assertionSensitivity=False,statementCoverage=False,wholeClauseCarried=False),
+            writtenNamedCaseCorrespondence=dict(scope='SEALED_NAMES_MATCH_WRITTEN_ASSERTIONS',
+                artifactSha256='5'*64,totalNames=4,sourceExecutionAttested=False,assertionSensitivity=False,
+                wholeClauseCarried=False,files=[dict(path=path,revision=entry.oid,mode=entry.mode,
+                    matchedCases=2,outcomes=dict(PASS=1,SKIPPED=1),nameLineOutcomeSha256='6'*64)]))
+        return entry,view,receipt
+
+    def test_exact_entry_result_remains_separate_from_written_target_proofs(self):
+        from unittest.mock import patch
+        from named_case_evidence import advisory_test_vitality
+
+        entry,view,retained=self.specimen()
+        row=dict(path=entry.path,revision=entry.oid,mode=entry.mode)
+        with patch('named_case_evidence.test_vitality_inputs',return_value=({},(),[])), \
+             patch('unittest_observations.named_fixture_engineering_gates',return_value=[retained]):
+            current=advisory_test_vitality(view,row,{entry.path:entry},4,retained=retained)
+            historical=advisory_test_vitality(view,row,{entry.path:entry},4)
+        proof=current['namedEntryExecution']
+        self.assertEqual(current['cases'],[])
+        self.assertEqual(dict(PASS=1,SKIPPED=1),proof['namedOutcomes'])
+        self.assertEqual(proof['unmatchedRecordedEntryNames'],1)
+        self.assertEqual(proof['state'],'CONFIRMED_RETAINED_DEX_TEST_ENTRY')
+        self.assertEqual(historical['namedEntryExecution']['state'],'REPORTED_DEX_TEST_ENTRY')
+        self.assertEqual(historical['nextProof'],'CONFIRM_RETAINED_DEX_TEST_ENTRY_RECEIPT')
+        for key in ('sourceExecutionAttested','targetCoverage','assertionSensitivity','wholeClauseCarried'):
+            self.assertIs(proof[key],False)
+
+    def test_wrong_selection_duplicate_or_mismatched_correspondence_receives_no_entry_credit(self):
+        from copy import deepcopy
+        from named_unittest_evidence import named_test_entry_execution
+
+        entry,view,receipt=self.specimen()
+        mutations=(
+            lambda r:r.update(tree='7'*40),
+            lambda r:r['commandEvidence'].update(selectionAttestation='UNVERIFIED'),
+            lambda r:r['writtenNamedCaseCorrespondence'].update(artifactSha256='7'*64),
+            lambda r:r['writtenNamedCaseCorrespondence']['files'].append(r['writtenNamedCaseCorrespondence']['files'][0]),
+            lambda r:r['writtenNamedCaseCorrespondence']['files'][0].update(revision='7'*40),
+            lambda r:r['writtenNamedCaseCorrespondence']['files'][0].update(outcomes=dict(PASS=2)),
+            lambda r:r['writtenNamedCaseCorrespondence']['files'][0].update(outcomes=dict(PASS=True,SKIPPED=1)),
+        )
+        for change in mutations:
+            candidate=deepcopy(receipt)
+            change(candidate)
+            self.assertIsNone(named_test_entry_execution(view,entry,retained=candidate))

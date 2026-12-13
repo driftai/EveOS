@@ -287,6 +287,9 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
         from advisory_search import advisory_path_presence
         checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None
+    from named_unittest_evidence import named_test_entry_execution
+    entry_execution=named_test_entry_execution(view,entry,retained=retained)
+    entry_proof={'namedEntryExecution':entry_execution} if entry_execution else {}
     captured=reported_python_capture(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
     source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
@@ -299,7 +302,7 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
         if captured:
             captured['omitted']+=max(0,len(captured['cases'])-limit)
             captured['cases']=captured['cases'][:limit]
-        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',
+        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',**entry_proof,
                     **({'reportedPythonCapture':captured} if captured else {}))
     if cases:
         from named_unittest_evidence import project_advisory_case_receipts
@@ -322,11 +325,13 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:
         next_proof=None
+    elif entry_execution:
+        next_proof=entry_execution['nextProof']
     elif native:
         next_proof='BIND_WRITTEN_PREDICATE_TO_RECORDED_OUTCOME'
     else:
         next_proof='ESTABLISH_EXACT_WRITTEN_TARGET'
-    return dict(scope,countsByNamedExecution=counts,
+    return dict(scope,countsByNamedExecution=counts,**entry_proof,
                 cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
                 writtenProjectionBounded='written-target-projection-bounds' in subjects,
                 nativeContractObservationPresent=native,

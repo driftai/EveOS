@@ -189,11 +189,8 @@ def project_advisory_case_receipts(view, entries, cases, *, retained=None):
                            nextProof='CONFIRM_RETAINED_DEX_NAMED_RECEIPT')
 
 
-def _case_pass_references(view, entries, cases, evidence_rows):
-    """Match named passes to a direct written assertion, never source execution."""
-    from pathlib import PurePosixPath
-
-    gates = []
+def _attested_named_gates(view, evidence_rows):
+    """Shared exact source, selection and sealed-artifact boundary for advisory names."""
     for gate in evidence_rows:
         if not isinstance(gate, dict):
             continue
@@ -213,7 +210,14 @@ def _case_pass_references(view, entries, cases, evidence_rows):
                 or not isinstance(outcomes, dict) or type(evidence.get('testsRun')) is not int
                 or not 0 < len(outcomes) == evidence['testsRun'] <= MAX_PYTHON_TESTS):
             continue
-        gates.append((report, artifact, outcomes))
+        yield gate,report,artifact,outcomes
+
+
+def _case_pass_references(view, entries, cases, evidence_rows):
+    """Match named passes to a direct written assertion, never source execution."""
+    from pathlib import PurePosixPath
+
+    gates=[(report,artifact,outcomes) for _,report,artifact,outcomes in _attested_named_gates(view,evidence_rows)]
     if not gates:
         return {}
 
@@ -242,6 +246,56 @@ def _case_pass_references(view, entries, cases, evidence_rows):
             report, artifact = passes[0]
             matches[path, name] = dict(reportSha256=report, artifactSha256=artifact)
     return matches
+
+
+def named_test_entry_execution(view, entry, *, retained=None):
+    """Read an existing written/sealed correspondence as an entry result, not target coverage."""
+    from unittest_observations import named_fixture_engineering_gates
+
+    path,size=getattr(entry,'path',None),getattr(entry,'size',None)
+    if (not isinstance(path,str) or not re.fullmatch(r'tools/dex/test_[A-Za-z0-9_]+\.py',path)
+            or type(size) is not int or not 0<size<=256*1024
+            or entry.kind!='blob' or entry.mode not in ('100644','100755')):
+        return None
+    if retained is None and not isinstance(getattr(view,'summary',None),dict):
+        return None
+    evidence=(retained,) if retained is not None else named_fixture_engineering_gates(view)
+    prefix=entry.path.rsplit('/',1)[-1][:-3]+'.'
+    matches=[]
+    for gate,report,artifact,outcomes in _attested_named_gates(view,evidence):
+        written=gate.get('writtenNamedCaseCorrespondence')
+        if (not isinstance(written,dict) or written.get('scope')!='SEALED_NAMES_MATCH_WRITTEN_ASSERTIONS'
+                or written.get('artifactSha256')!=artifact or written.get('totalNames')!=len(outcomes)
+                or any(written.get(key) is not False for key in
+                       ('sourceExecutionAttested','assertionSensitivity','wholeClauseCarried'))):
+            continue
+        files=written.get('files')
+        if not isinstance(files,list) or len(files)>128:
+            continue
+        rows=[row for row in files if isinstance(row,dict) and row.get('path')==entry.path]
+        if len(rows)!=1:
+            continue
+        row=rows[0]
+        pin,counts,matched=(row.get('nameLineOutcomeSha256'),row.get('outcomes'),row.get('matchedCases'))
+        if ((row.get('revision'),row.get('mode'))!=(entry.oid,entry.mode)
+                or not isinstance(pin,str) or not HEX.fullmatch(pin)
+                or not isinstance(counts,dict) or not counts or type(matched) is not int
+                or any(k not in ('PASS','SKIPPED','EXPECTED_FAILURE') or type(v) is not int or v<=0 for k,v in counts.items())):
+            continue
+        recorded=Counter(value for name,value in outcomes.items()
+                         if isinstance(value,str) and isinstance(name,str) and name.startswith(prefix))
+        if sum(counts.values())!=matched or any(n>recorded[s] for s,n in counts.items()):
+            continue
+        matches.append((report,dict(entry=entry.path,revision=entry.oid,mode=entry.mode,
+            reportSha256=report,artifactSha256=artifact,nameLineOutcomeSha256=pin,matchedCases=matched,
+            namedOutcomes=counts,unmatchedRecordedEntryNames=sum(recorded.values())-matched)))
+    if matches:
+        _,result=min(matches,key=lambda item:item[0])
+        return dict(result,scope='WRITTEN_TEST_ENTRY_AND_NAMED_RESULTS_ONLY',
+                    state='CONFIRMED_RETAINED_DEX_TEST_ENTRY' if retained is not None else 'REPORTED_DEX_TEST_ENTRY',
+                    nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_ENTRY_CASES' if retained is not None
+                    else 'CONFIRM_RETAINED_DEX_TEST_ENTRY_RECEIPT',
+                    sourceExecutionAttested=False,targetCoverage=False,assertionSensitivity=False,wholeClauseCarried=False)
 
 
 def report_named_evidence(repo, head, path, gates, witness):

@@ -287,6 +287,9 @@ ran them; it does not rerun a gate or authenticate a successor snapshot.
 A confirmed passing name can guide independent sensitivity review. It does
 not establish executed source lines, defect detection, or whole-clause closure.
 Without the report, matches projected from the scorecard remain reported only.
+For a discovered DEX test file, the separate named-entry result can show which
+written test methods match sealed outcomes from that entry. It does not attest
+which code the tests covered or whether their assertions catch defects.
 
 For a verified merge in that lifecycle path, give
 `compare-cohort --allow-bounded-merge-replay` an exact target ledger and
