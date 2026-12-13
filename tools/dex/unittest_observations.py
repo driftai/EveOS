@@ -357,10 +357,16 @@ def named_fixture_engineering_gates(view):
 
 def named_fixture_case_continuity(earlier, current):
     """Compare reported test identities without carrying execution or sensitivity."""
+    def input_objects(view):
+        nodes=getattr(view,'graph',{}).get('nodes')
+        return {n['path']:(n.get('oid'),n.get('mode')) for n in nodes} if isinstance(nodes,list) else None
+
     def records(view):
-        objects={node['path']:(node.get('oid'),node.get('mode')) for node in view.graph['nodes']}
+        gates=named_fixture_engineering_gates(view)
+        if not gates or (objects:=input_objects(view)) is None:
+            return {}
         scoped=defaultdict(list)
-        for gate in named_fixture_engineering_gates(view):
+        for gate in gates:
             for field in ('fixtureCatalogCases','contextAwarenessCases'):
                 row=gate.get(field)
                 if (not isinstance(row,dict) or row.get('scope') not in ('RECORDED_CATALOG_TEST_CASES_ONLY','RECORDED_CONTEXT_AWARENESS_TEST_CASES_ONLY')
@@ -384,7 +390,7 @@ def named_fixture_case_continuity(earlier, current):
         return scoped
 
     old,new=records(earlier),records(current)
-    current_objects={node['path']:(node.get('oid'),node.get('mode')) for node in current.graph['nodes']}
+    current_objects=input_objects(current)
     changes=[]
     for entry,suite in sorted(old.keys()|new.keys()):
         prior,after=old.get((entry,suite),[]),new.get((entry,suite),[])
@@ -393,6 +399,10 @@ def named_fixture_case_continuity(earlier, current):
         changed,unverified,mode_unknown=set(),set(),set()
         for row in prior:
             for path,oid in row['directInputs'].items():
+                if current_objects is None:
+                    unverified.add(path)
+                    mode_unknown.add(path)
+                    continue
                 if path not in current_objects:
                     changed.add(path)
                     continue

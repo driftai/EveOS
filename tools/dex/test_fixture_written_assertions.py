@@ -173,6 +173,9 @@ class Scenario(unittest.TestCase):
         legacy.graph['nodes'][1].pop('oid')
         incomplete,=named_fixture_case_continuity(old,legacy)
         self.assertEqual((incomplete['changedDirectInputs'],incomplete['unverifiedDirectInputs']),([],[runner]))
+        legacy.graph={}
+        no_graph,=named_fixture_case_continuity(old,legacy)
+        self.assertEqual((no_graph['changedDirectInputs'],no_graph['unverifiedDirectInputs']),([],[runner,file]))
         fresh,=named_fixture_case_continuity(old,view('b',changed=True,names=['test_first','test_third']))
         self.assertEqual((fresh['state'],fresh['addedNames'],fresh['removedNames'],fresh['evaluatorComparison']),
                          ('FRESH_AND_PRIOR',['test_third'],['test_second'],'UNESTABLISHED'))
