@@ -319,12 +319,17 @@ def _catalog_guardrail_cases(repo, head, report_path, guard):
                 assertionSensitivity=False,
                 fixtureOutcomeCoverage=False,wholeClauseCarried=False)
 
+def named_fixture_engineering_gates(view):
+    """Read named evidence from the existing advisory section, not root metadata."""
+    return view.summary.get('advisory',{}).get('nativeQualification',{}).get('affectedEngineeringGates',())
+
+
 def named_fixture_case_continuity(earlier, current):
     """Compare reported test identities without carrying execution or sensitivity."""
     def records(view):
         objects={node['path']:(node.get('oid'),node.get('mode')) for node in view.graph['nodes']}
         scoped=defaultdict(list)
-        for gate in view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',()):
+        for gate in named_fixture_engineering_gates(view):
             row=gate.get('fixtureCatalogCases')
             if (not isinstance(row,dict) or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY'
                     or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)):

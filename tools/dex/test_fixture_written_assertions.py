@@ -157,13 +157,13 @@ class Scenario(unittest.TestCase):
                 witness['evaluatorSourceSha256']={'tools/dex/reader.py':evaluator*64}
             gate=dict(tree=key*40,commit=key*40,fixtureCatalogCases=witness)
             return SimpleNamespace(tree=key*40,commit=key*40,graph=graph,
-                summary=dict(nativeQualification=dict(affectedEngineeringGates=[gate] if names else [])))
+                summary=dict(advisory=dict(nativeQualification=dict(affectedEngineeringGates=[gate] if names else []))))
         old=view('a',names=['test_first','test_second'],evaluator='4')
         clean,=named_fixture_case_continuity(old,view('b',names=['test_first','test_second'],evaluator='5'))
         self.assertEqual((clean['changedDirectInputs'],clean['evaluatorComparison']),([],'CHANGED'))
         mode_changed,=named_fixture_case_continuity(old,view('b',mode='100755'))
         self.assertEqual(mode_changed['changedDirectInputs'],[runner])
-        old.summary['nativeQualification']['affectedEngineeringGates'][0]['fixtureCatalogCases'].pop('directInputModes')
+        old.summary['advisory']['nativeQualification']['affectedEngineeringGates'][0]['fixtureCatalogCases'].pop('directInputModes')
         old_modes,=named_fixture_case_continuity(old,view('b',mode='100755'))
         self.assertEqual((old_modes['changedDirectInputs'],old_modes['unverifiedDirectInputModes']),([],[runner,file]))
         hist,=named_fixture_case_continuity(old,view('b',changed=True))
@@ -203,7 +203,7 @@ class Scenario(unittest.TestCase):
         guard=dict(**source.ledger,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
             releaseQualification=False,reportSha256='d'*64,fixtureCatalogCases=case,
             commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'))
-        view=SimpleNamespace(summary=dict(nativeQualification=dict(affectedEngineeringGates=[guard])))
+        view=SimpleNamespace(summary=dict(advisory=dict(nativeQualification=dict(affectedEngineeringGates=[guard]))))
         written={'fixture-written-cardinality-CatalogTests.test_a':(test,'Written count',{})}
         def get():
             return fixture_case_execution_subjects(catalog,source,view,written,observation)

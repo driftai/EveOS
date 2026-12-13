@@ -242,6 +242,7 @@ def fixture_identity_subjects(path, source, observation):
 def fixture_case_execution_subjects(path, source, view, written, observation):
     """Join bounded written claims to same-snapshot case outcomes, not protection."""
     from cell_review import HEX, sha
+    from unittest_observations import named_fixture_engineering_gates
     entry=_FIXTURE_ASSERTION_TEST
     if path!=_FIXTURE_PATH or not hasattr(source,'ledger'):
         return {},()
@@ -255,7 +256,7 @@ def fixture_case_execution_subjects(path, source, view, written, observation):
     if any(source.exact.get(p,{}).get('mode') not in ('100644','100755') for p in direct|set(policy)):
         return {},()
     objects={p:source.exact[p]['oid'] for p in direct}
-    evidence=view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',())
+    evidence=named_fixture_engineering_gates(view)
     matches=[]
     for gate in evidence:
         if not isinstance(gate,dict):
