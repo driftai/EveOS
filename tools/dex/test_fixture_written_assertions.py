@@ -80,3 +80,18 @@ class Scenario(unittest.TestCase):
             self.assertEqual(fixture_written_subjects(source,observation,{}),{})
             verify.assert_called_once_with(_FIXTURE_ASSERTION_POLICIES[0])
             read.assert_not_called()
+
+
+    def test_sealed_unittest_names_requires_an_exact_complete_passing_block(self):
+        from unittest_observations import sealed_unittest_names
+        names=('test_count','test_order')
+        cases=[f'{name} (__main__.CatalogTests) ... ok'.encode() for name in names]
+        tail=[b'',b'-'*70,b'Ran 2 tests in 0.100s',b'',b'OK']
+        raw=b'\r\n'.join([b'prior smoke',*cases,*tail,b'next smoke'])
+        self.assertEqual(sealed_unittest_names(raw,'__main__.CatalogTests',names),names)
+        variants=(raw.replace(b'test_order',b'test_count'),
+                  raw.replace(b'Ran 2',b'Ran 3'),raw.replace(b'... ok',b'... skipped',1),
+                  raw.replace(b'test_order',b'test_substitute'),raw.replace(b'OK',b'FAILED'),
+                  raw+b'\n'+cases[0],raw.replace(cases[1],b'interposed\n'+cases[1]))
+        for bad in variants:
+            self.assertEqual(sealed_unittest_names(bad,'__main__.CatalogTests',names),())

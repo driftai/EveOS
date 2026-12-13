@@ -221,3 +221,76 @@ self.assertEqual([row['id'] for row in actual], expected)
 
 def fixture_cardinality_anchors(raw):
     return tuple(row[1:] for row in fixture_written_anchors(raw) if row[0]=='cardinality')
+
+
+def sealed_unittest_names(log, suite, expected):
+    """Read one complete verbose unittest block; never infer assertion effectiveness."""
+    if not 1<=len(expected)<=128 or len(set(expected))!=len(expected):
+        return ()
+    label=rb' \(' + re.escape(suite.encode('ascii')) + rb'\) \.\.\. '
+    prefix=rb'(test_[A-Za-z0-9_]+)' + label
+    lines=log.splitlines()
+    names,indices=[],[]
+    for i,line in enumerate(lines):
+        if hit:=re.fullmatch(prefix+rb'(.*)',line):
+            if hit[2]!=b'ok':
+                return ()
+            indices.append(i)
+            names.append(hit[1].decode('ascii'))
+    if not names or len(names)!=len(expected) or set(names)!=set(expected):
+        return ()
+    if indices!=list(range(indices[0],indices[0]+len(indices))):
+        return ()
+    tail=lines[indices[-1]+1:indices[-1]+6]
+    if (len(tail)!=5 or tail[0] or not re.fullmatch(rb'-{70}',tail[1])
+            or not re.fullmatch(fr'Ran {len(names)} tests? in [0-9]+[.][0-9]+s'.encode(),tail[2])
+            or tail[3] or tail[4]!=b'OK'):
+        return ()
+    return tuple(names)
+
+
+def catalog_guardrail_cases(repo, head, report_path, guard):
+    """Exact sealed test names, separate from fixture outcomes and mutation evidence."""
+    import json
+    import os
+    from cell_review import read_bounded, sha, unique_fields
+    from snapshot import git
+    script='test:guardrails:shared'
+    argv=['npm.cmd' if os.name=='nt' else 'npm','run','--silent',script]
+    if (guard.get('gate')!='guardrails' or guard.get('status')!='PASS' or guard.get('execution')!='executed'
+            or type(guard.get('exitCode')) is not int or guard['exitCode']!=0
+            or guard.get('qualificationNpmScript')!=script
+            or guard.get('commandEvidence')!={'logicalArgv':argv}):
+        return None
+    root=repo.resolve()
+    log=report_path.absolute().with_name('guardrails.log')
+    if (report_path.name!='report.json' or log.parent.parent!=root/'data/runtime/smoke-results/timed-qualification'
+            or not log.parent.name.startswith('affected-') or not log.is_file()
+            or guard.get('log')!=str(log.relative_to(root))):
+        return None
+    raw=read_bounded(log)
+    if sha(raw)!=guard.get('logSha256'):
+        return None
+    entry='tools/fixtures/test_catalog.py'
+    package=json.loads(git(root,'show',head+':package.json'),object_pairs_hook=unique_fields)['scripts']
+    if (package.get(script,'').split(' && ').count('npm run --silent test:fixture-catalog')!=1
+            or package.get('test:fixture-catalog')!='python -B '+entry):
+        return None
+    source=git(root,'show',head+':'+entry)
+    ast_source=ast.parse(source)
+    suite=[node for node in ast_source.body if isinstance(node,ast.ClassDef)
+           and node.name=='CatalogTests' and not node.decorator_list and not node.keywords
+           and len(node.bases)==1 and ast.unparse(node.bases[0])=='unittest.TestCase']
+    if len(suite)!=1:
+        return None
+    expected=[node.name for node in suite[0].body if isinstance(node,ast.FunctionDef)
+              and node.name.startswith('test_') and not node.decorator_list]
+    names=sealed_unittest_names(raw,'__main__.CatalogTests',expected)
+    if not names:
+        return None
+    direct=(entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
+            'tools/fixtures/catalog.json','tools/qualification/eveos_timed_qualification_execution.py')
+    objects={name:git(root,'rev-parse','--verify',head+':'+name).decode().strip() for name in direct}
+    return dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=entry,caseNames=list(names),suite='CatalogTests',
+                directInputs=objects,logSha256=guard['logSha256'],assertionSensitivity=False,
+                fixtureOutcomeCoverage=False,wholeClauseCarried=False)

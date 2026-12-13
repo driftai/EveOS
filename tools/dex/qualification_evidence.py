@@ -13,7 +13,6 @@ ADAPTER='tools/dex/qualification_evidence.py'
 RUNNER='tools/qualification/eveos_timed_qualification_execution.py'
 CAPTURE_LIMIT=2*1024*1024
 
-
 def sensitivity_observation(*, reference, changed, contract_effect):
     """Interpret a controlled test witness, not a qualification or coverage score.
 
@@ -94,11 +93,12 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
                     outcome['commandEvidence']=witness
                     if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
                         from manifest_observations import asset_audit_receipt
-                        if audit:=asset_audit_receipt(repo,head,report_path,report['gates'][0]):
-                            outcome['assetVersionAudit']=audit
+                        from unittest_observations import catalog_guardrail_cases
+                        readers=(('fixtureCatalogCases',catalog_guardrail_cases),('assetVersionAudit',asset_audit_receipt))
+                        outcome.update({key:value for key,read in readers
+                                        if (value:=read(repo,head,report_path,report['gates'][0]))})
             engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
     return observed,captures,report['profile'],seconds
-
 
 def gate_results(repo, ledger, binding, *, engineering=None):
     path,pin=binding
