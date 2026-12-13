@@ -331,8 +331,8 @@ _QUALIFICATION_PINS = {
     _QUALIFICATION_CURRENT:'8d3ebd98095fd695b9021ccbc4435c97b42dd2c9',
     'package.json':'4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
     'tools/Nexus-Browser/package.json':'40e42cd3bb01bc4accc1fa4a7eae2971c5e4e450',
-    'tools/qualification/eveos_timed_qualification.py':'033fcbcf66902d861fe9b3c6683bfa64d3ac85be',
-    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
+    'tools/qualification/eveos_timed_qualification.py':'76ec7375fd523ec8cab2cb5060a501b59a389416',
+    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
     _QUALIFICATION_MANIFEST:'24a8e53d5d029cb4a65776f19b34668a447b96e2',
 }
 _QUALIFICATION_HANDOFF = (

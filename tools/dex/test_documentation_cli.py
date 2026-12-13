@@ -263,6 +263,29 @@ class DocumentationCLI(unittest.TestCase):
         with patch('snapshot.git',return_value=raw(['<!--',*_QUALIFICATION_HANDOFF,'-->'])):
             self.assertEqual(qualification_history_subjects(path,source,observation),({},()))
 
+    def test_qualification_history_refuses_either_stale_owner_before_readback(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from markdown_reference_evidence import (
+            _QUALIFICATION_BASELINE, _QUALIFICATION_MANIFEST, _QUALIFICATION_PINS,
+            qualification_history_subjects,
+        )
+        from producer_methods import observation
+
+        owners = {
+            'tools/qualification/eveos_timed_qualification.py': '033fcbcf66902d861fe9b3c6683bfa64d3ac85be',
+            'tools/qualification/eveos_qualification_manifest.py': '9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
+        }
+        for owner, stale in owners.items():
+            self.assertNotEqual(_QUALIFICATION_PINS[owner], stale)
+            exact = {name: dict(mode='100644', oid=oid) for name, oid in _QUALIFICATION_PINS.items()}
+            exact[owner]['oid'] = stale
+            source = SimpleNamespace(exact=exact, arguments=('repo',), verify_policy=lambda *_: None)
+            with self.subTest(owner=owner), patch('snapshot.git') as read:
+                for path in (_QUALIFICATION_BASELINE, _QUALIFICATION_MANIFEST):
+                    self.assertEqual(qualification_history_subjects(path, source, observation), ({}, ()))
+                read.assert_not_called()
+
     def test_legacy_oracle_does_not_depend_on_an_unrelated_v2_guide(self):
         from unittest.mock import patch
         from types import SimpleNamespace

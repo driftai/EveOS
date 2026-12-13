@@ -21,7 +21,7 @@ DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/mar
 CONSUMER_REVISIONS = {
     'tools/fixtures/run.py':'bee25ac074670f6bff93414828fca71a87616d51',
     'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
-    'tools/qualification/eveos_qualification_manifest.py':'9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
+    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
 }
 ROW_FIELDS = {
     'tools/fixtures/catalog.json': ('fixtures',
