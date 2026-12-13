@@ -268,6 +268,11 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
     synchronized = set(synchronized)
     storage_impact = storage_fixture_impact(files)
     lowered = [path.lower() for path in files if path not in synchronized and not _documentation(path.lower())]
+    pointer_test = 'tests/eveos_agents_pointer.test.mjs'
+    if {'agents.md', 'docs/agents/agents.md', pointer_test}.intersection(path.lower() for path in files):
+        owned.add(pointer_test)
+        classes.add('agents-pointer-contract')
+        selected.append(gate('agents-pointer-contract', ['node', '--test', pointer_test], depends=('guardrails',), category='pure'))
     structural_assets = {path for path in lowered if path == 'eveos.html' or ASSET_MANIFEST.fullmatch(path)}
     if structural_assets:
         owned.update(structural_assets)
@@ -416,12 +421,17 @@ def validate_affected_selection(gate, npm):
         ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
         ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
         (['docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md'], ['guardrails']),
+        *(([path], ['guardrails', 'agents-pointer-contract']) for path in
+          ('AGENTS.md', 'docs/agents/AGENTS.md', 'tests/eveos_agents_pointer.test.mjs')),
+        (['AGENTS.md', 'docs/agents/AGENTS.md', 'unknown.js'], ['fast', 'agents-pointer-contract']),
         (['unknown.js', 'tools/WatchFusion/public/playback-sync.js'], ['fast']),
         (['server/modules.py', 'tools/World-Book/app/server.py', 'tools/Nexus-Browser/server.js'], ['deep']),
     ]
     for files, labels in cases:
         plan, _ = build_affected_plan(files, 'test', gate, npm)
         assert [item['label'] for item in plan] == labels
+        for leaf in (g for g in plan if g['label'] == 'agents-pointer-contract'):
+            assert (leaf['argv'], leaf['dependsOn'], leaf['category'], leaf['resources']) == (['node', '--test', 'tests/eveos_agents_pointer.test.mjs'], [labels[0]], 'pure', [])
         if plan[0]['label'] == 'guardrails':
             assert plan[0]['argv'][-1] == 'test:guardrails:shared'
         else:
