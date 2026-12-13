@@ -242,6 +242,15 @@ def sealed_unittest_names(log, suite, expected):
 
 
 
+def sealed_unittest_summary(log):
+    matches = re.findall(rb'(?m)^-{70}\r?\nRan ([1-9][0-9]{0,3}) tests? in [0-9]+[.][0-9]+s\r?\n\r?\n([^\r\n]+)\r?$', log)
+    if len(matches) != 1:
+        return None
+    total, status = matches[0]
+    if not re.fullmatch(rb'OK(?: \((?:skipped=[1-9][0-9]{0,3}(?:, expected failures=[1-9][0-9]{0,3})?|expected failures=[1-9][0-9]{0,3})\))?', status):
+        return None
+    counts = {key.strip(): value for key,value in re.findall(rb'([a-z ]+)=([0-9]+)', status)}
+    return int(total), int(counts.get(b'skipped',0)), int(counts.get(b'expected failures',0))
 def catalog_guardrail_cases(repo, head, report_path, guard):
     """Keep optional case attribution separate from the valid engineering receipt."""
     from subprocess import CalledProcessError

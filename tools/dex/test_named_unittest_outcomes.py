@@ -111,7 +111,7 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
         with TemporaryDirectory() as work:
             repo = Path(work).resolve()
             run = repo / 'data/runtime/smoke-results/timed-qualification/affected-20261213T072112924987Z'
-            log = (run / 'dex-contracts.log').relative_to(repo).as_posix()
+            log = run / 'dex-contracts.log'
             artifact = run / 'dex-contracts.child-reports' / ARTIFACT
             artifact.parent.mkdir(parents=True)
             witness = dict(logicalArgv=list(LOGICAL_ARGV), selectionAttestation='VERIFIED_AFFECTED_SELECTION')
@@ -119,9 +119,14 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
                             testsRun=2, outcomes={'fixture.Cases.test_good': 'PASS',
                                                  'fixture.Cases.test_later': 'SKIPPED'})
 
+            footer = b'-' * 70 + b'\r\nRan 2 tests in 1.000s\r\n\r\nOK (skipped=1)\r\n'
+            log.write_bytes(footer)
+
             def write(raw):
                 artifact.write_bytes(raw)
-                return dict(log=log, namedUnittestOutcomes=dict(
+                return dict(gate='dex-contracts', status='PASS', execution='executed', exitCode=0,
+                            log=log.relative_to(repo).as_posix(), logSha256=sha256(log.read_bytes()).hexdigest(),
+                            namedUnittestOutcomes=dict(
                     name=ARTIFACT, bytes=len(raw), sha256=sha256(raw).hexdigest()))
 
             raw = json.dumps(evidence).encode()
@@ -130,6 +135,20 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
             found = _named_outcomes(repo, report, gate, witness)
             self.assertEqual(found['outcomes'], evidence['outcomes'])
             self.assertFalse(found['wholeClauseCarried'])
+            mismatching = (
+                footer.replace(b'Ran 2', b'Ran 3'), footer.replace(b'skipped=1', b'expected failures=1'),
+                footer + footer, footer.replace(b'OK', b'FAILED'),
+            )
+            for contradictory in mismatching:
+                log.write_bytes(contradictory)
+                self.assertIsNone(_named_outcomes(repo, report, write(raw), witness))
+            log.write_bytes(footer.replace(b'Ran 2', b'Ran 3').replace(b'skipped=1', b'skipped=1, expected failures=1'))
+            expanded = dict(evidence, testsRun=3, outcomes={**evidence['outcomes'], 'fixture.Cases.test_expected': 'EXPECTED_FAILURE'})
+            self.assertEqual(_named_outcomes(repo, report, write(json.dumps(expanded).encode()), witness)['outcomes'],
+                             expanded['outcomes'])
+            log.write_bytes(footer)
+            self.assertIsNone(_named_outcomes(repo, report, {**gate, 'logSha256': '0'*64}, witness))
+            self.assertIsNone(_named_outcomes(repo, report, {**gate, 'execution': 'reused'}, witness))
             legacy = {**witness, 'logicalArgv': ['python', '-B', '-m', 'unittest', *DISCOVERY]}
             self.assertIsNone(_named_outcomes(repo, report, gate, legacy))
             self.assertIsNone(_named_outcomes(repo, report, {**gate, 'log': 'elsewhere'}, witness))

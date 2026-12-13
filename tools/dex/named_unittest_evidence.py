@@ -1,10 +1,12 @@
 """Read a sealed outcome artifact only for the exact attested DEX command."""
+from collections import Counter
 import json
 from pathlib import Path
 import re
 import stat
 
-from cell_review import HEX, sha, unique_fields
+from cell_review import HEX, read_bounded, sha, unique_fields
+from unittest_observations import sealed_unittest_summary
 from runtime_python_trace import test_population
 
 ARGV = ['python', '-B', '-m', 'tools.qualification.eveos_named_unittest',
@@ -15,7 +17,9 @@ LIMIT = 1024 * 1024
 
 
 def _named_outcomes(repo, path, gate, witness):
-    if witness.get('logicalArgv') != ARGV or witness.get('selectionAttestation') != 'VERIFIED_AFFECTED_SELECTION':
+    if (witness.get('logicalArgv') != ARGV or witness.get('selectionAttestation') != 'VERIFIED_AFFECTED_SELECTION'
+            or gate.get('gate') != 'dex-contracts' or gate.get('status') != 'PASS'
+            or gate.get('execution') != 'executed' or type(gate.get('exitCode')) is not int or gate['exitCode'] != 0):
         return None
     seal = gate.get('namedUnittestOutcomes')
     if (not isinstance(seal, dict) or set(seal) != {'name', 'bytes', 'sha256'}
@@ -46,6 +50,12 @@ def _named_outcomes(repo, path, gate, witness):
             return None
         names = test_population(list(obj['outcomes']), obj['testsRun'])
         if not all(obj['outcomes'][name] in ('PASS', 'SKIPPED', 'EXPECTED_FAILURE') for name in names):
+            return None
+        log = read_bounded(parent / 'dex-contracts.log')
+        if sha(log) != gate.get('logSha256'):
+            return None
+        counts = Counter(obj['outcomes'].values())
+        if sealed_unittest_summary(log) != (obj['testsRun'], counts['SKIPPED'], counts['EXPECTED_FAILURE']):
             return None
     except (OSError, RecursionError, RuntimeError, TypeError, ValueError):
         return None
