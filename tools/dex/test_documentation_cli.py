@@ -30,7 +30,6 @@ class DocumentationCLI(unittest.TestCase):
             (15,doc,[],['test in tools/link/package.json']),
         ])
         self.assertTrue(all(not row['absent'] and row['contract'].endswith('no execution.') for row in rows))
-
     def test_documented_root_cannot_survive_ambiguous_shell_context(self):
         from markdown_npm_evidence import npm_examples
 
@@ -58,9 +57,15 @@ class DocumentationCLI(unittest.TestCase):
             row,=npm_examples([*prefix,*fenced],exact,both_contain_alias,doc)
             self.assertEqual(row['path'],doc)
             self.assertFalse(row['observed'])
-        reset=['From the repository root:','\x60\x60\x60sh','npm test','\x60\x60\x60']
-        self.assertEqual(npm_examples(reset,exact,both_contain_alias,doc)[0]['observed'],['test in package.json'])
-
+        fence,package='\x60\x60\x60','From the \x60tools/demo\x60 package directory:'
+        for before,directories in ((['From the repository root:',fence+'sh'],['test in package.json']),
+                                   ([fence+'sh','# From the repository root'],['test in package.json']),
+                                   ([package,fence+'cmd'],['test in tools/demo/package.json']),
+                                   ([package,fence+'sh','# From the repository root'],[]),
+                                   ([package,fence+'sh','Set-Location other'],[]),
+                                   ([fence+'cmd','# From the repository root'],[])):
+            row,=npm_examples([*before,'npm test',fence],exact,both_contain_alias,doc)
+            self.assertEqual(row['observed'],directories)
     def test_npm_malformed_empty_and_capped_populations_abstain(self):
         from markdown_npm_evidence import LIMIT, npm_examples
 
@@ -79,7 +84,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertEqual(len(results),LIMIT+1)
         self.assertEqual(results[-1]['subject'],'npm-script-declaration-population')
         self.assertTrue(results[-1]['unconfirmed'])
-
     def test_explicit_boot_responsibility_is_not_a_fenced_sample_or_inferred_omission(self):
         from markdown_reference_evidence import BOOT_GUIDE_CLAIM, boot_guide_claims
 
@@ -90,7 +94,6 @@ class DocumentationCLI(unittest.TestCase):
             visible[:2], [*visible[:2],visible[2].replace('now loads','assembles')],
         ):
             self.assertEqual(boot_guide_claims(altered),())
-
     def test_boot_roles_share_identity_and_fail_closed_when_a_boundary_moves(self):
         from types import SimpleNamespace
         from markdown_reference_evidence import (BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,
@@ -113,7 +116,6 @@ class DocumentationCLI(unittest.TestCase):
             exact[peer]=saved
         exact['js/config/manifest.js']=dict(mode='100644',oid='3'*40)
         self.assertIsNone(boot_guide_witness(source,'js/script-loader.js'))
-
     def test_current_boot_guide_binds_a_shared_claim_to_each_exact_member(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -149,7 +151,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertIsNone(derive(b,reader,'stylesheet-catalog'))
         exact['js/config/manifest.js']=dict(mode='100644',oid='5'*40)
         self.assertIsNone(derive(a,reader,'script-chunk'))
-
     def test_boot_continuity_separates_peer_change_from_same_byte_interruption(self):
         from markdown_reference_evidence import classify_boot_guide_continuity
 
@@ -171,7 +172,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertEqual(result(pins,current=None)['state'],'BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED')
         moved=result(dict(pins,**{own:'another'}))
         self.assertEqual(moved['changedClaimDependencies'],[own])
-
     def test_pinned_guide_exceptions_stay_with_their_exact_script_routes(self):
         from types import SimpleNamespace
         from unittest.mock import patch
