@@ -264,7 +264,7 @@ def advisory_boot_declaration(view, row, entries):
                 nextProof='LOOK_FOR_EXISTING_EXACT_AUDIT_OR_BOOT_BEHAVIOR_EVIDENCE')
 
 
-def advisory_test_vitality(view, row, entries, limit):
+def advisory_test_vitality(view, row, entries, limit, *, retained=None):
     """Explain the next proof using exact Git, not an assessment or authority record."""
     from collections import Counter
     from types import SimpleNamespace
@@ -313,14 +313,8 @@ def advisory_test_vitality(view, row, entries, limit):
         captured['omitted']+=max(0,len(captured['cases'])-limit)
         captured['cases']=captured['cases'][:limit]
     if cases:
-        from named_unittest_evidence import reported_case_pass_references
-        pending = [case for case in cases if case['namedExecution'] in
-                   ('NO_BOUND_NAMED_RECEIPT', 'NAMED_ROUTE_UNESTABLISHED')]
-        receipts = reported_case_pass_references(view, entries, pending)
-        for case in pending:
-            if pin := receipts.get((case.get('entry'), case.get('case'))):
-                case.update(namedExecution='REPORTED_DEX_NAMED_PASS_MATCH', reportedReceipt=pin,
-                            nextProof='CONFIRM_RETAINED_DEX_NAMED_RECEIPT')
+        from named_unittest_evidence import project_advisory_case_receipts
+        project_advisory_case_receipts(view,entries,cases,retained=retained)
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:

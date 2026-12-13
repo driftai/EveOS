@@ -153,16 +153,48 @@ def _written_name_correspondence(repo, head, named):
                 files=files,sourceExecutionAttested=False,assertionSensitivity=False,wholeClauseCarried=False)
 
 
-def reported_case_pass_references(view, entries, cases):
-    """Match scorecard-reported DEX names to written routes; do not authenticate receipts."""
-    from pathlib import PurePosixPath
-    from snapshot import git
+def verify_retained_named_run(view, binding):
+    """Reopen the exact installed selection, report, log and named sidecar."""
+    from cell_review import require
+    from qualification_evidence import gate_results
+
+    engineering={}
+    gate_results(view.repo,dict(commit=view.commit,tree=view.tree),binding,engineering=engineering)
+    result=engineering.get(binding[1],{})
+    require(result.get('namedDexOutcomes',{}).get('scope')=='SEALED_NAMED_DEX_OUTCOMES',
+            'Retained run has no verified exact named DEX outcomes')
+    return dict(result,reportSha256=binding[1])
+
+
+def project_advisory_case_receipts(view, entries, cases, *, retained=None):
+    """A reported name is never a substitute for the selected verified run."""
     from unittest_observations import named_fixture_engineering_gates
 
-    if not cases or not isinstance(getattr(view, 'summary', None), dict):
-        return {}
+    pending=[row for row in cases if row['namedExecution'] in
+             ('NO_BOUND_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')]
+    if not pending:
+        return
+    if retained is None and not isinstance(getattr(view,'summary',None),dict):
+        return
+    evidence=(retained,) if retained is not None else named_fixture_engineering_gates(view)
+    matches=_case_pass_references(view,entries,pending,evidence)
+    for row in pending:
+        if pin:=matches.get((row.get('entry'),row.get('case'))):
+            if retained is not None:
+                row.update(namedExecution='CONFIRMED_RETAINED_DEX_NAMED_PASS',namedReceipt=pin,
+                           nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+            else:
+                row.update(namedExecution='REPORTED_DEX_NAMED_PASS_MATCH',reportedReceipt=pin,
+                           nextProof='CONFIRM_RETAINED_DEX_NAMED_RECEIPT')
+
+
+def _case_pass_references(view, entries, cases, evidence_rows):
+    """Match named passes to a direct written assertion, never source execution."""
+    from pathlib import PurePosixPath
+    from snapshot import git
+
     gates = []
-    for gate in named_fixture_engineering_gates(view):
+    for gate in evidence_rows:
         if not isinstance(gate, dict):
             continue
         evidence, command = gate.get('namedDexOutcomes'), gate.get('commandEvidence')

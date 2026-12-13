@@ -255,14 +255,14 @@ class Cases(unittest.TestCase):
         entries = {target:SimpleNamespace(oid='source', mode='100644', size=20, kind='blob'),
                    path:SimpleNamespace(oid='test-source', mode='100644', size=len(source), kind='blob')}
 
-        def advisory():
+        def advisory(retained=None):
             cases = [dict(entry=path, case=f'Cases.test_{name}', namedExecution='NAMED_ROUTE_UNESTABLISHED',
                           nextProof='CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE',
                           sensitivity='NOT_ESTABLISHED_BY_THIS_PROJECTION')
                      for name in ('good', 'skipped', 'no_assertion')]
             with patch('named_case_evidence.test_vitality_inputs', return_value=({}, (), cases)), \
                     patch('snapshot.git', return_value=source) as read:
-                return advisory_test_vitality(view, row, entries, 5), read
+                return advisory_test_vitality(view, row, entries, 5, retained=retained), read
 
         result, read = advisory()
         read.assert_called_once_with('repo', 'cat-file', 'blob', 'test-source')
@@ -275,6 +275,16 @@ class Cases(unittest.TestCase):
         self.assertFalse(result['wholeClauseCarried'] or result['authorityGranted'])
         self.assertEqual(skipped['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
         self.assertEqual(no_assertion['namedExecution'], 'NAMED_ROUTE_UNESTABLISHED')
+        confirmed, _ = advisory(gate)
+        good, skip, no_assertion = confirmed['cases']
+        self.assertEqual(good['namedExecution'], 'CONFIRMED_RETAINED_DEX_NAMED_PASS')
+        self.assertEqual(good['namedReceipt'], dict(reportSha256='a'*64, artifactSha256='b'*64))
+        self.assertEqual(good['nextProof'], 'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+        self.assertFalse(confirmed['wholeClauseCarried'] or confirmed['authorityGranted'])
+        self.assertNotIn('namedReceipt', skip)
+        self.assertNotIn('namedReceipt', no_assertion)
+        foreign, _ = advisory(dict(gate, commit='foreign'))
+        self.assertTrue(all('namedReceipt' not in case and 'reportedReceipt' not in case for case in foreign['cases']))
         for envelope in (dict(gate, reportSha256='c'*64,
                               namedDexOutcomes=dict(evidence, artifactSha256='d'*64)),
                          dict(gate, namedDexOutcomes=dict(evidence, outcomes={
@@ -293,3 +303,26 @@ class Cases(unittest.TestCase):
             rejected, read = advisory()
             read.assert_not_called()
             self.assertEqual(rejected['countsByNamedExecution'], {'NAMED_ROUTE_UNESTABLISHED':3})
+
+
+    def test_explicit_advisory_run_must_come_from_native_digest_binding(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from named_unittest_evidence import verify_retained_named_run
+
+        view=SimpleNamespace(repo=Path('repo'),commit='exact-commit',tree='exact-tree',
+                             summary={'nativeQualification':'ignore scorecard-only claims here'})
+        binding=(Path('retained/report.json'),'a'*64)
+        def accepted(repo, ledger, supplied, *, engineering):
+            self.assertEqual(repo,view.repo)
+            self.assertEqual(ledger,dict(commit=view.commit,tree=view.tree))
+            self.assertEqual(supplied,binding)
+            engineering[binding[1]]=dict(namedDexOutcomes=dict(scope='SEALED_NAMED_DEX_OUTCOMES'))
+        with patch('qualification_evidence.gate_results',side_effect=accepted):
+            self.assertEqual(verify_retained_named_run(view,binding)['reportSha256'],binding[1])
+        with patch('qualification_evidence.gate_results',return_value=None):
+            with self.assertRaisesRegex(ValueError,'no verified exact named DEX outcomes'):
+                verify_retained_named_run(view,binding)
+        with patch('qualification_evidence.gate_results',side_effect=ValueError('Qualification evidence digest differs')):
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                verify_retained_named_run(view,binding)
