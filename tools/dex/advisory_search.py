@@ -88,7 +88,7 @@ def manifest_vm_use_continuity(earlier, current):
 def named_fixture_case_continuity(earlier, current):
     """Compare reported test identities without carrying execution or sensitivity."""
     def records(view):
-        objects={node['path']:node['oid'] for node in view.graph['nodes']}
+        objects={node['path']:node.get('oid') for node in view.graph['nodes']}
         scoped=defaultdict(list)
         for gate in view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',()):
             row=gate.get('fixtureCatalogCases')
@@ -109,14 +109,16 @@ def named_fixture_case_continuity(earlier, current):
         return scoped
 
     old,new=records(earlier),records(current)
-    current_objects={node['path']:node['oid'] for node in current.graph['nodes']}
+    current_objects={node['path']:node.get('oid') for node in current.graph['nodes']}
     changes=[]
     for entry,suite in sorted(old.keys()|new.keys()):
         prior,after=old.get((entry,suite),[]),new.get((entry,suite),[])
         old_names={name for row in prior for name in row['caseNames']}
         new_names={name for row in after for name in row['caseNames']}
         changed=sorted({path for row in prior for path,oid in row['directInputs'].items()
-                        if current_objects.get(path)!=oid})
+                        if current_objects.get(path,'ABSENT') not in (None,oid)})
+        unverified=sorted({path for row in prior for path in row['directInputs']
+                           if path in current_objects and current_objects[path] is None})
         def evaluators(rows):
             found=set()
             for row in rows:
@@ -130,7 +132,8 @@ def named_fixture_case_continuity(earlier, current):
         both=bool(a and b)
         changes.append(dict(entry=entry,suite=suite,
             state='FRESH_AND_PRIOR' if prior and after else 'FRESH_ONLY' if after else 'HISTORICAL_ONLY',
-            changedDirectInputs=changed,previouslyObservedCases=len(old_names),currentlyObservedCases=len(new_names),
+            changedDirectInputs=changed,unverifiedDirectInputs=unverified,
+            previouslyObservedCases=len(old_names),currentlyObservedCases=len(new_names),
             addedNames=sorted(new_names-old_names) if prior and after else [],
             removedNames=sorted(old_names-new_names) if prior and after else [],
             evaluatorComparison='SAME' if both and a==b else 'CHANGED' if both else 'UNESTABLISHED',

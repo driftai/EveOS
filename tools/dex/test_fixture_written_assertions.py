@@ -163,9 +163,51 @@ class Scenario(unittest.TestCase):
         hist,=named_fixture_case_continuity(old,view('b',changed=True))
         self.assertEqual((hist['state'],hist['changedDirectInputs'],hist['removedNames']),
                          ('HISTORICAL_ONLY',[runner],[]))
+        legacy=view('b')
+        legacy.graph['nodes'][1].pop('oid')
+        incomplete,=named_fixture_case_continuity(old,legacy)
+        self.assertEqual((incomplete['changedDirectInputs'],incomplete['unverifiedDirectInputs']),([],[runner]))
         fresh,=named_fixture_case_continuity(old,view('b',changed=True,names=['test_first','test_third']))
         self.assertEqual((fresh['state'],fresh['addedNames'],fresh['removedNames'],fresh['evaluatorComparison']),
                          ('FRESH_AND_PRIOR',['test_third'],['test_second'],'UNESTABLISHED'))
         self.assertFalse(any(fresh[key] for key in ('executionCarried','assertionSensitivityCarried','wholeClauseCarried')))
         stale,=named_fixture_case_continuity(old,view('b',names=['test_first'],stale=True))
         self.assertEqual(stale['state'],'HISTORICAL_ONLY')
+
+
+    def test_same_source_named_execution_joins_written_cases_without_inferred_protection(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from cell_review import sha
+        from catalog_observations import fixture_case_execution_subjects
+        from producer_methods import observation
+
+        catalog='tools/fixtures/catalog.json'
+        test='tools/fixtures/test_catalog.py'
+        paths=(test,catalog,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
+               'tools/qualification/eveos_timed_qualification_execution.py')
+        policies=('tools/dex/unittest_observations.py','tools/dex/qualification_evidence.py')
+        source=SimpleNamespace(arguments=('repo',),ledger=dict(commit='1'*40,tree='2'*40),
+            exact={p:dict(mode='100644',oid='a'*40) for p in paths+policies})
+        case=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=test,suite='CatalogTests',
+            caseNames=['test_a','test_without_written_fact'],directInputs={p:'a'*40 for p in paths},
+            logSha256='c'*64,evaluatorSourceSha256={p:sha(b'policy') for p in policies},
+            assertionSensitivity=False,fixtureOutcomeCoverage=False,wholeClauseCarried=False)
+        guard=dict(**source.ledger,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
+            releaseQualification=False,reportSha256='d'*64,fixtureCatalogCases=case,
+            commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'))
+        view=SimpleNamespace(summary=dict(nativeQualification=dict(affectedEngineeringGates=[guard])))
+        written={'fixture-written-cardinality-CatalogTests.test_a':(test,'Written count',{})}
+        def get():
+            return fixture_case_execution_subjects(catalog,source,view,written,observation)
+        with patch('catalog_observations.git',return_value=b'policy'):
+            subjects,inputs=get()
+            self.assertEqual(list(subjects),['fixture-reported-pass-CatalogTests.test_a'])
+            self.assertIn('not assertion sensitivity',next(iter(subjects.values()))[2]['reason'])
+            self.assertTrue(set(paths+policies)<=set(inputs))
+            for record,key,bad in ((guard,'commit','f'*40),(case,'assertionSensitivity',True),
+                                   (case,'directInputs',{}),(case,'evaluatorSourceSha256',{})):
+                original=record[key]
+                record[key]=bad
+                self.assertEqual(get(),({},()))
+                record[key]=original

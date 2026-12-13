@@ -239,6 +239,64 @@ def fixture_identity_subjects(path, source, observation):
     return subjects,tuple(sorted(inputs)) if subjects else ()
 
 
+def fixture_case_execution_subjects(path, source, view, written, observation):
+    """Join bounded written claims to same-snapshot case outcomes, not protection."""
+    from cell_review import HEX, sha
+    entry=_FIXTURE_ASSERTION_TEST
+    if path!=_FIXTURE_PATH or not hasattr(source,'ledger'):
+        return {},()
+    named={unit.rsplit('-',1)[-1]:value[1] for unit,value in written.items()
+           if unit.startswith('fixture-written-')}
+    if not named:
+        return {},()
+    policy=('tools/dex/unittest_observations.py','tools/dex/qualification_evidence.py')
+    direct={entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
+            _FIXTURE_PATH,'tools/qualification/eveos_timed_qualification_execution.py'}
+    if any(source.exact.get(p,{}).get('mode') not in ('100644','100755') for p in direct|set(policy)):
+        return {},()
+    objects={p:source.exact[p]['oid'] for p in direct}
+    evidence=view.summary.get('nativeQualification',{}).get('affectedEngineeringGates',())
+    matches=[]
+    for gate in evidence:
+        if not isinstance(gate,dict):
+            continue
+        row,cmd=gate.get('fixtureCatalogCases'),gate.get('commandEvidence')
+        if not isinstance(row,dict) or not isinstance(cmd,dict):
+            continue
+        if ((gate.get('commit'),gate.get('tree'))!=(source.ledger['commit'],source.ledger['tree'])
+                or gate.get('scope')!='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY'
+                or gate.get('recordedOutcome')!='EXECUTED_PASS' or gate.get('releaseQualification') is not False
+                or cmd.get('selectionAttestation')!='VERIFIED_AFFECTED_SELECTION'
+                or row.get('scope')!='RECORDED_CATALOG_TEST_CASES_ONLY' or row.get('entry')!=entry
+                or row.get('suite')!='CatalogTests' or row.get('directInputs')!=objects
+                or any(row.get(key) is not False for key in
+                       ('assertionSensitivity','fixtureOutcomeCoverage','wholeClauseCarried'))):
+            continue
+        names=row.get('caseNames')
+        if not isinstance(names,list) or not 0<len(names)<=128 or any(not isinstance(name,str) for name in names):
+            continue
+        cases=tuple(f"CatalogTests.{name}" for name in names)
+        report,log=gate.get('reportSha256'),row.get('logSha256')
+        if (len(set(cases))!=len(cases) or not set(cases)&named.keys()
+                or not all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in (report,log))):
+            continue
+        matches.append((report,log,set(cases),row.get('evaluatorSourceSha256')))
+    if not matches:
+        return {},()
+    evaluator={p:sha(git(source.arguments[0],'cat-file','blob',source.exact[p]['oid']).replace(b'\r\n',b'\n'))
+               for p in policy}
+    subjects={}
+    for report,log,cases,bound in sorted(matches,key=lambda item:item[0]):
+        if bound!=evaluator:
+            continue
+        for case in sorted(cases & named.keys()):
+            subjects.setdefault('fixture-reported-pass-'+case,(entry,
+                f'Check whether the same-source guardrails receipt reports {case} passed.',
+                observation('PASS',f'Reported passing name in qualification {report}, sealed log {log}. '
+                            'Named execution is not assertion sensitivity or an observed fixture outcome.')))
+    return subjects,tuple(sorted(direct|set(policy)|{POLICY})) if subjects else ()
+
+
 def fixture_retention_subjects(path, source, observation):
     """Distinguish the retained characterization lane from strict current coverage."""
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
