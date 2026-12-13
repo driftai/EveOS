@@ -170,7 +170,7 @@ def profile_subjects(path, kind, source, observation):
         if path == GUIDE:
             for profile in ('fast', 'integration', 'nexus'):
                 subjects[f'{profile}-partial-release-boundary'] = (PROFILE_OWNER,
-                    'Compare the current documented npm profile with the report owner release eligibility rule.',
+                    f'Compare the documented npm {profile} profile with the report owner release eligibility rule.',
                     observation('PASS', f'The pinned npm alias selects {profile}; the exact report source '
                                 'reserves release eligibility for complete verify or release profiles.'))
         else:

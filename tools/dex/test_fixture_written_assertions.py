@@ -18,6 +18,7 @@ class FixtureWrittenAssertions(unittest.TestCase):
             with self.subTest(path=path):
                 rows, inputs=manifest_file_subjects(path,'contract-divergence',source,observation)
                 self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),passes)
+                self.assertEqual(len({row[:2] for row in rows.values()}),len(rows))
                 self.assertEqual(rows['remaining-report-obligations'][2]['result'],'UNKNOWN')
                 self.assertIn(PROFILE_OWNER,inputs)
         rows, _=manifest_file_subjects(ARCHIVE,'outdated-code',source,observation)
