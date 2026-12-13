@@ -290,7 +290,12 @@ class CatalogTests(unittest.TestCase):
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
     def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
     def test_capability(self):self.assertEqual({x['id'] for x in r.plan(self.data,self.ids,capabilities=['reload'])},{'storage.browser.store'})
-    def test_dedup(self):self.assertEqual(len(r.plan(self.data,self.ids,'browser',['storage.browser.store'])),10)
+    def test_dedup(self):
+        expected = self.data['profiles']['browser']
+        overlap = 'storage.browser.store'
+        self.assertIn(overlap, expected)
+        actual = r.plan(self.data, self.ids, 'browser', [overlap])
+        self.assertEqual([row['id'] for row in actual], expected)
     def test_settings(self):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['settings-consumers'])],[('storage.browser.settings',31)])
     def test_target_review(self):
