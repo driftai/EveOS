@@ -20,7 +20,6 @@ def js(source, extension='.js'):
     p=subprocess.run(['node',str(SENSOR),str(PARSER),PARSER_SHA],input=canonical(dict(source=source,extension=extension)),capture_output=True,check=True,env=env)
     return json.loads(p.stdout)
 
-
 def fixture(root):
     def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL)
     git('init','-q');git('config','user.name','DEX fixture');git('config','user.email','dex@example.invalid')
@@ -40,7 +39,6 @@ def fixture(root):
             qualification='NOT_QUALIFIED',clauses={'dead-code':{'score':None}})
         rows.append(r);progress.append(dict(**{k:r[k] for k in ('id','path','revision','mode','category')},cellEvidence=r['evidenceFingerprint'],qualification='NOT_QUALIFIED',healthScore=None,redundancyScore=None))
     return prior,progress,clause,rows,entries
-
 
 class Tests(unittest.TestCase):
     def test_producer_marks_known_omission_separately_from_unexamined_consumers(self):
@@ -306,8 +304,11 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('cell_review_policy.read_b
     def test_no_witness_not_healthy(self):self.assertEqual(bounded(python_sites('print(1)'))['possibleReachabilityPercent'],[0,100.0])
     def test_no_sites(self):self.assertIsNone(bounded(empty('NOT_MEASURED'))['possibleReachabilityPercent'])
     def test_duplicate_witness(self):
-        p=python_sites('def f():\n return 1\n x=2\n');p['witnesses']*=2
-        with self.assertRaises(ValueError):bounded(p)
+        for p,kind in ((python_sites('def f(x):\n x=1\n return 0\n print(x)\n'),'Raise'),
+                       (js('function f(x){x=1;return 0;console.log(x); }'),'ThrowStatement')):
+            first,=p['witnesses']
+            for duplicate in (first,dict(first,terminatorKind=kind)):
+                with self.assertRaisesRegex(ValueError,'Duplicate witness statement coordinate'):bounded(dict(p,witnesses=[first,duplicate]))
     def test_immutable_snapshot_and_sensitive(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);prior,progress,clause,rows,_=fixture(root)

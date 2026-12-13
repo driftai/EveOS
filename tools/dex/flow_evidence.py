@@ -299,12 +299,28 @@ def python_tree_sites(tree, count, *, include_units=False):
         return dict(state='PARSE_OR_BUDGET_UNAVAILABLE',sites=0,witnesses=[])
 
 
+def witness_site(witness):
+    """The measured start, not the chosen terminator, identifies one statement."""
+    if 'start' in witness or 'end' in witness:
+        start,end=witness.get('start'),witness.get('end')
+        require(type(start) is int and type(end) is int and 0<=start<end, 'Invalid JS witness span')
+        return 'js', start
+    start=(witness.get('line'),witness.get('column'))
+    end=(witness.get('endLine'),witness.get('endColumn'))
+    require(all(type(value) is int for value in (*start,*end)) and start[0]>=1
+            and start[1]>=0 and end[1]>=0 and start<end, 'Invalid Python witness span')
+    return 'python', *start
+
+
 def bounded(result):
     """One-sided proof: absence of a witness proves nothing about reachability."""
     state, total, hits = result['state'], result['sites'], result['witnesses']
     require(state in {'MEASURED','NO_ELIGIBLE_SITES','PARSE_OR_BUDGET_UNAVAILABLE','NOT_APPLICABLE','NOT_MEASURED'}, 'Invalid sensor state')
     require(type(total) is int and 0 <= len(hits) <= total and (total > 0)==(state=='MEASURED'), 'Invalid site count')
-    require(len({canonical(w) for w in hits})==len(hits), 'Duplicate witness')
+    require(isinstance(hits,list) and all(isinstance(w,dict) for w in hits), 'Invalid witness inventory')
+    coordinates={witness_site(w) for w in hits}
+    require(len(coordinates)==len(hits), 'Duplicate witness statement coordinate')
+    require(len({key[0] for key in coordinates})<=1, 'Mixed witness coordinate systems')
     require(all(type(w['line']) is int and type(w['terminatorLine']) is int and 1 <= w['terminatorLine'] <= w['line'] for w in hits), 'Invalid witness position')
     # Fractions are authoritative; decimal bounds use outward rounding.
     lower_dead = (1000000*len(hits)//total)/10000 if total else None
