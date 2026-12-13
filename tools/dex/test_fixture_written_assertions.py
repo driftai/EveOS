@@ -3,6 +3,72 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
+    def test_selected_queue_keeps_test_proof_dimensions_separate(self):
+        from producer_batches import missing_prerequisites
+
+        case='fixture-reported-pass-Tests.test_guard'
+        predicate='written-target-rejection-1'
+        requirements={
+            'written':'test-vitality-establish-exact-written-target',
+            'execution':'test-vitality-bind-exact-named-execution-or-establish-route',
+            'predicate':'test-vitality-bind-written-predicate-to-recorded-outcome',
+            'effect':'test-vitality-independent-effect-and-exact-case-review',
+        }
+        variants=(
+            ({},'written'), ({case:'PASS'},'written'),
+            ({'written-target-projection-bounds':'UNKNOWN'},'written'),
+            ({'current-fixture-1':'PASS'},'predicate'),
+            ({predicate:'PASS',case:'UNKNOWN','current-fixture-1':'PASS'},'execution'),
+            ({'fixture-written-all-test_all':'PASS'},'execution'),
+            ({predicate:'PASS',case:'PASS'},'effect'),
+        )
+        for outcomes,expected in variants:
+            with self.subTest(outcomes=outcomes):
+                observed={k:dict(result=v) for k,v in outcomes.items()}
+                scope=dict(disposition='UNRESOLVED',observations=observed,missingReleaseGates=['protected'],
+                           populationHold=True)
+                packet=dict(cells=[dict(id='exact-cell',clauses={'test-vitality':scope})])
+                rows=list(missing_prerequisites(packet))
+                self.assertEqual({row[2] for row in rows}&set(requirements.values()),{requirements[expected]})
+                self.assertIn('release:protected',{row[2] for row in rows})
+                self.assertIn('establish-test-vitality-population',{row[2] for row in rows})
+                self.assertTrue(all(row[:2]==('exact-cell','test-vitality') for row in rows))
+                if expected=='effect':
+                    inputs={'exact-cell':[dict(namedExecution='NO_BOUND_NAMED_RECEIPT')]}
+                    mixed={row[2] for row in missing_prerequisites(packet,inputs)}
+                    self.assertTrue({requirements['execution'],requirements['effect']}<=mixed)
+                scope['disposition']='READY_FOR_REVIEW'
+                self.assertEqual(list(missing_prerequisites(packet)),[])
+
+    def test_producer_entry_point_exposes_bounded_advisory_only_for_selected_cells(self):
+        from test_producer_batches import ProducerBatchTest
+        fixture=ProducerBatchTest()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        result=fixture.execute(cells=['docs/README.md'])
+        self.assertEqual(result['testVitalityProofGaps']['scope'],'SELECTED_PRODUCER_BOUNDED_TEST_CASES_ONLY')
+        self.assertFalse(result['testVitalityProofGaps']['operationAuthorityGranted'])
+        self.assertEqual(result['testVitalityProofGaps']['cells'],[])
+        self.assertTrue(any(row['requirement']=='test-vitality-establish-exact-written-target'
+                            for row in result['missingEvidenceGroups']))
+        self.assertEqual(result['independentlyAdmittedCellsAdded'],0)
+
+    def test_mixed_named_case_proof_uses_exact_entry_and_never_claims_authority(self):
+        from named_case_evidence import named_case_proof_gaps
+        owner='tools/fixtures/context_awareness.py'
+        entry='tools/fixtures/test_context_awareness.py'
+        foreign='tools/fixtures/test_other.py'
+        matched='AwarenessTests.test_report_status_promotion_rejected'
+        missing='AwarenessTests.test_report_dropped_finding_rejected'
+        case={entry:{matched,missing},foreign:{matched}}
+        proof=named_case_proof_gaps(owner,{},case,{'fixture-reported-pass-'+matched:(entry,None,None)})
+        states={(row['entry'],row['case']):row['namedExecution'] for row in proof}
+        self.assertEqual(states,{(entry,matched):'MATCHED_EXACT_NAMED_RECEIPT',
+                                 (entry,missing):'NO_BOUND_NAMED_RECEIPT',
+                                 (foreign,matched):'NAMED_ROUTE_UNESTABLISHED'})
+        self.assertEqual({row['sensitivity'] for row in proof},{'NOT_ESTABLISHED_BY_THIS_PROJECTION'})
+        self.assertEqual(len(named_case_proof_gaps(owner,{},case,{})),3)
+
     def test_fixed_sibling_loader_binds_only_literal_cardinality_assertions(self):
         from unittest_observations import fixture_cardinality_anchors
 
@@ -216,10 +282,12 @@ class Scenario(unittest.TestCase):
             commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'))
         view=SimpleNamespace(summary=dict(advisory=dict(nativeQualification=dict(affectedEngineeringGates=[guard]))))
         written={'fixture-written-cardinality-CatalogTests.test_a':(test,'Written count',{})}
-        def get():
-            return fixture_case_execution_subjects(catalog,source,view,written,observation)
+        def get(*, pins=None):
+            return fixture_case_execution_subjects(catalog,source,view,written,observation,receipt_pins=pins)
         with patch('snapshot.git',return_value=b'policy'):
-            subjects,inputs=get()
+            pins={}
+            subjects,inputs=get(pins=pins)
+            self.assertEqual(pins,{(test,'CatalogTests.test_a'):dict(reportSha256='d'*64,logSha256='c'*64)})
             self.assertEqual(list(subjects),['fixture-reported-pass-CatalogTests.test_a'])
             self.assertIn('not assertion sensitivity',next(iter(subjects.values()))[2]['reason'])
             self.assertTrue(set(paths+policies)<=set(inputs))
@@ -227,7 +295,9 @@ class Scenario(unittest.TestCase):
                                    (case,'directInputs',{}),(case,'directInputModes',{}),(case,'evaluatorSourceSha256',{})):
                 original=record[key]
                 record[key]=bad
-                self.assertEqual(get(),({},()))
+                rejected={}
+                self.assertEqual(get(pins=rejected),({},()))
+                self.assertEqual(rejected,{})
                 record[key]=original
             # The same join follows a maintained context-awareness assertion to its own suite.
             awareness='tools/fixtures/test_context_awareness.py'

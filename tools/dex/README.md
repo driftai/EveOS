@@ -37,6 +37,14 @@ Use `dex.py prepare-cohort --repo . --ref <commit> --ledger <ledger> --plan <pla
 
 `inspect-cohort` takes the same repository, ref, ledger and parser plus `--packet <directory> --packet-sha256 <pin> --out <external JSON>`. It verifies the packet and shows each clause's exact proposed scope, evidence, and remaining decisions. A current v2 evaluator requires reassessment of v1 criterion-only cohorts before admission. Sealed historical packets can be checked with their corresponding committed evaluator.
 
+A selected produce-cell-assessments --cell run lists Test Vitality proof gaps
+using the same written assertions and exact named receipt joins that informed
+its producer packets. Missing named receipts and unestablished named routes
+are separate; one matched case does not hide unmatched neighbors. The next
+proof is a read-only recommendation, not permission to run a gate. This
+projection does not bind a fixture outcome, claim an effective test, carry
+independent review, or alter assessment scope or disposition.
+
 The independent reviewer authors the existing scope, review, and observation artifacts. The distinct admission authority supplies the exact authorized review and release pins. `admit-cohort` checks the proposed decision and publishes its candidate receipt to a fresh external file. `replay-admission-cohort` recomputes that candidate from the exact packet and review. Exact retries preserve the earlier receipt. The scorecard counts signed registrations only. Give `--admitted-cohort` the packet directory, review directory, authority file and registered export as path-and-pin pairs. Also pass `--admission-trust <registry> <anchor> <anchor-pin> <allowed-signers> <signers-pin> <expected-head>` using independently obtained trust inputs. The scorecard verifies the retained signatures and registry record, recomputes the qualification decision, and refuses duplicate cells.
 
 A bound independent whole-clause denominator declaration can appear in the ordinary scorecard without signed admission. It says the reviewed population is complete, not that all outcomes passed or that any identity was issued. Admission still requires the distinct exact authority, release, and signed registration.

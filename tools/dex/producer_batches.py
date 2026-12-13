@@ -15,6 +15,7 @@ from cohort_packet import CohortSource, external, prepare, verified_packet
 from cohort_populations import SEMANTIC
 from js_measurement import PARSER_SHA
 from manifest_observations import POLICY as MANIFEST_POLICY
+from named_case_evidence import summarize_proof_gaps, test_vitality_prerequisites
 from producer_methods import POLICY, ProducerMethods
 from runtime_statement_evidence import SCHEMA as EXECUTION_SCHEMA, read_receipts
 from snapshot import git
@@ -135,7 +136,7 @@ def check_inventory(source, view, registry, pin):
     return inventory,done
 
 
-def missing_prerequisites(packet):
+def missing_prerequisites(packet, test_proof=None):
     """Use the exact producer decisions to identify shared evidence requirements."""
     for cell in packet['cells']:
         for kind,clause in cell['clauses'].items():
@@ -146,6 +147,8 @@ def missing_prerequisites(packet):
                        for unit,row in clause['observations'].items() if row['result']=='UNKNOWN'}
             if clause.get('populationHold') or not (gates or unknown):
                 unknown.add('establish-'+kind+'-population')
+            if kind=='test-vitality':
+                unknown.update(test_vitality_prerequisites(clause['observations'],(test_proof or {}).get(cell['id'],())))
             bounded = any(row['result']!='UNKNOWN' for row in clause['observations'].values())
             for need in sorted(gates|unknown):
                 yield cell['id'],kind,need,bounded
@@ -289,7 +292,8 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         scope=set(cells)
         offered=[(digest,raw,scope & ids) for digest,raw,ids in runtime if scope & ids]
         executed=set().union(*(ids for _,_,ids in offered))
-        plan=methods.plan(name,producer,cells,executed=executed)
+        test_proof={} if selected else None
+        plan=methods.plan(name,producer,cells,executed=executed,test_proof=test_proof)
         for cell in plan['cells']:
             if document_checks:
                 bind_document_reader_subjects(cell,source.exact,document_checks)
@@ -328,7 +332,12 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
                 'Stored producer shard differs from the pinned assessment plan')
         return dict(path=name,packetSha256=packet_pin,scopeSha256=packet['scopeSha256'],
                     cells=len(cells),created=created,counts=packet['clauseCounts'],
-                    prerequisites=list(missing_prerequisites(packet)) if selected else [])
+                    prerequisites=list(missing_prerequisites(packet,test_proof)) if selected else [],
+                    testProof=[dict(cell=cell['id'],revision=view.rows[cell['id']]['revision'],
+                                    cases=test_proof[cell['id']])
+                               for cell in packet['cells']
+                               if test_proof and test_proof.get(cell['id'])
+                               and cell['clauses']['test-vitality']['disposition']=='UNRESOLVED'])
 
     indexed=list(enumerate(chunks,1))
     existing=[item for item in indexed if (output/f'producer-{item[0]:05}').exists()]
@@ -337,6 +346,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
     with ThreadPoolExecutor(max_workers=jobs) as workers:
         receipts=list(workers.map(run,existing+fresh[:max_batches]))
     prerequisites=summarize_prerequisites(receipts,view)
+    proof_advisory=summarize_proof_gaps(receipts)
     counts={kind:Counter() for kind in sorted(CLAUSES)}
     for receipt in receipts:
         for kind,count in receipt['counts'].items():
@@ -362,6 +372,7 @@ def execute(repo, ref, ledger, registry, registry_pin, scorecard, scorecard_pin,
         newlyReviewReadyClauses=fresh_ready,newlyReviewReadyPerSecond=round(fresh_ready/max(elapsed,1e-9),2),
         scopedRuntimeCells=len(population & set().union(*(ids for _,_,ids in runtime))),
         missingEvidenceGroups=prerequisites,
+        **({'testVitalityProofGaps':proof_advisory} if selected else {}),
         unsupportedCells=sorted(unsupported),revisedQueueCells=len(revised),retiredQueueCells=len(previous.keys()-inventory.keys()),
         independentlyAdmittedCellsAdded=0,elapsedSeconds=round(elapsed,6),
         evaluatedRecordsPerSecond=round(evaluated/max(elapsed,1e-9),2),expectedBatches=len(chunks),
