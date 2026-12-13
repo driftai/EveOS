@@ -260,7 +260,7 @@ def advisory_test_vitality(view, row, entries, limit):
     if path.endswith('.md'):
         checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None
-    captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,limit)
+    captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
     source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
                            verify_policy=lambda name:require_evaluator(view.repo,exact,name))
@@ -269,8 +269,24 @@ def advisory_test_vitality(view, row, entries, limit):
         subjects,_,cases=test_vitality_inputs(row,source,view,sizes,lambda result,reason:dict(result=result,reason=reason),
                                              advisory=True)
     except PopulationEvaluatorUnavailable:
+        if captured:
+            captured['omitted']+=max(0,len(captured['cases'])-limit)
+            captured['cases']=captured['cases'][:limit]
         return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',
                     **({'verifiedPythonCapture':captured} if captured else {}))
+    if captured:
+        from pathlib import PurePosixPath
+        observed={(case['entry'],case['case']) for case in captured['cases']}
+        # Do not recommend capture again when the existing verified capture has
+        # the same tracked entry and exact module-qualified method.
+        for case in cases:
+            entry=case['entry']
+            exact_name=PurePosixPath(entry).stem+'.'+case['case']
+            if case['namedExecution']!='MATCHED_EXACT_NAMED_RECEIPT' and (entry,exact_name) in observed:
+                case.update(namedExecution='MATCHED_VERIFIED_PYTHON_CAPTURE',
+                            nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+        captured['omitted']+=max(0,len(captured['cases'])-limit)
+        captured['cases']=captured['cases'][:limit]
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:

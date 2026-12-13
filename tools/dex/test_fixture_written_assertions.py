@@ -61,6 +61,18 @@ class FixtureWrittenAssertions(unittest.TestCase):
         self.assertEqual(trace['cases'][0]['targetCall'],'UNKNOWN')
         self.assertEqual(trace['cases'][0]['sensitivity'],'UNKNOWN')
         self.assertFalse(trace['causalityEstablished'] or trace['wholeClauseCarried'])
+        cases=[
+            dict(entry=test,case='Exact.test_seen',namedExecution='NAMED_ROUTE_UNESTABLISHED',
+                 nextProof='CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE'),
+            dict(entry=test,case='Exact.test_not_seen',namedExecution='NAMED_ROUTE_UNESTABLISHED',
+                 nextProof='CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE'),
+        ]
+        with patch('named_case_evidence.test_vitality_inputs',return_value=({},(),cases)):
+            proof=advisory_test_vitality(view,row(target,dict(pythonTestLinks=links)),entries,5)
+        self.assertEqual(proof['countsByNamedExecution'],
+                         {'MATCHED_VERIFIED_PYTHON_CAPTURE':1,'NAMED_ROUTE_UNESTABLISHED':1})
+        self.assertEqual(proof['cases'][0]['nextProof'],'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+        self.assertEqual(proof['cases'][1]['nextProof'],'CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE')
 
     def test_advisory_proof_cap_keeps_counts_and_abstains_on_stale_target(self):
         from types import SimpleNamespace
