@@ -21,11 +21,11 @@ def named_case_proof_gaps(path, written, linked_cases, executed, *, receipt_pins
     for entry,cases in sorted(written_case_routes(path,written,linked_cases).items()):
         for name in sorted(cases):
             matched=(entry,name) in joined
-            state=('MATCHED_EXACT_NAMED_RECEIPT' if matched else
+            state=('REPORTED_GUARDRAIL_NAMED_PASS_MATCH' if matched else
                    'NO_BOUND_NAMED_RECEIPT' if (entry,name.partition('.')[0]) in registered else
                    'NAMED_ROUTE_UNESTABLISHED')
             next_proof={
-                'MATCHED_EXACT_NAMED_RECEIPT':'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE',
+                'REPORTED_GUARDRAIL_NAMED_PASS_MATCH':'CONFIRM_RETAINED_GUARDRAIL_NAMED_RECEIPT',
                 'NO_BOUND_NAMED_RECEIPT':'LOOK_FOR_EXISTING_EXACT_RECEIPT',
                 'NAMED_ROUTE_UNESTABLISHED':'CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE',
             }[state]
@@ -33,7 +33,7 @@ def named_case_proof_gaps(path, written, linked_cases, executed, *, receipt_pins
                              namedExecution=state,sensitivity='NOT_ESTABLISHED_BY_THIS_PROJECTION',
                              nextProof=next_proof))
             if matched and receipt_pins and (pin:=receipt_pins.get((entry,name))):
-                rows[-1]['namedReceipt']=pin
+                rows[-1]['reportedReceipt']=pin
     return rows
 
 
@@ -121,8 +121,8 @@ def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory
     return {**written,**fixture,**executed},(*written_inputs,*fixture_inputs,*execution_inputs),cases
 
 
-def captured_python_proof(links, entries, limit):
-    """Project already verified scorecard captures, not a new or per-call trace."""
+def reported_python_capture(links, entries, limit):
+    """Project scorecard-reported captures, not authenticated receipts or per-call traces."""
     from cell_review import HEX
 
     if not isinstance(links,dict) or links.get('scope')!='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET':
@@ -147,7 +147,7 @@ def captured_python_proof(links, entries, limit):
         rows.append(dict(**spans,entry=test,entryRevision=revision,case=test_name,receiptSha256=receipt,
                          assertionLine=observation.get('assertionLine'),sensitivity='UNKNOWN',
                          nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE'))
-    return dict(scope='VERIFIED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
+    return dict(scope='REPORTED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
                 omitted=omitted+max(0,len(rows)-limit),
                 causalityEstablished=False,wholeClauseCarried=False) if rows else None
 
@@ -285,7 +285,7 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
         from advisory_search import advisory_path_presence
         checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None
-    captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
+    captured=reported_python_capture(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
     source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
                            verify_policy=lambda name:require_evaluator(view.repo,exact,name))
@@ -298,23 +298,24 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
             captured['omitted']+=max(0,len(captured['cases'])-limit)
             captured['cases']=captured['cases'][:limit]
         return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',
-                    **({'verifiedPythonCapture':captured} if captured else {}))
-    if captured:
-        from pathlib import PurePosixPath
-        observed={(case['entry'],case['case']) for case in captured['cases']}
-        # Do not recommend capture again when the existing verified capture has
-        # the same tracked entry and exact module-qualified method.
-        for case in cases:
-            entry=case['entry']
-            exact_name=PurePosixPath(entry).stem+'.'+case['case']
-            if case['namedExecution']!='MATCHED_EXACT_NAMED_RECEIPT' and (entry,exact_name) in observed:
-                case.update(namedExecution='MATCHED_VERIFIED_PYTHON_CAPTURE',
-                            nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
-        captured['omitted']+=max(0,len(captured['cases'])-limit)
-        captured['cases']=captured['cases'][:limit]
+                    **({'reportedPythonCapture':captured} if captured else {}))
     if cases:
         from named_unittest_evidence import project_advisory_case_receipts
         project_advisory_case_receipts(view,entries,cases,retained=retained)
+    if captured:
+        from pathlib import PurePosixPath
+        observed={(case['entry'],case['case']) for case in captured['cases']}
+        # A scorecard may point to a retained capture, never authenticate it.
+        # Do not replace an exact receipt match with a weaker projection.
+        for case in cases:
+            entry=case['entry']
+            exact_name=PurePosixPath(entry).stem+'.'+case['case']
+            if (case['namedExecution'] in ('NO_BOUND_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')
+                    and (entry,exact_name) in observed):
+                case.update(namedExecution='REPORTED_PYTHON_CAPTURE_MATCH',
+                            nextProof='CONFIRM_RETAINED_PYTHON_CAPTURE')
+        captured['omitted']+=max(0,len(captured['cases'])-limit)
+        captured['cases']=captured['cases'][:limit]
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:
@@ -327,7 +328,7 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
                 cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
                 writtenProjectionBounded='written-target-projection-bounds' in subjects,
                 nativeContractObservationPresent=native,
-                **({'verifiedPythonCapture':captured} if captured else {}))
+                **({'reportedPythonCapture':captured} if captured else {}))
 
 
 def written_registered_input_objects(literals, fixture, exact):

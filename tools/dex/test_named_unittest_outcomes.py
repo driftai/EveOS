@@ -326,3 +326,36 @@ class Cases(unittest.TestCase):
         with patch('qualification_evidence.gate_results',side_effect=ValueError('Qualification evidence digest differs')):
             with self.assertRaisesRegex(ValueError,'digest differs'):
                 verify_retained_named_run(view,binding)
+
+    def test_selection_replay_accepts_exact_guardrail_only_without_a_dex_argv(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from cell_review import sha
+        from role_obligations import affected_dex_selection
+
+        repo=Path(__file__).resolve().parents[2]
+        head,base='a'*40,'b'*40
+        argv=['npm.cmd','run','--silent','test:guardrails:shared']
+        metadata=dict(comparisonBaseCommit=base,changedFiles=['docs/pinned.md'],affectedClasses=[],
+                      dexContractInputs=[],unclassifiedFiles=[])
+        gate=dict(label='guardrails',argv=argv,dependsOn=[],category='build-dependent',resources=['build-output'])
+        observed=dict(gate='guardrails',dependencies=[],category='build-dependent',resources=['build-output'],
+                      commandEvidence=dict(logicalArgv=argv))
+        report=dict(inputSourceMaterial=dict(indexSha256=sha(b'index')),metadata=metadata,gates=[observed])
+        command=dict(comparisonBaseCommit=base,logicalArgv=argv)
+        def source(_root, command, *args):
+            if command=='rev-parse':
+                return head.encode()
+            if command=='status':
+                return b''
+            if command=='ls-files':
+                return b'index'
+            if command=='show':
+                return (repo/args[0].split(':',1)[1]).read_bytes()
+            self.fail(f'Unexpected Git lookup {command}')
+        planned=dict(profile='affected',metadata=metadata,gates=[gate])
+        with patch('role_obligations.git',side_effect=source), patch('subprocess.run') as execute:
+            execute.return_value=SimpleNamespace(stdout=json.dumps(planned).encode())
+            self.assertEqual(affected_dex_selection(repo,head,report,command),'VERIFIED_AFFECTED_SELECTION')
+            observed['commandEvidence']=dict(logicalArgv=['different'])
+            self.assertEqual(affected_dex_selection(repo,head,report,command),'CONTRADICTED_AFFECTED_SELECTION')
