@@ -84,6 +84,18 @@ def _validate_graph(gates):
 
     for gate_id in by_id: visit(gate_id)
 
+    # Script parity cannot prove that generated asset inputs settle before audit.
+    if 'audit-runtime-assets' in by_id:
+        pending = list(by_id['audit-runtime-assets'].get('dependsOn', ()))
+        ancestors = set()
+        while pending:
+            dependency = pending.pop()
+            if dependency not in ancestors:
+                ancestors.add(dependency)
+                pending.extend(by_id[dependency].get('dependsOn', ()))
+        if 'build-asset-versions' not in ancestors:
+            raise ManifestError('audit-runtime-assets must depend on build-asset-versions')
+
 
 def _walk_script(name, scripts, *, stack=(), trail=()):
     if name in stack:

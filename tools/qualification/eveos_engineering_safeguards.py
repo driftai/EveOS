@@ -154,6 +154,14 @@ def self_test():
     broken = copy.deepcopy(manifest); broken['gates'][1]['dependsOn'] = ['absent-owner']
     _expect_failure('broken dependency', registry, package, broken,
                     'has missing dependencies: absent-owner')
+    misordered_assets = copy.deepcopy(manifest)
+    asset_gate = next(g for g in misordered_assets['gates'] if g['id'] == 'audit-runtime-assets')
+    asset_gate['dependsOn'] = ['guardrails']
+    _expect_failure('runtime asset audit before generated inputs', registry, package, misordered_assets,
+                    'audit-runtime-assets must depend on build-asset-versions')
+    asset_gate['dependsOn'] = ['audit-nexus-browser-port']  # The builder remains an ancestor.
+    if current_errors(registry, package, misordered_assets, check_git=False):
+        raise AssertionError('valid transitive asset-build dependency was rejected')
     reordered = copy.deepcopy(manifest)
     reordered['gates'][0], reordered['gates'][1] = reordered['gates'][1], reordered['gates'][0]
     _expect_failure('reordered obligations', registry, package, reordered, 'legacy/manifest parity failed:')
@@ -209,7 +217,7 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=8 current=true intentionalUpgrade=true releaseSamples=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=10 current=true intentionalUpgrade=true releaseSamples=true')
     return registry, identity
 
 
