@@ -81,6 +81,14 @@ class Tests(unittest.TestCase):
         artifact.write_bytes(empty)
         cleared=reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(empty))
         self.assertEqual(cleared['state'],'NO_STAGED_CHANGES')
+        for field,change in (('affectedCandidates',dict(path='wrong.py')),('events',dict(kind='retirement-proposal'))):
+            forged=copy.deepcopy(preview)
+            row=next(row for row in forged[field] if row['path']==path)
+            row.update(change)
+            payload=canonical(forged)
+            artifact.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError,'exact identity and path|exact committed delta'):
+                reconcile_committed_preview(repo,earlier,exact,comparison,artifact,sha(payload))
         artifact.write_bytes(raw)
         with self.assertRaisesRegex(ValueError,'Staged preview digest differs'):
             reconcile_committed_preview(repo,earlier,exact,comparison,artifact,'0'*64)

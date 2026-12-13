@@ -34,6 +34,45 @@ def index_delta(repo, base=BASE):
     return decode_delta(raw)
 
 
+def staged_birth_id(base, fingerprint, path):
+    basis=fingerprint if base==BASE else base+'\0'+fingerprint
+    return str(uuid.uuid5(NAMESPACE,'index-draft\0'+basis+'\0'+path))
+
+
+def staged_correspondence_claims(stage, earlier, fingerprint):
+    """Check ID/path claims before using a retained artifact for overlap diagnostics."""
+    prior={node['id']:node['path'] for node in earlier.graph['nodes']}
+    prior_paths=set(prior.values())
+    events,rows=stage.get('events'),stage.get('affectedCandidates')
+    require(isinstance(events,list) and type(stage.get('stagedChanges')) is int
+            and stage['stagedChanges']==len(events) and isinstance(rows,list)
+            and type(stage.get('affectedCandidateCount')) is int and stage['affectedCandidateCount']==len(rows),
+            'Invalid staged correspondence counts')
+    event_paths,declared,births={},{},{}
+    for event in events:
+        require(isinstance(event,dict),'Invalid staged event')
+        cid,path,kind=event.get('id'),event.get('path'),event.get('kind')
+        require(isinstance(cid,str) and isinstance(path,str) and path and cid not in declared
+                and path not in event_paths,'Duplicate or invalid staged event identity')
+        if kind=='birth-proposal':
+            require(cid not in prior and path not in prior_paths and cid==staged_birth_id(earlier.commit,fingerprint,path),
+                    'Staged birth proposal differs from its exact draft identity')
+            births[cid]=path
+        else:
+            require(kind in ('revision-proposal','retirement-proposal') and prior.get(cid)==path,
+                    'Staged event differs from the exact predecessor identity and path')
+        declared[cid]=path
+        event_paths[path]=kind
+    require(bool(events)==(fingerprint!=sha(canonical({}))),'Staged event population contradicts its delta fingerprint')
+    known,seen=prior|births,set()
+    for row in rows:
+        require(isinstance(row,dict) and isinstance(row.get('id'),str)
+                and row['id'] in known and row['id'] not in seen and known[row['id']]==row.get('path'),
+                'Staged candidate differs from its exact identity and path')
+        seen.add(row['id'])
+    return event_paths,seen & prior.keys()
+
+
 def reconcile_committed_preview(repo, earlier, current, comparison, path, digest):
     """Relate a pinned provisional preview to Git without consuming its conclusions."""
     import json
@@ -49,6 +88,7 @@ def reconcile_committed_preview(repo, earlier, current, comparison, path, digest
             'Staged preview does not bind the exact predecessor or has non-provisional status')
     staged=stage.get('indexDeltaFingerprint')
     require(isinstance(staged,str) and HEX.fullmatch(staged),'Invalid staged delta fingerprint')
+    events,staged_ids=staged_correspondence_claims(stage,earlier,staged)
     parents=git(repo,'rev-list','--parents','-n','1',current.commit).decode('ascii').split()
     base=dict(previewSha256=digest,stagedDeltaSha256=staged,qualificationCarried=False,
               identityCarried=False,committedReassessmentSource='EXACT_COMMITTED_COMPARISON')
@@ -59,7 +99,10 @@ def reconcile_committed_preview(repo, earlier, current, comparison, path, digest
     fingerprint=sha(canonical(committed))
     state=('NO_STAGED_CHANGES' if staged==sha(canonical({})) else
            'EXACT_STAGED_DELTA_COMMITTED' if staged==fingerprint else 'COMMITTED_DELTA_DIFFERS')
-    staged_ids={row['id'] for row in stage['affectedCandidates'] if row['id'] in earlier.rows}
+    if state=='EXACT_STAGED_DELTA_COMMITTED':
+        kinds={'A':'birth-proposal','D':'retirement-proposal','M':'revision-proposal','T':'revision-proposal'}
+        require(events=={p:kinds[row['status']] for p,row in committed.items()},
+                'Staged event population differs from the exact committed delta')
     real_ids={row['id'] for row in comparison['candidateImpacts']}
     return dict(**base,state=state,committedDeltaSha256=fingerprint,candidateOverlapAuthority='NONE',
                 previewExistingCandidates=len(staged_ids),sharedCandidateIds=len(staged_ids & real_ids),
@@ -197,7 +240,6 @@ def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved
     added={p for p,d in delta.items() if d['status']=='A'}
     if removed and added: blocked.append('possible move/split/merge: explicit lineage review required')
     fingerprint=sha(canonical(delta))
-    birth_basis=fingerprint if base==BASE else base+'\0'+fingerprint
     for path,d in sorted(delta.items()):
         prior=paths.get(path);status=d['status']
         require((prior is None)==(status=='A'),'Staged path/base mismatch')
@@ -211,7 +253,7 @@ def plan_delta(w, delta, read_blob, size_blob, *, base=BASE, tree=TREE, reserved
             uid=prior['id'];kind='revision-proposal'
             if prior['mode']!=mode:blocked.append('mode change requires review: '+path)
         else:
-            uid=str(uuid.uuid5(NAMESPACE,'index-draft\0'+birth_basis+'\0'+path));kind='birth-proposal'
+            uid=staged_birth_id(base,fingerprint,path);kind='birth-proposal'
             require(uid not in ids,'Proposed identity collision');ids.add(uid);new_paths.add(path)
         e=Entry(path,mode,'commit' if mode=='160000' else 'blob',oid,None)
         subsystem,category,placement,basis=classify(e);category,placement,basis=refine(path,category,placement,basis)
