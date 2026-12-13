@@ -5,7 +5,7 @@ from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
-from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status
+from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status, read_json, file_use_applicability
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
 from scorecard import exact_ledger
 from snapshot import git, snapshot
@@ -309,9 +309,14 @@ def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_
     publish_packet(external(out,repo),artifacts)
     return packet
 
-def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False, include_plan=False, include_held_inputs=False):
-    from cell_review_policy import read_json
+def packet_receipts(directory, packet):
     from runtime_statement_evidence import read_receipts
+    pins = packet.get('executionReceipts',[])
+    require(isinstance(pins,list) and len(pins)<=64 and all(isinstance(p,str) and HEX.fullmatch(p) for p in pins),
+            'Invalid execution receipt digest or inventory')
+    return read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+
+def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, source=None, include_execution=False, include_plan=False, include_held_inputs=False):
     directory = directory.absolute()
     require(directory.resolve()==directory,'Cohort evidence directory must not redirect')
     packet = read_json(directory/'packet.json',digest)
@@ -319,10 +324,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     raw = read_bounded(directory/'release-report.json') if packet['releaseSha256'] is not None else None
     require(raw is None or sha(raw)==packet['releaseSha256'],'Cohort release evidence digest mismatch')
     scope = read_json(directory/'scope.json',packet['scopeSha256'])
-    pins = packet.get('executionReceipts',[])
-    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
-            'Invalid execution receipt digest')
-    execution = read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    execution = packet_receipts(directory,packet)
     proof=read_bounded(directory/SENSITIVITY_ARTIFACT) if SENSITIVITY_PIN in packet else None
     held_inputs = {} if include_held_inputs else None
     require(packet_for(repo,ref,ledger,plan,raw,flow_parser=flow_parser,execution=execution,source=source,sensitivity=proof,held_inputs=held_inputs)==(packet,scope),
@@ -330,8 +332,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
     return (packet,scope,*((execution,) if include_execution else ()),*((plan,) if include_plan else ()),*((held_inputs,) if include_held_inputs else ()))
 
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
-    from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity
-    from cell_review_policy import file_use_applicability
+    from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity, markdown_applicability
     commit,tree,entries = snapshot(repo,target)
     require(lifecycle_history is None or (lifecycle_history['baseLedgerSha256'],lifecycle_history['targetCommit'])
             == (packet['ledgerSha256'],commit),'Lifecycle replay does not bind this cohort comparison')
@@ -367,7 +368,6 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
         path = cell.get('path')
         if (path and row['kind']=='dead-code' and row['applicability']=='not-applicable'
                 and row.get('reason')=='documentation-excluded-from-executable-scope'):
-            from invalidation import markdown_applicability
             continuity = markdown_applicability(repo,packet['commit'],commit,path,old_objects(),exact)
             unchanged = continuity['state']=='UNCHANGED_EXCLUSION_PREMISES'
             consumers = continuity.get('trackedLiteralConsumersAfter',{})

@@ -11,7 +11,7 @@ from cell_review import canonical, require, sha
 from flow_evidence import python_tree_sites
 from js_measurement import EXTENSIONS, PARSER_SHA, SENSOR
 from review_pack_measurement import StatementUnits
-from structural_measurement import tree_definitions
+from structural_measurement import advisory_shapes
 
 SYMBOL = re.compile(r'[A-Za-z_$][\w$.]{0,139}',re.ASCII)
 API_ROUTE = re.compile(r"""(["'])(/api/[a-zA-Z0-9][a-zA-Z0-9_./-]{0,150})\1""")
@@ -395,7 +395,7 @@ class SourceInventory:
             facts['definitionState']='PARSE_OR_BUDGET_UNAVAILABLE'
             if facts['statements']['state'] in ('MEASURED','NO_ELIGIBLE_SITES'):
                 try:
-                    facts['definitions']=tree_definitions(tree,count)
+                    facts.update(advisory_shapes(tree,count))
                 except (SyntaxError,ValueError,RecursionError,OverflowError):
                     pass
                 else:

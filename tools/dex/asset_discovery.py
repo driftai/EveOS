@@ -85,6 +85,17 @@ def extract(path,text,paths):
 
 
 
+def declaration_gaps(targets, rows, nodes):
+    from collections import Counter
+    counts = Counter()
+    for cid in targets:
+        facts = rows[cid]['advisory']
+        if 'definitionOverlap' not in facts:
+            state = nodes[cid]['coverage']
+            counts[facts.get('definitionState','UNKNOWN') if state=='candidate-analysis' else state] += 1
+    return dict(counts)
+
+
 def declaration_members(repo, rows, paths, entries):
     """Require exact replay, including external slots, early loads and bucket order."""
     from advisory_search import written_loader_routes

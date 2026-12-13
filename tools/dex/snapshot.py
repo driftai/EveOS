@@ -69,7 +69,7 @@ def span_digest(lines, start, end):
     return hashlib.sha256(b''.join(lines[start-1:end])).hexdigest()
 
 
-def review_spans(root, entries, examples):
+def review_spans(root, resolve_entry, examples):
     """Read each displayed Git blob once. Retain only the requested source hashes."""
     requests = {}
     selected = {}
@@ -77,7 +77,7 @@ def review_spans(root, entries, examples):
         site = item['reportedSite']
         if not site:
             continue
-        entry = entries[item['path']]
+        entry = resolve_entry(item)
         if (entry.kind != 'blob' or entry.oid != item['revision'] or site['cell'] != item['id']
                 or entry.size is None or entry.size > 1024*1024):
             raise ValueError('Invalid review source binding or size')

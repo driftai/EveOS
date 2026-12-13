@@ -55,6 +55,31 @@ def signed_registry_fixture(root, result, contents, *, registration=register):
 
 class AdmissionRegistryTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH is unavailable')
+    def test_current_and_historical_packet_receipt_boundary(self):
+        from cohort_packet import packet_receipts
+        from cell_review import sha
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as path:
+            root=Path(path).resolve()
+            self.assertEqual(packet_receipts(root,{}),[])
+            files=sorted((sha(data),data) for data in (b'first',b'second'))
+            pins=[digest for digest,_ in files]
+            with patch('runtime_statement_evidence.read_receipts',side_effect=AssertionError('unexpected read')):
+                for invalid in ('string', [None], ['../other'], ['a'*64]*65):
+                    with self.assertRaisesRegex(ValueError,'Invalid execution receipt'):
+                        packet_receipts(root,dict(executionReceipts=invalid))
+            (root/'execution').mkdir()
+            for digest,data in files:
+                (root/'execution'/(digest+'.json')).write_bytes(data)
+            self.assertEqual(packet_receipts(root,dict(executionReceipts=pins)),files)
+            for invalid in (pins[::-1],pins[:1]*2):
+                with self.assertRaisesRegex(ValueError,'digest mismatch|Duplicate runtime receipt'):
+                    packet_receipts(root,dict(executionReceipts=invalid))
+            (root/'execution'/(pins[0]+'.json')).write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'digest mismatch'):
+                packet_receipts(root,dict(executionReceipts=pins))
+
     def test_role_keys_and_exact_signed_artifacts(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()

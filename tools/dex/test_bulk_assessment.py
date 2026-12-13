@@ -260,11 +260,11 @@ class BulkAssessmentTest(unittest.TestCase):
         f.setUp()
         view=View.__new__(View)
         view.repo,view.commit=f.root,f.git('rev-parse','HEAD').decode().strip()
-        view.rows={}
-        spans=[]
+        view.rows,view.nodes,spans={},{},[]
         for cid,path in [('a','tools/demo/a.js'),('b','tools/demo/b.js')]:
             revision=f.git('rev-parse','HEAD:'+path).decode().strip()
-            view.rows[cid]=dict(id=cid,path=path,revision=revision,subsystem='demo',category='program')
+            view.rows[cid]=dict(id=cid,path=path,revision=revision,subsystem='demo',category='source-candidate')
+            view.nodes[cid]=dict(path=path,mode='100644',oid=revision,category='source-candidate',coverage='candidate-analysis')
             spans.append(dict(cell=cid,line=1,endLine=1,symbol=cid))
         view.group_membership={'a':[dict(kind='binding-name-independent-definition',id='pair',members=['a','b'],definitions=spans)]}
         result,=view.definition_peer_review('a',1)

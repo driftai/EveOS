@@ -42,7 +42,7 @@ class View:
         require(len(self.rows)==len(self.paths)==self.summary['activeCells'],'Invalid advisory scorecard census')
         self.graph=json.loads(self.artifact('graph.json'),object_pairs_hook=unique_fields)
         require((self.graph['commit'],self.graph['tree'])==(self.commit,self.tree),'Advisory graph snapshot differs')
-        index(self.graph)
+        self.nodes=index(self.graph)
         self.context_view=json.loads(self.artifact('contexts.json'),object_pairs_hook=unique_fields)
         require((self.context_view.get('commit'),self.context_view.get('tree'))==(self.commit,self.tree),
                 'Advisory context snapshot differs')
@@ -137,15 +137,18 @@ class View:
         reports=documented_operator_uses(self.repo,self._file_use_entries.values(),documents,selected=target.path)
         return reports.get(target.path,[])[:limit]
 
+    def _review_entry(self,record):
+        from awareness import review_entry
+        if not hasattr(self,'_file_use_entries'):
+            self._file_use_entries={e.path:e for e in snapshot(self.repo,self.commit)[2]}
+        return review_entry(record,self._file_use_entries,self.nodes)
+
     def _source_span(self,site,cache):
         identity=site['cell']
         record=self.locate(identity)
         if identity not in cache:
-            path=record['path']
-            oid=git(self.repo,'rev-parse',f'{self.commit}:{path}').decode().strip()
-            require(oid==record['revision'],'Review site differs from the exact source revision')
-            require(int(git(self.repo,'cat-file','-s',oid))<=1024*1024,'Review site exceeds the source bound')
-            cache[identity]=git(self.repo,'cat-file','blob',oid).splitlines(keepends=True)
+            entry=self._review_entry(record)
+            cache[identity]=git(self.repo,'cat-file','blob',entry.oid).splitlines(keepends=True)
         lines=cache[identity]
         start=site['line']
         end=site.get('endLine',start)
@@ -153,7 +156,7 @@ class View:
 
     def declaration_peer_review(self,cid,limit):
         """Group existing target evidence by declaration without transferring credit to owners."""
-        from asset_discovery import declaration_members
+        from asset_discovery import declaration_members, declaration_gaps
         route=self.rows[cid]['advisory'].get('writtenLoaderRoute',{})
         if route.get('role')!='declaration':
             return None
@@ -196,7 +199,7 @@ class View:
                     peer=min(peers,key=lambda i:(i not in alternatives,i))
                     groups.append(dict(groupId=group['id'],method=kind,otherOwnerTargets=len(peers),
                                        example=[left,locate(peer,group,symbol)]))
-        review_spans(self.repo,self._file_use_entries,(item for group in groups for item in group['example']))
+        review_spans(self.repo,self._review_entry,(item for group in groups for item in group['example']))
         for group in groups:
             left,right=group['example']
             if 'spanSha256' in left and 'spanSha256' in right:
@@ -207,6 +210,7 @@ class View:
         return dict(state='REPORTED_CROSS_DECLARATION_CANDIDATES',assemblySha256=route['assemblySha256'],
                     localTargets=len(targets),externalLiterals=route['localhostCounts'].get('external',0),
                     targetsWithDefinitionEvidence=len(measured),targetsWithoutDefinitionEvidence=len(targets)-len(measured),
+                    missingDefinitionStates=declaration_gaps(targets,self.rows,self.nodes),
                     targetsWithCrossOwnerPeers=len(affected),groupCounts=dict(counts),
                     examples=groups,examplesOmitted=sum(counts.values())-len(groups),
                     globalOversizedOmissions={k:omitted[k] for k in kinds if k in omitted},

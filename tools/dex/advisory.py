@@ -13,7 +13,7 @@ from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pendin
 from relationships import GENERIC
 from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
-METHODS=('advisory.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
+METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'markdown_fragments.py','clause_evidence.py',
          'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','asset_discovery.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
@@ -351,7 +351,9 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         commands[role['targetId']].add(role['script'])
     require(receipt_ids(receipts)<=source.measurements.keys(),'Runtime receipt cell was outside the source scan')
     execution=verify_receipts(repo,entries,ledger,ledger_hash,source.measurements,receipts)
+    from assessment import attach_definition_evidence, statement_window_index
     indexed_uses=advisory_use_indexes(repo,entries,engineering,receipts)
+    indexed_uses+=(('pythonStatementOverlap',statement_window_index(by_id,source.cells)),)
     groups,oversized,definition_peers=candidates(by_id,source.cells,graph)
     group_counts=Counter(group['kind'] for group in groups)
     availability=Counter()
@@ -386,12 +388,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 ('native-contract',contracts),('exact-statement-entry',found)) if seen]
         if facts.get('symbolsOmitted') or facts.get('literalsOmitted') or facts.get('globalBooleanSignalsOmitted'):
             profile['facetBudgetLimited']=True
-        if facts.get('definitionState'):
-            profile['definitionState']=facts['definitionState']
-            total=len(facts['definitions'])
-            if total:
-                profile['definitionOverlap']=dict(eligible=total,withExactPeer=definition_peers[cid],
-                    evidence='EXACT_PARSED_SHAPE',peerScope='same test/source partition; compared across cells')
+        attach_definition_evidence(profile,facts,definition_peers[cid])
         if facts.get('deprecationLines'):
             deprecations.append(dict(cell=cid,lines=facts['deprecationLines'],
                                      currentCandidateConsumers=row['relationshipObservations']['incomingFunctionalCandidates'],

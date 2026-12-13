@@ -301,6 +301,8 @@ class DeclarationPeerReview(unittest.TestCase):
             view.rows[name]=dict(id=name,path=path,mode='100644',revision=revision,subsystem='demo',
                                  category='source-candidate',advisory=profile)
             view._file_use_entries[path]=Entry(path,'100644','blob',revision,len(data))
+        view.nodes={i:dict(path=r['path'],mode=r['mode'],category=r['category'],oid=r['revision'],
+                           coverage='candidate-analysis') for i,r in view.rows.items()}
         from unittest.mock import patch
         expected={(r['path'],r['revision']):copy.deepcopy(r['advisory']['writtenLoaderRoute']) for r in view.rows.values()}
         self.enterContext(patch('advisory_search.written_loader_routes',return_value=expected))
@@ -343,6 +345,25 @@ class DeclarationPeerReview(unittest.TestCase):
             sites[0].update(line=line,endLine=line)
             with self.assertRaisesRegex(ValueError,'outside'):
                 view.declaration_peer_review('one',1)
+
+    def test_peer_reads_preserve_native_graph_exclusions_before_batching(self):
+        from unittest.mock import patch
+        from awareness import review_entry
+        from snapshot import Entry
+        view=self.view
+        view.nodes['beta']['coverage']='aggregate-budget-metadata-only'
+        result=view.declaration_peer_review('one',0)
+        self.assertEqual(result['missingDefinitionStates'],{'aggregate-budget-metadata-only':1})
+        view.nodes['alpha']['coverage']='aggregate-budget-metadata-only'
+        with patch('snapshot._batch',side_effect=AssertionError('unexpected source read')):
+            with self.assertRaisesRegex(ValueError,'eligible source'):
+                view.declaration_peer_review('one',1)
+        path='CredentialDemo.js'
+        row=dict(view.rows['alpha'],path=path)
+        entry=Entry(path,'100644','blob',row['revision'],12)
+        node=dict(view.nodes['alpha'],path=path,coverage='candidate-analysis')
+        with self.assertRaisesRegex(ValueError,'eligible source'):
+            review_entry(row,{path:entry},{'alpha':node})
 
     def test_inconsistent_peers_and_route_populations_abstain(self):
         for key,patch in (('two',dict(firstOrdinal=3)),('two',dict(assemblySha256='c'*64)),

@@ -40,6 +40,18 @@ def read_reason(entry, profile):
     return None
 
 
+def review_entry(row, entries, nodes):
+    """Bind display reads to both the exact tree and the graph's original scan boundary."""
+    entry = entries.get(row['path'])
+    node = nodes.get(row['id'])
+    if (not entry or not node or entry.path!=node['path'] or entry.mode!=node['mode']
+            or entry.oid!=row['revision'] or entry.oid!=node['oid'] or row['category']!=node['category']):
+        raise ValueError('Review site differs from the exact source revision')
+    if read_reason(entry,row) or node.get('coverage')!='candidate-analysis':
+        raise ValueError('Review site is outside the eligible source population')
+    return entry
+
+
 def build_graph(root, ref, draft, profiles, *, observe=None):
     commit, tree, entries = snapshot(root,ref)
     validate(draft)

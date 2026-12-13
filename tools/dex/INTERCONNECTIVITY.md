@@ -93,3 +93,21 @@ line endings and adjacent punctuation. A matching definition can therefore have 
 line bytes. Inspect global omissions and missing definition evidence even for zero hits.
 Opaque routes remain unavailable. No peer result establishes semantic equivalence,
 redundancy of a declaration, runtime execution, safe removal or clause completion.
+
+The same query distinguishes coverage exclusions from parsed targets without eligible
+definitions in missingDefinitionStates. Definition and signal spans require both graph
+candidate analysis and current source eligibility before Git blob access.
+
+For Python, build a fresh advisory scorecard with Python 3.12 and the exact draft ledger.
+
+    python -B tools/dex/dex.py scorecard --repo . --ledger LEDGER --out EMPTY_DIRECTORY --advisory
+
+Read cell.advisory.pythonStatementOverlap via advisory-cell with a Python path.
+The method compares three adjacent assignment, expression, assertion, delete, raise or
+return statements in a single suite, with at least 30 AST nodes in total. Literal-only
+expression statements break the sequence. Positions use one-based lines and zero-based
+UTF-8 byte offsets with exclusive end columns. Names, literals and operand order matter.
+A window counts once even with many peers. Overlapping windows count separately.
+Up to eight distinct matching shapes show one site and one other cell per shape.
+Tests and sources stay separate. Missing or older observations remain unknown.
+Neither a match nor a zero count establishes behavioral equivalence or a clause result.
