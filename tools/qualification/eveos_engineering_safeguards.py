@@ -127,9 +127,13 @@ def self_test():
     if errors: raise AssertionError('current safeguards failed: '+str(errors))
 
     missing = copy.deepcopy(manifest); missing['gates'].pop()
-    _expect_failure('missing obligation', registry, package, missing, 'manifest parity failed')
+    _expect_failure('missing obligation', registry, package, missing, 'legacy/manifest parity failed:')
     broken = copy.deepcopy(manifest); broken['gates'][1]['dependsOn'] = ['absent-owner']
-    _expect_failure('broken dependency', registry, package, broken, 'manifest parity failed')
+    _expect_failure('broken dependency', registry, package, broken,
+                    'has missing dependencies: absent-owner')
+    reordered = copy.deepcopy(manifest)
+    reordered['gates'][0], reordered['gates'][1] = reordered['gates'][1], reordered['gates'][0]
+    _expect_failure('reordered obligations', registry, package, reordered, 'legacy/manifest parity failed:')
     altered = copy.deepcopy(package); altered['scripts']['verify'] = 'npm run qualify:fast:timed'
     _expect_failure('altered verify', registry, altered, manifest, 'authoritative full-release')
     bypass = copy.deepcopy(package); bypass['scripts'].pop('verify:legacy')
@@ -159,7 +163,7 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=7 current=true intentionalUpgrade=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=8 current=true intentionalUpgrade=true')
 
 
 def main():
