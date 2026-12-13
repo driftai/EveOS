@@ -7,6 +7,7 @@ import stat
 from subprocess import CalledProcessError
 
 from cell_review import HEX, read_bounded, sha, unique_fields
+from snapshot import git
 from unittest_observations import sealed_unittest_summary
 from runtime_python_trace import MAX_PYTHON_TESTS, test_population
 
@@ -191,7 +192,6 @@ def project_advisory_case_receipts(view, entries, cases, *, retained=None):
 def _case_pass_references(view, entries, cases, evidence_rows):
     """Match named passes to a direct written assertion, never source execution."""
     from pathlib import PurePosixPath
-    from snapshot import git
 
     gates = []
     for gate in evidence_rows:
@@ -261,3 +261,58 @@ def report_named_evidence(repo, head, path, gates, witness):
         if written is not None:
             evidence['writtenNamedCaseCorrespondence'] = written
     return evidence
+
+
+def written_cli_vitality_subjects(row, source, view, blob_sizes, observation, linked):
+    """Project a narrow authored CLI output assertion into the existing case join."""
+    from pathlib import PurePosixPath
+    from python_assertion_bindings import dex_cli_dispatches, written_dex_cli_outputs
+    from relationships import resolve
+    from snapshot import git
+
+    path=PurePosixPath(row['path'])
+    cli='tools/dex/dex.py'
+    if (path.parent.as_posix()!='tools/dex' or path.suffix!='.py' or not hasattr(source,'arguments')
+            or not hasattr(view,'relationship_rows') or source.exact.get(str(path),{}).get('oid')!=row.get('revision')
+            or source.exact.get(cli,{}).get('mode')!='100644' or blob_sizes.get(cli,262145)>262144
+            or resolve(source.exact,cli,path.stem)!=[str(path)]):
+        return {},()
+    peers=[candidate for candidate in view.relationship_rows(row['id'],'consumer',65)
+           if candidate['path'].startswith('tools/dex/test_') and candidate['relationship']=='python-import-candidate']
+    if not peers:
+        return {},()
+    repo=source.arguments[0]
+    def read(file):
+        return git(repo,'cat-file','blob',source.exact[file]['oid']).decode('utf-8-sig')
+    dispatch=dex_cli_dispatches(read(cli),path.stem)
+    if not dispatch:
+        return {},()
+    anchors={cli,'tools/dex/python_assertion_bindings.py','tools/dex/relationships.py',
+             'tools/dex/documentation_observations.py','tools/dex/named_unittest_evidence.py','tools/dex/named_case_evidence.py'}
+    for owner in sorted(anchors):
+        source.verify_policy(owner)
+    results,files={},set()
+    for candidate in peers[:12]:
+        file=candidate['path']
+        exact=source.exact.get(file,{})
+        if (PurePosixPath(file).parent!=path.parent or exact.get('mode') not in ('100644','100755')
+                or exact.get('oid')!=candidate['revision'] or blob_sizes.get(file,262145)>262144):
+            continue
+        try:
+            routes=written_dex_cli_outputs(read(file),dispatch)
+        except (CalledProcessError, OSError, ValueError, RuntimeError, RecursionError):
+            continue
+        for bond in routes:
+            if len(results)>=12:
+                break
+            case=bond['case']
+            label=f"Verify {case} checks {bond['artifact']}:{bond['field']} via the written {bond['command']} dispatch."
+            if len(label)>240 or any(unit[:2]==(file,label) for unit in results.values()):
+                continue
+            results[f'written-cli-output-{len(results)+1}']=(file,label,
+                observation('PASS',f"Written command at line {bond['commandLine']}, CLI dispatch at line {bond['dispatchLine']}, "
+                            f"artifact assertion at line {bond['assertionLine']}. Actual command execution, output effect, "
+                            "sensitivity and whole-clause coverage are not established by this authored route."))
+            linked.setdefault(file,set()).add(case)
+            files.add(file)
+    return results,tuple(sorted(files|anchors)) if results else ()

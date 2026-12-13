@@ -250,3 +250,191 @@ def written_bindings(tree, cases, target):
                 if isinstance(method, ast.FunctionDef) and f'{cls.name}.{method.name}' in cases:
                     _method_bindings(method, lookup, operands, guards, aliases)
     return operands, guards, aliases
+
+
+def _expr(node, shape):
+    return ast.dump(node)==ast.dump(ast.parse(shape,mode='eval').body)
+
+
+def _assignment(statement):
+    if (isinstance(statement,ast.Assign) and len(statement.targets)==1
+            and isinstance(statement.targets[0],ast.Name)):
+        return statement.targets[0].id,statement.value
+    return None,None
+
+
+def _unchanged(scope, name, assignment):
+    """Require one lexical store, namely the explicit assignment."""
+    return (not python_binding_obscured(ast.Module(body=[s for s in scope.body if s is not assignment],
+                                                   type_ignores=[]),name)
+            and not python_binding_obscured(assignment.value,name))
+
+
+def _only_read_output(statements, name):
+    """Reject aliases, writes and handing the output directory to other calls."""
+    bundle=ast.Module(body=statements,type_ignores=[])
+    parents={kid:node for node in ast.walk(bundle) for kid in ast.iter_child_nodes(node)}
+    for use in (n for n in parents if isinstance(n,ast.Name) and n.id==name):
+        dest=parents[use]
+        reader=parents.get(dest)
+        call=parents.get(reader)
+        if (not isinstance(dest,ast.BinOp) or dest.left is not use or not isinstance(dest.op,ast.Div)
+                or not isinstance(dest.right,ast.Constant) or dest.right.value not in ('impact.json','summary.json','cell-scorecard.jsonl')
+                or not isinstance(reader,ast.Attribute) or reader.attr not in ('read_bytes','read_text')
+                or not isinstance(call,ast.Call) or call.func is not reader):
+            return False
+    return True
+
+def dex_cli_dispatches(text, module):
+    """Resolve a direct written argparse branch and its exact imported run owner."""
+    from documentation_observations import literal_cli_options, main_cli_prefix
+    if len(text)>262144:
+        return {}
+    try:
+        tree=ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    if not main_cli_prefix(tree.body)[0]:
+        return {}
+    main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='main')
+    parsed=[s for s in main.body if (hit:=_assignment(s))[0]=='args' and _expr(hit[1],'p.parse_args()')]
+    if len(parsed)!=1 or not _unchanged(main,'args',parsed[0]):
+        return {}
+    commands=defaultdict(list)
+    for node in main.body:
+        while isinstance(node,ast.If):
+            test=node.test
+            if (isinstance(test,ast.Compare) and len(test.ops)==1 and isinstance(test.ops[0],ast.Eq)
+                    and _expr(test.left,'args.command') and len(test.comparators)==1
+                    and isinstance(token:=test.comparators[0],ast.Constant) and isinstance(token.value,str)):
+                commands[token.value].append(node)
+            node=node.orelse[0] if len(node.orelse)==1 else None
+    results={}
+    for token,nodes in commands.items():
+        if len(nodes)!=1:
+            continue
+        branch=nodes[0]
+        imported=[(s,a.asname or a.name) for s in branch.body if isinstance(s,ast.ImportFrom) and not s.level
+                  and s.module==module for a in s.names if a.name=='run']
+        if len(imported)!=1:
+            continue
+        owner,alias=imported[0]
+        body=ast.Module(body=branch.body,type_ignores=[])
+        if python_binding_obscured(body,alias,allowed=owner):
+            continue
+        calls=[]
+        for stmt in branch.body:
+            call=stmt.value if isinstance(stmt,(ast.Assign,ast.Expr)) else None
+            if (isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id==alias
+                    and call.lineno>owner.lineno and call.args and _expr(call.args[0],'args.repo')):
+                calls.append(call)
+        options=literal_cli_options(text,(token,)) if len(calls)==1 else None
+        if options and {'--out','--repo','--ledger'}<=options[0]:
+            results[token]=dict(importLine=owner.lineno,dispatchLine=calls[0].lineno)
+    return results
+
+
+
+def _cli_path(node, method, before):
+    shape="Path(__file__).with_name('dex.py')"
+    if _expr(node,shape):
+        return True
+    if not isinstance(node,ast.Name):
+        return False
+    choices=[s for s in method.body[:before] if (a:=_assignment(s))[0]==node.id and _expr(a[1],shape)]
+    return len(choices)==1 and _unchanged(method,node.id,choices[0])
+
+
+def _scorecard_suffix(statements, command):
+    """Only known fixed-arity lineage options may extend the written argv."""
+    arity={'--prior-branch-step':3,'--prior-replay-step':2}
+    for stmt in statements:
+        if (not isinstance(stmt,ast.For) or stmt.orelse or len(stmt.body)!=1
+                or not isinstance(stmt.iter,ast.Name) or not isinstance(stmt.body[0],ast.Expr)
+                or any(isinstance(n,ast.Name) and n.id==command for n in ast.walk(stmt.target))):
+            return False
+        call=stmt.body[0].value
+        if (not isinstance(call,ast.Call) or not _expr(call.func,command+'.extend') or call.keywords
+                or len(call.args)!=1 or not isinstance(values:=call.args[0],ast.List) or not values.elts
+                or not isinstance(flag:=values.elts[0],ast.Constant) or not isinstance(flag.value,str)
+                or arity.get(flag.value)!=len(values.elts)-1
+                or any(not (isinstance(a,(ast.Name,ast.Constant)) or isinstance(a,ast.Call) and _expr(a.func,'str')
+                            and len(a.args)==1 and isinstance(a.args[0],ast.Name) and not a.keywords) for a in values.elts[1:])):
+            return False
+    return True
+
+
+def written_dex_cli_outputs(text, dispatches):
+    """Bounded written relationships to JSON fields, not executed commands or effects."""
+    from relationships import explicit_unittest_methods
+    if len(text)>262144 or not dispatches or not (cases:=set(explicit_unittest_methods(text))):
+        return ()
+    tree=ast.parse(text)
+    module=method_scope(tree)
+    for owner,origin in (('sys','import sys'),('subprocess','import subprocess'),('json','import json'),
+                         ('Path','from pathlib import Path')):
+        entries=[s for s in module.body if ast.dump(s)==ast.dump(ast.parse(origin).body[0])]
+        if len(entries)!=1 or python_binding_obscured(module,owner,allowed=entries[0]):
+            return ()
+    result=[]
+    for cls in (n for n in tree.body if isinstance(n,ast.ClassDef)):
+        for method in (n for n in cls.body if isinstance(n,ast.FunctionDef)
+                       and (cls.name,n.name,n.lineno) in cases):
+            if any(python_binding_obscured(method,name) for name in ('sys','subprocess','json','Path','str')):
+                continue
+            for i,stmt in enumerate(method.body):
+                argv,values=_assignment(stmt)
+                if (not isinstance(values,ast.List) or len(values.elts)<6 or not _unchanged(method,argv,stmt)
+                        or not _expr(values.elts[0],'sys.executable') or not _expr(values.elts[1],"'-B'")
+                        or not isinstance(flag:=values.elts[3],ast.Constant) or not isinstance(flag.value,str)
+                        or flag.value not in dispatches or not isinstance(entry:=values.elts[2],ast.Call)
+                        or not _expr(entry.func,'str') or len(entry.args)!=1 or entry.keywords
+                        or not _cli_path(entry.args[0],method,i) or any(isinstance(n,ast.Starred) for n in values.elts)):
+                    continue
+                outputs=[j for j,node in enumerate(values.elts[:-1]) if _expr(node,"'--out'")]
+                if len(outputs)!=1 or not isinstance(directory:=values.elts[outputs[0]+1],ast.Call):
+                    continue
+                if (not _expr(directory.func,'str') or directory.keywords or len(directory.args)!=1
+                        or not isinstance(directory.args[0],ast.Name)):
+                    continue
+                dirname=directory.args[0].id
+                assigned=[s for s in method.body[:i] if _assignment(s)[0]==dirname]
+                if len(assigned)!=1 or not _unchanged(method,dirname,assigned[0]):
+                    continue
+                for j in range(i+1,min(i+5,len(method.body))):
+                    receiver,run=_assignment(method.body[j])
+                    between=method.body[i+1:j]
+                    if (not isinstance(run,ast.Call) or not _expr(run.func,'subprocess.run') or len(run.args)!=1
+                            or not _expr(run.args[0],argv) or receiver is None
+                            or any(k.arg not in ('capture_output','text','timeout','check') for k in run.keywords)
+                            or between and (flag.value!='scorecard' or not _scorecard_suffix(between,argv))):
+                        continue
+                    success=method.body[j+1:j+2]
+                    if not success or not isinstance(success[0],ast.Expr) or not _expr(
+                            success[0].value,f'self.assertEqual({receiver}.returncode, 0, {receiver}.stderr)'):
+                        continue
+                    for l,read in enumerate(method.body[j+1:j+15],j+1):
+                        if not _only_read_output(method.body[j+1:l+1],dirname):
+                            break
+                        report,value=_assignment(read)
+                        if not isinstance(value,ast.Call) or not _expr(value.func,'json.loads') or len(value.args)!=1 or value.keywords:
+                            continue
+                        for artifact in ('impact.json','summary.json'):
+                            if not _expr(value.args[0],f"({dirname} / {artifact!r}).read_bytes()"):
+                                continue
+                            for check in method.body[l+1:l+6]:
+                                if not _unchanged(ast.Module(body=method.body[l:l+6],type_ignores=[]),report,read):
+                                    break
+                                assertion=check.value if isinstance(check,ast.Expr) else None
+                                if (not isinstance(assertion,ast.Call) or not _expr(assertion.func,'self.assertEqual')
+                                        or len(assertion.args)!=2 or not isinstance(field:=assertion.args[0],ast.Subscript)
+                                        or not _expr(field.value,report) or not isinstance(key:=field.slice,ast.Constant)
+                                        or not isinstance(key.value,str) or not 0<len(key.value)<=80
+                                        or any(isinstance(n,ast.Name) and n.id==report for n in ast.walk(assertion.args[1]))):
+                                    if any(isinstance(n,ast.Name) and n.id==report for n in ast.walk(check)):
+                                        break
+                                    continue
+                                result.append(dict(case=cls.name+'.'+method.name,command=flag.value,
+                                    commandLine=run.lineno,artifact=artifact,field=key.value,assertionLine=assertion.lineno,
+                                    **dispatches[flag.value]))
+    return tuple(result[:12])

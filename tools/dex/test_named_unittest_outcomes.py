@@ -260,8 +260,11 @@ class Cases(unittest.TestCase):
                           nextProof='CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE',
                           sensitivity='NOT_ESTABLISHED_BY_THIS_PROJECTION')
                      for name in ('good', 'skipped', 'no_assertion')]
+            import snapshot
+            original_git=snapshot.git
             with patch('named_case_evidence.test_vitality_inputs', return_value=({}, (), cases)), \
-                    patch('snapshot.git', return_value=source) as read:
+                    patch('named_unittest_evidence.git', return_value=source) as read:
+                self.assertIs(snapshot.git,original_git)
                 return advisory_test_vitality(view, row, entries, 5, retained=retained), read
 
         result, read = advisory()
@@ -359,3 +362,58 @@ class Cases(unittest.TestCase):
             self.assertEqual(affected_dex_selection(repo,head,report,command),'VERIFIED_AFFECTED_SELECTION')
             observed['commandEvidence']=dict(logicalArgv=['different'])
             self.assertEqual(affected_dex_selection(repo,head,report,command),'CONTRADICTED_AFFECTED_SELECTION')
+
+
+class WrittenCliOutputRoutesTests(unittest.TestCase):
+    def test_direct_scorecard_route_and_output_assertions_stay_written_only(self):
+        from python_assertion_bindings import dex_cli_dispatches, written_dex_cli_outputs
+
+        root=Path(__file__).resolve().parent
+        source=(root/'dex.py').read_text(encoding='utf-8-sig')
+        text=(root/'test_ledger_derived_lineage.py').read_text(encoding='utf-8-sig')
+        routes=dex_cli_dispatches(source,'scorecard')
+        self.assertEqual(set(routes),{'scorecard'})
+        proofs=written_dex_cli_outputs(text,routes)
+        self.assertEqual({p['field'] for p in proofs},{'lifecycleSteps','historicalCoverage','comparisonScope'})
+        self.assertEqual({p['artifact'] for p in proofs},{'impact.json'})
+        self.assertEqual({p['case'] for p in proofs},{
+            'DerivedLineage.test_native_ancestry_survives_lifecycle_and_bounded_nested_merge'})
+        self.assertFalse(dex_cli_dispatches(source.replace('from scorecard import run','from scorecard import build'),'scorecard'))
+        self.assertFalse(dex_cli_dispatches(source.replace("if __name__=='__main__':","if __name__=='other':"),'scorecard'))
+        self.assertFalse(dex_cli_dispatches(source.replace("elif args.command=='scorecard':",
+                     "elif args.command=='scorecard':\n        run=None"),'scorecard'))
+
+    def test_no_proof_from_mutated_cli_or_unattributed_artifact(self):
+        from python_assertion_bindings import written_dex_cli_outputs
+
+        support={'scorecard':dict(importLine=10,dispatchLine=11)}
+        authored="""
+import json
+import sys
+import subprocess
+import unittest
+from pathlib import Path
+
+class Fixture(unittest.TestCase):
+    def test_ordinary(self):
+        cli=Path(__file__).with_name('dex.py')
+        dest=given/'scorecard'
+        argv=[sys.executable,'-B',str(cli),'scorecard','--repo',str(repo),'--ledger',str(ledger),'--out',str(dest)]
+        run=subprocess.run(argv,capture_output=True,text=True)
+        self.assertEqual(run.returncode,0,run.stderr)
+        measured=json.loads((dest/'impact.json').read_bytes())
+        self.assertEqual(measured['scope'],'held')
+"""
+        (a,)=written_dex_cli_outputs(authored,support)
+        self.assertEqual((a['field'],a['case']),('scope','Fixture.test_ordinary'))
+        for bad in (
+            authored.replace("with_name('dex.py')","with_name('other.py')"),
+            authored.replace("subprocess.run(argv,","subprocess.run(argv,shell=True,"),
+            authored.replace('        run=subprocess.run','        argv[3]="elsewhere"\n        run=subprocess.run'),
+            authored.replace('dest/\'impact.json\'','other/\'impact.json\''),
+            authored.replace('        measured=json.loads',"        (dest/'impact.json').write_text('{}')\n        measured=json.loads"),
+            authored.replace("measured['scope'],'held'","measured['scope'],measured['scope']"),
+            authored.replace("self.assertEqual(run.returncode,0,run.stderr)","self.assertEqual(run.returncode,1,run.stderr)"),
+        ):
+            if bad!=authored:
+                self.assertFalse(written_dex_cli_outputs(bad,support),bad)
