@@ -250,33 +250,55 @@ def sealed_unittest_names(log, suite, expected):
 
 
 def catalog_guardrail_cases(repo, head, report_path, guard):
-    """Exact sealed test names, separate from fixture outcomes and mutation evidence."""
+    """Keep optional case attribution separate from the valid engineering receipt."""
+    from subprocess import CalledProcessError
+    try:
+        return _catalog_guardrail_cases(repo, head, report_path, guard)
+    except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):
+        # Missing, malformed or unsupported optional artifacts convey no case evidence.
+        return None
+
+
+def _catalog_guardrail_cases(repo, head, report_path, guard):
     import json
-    import os
+    from pathlib import Path
     from cell_review import read_bounded, sha, unique_fields
     from snapshot import git
     script='test:guardrails:shared'
-    argv=['npm.cmd' if os.name=='nt' else 'npm','run','--silent',script]
+    commands=({'logicalArgv':[npm,'run','--silent',script]} for npm in ('npm','npm.cmd'))
     if (guard.get('gate')!='guardrails' or guard.get('status')!='PASS' or guard.get('execution')!='executed'
             or type(guard.get('exitCode')) is not int or guard['exitCode']!=0
             or guard.get('qualificationNpmScript')!=script
-            or guard.get('commandEvidence')!={'logicalArgv':argv}):
+            or guard.get('commandEvidence') not in commands):
         return None
     root=repo.resolve()
     log=report_path.absolute().with_name('guardrails.log')
     if (report_path.name!='report.json' or log.parent.parent!=root/'data/runtime/smoke-results/timed-qualification'
             or not log.parent.name.startswith('affected-') or not log.is_file()
-            or guard.get('log')!=str(log.relative_to(root))):
+            or not isinstance(guard.get('log'),str)
+            or guard['log'].replace('\\','/')!=log.relative_to(root).as_posix()):
         return None
     raw=read_bounded(log)
     if sha(raw)!=guard.get('logSha256'):
         return None
     entry='tools/fixtures/test_catalog.py'
-    package=json.loads(git(root,'show',head+':package.json'),object_pairs_hook=unique_fields)['scripts']
-    if (package.get(script,'').split(' && ').count('npm run --silent test:fixture-catalog')!=1
+    direct=(entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
+            'tools/fixtures/catalog.json','tools/qualification/eveos_timed_qualification_execution.py')
+    objects={}
+    for row in filter(None,git(root,'ls-tree','-z',head,'--',*direct).split(b'\0')):
+        meta,name=row.decode('ascii').split('\t',1)
+        mode,kind,oid=meta.split()
+        if mode not in ('100644','100755') or kind!='blob' or name in objects:
+            return None
+        objects[name]=oid
+    if objects.keys()!=set(direct):
+        return None
+    package=json.loads(git(root,'cat-file','blob',objects['package.json']),object_pairs_hook=unique_fields)['scripts']
+    if (not isinstance(package,dict) or not isinstance(package.get(script),str)
+            or package[script].split(' && ').count('npm run --silent test:fixture-catalog')!=1
             or package.get('test:fixture-catalog')!='python -B '+entry):
         return None
-    source=git(root,'show',head+':'+entry)
+    source=git(root,'cat-file','blob',objects[entry])
     ast_source=ast.parse(source)
     suite=[node for node in ast_source.body if isinstance(node,ast.ClassDef)
            and node.name=='CatalogTests' and not node.decorator_list and not node.keywords
@@ -288,9 +310,10 @@ def catalog_guardrail_cases(repo, head, report_path, guard):
     names=sealed_unittest_names(raw,'__main__.CatalogTests',expected)
     if not names:
         return None
-    direct=(entry,'package.json','tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py',
-            'tools/fixtures/catalog.json','tools/qualification/eveos_timed_qualification_execution.py')
-    objects={name:git(root,'rev-parse','--verify',head+':'+name).decode().strip() for name in direct}
+    interpreter=Path(__file__).resolve().parent
+    evaluator={f'tools/dex/{name}':sha(read_bounded(interpreter/name).replace(b'\r\n',b'\n'))
+               for name in ('unittest_observations.py','qualification_evidence.py')}
     return dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=entry,caseNames=list(names),suite='CatalogTests',
-                directInputs=objects,logSha256=guard['logSha256'],assertionSensitivity=False,
+                directInputs=objects,evaluatorSourceSha256=evaluator,logSha256=guard['logSha256'],
+                assertionSensitivity=False,
                 fixtureOutcomeCoverage=False,wholeClauseCarried=False)

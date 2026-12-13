@@ -125,3 +125,47 @@ class Scenario(unittest.TestCase):
                 else:
                     self.assertNotIn('fixtureCatalogCases',result)
                     read.assert_not_called()
+
+
+    def test_unavailable_optional_fixture_evidence_withholds_without_invalidating_receipt(self):
+        from unittest.mock import patch
+        from unittest_observations import catalog_guardrail_cases
+        from subprocess import CalledProcessError
+
+        for error in (FileNotFoundError('log vanished'), ValueError('artifact too large'),
+                      SyntaxError('unsupported source'), KeyError('missing script'),
+                      CalledProcessError(128,['git','show'])):
+            with self.subTest(error=type(error).__name__):
+                with patch('unittest_observations._catalog_guardrail_cases',side_effect=error):
+                    self.assertIsNone(catalog_guardrail_cases(None,None,None,{}))
+
+
+    def test_named_case_continuity_separates_input_and_interpreter_changes(self):
+        from types import SimpleNamespace
+        from advisory_search import named_fixture_case_continuity
+
+        file,runner,other='test.py','run.py','unrelated.py'
+        def view(key,changed=False,names=None,evaluator=None,stale=False):
+            pins={file:'1'*40,runner:('2' if changed else '3')*40}
+            graph=dict(nodes=[dict(path=path,oid=oid) for path,oid in {**pins,other:key*40}.items()])
+            if stale:
+                pins[file]='f'*40
+            witness=dict(scope='RECORDED_CATALOG_TEST_CASES_ONLY',entry=file,suite='CatalogTests',
+                         caseNames=names,directInputs=pins)
+            if evaluator:
+                witness['evaluatorSourceSha256']={'tools/dex/reader.py':evaluator*64}
+            gate=dict(tree=key*40,commit=key*40,fixtureCatalogCases=witness)
+            return SimpleNamespace(tree=key*40,commit=key*40,graph=graph,
+                summary=dict(nativeQualification=dict(affectedEngineeringGates=[gate] if names else [])))
+        old=view('a',names=['test_first','test_second'],evaluator='4')
+        clean,=named_fixture_case_continuity(old,view('b',names=['test_first','test_second'],evaluator='5'))
+        self.assertEqual((clean['changedDirectInputs'],clean['evaluatorComparison']),([],'CHANGED'))
+        hist,=named_fixture_case_continuity(old,view('b',changed=True))
+        self.assertEqual((hist['state'],hist['changedDirectInputs'],hist['removedNames']),
+                         ('HISTORICAL_ONLY',[runner],[]))
+        fresh,=named_fixture_case_continuity(old,view('b',changed=True,names=['test_first','test_third']))
+        self.assertEqual((fresh['state'],fresh['addedNames'],fresh['removedNames'],fresh['evaluatorComparison']),
+                         ('FRESH_AND_PRIOR',['test_third'],['test_second'],'UNESTABLISHED'))
+        self.assertFalse(any(fresh[key] for key in ('executionCarried','assertionSensitivityCarried','wholeClauseCarried')))
+        stale,=named_fixture_case_continuity(old,view('b',names=['test_first'],stale=True))
+        self.assertEqual(stale['state'],'HISTORICAL_ONLY')

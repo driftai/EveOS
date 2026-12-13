@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
-from advisory_search import manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers
+from advisory_search import manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers, named_fixture_case_continuity
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
@@ -436,7 +436,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
                                              reasons=sorted(reasons)) for cid,reasons in sorted(candidate_cells.items())],
                           nativeContractContinuity=native_contract_changes(earlier,current,repo=repo),
                           nativeManifestVmContinuity=manifest_vm_use_continuity(earlier,current),
-                          writtenBootRegistrationContinuity=boot_delta,
+                          namedFixtureCaseContinuity=named_fixture_case_continuity(earlier,current), writtenBootRegistrationContinuity=boot_delta,
                           historicalBrowserFixtures=historical_browser_fixtures(repo,earlier,current,prior_fixture,presence),
                           contextContinuity=context_review(earlier.context_view,current.context_view,()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
