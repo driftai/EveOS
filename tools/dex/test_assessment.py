@@ -31,9 +31,9 @@ class BootAssetUseTests(unittest.TestCase):
         from scorecard import SIZE_POLICY,run
         from snapshot import snapshot
         repo=pathlib.Path(__file__).resolve().parents[2]
-        fx=GenesisContract();fx.setUp()
+        fx=GenesisContract()
         try:
-            path='tools/demo/a.js'
+            fx.setUp();path='tools/demo/a.js'
             children=('tools/demo/a-first.js','tools/demo/a-second.js')
             bodies=(b'export function first(){return 1;}\n',b'export function second(){return 2;}\n')
             fx.write(path,b''.join(bodies))
@@ -158,8 +158,8 @@ class BrowserContainmentEvidenceTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         source=Path(__file__).resolve().parents[2]
         for path in (POLICY,POPULATIONS,ROUTE_POLICY,'tools/dex/scorecard.py'):
             fixture.write(path,(source/path).read_bytes())

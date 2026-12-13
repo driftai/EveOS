@@ -158,8 +158,8 @@ class Contracts(unittest.TestCase):
         from advisory_query import View,compare
         import json
         case=AdvisorySnapshotTests()
-        case.setUp()
         self.addCleanup(case.doCleanups)
+        case.setUp()
         names=('scheduler','consumer','helper')
         directory,_=case.fixture(case.old,names)
         newer=View(case.repo,case.new,*case.fixture(case.new,names,rewritten=('scheduler',)))

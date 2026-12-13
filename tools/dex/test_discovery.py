@@ -209,8 +209,8 @@ class DiscoveryTests(unittest.TestCase):
         from qualification_evidence import sha
         from test_advisory import AdvisorySnapshotTests
         case=AdvisorySnapshotTests()
-        case.setUp()
         self.addCleanup(case.doCleanups)
+        case.setUp()
         label='declared:queue'
         views=[]
         for revision,root in ((case.old,'scheduler'),(case.new,'consumer')):

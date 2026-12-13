@@ -184,8 +184,8 @@ class ProducerScopeRulesTest(unittest.TestCase):
 class ProducerBatchTest(unittest.TestCase):
     def setUp(self):
         fixture=test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         self.fixture=fixture
         self.root,self.repo=fixture.base.resolve(),fixture.root.resolve()
         source=Path(__file__).resolve().parents[2]

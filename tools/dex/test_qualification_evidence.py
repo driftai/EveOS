@@ -102,8 +102,8 @@ class QualificationEvidenceTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         path,alias='case-example.py','CASE-EXAMPLE.py'
         fixture.write(path,b'x=1\n')
         fixture.git('add',path)
@@ -128,8 +128,8 @@ class QualificationEvidenceTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         active,dormant='first/owner.py','second/owner.py'
         source=b'x=1\n'
         policy=dict(self.policy,sources=[active,dormant],dependencies=[])

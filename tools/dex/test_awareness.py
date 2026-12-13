@@ -151,8 +151,8 @@ class RuntimeInputContinuityTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fx=GenesisContract()
-        fx.setUp()
         self.addCleanup(fx.doCleanups)
+        fx.setUp()
         subject='subject.py'
         for name in (subject,COLLECTOR,PYTHON,'tools/fixtures/test_catalog.py'):
             fx.write(name,b'pass\n')
@@ -192,8 +192,8 @@ class RuntimeInputContinuityTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         left,right,adapter,leaf,shared=(f'mixed/{name}.js' for name in
                                        ('weekly','monthly','adapter','calendar','currency'))
         sources={
@@ -249,8 +249,8 @@ class RuntimeInputContinuityTests(unittest.TestCase):
         from cell_review import canonical, sha
         from test_dex import GenesisContract
         fx=GenesisContract()
-        fx.setUp()
         self.addCleanup(fx.doCleanups)
+        fx.setUp()
         fx.write('subject.py',b'value = 1\n')
         fx.write('fixture.py',b'first = 1\n')
         fx.write('other.py',b'second = 2\n')

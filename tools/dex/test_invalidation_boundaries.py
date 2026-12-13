@@ -262,8 +262,8 @@ class InvalidationRefusalTests(unittest.TestCase):
         from uuid import uuid5, NAMESPACE_URL
 
         fx=GenesisContract()
-        fx.setUp()
         self.addCleanup(fx.doCleanups)
+        fx.setUp()
         directory='tools/dex/'
         files={directory+name for name in (*GRAPH_ANALYZERS,'invalidation.py')}
         for path in files:
@@ -313,8 +313,8 @@ class InvalidationRefusalTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fx=GenesisContract()
-        fx.setUp()
         self.addCleanup(fx.doCleanups)
+        fx.setUp()
         root=Path(__file__).resolve().parents[2]
         fixtures=json.loads((root/CATALOG).read_bytes())
         policy=fixtures['fixtures']['reader-recovery']
@@ -370,8 +370,8 @@ class InvalidationRefusalTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         path='tools/dispatch.py'
         body=("def decide(flag, alternate):\n"
               "    if type(flag) is not bool or type(alternate) is not bool: raise TypeError\n"
@@ -418,8 +418,8 @@ class InvalidationRefusalTests(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         fixture.write(DOC_POLICY,b'# Not the reviewed evaluator\n')
         fixture.write(FRAGMENT_POLICY,Path(FRAGMENT_POLICY).read_bytes())
         fixture.write('docs/ordinary.md',b'# Ordinary\n')

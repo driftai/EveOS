@@ -206,7 +206,7 @@ class AdmissionRegistryTest(unittest.TestCase):
     def test_registry_refuses_readable_truncated_completed_scoped_manifest(self):
         from cell_registry import build
         from test_producer_batches import ProducerBatchTest
-        fixture=ProducerBatchTest();fixture.setUp();self.addCleanup(fixture.doCleanups)
+        fixture=ProducerBatchTest();self.addCleanup(fixture.doCleanups);fixture.setUp()
         selected=['tools/dex/producer_methods.py','tools/dex/producer_batches.py',
                   'tools/fixtures/catalog.json','tools/fixtures/run.py']
         result=fixture.execute(cells=selected)

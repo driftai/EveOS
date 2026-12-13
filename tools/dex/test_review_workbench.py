@@ -21,8 +21,8 @@ class Tests(unittest.TestCase):
         from uuid import NAMESPACE_URL, uuid5
 
         fixture=GenesisContract('test_complete_snapshot')
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         repo=fixture.root
         base,tree,entries=snapshot(repo)
         ids={entry.path:str(uuid5(NAMESPACE_URL,entry.path)) for entry in entries}
@@ -317,7 +317,7 @@ class IndependentReviewLifecycle(unittest.TestCase):
         from snapshot import snapshot
         from test_dex import GenesisContract
 
-        fx=GenesisContract(); fx.setUp(); self.addCleanup(fx.doCleanups)
+        fx=GenesisContract(); self.addCleanup(fx.doCleanups); fx.setUp()
         path,dependency='docs/README.md','tools/demo/a.js'
         guide=(fx.root/path).read_bytes()
         other,second,absent='tools/demo/tests/a.test.js','tools/demo/b.js','tools/demo/override.py'

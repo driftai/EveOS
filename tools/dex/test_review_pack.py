@@ -164,7 +164,7 @@ class ReviewPackTest(unittest.TestCase):
         from cohort_populations import POLICY as POPULATION_POLICY
         from test_dex import GenesisContract
 
-        fixture=GenesisContract(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        fixture=GenesisContract(); self.addCleanup(fixture.doCleanups); fixture.setUp()
         own=Path(__file__).resolve().parents[2]
         for path in set(POLICY)|{POPULATION_POLICY,'tools/dex/invalidation.py','tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py'}:
             fixture.write(path,(own/path).read_bytes())
@@ -239,7 +239,7 @@ class ReviewPackTest(unittest.TestCase):
         from scorecard import run as scorecard, SIZE_POLICY
         from test_dex import GenesisContract
 
-        fx=GenesisContract();fx.setUp();self.addCleanup(fx.doCleanups)
+        fx=GenesisContract();self.addCleanup(fx.doCleanups);fx.setUp()
         from advisory import METHODS
         own=Path(__file__).resolve().parent
         for name in METHODS:

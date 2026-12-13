@@ -180,8 +180,8 @@ class Contracts(unittest.TestCase):
         from test_dex import GenesisContract
 
         fixture=GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         consumer,control,destination=('literal/consumer.js','literal/control.js','literal/workers/adapter.cjs')
         fixture.write(consumer,b'require("./workers/adapter");\n')
         fixture.write(control,b'require("./other/future");\n')
