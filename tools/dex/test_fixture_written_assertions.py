@@ -3,6 +3,41 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
+    def test_existing_trace_and_document_checks_do_not_promote_coverage(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from cohort_populations import PopulationEvaluatorUnavailable
+        from named_case_evidence import advisory_test_vitality
+
+        doc='docs/REPOSITORY-LAYOUT.md'
+        guard='tools/audit/eveos_repo_hygiene_guard.mjs'
+        target='tools/dex/bulk_methods.py'
+        test='tools/dex/test_bulk_assessment.py'
+        entries={p:SimpleNamespace(oid='a'*40,mode='100644',kind='blob',size=214) for p in (doc,guard,target,test)}
+        view=SimpleNamespace(repo='repo',commit='head',tree='tree')
+        row=lambda p,advisory:dict(path=p,revision='a'*40,mode='100644',advisory=advisory)
+        check=dict(scope='WRITTEN_PATH_PRESENCE_REQUIREMENT',reader=guard,readerRevision='a'*40,
+                   check='git-index-membership')
+        result=advisory_test_vitality(view,row(doc,dict(writtenPathPresenceUses=[check])),entries,8)
+        only,=result['pathChecks']
+        self.assertEqual(only['execution'],only['contentTest'])
+        self.assertEqual(only['contentTest'],'NOT_ESTABLISHED')
+        self.assertFalse(result['wholeClauseCarried'] or result['authorityGranted'])
+        self.assertIsNone(advisory_test_vitality(view,row(doc,dict(writtenPathPresenceUses=[
+            dict(check,readerRevision='f'*40)])),entries,8))
+        item=dict(test=test,testRevision='a'*40,successfulTest='test_bulk_assessment.Exact.test_seen',
+                  receiptSha256='b'*64,assertionLine=18,targetCall='UNKNOWN',assertionCall='OBSERVED_IN_SUITE')
+        links=dict(scope='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET',observations=[
+            item,dict(item,testRevision='f'*40),dict(item,receiptSha256='not a digest')],omitted=0)
+        with patch('named_case_evidence.test_vitality_inputs',side_effect=PopulationEvaluatorUnavailable):
+            proof=advisory_test_vitality(view,row(target,dict(pythonTestLinks=links)),entries,8)
+        trace=proof['verifiedPythonCapture']
+        self.assertEqual(proof['state'],'EXACT_EVALUATOR_UNAVAILABLE')
+        self.assertEqual(trace['total'],1)
+        self.assertEqual(trace['cases'][0]['targetCall'],'UNKNOWN')
+        self.assertEqual(trace['cases'][0]['sensitivity'],'UNKNOWN')
+        self.assertFalse(trace['causalityEstablished'] or trace['wholeClauseCarried'])
+
     def test_advisory_proof_cap_keeps_counts_and_abstains_on_stale_target(self):
         from types import SimpleNamespace
         from unittest.mock import patch

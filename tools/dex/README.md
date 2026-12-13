@@ -301,6 +301,10 @@ The advisory-cell query shows the smallest next proof for these bounded cases.
 It keeps missing exact named receipts separate from unestablished named routes,
 and a matched case does not hide unmatched neighbors. This is a read-only
 recommendation, not permission to run a gate or a new assessment decision.
+With an already verified Python capture the same query shows bounded suite
+CALL observations separately; it does not infer per-invocation causality.
+A Markdown presence check is shown as written path evidence only. It does
+not establish that the check ran or tested the document content.
 
 Written CLI observations include literal command loops, selected equality branches,
 direct exclusion groups and guarded module declarations. Delegated producer options

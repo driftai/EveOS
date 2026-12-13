@@ -121,6 +121,57 @@ def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory
     return {**written,**fixture,**executed},(*written_inputs,*fixture_inputs,*execution_inputs),cases
 
 
+def captured_python_proof(links, entries, limit):
+    """Project already verified scorecard captures, not a new or per-call trace."""
+    from cell_review import HEX
+
+    if not isinstance(links,dict) or links.get('scope')!='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET':
+        return None
+    observations=links.get('observations')
+    omitted=links.get('omitted')
+    if not isinstance(observations,list) or len(observations)>64 or type(omitted) is not int or omitted<0:
+        return None
+    rows=[]
+    for observation in observations:
+        if not isinstance(observation,dict):
+            continue
+        test,revision,test_name,receipt=(observation.get(key) for key in
+                                        ('test','testRevision','successfulTest','receiptSha256'))
+        entry=entries.get(test) if isinstance(test,str) else None
+        if (entry is None or entry.mode not in ('100644','100755') or entry.oid!=revision
+                or not isinstance(test_name,str) or not isinstance(receipt,str) or not HEX.fullmatch(receipt)):
+            continue
+        spans={key:observation.get(key) for key in ('targetCall','assertionCall')}
+        if any(value not in ('OBSERVED_IN_SUITE','UNKNOWN') for value in spans.values()):
+            continue
+        rows.append(dict(**spans,entry=test,entryRevision=revision,case=test_name,receiptSha256=receipt,
+                         assertionLine=observation.get('assertionLine'),sensitivity='UNKNOWN',
+                         nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE'))
+    return dict(scope='VERIFIED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
+                omitted=omitted+max(0,len(rows)-limit),
+                causalityEstablished=False,wholeClauseCarried=False) if rows else None
+
+
+def advisory_path_presence(row, entries, limit):
+    """A written existence or tracking check is not a documentation content check."""
+    uses=[]
+    checks=row.get('advisory',{}).get('writtenPathPresenceUses',[])
+    if not isinstance(checks,list):
+        return None
+    for witness in checks:
+        if not isinstance(witness,dict):
+            continue
+        reader,check=witness.get('reader'),witness.get('check')
+        entry=entries.get(reader) if isinstance(reader,str) else None
+        if (witness.get('scope')=='WRITTEN_PATH_PRESENCE_REQUIREMENT' and entry is not None
+                and entry.mode=='100644' and entry.oid==witness.get('readerRevision')
+                and check in ('git-index-membership','filesystem-existence')):
+            uses.append(dict(entry=reader,entryRevision=entry.oid,check=check,
+                             execution='NOT_ESTABLISHED',contentTest='NOT_ESTABLISHED',
+                             nextProof='BIND_EXISTING_CHECK_RECEIPT_TO_EXACT_PATH'))
+    return dict(pathChecks=uses[:limit],omittedPathChecks=max(0,len(uses)-limit)) if uses else None
+
+
 def advisory_test_vitality(view, row, entries, limit):
     """Explain the next proof using exact Git, not an assessment or authority record."""
     from collections import Counter
@@ -128,12 +179,16 @@ def advisory_test_vitality(view, row, entries, limit):
     from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
 
     path=row['path']
-    if not path.endswith('.py') and path!='tools/fixtures/catalog.json':
+    if not path.endswith(('.py','.md')) and path!='tools/fixtures/catalog.json':
         return None
     scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
     entry=entries.get(path)
     if entry is None or (entry.oid,entry.mode)!=(row['revision'],row.get('mode')):
         return dict(scope,state='EXACT_TARGET_UNAVAILABLE')
+    if path.endswith('.md'):
+        checks=advisory_path_presence(row,entries,limit)
+        return dict(scope,**checks) if checks else None
+    captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,limit)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
     source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
                            verify_policy=lambda name:require_evaluator(view.repo,exact,name))
@@ -142,10 +197,11 @@ def advisory_test_vitality(view, row, entries, limit):
         subjects,_,cases=test_vitality_inputs(row,source,view,sizes,lambda result,reason:dict(result=result,reason=reason),
                                              advisory=True)
     except PopulationEvaluatorUnavailable:
-        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE')
+        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',
+                    **({'verifiedPythonCapture':captured} if captured else {}))
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
-    if cases:
+    if cases or captured:
         next_proof=None
     elif native:
         next_proof='BIND_WRITTEN_PREDICATE_TO_RECORDED_OUTCOME'
@@ -154,7 +210,8 @@ def advisory_test_vitality(view, row, entries, limit):
     return dict(scope,countsByNamedExecution=counts,
                 cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
                 writtenProjectionBounded='written-target-projection-bounds' in subjects,
-                nativeContractObservationPresent=native)
+                nativeContractObservationPresent=native,
+                **({'verifiedPythonCapture':captured} if captured else {}))
 
 
 def registered_input_checks(repo, earlier, current, before, after):
