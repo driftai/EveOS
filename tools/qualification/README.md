@@ -133,10 +133,11 @@ pre-commit hook rejects files over 450 lines and growth beyond the 440-line
 headroom gate, alongside existing credential, runtime-asset and extension checks.
 The pre-push hook permits only one clean fast-forward update of
 `eve/nexus-machine-spaces` to a matching fetched origin SHA, then runs fresh shared
-guardrails and applicable feature checks for the exact push range. Broad or
-unclassified changes use full guardrails. A failing test
-or changing source blocks publication. Use `git fetch origin` and inspect
-remote drift rather than bypassing the hook. `main` remains protected.
+guardrails plus the applicable Spotify handoff and Audioflix mode checks for
+the exact push range. Broad or unclassified changes use full repository
+guardrails. Neither path replaces affected or full release qualification.
+A failing check or changing source blocks publication. Use `git fetch origin`
+and inspect remote drift rather than bypassing the hook. `main` remains protected.
 
 Use [affected qualification](../../docs/EVEOS-QUALIFICATION-ENGINE-V3.md#commit-push-and-chat-handoffs)
 before committing. Full release qualification is available through `npm run verify`.
