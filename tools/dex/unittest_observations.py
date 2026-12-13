@@ -250,6 +250,7 @@ def sealed_unittest_names(log, suite, expected):
     return tuple(names)
 
 
+
 def catalog_guardrail_cases(repo, head, report_path, guard):
     """Keep optional case attribution separate from the valid engineering receipt."""
     from subprocess import CalledProcessError
@@ -263,14 +264,12 @@ def catalog_guardrail_cases(repo, head, report_path, guard):
 def _catalog_guardrail_cases(repo,head,report_path,guard):
     return (_guardrail_named_cases(repo,head,report_path,guard) or {}).get('fixtureCatalogCases')
 
-
 def guardrail_named_cases(repo,head,report_path,guard):
     from subprocess import CalledProcessError
     try:
         return _guardrail_named_cases(repo,head,report_path,guard) or {}
     except (OSError, ValueError, SyntaxError, CalledProcessError, KeyError, TypeError, RecursionError):
         return {}
-
 GUARDRAIL_TEST_SUITES=(
     ('fixtureCatalogCases','RECORDED_CATALOG_TEST_CASES_ONLY','test:fixture-catalog','CatalogTests',
      'tools/fixtures/test_catalog.py',('tools/fixtures/run.py','tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json')),
@@ -299,7 +298,8 @@ def _guardrail_named_cases(repo, head, report_path, guard):
     raw=read_bounded(log)
     if sha(raw)!=guard.get('logSha256'):
         return None
-    result={}
+    from named_case_evidence import optional_repository_index_audit
+    result=optional_repository_index_audit(root,head,guard,raw)
     for field,scope,task,suite,entry,owners in GUARDRAIL_TEST_SUITES:
         try:
             record=_sealed_guardrail_suite(root,head,guard,script,raw,scope,task,suite,entry,owners)

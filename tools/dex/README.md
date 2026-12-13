@@ -303,8 +303,10 @@ and a matched case does not hide unmatched neighbors. This is a read-only
 recommendation, not permission to run a gate or a new assessment decision.
 With an already verified Python capture the same query shows bounded suite
 CALL observations separately; it does not infer per-invocation causality.
-A Markdown presence check is shown as written path evidence only. It does
-not establish that the check ran or tested the document content.
+A Markdown presence check is shown as written path evidence. On the same
+exact affected report, a sealed repository-index audit can show its reported
+pass separately. That does not establish the setup doctor's execution, test
+the document content, or qualify a whole clause.
 
 Written CLI observations include literal command loops, selected equality branches,
 direct exclusion groups and guarded module declarations. Delegated producer options

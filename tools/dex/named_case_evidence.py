@@ -152,7 +152,77 @@ def captured_python_proof(links, entries, limit):
                 causalityEstablished=False,wholeClauseCarried=False) if rows else None
 
 
-def advisory_path_presence(row, entries, limit):
+def repository_index_audit(repo, head, guard, raw):
+    """Attribute the unique observed report to the exact tracked-path check owner."""
+    import json
+    import re
+    from advisory_search import _PATH_PRESENCE_READERS
+    from cell_review import sha, unique_fields
+    from snapshot import git
+
+    marker=rb'EVEOS_REPO_HYGIENE_OK tracked=([1-9][0-9]*) scriptTargets=[1-9][0-9]* durable=[1-9][0-9]* ignoreProbes=[1-9][0-9]* qualificationRoots=[1-9][0-9]*'
+    lines=[line for line in raw.splitlines() if line.startswith(b'EVEOS_REPO_HYGIENE_')]
+    if len(lines)!=1 or not (match:=re.fullmatch(marker,lines[0])) or sha(raw)!=guard.get('logSha256'):
+        return None
+    path,revision,*_=_PATH_PRESENCE_READERS[0]
+    package='package.json'
+    objects={}
+    for entry in filter(None,git(repo,'ls-tree','-z',head,'--',path,package).split(b'\0')):
+        meta,name=entry.decode('ascii').split('\t',1)
+        mode,kind,oid=meta.split()
+        if mode!='100644' or kind!='blob':
+            return None
+        objects[name]=oid
+    if objects.get(path)!=revision or objects.keys()!={path,package}:
+        return None
+    scripts=json.loads(git(repo,'cat-file','blob',objects[package]),object_pairs_hook=unique_fields)['scripts']
+    if (scripts.get('audit:repo-hygiene')!='node '+path
+            or scripts['test:guardrails:shared'].split(' && ').count('npm run --silent audit:repo-hygiene')!=1):
+        return None
+    tracked=git(repo,'ls-tree','-r','-z','--name-only',head).count(b'\0')
+    if int(match[1])!=tracked:
+        return None
+    return dict(scope='REPORTED_REPOSITORY_INDEX_AUDIT_ONLY',entry=path,entryRevision=revision,
+                packageRevision=objects[package],logSha256=guard['logSha256'],tracked=tracked,
+                contentTestEstablished=False)
+
+
+def optional_repository_index_audit(repo, head, guard, raw):
+    from subprocess import CalledProcessError
+
+    try:
+        result=repository_index_audit(repo,head,guard,raw)
+    except (OSError, ValueError, CalledProcessError, KeyError, TypeError):
+        return {}
+    return {'repositoryIndexAudit':result} if result else {}
+
+
+def bound_index_audit_receipt(view, entries, reader, entry):
+    from cell_review import HEX
+    from unittest_observations import named_fixture_engineering_gates
+
+    package=entries.get('package.json')
+    if package is None or package.mode!='100644':
+        return None
+    for gate in named_fixture_engineering_gates(view):
+        row=gate.get('repositoryIndexAudit')
+        if not isinstance(row,dict):
+            continue
+        if ((gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)
+                or gate.get('scope')!='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY'
+                or gate.get('recordedOutcome')!='EXECUTED_PASS' or gate.get('releaseQualification') is not False
+                or gate.get('commandEvidence',{}).get('selectionAttestation')!='VERIFIED_AFFECTED_SELECTION'
+                or row.get('scope')!='REPORTED_REPOSITORY_INDEX_AUDIT_ONLY'
+                or (row.get('entry'),row.get('entryRevision'),row.get('packageRevision'))!=(reader,entry.oid,package.oid)
+                or row.get('contentTestEstablished') is not False):
+            continue
+        report,log=gate.get('reportSha256'),row.get('logSha256')
+        if all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in (report,log)):
+            return dict(reportSha256=report,logSha256=log)
+    return None
+
+
+def advisory_path_presence(row, entries, limit, *, view=None):
     """A written existence or tracking check is not a documentation content check."""
     uses=[]
     checks=row.get('advisory',{}).get('writtenPathPresenceUses',[])
@@ -166,9 +236,11 @@ def advisory_path_presence(row, entries, limit):
         if (witness.get('scope')=='WRITTEN_PATH_PRESENCE_REQUIREMENT' and entry is not None
                 and entry.mode=='100644' and entry.oid==witness.get('readerRevision')
                 and check in ('git-index-membership','filesystem-existence')):
-            uses.append(dict(entry=reader,entryRevision=entry.oid,check=check,
-                             execution='NOT_ESTABLISHED',contentTest='NOT_ESTABLISHED',
-                             nextProof='BIND_EXISTING_CHECK_RECEIPT_TO_EXACT_PATH'))
+            receipt=bound_index_audit_receipt(view,entries,reader,entry) if view is not None and check=='git-index-membership' else None
+            uses.append(dict(entry=reader,entryRevision=entry.oid,check=check,contentTest='NOT_ESTABLISHED',
+                             execution='REPORTED_BOUND_INDEX_AUDIT_PASS' if receipt else 'NOT_ESTABLISHED',
+                             nextProof='REVIEW_INDEX_PRESENCE_SCOPE_ONLY' if receipt else 'BIND_EXISTING_CHECK_RECEIPT_TO_EXACT_PATH',
+                             **({'receipt':receipt} if receipt else {})))
     return dict(pathChecks=uses[:limit],omittedPathChecks=max(0,len(uses)-limit)) if uses else None
 
 
@@ -186,7 +258,7 @@ def advisory_test_vitality(view, row, entries, limit):
     if entry is None or (entry.oid,entry.mode)!=(row['revision'],row.get('mode')):
         return dict(scope,state='EXACT_TARGET_UNAVAILABLE')
     if path.endswith('.md'):
-        checks=advisory_path_presence(row,entries,limit)
+        checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None
     captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,limit)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}

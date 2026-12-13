@@ -3,6 +3,30 @@ import unittest
 
 
 class FixtureWrittenAssertions(unittest.TestCase):
+    def test_index_audit_requires_unique_sealed_marker_exact_owner_and_route(self):
+        import json
+        from unittest.mock import patch
+        from advisory_search import _PATH_PRESENCE_READERS
+        from cell_review import sha
+        from named_case_evidence import optional_repository_index_audit
+
+        path,revision,*_=_PATH_PRESENCE_READERS[0]
+        marker=b'EVEOS_REPO_HYGIENE_OK tracked=2 scriptTargets=1 durable=1 ignoreProbes=1 qualificationRoots=1'
+        healthy=marker+b'\n'
+        def capture(raw, *, oid=revision, mode='100644', package_command='node '+path, copies=1, seal=None):
+            owners=f'{mode} blob {oid}\t{path}\0' + f'100644 blob {"e"*40}\tpackage.json\0'
+            scripts={'audit:repo-hygiene':package_command,
+                     'test:guardrails:shared':' && '.join(['npm run --silent audit:repo-hygiene']*copies)}
+            with patch('snapshot.git',side_effect=[owners.encode(),json.dumps(dict(scripts=scripts)).encode(),b'a\0b\0']):
+                return optional_repository_index_audit('repo','head',dict(logSha256=seal or sha(raw)),raw)
+        result=capture(healthy)['repositoryIndexAudit']
+        self.assertEqual(result['entryRevision'],revision)
+        self.assertFalse(result['contentTestEstablished'])
+        for altered in (capture(healthy+healthy),capture(healthy,seal='0'*64),capture(healthy,oid='f'*40),
+                        capture(healthy,mode='100755'),capture(healthy,package_command='unexpected'),
+                        capture(healthy,copies=2),capture(healthy.replace(b'tracked=2',b'tracked=3'))):
+            self.assertEqual(altered,{})
+
     def test_existing_trace_and_document_checks_do_not_promote_coverage(self):
         from types import SimpleNamespace
         from unittest.mock import patch
