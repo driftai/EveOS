@@ -4,7 +4,6 @@ from collections import Counter
 from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
 from tempfile import TemporaryDirectory
-
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
@@ -103,17 +102,19 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
     require(len({row['path'] for row in source_plan})==len(source_plan), 'Duplicate cohort path')
     require(all(row['path'] in by_path and set(row['clauses'])==CLAUSES for row in source_plan),
             'Every cell needs an active path and all ten clauses')
-    populations, policy_paths = None, POLICY
-    runtime = {}
+    populations, policy_paths, runtime = None, POLICY, {}
     if version == ROLE_PLAN:
-        from cohort_populations import EXECUTED_FILE, POLICY as POPULATION_POLICY, Populations
-        populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser,source=source)
+        from cohort_populations import EXECUTED_FILE, POLICY as POPULATION_POLICY, Populations, require_evaluator
+        docs=[json.loads(raw,object_pairs_hook=unique_fields) for _,raw in execution]
+        require(all(isinstance(d,dict) and isinstance(d.get('cells'),list) and 0<len(d['cells'])<=48 for d in docs),
+                'Invalid runtime cell population')
+        paths={r['path'] for d in docs for r in d['cells'] if isinstance(r,dict) and isinstance(r.get('path'),str)}
+        populations = Populations(repo,entries,ledger,exact,by_path,source_plan,flow_parser,source=source,file_uses=paths)
         policy_paths += (POPULATION_POLICY,)
         if execution:
             from runtime_statement_evidence import COLLECTOR, verify_receipts
-            from cohort_populations import require_evaluator
             require_evaluator(repo,exact,COLLECTOR)
-            qualified=[doc for _,raw in execution if (doc:=json.loads(raw))['fixture'].startswith('qualification:')]
+            qualified=[doc for doc in docs if doc['fixture'].startswith('qualification:')]
             if qualified:
                 from qualification_evidence import catalog, parse_report, verify_origin
                 require_evaluator(repo,exact,ADAPTER)
@@ -135,7 +136,6 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
         require(path in by_path and exact[path]['mode'] in ('100644','100755')
                 and criticality in CRITICALITY and text(item.get('role')),
                 'Cohort cell lacks a supported tracked object, role or criticality')
-        require(set(declared)==CLAUSES,'Every cell must address all ten clauses')
         cell = by_path[path]
         clauses = {}
         for kind, proposed in sorted(declared.items()):

@@ -52,10 +52,8 @@ class GenesisContract(unittest.TestCase):
     def scan(self, name='result'):
         with contextlib.redirect_stdout(io.StringIO()):
             return inventory(self.root,'HEAD',self.base/name)
-
     def test_admission_refuses_review_contradicting_deterministic_evidence(self):
         self.check_exact_independent_denominators(deterministic=True)
-
     def test_reviewed_cohort_admits_only_exact_independent_denominators(self):
         self.check_exact_independent_denominators()
 
@@ -217,12 +215,10 @@ class GenesisContract(unittest.TestCase):
         self.git('commit','-qm','Changed reviewed source')
         result=change_report(self.root,'HEAD',packet,scope)
         self.assertEqual((result['gitEvidenceReused'],result['assessmentsReused']),(0,0))
-
     def test_complete_snapshot(self):
         r=self.scan(); self.assertEqual(r['inventoryCount'],10); self.assertTrue(r['inventoryComplete'])
         self.assertEqual(r['commit'],self.git('rev-parse','HEAD').decode().strip())
         self.assertEqual(r['qualification'],'NOT_QUALIFIED'); self.assertIsNone(r['healthScore'])
-
     def test_classification_and_query(self):
         self.scan(); db=self.base/'result/registry.sqlite3'
         self.assertEqual(query(db,'space name',10)[0]['category'],'source-candidate')
@@ -231,13 +227,11 @@ class GenesisContract(unittest.TestCase):
         self.assertEqual(query(db,'large.js',10)[0]['placement'],'external-proposal')
         self.assertEqual(query(db,'%',10),[])
         self.assertEqual(query(db,'untracked',10),[])
-
     def test_duplicate_blobs_not_duplicate_ids(self):
         r=self.scan(); self.assertEqual(len(r['exactSourceBlobDuplicateCandidates']),1)
         self.assertEqual(r['exactSourceBlobDuplicateCandidates'][0]['members'],2)
         rows=query(self.base/'result/registry.sqlite3','tools/demo',10)
         self.assertEqual(len({x['id'] for x in rows}),len(rows))
-
     def test_reproducible_proposals_and_dirty_isolation(self):
         self.scan(); self.write('tools/demo/a.js',b'changed worktree\n'); self.scan('again')
         self.assertEqual(query(self.base/'result/registry.sqlite3','',100),query(self.base/'again/registry.sqlite3','',100))
@@ -386,6 +380,17 @@ A paragraph before an apparent definition
                          [('docs/README.md','PASS'),('docs/Document appendix.md','PASS'),('docs/Missing appendix.md','FAIL'),
                           ('docs/Document appendix.md','PASS'),('Ignored appendix.md','FAIL'),('docs/README.md','PASS')])
 
+    def test_native_file_use_does_not_activate_held_dead_code(self):
+        from unittest.mock import patch
+        from cohort_populations import EXECUTED_FILE, Populations, UNESTABLISHED
+        from types import SimpleNamespace
+        hold=dict(applicability='undetermined',method=UNESTABLISHED)
+        plan=[dict(path='a.py',clauses={'dead-code':hold,'dead-file':{'method':EXECUTED_FILE}})]
+        with patch('cohort_populations.measure_review_scopes',return_value={'one':{}}) as measure:
+            pops=Populations(None,[],{}, {},{'a.py':{'id':'one'}},plan,None,source=SimpleNamespace(verify_policy=lambda _:None),file_uses={'a.py'})
+            self.assertEqual(measure.call_args.args[3]['scopes'],[{'id':'one','basis':True}])
+            self.assertIn('populationHold',pops.build('a.py','one','dead-code',hold,()))
+            self.assertEqual(pops.build('a.py','one','dead-file',plan[0]['clauses']['dead-file'],())['unit'],EXECUTED_FILE)
     def test_scorecard_counts_exact_policy_evidence_but_leaves_admission_held(self):
         import json
         from cell_review import canonical

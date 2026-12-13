@@ -158,13 +158,13 @@ def bound_boolean_observation(repo, obj, names):
 
 
 class Populations:
-    def __init__(self, repo, entries, ledger, exact, by_path, cells, parser, *, source=None):
+    def __init__(self, repo, entries, ledger, exact, by_path, cells, parser, *, source=None, file_uses=()):
         if source:
             source.verify_policy(POLICY)
         else:
             require_evaluator(repo,exact,POLICY)
         requests = [dict(id=by_path[item['path']]['id'], basis=True) for item in cells
-                    if uses_statements(item['path'], item['clauses']['dead-code'])]
+                    if uses_statements(item['path'], item['clauses']['dead-code']) or (item['path'] in file_uses and item['clauses']['dead-file'].get('method')==EXECUTED_FILE)]
         self.measured = measure_review_scopes(repo, entries, ledger, dict(scopes=requests), parser)
         self.repo, self.entries, self.exact = repo, entries, exact
         self.source = source
@@ -180,7 +180,7 @@ class Populations:
                 return dict(unit='registered-data-exclusion',units=[],observations={},dependencies=registered_route_premises(self.exact),
                             semantics='The verified JSON declares routes. Referenced scripts own execution.')
             return documented_exclusion_population(self.repo,self.source.ledger['commit'],path,self.exact)
-        method = STATEMENTS if kind == 'dead-code' and cid in self.measured else proposed.get('method', UNESTABLISHED)
+        method = STATEMENTS if kind == 'dead-code' and uses_statements(path,proposed) else proposed.get('method', UNESTABLISHED)
         if method == STATEMENTS:
             require(kind == 'dead-code' and cid in self.measured, 'Statement population unavailable for this cell')
             return self.statements(cid)
