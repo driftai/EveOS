@@ -60,7 +60,7 @@ _CATALOG_FIELDS = {
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
-    'tools/dex/qualification_evidence.py':'d1fd2aa89f3c72fe8ffadece90ebc04961a7280e',
+    'tools/dex/qualification_evidence.py':'aefa701fea9f573a3af4442b21784fa1bbe370f2',
     'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
 }
 ROW_FIELDS = {

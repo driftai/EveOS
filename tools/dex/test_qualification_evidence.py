@@ -11,7 +11,6 @@ from advisory_reviews import qualified_remediation
 from qualification_evidence import acquisition, capture_rows, contract_observations, parse_report, replay_events, verify_origin
 from runtime_statement_evidence import COLLECTOR, SCHEMA, verify_receipts
 
-
 class QualificationEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.ledger=dict(commit='1'*40,tree='2'*40,records=[dict(path='subject.py',id='row',oid='3'*40,state='active')])
@@ -50,7 +49,10 @@ class QualificationEvidenceTests(unittest.TestCase):
         with patch('qualification_evidence.git',return_value=self.manifest):
             accepted=parse_report(Path('.'),self.ledger,canonical(report))
             self.assertEqual(verify_origin(doc,accepted,{'sample':self.policy}),'sample')
-            for changes in ({'execution':'reused'},{'qualificationNpmScript':'smoke:other'},{'status':'FAIL'},{'exitCode':False},{'exitCode':0.0}):
+            controls=({'execution':'reused'}, {'qualificationNpmScript':'smoke:other'}, {'status':'FAIL'},
+                      {'exitCode':False}, {'exitCode':0.0}, {'qualificationObservationMarkers':['OTHER_PASS']},
+                      {'qualificationCaptures':[dict(fixture='sample',sha256='d'*64)]})
+            for changes in controls:
                 with self.subTest(changes=changes):
                     wrong=dict(report,gates=[dict(passed,**changes)])
                     with self.assertRaisesRegex(ValueError,'exact passing gate'):
@@ -237,7 +239,6 @@ class QualificationEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'must exercise'):
                     qualified_remediation(Path('.'),view,root,repair,[{'path':'wrong.py'}])
 
-
 class QualificationUseDeclarationsTests(unittest.TestCase):
     def test_operator_recipes_require_exact_target_near_same_section_link(self):
         from role_obligations import operator_invocations
@@ -314,7 +315,6 @@ class QualificationUseDeclarationsTests(unittest.TestCase):
         self.assertEqual(witness['gateCommands'],{})
         self.assertNotIn(CAPTURE,witness['bindings'])
         self.assertEqual(declared_file_uses(repo,commit,entries),uses)
-
 
 class ProducerSensitivityBindingTests(unittest.TestCase):
     def test_report_bytes_setup_failure_and_revision_are_separate_boundaries(self):
