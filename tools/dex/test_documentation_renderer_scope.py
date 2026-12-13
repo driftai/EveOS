@@ -18,8 +18,8 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         from uuid import uuid4
 
         fixture = test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         source = Path(__file__).resolve().parents[2]
         for name in (*POLICY, POPULATION_POLICY):
             fixture.write(name, (source/name).read_bytes())
@@ -59,8 +59,8 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         from cohort_packet import change_report
 
         fixture=test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         path='docs/README.md'
         base,_,entries=snapshot(fixture.root)
         objects={item.path:dict(oid=item.oid,mode=item.mode) for item in entries}
@@ -95,8 +95,8 @@ class MarkdownRendererScopeTest(unittest.TestCase):
         from cohort_packet import change_report
 
         fixture=test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         guide,path='docs/index.md','docs/README.md'
         evaluators=('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py')
         for evaluator in evaluators:
@@ -335,8 +335,8 @@ class FragmentEvidenceTest(unittest.TestCase):
         from scorecard import SIZE_POLICY, run
 
         fixture=test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         fixture.write('docs/usage.md',b'# Usage\n\n[Jump](#usage)\n')
         fixture.write(SIZE_POLICY,(Path(__file__).resolve().parents[2]/SIZE_POLICY).read_bytes())
         fixture.git('add','docs/usage.md',SIZE_POLICY)
@@ -377,8 +377,8 @@ class FragmentEvidenceTest(unittest.TestCase):
 
     def test_tracked_targets_keep_file_and_anchor_results_separate(self):
         fixture=test_dex.GenesisContract()
-        fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
         fixture.write('docs/target.md',('''# Start
 # Start
 # Θ

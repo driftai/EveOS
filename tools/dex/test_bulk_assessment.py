@@ -5,10 +5,12 @@ from pathlib import Path
 import json
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from bulk_assessment import advance, apply
+from bulk_methods import group_index, project
 from cell_registry import SCHEMA
 from cell_review import canonical, sha
 from documentation_observations import UNIT
@@ -54,7 +56,6 @@ class IndependentAdverseProjectionTests(unittest.TestCase):
 
 class BulkAssessmentTest(unittest.TestCase):
     def test_presence_hints_require_the_verified_scorecard_lifecycle_scope(self):
-        from types import SimpleNamespace
         from advisory import cohort_presence_inputs
         view=SimpleNamespace(rows={'cell':dict(path='restored.py'),'other':dict(path='other.py')})
         proof=dict(comparisonScope='VERIFIED_LINEAR_REPLAY',oldLedgerSha256='prior',newLedgerSha256='tip',
@@ -66,7 +67,6 @@ class BulkAssessmentTest(unittest.TestCase):
             cohort_presence_inputs(view,proof,'older','tip')
 
     def test_staged_receipt_only_and_assessment_only_dependencies_reopen_different_premises(self):
-        from types import SimpleNamespace
         from advisory import cohort_reassessment_inputs, include_historical_cohort_dependencies
         cell=dict(id='resolver',path='resolver.py',clauses={'dead-code':dict(observations={
             'statement-1':dict(runtimeWitnesses=[dict(receiptSha256='receipt')])})})
@@ -100,7 +100,6 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertFalse(preview('catalog.json')['historicalCohortProvenanceUnavailable'])
 
     def test_staged_owner_change_selects_only_the_unchanged_predecessor(self):
-        from types import SimpleNamespace
         from index_admission import include_historical_contract_peers
         active=[(k,k+'.js','oid','100644') for k in ('old','new','unrelated')]
         route=dict(id='route',kind='guarded-owner-route',status='INVESTIGATE',members=['old','new'],
@@ -120,7 +119,6 @@ class BulkAssessmentTest(unittest.TestCase):
 
     def test_guarded_written_owner_route_is_a_predecessor_only_candidate(self):
         import os
-        from types import SimpleNamespace
         from advisory import candidates
         from advisory_source import SourceInventory
         from producer_methods import ProducerMethods
@@ -139,7 +137,6 @@ class BulkAssessmentTest(unittest.TestCase):
         route,=[group for group in groups if group['kind']=='guarded-owner-route']
         self.assertEqual(route['members'],['old.js','new.js'])
         self.assertTrue(route['ownerRoute']['hasExplicitFallback'])
-        from bulk_methods import group_index, project
         indexed=group_index(dict(groups=groups),rows.keys())
         self.assertNotIn('outdated-code',indexed['new.js'])
         result=project(dict(path='old.js',category='unclassified',advisory=dict(populations={},deprecationLines=[2])),
@@ -161,7 +158,7 @@ class BulkAssessmentTest(unittest.TestCase):
         ambiguous['ambiguous.js']=ambiguous['new.js']
         self.assertFalse(any(g['kind']=='guarded-owner-route' for g in candidates(rows,ambiguous,{'groups':[]})[0]))
 
-    def setUp(self):
+    def prepare_bulk_fixture(self):
         temp = TemporaryDirectory(prefix='dex-bulk-test-')
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -172,8 +169,7 @@ class BulkAssessmentTest(unittest.TestCase):
         self.scorecard = root/'scorecard'
         self.scorecard.mkdir()
         commit,tree,ledger = 'a'*40,'b'*40,'e'*64
-        cells = []
-        score_rows = []
+        cells, score_rows = [], []
         for identity,category,population in (
             ('a','source-candidate',{'registered-functional-use':{'unknown':1},
                                      'first-party-line-policy':{'beneficial':1}}),
@@ -210,6 +206,7 @@ class BulkAssessmentTest(unittest.TestCase):
         return apply(self.repo,'HEAD',self.source,self.registry_pin,self.scorecard,self.score_pin,self.output,**options)
 
     def test_exact_cartesian_census_resume_and_bounds(self):
+        self.prepare_bulk_fixture()
         partial = self.run_bulk(batch_size=1,max_batches=1)
         self.assertEqual((partial['obligations'],partial['processedCells'],partial['complete']),(30,1,False))
         self.assertEqual(partial['clauses']['structural-hygiene']['producer'],{'READY_FOR_REVIEW':1,'UNASSESSED':2})
@@ -241,7 +238,6 @@ class BulkAssessmentTest(unittest.TestCase):
 
     def test_parsed_without_a_peer_is_not_a_dup_code_candidate(self):
         from advisory import clause_coverage
-        from bulk_methods import group_index,project
         def row(cell,peers):
             return dict(id=cell,category='unclassified',advisory=dict(populations={},
                 definitionOverlap=dict(eligible=3,withExactPeer=peers)))
@@ -305,7 +301,6 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(completion_signal_observation({'refused':row(None,False,True)},same_operation=True)['state'],'UNKNOWN')
 
     def test_signal_candidate_witness_reopens_only_changed_observations(self):
-        from bulk_methods import group_index,project
         ids={'a','b','c'}
         stable=dict(kind='boolean-signal-contract',id='stable-signal',members=['a','b'],
                     signalSites=[dict(cell='a',role='write',line=1),dict(cell='b',role='compare',line=5)])
@@ -325,6 +320,7 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(result(previous,'c'),result(current,'c'))
 
     def test_unresolved_producer_packet_does_not_suppress_bulk_evidence(self):
+        self.prepare_bulk_fixture()
         with closing(sqlite3.connect(self.source)) as db, db:
             db.executemany('INSERT INTO producer_assessments VALUES (?,?,?,?,?,?,?,?,?)',[
                 ('b',clause,'UNRESOLVED',clause,'scope','partial-packet',None,'manual',1)
@@ -341,6 +337,7 @@ class BulkAssessmentTest(unittest.TestCase):
             'test-vitality':('UNRESOLVED','UNRESOLVED',0,'partial-packet')})
 
     def test_file_use_candidate_never_represents_execution_or_displaces_producer(self):
+        self.prepare_bulk_fixture()
         path,revision='a.md','c'*40
         proof=dict(state='REGISTERED_NOT_EXECUTION',path=path,revision=revision,fixture='demo',role='declared-source')
         with patch('bulk_assessment.declared_file_uses',return_value={path:[proof,dict(proof,fixture='other')]}):
@@ -361,6 +358,7 @@ class BulkAssessmentTest(unittest.TestCase):
                     self.run_bulk()
 
     def test_backlink_witnesses_require_both_revisions_and_deduplicate_sources(self):
+        self.prepare_bulk_fixture()
         artifact='documentation-file-links.json'
         revision='c'*40
         valid=dict(line=12,destination='c.js',result='PASS',targetRevision=revision)
@@ -398,6 +396,7 @@ class BulkAssessmentTest(unittest.TestCase):
             sources=[dict(cell='a',path='a.md',revision=revision,line=3)]))
 
     def test_concurrent_batches_advance_the_shared_cursor_once(self):
+        self.prepare_bulk_fixture()
         with ThreadPoolExecutor(max_workers=2) as workers:
             futures=[workers.submit(self.run_bulk,batch_size=1) for _ in range(2)]
             reports=[task.result(timeout=15) for task in futures]
@@ -405,6 +404,7 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertTrue(all(report['complete'] for report in reports))
 
     def test_wrong_input_pins_and_changed_working_rows_fail_closed(self):
+        self.prepare_bulk_fixture()
         pin,self.score_pin = self.score_pin,'0'*64
         with self.assertRaisesRegex(ValueError,'Bulk input digest'):
             self.run_bulk()
@@ -419,6 +419,7 @@ class BulkAssessmentTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT processed_cells FROM bulk_checkpoint').fetchone()[0],1)
 
     def test_batch_failure_rolls_back_cursor_and_witnesses(self):
+        self.prepare_bulk_fixture()
         self.run_bulk(batch_size=1,max_batches=1)
         with closing(sqlite3.connect(self.output)) as db, db:
             initial=db.execute('SELECT count(*) FROM bulk_witnesses').fetchone()
