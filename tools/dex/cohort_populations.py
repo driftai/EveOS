@@ -8,7 +8,7 @@ from documentation_observations import observations as documentation_observation
 from cell_review_policy import ROUTE_DATA_EXCLUSION, documented_exclusion_population, excludes_executable_scope, registered_route_premises
 from js_measurement import EXTENSIONS
 from review_pack_measurement import ANALYZER_FILES, MAX_UNITS, measure_review_scopes
-from snapshot import PopulationEvaluatorUnavailable, git, require_evaluator
+from snapshot import git
 from markdown_reference_evidence import attach_boot_guide
 POLICY = 'tools/dex/cohort_populations.py'
 STATEMENTS = 'direct-suite-statement-sites'
@@ -33,6 +33,23 @@ FRAGMENT_POLICY = 'tools/dex/markdown_fragments.py'
 STATEMENT_PATHS = tuple('tools/dex/'+name for name in ANALYZER_FILES)
 
 
+class PopulationEvaluatorUnavailable(ValueError):
+    """The requested evaluator is not available as the exact local source."""
+def bind_evaluator(name, committed):
+    local = Path(__file__).resolve().parents[2]/name
+    try:
+        actual = local.read_bytes()
+    except FileNotFoundError as error:
+        raise PopulationEvaluatorUnavailable('Local population evaluator missing: '+name) from error
+    if actual.replace(b'\r\n', b'\n') != committed.replace(b'\r\n', b'\n'):
+        raise PopulationEvaluatorUnavailable('Population evaluator differs from the committed tree: '+name)
+    return local
+
+def require_evaluator(repo, exact, name):
+    obj = exact.get(name)
+    if not obj or obj['mode'] != '100644':
+        raise PopulationEvaluatorUnavailable('Population evaluator missing: '+name)
+    return bind_evaluator(name, git(repo, 'cat-file', 'blob', obj['oid']))
 def storage_inventory(repo, exact):
     evaluator = require_evaluator(repo, exact, ROUTE_POLICY)
     spec = spec_from_file_location('dex_cohort_fixture_inputs', evaluator)

@@ -56,7 +56,12 @@ class StatementBatchTest(unittest.TestCase):
         from dataclasses import replace
         from pathlib import Path
         from unittest.mock import patch
-        from snapshot import PopulationEvaluatorUnavailable, batch_blobs, require_evaluators, snapshot
+        from snapshot import batch_blobs, bind_evaluator_blobs, snapshot
+        from cohort_populations import PopulationEvaluatorUnavailable, bind_evaluator, require_evaluator
+
+        def require_evaluators(repo,entries,names):
+            return bind_evaluator_blobs(repo,entries,names,bind=bind_evaluator,
+                                        required_error=PopulationEvaluatorUnavailable)
         from test_dex import GenesisContract
 
         fixture = GenesisContract('test_complete_snapshot')
@@ -69,6 +74,10 @@ class StatementBatchTest(unittest.TestCase):
         fixture.git('add',source,other)
         fixture.git('commit','-qm','Pinned evaluator inputs')
         _,_,entries=snapshot(fixture.root)
+        exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
+        self.assertEqual(require_evaluator(fixture.root,exact,source),installed/source)
+        from advisory import METHODS
+        self.assertIn('cohort_populations.py',METHODS)
         with patch('snapshot.batch_blobs',wraps=batch_blobs) as reads:
             self.assertEqual(require_evaluators(fixture.root,entries,(source,other)),(installed/source,installed/other))
         self.assertEqual(reads.call_count,1)

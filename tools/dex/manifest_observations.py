@@ -32,7 +32,6 @@ READERS = {
 FLAG_INITIALIZER = ('(function () {','window.EveModuleManifestParts.scraperPartsReady = true;','})();')
 INERT_SCRIPT_PARENTS = frozenset({'template','noscript','textarea','title','xmp','iframe','noembed','noframes','plaintext'})
 
-
 class ScriptSources(HTMLParser):
     def __init__(self, lines):
         super().__init__()
@@ -392,11 +391,9 @@ def checked_relationships(data, known, objects, count):
                 graphSha256=digest([[p,objects[p],refs] for p,refs in sorted(graph)]),
                 checked=sum(d['checked'] for d in declarations),skipped=0)
 
-
 def bound_asset_audit_inputs(objects, *, command):
     return next((pins for pins in (BOUND_AUDITS if command else (AUDIT_INPUTS,))
                  if all(objects.get(p)==oid for p,oid in pins.items())),None)
-
 def asset_audit_receipt(repo, head, report_path, guard):
     """Only called after verified affected selection, on the installed clean snapshot."""
     import os

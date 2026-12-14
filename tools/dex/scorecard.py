@@ -298,10 +298,12 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if advisory:
         from advisory import METHODS, receipt_ids
         from advisory_source import SourceInventory
-        from snapshot import require_evaluators
+        from cohort_populations import PopulationEvaluatorUnavailable, bind_evaluator
+        from snapshot import bind_evaluator_blobs
         from runtime_statement_evidence import read_receipts
         receipts=read_receipts(runtime_paths)
-        require_evaluators(repo,entries,('tools/dex/'+name for name in METHODS))
+        bind_evaluator_blobs(repo,entries,('tools/dex/'+name for name in METHODS),
+                             bind=bind_evaluator,required_error=PopulationEvaluatorUnavailable)
         with SourceInventory(parser,receipt_ids(receipts)) as source:
             graph,assets=build_enriched(repo,ledger,observe=source.observe)
     else:
