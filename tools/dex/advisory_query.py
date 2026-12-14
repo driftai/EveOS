@@ -8,7 +8,7 @@ from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
 from named_case_evidence import native_contract_changes
-from snapshot import git, snapshot, review_spans, span_digest
+from snapshot import commit_coordinates, git, snapshot, review_spans, span_digest
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
 
@@ -29,8 +29,7 @@ class View:
         require(pin is None or sha(raw)==pin,'Advisory scorecard summary digest differs')
         self.summary=json.loads(raw,object_pairs_hook=unique_fields)
         require(self.summary.get('advisory',{}).get('schema')=='eveos.dex.advisory.v1','Scorecard has no advisory evidence')
-        self.commit=git(repo,'rev-parse','--verify',ref+'^{commit}').decode().strip()
-        self.tree=git(repo,'rev-parse',self.commit+'^{tree}').decode().strip()
+        self.commit,self.tree=commit_coordinates(repo,ref)
         require((self.commit,self.tree)==(self.summary['commit'],self.summary['tree']),'Advisory scorecard is stale for this ref')
         self.scorecard_sha256=sha(raw)
         self.rows={}

@@ -300,8 +300,6 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(counts['parent'],scope_bounds(rows[cid] for cid in scopes['parent']))
         self.assertEqual(counts['empty'],{})
         self.assertEqual(result['repository']['first-party-line-policy']['eligible'],3)
-
-
 class AdvisorySnapshotTests(unittest.TestCase):
     def setUp(self):
         directory=tempfile.TemporaryDirectory()
@@ -347,7 +345,9 @@ class AdvisorySnapshotTests(unittest.TestCase):
         return directory,sha(summary)
 
     def test_queries_reuse_identity_and_peer_birth_without_import(self):
-        old=View(self.repo,self.old,*self.fixture(self.old,('scheduler','consumer')))
+        old_args=self.repo,self.old,*self.fixture(self.old,('scheduler','consumer'))
+        with patch('snapshot.git',wraps=git) as reads: old=View(*old_args)
+        self.assertEqual([call.args[1] for call in reads.call_args_list],['show'])
         new=View(self.repo,self.new,*self.fixture(self.new,('scheduler','consumer','peer'),peer=True))
         self.assertEqual(new.search('Where is playback restored?',context='Queue')['results'][0]['id'],'scheduler')
         profile=new.profile('fixture/scheduler.js',6)

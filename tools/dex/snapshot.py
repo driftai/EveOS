@@ -23,7 +23,8 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], env=env)
 
 
-def snapshot(root, ref='HEAD', *, with_parents=False):
+def commit_coordinates(root, ref='HEAD', *, with_parents=False):
+    """Resolve exact commit metadata without enumerating the inventory."""
     # Git show can accept a revision set with one result. Optimize only plain single-reference syntax.
     if '..' not in ref and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]*(?:[~^][0-9]*)*',ref):
         fmt = '--format=format:%H%x00%T' + ('%x00%P' if with_parents else '')
@@ -41,6 +42,11 @@ def snapshot(root, ref='HEAD', *, with_parents=False):
     parents=fields[2].split() if with_parents else None
     if parents is not None and not all(re.fullmatch(oid,parent) for parent in parents):
         raise ValueError('Invalid commit parent object')
+    return (commit,tree,parents) if with_parents else (commit,tree)
+
+
+def snapshot(root, ref='HEAD', *, with_parents=False):
+    commit,tree,*parents=commit_coordinates(root,ref,with_parents=with_parents)
     rows = []
     for line in git(root, 'ls-tree', '-r', '-z', '-l', commit).split(b'\0'):
         if not line:
@@ -52,7 +58,7 @@ def snapshot(root, ref='HEAD', *, with_parents=False):
     if len({x.path for x in rows}) != len(rows):
         raise ValueError('Duplicate snapshot path')
     result = commit, tree, sorted(rows, key=lambda e: e.path)
-    return (*result, parents) if with_parents else result
+    return (*result, *parents) if with_parents else result
 
 
 def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False, prefix_lines=32):
