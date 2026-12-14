@@ -93,8 +93,13 @@ function evaluateMainManifest(onEvaluated) {
 
     const evaluate = relativePath => {
         const bytes = fs.readFileSync(absolute(relativePath));
+        const before = context.window.EveModuleManifestScriptChunks?.length ?? 0;
         new vm.Script(bytes.toString('utf8'), { filename: relativePath }).runInContext(context);
-        if (onEvaluated) onEvaluated(relativePath, bytes);
+        if (onEvaluated) {
+            const chunks = context.window.EveModuleManifestScriptChunks;
+            const chunk = Array.isArray(chunks) && chunks.length === before + 1 ? chunks[before] : null;
+            onEvaluated(relativePath, bytes, chunk);
+        }
     };
     for (const name of parts) {
         evaluate(`js/config/manifest/scripts.parts/${name}`);

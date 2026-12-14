@@ -313,12 +313,14 @@ QUAL_MANIFEST = 'tools/qualification/eveos_qualification_manifest.py'
 STRICT_LANDED_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'f2e028b6efeb5510efe53dcffb545db042ca99bd'}
 STRICT_BATCH_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',
     'tools/qualification/eveos_named_unittest.py':'8e6895bc381686635644c1e24f8cdfe93422324e'}
-VM_AUDITS = (NAMED_VM_INPUTS,COMMAND_VM_INPUTS,STRICT_LANDED_VM,STRICT_BATCH_VM)
+BOOT_PREREQUISITE_VM = {**STRICT_BATCH_VM,
+    'tools/audit/runtime-asset-graph.js':'73ecb796e33a3a4d7ef1f29f2ff66cb58b9145f0',
+    'tools/audit/sync-runtime-asset-versions.js':'1fde3b8228274dcc740dc40a911d418fe6088a9c'}
+VM_AUDITS = (NAMED_VM_INPUTS,COMMAND_VM_INPUTS,STRICT_LANDED_VM,STRICT_BATCH_VM,BOOT_PREREQUISITE_VM)
 BOUND_AUDITS = (*VM_AUDITS,COMMAND_INPUTS)
 VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
 VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
 VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
-
 
 def checked_vm_evaluation(raw, objects, page):
     from cell_review import require
@@ -356,7 +358,6 @@ const rows = paths.map(p => [p, a.collectAssetLiterals(a.read(p)).map(l =>
 process.stdout.write(JSON.stringify({graph:[...graph], reachable:[...reachable], rows}));
 """
 
-
 def sealed_asset_count(raw, digest):
     from cell_review import require, sha
     require(sha(raw)==digest, 'Shared guardrails log digest differs')
@@ -364,7 +365,6 @@ def sealed_asset_count(raw, digest):
     match=len(markers)==1 and re.fullmatch(rb'RUNTIME_ASSET_VERSIONS_OK \(([1-9][0-9]{0,7}) assets checked\)',markers[0])
     require(match,'Expected one exact asset-version success marker')
     return int(match[1])
-
 
 def checked_relationships(data, known, objects, count):
     from pathlib import PurePosixPath

@@ -9,7 +9,8 @@ const {
     buildReachabilityGraph,
     collectAssetLiterals,
     read,
-    resolveReference
+    resolveReference,
+    stripQuery
 } = require('./runtime-asset-graph');
 
 const WRITE = process.argv.includes('--write');
@@ -178,6 +179,13 @@ function calculate(onManifestEvaluated) {
     return { transformed, stale };
 }
 
+// These two critical boot dependents return without registering if their initializer
+// has not run. Check their declared chunk edges, not the order of independent scripts.
+const BOOT_PREREQUISITES = [
+    ['02-dashboard-categories.js', 'js/modules/ui/dashboard/categories/folder-view-v2.scope', 'links'],
+    ['09-api-search.js', 'js/modules/features/api-search/api-cache', 'storage']
+];
+
 function main() {
     if (WRITE) {
         const touched = new Set();
@@ -208,10 +216,25 @@ function main() {
     }
 
     const vm = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' ? [] : null;
-    const { transformed, stale } = calculate(vm && ((name, bytes) => {
-        if (vm.length <= 64) vm.push([name, crypto.createHash('sha1')
+    const bootChunks = new Map();
+    const { transformed, stale } = calculate((name, bytes, chunk) => {
+        if (Array.isArray(chunk)) bootChunks.set(name, Array.from(chunk, stripQuery));
+        if (vm && vm.length <= 64) vm.push([name, crypto.createHash('sha1')
             .update(`blob ${bytes.length}\0`).update(bytes).digest('hex')]);
-    }));
+    });
+    const brokenBootEdges = BOOT_PREREQUISITES.filter(([owner, prefix, dependent]) => {
+        const scripts = bootChunks.get('js/config/manifest/scripts.parts/' + owner) || [];
+        const before = prefix + '.shared.js', after = prefix + '.' + dependent + '.js';
+        const left = scripts.indexOf(before), right = scripts.indexOf(after);
+        return left < 0 || right <= left || scripts.lastIndexOf(before) !== left || scripts.lastIndexOf(after) !== right;
+    });
+    if (brokenBootEdges.length) {
+        for (const [owner, prefix, dependent] of brokenBootEdges) {
+            console.error('Runtime boot prerequisite: ' + owner + ' must declare '
+                + prefix + '.shared.js once before ' + prefix + '.' + dependent + '.js.');
+        }
+        return 1;
+    }
     if (stale.length) {
         console.error('Runtime asset versions are stale:');
         stale.forEach((relativePath) => console.error(`- ${relativePath}`));
