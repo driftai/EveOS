@@ -1,4 +1,4 @@
-"""Read only immutable Git objects. No worktree contents or ignored data."""
+"""Read immutable Git objects and bind installed evaluator source to exact blobs."""
 from __future__ import annotations
 
 import os
