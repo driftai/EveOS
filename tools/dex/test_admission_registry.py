@@ -54,7 +54,6 @@ def signed_registry_fixture(root, result, contents, *, registration=register):
 
 
 class AdmissionRegistryTest(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH is unavailable')
     def test_current_and_historical_packet_receipt_boundary(self):
         from cohort_packet import packet_receipts
         from cell_review import sha
@@ -80,6 +79,7 @@ class AdmissionRegistryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'digest mismatch'):
                 packet_receipts(root,dict(executionReceipts=pins))
 
+    @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH is unavailable')
     def test_role_keys_and_exact_signed_artifacts(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()

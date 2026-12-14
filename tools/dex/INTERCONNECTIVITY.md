@@ -104,10 +104,15 @@ For Python, build a fresh advisory scorecard with Python 3.12 and the exact draf
 
 Read cell.advisory.pythonStatementOverlap via advisory-cell with a Python path.
 The method compares three adjacent assignment, expression, assertion, delete, raise or
-return statements in a single suite, with at least 30 AST nodes in total. Literal-only
+return statements in a single suite, with at least 30 AST nodes in total. Standalone AST constant
 expression statements break the sequence. Positions use one-based lines and zero-based
 UTF-8 byte offsets with exclusive end columns. Names, literals and operand order matter.
 A window counts once even with many peers. Overlapping windows count separately.
 Up to eight distinct matching shapes show one site and one other cell per shape.
 Tests and sources stay separate. Missing or older observations remain unknown.
 Neither a match nor a zero count establishes behavioral equivalence or a clause result.
+
+Scorecard construction shares the graph's eligible text with asset discovery within
+one invocation. The asset budget still counts logical bytes for each path. A separate
+discovery read covers eligible assets omitted from the graph scan. Identical blobs
+retain path-specific resolution. Standalone graph enrichment still reads from Git.

@@ -355,7 +355,7 @@ class DeclarationPeerReview(unittest.TestCase):
         result=view.declaration_peer_review('one',0)
         self.assertEqual(result['missingDefinitionStates'],{'aggregate-budget-metadata-only':1})
         view.nodes['alpha']['coverage']='aggregate-budget-metadata-only'
-        with patch('snapshot._batch',side_effect=AssertionError('unexpected source read')):
+        with patch('snapshot.batch_blobs',side_effect=AssertionError('unexpected source read')):
             with self.assertRaisesRegex(ValueError,'eligible source'):
                 view.declaration_peer_review('one',1)
         path='CredentialDemo.js'
@@ -382,5 +382,45 @@ class DeclarationPeerReview(unittest.TestCase):
         self.assertEqual(view.declaration_peer_review('one',1)['state'],'ROUTE_BINDINGS_UNAVAILABLE')
         self.view.group_membership['alpha'][0]['definitions'].pop()
         self.assertEqual(self.view.declaration_peer_review('one',1)['state'],'PEER_MEMBERSHIP_UNAVAILABLE')
+
+
+    def test_asset_observation_reuses_only_the_same_graph_and_preserves_separate_budgets(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+        from awareness import build_graph
+        from discovery import build_enriched, enrich
+        from ledger import seed
+        from snapshot import git, batch_blobs
+        from test_discovery import DiscoveryTests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            DiscoveryTests().fixture(root)
+            for owner in ('a','b'):
+                folder=root/'js'/owner
+                folder.mkdir(parents=True)
+                (folder/'module.js').write_bytes(b'const local = "./sibling.js";')
+                (folder/'sibling.js').write_bytes(b'// file')
+            git(root,'add','js')
+            git(root,'commit','-qm','Equal bodies resolve relative to their owner')
+            commit,tree,entries=snapshot(root)
+            draft=seed(commit,tree,entries,{e.path:str(uuid4()) for e in entries})
+            (root/'index.html').write_bytes(b'unrelated')
+            expected=enrich(root,build_graph(root,commit,draft,None))
+            seen=[]
+            with patch('discovery.batch_blobs',side_effect=AssertionError('redundant asset pass')):
+                actual=build_enriched(root,draft,observe=lambda _,e,*args:seen.append(e.path))
+            self.assertEqual(actual,expected)
+            self.assertIn('js/a/module.js',seen)
+            self.assertNotIn('secret.json',seen)
+            with patch('awareness.BUDGET',0),patch('discovery.batch_blobs',wraps=batch_blobs) as fallback:
+                limited=build_enriched(root,draft)
+                fallback.assert_called_once()
+                self.assertEqual(limited,enrich(root,build_graph(root,commit,draft,None)))
+                self.assertEqual(limited[1]['candidates'],expected[1]['candidates'])
+            with patch('discovery.BUDGET',0):
+                empty=build_enriched(root,draft)
+                self.assertFalse(empty[1]['candidates'])
+                self.assertEqual(empty[1]['bytesRead'],0)
 
 if __name__=='__main__':unittest.main(verbosity=2)

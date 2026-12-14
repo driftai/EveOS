@@ -59,7 +59,7 @@ def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False, prefi
         lines = text.splitlines()
         count = data.count(b'\n') + int(bool(data) and not data.endswith(b'\n')) if physical_lines else len(lines)
         return lines[:prefix_lines], count
-    return _batch(root, entries, limit, prefix)
+    return batch_blobs(root, entries, limit, prefix)
 
 
 def span_digest(lines, start, end):
@@ -90,10 +90,10 @@ def review_spans(root, resolve_entry, examples):
         for start, end, item in requests[entry.oid]:
             item['spanSha256'] = span_digest(lines, start, end)
     if selected:
-        _batch(root, selected.values(), 1024*1024, bind)
+        batch_blobs(root, selected.values(), 1024*1024, bind)
 
 
-def _batch(root, entries, limit, transform):
+def batch_blobs(root, entries, limit, transform):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
     result = {}

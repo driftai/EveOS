@@ -7,9 +7,8 @@ import subprocess
 import sys
 from advisory_health import independent_scopes, independent_adverse_work_queue
 from assessment import assess as assess_candidates
-from awareness import build_graph
 from cell_review import CLAUSES, canonical, read_bounded, require, sha, unique_fields
-from discovery import enrich
+from discovery import build_enriched
 from documentation_observations import observations as documentation_observations
 from interconnectivity import build as build_contexts, context_index
 from invalidation import plan
@@ -306,17 +305,16 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         for name in METHODS:
             require_evaluator(repo,exact,'tools/dex/'+name)
         with SourceInventory(parser,receipt_ids(receipts)) as source:
-            raw_graph=build_graph(repo,ledger['commit'],ledger,None,observe=source.observe)
+            graph,assets=build_enriched(repo,ledger,observe=source.observe)
     else:
-        raw_graph=build_graph(repo,ledger['commit'],ledger,None)
-    graph,assets=enrich(repo,raw_graph)
+        graph,assets=build_enriched(repo,ledger)
     context = build_contexts(graph)
     impacts=predecessor=None
     if prior:
         if prior_scorecard_binding:
             from advisory import predecessor_view
             predecessor=predecessor_view(repo,prior,prior_hash,*prior_scorecard_binding)
-        graphs=(predecessor.graph if predecessor else enrich(repo,build_graph(repo,prior['commit'],prior,None))[0],graph)
+        graphs=(predecessor.graph if predecessor else build_enriched(repo,prior)[0],graph)
         if prior_merge:
             from ledger_branch_replay import scorecard_merge_impact
             impacts=scorecard_merge_impact(repo,prior_merge,prior_path,prior_hash,ledger_hash,graphs)
