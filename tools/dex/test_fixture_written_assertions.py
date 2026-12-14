@@ -31,7 +31,6 @@ class FixtureWrittenAssertions(unittest.TestCase):
         with patch('snapshot.git') as read:
             self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
             read.assert_not_called()
-
     def test_boot_audit_remains_one_shared_version_check_not_boot_protection(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -62,7 +61,6 @@ class FixtureWrittenAssertions(unittest.TestCase):
                       dict(audit,declarations=[declaration,declaration]),
                       dict(audit,declarations=[dict(declaration,revision='f'*40)])):
             self.assertEqual(project(wrong)['bootDeclaration']['state'],'NO_BOUND_SHARED_VERSION_AUDIT')
-
     def test_index_audit_requires_unique_sealed_marker_exact_owner_and_route(self):
         import json
         from unittest.mock import patch
@@ -86,7 +84,6 @@ class FixtureWrittenAssertions(unittest.TestCase):
                         capture(healthy,mode='100755'),capture(healthy,package_command='unexpected'),
                         capture(healthy,copies=2),capture(healthy.replace(b'tracked=2',b'tracked=3'))):
             self.assertEqual(altered,{})
-
     def test_existing_trace_and_document_checks_do_not_promote_coverage(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -115,7 +112,7 @@ class FixtureWrittenAssertions(unittest.TestCase):
             item,dict(item,testRevision='f'*40),dict(item,receiptSha256='not a digest')],omitted=0)
         with patch('named_case_evidence.test_vitality_inputs',side_effect=PopulationEvaluatorUnavailable):
             proof=advisory_test_vitality(view,row(target,dict(pythonTestLinks=links)),entries,8)
-        trace=proof['verifiedPythonCapture']
+        trace=proof['reportedPythonCapture']
         self.assertEqual(proof['state'],'EXACT_EVALUATOR_UNAVAILABLE')
         self.assertEqual(trace['total'],1)
         self.assertEqual(trace['cases'][0]['targetCall'],'UNKNOWN')
@@ -130,10 +127,9 @@ class FixtureWrittenAssertions(unittest.TestCase):
         with patch('named_case_evidence.test_vitality_inputs',return_value=({},(),cases)):
             proof=advisory_test_vitality(view,row(target,dict(pythonTestLinks=links)),entries,5)
         self.assertEqual(proof['countsByNamedExecution'],
-                         {'MATCHED_VERIFIED_PYTHON_CAPTURE':1,'NAMED_ROUTE_UNESTABLISHED':1})
-        self.assertEqual(proof['cases'][0]['nextProof'],'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+                         {'REPORTED_PYTHON_CAPTURE_MATCH':1,'NAMED_ROUTE_UNESTABLISHED':1})
+        self.assertEqual(proof['cases'][0]['nextProof'],'CONFIRM_RETAINED_PYTHON_CAPTURE')
         self.assertEqual(proof['cases'][1]['nextProof'],'CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE')
-
     def test_advisory_proof_cap_keeps_counts_and_abstains_on_stale_target(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -142,7 +138,7 @@ class FixtureWrittenAssertions(unittest.TestCase):
         view=SimpleNamespace(repo='exact-repo',commit='head',tree='tree')
         row=dict(path=path,revision='object',mode='100644')
         entries={path:SimpleNamespace(oid='object',mode='100644',kind='blob',size=20)}
-        cases=[dict(namedExecution=state) for state in ('MATCHED_EXACT_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')]
+        cases=[dict(namedExecution=state) for state in ('REPORTED_GUARDRAIL_NAMED_PASS_MATCH','NAMED_ROUTE_UNESTABLISHED')]
         with patch('named_case_evidence.test_vitality_inputs',return_value=({},(),cases)) as gather:
             result=advisory_test_vitality(view,row,entries,1)
             self.assertEqual(result['omittedCases'],1)
@@ -161,13 +157,17 @@ class FixtureWrittenAssertions(unittest.TestCase):
         matched='AwarenessTests.test_report_status_promotion_rejected'
         missing='AwarenessTests.test_report_dropped_finding_rejected'
         case={entry:{matched,missing},foreign:{matched}}
-        proof=named_case_proof_gaps(owner,{},case,{'fixture-reported-pass-'+matched:(entry,None,None)})
+        pins={(entry,matched):dict(reportSha256='a'*64,logSha256='b'*64)}
+        proof=named_case_proof_gaps(owner,{},case,{'fixture-reported-pass-'+matched:(entry,None,None)},receipt_pins=pins)
         states={(row['entry'],row['case']):row['namedExecution'] for row in proof}
-        self.assertEqual(states,{(entry,matched):'MATCHED_EXACT_NAMED_RECEIPT',
+        self.assertEqual(states,{(entry,matched):'REPORTED_GUARDRAIL_NAMED_PASS_MATCH',
                                  (entry,missing):'NO_BOUND_NAMED_RECEIPT',
                                  (foreign,matched):'NAMED_ROUTE_UNESTABLISHED'})
         self.assertEqual({row['sensitivity'] for row in proof},{'NOT_ESTABLISHED_BY_THIS_PROJECTION'})
-        self.assertEqual(len(named_case_proof_gaps(owner,{},case,{})),3)
+        reported,= [row for row in proof if row['namedExecution']=='REPORTED_GUARDRAIL_NAMED_PASS_MATCH']
+        self.assertEqual((reported['nextProof'],reported['reportedReceipt']),
+                         ('CONFIRM_RETAINED_GUARDRAIL_NAMED_RECEIPT',pins[entry,matched]))
+        self.assertNotIn('namedReceipt',reported)
 
     def test_fixed_sibling_loader_binds_only_literal_cardinality_assertions(self):
         from unittest_observations import fixture_cardinality_anchors

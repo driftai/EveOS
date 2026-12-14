@@ -3,7 +3,7 @@ import json
 from collections import Counter
 from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
-from tempfile import TemporaryDirectory
+from review_pack import publish_packet
 from cell_review import ARTIFACT_NAME, CLAUSES, CRITICALITY, HEX, MAX_REVIEW_BYTES, canonical, read_bounded, require, sha, unique_fields
 from cell_review_policy import HARD_FINDINGS, ROUTE_DATA_EXCLUSION, excludes_executable_scope, documentation_corpus_status, read_json, file_use_applicability
 from qualification_evidence import ADAPTER, SENSITIVITY_ARTIFACT, SENSITIVITY_PIN, condition_producer_fixtures, condition_producer_sensitivity, verify_cohort_sensitivity
@@ -271,28 +271,6 @@ def external(out, repo):
     require(not out.is_relative_to(repo.resolve()),'Cohort output must be outside the checkout')
     return out
 
-def publish_packet(destination, artifacts):
-    destination.parent.mkdir(parents=True,exist_ok=True)
-    with TemporaryDirectory(prefix='.dex-cohort-packet-',dir=destination.parent) as temporary:
-        staged = destination.__class__(temporary)/'packet'
-        staged.mkdir()
-        for name,data in artifacts.items():
-            path = staged/name
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(data)
-        if not destination.exists():
-            try:
-                staged.rename(destination)
-                return
-            except OSError:
-                if not destination.is_dir():
-                    raise
-        require(destination.is_dir() and destination.resolve()==destination
-                and all((destination/name).is_file() and (destination/name).resolve()==destination/name
-                        and (destination/name).read_bytes()==data for name,data in artifacts.items())
-                and {child.relative_to(destination).as_posix() for child in destination.rglob('*') if child.is_file()}==artifacts.keys(),
-                'Existing cohort packet differs or is incomplete')
-
 def prepare(repo, ref, ledger, plan, out, release, *, flow_parser=None, runtime_receipts=(), source=None, sensitivity_report=None):
     from runtime_statement_evidence import read_receipts
     plan_data = load(plan)
@@ -333,6 +311,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
 
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity, markdown_applicability
+    from catalog_observations import dependency_field_continuity
     commit,tree,entries = snapshot(repo,target)
     require(lifecycle_history is None or (lifecycle_history['baseLedgerSha256'],lifecycle_history['targetCommit'])
             == (packet['ledgerSha256'],commit),'Lifecycle replay does not bind this cohort comparison')
@@ -344,17 +323,14 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
     @lru_cache(maxsize=1)
     def old_entries():
         return snapshot(repo,packet['commit'])[2]
-
     @lru_cache(maxsize=1)
     def old_objects():
         return {e.path:dict(mode=e.mode,oid=e.oid) for e in old_entries()}
-
     @lru_cache(maxsize=None)
     def guide_links(guide, historical=False):
         from documentation_observations import observations
         report,_ = observations(repo,old_entries() if historical else entries,selected={guide})
         return report.get(guide,{}).get('links',())
-
     boot_compare = None
     rows = []
     for row in scope['scopes']:
@@ -385,6 +361,9 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
             result['applicabilityContinuity'] = dict(continuity,originalScopeFingerprint=sha(canonical(row)),
                 changedOutsideRecheckedPremises=sorted(set(changed)-set(continuity['recheckedPremises'])))
         clause = cell.get('clauses',{}).get(row['kind'],{})
+        if row['kind']=='contract-divergence' and path=='tools/dex/qualification_observations.json' and changed:
+            if field:=dependency_field_continuity(repo,path,clause,row['dependencies'],old_objects(),exact,lifecycle_history,row['id']):
+                result['writtenCatalogFieldContinuity']=dict(field,originalScopeFingerprint=sha(canonical(row)))
         measurement = clause.get('measurement')
         if path and row['kind']=='documentation-vitality' and isinstance(measurement,dict) and isinstance(
                 (boot:=measurement.get('currentWrittenBootGuide',measurement.get('writtenBootGuide'))),dict):

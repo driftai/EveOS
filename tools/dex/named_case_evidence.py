@@ -21,11 +21,11 @@ def named_case_proof_gaps(path, written, linked_cases, executed, *, receipt_pins
     for entry,cases in sorted(written_case_routes(path,written,linked_cases).items()):
         for name in sorted(cases):
             matched=(entry,name) in joined
-            state=('MATCHED_EXACT_NAMED_RECEIPT' if matched else
+            state=('REPORTED_GUARDRAIL_NAMED_PASS_MATCH' if matched else
                    'NO_BOUND_NAMED_RECEIPT' if (entry,name.partition('.')[0]) in registered else
                    'NAMED_ROUTE_UNESTABLISHED')
             next_proof={
-                'MATCHED_EXACT_NAMED_RECEIPT':'REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE',
+                'REPORTED_GUARDRAIL_NAMED_PASS_MATCH':'CONFIRM_RETAINED_GUARDRAIL_NAMED_RECEIPT',
                 'NO_BOUND_NAMED_RECEIPT':'LOOK_FOR_EXISTING_EXACT_RECEIPT',
                 'NAMED_ROUTE_UNESTABLISHED':'CHECK_EXISTING_ENTRY_AND_RESULT_CAPTURE',
             }[state]
@@ -33,7 +33,7 @@ def named_case_proof_gaps(path, written, linked_cases, executed, *, receipt_pins
                              namedExecution=state,sensitivity='NOT_ESTABLISHED_BY_THIS_PROJECTION',
                              nextProof=next_proof))
             if matched and receipt_pins and (pin:=receipt_pins.get((entry,name))):
-                rows[-1]['namedReceipt']=pin
+                rows[-1]['reportedReceipt']=pin
     return rows
 
 
@@ -108,21 +108,24 @@ def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory
     """Reuse the same written and execution owners for producer and advisory readers."""
     from catalog_observations import fixture_identity_subjects
     from clause_evidence import written_test_vitality_subjects
+    from named_unittest_evidence import written_cli_vitality_subjects, written_config_vitality_subjects
 
     path=row['path']
     linked={}
     written,written_inputs=written_test_vitality_subjects(row,source,view,blob_sizes,
                                                           observation,linked_cases=linked)
+    cli,cli_inputs=written_cli_vitality_subjects(row,source,view,blob_sizes,observation,linked)
+    config,config_inputs=written_config_vitality_subjects(row,source,blob_sizes,observation,linked)
     fixture,fixture_inputs=fixture_identity_subjects(path,source,observation)
     pins={} if advisory else None
     executed,execution_inputs=fixture_case_execution_subjects(path,source,view,fixture,observation,
                                                               linked_cases=linked,receipt_pins=pins)
     cases=named_case_proof_gaps(path,fixture,linked,executed,receipt_pins=pins) if advisory else ()
-    return {**written,**fixture,**executed},(*written_inputs,*fixture_inputs,*execution_inputs),cases
+    return {**written,**cli,**config,**fixture,**executed},(*written_inputs,*cli_inputs,*config_inputs,*fixture_inputs,*execution_inputs),cases
 
 
-def captured_python_proof(links, entries, limit):
-    """Project already verified scorecard captures, not a new or per-call trace."""
+def reported_python_capture(links, entries, limit):
+    """Project scorecard-reported captures, not authenticated receipts or per-call traces."""
     from cell_review import HEX
 
     if not isinstance(links,dict) or links.get('scope')!='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET':
@@ -147,7 +150,7 @@ def captured_python_proof(links, entries, limit):
         rows.append(dict(**spans,entry=test,entryRevision=revision,case=test_name,receiptSha256=receipt,
                          assertionLine=observation.get('assertionLine'),sensitivity='UNKNOWN',
                          nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE'))
-    return dict(scope='VERIFIED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
+    return dict(scope='REPORTED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
                 omitted=omitted+max(0,len(rows)-limit),
                 causalityEstablished=False,wholeClauseCarried=False) if rows else None
 
@@ -222,28 +225,6 @@ def bound_index_audit_receipt(view, entries, reader, entry):
     return None
 
 
-def advisory_path_presence(row, entries, limit, *, view=None):
-    """A written existence or tracking check is not a documentation content check."""
-    uses=[]
-    checks=row.get('advisory',{}).get('writtenPathPresenceUses',[])
-    if not isinstance(checks,list):
-        return None
-    for witness in checks:
-        if not isinstance(witness,dict):
-            continue
-        reader,check=witness.get('reader'),witness.get('check')
-        entry=entries.get(reader) if isinstance(reader,str) else None
-        if (witness.get('scope')=='WRITTEN_PATH_PRESENCE_REQUIREMENT' and entry is not None
-                and entry.mode=='100644' and entry.oid==witness.get('readerRevision')
-                and check in ('git-index-membership','filesystem-existence')):
-            receipt=bound_index_audit_receipt(view,entries,reader,entry) if view is not None and check=='git-index-membership' else None
-            uses.append(dict(entry=reader,entryRevision=entry.oid,check=check,contentTest='NOT_ESTABLISHED',
-                             execution='REPORTED_BOUND_INDEX_AUDIT_PASS' if receipt else 'NOT_ESTABLISHED',
-                             nextProof='REVIEW_INDEX_PRESENCE_SCOPE_ONLY' if receipt else 'BIND_EXISTING_CHECK_RECEIPT_TO_EXACT_PATH',
-                             **({'receipt':receipt} if receipt else {})))
-    return dict(pathChecks=uses[:limit],omittedPathChecks=max(0,len(uses)-limit)) if uses else None
-
-
 def advisory_boot_declaration(view, row, entries):
     """Separate the shared version audit from a test of boot behavior."""
     from cell_review import HEX
@@ -286,7 +267,7 @@ def advisory_boot_declaration(view, row, entries):
                 nextProof='LOOK_FOR_EXISTING_EXACT_AUDIT_OR_BOOT_BEHAVIOR_EVIDENCE')
 
 
-def advisory_test_vitality(view, row, entries, limit):
+def advisory_test_vitality(view, row, entries, limit, *, retained=None):
     """Explain the next proof using exact Git, not an assessment or authority record."""
     from collections import Counter
     from types import SimpleNamespace
@@ -294,7 +275,8 @@ def advisory_test_vitality(view, row, entries, limit):
 
     path=row['path']
     boot=path.startswith('js/config/manifest/') and path.endswith('.js')
-    if not boot and not path.endswith(('.py','.md')) and path!='tools/fixtures/catalog.json':
+    from named_unittest_evidence import CONFIG_VITALITY_ROUTES
+    if not boot and not path.endswith(('.py','.md')) and path not in CONFIG_VITALITY_ROUTES and path!='tools/fixtures/catalog.json':
         return None
     scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
     entry=entries.get(path)
@@ -304,9 +286,13 @@ def advisory_test_vitality(view, row, entries, limit):
         boot_proof=advisory_boot_declaration(view,row,entries)
         return dict(scope,bootDeclaration=boot_proof) if boot_proof else None
     if path.endswith('.md'):
+        from advisory_search import advisory_path_presence
         checks=advisory_path_presence(row,entries,limit,view=view)
         return dict(scope,**checks) if checks else None
-    captured=captured_python_proof(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
+    from named_unittest_evidence import named_test_entry_execution
+    entry_execution=named_test_entry_execution(view,entry,retained=retained)
+    entry_proof={'namedEntryExecution':entry_execution} if entry_execution else {}
+    captured=reported_python_capture(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
     exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
     source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
                            verify_policy=lambda name:require_evaluator(view.repo,exact,name))
@@ -318,34 +304,51 @@ def advisory_test_vitality(view, row, entries, limit):
         if captured:
             captured['omitted']+=max(0,len(captured['cases'])-limit)
             captured['cases']=captured['cases'][:limit]
-        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',
-                    **({'verifiedPythonCapture':captured} if captured else {}))
+        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',**entry_proof,
+                    **({'reportedPythonCapture':captured} if captured else {}))
+    if cases:
+        from named_unittest_evidence import project_advisory_case_receipts
+        project_advisory_case_receipts(view,entries,cases,retained=retained)
     if captured:
         from pathlib import PurePosixPath
         observed={(case['entry'],case['case']) for case in captured['cases']}
-        # Do not recommend capture again when the existing verified capture has
-        # the same tracked entry and exact module-qualified method.
+        # A scorecard may point to a retained capture, never authenticate it.
+        # Do not replace an exact receipt match with a weaker projection.
         for case in cases:
             entry=case['entry']
             exact_name=PurePosixPath(entry).stem+'.'+case['case']
-            if case['namedExecution']!='MATCHED_EXACT_NAMED_RECEIPT' and (entry,exact_name) in observed:
-                case.update(namedExecution='MATCHED_VERIFIED_PYTHON_CAPTURE',
-                            nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE')
+            if (case['namedExecution'] in ('NO_BOUND_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')
+                    and (entry,exact_name) in observed):
+                case.update(namedExecution='REPORTED_PYTHON_CAPTURE_MATCH',
+                            nextProof='CONFIRM_RETAINED_PYTHON_CAPTURE')
         captured['omitted']+=max(0,len(captured['cases'])-limit)
         captured['cases']=captured['cases'][:limit]
     counts=Counter(item['namedExecution'] for item in cases)
     native=bool(row.get('advisory',{}).get('nativeContracts'))
     if cases or captured:
         next_proof=None
+    elif entry_execution:
+        next_proof=entry_execution['nextProof']
     elif native:
         next_proof='BIND_WRITTEN_PREDICATE_TO_RECORDED_OUTCOME'
     else:
         next_proof='ESTABLISH_EXACT_WRITTEN_TARGET'
-    return dict(scope,countsByNamedExecution=counts,
+    return dict(scope,countsByNamedExecution=counts,**entry_proof,
                 cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
                 writtenProjectionBounded='written-target-projection-bounds' in subjects,
                 nativeContractObservationPresent=native,
-                **({'verifiedPythonCapture':captured} if captured else {}))
+                **({'reportedPythonCapture':captured} if captured else {}))
+
+
+def written_registered_input_objects(literals, fixture, exact):
+    paths={*literals.values(),'package.json','tools/qualification/eveos_qualification_manifest.v3.json',
+           fixture['entry'],*fixture['sources'],*fixture['dependencies']}
+    if prefix:=fixture.get('dependencyPrefix'):
+        paths.update(p for p in exact if p.startswith(prefix) and p.endswith('.py'))
+    if fixture.get('collector') in {'node','python'}:
+        paths.update(('tools/dex/qualification_capture.py','tools/dex/runtime_js_runner.cjs','tools/dex/runtime_python_trace.py'))
+    return ({p:(exact[p]['mode'],exact[p]['oid']) for p in sorted(paths)}
+            if all(exact[p]['mode'] in ('100644','100755') for p in paths) else None)
 
 
 def registered_input_checks(repo, earlier, current, before, after):

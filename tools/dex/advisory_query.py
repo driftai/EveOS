@@ -269,8 +269,12 @@ class View:
                 break
         return result
 
-    def profile(self,key,limit):
+    def profile(self,key,limit,*,qualification_run=None):
         cid=self.identify(key)
+        retained=None
+        if qualification_run is not None:
+            from named_unittest_evidence import verify_retained_named_run
+            retained=verify_retained_named_run(self,qualification_run)
         profile=self.rows[cid]
         supplemental=self.candidates['deprecations']
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
@@ -282,7 +286,7 @@ class View:
         tests={item['id']:item for item in uses.get('writtenTestConsumers',[])}
         for item in self.references(cid,'test-candidate',limit): tests.setdefault(item['id'],item)
         from named_case_evidence import advisory_test_vitality
-        test_gaps=advisory_test_vitality(self,profile,getattr(self,'_file_use_entries',{}),limit)
+        test_gaps=advisory_test_vitality(self,profile,getattr(self,'_file_use_entries',{}),limit,retained=retained)
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
             **({'testVitalityProofGaps':test_gaps} if test_gaps is not None else {}),
             fileUseReview=uses,definitionPeerReview=self.definition_peer_review(cid,limit),

@@ -17,7 +17,7 @@ METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py'
          'markdown_fragments.py','clause_evidence.py',
          'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','asset_discovery.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
-         'qualification_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py')
+         'qualification_evidence.py','qualification_log_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py')
 GROUP_LIMIT=96
 ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
        'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,
@@ -331,8 +331,10 @@ def clause_coverage(rows, groups):
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
     from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
+    from qualification_log_evidence import partition_fixture_contracts
     engineering={}
-    native_contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
+    contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
+    native_contracts,reported_contracts=partition_fixture_contracts(contracts)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
     for _,raw in receipts:
@@ -382,6 +384,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             profile['executionReceipts']=sorted({item['receiptSha256'] for observations in found.values() for item in observations})
         if contracts:
             profile['nativeContracts']=contracts
+        if reported:=reported_contracts.get(row['path']):
+            profile['reportedFixtureContracts']=reported
         if 'registered-functional-use' in counts:
             profile['useWitnesses']=[key for key,seen in (
                 ('registered-command',commands[cid]),('registered-fixture',row['clauses']['test-vitality'].get('producerFixtureObservations')),
@@ -423,6 +427,7 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 runtimeReceiptDigests=[digest for digest,_ in receipts],publication='HELD',health=health,
                 clauseCoverage=clause_coverage(rows,groups),
                 nativeQualification=dict(boundCells=len(native_contracts),validatedPairs=sum(map(len,native_contracts.values())),
+                    reportedOnlyPairs=sum(map(len,reported_contracts.values())),
                     fixtures=sorted({row['fixture'] for contracts in native_contracts.values() for row in contracts}),
                     executionCaptures=sorted({name for _,name in used}),
                     acquisition=acquisition(repo,ledger['commit'],policies,reports,native_contracts,execution,by_id),

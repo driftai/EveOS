@@ -188,7 +188,10 @@ def main():
             command.add_argument('--flow-parser',type=Path)
         else:
             command.add_argument('--key',required=True)
-            if name=='advisory-cell': command.add_argument('--flow-parser',type=Path)
+            if name=='advisory-cell':
+                command.add_argument('--flow-parser',type=Path)
+                command.add_argument('--qualification-run',nargs=2,metavar=('REPORT','SHA256'),
+                                     help='Confirm retained named outcomes from one exact affected run')
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -349,7 +352,11 @@ def main():
                 result[key]=result[key][:args.limit]
         else:
             method={'advisory-cell':view.profile,'advisory-context':view.context,'advisory-impact':view.retirement}
-            result=method[args.command](args.key,args.limit)
+            bound={}
+            if args.command=='advisory-cell' and args.qualification_run:
+                report,digest=args.qualification_run
+                bound['qualification_run']=(Path(report),digest)
+            result=method[args.command](args.key,args.limit,**bound)
             if args.command=='advisory-cell' and args.flow_parser is not None:
                 from markdown_reference_evidence import markdown_consumer_roles
                 path=view.locate(view.identify(args.key))['path']
