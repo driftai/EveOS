@@ -36,10 +36,10 @@ class FixtureWrittenAssertions(unittest.TestCase):
         from unittest.mock import patch
         from named_case_evidence import advisory_test_vitality
 
-        from manifest_observations import AUDIT_INPUTS
+        from manifest_observations import COMMAND_INPUTS
         owner='tools/audit/sync-runtime-asset-versions.js'
         target='js/config/manifest/scripts.parts/00-core.js'
-        entries={p:SimpleNamespace(mode='100644',oid='a'*40) for p in (*AUDIT_INPUTS,target)}
+        entries={p:SimpleNamespace(mode='100644',oid=r) for p,r in {**COMMAND_INPUTS,target:'a'*40}.items()}
         row=dict(path=target,mode='100644',revision='a'*40,advisory=dict(writtenLoaderRoute=dict(
             role='declaration',scope='WRITTEN_LOADER_ROUTE_ONLY')))
         base=dict(commit='commit',tree='tree')
@@ -48,7 +48,7 @@ class FixtureWrittenAssertions(unittest.TestCase):
                   reportSha256='b'*64)
         declaration=dict(path=target,revision='a'*40,checked=28,relationshipsSha256='c'*64)
         audit=dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',commandAttestation='BOUND_EXECUTED_ARGV',
-                   executions=1,logSha256='d'*64,inputs=dict.fromkeys(AUDIT_INPUTS,'a'*40),declarations=[declaration])
+                   executions=1,logSha256='d'*64,inputs=dict(COMMAND_INPUTS),declarations=[declaration])
         def project(record, **opts):
             with patch('unittest_observations.named_fixture_engineering_gates',return_value=[dict(gate,assetVersionAudit=record,**opts)]):
                 return advisory_test_vitality(SimpleNamespace(**base),row,entries,4)

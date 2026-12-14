@@ -142,3 +142,55 @@ class NamedTestEntryEvidenceBoundaries(unittest.TestCase):
             candidate=deepcopy(receipt)
             change(candidate)
             self.assertIsNone(named_test_entry_execution(view,entry,retained=candidate))
+
+
+class StatementWindowProvenance(unittest.TestCase):
+    BODY = ('first = select(row, values[index])\n'
+            'second = choose(first, row, mode=True)\n'
+            'store.update(second, kind="alpha")\n'
+            'check(second, right[index], strict=True)\n')
+
+    def observed(self, source):
+        from advisory_source import SourceInventory
+        from snapshot import Entry
+        inventory=SourceInventory(None)
+        inventory.observe('cell',Entry('unit.py','100644','blob','a'*40,len(source)),None,source,[])
+        return inventory.cells['cell']
+
+    def test_repeated_python_windows_preserve_lanes_membership_and_count_boundaries(self):
+        from assessment import statement_window_index
+        import textwrap
+        cells={k:dict(id=k,path=k+'.py',revision=k*40,category='test-candidate' if k=='d' else 'source-candidate')
+               for k in 'abcd'}
+        source={k:self.observed('def fn_'+k+'():\n'+textwrap.indent(self.BODY,'    ')) for k in cells}
+        index=statement_window_index(cells,source,limit=1)
+        self.assertEqual(index,statement_window_index(cells,dict(reversed(list(source.items()))),limit=1))
+        for k in cells:
+            result=index[k+'.py',k*40]
+            self.assertEqual(result['eligible'],2)
+            self.assertEqual(result['semanticEquivalence'],'UNKNOWN')
+            if k=='d':
+                self.assertEqual(result['withPeer'],0)
+                continue
+            self.assertEqual((result['withPeer'],result['examplesOmitted']),(2,1))
+            pair,=result['examples']
+            self.assertEqual(pair['otherCells'],2)
+            self.assertNotEqual(pair['peer']['id'],k)
+            self.assertEqual(pair['site']['fingerprint'],pair['peer']['site']['fingerprint'])
+            self.assertEqual(pair['peer']['revision'],cells[pair['peer']['id']]['revision'])
+
+    def test_window_provenance_excludes_false_neighbors_and_ambiguous_inputs(self):
+        first,second,third,fourth=self.BODY.splitlines()
+        for source in (f'{first}\nif flag:\n {second}\n {third}\n{fourth}',
+                       f'{first}\n{second}\npass\n{third}\n{fourth}',
+                       'a=1\nb=2\nc=3'):
+            self.assertEqual(self.observed(source)['pythonStatementWindows'],[])
+        for invalid in ('broken =',self.BODY+'return bad'):
+            self.assertNotIn('pythonStatementWindows',self.observed(invalid))
+        def keys(code):
+            return {r['fingerprint'] for r in self.observed(code)['pythonStatementWindows']}
+        expected=keys(self.BODY)
+        self.assertEqual(keys('# comment\n'+self.BODY),expected)
+        for changed in (self.BODY.replace('alpha','beta'),self.BODY.replace('choose','select'),
+                        self.BODY.replace('True','False',1)):
+            self.assertFalse(keys(changed)&expected)

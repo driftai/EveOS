@@ -4,7 +4,7 @@ import tempfile
 
 from cell_review import CLAUSES, canonical, require, sha, ARTIFACT_NAME
 from cell_review_policy import reviewed_denominators, assess, load_review, read_json
-from cohort_packet import ROLE_PACKET, verified_packet, external
+from cohort_packet import ROLE_PACKET, verified_packet, external, packet_receipts
 from cohort_populations import ASSET_DECLARATION, DOC_LINKS, EXECUTED_FILE, FIXTURE_ROUTES, STRUCTURE
 from review_pack_measurement import measure_review_scopes
 from scorecard import exact_ledger
@@ -190,7 +190,6 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
     import sys
     import tarfile
     from pathlib import Path
-    from runtime_statement_evidence import read_receipts
     from snapshot import snapshot
 
     repo,ledger,directory=(Path(p).resolve() for p in (repo,ledger,directory))
@@ -200,12 +199,9 @@ def verify_historical_cohort(repo, ref, ledger, directory, digest, *, flow_parse
             'Historical verification needs the exact full packet commit and tree')
     require(not any(p.is_relative_to(repo) for p in (ledger,directory)),
             'Historical evidence must be outside the checkout')
-    from cell_review import HEX, unique_fields
+    from cell_review import unique_fields
     scope=read_json(directory/'scope.json',packet['scopeSha256'])
-    pins=packet.get('executionReceipts',[])
-    require(isinstance(pins,list) and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins),
-            'Invalid execution receipt digest')
-    execution=read_receipts([directory/'execution'/(pin+'.json') for pin in pins],pins)
+    execution=packet_receipts(directory,packet)
     referenced={path for item in scope.get('scopes',()) for path in item.get('dependencies',())}
     for _,raw in execution:
         referenced.update(json.loads(raw,object_pairs_hook=unique_fields)['dependencies'])

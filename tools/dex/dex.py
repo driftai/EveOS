@@ -68,9 +68,12 @@ def main():
     bulk.add_argument('--batch-size',type=int,default=256)
     bulk.add_argument('--max-batches',type=int)
     merge = sub.add_parser('reconcile-ledgers')
-    for name in ('repo','base-ledger','left-ledger','right-ledger','out'):
+    for name in ('repo','base-ledger','left-ledger','right-ledger'):
         merge.add_argument('--'+name,type=Path,required=True)
-    merge.add_argument('--ref',default='HEAD')
+    action = merge.add_mutually_exclusive_group(required=True)
+    action.add_argument('--out',type=Path)
+    action.add_argument('--preview-conflicts',action='store_true',help='Read three pinned endpoints without creating a merge')
+    merge.add_argument('--ref')
     for side in ('base','left','right'):
         merge.add_argument('--'+side+'-sha256',help='Exact prior draft SHA-256; supply all three or none')
     merge.add_argument('--restoration',action='append',nargs=5,default=[],
@@ -234,10 +237,21 @@ def main():
             flow_parser=args.flow_parser,runtime_paths=args.runtime_receipt,semantic_packets=args.semantic_packet)
         print(json.dumps(result,sort_keys=True))
     elif args.command=='reconcile-ledgers':
-        from ledger_genesis import reconcile_branches
-        reconcile_branches(args.repo,args.base_ledger,args.left_ledger,args.right_ledger,args.ref,args.out,
-                           restorations=args.restoration,moves=args.branch_move,branch_steps=args.branch_step,
-                           input_pins=(args.base_sha256,args.left_sha256,args.right_sha256))
+        from ledger_genesis import merge_inputs, reconcile_branches
+        sources=(args.repo,args.base_ledger,args.left_ledger,args.right_ledger)
+        pins=(args.base_sha256,args.left_sha256,args.right_sha256)
+        if args.preview_conflicts:
+            from ledger import endpoint_conflicts
+            if not all(pins) or args.ref is not None or args.restoration or args.branch_move or args.branch_step:
+                raise ValueError('Preview requires all three pins and no merge ref or branch witnesses')
+            histories,digests=merge_inputs(*sources,pins)
+            result=endpoint_conflicts(*histories)
+            result.update(inputLedgerSha256=digests,commits={side:h['commit'] for side,h in zip(('base','left','right'),histories)})
+            print(json.dumps(result,sort_keys=True))
+        else:
+            reconcile_branches(*sources,'HEAD' if args.ref is None else args.ref,args.out,
+                               restorations=args.restoration,moves=args.branch_move,branch_steps=args.branch_step,
+                               input_pins=pins)
     elif args.command=='advance-ledger-draft':
         from ledger_genesis import advance_draft
         advance_draft(args.repo,args.prior_ledger,args.prior_sha256,args.ref,args.out,

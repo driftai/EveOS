@@ -228,7 +228,7 @@ def bound_index_audit_receipt(view, entries, reader, entry):
 def advisory_boot_declaration(view, row, entries):
     """Separate the shared version audit from a test of boot behavior."""
     from cell_review import HEX
-    from manifest_observations import AUDIT_INPUTS
+    from manifest_observations import BOUND_AUDITS
     from unittest_observations import named_fixture_engineering_gates
 
     route=row.get('advisory',{}).get('writtenLoaderRoute')
@@ -245,7 +245,7 @@ def advisory_boot_declaration(view, row, entries):
                 or audit['executions']!=1):
             continue
         inputs=audit.get('inputs')
-        if not isinstance(inputs,dict) or inputs.keys()!=AUDIT_INPUTS.keys() or any(
+        if inputs not in BOUND_AUDITS or any(
                 path not in entries or entries[path].mode not in ('100644','100755') or entries[path].oid!=revision
                 for path,revision in inputs.items()):
             continue
