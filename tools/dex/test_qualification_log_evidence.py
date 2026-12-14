@@ -155,6 +155,56 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                  self.repo/'unused-capture',destination)
         self.assertFalse(destination.exists())
 
+    def test_capture_bundle_is_not_published_until_all_receipts_verify(self):
+        from contextlib import ExitStack
+        from qualification_evidence import bind
+        import io
+        from contextlib import redirect_stdout
+
+        source = b'pass\n'
+        entry = SimpleNamespace(path='subject.py', kind='blob', mode='100644', oid='3'*40)
+        from runtime_statement_evidence import COLLECTOR
+        adapter = SimpleNamespace(path=COLLECTOR, mode='100644', kind='blob', oid='4'*40)
+        ledger = dict(self.ledger, records=[dict(id='one', path=entry.path, state='active')])
+        policy = dict(self.policy['sample'], dependencies=[])
+        policies = {'sample': policy, 'second': policy}
+        body = dict(schema='eveos.dex.qualification-capture.v1', collector='python', environment={},
+                    cells=[dict(path=entry.path, sha256=sha(source), events=[])])
+        captures = {name: canonical(dict(body, fixture=name)) for name in policies}
+        gate = ({'example': {'EXAMPLE_PASS'}}, {name: ('example', sha(raw)) for name, raw in captures.items()},
+                'affected', {})
+        root = self.repo / 'fixture'
+        (root / 'example').mkdir(parents=True)
+        (root / 'example/sample.json').write_bytes(captures['sample'])
+        with ExitStack() as stack:
+            destination = Path(stack.enter_context(TemporaryDirectory())).resolve() / 'receipts'
+            mocks = {
+                'scorecard.exact_ledger': (ledger, [entry, adapter], 'a'*64),
+                'qualification_evidence.catalog': policies, 'qualification_evidence.gate_results': gate,
+                'qualification_evidence.registered_dependencies': {entry.path},
+                'review_pack_measurement.measure_review_scopes': {'one': {'measurement': {'units': [], 'language': 'python'}}},
+            }
+            for target, value in mocks.items():
+                stack.enter_context(patch(target, return_value=value))
+            stack.enter_context(patch('qualification_evidence.git',
+                                      side_effect=lambda _repo, cmd, *_: source if cmd == 'cat-file' else b''))
+            verify = stack.enter_context(patch('runtime_statement_evidence.verify_receipts'))
+            printed = stack.enter_context(redirect_stdout(io.StringIO()))
+            args = self.repo, self.repo/'ledger', None, self.report, 'c'*64, root, destination
+            with self.assertRaisesRegex(ValueError, 'Witness must be a regular file'):
+                bind(*args)
+            verify.assert_called_once()  # The first receipt passed before the second failed.
+            self.assertFalse(destination.exists())
+            self.assertEqual(printed.getvalue(), '')
+            (root / 'example/second.json').write_bytes(captures['second'])
+            bind(*args)
+            first = {p.name: p.read_bytes() for p in destination.iterdir()}
+            self.assertEqual(first.keys(), {'sample.json', 'second.json'})
+            self.assertEqual(verify.call_count, 3)
+            bind(*args)
+            self.assertEqual({p.name: p.read_bytes() for p in destination.iterdir()}, first)
+            self.assertEqual(printed.getvalue().splitlines(), ['DEX_QUALIFICATION_BOUND 2 0']*2)
+
     def test_literal_fixture_membership_binds_only_the_exact_ordered_profile(self):
         from unittest_observations import fixture_written_anchors
         raw=b'''import importlib.util,unittest

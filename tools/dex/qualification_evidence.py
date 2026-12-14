@@ -204,7 +204,7 @@ def acquisition(repo, commit, policies, reports, contracts, execution, rows):
 
 
 def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
-    from cohort_packet import external
+    from cohort_packet import external, publish_packet
     from runtime_statement_evidence import COLLECTOR, SCHEMA, mapped, regular, verify_receipts
     from review_pack_measurement import measure_review_scopes
     from scorecard import exact_ledger
@@ -218,8 +218,7 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
     require(captures and captures.keys()<=policies.keys(),'No registered qualification captures')
     root=capture_root.resolve(strict=True)
     output=external(out,repo)
-    output.mkdir(parents=True,exist_ok=False)
-    total=0
+    total,artifacts=0,{}
     for name,(gate,digest) in sorted(captures.items()):
         policy=policies[name]
         require(gate==policy['gate'] and policy['marker'] in gates[gate] and policy.get('collector'),
@@ -246,7 +245,8 @@ def bind(repo, ledger_path, parser, report, report_sha256, capture_root, out):
             qualificationCaptureSha256=digest,qualificationReportSha256=report_sha256,qualificationCaptureUtf8=raw.decode('utf-8'),cells=rows,
             limitation='Exact execution coordinates witnessed in the named fixture. Unobserved sites remain unresolved.'))
         verify_receipts(repo,entries,ledger,ledger_digest,measured,[(sha(doc),doc)])
-        (output/f'{name}.json').write_bytes(doc)
+        artifacts[f'{name}.json']=doc
+    publish_packet(output,artifacts)
     print('DEX_QUALIFICATION_BOUND',len(captures),total)
 
 
