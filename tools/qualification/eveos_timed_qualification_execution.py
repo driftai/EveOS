@@ -13,8 +13,10 @@ import threading
 import time
 
 if __package__:
+    from .eveos_qualification_manifest import parse_qualification_json
     from .eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
 else:
+    from eveos_qualification_manifest import parse_qualification_json
     from eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -175,14 +177,14 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         return dict(gate=label,status='HELD',reason=issue,seconds=0,execution='not-executed',
                     exitCode=None,resources=spec.get('resources',[]),category=spec.get('category'),
                     dependencies=spec.get('dependsOn',[]))
+    observation_policy = ROOT/'tools/dex/qualification_observations.json'
+    fixtures = parse_qualification_json(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
     if named_command:
         try:
             owned_nested.mkdir(exist_ok=False)
             owned_names = True
         except OSError:
             environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
-    observation_policy = ROOT/'tools/dex/qualification_observations.json'
-    fixtures = json.loads(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
     registered = {name:row for name,row in fixtures.items() if row['gate']==label}
     expected_markers = {row['marker'] for row in registered.values()}
     expected_captures = {name for name,row in registered.items() if row.get('collector')}

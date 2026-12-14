@@ -40,9 +40,17 @@ def load_package(path=None):
     return json.loads(package_path.read_text(encoding='utf-8'))
 
 
+def parse_qualification_json(raw):
+    def unique(pairs):
+        data = dict(pairs)
+        if len(data) != len(pairs):
+            raise ManifestError('Duplicate qualification JSON field')
+        return data
+    return json.loads(raw, object_pairs_hook=unique)
+
+
 def load_manifest(path=None):
-    manifest_path = Path(path) if path else MANIFEST_PATH
-    return json.loads(manifest_path.read_text(encoding='utf-8'))
+    return parse_qualification_json(Path(path or MANIFEST_PATH).read_text(encoding='utf-8'))
 
 
 def _top_level_scripts(command):

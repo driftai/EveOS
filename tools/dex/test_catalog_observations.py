@@ -1,8 +1,17 @@
 import json
 import unittest
 
-
 class WrittenPathPresence(unittest.TestCase):
+    def test_qualification_config_rejects_nested_duplicate_fields(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from tools.qualification.eveos_qualification_manifest import ManifestError, load_manifest, parse_qualification_json
+        raw = '{"outer":{"field":1,"field":1}}'
+        with patch.object(Path, 'read_text', return_value=raw):
+            for reader,arg in ((load_manifest,'bounded-fixture.json'),(parse_qualification_json,raw.encode())):
+                with self.assertRaisesRegex(ManifestError, 'Duplicate qualification JSON field'):
+                    reader(arg)
+
     def test_verified_guardrail_only_report_binds_index_not_dex(self):
         from unittest.mock import patch
         from advisory_search import recorded_affected_index_gate
