@@ -276,7 +276,7 @@ def merge_inputs(repo, base_path, left_path, right_path, input_pins, *, moves=()
             draft, digest = read_json(file.absolute(),pin), pin
         digests[label] = digest
         commit,tree,entries = snapshot(repo,draft['commit'])
-        profiles_from_draft(commit,tree,entries,draft)
+        bound_active_records(commit,tree,entries,draft)
         histories.append(draft)
     base,left,right = histories
     sides = [left['commit'],right['commit']]
@@ -375,7 +375,7 @@ def advance_draft(repo, prior_path, digest, ref, output, *, moves=(), restoratio
     from cohort_packet import publish_packet
 
     prior = read_json(prior_path.resolve(),digest)
-    profiles_from_draft(*snapshot(repo,prior['commit']),prior)
+    bound_active_records(*snapshot(repo,prior['commit']),prior)
     _,packet,summary = advance_edge(repo,prior,digest,ref,moves=moves,restorations=restorations,derivations=derivations)
     output = output.resolve()
     if output.is_relative_to(repo.resolve()):

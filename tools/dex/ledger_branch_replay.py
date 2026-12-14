@@ -228,7 +228,7 @@ def partial_merge_presence(impacts, prior_pin, current_pin):
 
 def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allow_bounded_merge=False):
     """Bind the native range once; callers choose which verified output to consume."""
-    from ledger_genesis import profiles_from_draft
+    from ledger import bound_active_records
     from snapshot import snapshot
 
     repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
@@ -236,7 +236,7 @@ def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allo
             'Lifecycle assessment ledgers must be outside the checkout')
     require(0<len(steps)<=MAX_STEPS_PER_BRANCH,'Invalid linear lifecycle replay population')
     old,new=read_json(old_path,old_pin),read_json(new_path,new_pin)
-    profiles_from_draft(*snapshot(repo,old['commit']),old)
+    bound_active_records(*snapshot(repo,old['commit']),old)
     steps=[(Path(folder),pin) for folder,pin in steps]
 
     def verify(observe):
