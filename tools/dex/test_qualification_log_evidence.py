@@ -110,7 +110,12 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                 self.assertEqual(bool(proof.get('fixtureClaims')),exact)
 
     def test_release_behavior_is_unchanged_and_one_valid_log_does_not_confirm_others(self):
+        from advisory_health import MEASURES
         from qualification_log_evidence import fixture_contract_kind
+        contract=MEASURES['native-qualification-contract']['contract']
+        self.assertIn('release/verify',contract)
+        self.assertIn('sealed affected gate log',contract)
+        self.assertIn('not release qualification',contract)
         old=[dict(profile='affected',fixtureLogEvidence=dict(state='CONTRADICTED_LOG_SEAL'))]
         self.assertEqual(fixture_contract_kind(old),'REPORTED_FIXTURE_CONTRACT_ONLY')
         self.assertEqual(fixture_contract_kind([*old,dict(profile='release')]),'VALIDATED_FIXTURE_CONTRACT')

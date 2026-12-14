@@ -26,7 +26,7 @@ MEASURES = {
         contract='Registered command, pinned direct fixture input, validated native contract or exact statement entry supplies bounded use evidence.',
         healthThresholds=False),
     'native-qualification-contract':dict(clause='test-vitality',unit='exact cell and named native qualification contract',
-        contract='The registered pass marker and declared fixture inputs are bound to a fresh release.',healthThresholds=False),
+        contract='Bound marker and inputs from fresh release/verify or a sealed affected gate log (not release qualification).',healthThresholds=False),
 }
 
 def attach_independent_subjects(rows, scope, review, witnesses, review_pin):
