@@ -206,15 +206,15 @@ def match(units, events):
             result[unit['ordinal']] = min(candidates)
     return result
 
-COHORT_TEST_PATTERN = 'test_cell_review.py'
 REVIEW_TEST_PATTERN = 'test_cell_review_policy.py'
 DEX_TEST_PATTERNS = {
-    'dex-cohort-review': COHORT_TEST_PATTERN,
+    'dex-cohort-review': 'test_cell_review.py',
     'dex-independent-review': REVIEW_TEST_PATTERN,
     'dex-bulk-review': 'test_bulk_assessment.py',
     'dex-clause-review': 'test_clause_evidence.py',
+    'dex-documentation-renderer-review': 'test_documentation_renderer_scope.py',
+    'dex-flow-review': 'test_flow_evidence.py',
 }
-
 MAX_PYTHON_TESTS = 4096
 
 def _test_identity(test):
