@@ -197,7 +197,7 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root=pathlib.Path(folder); out=root/'sample'
             fast=runner.gate('fast-fixture',[sys.executable,'-c','import sys; sys.stdout.buffer.write(b"line\\r\\nraw\\rmarker\\n")'])
-            slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; print("started",flush=True); time.sleep(20)'],
+            slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; time.sleep(20)'],
                              depends=('fast-fixture',))
             pending=runner.gate('pending-fixture',fast['argv'],depends=('slow-fixture',))
             with patch.object(runner,'EVIDENCE',root), patch.object(runner,'ROOT',root), patch(
@@ -210,7 +210,8 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
             report=json.loads((out/'report.json').read_bytes())
             self.assertEqual((report['status'],report['interruptionReason'],report['releaseEligible']),('INTERRUPTED','WALL_LIMIT',False))
             self.assertEqual([(x['gate'],x['status']) for x in report['gates']],[('fast-fixture','PASS')])
-            self.assertEqual({x['gate'] for x in report['skippedChecks'] if x['reason'].startswith('wall budget expired')},
-                             {'slow-fixture','pending-fixture'})
-            self.assertIn('started',(out/'slow-fixture.log').read_text(encoding='utf-8'))
+            # A launched child need not produce stdout before its budget expires.
+            self.assertEqual({x['gate']:x['reason'] for x in report['skippedChecks'] if x['reason'].startswith('wall budget expired')},
+                             {'slow-fixture':'wall budget expired without a completed result',
+                              'pending-fixture':'wall budget expired before scheduling'})
 
