@@ -386,7 +386,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     from advisory import cohort_change_events, include_historical_cohort_dependencies
     changes=cohort_change_events(earlier.rows.values(),current.rows.values())
     cohort=include_historical_cohort_dependencies(earlier,dict(events=changes,affectedCandidates=impact['candidates']),
-                                                   verified_presence_inputs=presence)
+                                                   verified_presence_inputs=presence,current_rows=current.rows)
     rechecks=((row['cell'],current.rows[row['cell']]['path'],reasons) for row in reviews['observations']
               if (reasons:=tuple(independent_review_impact_reasons(row))))
     from advisory_source import compare_written_delegations

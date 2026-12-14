@@ -120,30 +120,31 @@ def inherit_historical_cohorts(view, prior_pin, rows, impacts=None, current_pin=
                 priorScorecardSha256=pin,independentReviewContinuity=reviews,wholeAssessmentCarried=False)
 
 
-def include_historical_cohort_dependencies(view, result, *, revised_subjects=False, verified_presence_inputs=()):
+def include_historical_cohort_dependencies(view, result, *, revised_subjects=False, verified_presence_inputs=(), current_rows=None):
     """Use the pinned scorecard's verified scope and receipt dependencies for targeted review."""
     changed={event['path'] for event in result['events']}
+    retired={e['id'] for e in result['events'] if e.get('kind')=='retirement-proposal'}
     presence=set(verified_presence_inputs)
     if not (changed or presence):
         return result
     affected={row['id']:dict(row,reasons=list(row['reasons'])) for row in result['affectedCandidates']}
     rechecks,unavailable=[],[]
     for cid,row in sorted(view.rows.items()):
-        path=row['path']
-        if path in changed and not revised_subjects:
-            continue
+        if cid in retired or current_rows is not None and cid not in current_rows: continue
+        path=(current_rows[cid] if current_rows is not None else row)['path']
+        # Only subtract the ordinary subject change from matched inputs, not the entire delta.
+        subject=set() if revised_subjects else {row['path']}
         for kind,clause in sorted(row.get('clauses',{}).items()):
             for cohort in historical_cohort_sources(clause):
                 inputs=cohort.get('reassessmentInputs')
                 if not inputs:
-                    if has_cohort_evidence(cohort):
+                    if not (subject & changed) and has_cohort_evidence(cohort):
                         unavailable.append(dict(id=cid,path=path,clause=kind,assessmentId=cohort.get('assessmentId'),
                                                 state='PROVENANCE_UNAVAILABLE'))
                     continue
-                assessment=sorted(changed.intersection(inputs['assessmentPaths']))
-                runtime={pin:sorted(changed.intersection(paths)) for pin,paths in inputs['runtimePaths'].items()
-                         if changed.intersection(paths)}
-                interrupted=sorted(presence.intersection(set(inputs['assessmentPaths']).union(*inputs['runtimePaths'].values())))
+                assessment=sorted(changed.intersection(inputs['assessmentPaths'])-subject)
+                runtime={pin:sorted(hit) for pin,paths in inputs['runtimePaths'].items() if (hit:=changed.intersection(paths)-subject)}
+                interrupted=sorted(presence.intersection(set(inputs['assessmentPaths']).union(*inputs['runtimePaths'].values()))-subject)
                 if not (assessment or runtime or interrupted):
                     continue
                 target=affected.setdefault(cid,dict(id=cid,path=path,state='reassessment-candidate',reasons=[]))

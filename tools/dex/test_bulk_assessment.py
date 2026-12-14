@@ -17,7 +17,6 @@ from documentation_observations import UNIT
 from registry import build, connect_readonly
 from snapshot import Entry
 
-
 class IndependentAdverseProjectionTests(unittest.TestCase):
     def test_named_adverse_obligations_remain_distinct_and_revision_bound(self):
         from advisory_health import attach_independent_subjects, independent_adverse_work_queue, independent_adverse_continuity
@@ -53,7 +52,6 @@ class IndependentAdverseProjectionTests(unittest.TestCase):
             self.assertEqual((prior['state'],projected['reassessmentCandidates']),(state,recheck))
             self.assertFalse(prior['reviewCarried'])
 
-
 class BulkAssessmentTest(unittest.TestCase):
     def test_presence_hints_require_the_verified_scorecard_lifecycle_scope(self):
         from advisory import cohort_presence_inputs
@@ -65,7 +63,6 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertFalse(cohort_presence_inputs(view,dict(proof,comparisonScope='ENDPOINTS_ONLY'),'prior','tip'))
         with self.assertRaisesRegex(ValueError,'does not bind'):
             cohort_presence_inputs(view,proof,'older','tip')
-
     def test_staged_receipt_only_and_assessment_only_dependencies_reopen_different_premises(self):
         from advisory import cohort_reassessment_inputs, include_historical_cohort_dependencies
         cell=dict(id='resolver',path='resolver.py',clauses={'dead-code':dict(observations={
@@ -76,9 +73,10 @@ class BulkAssessmentTest(unittest.TestCase):
         cohort=dict(runtimeObservedUnits=1,reassessmentInputs=inputs['resolver','dead-code'])
         row=dict(cell,clauses={'dead-code':dict(producerCohort=cohort)})
         view=SimpleNamespace(rows={'resolver':row})
-        def preview(path):
-            return include_historical_cohort_dependencies(view,dict(events=[dict(path=path)],
-                affectedCandidates=[],affectedCandidateCount=0))
+        def preview(*paths, current=None):
+            events=[dict(path=path) if isinstance(path,str) else path for path in paths]
+            return include_historical_cohort_dependencies(view,dict(events=events,
+                affectedCandidates=[],affectedCandidateCount=0),**({} if current is None else dict(current_rows=current)))
         receipt,=preview('catalog.json')['historicalCohortRechecks']
         self.assertEqual((receipt['changedAssessmentInputs'],receipt['changedRuntimeInputs']),
                          ([],{'receipt':['catalog.json']}))
@@ -88,6 +86,12 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertTrue(preview('new-entry.py')['historicalCohortRechecks'])
         self.assertFalse(preview('unrelated.py')['affectedCandidates'])
         self.assertFalse(preview('resolver.py')['historicalCohortRechecks'])
+        mixed,=preview('resolver.py','catalog.json','guide.md')['historicalCohortRechecks']
+        self.assertEqual((mixed['changedAssessmentInputs'],mixed['changedRuntimeInputs']),(['guide.md'],{'receipt':['catalog.json']}))
+        moved,=preview('resolver.py','guide.md',current={'resolver':{'path':'moved.py'}})['historicalCohortRechecks']
+        self.assertEqual(moved['path'],'moved.py')
+        self.assertFalse(preview('resolver.py','catalog.json',current={})['affectedCandidates'])
+        self.assertFalse(preview(dict(id='resolver',kind='retirement-proposal',path='resolver.py'),'catalog.json')['affectedCandidates'])
         cohort.pop('reassessmentInputs')
         old=preview('catalog.json')
         self.assertEqual(old['historicalCohortProvenanceUnavailable'][0]['state'],'PROVENANCE_UNAVAILABLE')
@@ -98,7 +102,6 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertFalse(semantic['affectedCandidates'])
         cohort.update(populationEstablished=False,eligible=0)
         self.assertFalse(preview('catalog.json')['historicalCohortProvenanceUnavailable'])
-
     def test_staged_owner_change_selects_only_the_unchanged_predecessor(self):
         from index_admission import include_historical_contract_peers
         active=[(k,k+'.js','oid','100644') for k in ('old','new','unrelated')]
@@ -116,7 +119,6 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(owner['historicalPeerReviewSubsystems'],['source'])
         for staged in (('old',),('unrelated',),('old','new')):
             self.assertEqual(impact(*staged)['affectedCandidates'],[])
-
     def test_guarded_written_owner_route_is_a_predecessor_only_candidate(self):
         import os
         from advisory import candidates
@@ -204,7 +206,6 @@ class BulkAssessmentTest(unittest.TestCase):
 
     def run_bulk(self, **options):
         return apply(self.repo,'HEAD',self.source,self.registry_pin,self.scorecard,self.score_pin,self.output,**options)
-
     def test_exact_cartesian_census_resume_and_bounds(self):
         self.prepare_bulk_fixture()
         partial = self.run_bulk(batch_size=1,max_batches=1)
@@ -434,7 +435,6 @@ class BulkAssessmentTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT processed_cells FROM bulk_checkpoint').fetchone(),(1,))
             self.assertEqual(db.execute('SELECT count(*) FROM bulk_witnesses').fetchone(),initial)
         self.assertTrue(self.run_bulk()['complete'])
-
 
 if __name__=='__main__':
     unittest.main()
