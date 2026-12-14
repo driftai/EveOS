@@ -307,7 +307,15 @@ COMMAND_VM_INPUTS = {**COMMAND_INPUTS,**VM_AUDIT_INPUTS}
 NAMED_VM_INPUTS = {**AUDIT_INPUTS,**VM_AUDIT_INPUTS,
     AUDIT_RUNNER:'7b09da3ac3a808af28855c5306c835461e5ccb01',
     'tools/qualification/eveos_named_unittest.py':'44863e83e08fb103a9067bfff4e52f0f11798396'}
-BOUND_AUDITS = (NAMED_VM_INPUTS,COMMAND_VM_INPUTS,COMMAND_INPUTS)
+# Strict configuration intake adds exact loader and fixture-catalog dependencies.
+STRICT_VM_COMMON = {**NAMED_VM_INPUTS,AUDIT_RUNNER:'520d81764c804a5c63d7f1e15a021264efaf7199',
+    'tools/dex/qualification_observations.json':'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0'}
+QUAL_MANIFEST = 'tools/qualification/eveos_qualification_manifest.py'
+STRICT_LANDED_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'f2e028b6efeb5510efe53dcffb545db042ca99bd'}
+STRICT_BATCH_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',
+    'tools/qualification/eveos_named_unittest.py':'8e6895bc381686635644c1e24f8cdfe93422324e'}
+VM_AUDITS = (NAMED_VM_INPUTS,COMMAND_VM_INPUTS,STRICT_LANDED_VM,STRICT_BATCH_VM)
+BOUND_AUDITS = (*VM_AUDITS,COMMAND_INPUTS)
 VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
 VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
 VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
@@ -385,6 +393,10 @@ def checked_relationships(data, known, objects, count):
                 checked=sum(d['checked'] for d in declarations),skipped=0)
 
 
+def bound_asset_audit_inputs(objects, *, command):
+    return next((pins for pins in (BOUND_AUDITS if command else (AUDIT_INPUTS,))
+                 if all(objects.get(p)==oid for p,oid in pins.items())),None)
+
 def asset_audit_receipt(repo, head, report_path, guard):
     """Only called after verified affected selection, on the installed clean snapshot."""
     import os
@@ -408,11 +420,10 @@ def asset_audit_receipt(repo, head, report_path, guard):
     count=sealed_asset_count(raw_log,guard['logSha256'])
     commit,_,entries=snapshot(root)
     objects={e.path:e.oid for e in entries if e.mode in ('100644','100755')}
-    supported=BOUND_AUDITS if command else (AUDIT_INPUTS,)
-    inputs=next((pins for pins in supported if all(objects.get(p)==oid for p,oid in pins.items())),None)
+    inputs=bound_asset_audit_inputs(objects,command=bool(command))
     if commit!=head or inputs is None:
         return None
-    uses_vm=inputs in (COMMAND_VM_INPUTS,NAMED_VM_INPUTS)
+    uses_vm=inputs in VM_AUDITS
     for p in inputs:
         require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'),
                 'Asset audit owner differs from Git')

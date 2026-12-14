@@ -7,6 +7,22 @@ from snapshot import snapshot
 
 
 class BootContinuity(unittest.TestCase):
+    def test_strict_asset_audit_requires_the_exact_runner_and_policy_tuple(self):
+        from manifest_observations import (AUDIT_RUNNER, NAMED_VM_INPUTS, QUAL_MANIFEST, STRICT_BATCH_VM,
+                                           STRICT_LANDED_VM, bound_asset_audit_inputs)
+        runner='tools/qualification/eveos_named_unittest.py'
+        catalog='tools/dex/qualification_observations.json'
+        for pins in (STRICT_LANDED_VM,STRICT_BATCH_VM):
+            self.assertIs(bound_asset_audit_inputs(pins,command=True),pins)
+            self.assertIsNone(bound_asset_audit_inputs(pins,command=False))
+            for path in (AUDIT_RUNNER,QUAL_MANIFEST,runner,catalog):
+                with self.subTest(pins=pins[runner],path=path):
+                    self.assertIsNone(bound_asset_audit_inputs(dict(pins,**{path:'0'*40}),command=True))
+                    self.assertIsNone(bound_asset_audit_inputs({k:v for k,v in pins.items() if k!=path},command=True))
+        self.assertIsNone(bound_asset_audit_inputs(
+            dict(STRICT_LANDED_VM,**{runner:STRICT_BATCH_VM[runner]}),command=True))
+        self.assertIs(bound_asset_audit_inputs(NAMED_VM_INPUTS,command=True),NAMED_VM_INPUTS)
+
     def test_crossings_match_pairwise_definition_including_deletions_and_insertions(self):
         from asset_discovery import crossed_registrations
         from itertools import permutations
