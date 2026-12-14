@@ -51,3 +51,31 @@ class StatementBatchTest(unittest.TestCase):
                else entry for entry in entries]
         with self.assertRaisesRegex(ValueError,'does not match reviewed tree: flow_sensor.cjs'):
             measure_review_scopes(fixture.root,wrong,ledger,scope,parser)
+
+    def test_batched_installed_evaluators_validate_every_alias(self):
+        from dataclasses import replace
+        from pathlib import Path
+        from unittest.mock import patch
+        from snapshot import PopulationEvaluatorUnavailable, batch_blobs, require_evaluators, snapshot
+        from test_dex import GenesisContract
+
+        fixture = GenesisContract('test_complete_snapshot')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        source,other = ('tools/dex/structural_measurement.py','tools/dex/scorecard.py')
+        installed=Path(__file__).resolve().parents[2]
+        for path in (source,other):
+            fixture.write(path,(installed/path).read_bytes().replace(b'\r\n',b'\n'))
+        fixture.git('add',source,other)
+        fixture.git('commit','-qm','Pinned evaluator inputs')
+        _,_,entries=snapshot(fixture.root)
+        with patch('snapshot.batch_blobs',wraps=batch_blobs) as reads:
+            self.assertEqual(require_evaluators(fixture.root,entries,(source,other)),(installed/source,installed/other))
+        self.assertEqual(reads.call_count,1)
+        one=next(e for e in entries if e.path==source)
+        alias=[replace(e,oid=one.oid,size=one.size) if e.path==other else e for e in entries]
+        with self.assertRaisesRegex(PopulationEvaluatorUnavailable,'differs.*scorecard.py'):
+            require_evaluators(fixture.root,alias,(source,other))
+        changed=[replace(e,mode='100755') if e.path==other else e for e in entries]
+        with self.assertRaisesRegex(PopulationEvaluatorUnavailable,'missing.*scorecard.py'):
+            require_evaluators(fixture.root,changed,(source,other))

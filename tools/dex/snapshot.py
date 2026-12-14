@@ -127,3 +127,48 @@ def batch_blobs(root, entries, limit, transform):
             proc.kill()
             raise
     return result
+
+
+class PopulationEvaluatorUnavailable(ValueError):
+    """The requested evaluator is not available as the exact local source."""
+
+
+def _evaluator_bytes(data):
+    return data.replace(b'\r\n', b'\n')
+
+
+def _bound_evaluator(name, committed):
+    path = Path(__file__).resolve().parents[2]/name
+    try:
+        actual = path.read_bytes()
+    except FileNotFoundError as error:
+        raise PopulationEvaluatorUnavailable('Local population evaluator missing: '+name) from error
+    if _evaluator_bytes(actual) != committed:
+        raise PopulationEvaluatorUnavailable('Population evaluator differs from the committed tree: '+name)
+    return path
+
+
+def require_evaluator(repo, exact, name):
+    obj = exact.get(name)
+    if not obj or obj['mode'] != '100644':
+        raise PopulationEvaluatorUnavailable('Population evaluator missing: '+name)
+    return _bound_evaluator(name, _evaluator_bytes(git(repo, 'cat-file', 'blob', obj['oid'])))
+
+
+def require_evaluators(repo, entries, names):
+    """Batch immutable bytes once while still validating every local owner path."""
+    by_path={entry.path:entry for entry in entries}
+    selected=[]
+    for name in names:
+        entry = by_path.get(name)
+        if entry is None or entry.mode!='100644' or entry.kind!='blob' or entry.size is None:
+            raise PopulationEvaluatorUnavailable('Population evaluator missing: '+name)
+        selected.append(entry)
+    if not selected:
+        return ()
+    if sum({entry.oid:entry.size for entry in selected}.values()) > 8*1024*1024:
+        exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in selected}
+        return tuple(require_evaluator(repo,exact,entry.path) for entry in selected)
+    committed = batch_blobs(repo,selected,max(entry.size for entry in selected),
+                            lambda _entry, data: _evaluator_bytes(data))
+    return tuple(_bound_evaluator(entry.path,committed[entry.oid]) for entry in selected)

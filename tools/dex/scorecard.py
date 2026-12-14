@@ -298,12 +298,10 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     if advisory:
         from advisory import METHODS, receipt_ids
         from advisory_source import SourceInventory
-        from cohort_populations import require_evaluator
+        from snapshot import require_evaluators
         from runtime_statement_evidence import read_receipts
         receipts=read_receipts(runtime_paths)
-        exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
-        for name in METHODS:
-            require_evaluator(repo,exact,'tools/dex/'+name)
+        require_evaluators(repo,entries,('tools/dex/'+name for name in METHODS))
         with SourceInventory(parser,receipt_ids(receipts)) as source:
             graph,assets=build_enriched(repo,ledger,observe=source.observe)
     else:
