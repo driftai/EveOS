@@ -8,7 +8,7 @@ from documentation_observations import observations as documentation_observation
 from cell_review_policy import ROUTE_DATA_EXCLUSION, documented_exclusion_population, excludes_executable_scope, registered_route_premises
 from js_measurement import EXTENSIONS
 from review_pack_measurement import ANALYZER_FILES, MAX_UNITS, measure_review_scopes
-from snapshot import git
+from snapshot import batch_blobs, git
 from markdown_reference_evidence import attach_boot_guide
 POLICY = 'tools/dex/cohort_populations.py'
 STATEMENTS = 'direct-suite-statement-sites'
@@ -421,12 +421,12 @@ class Populations:
                 bound={config['peer'],*owner_paths.values()}
                 require(not any(name+'/__init__.py' in self.exact for name in owner_paths),
                         'Forwarder helper has ambiguous file and package ownership')
-
-                def raw(anchor):
-                    obj=self.exact.get(anchor)
-                    require(obj and obj['mode'] in ('100644','100755'), 'Forwarder evidence is not an exact regular file')
-                    return git(self.repo,'cat-file','blob',obj['oid']) if int(git(
-                        self.repo,'cat-file','-s',obj['oid']))<=4096 else b''
+                paths_to_read = bound | {path}
+                inputs = {e.path:e for e in self.entries if e.path in paths_to_read}
+                require(inputs.keys()==paths_to_read and all(e.kind=='blob' and e.mode in ('100644','100755')
+                        for e in inputs.values()), 'Forwarder evidence is not an exact regular file')
+                blobs = batch_blobs(self.repo, inputs.values(), 4096, lambda _, data: data)
+                def raw(anchor): return blobs.get(inputs[anchor].oid, b'')
 
                 proof=boolean_forwarder_comparison(raw(path),raw(config['peer']),
                     {name:raw(anchor) for name,anchor in owner_paths.items()})
