@@ -187,3 +187,22 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                 del exact[_CONFIG_TIMED]
                 self.assertTrue(result(row,exact)[0])
         self.assertEqual(cases,{(_CONFIG_TEST,_CONFIG_CASE):2})
+
+    def test_manifest_preserves_exact_scheduler_resource_names(self):
+        from copy import deepcopy
+        from tools.qualification.eveos_qualification_manifest import (
+            gate_specs,load_manifest,load_package,ManifestError,validate_manifest,
+        )
+        manifest,package=load_manifest(),load_package()
+        gates=gate_specs(validate_manifest(manifest,package))
+        self.assertEqual(next(row['resources'] for row in gates if row['label']=='guardrails'),['build-output'])
+        for field,value in (
+                ('resources','build-output'),('resources',{'build-output':True}),
+                ('resources',['build-output ']),('resources',[None]),
+                ('dependsOn','guardrails'),('dependsOn',{'guardrails':True}),('dependsOn',[' '])):
+            with self.subTest(field=field,value=value):
+                broken=deepcopy(manifest)
+                broken['gates'][0][field]=value
+                self.assertRaisesRegex(ManifestError,f'requires {field} as an array',
+                                       validate_manifest,broken,package)
+        self.assertEqual(gate_specs(validate_manifest(manifest,package)),gates)

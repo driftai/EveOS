@@ -223,17 +223,22 @@ def validate_manifest(manifest=None, package=None):
     gates = manifest.get('gates') or []
     if not gates:
         raise ManifestError('qualification manifest has no release gates')
-    _validate_graph(gates)
     for item in gates:
         required = {'id', 'legacyScript', 'script', 'category', 'dependsOn', 'resources',
                     'contracts', 'sourcePatterns'}
         missing = sorted(required - set(item))
         if missing:
             raise ManifestError(f"gate {item.get('id', '<unknown>')} lacks: {', '.join(missing)}")
+        for field in ('dependsOn', 'resources'):
+            names = item[field]
+            if not isinstance(names, list) or any(not isinstance(name, str) or not name
+                                                  or name != name.strip() for name in names):
+                raise ManifestError(f"gate {item['id']} requires {field} as an array of non-blank names")
         if item['category'] not in CATEGORIES:
             raise ManifestError(f"gate {item['id']} has unsupported category {item['category']}")
         if item['legacyScript'] not in scripts or item['script'] not in scripts:
             raise ManifestError(f"gate {item['id']} references an unknown npm script")
+    _validate_graph(gates)
 
     legacy_name = manifest.get('legacyScript')
     if legacy_name not in scripts:
