@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import eveos_timed_qualification as runner
+from eveos_affected_selection import WORLD_BOOK_CLIENT
 from eveos_timed_qualification_execution import nested_reports
 
 
@@ -97,6 +98,100 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
             self.assertEqual(report['name'], 'smoke-profile-fast')
             self.assertEqual([(r['id'], r['exitCode']) for r in report['results']], [(name, 0) for name in names])
             self.assertTrue(all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results']))
+
+    def test_retained_affected_pass_requires_execution_log_correspondence(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-pass-log-seal-') as folder:
+            root=pathlib.Path(folder)
+            entry=root/WORLD_BOOK_CLIENT
+            entry.parent.mkdir(parents=True)
+            entry.write_text('process.stdout.write("exact execution bytes\\n");', encoding='utf-8')
+            sealed=b'exact execution bytes\n'
+            digest=hashlib.sha256(sealed).hexdigest()
+            execute=runner.run_gate
+            label='world-book-client'
+            cache=runner.AffectedPasses(root,root/'affected-passes')
+
+            for state in ('stable','changed','missing'):
+                with self.subTest(state=state):
+                    evidence=root/f'affected-{state}'
+                    gate=runner.gate(label,['node',WORLD_BOOK_CLIENT],category='pure')
+
+                    def after_execution(*args,**kwargs):
+                        result=execute(*args,**kwargs)
+                        self.assertEqual(result['logSha256'],digest)
+                        log=root/result['log']
+                        if state=='changed':
+                            log.write_bytes(b'other execution bytes\n')
+                        elif state=='missing':
+                            log.rename(evidence/'missing-from-original-path.log')
+                        return result
+
+                    with patch.object(runner,'ROOT',root), patch.object(runner,'EVIDENCE',root), patch(
+                            'eveos_timed_qualification_execution.ROOT',root), patch.object(
+                            runner,'gate_plan',return_value=([gate],{})), patch.object(
+                            runner,'run_gate',side_effect=after_execution), patch.object(
+                            runner,'source_fingerprint',return_value=('fixture',{})), patch.object(
+                            runner.AffectedPasses,'witness',return_value=dict(key=state,paths=[])):
+                        report=runner.run('affected',evidence,jobs=1,fresh=True)
+                    result,=report['gates']
+                    self.assertEqual(result['logSha256'],digest)
+                    self.assertFalse(report['releaseEligible'])
+                    receipt=evidence/f'{label}-evidence.json'
+                    if state=='stable':
+                        self.assertEqual((result['status'],report['status']),('PASS','PASS'))
+                        self.assertTrue(receipt.is_file())
+                        self.assertEqual(cache.lookup(gate,state)['logSha256'],digest)
+                    else:
+                        self.assertEqual((result['status'],report['status']),('HELD','FAIL'))
+                        self.assertFalse(receipt.exists())
+                        self.assertNotIn('sourceReceipt',result)
+                        self.assertIsNone(cache.lookup(gate,state))
+
+    def test_prior_timing_ignores_malformed_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            good = dict(profile='affected', status='PASS', startedAt='2026-12-01T00:00:00+00:00',
+                        elapsedSeconds=10, gates=[dict(gate='guardrails', seconds=7)])
+            invalid = [[], None, dict(good, startedAt=123), dict(good, elapsedSeconds=float('inf')),
+                       dict(good, gates=[None]), dict(good, gates=[dict(gate='guardrails', seconds=-1)]),
+                       dict(good, startedAt='2026-12-02T00:00:00+00:00', elapsedSeconds=10**400),
+                       dict(good, startedAt='2026-12-03T00:00:00+00:00',
+                            gates=[dict(gate='guardrails', seconds=10**400)])]
+            for i, value in enumerate([*invalid, good]):
+                path = root/f'affected-{i}'/'report.json'
+                path.parent.mkdir()
+                path.write_text(json.dumps(value), encoding='utf-8')
+            with patch.object(runner, 'EVIDENCE', root):
+                self.assertEqual(runner.prior_report('affected', root/'new'), good)
+
+    def test_run_reports_the_same_prior_snapshot_used_for_estimation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            historical = root/'affected-past'/'report.json'
+            historical.parent.mkdir()
+            old = dict(profile='affected', status='PASS', startedAt='2026-12-01T00:00:00+00:00',
+                       elapsedSeconds=10, gates=[dict(gate='fixture', seconds=7)])
+            historical.write_text(json.dumps(old), encoding='utf-8')
+            gate = runner.gate('fixture', [sys.executable,'-c','print("qualified fixture")'])
+            original_dag = runner.run_dag
+
+            def change_history(*args, **kwargs):
+                historical.write_text(json.dumps(dict(old, elapsedSeconds=99)), encoding='utf-8')
+                self.assertEqual(kwargs['previous']['elapsedSeconds'], 10)
+                return original_dag(*args, **kwargs)
+
+            with patch.object(runner,'EVIDENCE',root), patch.object(runner,'ROOT',root), patch(
+                    'eveos_timed_qualification_execution.ROOT',root), patch.object(
+                    runner,'gate_plan',return_value=([gate],{})), patch.object(
+                    runner,'run_dag',side_effect=change_history), patch.object(
+                    runner,'prior_report',wraps=runner.prior_report) as history, patch.object(
+                    runner,'source_fingerprint',return_value=('fixture',{})):
+                out = root/'affected-new'
+                report = runner.run('affected',out,jobs=1,fresh=True)
+            history.assert_called_once_with('affected',out)
+            self.assertEqual((report['estimatedSeconds'], report['previousPassSeconds']), (10,10))
+            self.assertEqual((report['status'], report['releaseEligible']), ('PASS',False))
+            self.assertEqual(json.loads((out/'report.json').read_bytes()),report)
 
     def test_wall_limit_retains_pass_and_reports_owned_gate_without_verdict(self):
         with tempfile.TemporaryDirectory() as folder:

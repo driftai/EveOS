@@ -84,7 +84,8 @@ already runs inside that plan.
 
 The affected profile can reuse passing WatchFusion room-lab and World Book client results. The
 cache matches the command, input contents, Node executable, and environment, and requires the
-original log. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
+original execution log. If that log is missing or changed before retention, the result is held
+and cannot seed reuse. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
 For timed `--profile fast`, add `--fresh` to bypass the smoke wrapper's matching-pass cache.
 Owned child timings list only npm commands the wrapper attempted, not individual fixture
