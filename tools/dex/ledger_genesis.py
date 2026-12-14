@@ -53,13 +53,13 @@ def restoration_proofs(repo, base, sides, witnesses):
         if not before or not end or key in accepted:
             raise ValueError('Restoration witness must identify one reserved cell per branch')
         if index not in chains:
-            prev, chain = base['commit'], []
+            prev, chain = base['commit'], {}
             revision_range = prev+'..'+branch['commit']
             for line in git(repo,'log','--reverse','--format=%H %P',revision_range).decode().splitlines():
                 rev, *parents = line.split()
                 if parents!=[prev]:
                     raise ValueError('Restoration witness requires a linear branch history')
-                chain.append(rev)
+                chain[rev] = prev, True
                 prev = rev
             if prev!=branch['commit']:
                 raise ValueError('Restoration witness does not reach verified branch tip')
@@ -84,9 +84,8 @@ def restoration_proofs(repo, base, sides, witnesses):
         if (len(retirement_parents)!=1 or path_object(repo,retirement_parents[0],before['path'])!=old
                 or path_object(repo,retired,before['path']) is not None):
             raise ValueError('Retirement witness does not match the frozen object')
-        offset = chain.index(restored)
-        previous = chain[offset-1] if offset else base['commit']
-        if offset:
+        previous, _ = chain[restored]
+        if previous!=base['commit']:
             prior = path_object(repo,base['commit'],path)
             changes = git(repo,'log','--reverse','--full-history','--no-renames','--format=%H',
                           base['commit']+'..'+previous,'--',':(literal)'+path).decode().splitlines()
@@ -97,10 +96,8 @@ def restoration_proofs(repo, base, sides, witnesses):
                 prior = obj
         if path_object(repo,previous,path) is not None or path_object(repo,restored,path)!=old:
             raise ValueError('Restoration must introduce the exact retired object and mode')
-        for rev in chain[offset+1:]:
-            obj = path_object(repo,rev,path)
-            if obj is None or obj[0]!=old[0]:
-                raise ValueError('Restoration continuity broken by move, removal or mode change')
+        require_continuous_branch_path(repo,mapped,restored,branch['commit'],chain,
+            lambda rev,name:path_object(repo,rev,name),'Restoration')
         expected = dict(before,path=path,state='active',oid=end['oid'])
         expected.pop('retired')
         if end!=expected:

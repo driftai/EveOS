@@ -180,3 +180,48 @@ class ConcurrentDrafts(unittest.TestCase):
         self.assertNotIn('boundDependencyPresenceContinuity', unrelated)
         self.assertNotIn('boundDependencyPresenceContinuity', change_report(repo, 'HEAD', packet, scope)['rows'][0])
         self.assertEqual(result['assessmentsReused'], 0)
+
+    def test_legacy_restoration_checks_changed_path_without_missing_a_transient_removal(self):
+        from unittest.mock import patch
+        from ledger_genesis import path_object, restoration_proofs
+
+        fixture = test_dex.GenesisContract()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        original, path = 'tools/demo/a.js', 'tools/demo/revived.js'
+        entries = snapshot(fixture.root)
+        ids = {entry.path:str(uuid.uuid4()) for entry in entries[2]}
+        uid = ids[original]
+        draft = seed(*entries,ids)
+        original_bytes=(fixture.root/original).read_bytes()
+        fixture.git('rm','--',original)
+        fixture.git('commit','-qm','Retire tracked identity')
+        base,_ = transition(draft,*snapshot(fixture.root))
+        def put(content,label):
+            fixture.write(path,content)
+            fixture.git('add','--',path)
+            fixture.git('commit','-qm',label)
+        put(original_bytes,'Restore exact object')
+        restored,_ = transition(base,*snapshot(fixture.root),restores={uid:path})
+        for _ in range(2):
+            fixture.git('commit','--allow-empty','-qm','Unrelated history')
+        put(b'const revised = true;\n','Revise restored object')
+        edited=fixture.head()
+        fixture.git('commit','--allow-empty','-qm','Unrelated later history')
+        branch,_ = transition(restored,*snapshot(fixture.root))
+        proof=fixture.base/'legacy-restore.json'
+        raw=canonical(restored); proof.write_bytes(raw)
+        args=[('left',uid,path,str(proof),sha256(raw).hexdigest())]
+        with patch('ledger_genesis.path_object',wraps=path_object) as observed:
+            accepted,readback=restoration_proofs(fixture.root,base,(branch,base),args)
+        self.assertEqual(accepted,{(0,uid)})
+        self.assertEqual(readback[0]['restoredCommit'],restored['commit'])
+        self.assertEqual([call.args[1] for call in observed.call_args_list
+                          if call.args[2]==path and call.args[1] not in (base['commit'],restored['commit'])],
+                         [edited])
+        fixture.git('rm','--',path)
+        fixture.git('commit','-qm','Temporarily remove restored path')
+        put(b'const revised = true;\n','Return identical bytes after interruption')
+        interrupted,_ = transition(branch,*snapshot(fixture.root))
+        with self.assertRaisesRegex(ValueError,'Restoration .*lineage review'):
+            restoration_proofs(fixture.root,base,(interrupted,base),args)
