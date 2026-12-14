@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 
-from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
+from eveos_qualification_manifest import gate_specs, parse_qualification_json, source_fingerprint, validate_manifest
 from eveos_affected_selection import (
     build_affected_plan, changed_files, comparison_base, graph_impacts, synchronized_asset_references,
     validate_affected_selection, verified_development_leaves,
@@ -90,14 +90,31 @@ def gate_plan(profile, base='HEAD', validated=None, impact=None):
 
 
 def prior_report(profile, current):
-    candidates = []
-    for path in EVIDENCE.glob(f'{profile}-*/report.json') if EVIDENCE.exists() else []:
-        if current in path.parents: continue
+    """Read optional same-profile timing history; it does not grant qualification."""
+    def duration(value):
+        return type(value) in (int, float) and 0 <= value < float('inf')
+
+    newest = None
+    for path in EVIDENCE.glob(f'{profile}-*/report.json'):
+        if current in path.parents:
+            continue
         try:
-            data = json.loads(path.read_text(encoding='utf-8'))
-            if data.get('profile') == profile and data.get('status') == 'PASS': candidates.append(data)
-        except (OSError, ValueError): pass
-    return max(candidates, key=lambda item: item.get('startedAt', ''), default=None)
+            data = parse_qualification_json(path.read_text(encoding='utf-8'))
+            if not isinstance(data, dict) or data.get('profile') != profile or data.get('status') != 'PASS':
+                continue
+            started = datetime.datetime.fromisoformat(data.get('startedAt'))
+            rows = data.get('gates')
+            if started.tzinfo is None or not duration(data.get('elapsedSeconds')) or not isinstance(rows, list):
+                continue
+            if not all(isinstance(item, dict) and isinstance(item.get('gate'), str) and item['gate']
+                       and duration(item.get('seconds')) for item in rows):
+                continue
+            key = started, path.parent.name
+            if newest is None or key > newest[0]:
+                newest = key, data
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            continue
+    return newest[1] if newest else None
 
 
 def _dependency_critical_path(gates, results):
@@ -114,10 +131,10 @@ def _dependency_critical_path(gates, results):
     return round(max((longest(label) for label in elapsed), default=0), 4)
 
 
-def make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
-                fingerprint, fingerprint_material, interrupted=False):
+def make_report(profile, gates, results, skipped, begun, started_at, jobs, metadata,
+                fingerprint, fingerprint_material, interrupted=False, *, prior=None):
     complete = len(results) == len(gates) and all(item['status'] == 'PASS' for item in results) and not interrupted
-    prior, elapsed, slow = prior_report(profile, evidence), round(time.monotonic()-begun, 2), []
+    elapsed, slow = round(time.monotonic()-begun, 2), []
     for item in results:
         slow.append({'id': item['gate'], 'seconds': item['seconds']})
         for nested in item.get('nestedReports', []):
@@ -223,8 +240,8 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         by_label = {item['label']: item for item in gates}
         for result in results:
             cache.retain(by_label[result['gate']], result, evidence)
-    report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
-                         fingerprint, fingerprint_material, interrupted)
+    report = make_report(profile, gates, results, skipped, begun, started_at, jobs, metadata,
+                         fingerprint, fingerprint_material, interrupted, prior=previous)
     if wall_limit is not None:
         report['wallLimitSeconds'] = wall_limit
     if interrupted:
@@ -334,11 +351,11 @@ createQuietChildSuite({root,name:'standalone',artifactDirectory:fallback}).finis
         try: validate_dex_runtime([gate('dex-contracts',[sys.executable])])
         except ValueError as error: assert 'qualified CPython 3.12' in str(error)
         else: raise AssertionError('unsupported DEX runtime reached execution')
-    partial = make_report('verify', evidence, [sleeper('bad', code=7), sleeper('blocked', depends=('bad',))],
+    partial = make_report('verify', [sleeper('bad', code=7), sleeper('blocked', depends=('bad',))],
                           failed, skipped, time.monotonic(),
                           datetime.datetime.now(datetime.timezone.utc).isoformat(), 2,
                           {'coverage': validated}, 'test', {}, False)
-    interrupted = make_report('verify', evidence, [sleeper('unfinished')], [], [], time.monotonic(),
+    interrupted = make_report('verify', [sleeper('unfinished')], [], [], time.monotonic(),
                               datetime.datetime.now(datetime.timezone.utc).isoformat(), 1,
                               {'coverage': validated}, 'test', {}, True)
     assert partial['status'] == 'FAIL' and not partial['releaseEligible']

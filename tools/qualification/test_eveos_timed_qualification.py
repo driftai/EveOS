@@ -394,13 +394,13 @@ class TimedQualificationTests(unittest.TestCase):
             self.assertEqual([(row['status'],row['execution'],row['exitCode']) for row in results],
                              [('FAIL','not-executed',None)])
             self.assertTrue((root/'bad.log').read_text(encoding='utf-8').strip() and 'logSha256' not in results[0])
-            report=runner.make_report('affected',root,[refused,child],results,skipped,0,'fixture',1,{},'fixture',{})
+            report=runner.make_report('affected',[refused,child],results,skipped,0,'fixture',1,{},'fixture',{})
             self.assertEqual((report['status'],report['executedChecks'],report['releaseEligible']),
                              ('FAIL',0,False))
 
     def test_release_rejects_any_reused_checks(self):
         gates = [runner.gate('sample', ['node'], category='pure')]
-        report = runner.make_report('verify', runner.EVIDENCE, gates,
+        report = runner.make_report('verify', gates,
                                     [{'gate': 'sample', 'status': 'PASS', 'seconds': 0, 'execution': 'reused'}],
                                     [], 0, 'fixture', 1, {}, 'fixture', {})
         self.assertEqual(report['reusedChecks'], 1)

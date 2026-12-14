@@ -10,6 +10,9 @@ completed results in its ordinary `report.json`. In-flight work without an
 outcome and work not scheduled are listed separately. The interrupted report
 is not release evidence; cleanup can finish after the budget. Omit the option
 to retain the default without a wall limit. `--slow-warning` only warns.
+Prior timing is optional and is read once per run. Invalid history is ignored;
+the same prior estimate is used for scheduling and the report, and it does
+not grant any qualification or reuse credit.
 
 ## Deterministic repository gates
 
