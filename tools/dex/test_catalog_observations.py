@@ -7,10 +7,10 @@ class WrittenPathPresence(unittest.TestCase):
         from unittest.mock import patch
         from tools.qualification.eveos_qualification_manifest import ManifestError, load_manifest, parse_qualification_json
         raw = '{"outer":{"field":1,"field":1}}'
+        message = 'Duplicate qualification JSON field'
+        self.assertRaisesRegex(ManifestError, message, parse_qualification_json, raw.encode())
         with patch.object(Path, 'read_text', return_value=raw):
-            for reader,arg in ((load_manifest,'bounded-fixture.json'),(parse_qualification_json,raw.encode())):
-                with self.assertRaisesRegex(ManifestError, 'Duplicate qualification JSON field'):
-                    reader(arg)
+            self.assertRaisesRegex(ManifestError, message, load_manifest, 'bounded-fixture.json')
 
     def test_verified_guardrail_only_report_binds_index_not_dex(self):
         from unittest.mock import patch

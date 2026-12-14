@@ -108,19 +108,20 @@ def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory
     """Reuse the same written and execution owners for producer and advisory readers."""
     from catalog_observations import fixture_identity_subjects
     from clause_evidence import written_test_vitality_subjects
-    from named_unittest_evidence import written_cli_vitality_subjects
+    from named_unittest_evidence import written_cli_vitality_subjects, written_config_vitality_subjects
 
     path=row['path']
     linked={}
     written,written_inputs=written_test_vitality_subjects(row,source,view,blob_sizes,
                                                           observation,linked_cases=linked)
     cli,cli_inputs=written_cli_vitality_subjects(row,source,view,blob_sizes,observation,linked)
+    config,config_inputs=written_config_vitality_subjects(row,source,blob_sizes,observation,linked)
     fixture,fixture_inputs=fixture_identity_subjects(path,source,observation)
     pins={} if advisory else None
     executed,execution_inputs=fixture_case_execution_subjects(path,source,view,fixture,observation,
                                                               linked_cases=linked,receipt_pins=pins)
     cases=named_case_proof_gaps(path,fixture,linked,executed,receipt_pins=pins) if advisory else ()
-    return {**written,**cli,**fixture,**executed},(*written_inputs,*cli_inputs,*fixture_inputs,*execution_inputs),cases
+    return {**written,**cli,**config,**fixture,**executed},(*written_inputs,*cli_inputs,*config_inputs,*fixture_inputs,*execution_inputs),cases
 
 
 def reported_python_capture(links, entries, limit):
@@ -274,7 +275,8 @@ def advisory_test_vitality(view, row, entries, limit, *, retained=None):
 
     path=row['path']
     boot=path.startswith('js/config/manifest/') and path.endswith('.js')
-    if not boot and not path.endswith(('.py','.md')) and path!='tools/fixtures/catalog.json':
+    from named_unittest_evidence import CONFIG_VITALITY_ROUTES
+    if not boot and not path.endswith(('.py','.md')) and path not in CONFIG_VITALITY_ROUTES and path!='tools/fixtures/catalog.json':
         return None
     scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
     entry=entries.get(path)

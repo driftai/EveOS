@@ -147,3 +147,43 @@ class FixtureLogEvidenceTests(unittest.TestCase):
             bind(self.repo,self.repo/'unused-ledger',self.repo/'unused-parser',self.report,pin,
                  self.repo/'unused-capture',destination)
         self.assertFalse(destination.exists())
+
+    def test_written_config_case_links_only_exact_reader_and_assertion(self):
+        from collections import Counter
+        from named_case_evidence import named_case_proof_gaps
+        from named_unittest_evidence import (
+            CONFIG_VITALITY_ROUTES, _CONFIG_CASE, _CONFIG_TEST, _CONFIG_ROUTE_PINS,
+            _CONFIG_TIMED, _unambiguous_written_assertions, written_config_vitality_subjects,
+        )
+
+        test_text = (Path(__file__).parent/Path(_CONFIG_TEST).name).read_text(encoding='utf-8')
+        self.assertIn(_CONFIG_CASE, {cls+'.'+name for cls,name,_ in _unambiguous_written_assertions(test_text)})
+        def result(row, revisions):
+            linked={}
+            source=SimpleNamespace(exact=revisions,verify_policy=lambda _path: None)
+            subjects,pins=written_config_vitality_subjects(row,source,{row['path']:700},dict_result,linked)
+            return subjects,pins,linked
+
+        def dict_result(state, reason):
+            return dict(result=state,reason=reason)
+
+        cases = Counter()
+        for path in CONFIG_VITALITY_ROUTES:
+            row=dict(path=path,revision='d'*40)
+            exact={name:dict(mode='100644',oid=oid) for name,oid in _CONFIG_ROUTE_PINS.items()}
+            exact[path]=dict(mode='100644',oid=row['revision'])
+            subjects,pins,linked=result(row,exact)
+            self.assertIn(path,pins)
+            unit,=subjects.values()
+            self.assertIn('does not execute the configured gate',unit[-1]['reason'])
+            gap,=named_case_proof_gaps(path,subjects,linked,{})
+            self.assertEqual(gap['namedExecution'],'NAMED_ROUTE_UNESTABLISHED')
+            cases[gap['entry'],gap['case']]+=1
+            for changed in (path,_CONFIG_TEST,CONFIG_VITALITY_ROUTES[path][0]):
+                for key, value in [('oid','e'*40),('mode','120000')]:
+                    mismatch=dict(exact,**{changed:dict(exact[changed],**{key:value})})
+                    self.assertEqual(result(row,mismatch),({},(),{}))
+            if CONFIG_VITALITY_ROUTES[path][0]!=_CONFIG_TIMED:
+                del exact[_CONFIG_TIMED]
+                self.assertTrue(result(row,exact)[0])
+        self.assertEqual(cases,{(_CONFIG_TEST,_CONFIG_CASE):2})

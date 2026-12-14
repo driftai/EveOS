@@ -370,3 +370,43 @@ def written_cli_vitality_subjects(row, source, view, blob_sizes, observation, li
             linked.setdefault(file,set()).add(case)
             files.add(file)
     return results,tuple(sorted(files|anchors)) if results else ()
+
+# A shared parser test is not a test of the complete configuration or gate.
+_CONFIG_PARSER = 'tools/qualification/eveos_qualification_manifest.py'
+_CONFIG_TEST = 'tools/dex/test_catalog_observations.py'
+_CONFIG_CASE = 'WrittenPathPresence.test_qualification_config_rejects_nested_duplicate_fields'
+_CONFIG_TIMED = 'tools/qualification/eveos_timed_qualification_execution.py'
+CONFIG_VITALITY_ROUTES = {
+    'tools/qualification/eveos_qualification_manifest.v3.json': (_CONFIG_PARSER, 'manifest loader'),
+    'tools/dex/qualification_observations.json': (_CONFIG_TIMED, 'timed capture-policy reader'),
+}
+_CONFIG_ROUTE_PINS = {
+    _CONFIG_PARSER: '89c72feebfa6b03f7e7294daafb303d6e3b237b6',
+    _CONFIG_TIMED: '520d81764c804a5c63d7f1e15a021264efaf7199',
+    _CONFIG_TEST: '16e87fba12969edba44981a791b3ec4afaae78a9',
+}
+
+
+def written_config_vitality_subjects(row, source, blob_sizes, observation, linked):
+    """Bind one written parser rejection to the exact source-pinned caller boundary."""
+    path = row['path']
+    route = CONFIG_VITALITY_ROUTES.get(path)
+    if not route or not hasattr(source,'exact'):
+        return {},()
+    entry, role = route
+    exact = source.exact
+    if (exact.get(path)!=dict(mode='100644',oid=row.get('revision'))
+            or not 0<blob_sizes.get(path,0)<=512*1024):
+        return {},()
+    owners = {_CONFIG_TEST,_CONFIG_PARSER,entry}
+    if any(exact.get(name)!=dict(mode='100644',oid=_CONFIG_ROUTE_PINS[name]) for name in owners):
+        return {},()
+    policy = ('tools/dex/named_case_evidence.py','tools/dex/named_unittest_evidence.py')
+    for name in policy:
+        source.verify_policy(name)
+    linked.setdefault(_CONFIG_TEST,set()).add(_CONFIG_CASE)
+    return {'written-config-shared-parser-rejection':(_CONFIG_TEST,
+        f'Check the written duplicate-field rejection assertion used by the {role}.',
+        observation('PASS','This named case checks the shared parser on synthetic input. '
+                    'It does not execute the configured gate, validate its fields or establish whole-clause coverage.'))},(
+        path,*sorted(owners),*policy)
