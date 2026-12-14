@@ -159,31 +159,31 @@ spec.loader.exec_module(r)
             or any(sum(isinstance(n,ast.Name) and n.id==name and isinstance(n.ctx,(ast.Store,ast.Del))
                        for n in ast.walk(body))!=1 for name in ('HERE','spec','r'))):
         return ()
-    # The ordered shape needs exact local setup and the two profile operands
-    # linked without shadowing; recognize only the bounded straight-line form.
     def dump(items):
         return tuple(ast.dump(item) for item in items)
 
     def ordered_operands(statements):
-        first, second, *_ = statements
-        if not (isinstance(first,ast.Assign) and isinstance(first.value,ast.Subscript)
-                and isinstance(first.value.slice,ast.Constant) and type(first.value.slice.value) is str
-                and isinstance(second,ast.Assign) and isinstance(second.value,ast.Constant)
-                and type(second.value.value) is str):
-            return None
-        profile,member=first.value.slice.value,second.value.value
-        members=(profiles or {}).get(profile)
-        if not isinstance(members,list) or member not in members or len(members)>128:
-            return None
-        expected=ast.parse(f"""
+        match statements:
+            case [ast.Expr(value=ast.Call(args=[ast.ListComp(generators=[ast.comprehension(target=ast.Name(id=var))]),ast.List()],keywords=[]))]:
+                if not isinstance(profiles,dict) or len(profiles)>128: return None
+                for profile,members in profiles.items():
+                    if (type(profile) is not str or len(profile)>128 or type(members) is not list or not 0<len(members)<=128
+                            or any(type(x) is not str or not 0<len(x)<=128 for x in members) or len(set(members))!=len(members)):
+                        continue
+                    expected=ast.parse(f"self.assertEqual([{var}['id'] for {var} in r.plan(self.data,self.ids,{profile!r})],{members!r})").body
+                    if dump(statements)==dump(expected): return 'ordered-profile',(profile,tuple(members))
+            case [ast.Assign(value=ast.Subscript(slice=ast.Constant(value=profile))),ast.Assign(value=ast.Constant(value=member)),_,_,_] if type(profile) is type(member) is str:
+                members=(profiles or {}).get(profile)
+                if not isinstance(members,list) or member not in members or len(members)>128: return None
+                expected=ast.parse(f'''
 expected = self.data['profiles'][{profile!r}]
 overlap = {member!r}
 self.assertIn(overlap, expected)
 actual = r.plan(self.data, self.ids, {profile!r}, [overlap])
 self.assertEqual([row['id'] for row in actual], expected)
-""").body
-        return (profile,member) if dump(statements)==dump(expected) else None
-
+''').body
+                if dump(statements)==dump(expected): return 'ordered-overlap',(profile,member)
+        return None
     recognized=set(explicit_unittest_methods(raw))
     facts=[]
     setup=dump(ast.parse("def setUp(self): self.data,self.ids=r.catalog()").body)
@@ -194,8 +194,8 @@ self.assertEqual([row['id'] for row in actual], expected)
         for method in group.body:
             if not isinstance(method,ast.FunctionDef) or (group.name,method.name,method.lineno) not in recognized:
                 continue
-            if len(method.body)==5 and dump(owned_setup)==setup and (constraint:=ordered_operands(method.body)):
-                facts.append(('ordered-overlap',group.name,method.name,method.body[-1].lineno,constraint))
+            if dump(owned_setup)==setup and (ordered:=ordered_operands(method.body)):
+                facts.append((ordered[0],group.name,method.name,method.body[-1].lineno,ordered[1]))
             if len(method.body)!=1:
                 continue
             expr=method.body[0]
@@ -239,7 +239,6 @@ def sealed_unittest_names(log, suite, expected):
             or tail[3] or tail[4]!=b'OK'):
         return ()
     return tuple(names)
-
 
 
 def sealed_unittest_summary(log):

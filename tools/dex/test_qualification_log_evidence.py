@@ -155,6 +155,30 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                  self.repo/'unused-capture',destination)
         self.assertFalse(destination.exists())
 
+    def test_literal_fixture_membership_binds_only_the_exact_ordered_profile(self):
+        from unittest_observations import fixture_written_anchors
+        raw=b'''import importlib.util,unittest
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('fixture_runner', HERE / 'run.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+class Scenario(unittest.TestCase):
+    def setUp(self): self.data,self.ids=r.catalog()
+    def test_context(self):
+        self.assertEqual([item['id'] for item in r.plan(self.data,self.ids,'context')],['x.one','x.two'])
+'''
+        profiles={'context':['x.one','x.two'],'other':['x.two','x.one']}
+        self.assertEqual(fixture_written_anchors(raw,profiles),
+             (('ordered-profile','Scenario','test_context',10,('context',('x.one','x.two'))),))
+        self.assertEqual(fixture_written_anchors(raw,{'context':['x.one']}),())
+        self.assertEqual(fixture_written_anchors(raw,{'context':['x.two','x.one']}),())
+        for old,new in ((b"r.catalog()",b"other.catalog()"),
+                        (b"'context')",b"'other')"),(b"item in r.plan",b"item in other.plan"),
+                        (b"item['id'] for",b"item['owner'] for"),(b"self.ids,'context')",b"self.ids,'context') if item")):
+            with self.subTest(new=new):
+                self.assertEqual(fixture_written_anchors(raw.replace(old,new),profiles),())
+
     def test_written_config_case_links_only_exact_reader_and_assertion(self):
         from collections import Counter
         from named_case_evidence import named_case_proof_gaps

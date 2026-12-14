@@ -347,6 +347,9 @@ def fixture_written_subjects(source, observation, profiles):
     for kind,cls,test,line,evidence in fixture_written_anchors(raw,profiles):
         if kind=='cardinality':
             reason=f'The direct written assertion constrains the returned count to {evidence}, not membership.'
+        elif kind=='ordered-profile':
+            profile,members=evidence
+            reason=f'The direct written assertion equates the ordered row IDs to all {len(members)} entries of profile {profile!r}.'
         else:
             profile,member=evidence
             reason=(f'The written assertion equates the projected row IDs in order to profile {profile!r} '
