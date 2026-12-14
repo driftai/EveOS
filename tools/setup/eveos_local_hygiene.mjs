@@ -128,7 +128,7 @@ if (warnings.length) {
     console.warn(`EVEOS_LOCAL_HYGIENE_WARN count=${warnings.length}`);
     for (const warning of warnings) console.warn(`- ${warning}`);
     if ([...promoted.keys()].some(exists)) {
-        console.warn('Known promoted Lane 3 copies can be pruned safely with: node tools/setup/eveos_local_hygiene.mjs --prune-promoted');
+        console.warn('Before pruning a known Lane 3 copy, verify the tracked replacement, resolve any unique unpublished content, and obtain authorization for that exact path. Only then run: node tools/setup/eveos_local_hygiene.mjs --prune-promoted');
         console.warn('If a legacy driver differs from its tracked replacement, the prune creates and verifies a recoverable backup under data/runtime/hygiene-backups/ before deletion.');
     }
     if (strict) process.exit(1);
