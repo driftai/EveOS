@@ -127,6 +127,10 @@ class AwarenessTests(unittest.TestCase):
             hooks=root/'.git'/'fixture-hooks';hooks.mkdir();git('config','core.hooksPath',str(hooks));git('config','core.autocrlf','false')
             for name,content in {'a.js':'import "./b.js";','b.js':'export function queueAdvance() {}','server.key':'private fixture','large.js':'x'*(512*1024+1)}.items(): (root/name).write_text(content)
             git('add','.');git('commit','-m','fixture');commit,tree,entries=snapshot(root)
+            self.assertEqual(snapshot(root,with_parents=True),(commit,tree,entries,[]))
+            self.assertEqual(snapshot(root,'HEAD^{commit}',with_parents=True),(commit,tree,entries,[]))
+            with self.assertRaises(subprocess.CalledProcessError):
+                snapshot(root,'HEAD..HEAD',with_parents=True)
             ids={e.path:str(uuid.uuid4()) for e in entries};draft=seed(commit,tree,entries,ids)
             profiles=[dict(id=ids[e.path],path=e.path,category='source-candidate',subsystem='fixture') for e in entries]
             (root/'a.js').write_text('modified worktree');(root/'untracked.js').write_text('untracked')

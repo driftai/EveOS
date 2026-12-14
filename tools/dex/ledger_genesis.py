@@ -291,8 +291,7 @@ def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), 
     histories,digests=merge_inputs(repo,base_path,left_path,right_path,input_pins,moves=moves,branch_steps=branch_steps)
     base,left,right=histories
     sides=[left['commit'],right['commit']]
-    commit,tree,entries = snapshot(repo,ref)
-    parents = git(repo,'show','-s','--format=%P',commit).decode().split()
+    commit,tree,entries,parents = snapshot(repo,ref,with_parents=True)
     if len(parents) != 2 or set(parents) != set(sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
     from ledger_branch_replay import verify_branch_replays
@@ -353,8 +352,8 @@ def reconcile_branches(repo, base_path, left_path, right_path, ref, output, **op
 
 def advance_edge(repo, prior, digest, ref, *, moves=(), restorations=(), derivations=()):
     """Build the canonical native packet for one exact Git edge without writing."""
-    commit,tree,entries = snapshot(repo,ref)
-    if git(repo,'show','-s','--format=%P',commit).decode().split()!=[prior['commit']]:
+    commit,tree,entries,parents = snapshot(repo,ref,with_parents=True)
+    if parents != [prior['commit']]:
         raise ValueError('Draft advance requires the exact single committed parent')
     mapping,revivals = dict(moves),dict(restorations)
     if len(mapping)!=len(moves) or len(revivals)!=len(restorations):

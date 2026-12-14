@@ -23,17 +23,24 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], env=env)
 
 
-def snapshot(root, ref='HEAD'):
+def snapshot(root, ref='HEAD', *, with_parents=False):
     # Git show can accept a revision set with one result. Optimize only plain single-reference syntax.
     if '..' not in ref and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]*(?:[~^][0-9]*)*',ref):
+        fmt = '--format=format:%H%x00%T' + ('%x00%P' if with_parents else '')
         fields = git(root, 'show', '-s', '--no-show-signature', '--no-notes', '--no-color',
-                     '--format=format:%H%x00%T', '--end-of-options', ref + '^{commit}', '--').decode('ascii').split('\0')
+                     fmt, '--end-of-options', ref + '^{commit}', '--').decode('ascii').split('\0')
     else:
         resolved=git(root,'rev-parse','--verify','--end-of-options',ref+'^{commit}').decode('ascii').strip()
         fields=[resolved,git(root,'rev-parse',resolved+'^{tree}').decode('ascii').strip()]
-    if len(fields)!=2 or not all(re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', field) for field in fields):
+        if with_parents:
+            fields.append(git(root,'show','-s','--format=%P',resolved).decode('ascii').strip())
+    oid = r'[0-9a-f]{40}(?:[0-9a-f]{24})?'
+    if len(fields)!=(3 if with_parents else 2) or not all(re.fullmatch(oid, field) for field in fields[:2]):
         raise ValueError('Invalid commit or tree object')
-    commit,tree = fields
+    commit,tree=fields[:2]
+    parents=fields[2].split() if with_parents else None
+    if parents is not None and not all(re.fullmatch(oid,parent) for parent in parents):
+        raise ValueError('Invalid commit parent object')
     rows = []
     for line in git(root, 'ls-tree', '-r', '-z', '-l', commit).split(b'\0'):
         if not line:
@@ -44,7 +51,8 @@ def snapshot(root, ref='HEAD'):
         rows.append(Entry(path, mode, kind, oid, None if size == '-' else int(size)))
     if len({x.path for x in rows}) != len(rows):
         raise ValueError('Duplicate snapshot path')
-    return commit, tree, sorted(rows, key=lambda e: e.path)
+    result = commit, tree, sorted(rows, key=lambda e: e.path)
+    return (*result, parents) if with_parents else result
 
 
 def blob_prefixes(root, entries, limit=1024*1024, *, physical_lines=False, prefix_lines=32):
