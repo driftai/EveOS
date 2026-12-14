@@ -8,29 +8,29 @@ class FixtureWrittenAssertions(unittest.TestCase):
         from unittest.mock import patch
         from pathlib import Path
         from manifest_observations import manifest_file_subjects
-        from markdown_npm_evidence import ARCHIVE, GUIDE, PROFILE_OWNER, PINS, SCOPE
+        from markdown_npm_evidence import ARCHIVE, GUIDE, MANIFEST_OWNER, PROFILE_OWNER, PINS, SCOPE, STRICT_PROFILE_MANIFEST_OWNER
         from producer_methods import observation
         from snapshot import git
         repo=Path(__file__).resolve().parents[2]
-        source=SimpleNamespace(arguments=(repo,),exact={p:dict(mode='100644',oid=o) for p,o in PINS.items()},
-                               verify_policy=lambda _:None)
-        for path, passes in ((GUIDE,3),(ARCHIVE,1)):
-            with self.subTest(path=path):
-                rows, inputs=manifest_file_subjects(path,'contract-divergence',source,observation)
-                self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),passes)
-                self.assertEqual(len({row[:2] for row in rows.values()}),len(rows))
-                self.assertEqual(rows['remaining-report-obligations'][2]['result'],'UNKNOWN')
-                self.assertIn(PROFILE_OWNER,inputs)
-        rows, _=manifest_file_subjects(ARCHIVE,'outdated-code',source,observation)
-        self.assertEqual(rows['complete-supersession-unmeasured'][2]['result'],'UNKNOWN')
+        exact={p:dict(mode='100644',oid=o) for p,o in PINS.items()}
+        source=SimpleNamespace(arguments=(repo,),exact=exact,verify_policy=lambda _:None)
+        for owner in (PINS[MANIFEST_OWNER],STRICT_PROFILE_MANIFEST_OWNER):
+            exact[MANIFEST_OWNER]['oid']=owner
+            for path,kind,passes in ((GUIDE,'contract-divergence',3),(ARCHIVE,'contract-divergence',1),(ARCHIVE,'outdated-code',2)):
+                with self.subTest(owner=owner,path=path,kind=kind):
+                    rows, inputs=manifest_file_subjects(path,kind,source,observation)
+                    self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),passes)
+                    self.assertEqual(sum(row[2]['result']=='UNKNOWN' for row in rows.values()),1)
+                    self.assertEqual(len({row[:2] for row in rows.values()}),len(rows))
+                    self.assertTrue({MANIFEST_OWNER,PROFILE_OWNER}<=set(inputs))
         body=git(repo,'cat-file','blob',PINS[GUIDE]); marker=SCOPE[-1].encode()
-        hidden=body.replace(marker,b'<!--\n'+marker+b'\n-->')
-        with patch('snapshot.git',return_value=hidden):
+        with patch('snapshot.git',return_value=body.replace(marker,b'<!--\n'+marker+b'\n-->')):
             self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
-        source.exact[PROFILE_OWNER]['oid']='0'*40
-        with patch('snapshot.git') as read:
-            self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
-            read.assert_not_called()
+        for path,mode,oid in ((PROFILE_OWNER,'100644','0'*40),(MANIFEST_OWNER,'100644','0'*40),
+                              (MANIFEST_OWNER,'100755',STRICT_PROFILE_MANIFEST_OWNER)):
+            with patch.dict(exact,{path:dict(mode=mode,oid=oid)}), patch('snapshot.git') as read:
+                self.assertEqual(manifest_file_subjects(GUIDE,'contract-divergence',source,observation),({},()))
+                read.assert_not_called()
     def test_boot_audit_remains_one_shared_version_check_not_boot_protection(self):
         from types import SimpleNamespace
         from unittest.mock import patch

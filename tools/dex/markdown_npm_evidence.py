@@ -107,6 +107,8 @@ ARCHIVE = 'docs/EVEOS-QUALIFICATION-ENGINE-V2.md'
 GUIDE = 'docs/EVEOS-QUALIFICATION-ENGINE-V3.md'
 PROFILE_OWNER = 'tools/qualification/eveos_timed_qualification.py'
 PROFILE_POLICY = 'tools/dex/markdown_npm_evidence.py'
+MANIFEST_OWNER = 'tools/qualification/eveos_qualification_manifest.py'
+STRICT_PROFILE_MANIFEST_OWNER = '771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'
 MARKDOWN = ('tools/dex/markdown_reference_evidence.py', 'tools/dex/markdown_fragments.py')
 PINS = {
     ARCHIVE: '3aaf4e3770f5395b5ea8fffdf3be3f4379a01b88',
@@ -114,7 +116,7 @@ PINS = {
     PROFILE_OWNER: '76ec7375fd523ec8cab2cb5060a501b59a389416',
     'package.json': '4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
     'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
-    'tools/qualification/eveos_qualification_manifest.py': '7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
+    MANIFEST_OWNER: '7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
 }
 SCOPE = (
     '| `npm run qualify:fast:timed` | Fast development feedback | No |',
@@ -145,6 +147,9 @@ def profile_subjects(path, kind, source, observation):
     ):
         return {}, ()
     bindings = {name: oid for name, oid in PINS.items() if path == ARCHIVE or name != ARCHIVE}
+    # The strict validator adds manifest rejection paths, not profile eligibility.
+    if source.exact.get(MANIFEST_OWNER) == dict(mode='100644', oid=STRICT_PROFILE_MANIFEST_OWNER):
+        bindings[MANIFEST_OWNER] = STRICT_PROFILE_MANIFEST_OWNER
     if any(source.exact.get(name) != dict(mode='100644', oid=oid) for name, oid in bindings.items()):
         return {}, ()
     policies = (PROFILE_POLICY, *MARKDOWN)
