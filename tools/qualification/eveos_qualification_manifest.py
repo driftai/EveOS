@@ -264,6 +264,15 @@ def validate_manifest(manifest=None, package=None):
     optimized_roots = [item['script'] for item in gates]
     optimized_records, optimized_duplicates = transitive_inventory(optimized_roots, scripts)
     deduplications = manifest.get('deduplications', [])
+    if not isinstance(deduplications, list):
+        raise ManifestError('deduplications must be an array of declarations')
+    for index, declaration in enumerate(deduplications):
+        if not isinstance(declaration, dict):
+            raise ManifestError(f'deduplications[{index}] must be a declaration object')
+        for field in ('script', 'removedFromGate', 'authoritativeGate', 'optimizedScript'):
+            value = declaration.get(field)
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise ManifestError(f'deduplications[{index}] requires {field} as a non-blank name')
     allowed = {item['script']: item for item in deduplications}
     by_gate = {gate['id']: gate for gate in gates}
     changed_roots = {gate['id'] for gate in gates if gate['script'] != gate['legacyScript']}

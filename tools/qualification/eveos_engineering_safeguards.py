@@ -173,6 +173,17 @@ def self_test():
     misbound = copy.deepcopy(manifest)
     misbound['deduplications'][0]['authoritativeGate'] = 'audit-runtime-assets'
     _expect_failure('wrong surviving gate', registry, package, misbound, 'survivor is not in the authoritative gate')
+    for label, declarations, message in (
+            ('null deduplication table', None, 'deduplications must be an array'),
+            ('scalar deduplication entry', ['coverage'], 'must be a declaration object'),
+            ('unhashable deduplication script', [{**manifest['deduplications'][0], 'script': ['coverage']}],
+             'requires script as a non-blank name'),
+            ('missing deduplication owner', [{k: v for k, v in manifest['deduplications'][0].items()
+                                             if k != 'authoritativeGate'}],
+             'requires authoritativeGate as a non-blank name')):
+        malformed = copy.deepcopy(manifest)
+        malformed['deduplications'] = declarations
+        _expect_failure(label, registry, package, malformed, message)
     reordered = copy.deepcopy(manifest)
     reordered['gates'][0], reordered['gates'][1] = reordered['gates'][1], reordered['gates'][0]
     _expect_failure('reordered obligations', registry, package, reordered, 'legacy/manifest parity failed:')
@@ -228,7 +239,7 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=13 current=true intentionalUpgrade=true releaseSamples=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=17 current=true intentionalUpgrade=true releaseSamples=true')
     return registry, identity
 
 
