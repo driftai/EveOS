@@ -13,7 +13,7 @@ from invalidation import markdown_applicability
 from manifest_observations import POLICY as MANIFEST_POLICY, manifest_file_subjects
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
-from snapshot import blob_prefixes, git
+from snapshot import batch_blobs, blob_prefixes, git
 POLICY = 'tools/dex/producer_methods.py'
 DOCUMENTATION_POLICY = ('tools/dex/documentation_observations.py','tools/dex/markdown_fragments.py','tools/dex/relationships.py')
 CATALOGS = {
@@ -266,16 +266,18 @@ class ProducerMethods:
         subjects.update(self.documentation_discovery(path))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
 
-    def document_commands(self,path):
+    def document_commands(self,path,*,batch=None):
         repo=self.source.arguments[0]
         def read(anchor):
             revision=self.source.exact[anchor]['oid']
             if self.blob_sizes.get(anchor,128*1024+1)>128*1024:
                 return ''
+            if batch is not None and revision in batch:
+                return batch[revision]
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read,document=path)
 
-    def clause(self, row, kind, *, executed=False):
+    def clause(self, row, kind, *, executed=False, command_blobs=None):
         path=row['path']
         if kind=='dead-code' and executed:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
@@ -309,7 +311,7 @@ class ProducerMethods:
         if kind=='categorization':
             return self.categorization(row)
         if kind=='documentation-vitality' and PurePosixPath(path).suffix.lower()=='.md':
-            return self.documentation(row,commands=self.document_commands(path))
+            return self.documentation(row,commands=self.document_commands(path,batch=command_blobs))
         return self.partial(row,kind)
 
     def partial(self, row, kind):
@@ -422,8 +424,13 @@ class ProducerMethods:
 
     def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows
+        cells=tuple(cells)
+        selected={rules[c]['path'] for c in cells if PurePosixPath(rules[c]['path']).suffix.lower()=='.md'}
+        docs=(e for e in self.source.entries if e.path in selected and e.path in self.blob_sizes)
+        command_blobs=batch_blobs(self.source.arguments[0],docs,128*1024,
+            lambda _,raw:raw.decode('utf-8-sig',errors='replace')) if len(selected)>1 else None
         return dict(schema='eveos.dex.cohort-plan.v2',cohort=cohort,producer=producer,cells=[
             dict(path=rules[cell]['path'],role=f"Assessment of {rules[cell]['category']} in {rules[cell]['subsystem']}",
                  criticality=rules[cell]['criticality'],
-                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed) for kind in sorted(CLAUSES)})
+                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed,command_blobs=command_blobs) for kind in sorted(CLAUSES)})
             for cell in cells])
