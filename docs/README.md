@@ -15,6 +15,8 @@ This index is the stable, public navigation layer for EveOS source, contributors
 
 Other dated architecture, incident and qualification notes under `docs/` are **historical evidence**, not automatically current commands. Prefer current source, tests and the active branch; revalidate machine dependencies.
 
+The [Qualification Engine v2 archive](EVEOS-QUALIFICATION-ENGINE-V2.md#audioflix-necessity-audit) retains the earlier timing baseline and AudioFlix necessity audit. Use the v3 guide above for current qualification.
+
 ## Agent roles and residency
 
 | Agent | Relationship to EveOS | What the public repository may contain |
