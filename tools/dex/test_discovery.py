@@ -356,11 +356,9 @@ class DiscoveryTests(unittest.TestCase):
         from role_obligations import CAPTURE, declared_file_uses
         from snapshot import git
         with tempfile.TemporaryDirectory() as folder:
-            root=Path(folder); self.fixture(root)
-            traversal='tools/qualification/eveos_qualification_manifest.py'
+            root=Path(folder); self.fixture(root); traversal='tools/qualification/eveos_qualification_manifest.py'
             tool=Path(__file__).resolve().parents[2]/traversal
-            direct,node='tools/demo/browser.js','tools/demo/node.js'
-            switch='root-commands'
+            direct,node='tools/demo/browser.js','tools/demo/node.js'; switch='root-commands'
             fixtures={name:dict(gate='example',entry=target,marker='FIXTURE_OK',sources=[],dependencies=[],collector=collector)
                       for name,target,collector in (('owned-browser',direct,'browser'),('owned-node',node,'node'))}
             inputs={traversal:tool.read_bytes(),direct:b'// no execution',node:b'// no execution',CAPTURE:b'# no execution',
@@ -372,11 +370,9 @@ class DiscoveryTests(unittest.TestCase):
             for path,raw in inputs.items():
                 dest=root/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
             git(root,'add','.');git(root,'commit','-qm','Exact nested registration')
-            commit,_,entries=snapshot(root)
-            evidence=declared_file_uses(root,commit,entries)
+            commit,_,entries=snapshot(root); evidence=declared_file_uses(root,commit,entries)
             for path,kind,alias in ((direct,'literal-entry','nested-browser'),(node,'literal-capture-entry','nested-node')):
-                row,=evidence[path]
-                self.assertEqual(row['state'],'REGISTERED_NOT_EXECUTION')
+                row,=evidence[path]; self.assertEqual(row['state'],'REGISTERED_NOT_EXECUTION')
                 self.assertEqual(row['gateCommands'],{switch:kind})
                 self.assertEqual(row['gateCommandTrails'],{switch:[dict(kind=kind,trail=[switch,alias,'command:0'])]})
                 self.assertIn(traversal,row['bindings'])
@@ -387,15 +383,19 @@ class DiscoveryTests(unittest.TestCase):
                 (root/'package.json').write_bytes(canonical(registration))
                 git(root,'add','package.json');git(root,'commit','-qm','Both nested route kinds')
                 head,_,inventory=snapshot(root)
-                mixed,=declared_file_uses(root,head,inventory)[node]
-                self.assertEqual(mixed['gateCommands'],{switch:'literal-entry'})
+                mixed,=declared_file_uses(root,head,inventory)[node]; self.assertEqual(mixed['gateCommands'],{switch:'literal-entry'})
                 self.assertEqual({trail['kind'] for trail in mixed['gateCommandTrails'][switch]},
                                  {'literal-entry','literal-capture-entry'})
                 self.assertIn(CAPTURE,mixed['bindings'])
-            evaluator=root/traversal
-            evaluator.write_bytes(evaluator.read_bytes()+b'\n# Different evaluator purpose.\n')
-            git(root,'add',traversal);git(root,'commit','-qm','Unreviewed evaluator')
-            changed,_,entries=snapshot(root)
+            for aliases in ({switch: 'cd elsewhere && npm run nested-node'}, {'nested-node': f'cd elsewhere && node {node}'}):
+                opaque=json.loads(inputs['package.json']); opaque['scripts'].update(aliases)
+                (root/'package.json').write_bytes(canonical(opaque))
+                git(root,'add','package.json'); git(root,'commit','-qm','Opaque shell context')
+                head,_,inventory=snapshot(root); row,=declared_file_uses(root,head,inventory)[node]
+                self.assertEqual(row['gateCommands'],{})
+            (root/'package.json').write_bytes(inputs['package.json']); git(root,'add','package.json')
+            evaluator=root/traversal; evaluator.write_bytes(evaluator.read_bytes()+b'\n# Different evaluator purpose.\n')
+            git(root,'add',traversal); git(root,'commit','-qm','Unreviewed evaluator'); changed,_,entries=snapshot(root)
             for path in (direct,node):
                 row,=declared_file_uses(root,changed,entries)[path]
                 self.assertEqual(row['gateCommands'],{})

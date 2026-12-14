@@ -349,7 +349,6 @@ def fixture_gate_command(command, entry, name, capture_allowed):
                 return 'literal-capture-entry'
     return None
 
-
 def declared_file_uses(repo, commit, entries):
     """Bound literal qualification obligations; never schedule or claim execution."""
     regular={entry.path:entry.oid for entry in entries if entry.mode in ('100644','100755')}
@@ -366,7 +365,7 @@ def declared_file_uses(repo, commit, entries):
     scripts=json.loads(git(repo,'show',f'{commit}:package.json'),object_pairs_hook=no_duplicates)['scripts']
     from functools import lru_cache
     walk=verified_qualification_traversal(repo,regular)
-
+    literal_script=lru_cache(maxsize=None)(lambda name: explicit_targets(scripts[name]) is not None)
     @lru_cache(maxsize=None)
     def nested_commands(key):
         if walk is None:
@@ -375,8 +374,9 @@ def declared_file_uses(repo, commit, entries):
             records,_=walk([key],scripts)
         except (ValueError,RecursionError):
             return ()
-        return tuple(row for row in records if row['kind']=='command' and len(row['trail'])>2)
-
+        # Inventory supplies paths, not shell semantics. Require a literal context at every ancestor.
+        return tuple(row for row in records if row['kind']=='command' and len(row['trail'])>2
+                     and all(literal_script(name) for name in row['trail'][:-1]))
     uses=defaultdict(list)
     for name,fixture in sorted(fixtures.items()):
         entry=fixture['entry']
@@ -401,8 +401,8 @@ def declared_file_uses(repo, commit, entries):
             pins[CAPTURE]=regular[CAPTURE]
         if trails:
             pins[QUALIFICATION_TRAVERSAL]=regular[QUALIFICATION_TRAVERSAL]
-        for role,paths in (('fixture-entry',[entry]),('declared-source',fixture['sources']),
-                           ('declared-dependency',fixture['dependencies'])):
+        roles=(('fixture-entry',[entry]),('declared-source',fixture['sources']),('declared-dependency',fixture['dependencies']))
+        for role,paths in roles:
             for path in sorted(set(paths)&regular.keys()):
                 uses[path].append(dict(fixture=name,gate=gate,role=role,path=path,revision=regular[path],
                     state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins,
