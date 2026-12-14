@@ -7,6 +7,23 @@ from snapshot import snapshot
 
 
 class BootContinuity(unittest.TestCase):
+    def test_written_stylesheet_roles_abstain_for_two_distinct_writers(self):
+        from manifest_observations import ASSET_ASSEMBLY, ASSET_OWNER, ENTRY_PAGE, STYLES_START, declarations
+
+        first, second = 'first.js', 'second.js'
+        exact = {name: {'mode': '100644'} for name in ('a.css', 'b.css')}
+        page = [f'<script src="{path}"></script>' for path in (first, second, ASSET_OWNER)]
+        documents = {ENTRY_PAGE: page, ASSET_OWNER: ASSET_ASSEMBLY,
+                     first: (STYLES_START + "['a.css'];").splitlines(),
+                     second: ['unrelated();']}
+        self.assertEqual(set(declarations(exact, documents)), {first})
+        for assignment in ("['b.css'];", "computedStyles();"):
+            with self.subTest(assignment=assignment):
+                documents[second] = (STYLES_START + assignment).splitlines()
+                self.assertEqual(declarations(exact, documents), {})
+        documents[ENTRY_PAGE] = [page[0], page[2], page[1]]
+        self.assertEqual(set(declarations(exact, documents)), {first})
+
     def test_strict_asset_audit_requires_the_exact_runner_and_policy_tuple(self):
         from manifest_observations import (AUDIT_RUNNER, BOOT_PREREQUISITE_VM, NAMED_VM_INPUTS, QUAL_MANIFEST,
                                            STRICT_BATCH_VM, STRICT_LANDED_VM, bound_asset_audit_inputs)

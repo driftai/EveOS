@@ -132,7 +132,7 @@ def declarations(exact, documents, *, scripts=None):
         if assets:
             observed[path] = dict(kind=kind,owners=owners,assets=assets)
     for path in [path for path,row in observed.items() if row['kind']=='stylesheet-catalog']:
-        if sum(declaration_lines(lines)[:2]==declaration_lines(documents[path])[:2] for lines in documents.values())!=1:
+        if sum('\n'.join(declaration_lines(documents.get(owner))).startswith(STYLES_START) for owner,_ in scripts[:indexes[ASSET_OWNER]])!=1:
             observed.pop(path,None)
     return observed
 
