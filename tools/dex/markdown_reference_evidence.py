@@ -322,7 +322,6 @@ def boot_comparison_owner(repo, entries, exact):
                            verify_policy=lambda name:require_evaluator(repo,exact,name))
     return compare_at
 
-
 _QUALIFICATION_BASELINE = 'docs/EVEOS-QUALIFICATION-ENGINE-V2.md'
 _QUALIFICATION_CURRENT = 'docs/EVEOS-QUALIFICATION-ENGINE-V3.md'
 _QUALIFICATION_MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
@@ -360,9 +359,13 @@ def qualification_history_subjects(path, source, observation):
     history=path==_QUALIFICATION_BASELINE
     pins={name:oid for name,oid in _QUALIFICATION_PINS.items()
           if history or name not in (_QUALIFICATION_BASELINE,'tools/Nexus-Browser/package.json')}
+    from markdown_npm_evidence import GUIDE, MANIFEST_OWNER, PINS, PROFILE_POLICY, STRICT_PROFILE_MANIFEST_OWNER
+    strict = not history and source.exact.get(MANIFEST_OWNER)==dict(mode='100644',oid=STRICT_PROFILE_MANIFEST_OWNER)
+    if strict:
+        pins.update({GUIDE:PINS[GUIDE],MANIFEST_OWNER:STRICT_PROFILE_MANIFEST_OWNER})
     if not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in pins.items()):
         return {},()
-    policies=(BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN)
+    policies=(BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,*((PROFILE_POLICY,) if strict else ()))
     try:
         for name in policies:
             source.verify_policy(name)
@@ -372,7 +375,7 @@ def qualification_history_subjects(path, source, observation):
     markers=((path,_QUALIFICATION_HANDOFF),(_QUALIFICATION_CURRENT,_QUALIFICATION_NEXUS)) if history else (
         (_QUALIFICATION_CURRENT,_QUALIFICATION_LEGACY),)
     for name,claim in markers:
-        raw=git(repo,'cat-file','blob',_QUALIFICATION_PINS[name])
+        raw=git(repo,'cat-file','blob',pins[name])
         if len(raw)>CAP or not unique_visible_claim(raw.decode('utf-8').splitlines(),claim):
             return {},()
     if not history:

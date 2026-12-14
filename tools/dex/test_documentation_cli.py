@@ -240,7 +240,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertEqual(stale['changedClaimDependencies'],[POLICY])
         unbound=classify_boot_guide_continuity(path,old,old,dict(dependencies=inputs),dependencies,history)
         self.assertEqual(unbound['state'],'BOOT_WRITTEN_PREMISES_RECHECK_REQUIRED')
-
     def test_qualification_history_preserves_boundary_and_holds_ambiguous_markers(self):
         from unittest.mock import patch
         from types import SimpleNamespace
@@ -249,7 +248,6 @@ class DocumentationCLI(unittest.TestCase):
             _QUALIFICATION_NEXUS,qualification_history_subjects,
         )
         from producer_methods import observation
-
         path=_QUALIFICATION_BASELINE
         exact={name:dict(mode='100644',oid=oid) for name,oid in _QUALIFICATION_PINS.items()}
         source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_:None)
@@ -262,7 +260,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertEqual(subjects['complete-supersession-unmeasured'][2]['result'],'UNKNOWN')
         with patch('snapshot.git',return_value=raw(['<!--',*_QUALIFICATION_HANDOFF,'-->'])):
             self.assertEqual(qualification_history_subjects(path,source,observation),({},()))
-
     def test_qualification_history_refuses_either_stale_owner_before_readback(self):
         from unittest.mock import patch
         from types import SimpleNamespace
@@ -285,7 +282,6 @@ class DocumentationCLI(unittest.TestCase):
                 for path in (_QUALIFICATION_BASELINE, _QUALIFICATION_MANIFEST):
                     self.assertEqual(qualification_history_subjects(path, source, observation), ({}, ()))
                 read.assert_not_called()
-
     def test_all_producer_catalog_families_require_shared_reader_policy(self):
         import json
         from types import SimpleNamespace
@@ -315,7 +311,6 @@ class DocumentationCLI(unittest.TestCase):
                     self.assertIn(POLICY, clause['evidence'])
             verify.side_effect = PopulationEvaluatorUnavailable('stale catalog evaluator')
             self.assertEqual(ProducerMethods(source, view).catalogs, {})
-
     def test_legacy_oracle_does_not_depend_on_an_unrelated_v2_guide(self):
         from unittest.mock import patch
         from types import SimpleNamespace
@@ -325,15 +320,20 @@ class DocumentationCLI(unittest.TestCase):
         )
         from producer_methods import observation
 
-        exact={name:dict(mode='100644',oid=oid) for name,oid in _QUALIFICATION_PINS.items()}
-        del exact[_QUALIFICATION_BASELINE]
-        source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_:None)
-        with patch('snapshot.git',return_value='\n'.join(_QUALIFICATION_LEGACY).encode()):
-            subjects,inputs=qualification_history_subjects(_QUALIFICATION_MANIFEST,source,observation)
-        self.assertNotIn(_QUALIFICATION_BASELINE,inputs)
-        self.assertEqual(subjects['legacy-parity-oracle-retained'][2]['result'],'PASS')
-        self.assertEqual(subjects['legacy-actual-use-and-retirement'][2]['result'],'UNKNOWN')
-
+        from markdown_npm_evidence import GUIDE, MANIFEST_OWNER, PINS, PROFILE_POLICY, STRICT_PROFILE_MANIFEST_OWNER
+        raw='\n'.join(_QUALIFICATION_LEGACY).encode()
+        for strict in (False,True):
+            pins={k:v for k,v in _QUALIFICATION_PINS.items() if k!=_QUALIFICATION_BASELINE}
+            if strict: pins.update({GUIDE:PINS[GUIDE], MANIFEST_OWNER:STRICT_PROFILE_MANIFEST_OWNER})
+            exact={k:dict(mode='100644',oid=v) for k,v in pins.items()}
+            source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=lambda *_:None)
+            with self.subTest(strict=strict), patch('snapshot.git',return_value=raw) as read:
+                subjects,inputs=qualification_history_subjects(_QUALIFICATION_MANIFEST,source,observation)
+                read.assert_called_once_with('repo','cat-file','blob',pins[GUIDE])
+                self.assertEqual((_QUALIFICATION_BASELINE in inputs,PROFILE_POLICY in inputs),(False,strict))
+                self.assertEqual([row[2]['result'] for row in subjects.values()],['PASS','UNKNOWN'])
+                exact[GUIDE]['oid']=_QUALIFICATION_PINS[GUIDE] if strict else PINS[GUIDE]
+                self.assertEqual(qualification_history_subjects(_QUALIFICATION_MANIFEST,source,observation),({},()))
     def test_written_cli_options_survive_documentation_only_values_without_new_negative_claims(self):
         from documentation_observations import command_references
 
