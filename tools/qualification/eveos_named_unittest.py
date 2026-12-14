@@ -155,6 +155,7 @@ def _optional_runner(directory):
                 names = None
             if names is not None:
                 self.resultclass = observed
+                self.durations = 12  # Print the stock timer's bounded ranking in this owned gate log.
             result = super().run(suite)
             if names is not None:
                 try:
