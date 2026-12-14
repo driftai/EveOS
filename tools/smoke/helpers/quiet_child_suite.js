@@ -92,4 +92,4 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
         runPython: (relative, ...args) => run('python', relative, args), finish };
 }
 
-module.exports = { createQuietChildSuite };
+module.exports = { createQuietChildSuite, publishOwnedReport };

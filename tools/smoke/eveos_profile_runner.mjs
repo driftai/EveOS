@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import quietChildSuite from './helpers/quiet_child_suite.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const RESULT_DIR = path.join(ROOT, 'data', 'runtime', 'smoke-results');
@@ -152,6 +153,7 @@ function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const args = windows ? ['/d', '/s', '/c', `npm run --silent ${name}`] : ['run', '--silent', name];
+  const started = process.hrtime.bigint();
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
@@ -160,7 +162,21 @@ function runScript(name, verbose) {
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
   if (verbose && output) process.stdout.write(output.endsWith('\n') ? output : `${output}\n`);
-  return { name, ok: result.status === 0, status: result.status, output, error: result.error?.message || '' };
+  const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+  return { name, ok: result.status === 0, status: result.status, seconds, output,
+    error: result.error?.message || '' };
+}
+
+function publishProfileTiming(profile, results, destination) {
+  // These are npm wrapper outcomes, not proof that an inner suite ran freshly.
+  const name = `smoke-profile-${profile}`;
+  const rows = results.map(({ name: id, status: exitCode, seconds }) =>
+    ({ id, runtime: 'npm', exitCode, seconds: Number(seconds.toFixed(3)) }));
+  quietChildSuite.publishOwnedReport(ROOT, destination, name, {
+    schema: 'eveos.quiet-child-suite.v1', name, ok: results.every(result => result.ok),
+    totalSeconds: Number(results.reduce((sum, result) => sum + result.seconds, 0).toFixed(3)),
+    results: rows
+  });
 }
 
 function writeFailure(profile, results) {
@@ -224,6 +240,9 @@ function main() {
     if (!result.ok) break;
   }
 
+  if (scoped && process.env.EVEOS_TIMED_CHILD_REPORT_DIR !== undefined) {
+    publishProfileTiming(profile, results, process.env.EVEOS_TIMED_CHILD_REPORT_DIR);
+  }
   const failed = results.filter((result) => !result.ok);
   if (failed.length) {
     const diagnostic = writeFailure(profile, results);
