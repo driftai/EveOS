@@ -270,7 +270,7 @@ def bind_written_node_children(facts, rows, roles):
     return {cid:sorted(items,key=lambda x:(x['parent']['path'],x['line'])) for cid,items in evidence.items()}
 
 def written_delegation_rechecks(prior, current, *, role_recheck=None, lifecycle=None):
-    """Changed parent source reopens a known lead; missing evidence is not removal."""
+    """Reopen known leads after parent source or verified path transitions."""
     def source(row):
         return (row['path'],row['revision'],row.get('mode')) if row else None
     for cid,old_child in prior.items():
@@ -288,7 +288,7 @@ def written_delegation_rechecks(prior, current, *, role_recheck=None, lifecycle=
             if source(old_parent)!=source(current.get(pid)):
                 reasons.add('historical-written-delegation-parent-recheck')
             else:
-                if lifecycle and {'retire','restore'}<=set(lifecycle.get(pid,())):
+                if (history:=set((lifecycle or {}).get(pid,()))) and ('move' in history or {'retire','restore'}<=history):
                     reasons.add('historical-written-delegation-parent-lifecycle-recheck')
                 if role_recheck and hit.get('parentRegistration'):
                     if reason:=role_recheck(parent,hit['parentRegistration']): reasons.add(reason)

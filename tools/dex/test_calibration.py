@@ -211,8 +211,8 @@ class Contracts(unittest.TestCase):
         current=view(records,[registration])
         interrupted=['retire','restore']
         reason='historical-written-delegation-parent-lifecycle-recheck'
-        for history,expected in (({},[]),({'parent':['restore']},[]),({'other':interrupted},[]),
-                                 ({'parent':interrupted},[('child','c.cjs',(reason,))])):
+        for history,expected in (({},[]),({'parent':['restore']},[]),({'other':interrupted+['move']},[]),
+                *(({'parent':kinds},[('child','c.cjs',(reason,))]) for kinds in (interrupted,['move']))):
             self.assertEqual(list(compare_written_delegations(old,current,lifecycle=history)),expected)
         replacement=view({**{k:v for k,v in records.items() if k!='parent'},
                           'new':dict(records['parent'],id='new')},[])
