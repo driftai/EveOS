@@ -194,3 +194,19 @@ class StatementWindowProvenance(unittest.TestCase):
         for changed in (self.BODY.replace('alpha','beta'),self.BODY.replace('choose','select'),
                         self.BODY.replace('True','False',1)):
             self.assertFalse(keys(changed)&expected)
+
+    def test_windows_hash_only_qualified_members_once(self):
+        import ast
+        from unittest.mock import patch
+        from structural_measurement import advisory_shapes, sha
+
+        tree=ast.parse('a=1\nb=2\nc=3\npass\na=1\nb=2\npass\n'+self.BODY)
+        tail=tree.body[-4:]
+        cases=[tail[:3],tail[1:]]
+        expected=[dict(line=ns[0].lineno,column=ns[0].col_offset,endLine=ns[-1].end_lineno,
+                       endColumn=ns[-1].end_col_offset,astNodes=sum(sum(1 for _ in ast.walk(n)) for n in ns),
+                       fingerprint=sha(''.join(sha(ast.dump(n).encode()) for n in ns).encode())) for ns in cases]
+        count=sum(1 for _ in ast.walk(tree))
+        with patch('structural_measurement.ast.dump',wraps=ast.dump) as observed:
+            self.assertEqual(advisory_shapes(tree,count)['pythonStatementWindows'],expected)
+        self.assertEqual([call.args[0] for call in observed.call_args_list],tail)

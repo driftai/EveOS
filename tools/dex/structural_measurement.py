@@ -67,12 +67,18 @@ def advisory_shapes(tree, count):
                         or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))):
                     prior.clear()
                     continue
-                prior.append((stmt, sum(1 for _ in ast.walk(stmt)), sha(ast.dump(stmt).encode())))
+                prior.append([stmt,None,None])
                 if len(prior)<3:
                     continue
+                for member in prior:
+                    if member[1] is None:
+                        member[1] = sum(1 for _ in ast.walk(member[0]))
                 size = sum(n for _,n,_ in prior)
                 first = prior[0][0]
                 if size>=MIN_NODES:
+                    for member in prior:
+                        if member[2] is None:
+                            member[2] = sha(ast.dump(member[0]).encode())
                     windows.append(dict(line=first.lineno,column=first.col_offset,endLine=stmt.end_lineno,
                                         endColumn=stmt.end_col_offset,astNodes=size,
                                         fingerprint=sha(''.join(h for _,_,h in prior).encode())))
