@@ -132,9 +132,11 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
                     'eveos_timed_qualification_execution.ROOT',root), patch.object(
                     runner,'gate_plan',return_value=([gate],{})), patch.object(
                     runner,'run_dag',side_effect=change_history), patch.object(
+                    runner,'prior_report',wraps=runner.prior_report) as history, patch.object(
                     runner,'source_fingerprint',return_value=('fixture',{})):
                 out = root/'affected-new'
                 report = runner.run('affected',out,jobs=1,fresh=True)
+            history.assert_called_once_with('affected',out)
             self.assertEqual((report['estimatedSeconds'], report['previousPassSeconds']), (10,10))
             self.assertEqual((report['status'], report['releaseEligible']), ('PASS',False))
             self.assertEqual(json.loads((out/'report.json').read_bytes()),report)
