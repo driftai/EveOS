@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import eveos_timed_qualification as runner
+from eveos_affected_selection import WORLD_BOOK_CLIENT
 from eveos_timed_qualification_execution import nested_reports
 
 
@@ -97,6 +98,54 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
             self.assertEqual(report['name'], 'smoke-profile-fast')
             self.assertEqual([(r['id'], r['exitCode']) for r in report['results']], [(name, 0) for name in names])
             self.assertTrue(all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results']))
+
+    def test_retained_affected_pass_requires_execution_log_correspondence(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-pass-log-seal-') as folder:
+            root=pathlib.Path(folder)
+            entry=root/WORLD_BOOK_CLIENT
+            entry.parent.mkdir(parents=True)
+            entry.write_text('process.stdout.write("exact execution bytes\\n");', encoding='utf-8')
+            sealed=b'exact execution bytes\n'
+            digest=hashlib.sha256(sealed).hexdigest()
+            execute=runner.run_gate
+            label='world-book-client'
+            cache=runner.AffectedPasses(root,root/'affected-passes')
+
+            for state in ('stable','changed','missing'):
+                with self.subTest(state=state):
+                    evidence=root/f'affected-{state}'
+                    gate=runner.gate(label,['node',WORLD_BOOK_CLIENT],category='pure')
+
+                    def after_execution(*args,**kwargs):
+                        result=execute(*args,**kwargs)
+                        self.assertEqual(result['logSha256'],digest)
+                        log=root/result['log']
+                        if state=='changed':
+                            log.write_bytes(b'other execution bytes\n')
+                        elif state=='missing':
+                            log.rename(evidence/'missing-from-original-path.log')
+                        return result
+
+                    with patch.object(runner,'ROOT',root), patch.object(runner,'EVIDENCE',root), patch(
+                            'eveos_timed_qualification_execution.ROOT',root), patch.object(
+                            runner,'gate_plan',return_value=([gate],{})), patch.object(
+                            runner,'run_gate',side_effect=after_execution), patch.object(
+                            runner,'source_fingerprint',return_value=('fixture',{})), patch.object(
+                            runner.AffectedPasses,'witness',return_value=dict(key=state,paths=[])):
+                        report=runner.run('affected',evidence,jobs=1,fresh=True)
+                    result,=report['gates']
+                    self.assertEqual(result['logSha256'],digest)
+                    self.assertFalse(report['releaseEligible'])
+                    receipt=evidence/f'{label}-evidence.json'
+                    if state=='stable':
+                        self.assertEqual((result['status'],report['status']),('PASS','PASS'))
+                        self.assertTrue(receipt.is_file())
+                        self.assertEqual(cache.lookup(gate,state)['logSha256'],digest)
+                    else:
+                        self.assertEqual((result['status'],report['status']),('HELD','FAIL'))
+                        self.assertFalse(receipt.exists())
+                        self.assertNotIn('sourceReceipt',result)
+                        self.assertIsNone(cache.lookup(gate,state))
 
     def test_prior_timing_ignores_malformed_history(self):
         with tempfile.TemporaryDirectory() as folder:

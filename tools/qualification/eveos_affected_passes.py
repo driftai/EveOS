@@ -151,9 +151,18 @@ class AffectedPasses:
             return None, 'missing or unreadable receipt or log'
 
     def record(self, spec, fingerprint, result, evidence):
+        try:
+            log_hash = _sha_file(self._evidence_path(result.get('log')))
+        except (OSError, ValueError, RuntimeError):
+            log_hash = None
+        if log_hash is None or log_hash != result.get('logSha256'):
+            if result['status'] == 'PASS':
+                result.update(status='HELD', evidenceDisposition='HELD',
+                              reason='execution log missing or changed before retention')
+            return
+
         temp = None
         try:
-            log_hash = _sha_file(self._evidence_path(result['log']))
             pointer_path = self._path(spec)
             receipt_path = evidence / (spec['label']+'-evidence.json')
             receipt = {'schema': 1, 'gate': spec['label'], 'fingerprint': fingerprint, 'status': result['status'],
@@ -164,7 +173,7 @@ class AffectedPasses:
                 stream.write(envelope)
             pointer = {'receipt': receipt_path.relative_to(self.root).as_posix(),
                        'sha256': hashlib.sha256(envelope).hexdigest()}
-            result.update(sourceReceipt=pointer['receipt'], sourceReceiptSha256=pointer['sha256'], logSha256=log_hash)
+            result.update(sourceReceipt=pointer['receipt'], sourceReceiptSha256=pointer['sha256'])
             pointer_path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=pointer_path.parent, delete=False) as stream:
                 temp = stream.name

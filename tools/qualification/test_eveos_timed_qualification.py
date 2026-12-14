@@ -320,7 +320,8 @@ class TimedQualificationTests(unittest.TestCase):
                 log = evidence/'executed.log'
                 log.write_text('test evidence')
                 return {'status': status, 'execution': 'executed', 'exitCode': 0 if status == 'PASS' else 1,
-                        'log': log.relative_to(root).as_posix(), 'seconds': 0.5}
+                        'log': log.relative_to(root).as_posix(), 'seconds': 0.5,
+                        'logSha256': hashlib.sha256(log.read_bytes()).hexdigest()}
             def invoke(owner=cache, execution=execute, *, retain=True):
                 with tempfile.NamedTemporaryFile(dir=root, delete=True) as token:
                     evidence = root/(pathlib.Path(token.name).name+'-run')
