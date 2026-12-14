@@ -258,7 +258,7 @@ def compare_history(repo, target, old_path, old_pin, target_ledger, steps, *, al
                                         allow_bounded_merge=allow_bounded_merge)
     require((new['commit'],new['tree'])==snapshot(repo,target)[:2],
             'Cohort replay does not describe the exact comparison target')
-    observed=defaultdict(list)
+    observed, introduced = defaultdict(list), defaultdict(list)
     merges=[]
 
     def observe(_relations,events,proof):
@@ -269,11 +269,14 @@ def compare_history(repo, target, old_path, old_pin, target_ledger, steps, *, al
             if proof.get('scope'):
                 bound['branchScope']=proof['scope']
             observed[event['id']].append(bound)
+            if event['kind'] in ('birth','restore','move') and event.get('path'):
+                introduced[event['path']].append(bound)
 
     verify(observe)
     active=lambda ledger:{r['path']:r['id'] for r in ledger['records'] if r['state']=='active'}
     return dict(baseLedgerSha256=old_pin,targetCommit=new['commit'],targetLedgerSha256=target_ledger[1],
-                bindings=active(old),targetBindings=active(new),events=observed,verifiedMerges=merges)
+                bindings=active(old),targetBindings=active(new),events=observed,verifiedMerges=merges,
+                introducedPaths=introduced)
 
 
 def cli(args):

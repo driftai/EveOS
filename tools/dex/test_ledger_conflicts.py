@@ -125,3 +125,58 @@ class ConcurrentDrafts(unittest.TestCase):
             endpoint_conflicts(base,base,dict(base,records=[]))
         with self.assertRaisesRegex(ValueError,'established identity ancestry'):
             endpoint_conflicts(base,base,dict(base,records=[dict(base['records'][0],born='d'*40)]))
+
+    def test_absent_scope_paths_disclose_only_verified_transient_introductions(self):
+        from cohort_admission import compare_history
+        from cohort_packet import change_report
+        from ledger_genesis import advance_draft
+
+        f = test_dex.GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        repo, guide = f.root, 'docs/README.md'
+        born, moved, origin = 'docs/brief-target.md', 'docs/brief-alias.md', 'docs/original.md'
+        f.write(origin, b'# Original\n')
+        f.git('add', '--', origin)
+        f.git('commit', '-qm', 'Add independent control source')
+        commit, tree, entries = snapshot(repo)
+        ids = {x.path: str(uuid.uuid4()) for x in entries}
+        objects = {x.path: dict(mode=x.mode, oid=x.oid) for x in entries}
+        prior = f.base/'prior.json'
+        prior.write_bytes(canonical(seed(commit, tree, entries, ids)))
+        digest = lambda p: sha256(p.read_bytes()).hexdigest()
+        steps = []
+
+        def advance(label, before, moves=()):
+            f.git('commit', '-qm', label)
+            packet = f.base / label
+            advance_draft(repo, before, digest(before), 'HEAD', packet, moves=moves)
+            steps.append((packet, digest(packet/'summary.json')))
+            return packet/'identity-ledger-draft.json'
+
+        f.write(born, b'# Temporary target\n')
+        f.git('add', '--', born)
+        present = advance('birth-target', prior)
+        f.git('rm', '--', born)
+        retired = advance('retire-target', present)
+        f.git('mv', '--', origin, moved)
+        alias = advance('move-in', retired, [(origin, moved)])
+        f.git('mv', '--', moved, origin)
+        restored = advance('move-back', alias, [(moved, origin)])
+        dependencies = {guide: objects[guide]}
+        scope = dict(scopes=[dict(id=ids[guide], kind=kind, dependencies=dependencies, absentPaths=paths)
+                             for kind, paths in [('documentation-vitality', [born, moved]),
+                                                 ('contract-divergence', ['docs/always-absent.md'])]])
+        packet = dict(commit=commit, ledgerSha256=digest(prior), cells=[dict(id=ids[guide], path=guide)])
+        history = compare_history(repo, 'HEAD', prior, digest(prior), (restored, digest(restored)), steps)
+        result = change_report(repo, 'HEAD', packet, scope, lifecycle_history=history)
+        affected, unrelated = result['rows']
+        self.assertEqual((affected['changedDependencies'], affected['gitEvidence']), ([], 'EXACT_OBJECTS_REUSABLE'))
+        self.assertIn('boundDependencyPresenceContinuity', affected)
+        proof = affected['boundDependencyPresenceContinuity']
+        self.assertEqual([(row['dependency'], row['kind'], row['premise']) for row in proof['events']],
+                         [(moved, 'move', 'ABSENT_AT_BASELINE'), (born, 'birth', 'ABSENT_AT_BASELINE')])
+        self.assertFalse(proof['wholeAssessmentCarried'])
+        self.assertNotIn('boundDependencyPresenceContinuity', unrelated)
+        self.assertNotIn('boundDependencyPresenceContinuity', change_report(repo, 'HEAD', packet, scope)['rows'][0])
+        self.assertEqual(result['assessmentsReused'], 0)

@@ -377,9 +377,13 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
             presence=file_use['verifiedPresenceEvents']
         else:
             presence=verified_presence_events(row['dependencies'],lifecycle_history)
+        introduced=(lifecycle_history or {}).get('introducedPaths',{})
+        presence=presence+[dict(event,dependency=absent,premise='ABSENT_AT_BASELINE')
+                           for absent in sorted(row.get('absentPaths',())) for event in introduced.get(absent,())]
         if presence:
             result['boundDependencyPresenceContinuity']=dict(state='CURRENT_APPLICABILITY_REVIEW_REQUIRED',
-                events=presence,targetLedgerSha256=lifecycle_history['targetLedgerSha256'],wholeAssessmentCarried=False)
+                events=presence,originalScopeFingerprint=sha(canonical(row)),
+                targetLedgerSha256=lifecycle_history['targetLedgerSha256'],wholeAssessmentCarried=False)
         if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
             result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact,lifecycle_history)
         link_checks, unverified = [], None
