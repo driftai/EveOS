@@ -4,10 +4,8 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
-import os
-import subprocess
-from awareness import read_reason, BUDGET
-from snapshot import snapshot
+from awareness import read_reason, BUDGET, build_graph
+from snapshot import batch_blobs, snapshot
 from ledger_genesis import canonical
 from asset_discovery import extract, TEXT_EXT
 from interconnectivity import build, summarize
@@ -16,7 +14,24 @@ from interconnectivity import build, summarize
 def digest(data):return hashlib.sha256(data).hexdigest()
 
 
+def build_enriched(root, draft, *, observe=None):
+    """Share extraction only while building this exact graph, never across snapshots."""
+    paths={row['path'] for row in draft['records'] if row['state']=='active'}
+    captured={}
+    def collect(cid,entry,profile,text,roles):
+        if Path(entry.path).suffix.lower() in TEXT_EXT:
+            captured[entry]=extract(entry.path,text,paths)
+        if observe is not None:
+            observe(cid,entry,profile,text,roles)
+    graph=build_graph(root,draft['commit'],draft,None,observe=collect)
+    return _enrich(root,graph,captured)
+
+
 def enrich(root, graph):
+    return _enrich(root,graph,{})
+
+
+def _enrich(root, graph, captured):
     commit,tree,entries=snapshot(root,graph['commit'])
     if (commit,tree)!=(graph['commit'],graph['tree']):raise ValueError('Snapshot mismatch')
     nodes={n['path']:n for n in graph['nodes']}
@@ -25,31 +40,38 @@ def enrich(root, graph):
     ids={n['id'] for n in nodes.values()}
     if any(a not in ids or b not in ids for a,b,_ in edges) or len(edges)!=len(graph['edges']):raise ValueError('Invalid old edges')
     evidence=set();coverage=Counter();flags=Counter();total=0
-    env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
-    env.update(GIT_OPTIONAL_LOCKS='0',GIT_NO_REPLACE_OBJECTS='1')
-    with subprocess.Popen(['git','-C',str(root),'cat-file','--batch'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
-        try:
-            for e in entries:
-                node=nodes[e.path]
-                if (node['oid'],node['mode'])!=(e.oid,e.mode):raise ValueError('Node revision mismatch')
-                reason=read_reason(e,node)
-                if reason:coverage[reason]+=1;continue
-                if Path(e.path).suffix.lower() not in TEXT_EXT:coverage['not-asset-format']+=1;continue
-                if total+e.size>BUDGET:coverage['aggregate-budget-metadata-only']+=1;continue
-                p.stdin.write(e.oid.encode()+b'\n');p.stdin.flush()
-                if p.stdout.readline().decode('ascii').split()!=[e.oid,'blob',str(e.size)]:raise ValueError('Object mismatch')
-                raw=p.stdout.read(e.size)
-                if len(raw)!=e.size or p.stdout.read(1)!=b'\n':raise ValueError('Truncated object')
-                total+=e.size
-                try:text=raw.decode('utf-8-sig') if b'\0' not in raw else None
-                except UnicodeDecodeError:text=None
-                if text is None:coverage['nontext-metadata-only']+=1;continue
-                links,notes=extract(e.path,text,nodes)
-                for dest,kind in links:evidence.add((node['id'],nodes[dest]['id'],kind))
-                flags.update(notes);coverage['asset-candidate-analysis']+=1
-            p.stdin.close()
-            if p.wait()!=0:raise ValueError('Git reader failed')
-        except BaseException:p.kill();raise
+    pending={}
+    def record(entry, result):
+        links,notes=result
+        for dest,kind in links:
+            evidence.add((nodes[entry.path]['id'],nodes[dest]['id'],kind))
+        flags.update(notes)
+        coverage['asset-candidate-analysis']+=1
+
+    for e in entries:
+        node=nodes[e.path]
+        if (node['oid'],node['mode'])!=(e.oid,e.mode):raise ValueError('Node revision mismatch')
+        reason=read_reason(e,node)
+        if reason:coverage[reason]+=1;continue
+        if Path(e.path).suffix.lower() not in TEXT_EXT:coverage['not-asset-format']+=1;continue
+        if total+e.size>BUDGET:coverage['aggregate-budget-metadata-only']+=1;continue
+        total+=e.size
+        if e in captured:
+            record(e,captured[e])
+        else:
+            pending.setdefault(e.oid,[]).append(e)
+
+    # Graph and assets have separate budgets. An asset can be eligible only in the latter.
+    def inspect_blob(entry,raw):
+        try:text=raw.decode('utf-8-sig') if b'\0' not in raw else None
+        except UnicodeDecodeError:text=None
+        for item in pending[entry.oid]:
+            if text is None:
+                coverage['nontext-metadata-only']+=1
+            else:
+                record(item,extract(item.path,text,nodes))
+    if pending:
+        batch_blobs(root,(items[0] for items in pending.values()),BUDGET,inspect_blob)
     # Use the existing graph contract; detailed sensor provenance stays separate.
     merged=edges|{(a,b,'literal-reference-candidate') for a,b,k in evidence}
     sensor=digest(b''.join(Path(__file__).with_name(n).read_bytes() for n in ('discovery.py','asset_discovery.py')))

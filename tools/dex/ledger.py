@@ -144,18 +144,43 @@ def transition(previous, commit, tree, entries, *, moves=None, restores=None, de
 
 
 
-def reconcile(ancestor, left, right, commit, tree, entries, *, verified_restorations=(), verified_retirements=()):
-    """Structural three-way comparison only. Verify Git lineage in reconcile_branches before emitting a draft."""
+def branch_rows(ancestor, left, right):
+    """Validate reserved identities and enumerate the same endpoint choices for both paths."""
     common, first, second = ({r['id']:r for r in validate(ledger)['records']}
                              for ledger in (ancestor,left,right))
     if not common.keys() <= first.keys() or not common.keys() <= second.keys():
         raise ValueError('Branch ledger dropped a reserved identity')
-    merged, events = [], []
     for uid in sorted(first.keys() | second.keys()):
         base, a, b = common.get(uid), first.get(uid), second.get(uid)
         if base and any((row.get('born'),row.get('parents', [])) != (base.get('born'),base.get('parents', []))
                         for row in (a,b)):
             raise ValueError('Branch changed established identity ancestry')
+        chosen = a if a==b or b==base else b if a==base else None
+        yield uid,base,a,b,chosen
+
+
+def endpoint_conflicts(ancestor, left, right):
+    """Inventory incompatible endpoints without selecting a resolution or verifying history."""
+    conflicts,active = [],{}
+    def binding(record):
+        if record is None:
+            return None
+        return {key:record[key] for key in ('path','mode','oid','state','born','parents','retired') if key in record}
+    for uid,base,a,b,chosen in branch_rows(ancestor,left,right):
+        if chosen is None:
+            conflicts.append(dict(kind='DIVERGENT_IDENTITY',id=uid,base=binding(base),left=binding(a),right=binding(b)))
+        elif chosen['state']=='active':
+            active.setdefault(chosen['path'],[]).append(uid)
+    conflicts.extend(dict(kind='COMPETING_ACTIVE_PATH',path=path,ids=ids)
+                     for path,ids in sorted(active.items()) if len(ids)>1)
+    return dict(scope='DRAFT_ENDPOINTS_ONLY',conflictCount=len(conflicts),conflicts=conflicts,
+                historyVerified=False,mergeAuthorized=False,identityIssuance='DRAFT_NOT_ISSUED')
+
+
+def reconcile(ancestor, left, right, commit, tree, entries, *, verified_restorations=(), verified_retirements=()):
+    """Structural three-way comparison only. Verify Git lineage in reconcile_branches before emitting a draft."""
+    merged, events = [], []
+    for uid,base,a,b,chosen in branch_rows(ancestor,left,right):
         if base and base['state']=='retired':
             # Old tombstones stay immutable unless a full branch replay shows
             # a verified restoration and a subsequent new retirement.
@@ -164,11 +189,7 @@ def reconcile(ancestor, left, right, commit, tree, entries, *, verified_restorat
                         row['mode']!=base['mode'] or 'retired' in row
                         or (row['oid']!=base['oid'] and (side,uid) not in verified_restorations))):
                     raise ValueError('Retired identity content or history changed: '+uid)
-        if a == b or b == base:
-            chosen = a
-        elif a == base:
-            chosen = b
-        else:
+        if chosen is None:
             raise ValueError('Concurrent identity conflict: '+uid)
         merged.append(dict(chosen))
         if chosen != base:

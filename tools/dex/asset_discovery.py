@@ -85,25 +85,138 @@ def extract(path,text,paths):
 
 
 
+def declaration_gaps(targets, rows, nodes):
+    from collections import Counter
+    counts = Counter()
+    for cid in targets:
+        facts = rows[cid]['advisory']
+        if 'definitionOverlap' not in facts:
+            state = nodes[cid]['coverage']
+            counts[facts.get('definitionState','UNKNOWN') if state=='candidate-analysis' else state] += 1
+    return dict(counts)
+
+
+def declaration_members(repo, rows, paths, entries):
+    """Require exact replay, including external slots, early loads and bucket order."""
+    from advisory_search import written_loader_routes
+    from cell_review import canonical
+
+    expected = written_loader_routes(repo, list(entries.values()))
+    if not expected:
+        return None
+    routes, members = {}, {}
+    for cid,row in rows.items():
+        route = row['advisory'].get('writtenLoaderRoute')
+        if route is None:
+            continue
+        entry = entries.get(row['path'])
+        if (not entry or entry.oid!=row['revision'] or row.get('mode')!=entry.mode
+                or row.get('id')!=cid or paths.get(row['path'])!=cid
+                or canonical(route)!=canonical(expected.get((entry.path,entry.oid)))):
+            return None
+        routes[cid] = route
+        if route['role']=='declaration':
+            members[cid] = []
+    if len(routes)!=len(expected):
+        return None
+    for cid,route in routes.items():
+        if route['role']=='local-target':
+            members[paths[route['owner']]].append(cid)
+    for targets in members.values():
+        targets.sort(key=lambda i:routes[i]['manifestOrdinal'])
+    return routes,members
+
+
+def crossed_registrations(prior, successor, present):
+    """One inversion witness per affected registration, even for unchanged middle ranks."""
+    ranks = {p:i for i,p in enumerate(successor)}
+    survivors = [p for p in prior if p in ranks]
+    crossed = {}
+    # In predecessor order a larger prior rank or a smaller subsequent rank
+    # identifies a crossing. Ignore insertions and omissions when comparing.
+    for order, direction in ((survivors,1),(reversed(survivors),-1)):
+        extreme = None
+        for path in order:
+            if extreme is None or direction*ranks[path] > direction*ranks[extreme]:
+                extreme = path
+            else:
+                crossed.setdefault(path,extreme)
+    return [dict(path=p,state='RELATIVE_ORDER_CHANGED',trackedRegularFile=p in present,
+                 crossedPath=crossed[p],successorRank=ranks[p]+1,crossedSuccessorRank=ranks[crossed[p]]+1)
+            for p in survivors if p in crossed]
+
+
+def projected_manifest_order(phase, routes):
+    """Compare written payload ranges with a static projection of sealed VM source order."""
+    from manifest_observations import VM_TAIL, VM_PART, READERS
+
+    page = phase.get('writtenBrowser',{})
+    if (phase.get('scope')!='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY'
+            or phase.get('binding')!='EXACT_EVALUATED_GIT_BLOB'
+            or page.get('status') not in ('MATCH','DIFFERENT_WRITTEN_ORDER')):
+        return {}
+    sequence = [(s['path'],s['revision']) for s in phase['orderedSources']]
+    if tuple(p for p,_ in sequence[-3:])!=VM_TAIL:
+        return {}
+    parts = sequence[:-3]
+    written = page['orderedParts']
+    paths = [p for p,_ in parts]
+    if (len(set(paths))!=len(paths) or len(written)!=len(paths) or set(written)!=set(paths)
+            or any(not VM_PART.fullmatch(p) for p in paths)
+            or (paths==written)!=(page['status']=='MATCH')):
+        return {}
+    # Only this exact initialization-only file may have no declaration span.
+    flag = ('js/config/manifest/scripts.parts/11-scraper.js','f124a30b2cc1457a9b374d838632634dac857f09')
+    spans = {key:row for key,row in routes.items() if row['role']=='declaration'
+             and row['reader']==READERS['script-chunk'][0]}
+    if not spans or set(spans)!=set(parts)-{flag}:
+        return {}
+    by_path = {p:row for (p,_),row in spans.items()}
+    ordered = [p for p in written if p in by_path]
+    evaluated = [p for p in paths if p in by_path]
+    assembly = by_path[ordered[0]]['assemblySha256']
+    end = 0
+    widths = {}
+    for p in ordered:
+        row = by_path[p]
+        if (row['scope']!='WRITTEN_LOADER_ROUTE_ONLY' or row['assemblySha256']!=assembly
+                or row['firstOrdinal']!=end+1 or row['lastOrdinal']<=end):
+            return {}
+        widths[p] = row['lastOrdinal']-end
+        end = row['lastOrdinal']
+    crossed = {r['path']:r['crossedPath'] for r in crossed_registrations(ordered,evaluated,set(ordered))}
+    result = {}
+    offset = 0
+    for p in evaluated:
+        row = by_path[p]
+        result[p] = dict(scope='STATIC_DECLARATION_RANGES_ONLY',assemblySha256=assembly,
+                         pageRevision=page['revision'],writtenFirst=row['firstOrdinal'],
+                         projectedFirst=offset+1,literalCount=widths[p],crossedPeer=crossed.get(p),
+                         actualVmPayloadObserved=False,browserExecutionEstablished=False)
+        offset += widths[p]
+    return result
+
+
 def written_boot_registration_delta(before, after, expected, present):
     """Compare a pinned predecessor's plain registrations, not runtime policy."""
     from collections import defaultdict
-    from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ScriptSources, VM_TAIL
+    from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ScriptSources, VM_PART, VM_TAIL
 
     def positions(lines):
         result = defaultdict(list)
-        for index, (path, plain) in enumerate(ScriptSources(lines).sources):
+        page = ScriptSources(lines)
+        for index, (path, plain) in enumerate(page.sources):
             if path:
                 result[path].append(index if plain else None)
-        return result
+        return result,page.unsupported
 
     def single(rows, path):
         found = rows[path]
         return found[0] if len(found)==1 else None
 
-    old, new = positions(before), positions(after)
+    (old, prior_unsupported), (new, unsupported) = positions(before), positions(after)
     refusing = dict(state='PREDECESSOR_WRITTEN_POPULATION_UNESTABLISHED',wholeAssessmentCarried=False)
-    if not expected or not set(VM_TAIL)<=expected or any(single(old,p) is None for p in expected):
+    if prior_unsupported or not expected or not set(VM_TAIL)<=expected or any(single(old,p) is None for p in expected):
         return refusing
     limits={p:CHUNK_LOADER if p not in VM_TAIL else ASSET_OWNER
             for p in expected if p!=ASSET_OWNER}
@@ -113,22 +226,30 @@ def written_boot_registration_delta(before, after, expected, present):
     successor_order=sorted((p for p in expected if single(new,p) is not None),
                            key=lambda p:single(new,p))
     issues=[]
-    for path in old_order:
+    additions=[]
+    new_parts={p for p in present.union(new) if p not in expected and VM_PART.fullmatch(p)}
+    for path in [*old_order,*sorted(new_parts)]:
         slots=new[path]
-        owner=limits.get(path)
-        state=('REMOVED_WRITTEN_REGISTRATION' if not slots else
+        owner=CHUNK_LOADER if path in new_parts else limits.get(path)
+        state=('UNSUPPORTED_WRITTEN_PAGE' if unsupported else
+               'REMOVED_WRITTEN_REGISTRATION' if not slots else
                'AMBIGUOUS_WRITTEN_REGISTRATION' if len(slots)!=1 else
                'UNSUPPORTED_WRITTEN_REGISTRATION' if slots[0] is None else
                'TARGET_NOT_TRACKED_REGULAR_FILE' if path not in present else
                'ASSEMBLY_BOUNDARY_UNESTABLISHED' if owner and single(new,owner) is None else
                'AFTER_ASSEMBLY_BOUNDARY' if owner and slots[0]>=single(new,owner) else None)
-        if state:
+        if path in new_parts:
+            added_state = 'MISSING_WRITTEN_REGISTRATION' if state=='REMOVED_WRITTEN_REGISTRATION' else state
+            additions.append(dict(path=path,state=added_state or 'NEW_WRITTEN_REGISTRATION',
+                                  trackedRegularFile=path in present,
+                                  ordinal=slots[0]+1 if single(new,path) is not None else None))
+        elif state:
             issues.append(dict(path=path,state=state,trackedRegularFile=path in present))
-    surviving=set(successor_order)
+    crossings=crossed_registrations(old_order,successor_order,present)
     return dict(state='WRITTEN_REGISTRATIONS_COMPARED',expectedCount=len(expected),
                 plainSuccessorCount=len(successor_order),validPlacementCount=len(expected)-len(issues),
-                relativeOrderChanged=successor_order!=[p for p in old_order if p in surviving],
-                findings=issues,wholeAssessmentCarried=False,runtimeExecutionEstablished=False)
+                relativeOrderChanged=bool(crossings),orderChanges=crossings,
+                findings=issues,successorAdditions=additions,wholeAssessmentCarried=False,runtimeExecutionEstablished=False)
 
 
 def written_boot_registration_continuity(repo, before, after):
@@ -147,8 +268,6 @@ def written_boot_registration_continuity(repo, before, after):
         return dict(state='NO_PREDECESSOR_BOOT_PAGE',wholeAssessmentCarried=False)
     if old==new:
         return dict(state='BOUND_WRITTEN_INPUTS_UNCHANGED',wholeAssessmentCarried=False)
-    if ENTRY_PAGE not in new:
-        return dict(state='SUCCESSOR_BOOT_PAGE_UNAVAILABLE',wholeAssessmentCarried=False)
     roster={p for p in old if p in VM_TAIL or VM_PART.fullmatch(p)}
     def read(pin):
         oid=pin[1]
@@ -158,7 +277,8 @@ def written_boot_registration_continuity(repo, before, after):
             return git(repo,'cat-file','blob',oid).decode('utf-8').splitlines()
         except UnicodeDecodeError:
             return None
-    prior,current=read(old[ENTRY_PAGE]),read(new[ENTRY_PAGE])
+    prior=read(old[ENTRY_PAGE])
+    current=read(new[ENTRY_PAGE]) if ENTRY_PAGE in new else []
     if not prior or current is None:
         return dict(state='WRITTEN_BOOT_PAGE_UNAVAILABLE',wholeAssessmentCarried=False)
 
@@ -176,15 +296,31 @@ def written_boot_registration_continuity(repo, before, after):
     from cell_review import canonical, sha
     delta=written_boot_registration_delta(prior,current,roster,set(new))
     ordinals={path:i for i,(path,valid) in enumerate(ScriptSources(prior).sources,1) if valid}
-    for finding in delta.get('findings',()):
+    if ENTRY_PAGE not in new:
+        delta['state']='SUCCESSOR_BOOT_PAGE_UNAVAILABLE'
+        for finding in (*delta.get('findings',()),*delta.get('successorAdditions',())):
+            finding['state']='ENTRY_PAGE_NOT_TRACKED_REGULAR_FILE'
+    for finding in (*delta.get('findings',()),*delta.get('orderChanges',())):
         path=finding['path']
         consumer=ENTRY_PAGE if path==ASSET_OWNER else ASSET_OWNER if path in VM_TAIL else CHUNK_LOADER
         relationship=dict(kind='WRITTEN_BOOT_REGISTRATION',page=ENTRY_PAGE,pageRevision=old[ENTRY_PAGE][1],
                           target=path,targetRevision=old[path][1],consumer=consumer,consumerRevision=old[consumer][1],
                           ordinal=ordinals[path])
+        if peer:=finding.get('crossedPath'):
+            relationship.update(crossedPath=peer,crossedRevision=old[peer][1],crossedOrdinal=ordinals[peer])
         finding['predecessorRelationship']=relationship
         finding['predecessorRelationshipSha256']=sha(canonical(relationship))
-    return dict(delta,predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=new[ENTRY_PAGE][1],
+    def revision(name):
+        return new[name][1] if name in new else None
+
+    for addition in delta.get('successorAdditions',()):
+        path=addition['path']
+        relation=dict(kind='NEW_BOOT_PART_CANDIDATE',page=ENTRY_PAGE,pageRevision=revision(ENTRY_PAGE),
+                      target=path,targetRevision=revision(path),ordinal=addition['ordinal'],
+                      consumer=CHUNK_LOADER,consumerRevision=revision(CHUNK_LOADER))
+        addition['successorRelationship']=relation
+        addition['successorRelationshipSha256']=sha(canonical(relation))
+    return dict(delta,predecessorPageRevision=old[ENTRY_PAGE][1],successorPageRevision=revision(ENTRY_PAGE),
                 evaluatorPins=pins)
 
 
@@ -193,10 +329,10 @@ def boot_registration_reassessments(delta, earlier, current, verified_events):
     from manifest_observations import ENTRY_PAGE
 
     pending=[]
-    for finding in delta.get('findings',()):
+    for finding in (*delta.get('findings',()),*delta.get('orderChanges',()),*delta.get('successorAdditions',())):
         before=earlier.paths.get(finding['path'])
         target=current.paths.get(finding['path']) or current.paths.get(ENTRY_PAGE)
-        if target is None or not finding.get('predecessorRelationshipSha256'):
+        if target is None or not (finding.get('predecessorRelationshipSha256') or finding.get('successorRelationshipSha256')):
             continue
         events=verified_events.get(before,())
         finding['cellLifecycleContext']=('VERIFIED_DRAFT_CELL_RETIREMENT' if 'retire' in events else
@@ -206,3 +342,16 @@ def boot_registration_reassessments(delta, earlier, current, verified_events):
         pending.append((target,current.rows[target]['path'],('written-boot-registration-recheck',
                          'written-boot-registration:'+finding['state'])))
     return tuple(pending)
+
+
+def manifest_vm_file_uses(engineering, routes=None):
+    result = {}
+    for pin, evidence in sorted(engineering.items()):
+        phase = evidence.get('assetVersionAudit', {}).get('manifestVmEvaluation', {})
+        ranges = projected_manifest_order(phase,routes) if routes else {}
+        for number, item in enumerate(phase.get('orderedSources', ()), 1):
+            row = dict(reportSha256=pin, evaluationOrdinal=number, scope=phase['scope'])
+            if item['path'] in ranges:
+                row['rangeComparison'] = ranges[item['path']]
+            result.setdefault((item['path'],item['revision']),[]).append(row)
+    return result

@@ -13,6 +13,50 @@ RELATION = {'js-module-candidate','python-import-candidate','literal-reference-c
 CODE = {'source-candidate','source-fragment','script-candidate','git-hook'}
 
 
+def statement_window_index(rows, source, *, limit=8):
+    """Each matching window contributes once, even when it has many peers or overlaps."""
+    from structural_measurement import partition
+    by_shape = defaultdict(dict)
+    indexed = {}
+    for cid, facts in source.items():
+        row = rows[cid]
+        lane = partition(row)
+        if not lane or 'pythonStatementWindows' not in facts:
+            continue
+        windows = facts['pythonStatementWindows']
+        indexed[row['path'],row['revision']] = dict(
+            scope='PYTHON_THREE_ADJACENT_SIMPLE_STATEMENTS', partition=lane, eligible=len(windows),
+            withPeer=0, examples=[], examplesOmitted=0, semanticEquivalence='UNKNOWN')
+        for site in windows:
+            by_shape[lane,site['fingerprint']].setdefault(cid,[]).append(site)
+
+    for (lane,fingerprint), members in sorted(by_shape.items()):
+        if len(members)<2:
+            continue
+        first, second = sorted(members)[:2]
+        for cid, sites in members.items():
+            row = rows[cid]
+            item = indexed[row['path'],row['revision']]
+            item['withPeer'] += len(sites)
+            peer = first if first!=cid else second
+            other = rows[peer]
+            if len(item['examples'])<limit:
+                item['examples'].append(dict(site=sites[0],occurrences=len(sites),otherCells=len(members)-1,
+                    peer=dict(id=peer,path=other['path'],revision=other['revision'],site=members[peer][0])))
+            else:
+                item['examplesOmitted'] += 1
+    return indexed
+
+
+def attach_definition_evidence(profile, facts, peers):
+    if facts.get('definitionState'):
+        profile['definitionState']=facts['definitionState']
+        total=len(facts['definitions'])
+        if total:
+            profile['definitionOverlap']=dict(eligible=total,withExactPeer=peers,
+                evidence='EXACT_PARSED_SHAPE',peerScope='same test/source partition; compared across cells')
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 

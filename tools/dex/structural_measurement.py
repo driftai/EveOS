@@ -52,6 +52,34 @@ def tree_definitions(tree, count):
     return units
 
 
+def advisory_shapes(tree, count):
+    """Separate exact top-level shapes from three consecutive simple statements in one suite."""
+    units = tree_definitions(tree, count)
+    windows = []
+    for owner in ast.walk(tree):
+        for _, suite in ast.iter_fields(owner):
+            if not isinstance(suite, list) or len(suite)<3 or not isinstance(suite[0], ast.stmt):
+                continue
+            prior = []
+            for stmt in suite:
+                if (not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return, ast.Raise,
+                                          ast.Assert, ast.Expr, ast.Delete))
+                        or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))):
+                    prior.clear()
+                    continue
+                prior.append((stmt, sum(1 for _ in ast.walk(stmt)), sha(ast.dump(stmt).encode())))
+                if len(prior)<3:
+                    continue
+                size = sum(n for _,n,_ in prior)
+                first = prior[0][0]
+                if size>=MIN_NODES:
+                    windows.append(dict(line=first.lineno,column=first.col_offset,endLine=stmt.end_lineno,
+                                        endColumn=stmt.end_col_offset,astNodes=size,
+                                        fingerprint=sha(''.join(h for _,_,h in prior).encode())))
+                prior.pop(0)
+    return dict(definitions=units, pythonStatementWindows=windows)
+
+
 def boolean_forwarder_comparison(left, right, owners):
     """Interpret only closed Boolean forwarding in an isolated, fixed import model.
 

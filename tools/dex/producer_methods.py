@@ -10,7 +10,7 @@ from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA
 from cohort_populations import ASSET_CLAUSES, ASSET_DECLARATION, EXECUTED_FILE, INVENTORY, ROUTE_POLICY, SEMANTIC, STATEMENTS, UNESTABLISHED
 from documentation_observations import command_references
 from invalidation import markdown_applicability
-from manifest_observations import POLICY as MANIFEST_POLICY, manifest_file_subjects, written_placement_subjects
+from manifest_observations import POLICY as MANIFEST_POLICY, manifest_file_subjects
 from qualification_evidence import ADAPTER as QUALIFICATION_POLICY
 from scorecard import SIZE_POLICY
 from snapshot import blob_prefixes, git
@@ -56,6 +56,38 @@ def proposed(path, kind, *extra, subjects=None):
 
 def load_documents(view):
     return json.loads(view.artifact('documentation-file-links.json'),object_pairs_hook=unique_fields)
+
+def written_placement_subjects(path, groups, source, view):
+    """Expose verified positional prerequisites for bounded duplicate candidates, not substitutability."""
+    from cohort_packet import ROLE_EVIDENCE_LIMIT
+    from manifest_observations import ENTRY_PAGE, ASSET_OWNER
+
+    if not groups or not hasattr(source,'asset_inventory'):
+        return {},()
+    boot = source.asset_inventory[1]
+    reader = boot.get('readers',{}).get('script-chunk')
+    if not reader or boot['opaque']:
+        return {},()
+    early,later = boot['earlyScripts'],boot['laterScripts']
+    if path not in early and path not in later:
+        return {},()
+    peers = {view.rows[cid]['path'] for group in groups for cid in group['members']}
+    pairs = [(path,peer) if path in early else (peer,path) for peer in sorted(peers)
+             if peer in (later if path in early else early)]
+    dependencies={MANIFEST_POLICY,ENTRY_PAGE,ASSET_OWNER,reader,path,POLICY,*boot['dependencies']}
+    subjects={}
+    for number,(first,second) in enumerate(pairs[:8],1):
+        inputs=dependencies|{first,second}
+        if len(inputs)>ROLE_EVIDENCE_LIMIT:
+            break
+        dependencies=inputs
+        subjects[f'written-placement-{number}']=(ENTRY_PAGE,
+            f'Placement pair {number}: compare the direct script tag with the pinned later manifest-loader route.',
+            observation('PASS',f'{first} appears as direct script entry {early[first]}; '
+                f'{second} is declared in {later[second]} for the later {reader} route. '
+                'The later route cannot supply the earlier position; actual execution, caller needs and other routes are separate.'))
+    return subjects,tuple(sorted(dependencies)) if subjects else ()
+
 
 class ProducerMethods:
     def __init__(self, source, view):
@@ -334,7 +366,7 @@ class ProducerMethods:
                 'Compare the registered route declaration with its validating and resolving consumer.',
                 observation('PASS','The declaration owns route data; the resolver owns validation and lane assembly. '
                             'Shared literals enforce the contract; these roles are not interchangeable.'))
-        placement,placement_inputs=written_placement_subjects(path,groups,self.source,self.view,observation,POLICY) if kind=='dup-code' else ({},())
+        placement,placement_inputs=written_placement_subjects(path,groups,self.source,self.view) if kind=='dup-code' else ({},())
         subjects.update(placement)
         if kind=='dup-code' and (shape:=advisory.get('definitionOverlap')) and shape['withExactPeer']>0:
             subjects['candidate-definitions']=(path,'Review the proposed definition overlaps and any distinct runtime contracts.',

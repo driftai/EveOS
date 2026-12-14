@@ -268,4 +268,159 @@ list.push('unrelated mutation');
         self.assertEqual(result['storageWrites'][0]['keySha256'],sha(b'literal-key'))
 
 
+
+class DeclarationPeerReview(unittest.TestCase):
+    def setUp(self):
+        from advisory_query import View
+        from snapshot import Entry, git
+        view=self.view=View.__new__(View)
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        view.repo=Path(temp.name)
+        git(view.repo,'init','--template=','-q')
+        view.rows,view.paths,view._file_use_entries={},{},{}
+        view.summary={'advisory':{'omittedOversizedGroups':{'same-symbol':5,'exact-definition':1}}}
+        for num,name in enumerate(('one','two','alpha','beta','gamma','delta'),1):
+            path=name+'.js'
+            data=(name+'\r\nline2\r\nline3').encode()
+            (view.repo/path).write_bytes(data)
+            revision=git(view.repo,'hash-object','-w','--no-filters',path).decode().strip()
+            route=dict(reader='js/script-loader.js',scope='WRITTEN_LOADER_ROUTE_ONLY',assemblySha256='b'*64)
+            if num<=2:
+                route.update(role='declaration',firstOrdinal=1 if num==1 else 4,lastOrdinal=3 if num==1 else 5,
+                             localhostCounts={'critical':2,'external':int(num==1)})
+            else:
+                owner='one' if num<5 else 'two'
+                route.update(role='local-target',manifestOrdinal=num-2 if num<5 else num-1,
+                             owner=owner+'.js',ownerRevision=view.rows[owner]['revision'],
+                             earlierDirectOrdinal=19 if name=='alpha' else None)
+            profile=dict(writtenLoaderRoute=route)
+            if name!='beta':
+                profile['definitionOverlap']=dict(eligible=1,withExactPeer=1)
+            view.paths[path]=name
+            view.rows[name]=dict(id=name,path=path,mode='100644',revision=revision,subsystem='demo',
+                                 category='source-candidate',advisory=profile)
+            view._file_use_entries[path]=Entry(path,'100644','blob',revision,len(data))
+        view.nodes={i:dict(path=r['path'],mode=r['mode'],category=r['category'],oid=r['revision'],
+                           coverage='candidate-analysis') for i,r in view.rows.items()}
+        from unittest.mock import patch
+        expected={(r['path'],r['revision']):copy.deepcopy(r['advisory']['writtenLoaderRoute']) for r in view.rows.values()}
+        self.enterContext(patch('advisory_search.written_loader_routes',return_value=expected))
+        names=['alpha','beta','gamma','delta']
+        group=dict(id='g',kind='binding-name-independent-definition',members=names,
+                   definitions=[dict(cell=key,symbol='new' if key=='gamma' else 'old',line=1,endLine=3)
+                                for key in names])
+        inside=dict(id='in',kind='exact-definition',members=names[:2],definitions=group['definitions'][:2])
+        view.group_membership={name:[group] for name in names}
+        view.group_membership['alpha'].append(inside)
+
+    def test_multiple_targets_in_one_group_count_once_and_preserve_placement(self):
+        view=self.view
+        self.assertIsNone(view.declaration_peer_review('alpha',1))
+        result=view.declaration_peer_review('one',1)
+        self.assertEqual(result['groupCounts'],{'binding-name-independent-definition':1})
+        self.assertEqual((result['localTargets'],result['externalLiterals'],result['targetsWithCrossOwnerPeers']),(2,1,2))
+        self.assertEqual(result['targetsWithoutDefinitionEvidence'],1)
+        self.assertEqual(result['globalOversizedOmissions'],{'exact-definition':1})
+        first,other=result['examples'][0]['example']
+        self.assertEqual((first['earlierDirectOrdinal'],other['reportedSite']['symbol']),(19,'new'))
+        self.assertEqual(first['spanSha256'],sha(b'alpha\r\nline2\r\nline3'))
+        self.assertFalse(result['examples'][0]['sameSourceLines'])
+        self.assertEqual(other['ownerRevision'],view.rows['two']['revision'])
+        held=view.declaration_peer_review('one',0)
+        self.assertEqual((held['examples'],held['examplesOmitted']),([],1))
+        self.assertEqual(held['semanticEquivalence'],'UNKNOWN')
+        self.assertFalse(held['wholeClauseCarried'])
+
+    def test_spans_use_committed_bytes_and_refuse_impossible_lines(self):
+        view=self.view
+        (view.repo/'alpha.js').write_bytes(b'unrelated')
+        sites=view.group_membership['alpha'][0]['definitions']
+        for site in sites:
+            site.update(line=2,endLine=2)
+        group=view.declaration_peer_review('one',1)['examples'][0]
+        self.assertTrue(group['sameSourceLines'])
+        self.assertEqual(group['example'][0]['spanSha256'],sha(b'line2\r\n'))
+        for line in (True,0,4):
+            sites[0].update(line=line,endLine=line)
+            with self.assertRaisesRegex(ValueError,'outside'):
+                view.declaration_peer_review('one',1)
+
+    def test_peer_reads_preserve_native_graph_exclusions_before_batching(self):
+        from unittest.mock import patch
+        from awareness import review_entry
+        from snapshot import Entry
+        view=self.view
+        view.nodes['beta']['coverage']='aggregate-budget-metadata-only'
+        result=view.declaration_peer_review('one',0)
+        self.assertEqual(result['missingDefinitionStates'],{'aggregate-budget-metadata-only':1})
+        view.nodes['alpha']['coverage']='aggregate-budget-metadata-only'
+        with patch('snapshot.batch_blobs',side_effect=AssertionError('unexpected source read')):
+            with self.assertRaisesRegex(ValueError,'eligible source'):
+                view.declaration_peer_review('one',1)
+        path='CredentialDemo.js'
+        row=dict(view.rows['alpha'],path=path)
+        entry=Entry(path,'100644','blob',row['revision'],12)
+        node=dict(view.nodes['alpha'],path=path,coverage='candidate-analysis')
+        with self.assertRaisesRegex(ValueError,'eligible source'):
+            review_entry(row,{path:entry},{'alpha':node})
+
+    def test_inconsistent_peers_and_route_populations_abstain(self):
+        for key,patch in (('two',dict(firstOrdinal=3)),('two',dict(assemblySha256='c'*64)),
+                          ('alpha',dict(ownerRevision='0'*40)),('alpha',dict(manifestOrdinal=2)),
+                          ('alpha',dict(manifestOrdinal=True)),('alpha',dict(reader='other.js')),('gamma',dict(manifestOrdinal=2)),
+                          ('one',dict(localhostCounts={'critical':3})),('gamma',dict(owner='missing.js'))):
+            view=copy.deepcopy(self.view)
+            view.rows[key]['advisory']['writtenLoaderRoute'].update(patch)
+            self.assertEqual(view.declaration_peer_review('one',3)['state'],'ROUTE_BINDINGS_UNAVAILABLE',patch)
+        view=copy.deepcopy(self.view)
+        for key,n in (('alpha',2),('beta',1)):
+            view.rows[key]['advisory']['writtenLoaderRoute']['manifestOrdinal']=n
+        self.assertEqual(view.declaration_peer_review('one',3)['state'],'ROUTE_BINDINGS_UNAVAILABLE')
+        view=copy.deepcopy(self.view)
+        view.rows['beta']['revision']='stale'
+        self.assertEqual(view.declaration_peer_review('one',1)['state'],'ROUTE_BINDINGS_UNAVAILABLE')
+        self.view.group_membership['alpha'][0]['definitions'].pop()
+        self.assertEqual(self.view.declaration_peer_review('one',1)['state'],'PEER_MEMBERSHIP_UNAVAILABLE')
+
+
+    def test_asset_observation_reuses_only_the_same_graph_and_preserves_separate_budgets(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+        from awareness import build_graph
+        from discovery import build_enriched, enrich
+        from ledger import seed
+        from snapshot import git, batch_blobs
+        from test_discovery import DiscoveryTests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            DiscoveryTests().fixture(root)
+            for owner in ('a','b'):
+                folder=root/'js'/owner
+                folder.mkdir(parents=True)
+                (folder/'module.js').write_bytes(b'const local = "./sibling.js";')
+                (folder/'sibling.js').write_bytes(b'// file')
+            git(root,'add','js')
+            git(root,'commit','-qm','Equal bodies resolve relative to their owner')
+            commit,tree,entries=snapshot(root)
+            draft=seed(commit,tree,entries,{e.path:str(uuid4()) for e in entries})
+            (root/'index.html').write_bytes(b'unrelated')
+            expected=enrich(root,build_graph(root,commit,draft,None))
+            seen=[]
+            with patch('discovery.batch_blobs',side_effect=AssertionError('redundant asset pass')):
+                actual=build_enriched(root,draft,observe=lambda _,e,*args:seen.append(e.path))
+            self.assertEqual(actual,expected)
+            self.assertIn('js/a/module.js',seen)
+            self.assertNotIn('secret.json',seen)
+            with patch('awareness.BUDGET',0),patch('discovery.batch_blobs',wraps=batch_blobs) as fallback:
+                limited=build_enriched(root,draft)
+                fallback.assert_called_once()
+                self.assertEqual(limited,enrich(root,build_graph(root,commit,draft,None)))
+                self.assertEqual(limited[1]['candidates'],expected[1]['candidates'])
+            with patch('discovery.BUDGET',0):
+                empty=build_enriched(root,draft)
+                self.assertFalse(empty[1]['candidates'])
+                self.assertEqual(empty[1]['bytesRead'],0)
+
 if __name__=='__main__':unittest.main(verbosity=2)

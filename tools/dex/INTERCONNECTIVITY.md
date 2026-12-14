@@ -53,3 +53,66 @@ It does not infer missing dynamic or semantic relationships, execute user code,
 or change existing hooks. Explicit budget overflow fails rather than pretending
 coverage is complete. Deep semantic discovery, impact proof and mandatory
 admission remain future work. Existing 450/440-line and publication guards stay.
+
+## Written boot registration changes
+
+Run `py -3.12 -B tools/dex/dex.py compare-advisory --repo . --scorecard NEW --ref NEW_COMMIT --prior-scorecard OLD --prior-ref OLD_COMMIT`
+with verified scorecards from related commits and the successor evaluators installed.
+Inspect `writtenBootRegistrationContinuity` alongside the reassessment queue.
+The predecessor needs a complete, unambiguous roster of tracked parts and assembly owners.
+
+- `findings` compares each original registration to its assembly boundary.
+  Losing the tracked page reopens the surviving registrations.
+- `orderChanges` gives one crossing witness per affected surviving registration.
+  Ranks compare common plain registrations only. Absolute ordinal shifts alone do not count.
+- `successorAdditions` compares new tracked script parts and new page references independently
+  of the old denominator. New parts without tags and references without tracked parts need review.
+
+The parser accepts plain local paths with optional queries. Base URLs, noncanonical paths
+and conflicting case variants withhold page attribution. An unsupported page cannot prove removal.
+An audit VM source list remains separate from page correspondence, browser execution and admission.
+
+When a sealed audit and the reviewed written loader assembly agree on exact part identities,
+the native manifest VM use rows can also show `rangeComparison`. It projects the same
+literal payload widths onto VM source order. Ordinals include external literals. A crossed
+peer can matter even when a range starts at the same ordinal. Missing correspondence leaves
+the projection absent and preserves the original VM observation.
+
+The named-test runner and its imported helper must both match the reviewed Git objects
+for the shared audit to contribute under that runner. Older receipts retain their own input
+sets. One fresh shared version audit does not establish protection of boot behavior.
+
+For a script declaration, use Python 3.12 and a retained native scorecard from the same ref.
+
+    python -B tools/dex/dex.py advisory-cell --repo . --ref COMMIT --scorecard DIR --scorecard-sha256 DIGEST --key js/config/manifest/scripts.parts/00-core.js --limit 2
+
+The JSON declarationPeerReview requires exact written loader replay. It groups reported
+cross-owner targets once per group per declaration. A group may recur under another owner.
+The limit bounds example pairs. Their hashes cover complete Git source lines including
+line endings and adjacent punctuation. A matching definition can therefore have different
+line bytes. Inspect global omissions and missing definition evidence even for zero hits.
+Opaque routes remain unavailable. No peer result establishes semantic equivalence,
+redundancy of a declaration, runtime execution, safe removal or clause completion.
+
+The same query distinguishes coverage exclusions from parsed targets without eligible
+definitions in missingDefinitionStates. Definition and signal spans require both graph
+candidate analysis and current source eligibility before Git blob access.
+
+For Python, build a fresh advisory scorecard with Python 3.12 and the exact draft ledger.
+
+    python -B tools/dex/dex.py scorecard --repo . --ledger LEDGER --out EMPTY_DIRECTORY --advisory
+
+Read cell.advisory.pythonStatementOverlap via advisory-cell with a Python path.
+The method compares three adjacent assignment, expression, assertion, delete, raise or
+return statements in a single suite, with at least 30 AST nodes in total. Standalone AST constant
+expression statements break the sequence. Positions use one-based lines and zero-based
+UTF-8 byte offsets with exclusive end columns. Names, literals and operand order matter.
+A window counts once even with many peers. Overlapping windows count separately.
+Up to eight distinct matching shapes show one site and one other cell per shape.
+Tests and sources stay separate. Missing or older observations remain unknown.
+Neither a match nor a zero count establishes behavioral equivalence or a clause result.
+
+Scorecard construction shares the graph's eligible text with asset discovery within
+one invocation. The asset budget still counts logical bytes for each path. A separate
+discovery read covers eligible assets omitted from the graph scan. Identical blobs
+retain path-specific resolution. Standalone graph enrichment still reads from Git.

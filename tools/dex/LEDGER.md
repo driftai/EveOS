@@ -184,3 +184,20 @@ Explicit `--move FROM TO` and `--restore ID PATH` use the same
 transition rules. An intervening commit or merge must not be collapsed into
 an apparent edit. Pin each real parent edge or use the separate merge command;
 the resulting receipt has no issuance or publication authority.
+
+## Inspect parallel work before merging
+
+From the repository root, supply three independently retained draft files and their exact SHA-256 values.
+
+    py -3.12 -B tools/dex/dex.py reconcile-ledgers --repo . --preview-conflicts --base-ledger BASE --base-sha256 BASE_SHA --left-ledger LEFT --left-sha256 LEFT_SHA --right-ledger RIGHT --right-sha256 RIGHT_SHA
+
+The command checks each snapshot against Git and verifies the single common base.
+It prints one JSON object and writes no packet. Exit zero means the comparison ran.
+Inspect conflictCount even on success. DIVERGENT_IDENTITY shows incompatible changes
+to one identity. COMPETING_ACTIVE_PATH shows distinct otherwise selected identities
+claiming the same exact path. Unresolved choices do not participate in that path count.
+Bad bindings, missing pins and incompatible options fail the command.
+
+A clean preview cannot verify intermediate moves, retirements, restorations, the final
+tree or review authority. Preserve both histories, settle competing revisions explicitly
+and run normal reconciliation on the actual two-parent commit with the required witnesses.

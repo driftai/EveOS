@@ -254,9 +254,7 @@ def branch_retirement_proofs(repo, base, branches):
                                mode=row['mode'],oid=row['oid']))
     return sorted(proofs,key=lambda proof:(proof['side'],proof['id']))
 
-def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), moves=(), branch_steps=(),
-               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True,_observe=None):
-    """Compute the native merge packet from exact Git inputs without writing."""
+def merge_inputs(repo, base_path, left_path, right_path, input_pins, *, moves=(), branch_steps=()):
     from cell_review import read_bounded, unique_fields
     from cell_review_policy import read_json
 
@@ -284,6 +282,15 @@ def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), 
     sides = [left['commit'],right['commit']]
     if sides[0] == sides[1] or git(repo,'merge-base','--all',*sides).decode().splitlines() != [base['commit']]:
         raise ValueError('Branch merge base must match the single verified common draft')
+    return histories,digests
+
+
+def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), moves=(), branch_steps=(),
+               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True,_observe=None):
+    """Compute the native merge packet from exact Git inputs without writing."""
+    histories,digests=merge_inputs(repo,base_path,left_path,right_path,input_pins,moves=moves,branch_steps=branch_steps)
+    base,left,right=histories
+    sides=[left['commit'],right['commit']]
     commit,tree,entries = snapshot(repo,ref)
     parents = git(repo,'show','-s','--format=%P',commit).decode().split()
     if len(parents) != 2 or set(parents) != set(sides):

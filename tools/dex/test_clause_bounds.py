@@ -47,6 +47,8 @@ class CommandDeclarationBounds(unittest.TestCase):
                 self.assertEqual(clause['observations'][subject]['result'],'UNKNOWN')
         for page in ([tags[0].replace('></script>',' async></script>'),*tags[1:]],
                      [*tags[:2],'<script>ambiguousAssembly()</script>',*tags[2:]],
+                     [*tags,f'<script src="./{late}"></script>'],
+                     ['<base href="other/">',*tags],
                      [*tags,f'<script src="{late}"></script>']):
             documents[ENTRY_PAGE]=page
             self.assertNotIn('written-placement-1',assess(early_row)['observations'])
