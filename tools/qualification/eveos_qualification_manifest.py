@@ -227,7 +227,9 @@ def dashboard_hydration_registrations(scripts):
 
 
 def validate_manifest(manifest=None, package=None):
-    manifest = manifest or load_manifest()
+    manifest = load_manifest() if manifest is None else manifest
+    if not isinstance(manifest, dict):
+        raise ManifestError('qualification manifest must be an object')
     package = package or load_package()
     scripts = package.get('scripts') or {}
     if manifest.get('schema') != 'eveos.qualification-manifest.v3':

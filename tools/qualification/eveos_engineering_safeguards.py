@@ -53,7 +53,8 @@ def validate_registry(registry):
 
 
 def current_errors(registry=None, package=None, manifest=None, *, check_git=True):
-    registry, package, manifest = registry or load_registry(), package or load_package(), manifest or load_manifest()
+    registry, package = registry or load_registry(), package or load_package()
+    manifest = load_manifest() if manifest is None else manifest
     errors = validate_registry(registry); scripts = package.get('scripts') or {}
     try: entry = qualification_entry(registry)
     except ValueError as error: return [*errors, str(error)]
@@ -184,6 +185,9 @@ def self_test():
         malformed = copy.deepcopy(manifest)
         malformed['deduplications'] = declarations
         _expect_failure(label, registry, package, malformed, message)
+    for malformed, message in (({}, 'qualification manifest schema drifted'),
+                               ([], 'qualification manifest must be an object')):
+        _expect_failure('explicit empty manifest', registry, package, malformed, message)
     reordered = copy.deepcopy(manifest)
     reordered['gates'][0], reordered['gates'][1] = reordered['gates'][1], reordered['gates'][0]
     _expect_failure('reordered obligations', registry, package, reordered, 'legacy/manifest parity failed:')
@@ -239,7 +243,7 @@ def self_test():
     qualification_entry(upgraded_registry)['requiredObligations'] = 42
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
-    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=17 current=true intentionalUpgrade=true releaseSamples=true')
+    print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=19 current=true intentionalUpgrade=true releaseSamples=true')
     return registry, identity
 
 
