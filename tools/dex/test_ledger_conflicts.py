@@ -14,6 +14,63 @@ import test_dex
 
 
 class ConcurrentDrafts(unittest.TestCase):
+    def test_same_byte_restoration_discloses_only_bound_scope_presence(self):
+        from cohort_admission import compare_history
+        from cohort_packet import change_report
+        from ledger_genesis import advance_draft
+
+        f = test_dex.GenesisContract()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        repo, p, reader = f.root, 'tools/dex/qualification_observations.json', 'tools/dex/qualification_evidence.py'
+        source = Path(__file__).resolve().parents[2]
+        for name in (p, reader):
+            f.write(name, (source / name).read_bytes())
+        f.git('add', '--', p, reader)
+        f.git('commit', '-qm', 'Tracked catalog and its exact reader')
+        commit, tree, entries = snapshot(repo)
+        active = {e.path: str(uuid.uuid4()) for e in entries}
+        exact = {e.path: dict(mode=e.mode, oid=e.oid) for e in entries}
+        prior = f.base / 'prior.json'
+        prior.write_bytes(canonical(seed(commit, tree, entries, active)))
+        digest = lambda path: sha256(path.read_bytes()).hexdigest()
+        peer = 'docs/README.md'
+        targets = [dict(id=active[p], kind='contract-divergence', dependencies={k: exact[k] for k in (p, reader)}),
+                   dict(id=active[p], kind='documentation-vitality', dependencies={k: exact[k] for k in (p, peer)})]
+        scope = dict(scopes=targets)
+        packet = dict(commit=commit, ledgerSha256=digest(prior), cells=[dict(id=active[p], path=p)])
+        steps = []
+
+        def advance(label, previous, restores=()):
+            out = f.base / label
+            advance_draft(repo, previous, digest(previous), 'HEAD', out, restorations=restores)
+            steps.append((out, digest(out / 'summary.json')))
+            return out / 'identity-ledger-draft.json'
+
+        f.git('rm', '--', reader)
+        f.git('commit', '-qm', 'Retire exact reader')
+        retired = advance('retired', prior)
+        f.write(reader, (source / reader).read_bytes())
+        f.git('add', '--', reader)
+        f.git('commit', '-qm', 'Restore identical reader')
+        restored = advance('restored', retired, [(active[reader], reader)])
+        history = compare_history(repo, 'HEAD', prior, digest(prior), (restored, digest(restored)), steps)
+        before = canonical(scope)
+        report = change_report(repo, 'HEAD', packet, scope, lifecycle_history=history)
+        impacted, quiet = report['rows']
+        self.assertEqual(impacted['changedDependencies'], [])
+        self.assertEqual(impacted['gitEvidence'], 'EXACT_OBJECTS_REUSABLE')
+        self.assertIn('boundDependencyPresenceContinuity', impacted)
+        proof = impacted['boundDependencyPresenceContinuity']
+        self.assertEqual(proof['state'], 'CURRENT_APPLICABILITY_REVIEW_REQUIRED')
+        self.assertEqual([row['kind'] for row in proof['events']], ['retire', 'restore'])
+        self.assertEqual({row['dependency'] for row in proof['events']}, {reader})
+        self.assertEqual(proof['targetLedgerSha256'], digest(restored))
+        self.assertFalse(proof['wholeAssessmentCarried'])
+        self.assertNotIn('boundDependencyPresenceContinuity', quiet)
+        self.assertNotIn('boundDependencyPresenceContinuity', change_report(repo, 'HEAD', packet, scope)['rows'][0])
+        self.assertEqual((report['gitEvidenceReused'], report['assessmentsReused'], canonical(scope)), (2, 0, before))
+
     def test_unchanged_identity_and_equal_revisions_do_not_conceal_two_other_conflicts(self):
         fixture=test_dex.GenesisContract()
         self.addCleanup(fixture.doCleanups)

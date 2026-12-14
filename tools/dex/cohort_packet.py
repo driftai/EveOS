@@ -312,6 +312,7 @@ def verified_packet(repo, ref, ledger, directory, digest, *, flow_parser=None, s
 def change_report(repo, target, packet, scope, *, execution=(), lifecycle_history=None):
     from invalidation import registered_route_continuity, runtime_receipt_dependencies, runtime_statement_continuity, markdown_applicability
     from catalog_observations import dependency_field_continuity
+    from cell_review_policy import verified_presence_events
     commit,tree,entries = snapshot(repo,target)
     require(lifecycle_history is None or (lifecycle_history['baseLedgerSha256'],lifecycle_history['targetCommit'])
             == (packet['ledgerSha256'],commit),'Lifecycle replay does not bind this cohort comparison')
@@ -373,6 +374,12 @@ def change_report(repo, target, packet, scope, *, execution=(), lifecycle_histor
         file_use=file_use_applicability(row,changed,lifecycle_history)
         if file_use is not None:
             result['registeredFileUseApplicability']=file_use
+            presence=file_use['verifiedPresenceEvents']
+        else:
+            presence=verified_presence_events(row['dependencies'],lifecycle_history)
+        if presence:
+            result['boundDependencyPresenceContinuity']=dict(state='CURRENT_APPLICABILITY_REVIEW_REQUIRED',
+                events=presence,targetLedgerSha256=lifecycle_history['targetLedgerSha256'],wholeAssessmentCarried=False)
         if row.get('runtimeEvidenceSha256') or any('runtimeWitnesses' in finding for finding in clause.get('observations',{}).values()):
             result['runtimeWitnessContinuity'] = runtime_statement_continuity(clause,runtime_inputs,old_objects(),exact,lifecycle_history)
         link_checks, unverified = [], None
