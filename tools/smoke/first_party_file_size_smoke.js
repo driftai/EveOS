@@ -100,10 +100,14 @@ if (oversized.length) {
 // crosses the hard 450-line boundary and starts blocking unrelated handoffs.
 const nearLimit = measured.filter((entry) => entry.lines >= HEADROOM_LINES && entry.lines <= MAX_LINES);
 if (nearLimit.length) {
+    // Keep the full early-cleanup queue available explicitly without flooding every guardrail log.
+    const visible = process.argv.includes('--verbose') ? nearLimit : nearLimit.slice(0, 8);
     console.warn('FIRST_PARTY_FILE_SIZE_HEADROOM', JSON.stringify({
         threshold: HEADROOM_LINES,
         maxLines: MAX_LINES,
-        files: nearLimit.map(({ relativePath, lines }) => ({ relativePath, lines, remaining: MAX_LINES - lines }))
+        total: nearLimit.length,
+        omitted: nearLimit.length - visible.length,
+        files: visible.map(({ relativePath, lines }) => ({ relativePath, lines, remaining: MAX_LINES - lines }))
     }));
 }
 
