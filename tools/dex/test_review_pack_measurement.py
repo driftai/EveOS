@@ -88,3 +88,45 @@ class StatementBatchTest(unittest.TestCase):
         changed=[replace(e,mode='100755') if e.path==other else e for e in entries]
         with self.assertRaisesRegex(PopulationEvaluatorUnavailable,'missing.*scorecard.py'):
             require_evaluators(fixture.root,changed,(source,other))
+
+    def test_scorecard_reuses_one_exact_ledger_for_disjoint_producer_packets(self):
+        from unittest.mock import Mock
+        from uuid import uuid4
+        from cell_review import canonical, sha
+        from cohort_packet import PLAN, POLICY, PURPOSES, prepare
+        from scorecard import SIZE_POLICY, exact_ledger, run
+        from test_dex import GenesisContract
+
+        fixture = GenesisContract('test_complete_snapshot')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        root = Path(__file__).resolve().parents[2]
+        for path in (*POLICY, SIZE_POLICY):
+            fixture.write(path, (root/path).read_bytes())
+        fixture.git('add', 'tools')
+        fixture.git('commit', '-qm', 'Pin exact scorecard and packet evaluators')
+        head,tree,entries = snapshot(fixture.root)
+        ledger = fixture.base/'ledger.json'
+        ledger.write_bytes(canonical(seed(head,tree,entries,{e.path:str(uuid4()) for e in entries})))
+        packets = []
+        for name in ('a','b'):
+            path = f'tools/demo/{name}.js'
+            clauses = {kind:dict(applicability='eligible',units=list(units),evidence=[path],
+                denominator='Exact synthetic written subjects.',counterevidence='No independently reviewed result.',
+                observations={unit:dict(result='UNKNOWN',reason='No current result.') for unit in units})
+                for kind,units in PURPOSES.items()}
+            plan,out = (fixture.base/f'{name}.json',fixture.base/name)
+            plan.write_bytes(canonical(dict(schema=PLAN,producer='fixture-producer',cohort=f'cohort-{name}',
+                cells=[dict(path=path,criticality='normal',role='Synthetic bounded source cell.',clauses=clauses)])))
+            prepare(fixture.root,head,ledger,plan,out,None)
+            packets.append((out,sha((out/'packet.json').read_bytes())))
+        read = Mock(wraps=exact_ledger)
+        with patch('scorecard.exact_ledger',read), patch('cohort_packet.exact_ledger',read):
+            result = run(fixture.root,'HEAD',ledger,fixture.base/'scorecard',cohort_bindings=packets)
+        self.assertEqual(result['producerCohorts']['cells'],2)
+        self.assertEqual(result['producerCohorts']['clauses']['test-vitality']['UNRESOLVED'],2)
+        self.assertEqual(result['completeCells'],0)
+        self.assertEqual(read.call_count,1)
+        ledger.write_bytes(ledger.read_bytes()+b'\n')
+        with self.assertRaisesRegex(ValueError,'Cohort source, evidence or assessment differs'):
+            run(fixture.root,head,ledger,fixture.base/'stale',cohort_bindings=packets)

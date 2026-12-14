@@ -282,7 +282,12 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     require(not out.is_relative_to(repo.resolve()), 'Scorecard output must be outside the checkout')
     require(not admission_bindings or admission_trust is not None,
             'Scorecard admission requires an externally pinned signed registry')
-    ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
+    if cohort_bindings:
+        from cohort_packet import CohortSource, verified_packet
+        cohort_source = CohortSource(repo,ref,ledger_path)
+        ledger, entries, ledger_hash = cohort_source.ledger,cohort_source.entries,cohort_source.digest
+    else:
+        ledger, entries, ledger_hash = exact_ledger(repo,ref,ledger_path)
     prior = None
     require(not (prior_replay or prior_merge) or prior_path is not None,'Scorecard lifecycle replay requires a prior ledger')
     require(not (prior_replay and prior_merge),'Choose only one scorecard lifecycle comparison')
@@ -363,12 +368,11 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
         missingWholeClauses=missing_clauses,unclassifiedCells=unclassified)
     if cohort_bindings:
         from advisory import cohort_reassessment_inputs
-        from cohort_packet import verified_packet
         recorded, reassessment = {}, {}
         cohort_summaries = {}
         for directory,digest in cohort_bindings:
-            packet,scope,execution,held = verified_packet(repo,ledger['commit'],ledger_path,directory,digest,
-                                                          flow_parser=parser,include_execution=True,include_held_inputs=True)
+            packet,scope,execution,held = verified_packet(*cohort_source.arguments,directory,digest,
+                flow_parser=parser,source=cohort_source,include_execution=True,include_held_inputs=True)
             reassessment.update(cohort_reassessment_inputs(packet,scope,execution,held))
             require(packet['cohort'] not in cohort_summaries,'Duplicate producer cohort')
             cohort_summaries[packet['cohort']] = digest
