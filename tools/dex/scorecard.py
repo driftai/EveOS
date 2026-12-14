@@ -23,9 +23,9 @@ SCOPE_COUNTERS = ('wholeClauseUnknown','proposedScopes','declaredApplicability',
                   'passUnits','failUnits','unresolvedUnits','policyPass','policyFail','policyUnresolved')
 
 def exact_ledger(repo, ref, path):
-    commit, tree, entries = snapshot(repo, ref)
     raw = read_bounded(path.absolute())
     ledger = json.loads(raw, object_pairs_hook=unique_fields)
+    commit, tree, entries = snapshot(repo, ledger['commit'] if ref is None else ref)
     try: bound_active_records(commit,tree,entries,ledger)
     except SnapshotBindingError as error:
         raise ValueError('Scorecard ledger snapshot mismatch' if error.kind=='snapshot' else 'Scorecard ledger differs from Git inventory') from error
@@ -289,8 +289,7 @@ def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, par
     require(not prior_scorecard_binding or (prior_path is not None and advisory),
             'Historical cohort hints require advisory mode and an exact prior ledger')
     if prior_path is not None:
-        prior_hint = json.loads(read_bounded(prior_path.absolute()), object_pairs_hook=unique_fields)
-        prior, _, prior_hash = exact_ledger(repo,prior_hint['commit'],prior_path)
+        prior, _, prior_hash = exact_ledger(repo,None,prior_path)
         require(prior['commit']!=ledger['commit'], 'Prior ledger has the same snapshot')
         git(repo,'merge-base','--is-ancestor',prior['commit'],ledger['commit'])
     require(advisory or not (runtime_paths or qualification or qualification_runs),

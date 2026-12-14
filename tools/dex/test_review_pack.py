@@ -4,14 +4,13 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import uuid
-
-from cell_review import CLAUSES, canonical, sha
+from cell_review import CLAUSES, canonical, read_bounded, sha
 from ledger import seed
 from review_pack import run
 from review_pack_measurement import ANALYZER_FILES, measure_review_scopes
 from snapshot import git, snapshot
-
 
 class ReviewPackTest(unittest.TestCase):
     def test_candidates_and_cursor_are_bound_to_exact_snapshot(self):
@@ -304,8 +303,10 @@ class ReviewPackTest(unittest.TestCase):
         replay=[(folder,sha((folder/'summary.json').read_bytes())) for folder in (remove,restore,birth,death)]
         after=fx.base/'successor-scorecard'
         prior_link=(before,sha((before/'summary.json').read_bytes()))
-        endpoint=scorecard(fx.root,'HEAD',latest,fx.base/'endpoint-only',advisory=True,prior_path=ledger,
-                           prior_scorecard_binding=prior_link)
+        with patch('scorecard.read_bounded',wraps=read_bounded) as reads:
+            endpoint=scorecard(fx.root,'HEAD',latest,fx.base/'endpoint-only',advisory=True,prior_path=ledger,
+                               prior_scorecard_binding=prior_link)
+        self.assertEqual(sum(call.args[0]==ledger.absolute() for call in reads.call_args_list),1)
         no_replay,=endpoint['historicalCohortContinuity']['independentReviewContinuity']['observations']
         self.assertEqual((no_replay['state'],no_replay['verifiedPresenceInputs']),('HISTORICAL_REVIEW_NOT_RENEWED',[]))
         summary=scorecard(fx.root,'HEAD',latest,after,advisory=True,prior_path=ledger,prior_replay=replay,
@@ -434,7 +435,6 @@ class ReviewPackTest(unittest.TestCase):
                                                      commit=follow_view.commit,scorecard=follow_view.scorecard_sha256)
         outcomes={item['prior']['reviewSha256']:item['state'] for item in blocked['observations']}
         self.assertEqual(outcomes,{review_pin:'HISTORICAL_REASSESSMENT_RESOLVED','f'*64:'HISTORICAL_REASSESSMENT_REQUIRED'})
-
 
 if __name__=='__main__':
     unittest.main()
