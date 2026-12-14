@@ -92,7 +92,8 @@ def gate_plan(profile, base='HEAD', validated=None, impact=None):
 def prior_report(profile, current):
     """Read optional same-profile timing history; it does not grant qualification."""
     def duration(value):
-        return type(value) in (int, float) and 0 <= value < float('inf')
+        # The gate heartbeat converts retained estimates to float.
+        return type(value) in (int, float) and 0 <= value <= sys.float_info.max
 
     newest = None
     for path in EVIDENCE.glob(f'{profile}-*/report.json'):

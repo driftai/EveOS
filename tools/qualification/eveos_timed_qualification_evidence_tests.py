@@ -153,7 +153,10 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
             good = dict(profile='affected', status='PASS', startedAt='2026-12-01T00:00:00+00:00',
                         elapsedSeconds=10, gates=[dict(gate='guardrails', seconds=7)])
             invalid = [[], None, dict(good, startedAt=123), dict(good, elapsedSeconds=float('inf')),
-                       dict(good, gates=[None]), dict(good, gates=[dict(gate='guardrails', seconds=-1)])]
+                       dict(good, gates=[None]), dict(good, gates=[dict(gate='guardrails', seconds=-1)]),
+                       dict(good, startedAt='2026-12-02T00:00:00+00:00', elapsedSeconds=10**400),
+                       dict(good, startedAt='2026-12-03T00:00:00+00:00',
+                            gates=[dict(gate='guardrails', seconds=10**400)])]
             for i, value in enumerate([*invalid, good]):
                 path = root/f'affected-{i}'/'report.json'
                 path.parent.mkdir()
