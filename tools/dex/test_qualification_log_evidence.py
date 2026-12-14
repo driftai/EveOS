@@ -105,7 +105,9 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                 health=cell_outcomes(row,None,{},True,row['advisory']['nativeContracts'])
                 self.assertEqual('native-qualification-contract' in health,exact)
                 self.assertEqual(health['registered-functional-use'],{'beneficial' if exact else 'unknown':1})
+                row['advisory']['populations']=health
                 proof=methods.partial(row,'test-vitality')
+                self.assertEqual('tools/dex/advisory_health.py' in proof['evidence'],exact)
                 self.assertEqual('current-fixture-1' in (proof.get('observations') or {}),exact)
                 self.assertEqual(bool(proof.get('fixtureClaims')),exact)
 

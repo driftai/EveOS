@@ -326,17 +326,20 @@ class ProducerMethods:
             subjects.update(self.documentation_discovery(path))
             subjects['documented-role']=(path,'Review the intended audience, responsibilities and actual use.',
                 observation('UNKNOWN','A tracked link can establish discovery, not usefulness or complete consumer coverage.'))
+        measured_subjects=False
         for name,counts in sorted(advisory.get('populations',{}).items()):
             definition=MEASURES[name]
             if definition['clause']!=kind:
                 continue
+            measured_subjects=True
             description=', '.join(f'{key}={value}' for key,value in sorted(counts.items()))
             outcome='FAIL' if counts.get('adverse') else 'UNKNOWN' if counts.get('unknown') else 'PASS'
             subjects[name]=(path,definition['contract'],observation(outcome,f'Bounded observations only. {description}.'))
         fixture_claims={}
         groups=[group for group in self.view.group_membership[row['id']] if CANDIDATE_GROUP_CLAUSES.get(group['kind'])==kind]
-        if groups:
+        if groups or measured_subjects:
             evidence_inputs=(*evidence_inputs,'tools/dex/advisory_health.py')
+        if groups:
             total=len(set().union(*(group['members'] for group in groups)))
             subjects['candidate-relations']=(path,'Check the source-backed candidate groups against actual responsibilities.',
                 observation('UNKNOWN',f'{len(groups)} candidate groups across {total} tracked cells require semantic review.'))
