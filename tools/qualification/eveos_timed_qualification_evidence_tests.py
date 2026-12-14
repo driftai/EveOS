@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import eveos_timed_qualification as runner
+from eveos_timed_qualification_execution import nested_reports
 
 
 class TimedExecutionEvidenceTests(unittest.TestCase):
@@ -48,6 +49,14 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
                 assert [r['id'] for r in report['results']] == (names[:2] if failed else names)
                 assert [r['exitCode'] for r in report['results']] == ([0, 7] if failed else [0]*8)
                 assert all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results'])
+                sidecar = fixture/report['path']
+                raw = sidecar.read_bytes()
+                self.assertEqual((report['bytes'], report['sha256']), (len(raw), hashlib.sha256(raw).hexdigest()))
+                sidecar.write_bytes(raw + b'\n')
+                reread, = nested_reports(sidecar.parent)
+                self.assertEqual(reread['results'], report['results'])
+                self.assertEqual(reread['bytes'], report['bytes'] + 1)
+                self.assertNotEqual(reread['sha256'], report['sha256'])
                 if not failed:
                     log = (fixture/row['log']).read_text(encoding='utf-8')
                     assert log.strip() == 'EVEOS SMOKE: PASS 8 | FAIL 0 | PROFILE fast'

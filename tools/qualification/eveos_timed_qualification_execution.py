@@ -24,6 +24,7 @@ PRINT_LOCK = threading.Lock()
 DEX_DISCOVERY_ARGS = LOGICAL_ARGV[1:]
 LEGACY_DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
 WALL_EXPIRED = 'wall budget expired'
+NESTED_REPORT_MAX_BYTES = 2 * 1024 * 1024
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
@@ -98,14 +99,20 @@ def nested_reports(directory):
         return reports
     for path in paths[:64]:
         try:
-            if path.is_symlink() or path.resolve().parent != directory or path.stat().st_size > 2 * 1024 * 1024:
+            if path.is_symlink() or path.resolve().parent != directory or not path.is_file():
                 continue
-            data = json.loads(path.read_text(encoding='utf-8'))
+            # Derive the summary and digest from the same bounded bytes.
+            with path.open('rb') as stream:
+                raw = stream.read(NESTED_REPORT_MAX_BYTES + 1)
+            if len(raw) > NESTED_REPORT_MAX_BYTES:
+                continue
+            data = parse_qualification_json(raw.decode('utf-8'))
             rows = data.get('results') if isinstance(data, dict) else None
             if (isinstance(rows, list) and data.get('schema') == 'eveos.quiet-child-suite.v1'
                     and all(isinstance(row, dict) and isinstance(row.get('id'), str)
                             and type(row.get('seconds')) in (int, float) for row in rows)):
                 reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
+                                'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(),
                                 'totalSeconds': data.get('totalSeconds'), 'results': rows})
         except (OSError, RuntimeError, ValueError):
             continue
