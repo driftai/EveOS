@@ -19,13 +19,15 @@ finally:
     sys.path.pop(0)
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
 
-
 WORLD_BOOK_CLIENT = 'tools/smoke/world_book_client_smoke.js'
 WORLD_BOOK_CLIENT_INPUTS = (
     WORLD_BOOK_CLIENT, 'js/modules/core/eveos-local-control.js',
     'js/modules/features/world-book/world-book.client.js',
     'js/modules/features/world-book/world-book.notes.client.js',
 )
+INDEX_PARITY_SMOKE = 'tools/smoke/nexus_index_chunked_bundle_browser_smoke.js'
+INDEX_PARITY_INPUTS = {INDEX_PARITY_SMOKE, *('js/modules/features/search-advanced/sa-index.records.' + x + '.js'
+                       for x in ('local', 'worker', 'chunking', 'worker-context'))}
 PROFILE_RUNNER = 'tools/smoke/eveos_profile_runner.mjs'
 WATCHFUSION_SYNC = 'tools/qualification/scoped_watchfusion_sync.mjs'
 WATCHFUSION_SYNC_LAB = 'tools/WatchFusion/tests/smoke/node/sync-lab/'
@@ -52,10 +54,8 @@ DOMAIN_RULES = (
     ('chat-handoff', 'smoke:chat-handoff', 'pure', (), ('tools/smoke/eveos_chat_handoff',)),
 )
 
-
 def _git(root, *argv):
     return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
-
 
 def comparison_base(base, root=ROOT):
     try:
@@ -63,7 +63,6 @@ def comparison_base(base, root=ROOT):
         return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
     except subprocess.CalledProcessError as error:
         raise ValueError(f'Cannot determine affected paths for Git base {base!r}') from error
-
 
 def changed_files(base, root=ROOT, *, fork=None):
     try:
@@ -165,7 +164,6 @@ def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
         selected[path] = reasons
     return selected
 
-
 def _local_only(path):
     return (_documentation(path)
             or path.startswith(('tools/qualification/eveos_affected_', 'tools/qualification/eveos_timed_qualification',
@@ -176,16 +174,13 @@ def _local_only(path):
             or path in ('tools/qualification/test_eveos_timed_qualification.py', 'tools/fixtures/test_catalog.py')
             or path in ('tools/smoke/qualification_guardrails_contract_smoke.js', PROFILE_RUNNER))
 
-
 def _documentation(path):
     return path.endswith('.md') and (path.startswith(('docs/', 'tools/qualification/', 'tools/dex/', 'tools/fixtures/')) or '/' not in path)
-
 
 def _profile_scripts(argv):
     output = subprocess.run([*argv, '--list-scripts'],
                             cwd=ROOT, capture_output=True, check=True, encoding='utf-8').stdout
     return json.loads(output)
-
 
 def _without_nested_gates(specs, covered_by_profile=()):
     scripts = load_package()['scripts']
@@ -203,7 +198,6 @@ def _without_nested_gates(specs, covered_by_profile=()):
             and not (spec.get('ownedBrowser') and ' '.join(spec['argv']) in exact_commands)
             and not (spec['label'] == 'world-book-client' and 'smoke:world-book' in covered)
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
-
 
 def storage_fixture_impact(files, root=ROOT):
     """Trace the browser lanes' declared inputs without implying semantic closure."""
@@ -223,7 +217,6 @@ def storage_fixture_impact(files, root=ROOT):
             impacts.append(dict(id=row['id'],inputs=matched,
                                 inventorySha256=inventory_sha,closure='DIRECT_INPUTS_ONLY'))
     return impacts
-
 
 def verified_development_leaves(files, fork, root=ROOT):
     """Only immutable, reproduced assertion deltas get the direct leaf invocation."""
@@ -308,6 +301,11 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         selected.extend(dict(gate(link['label'], ['node',link['path'],'--owned-file'],
             resources=('playwright',),depends=('guardrails',),category='browser-owned'),ownedBrowser=True) for link in links)
 
+    if INDEX_PARITY_INPUTS.intersection(lowered):
+        # Additional exact evidence; preserve the existing fallback for these paths.
+        classes.add('nexus-index-worker-parity')
+        selected.append(dict(gate('nexus-index-worker-parity', ['node',INDEX_PARITY_SMOKE],
+            resources=('services','ports','playwright'),depends=('guardrails',),category='browser-owned'),ownedBrowser=True))
     snapshot_smoke = 'tools/smoke/modular_storage_snapshot_smoke.py'
     if snapshot_smoke in lowered:
         owned.add(snapshot_smoke)
@@ -418,6 +416,8 @@ def validate_affected_selection(gate, npm):
         (['tools/smoke/modular_storage_snapshot_smoke.py'], ['guardrails', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'unknown.js'], ['fast', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
+        *(([path], ['fast', 'nexus-index-worker-parity']) for path in sorted(INDEX_PARITY_INPUTS)),
+        ([INDEX_PARITY_SMOKE, 'server/modules.py'], ['deep', 'nexus-index-worker-parity']),
         ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
         ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
         *(([path], ['guardrails']) for path in ('docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md', 'tools/fixtures/test_catalog.py')),
