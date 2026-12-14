@@ -160,16 +160,18 @@ def document_lines(lines, *, command_examples=False, only_fences=None):
         if line.lstrip(' ').startswith('<!--') and not line.startswith(('    ',chr(9))):
             comment = '-->' not in line
             continue
-        if '<!--' in line and BACKTICK not in line and not line.startswith(('    ',chr(9))):
-            comment = line.rfind('<!--') > line.rfind('-->')
-            continue
+        if '<!--' in line and not line.startswith(('    ',chr(9))):
+            visible = inline_code_mask(line, stop_at_comment=True)
+            if visible is not None and '<!--' in visible:
+                comment = visible.rfind('<!--') > visible.rfind('-->')
+                continue
         if line.startswith(('    ',chr(9))):
             continue
         if only_fences is None:
             yield number,line
 
 
-def inline_code_mask(line):
+def inline_code_mask(line, *, stop_at_comment=False):
     runs = list(TICKS.finditer(line))
     if not runs:
         return line
@@ -181,6 +183,9 @@ def inline_code_mask(line):
     parts, offset, cursor = [],0,0
     while cursor<len(runs):
         opening = runs[cursor]
+        if stop_at_comment and line.find('<!--', offset, opening.start()) != -1:
+            # After a live comment opener, its backticks are not Markdown delimiters.
+            return ''.join([*parts,line[offset:]])
         closing = next_close[cursor]
         if closing is None or (opening.start()>0 and line[opening.start()-1]==chr(92)):
             return None

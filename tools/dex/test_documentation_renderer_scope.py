@@ -269,19 +269,19 @@ class MarkdownRendererScopeTest(unittest.TestCase):
 
         guarded = f'Text <span data="{tick}x>{tick}"> [ambiguous](wrong.md)'
         self.assertEqual(list(link_destinations([guarded])),[])
-        code = f'{tick}[demo](<example y.md>){tick} then [visible](docs/visible.md)'
+        code = f'{tick}<!-- [demo](<example y.md>){tick} then [visible](docs/visible.md)'
+        self.assertEqual(list(link_destinations([code])),[(1,'docs/visible.md')])
+        code = code.replace('<!-- ', '')
         self.assertEqual(list(link_destinations([code])),[(1,'docs/visible.md')])
 
     def test_inline_comment_contents_are_never_counted_as_sources(self):
-        lines = [
-            'A paragraph with an inline comment <!-- before a link',
-            '[hidden comment link](wrong.md)',
-            '-->',
-            '',
-            'An inline comment <!-- [hidden](wrong.md) --> closes here',
-            '[tracked root](/docs/live.md) [network path](//example.invalid/fake.md)',
-        ]
-        self.assertEqual(list(link_destinations(lines)),[(6,'/docs/live.md')])
+        for prefix in ('A paragraph', f'Inline {BACKTICK}code{BACKTICK}', f'{BACKTICK}<!--{BACKTICK} literal'):
+            with self.subTest(prefix=prefix):
+                lines = [f'{prefix} <!-- {BACKTICK} before a link', '[hidden comment link](wrong.md)', '~~~sh',
+                         'npm run verify', '~~~', '-->', '', 'Inline <!-- [hidden](wrong.md) --> closes here',
+                         '[tracked root](/docs/live.md) [network path](//example.invalid/fake.md)']
+                self.assertEqual(list(link_destinations(lines)),[(9,'/docs/live.md')])
+                self.assertEqual(command_references(lines,{},lambda _: '',document='README.md'),[])
 
     def test_block_html_ends_at_blank_line_and_does_not_leak_fence_or_reference(self):
         lines = [
