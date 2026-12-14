@@ -357,19 +357,19 @@ def fixture_written_subjects(source, observation, profiles):
     return subjects
 
 
-# These readers own the respective written boundaries. Do not use older
-# reader pins from unrelated field assessments to authorize a new role.
+# Bind the current written roles, including delegated log attribution; these
+# pins do not establish runtime settlement or renew an earlier decision.
 _DISPATCH = 'tools/fixtures/catalog.json'
 _PLAN = 'tools/qualification/eveos_qualification_manifest.v3.json'
 _EVIDENCE = 'tools/dex/qualification_observations.json'
 _ROLE_READERS = {
     'tools/fixtures/run.py':'5f3aa64e057cbade0895548006e5dad10d599295',
     'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8',
-    'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
-    'tools/qualification/eveos_timed_qualification_execution.py':'45975f74aab981e784fdb28f54894508f80c0c08',
-    'tools/dex/qualification_evidence.py':'4644b63721f8844be38306e7f43d5d4b55d1837c',
+    'tools/qualification/eveos_qualification_manifest.py':'9c87752b89ff52d04ab5797416baa3aa1d5db840',
+    'tools/qualification/eveos_timed_qualification_execution.py':'520d81764c804a5c63d7f1e15a021264efaf7199',
+    'tools/dex/qualification_evidence.py':'01c01c17436265ede705b51ebd3b455897b63f64',
+    'tools/dex/qualification_log_evidence.py':'54b847c64a40cf401577ac35e0ee2486c87e6279',
 }
-
 
 def cross_catalog_counts(dispatch, plan, evidence, package):
     """Measure written joins only. No claim of schema validity or runtime parity."""
