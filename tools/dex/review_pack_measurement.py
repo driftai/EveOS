@@ -5,12 +5,12 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 
-from awareness import read_reason
+from awareness import LIMIT, read_reason
 from cell_review import canonical, require, sha
 from classification import classify
 from flow_evidence import bounded, empty, python_sites
 from js_measurement import EXTENSIONS, PARSER_SHA
-from snapshot import git
+from snapshot import batch_blobs
 
 
 SCHEMA = 'eveos.dex.review-statement-units.v1'
@@ -106,20 +106,36 @@ def measure_review_scopes(repo, entries, ledger, scope, parser):
     require(parser is not None, 'A pinned flow parser is required for source-derived scope')
     analyzer = StatementUnits(parser)
     by_path = {entry.path: entry for entry in entries}
-    for name, digest in analyzer.identity['analyzers'].items():
+    pinned = {}
+    for name in analyzer.identity['analyzers']:
         entry = by_path.get('tools/dex/'+name)
         require(entry is not None and entry.mode == '100644' and entry.kind == 'blob'
-                and analyzer_hash(git(repo, 'cat-file', 'blob', entry.oid)) == digest,
+                and entry.size is not None, 'Statement analyzer does not match reviewed tree: '+name)
+        pinned[name] = entry
+    digests = batch_blobs(repo, pinned.values(), max(entry.size for entry in pinned.values()),
+                          lambda _entry, raw: analyzer_hash(raw))
+    for name, entry in pinned.items():
+        require(digests.get(entry.oid) == analyzer.identity['analyzers'][name],
                 'Statement analyzer does not match reviewed tree: '+name)
     paths = {record['id']: record['path'] for record in ledger['records'] if record['state'] == 'active'}
     require(scoped <= paths.keys(), 'Source-derived scope includes foreign identity')
     require(len(scoped) <= 64, 'Source-derived scope verification is bounded to 64 cells per review')
+    eligible = {}
     for cid in sorted(scoped):
         entry = by_path[paths[cid]]
-        reason = read_reason(entry, {'category': classify(entry)[1]})
-        raw = None if reason else git(repo, 'cat-file', 'blob', entry.oid)
-        require(raw is None or len(raw) == entry.size, 'Scope source object size mismatch')
-        analyzer.add(entry, raw)
+        if read_reason(entry, {'category': classify(entry)[1]}):
+            analyzer.add(entry, None)
+        else:
+            eligible.setdefault(entry.oid, []).append(entry)
+
+    def bind(first, raw):
+        for entry in eligible[first.oid]:
+            require(len(raw) == entry.size, 'Scope source object size mismatch')
+            analyzer.add(entry, raw)
+
+    if eligible:
+        visited = batch_blobs(repo, (group[0] for group in eligible.values()), LIMIT, bind)
+        require(visited.keys() == eligible.keys(), 'Scope source object size mismatch')
     results = analyzer.finish()
     fingerprint = sha(canonical(analyzer.identity))
     return {cid: dict(analyzerSha256=fingerprint, measurement=results[paths[cid]]) for cid in scoped}
