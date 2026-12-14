@@ -252,14 +252,14 @@ def closed_boolean_recheck(repo, obj, names, prior, current):
     witness,observation = bound_boolean_observation(repo,obj,names)
     return dict(state='RECOMPUTED_PRODUCER_OBSERVATION',observation=observation,truthTable=witness)
 
-def markdown_consumers(repo, commit, path, objects, *, occurrence=None):
+def markdown_consumers(repo, commit, path, objects, *, occurrence=None, _searches=None):
     """Find tracked, literal references outside the documentation formats."""
     name = Path(path).name
     unique = sum(Path(item).name.casefold()==name.casefold() for item in objects)==1
     literals = re.compile(r'(?<![\w./-])(?:[\w./-]*/)?'+re.escape(name)+r'(?![\w./-])',re.IGNORECASE)
     target = path.casefold()
     try:
-        raw = git(repo,'grep','-n','-z','-F','-I','-i','-e',name,commit,'--')
+        raw = git(repo,'grep','-n','-z','-F','-I','-i','-e',name,commit,'--',_memo=_searches)
     except CalledProcessError as error:
         if error.returncode!=1:
             raise
@@ -283,7 +283,7 @@ def markdown_consumers(repo, commit, path, objects, *, occurrence=None):
                 occurrence(source,int(number),match.start(),match.end(),text)
     return matches
 
-def markdown_applicability(repo, base, target, path, old, current):
+def markdown_applicability(repo, base, target, path, old, current, *, _searches=None):
     """Compare the narrow applicability premises of an existing Markdown exclusion."""
     def held(reason):
         return dict(state='REVIEW_REQUIRED',reason=reason)
@@ -299,8 +299,8 @@ def markdown_applicability(repo, base, target, path, old, current):
             or any(re.match(r'\s*(?:<script\b|#!/|(?:`{3,}|~{3,})\{(?:exec|eval|code-cell)\b)',line,re.I)
                    or '\x00' in line or '\ufffd' in line for line in lines)):
         return held('Markdown may contain generated or executable inputs.')
-    after = markdown_consumers(repo,target,path,current)
-    before = after if base==target else markdown_consumers(repo,base,path,old)
+    after = markdown_consumers(repo,target,path,current,_searches=_searches)
+    before = after if base==target else markdown_consumers(repo,base,path,old,_searches=_searches)
     return dict(state='UNCHANGED_EXCLUSION_PREMISES' if before==after else 'REVIEW_REQUIRED',
                 trackedLiteralConsumersBefore=before,trackedLiteralConsumersAfter=after,
                 limits='Computed, indirect, wildcard, and external consumers require separate evidence.')

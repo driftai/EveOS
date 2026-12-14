@@ -17,10 +17,16 @@ class Entry:
     size: int | None
 
 
-def git(root, *args):
+def git(root, *args, _memo=None):
+    key=(root,args)
+    if _memo is not None and key in _memo:
+        return _memo[key]
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
-    return subprocess.check_output(['git', '-C', str(root), *args], env=env)
+    raw=subprocess.check_output(['git', '-C', str(root), *args], env=env)
+    if _memo is not None and len(_memo)<12 and len(raw)<=256*1024:
+        _memo[key]=raw
+    return raw
 
 
 def commit_coordinates(root, ref='HEAD', *, with_parents=False):

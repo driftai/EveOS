@@ -277,7 +277,7 @@ class ProducerMethods:
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read,document=path)
 
-    def clause(self, row, kind, *, executed=False, command_blobs=None):
+    def clause(self, row, kind, *, executed=False, command_blobs=None, guide_searches=None):
         path=row['path']
         if kind=='dead-code' and executed:
             return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
@@ -292,7 +292,7 @@ class ProducerMethods:
         if kind=='dead-code' and PurePosixPath(path).suffix.lower()=='.md':
             commit=self.source.ledger['commit']
             exact=self.source.exact
-            role=markdown_applicability(self.source.arguments[0],commit,commit,path,exact,exact)
+            role=markdown_applicability(self.source.arguments[0],commit,commit,path,exact,exact,_searches=guide_searches)
             if role['state']=='UNCHANGED_EXCLUSION_PREMISES' and not role['trackedLiteralConsumersAfter']:
                 return dict(applicability='not-applicable',reason='documentation-excluded-from-executable-scope',
                     evidence=[path,POLICY,'tools/dex/invalidation.py','tools/dex/documentation_observations.py'],
@@ -429,8 +429,10 @@ class ProducerMethods:
         docs=(e for e in self.source.entries if e.path in selected and e.path in self.blob_sizes)
         command_blobs=batch_blobs(self.source.arguments[0],docs,128*1024,
             lambda _,raw:raw.decode('utf-8-sig',errors='replace')) if len(selected)>1 else None
+        guide_searches={} if len(selected)>1 else None
         return dict(schema='eveos.dex.cohort-plan.v2',cohort=cohort,producer=producer,cells=[
             dict(path=rules[cell]['path'],role=f"Assessment of {rules[cell]['category']} in {rules[cell]['subsystem']}",
                  criticality=rules[cell]['criticality'],
-                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed,command_blobs=command_blobs) for kind in sorted(CLAUSES)})
+                 clauses={kind:self.clause(rules[cell],kind,executed=cell in executed,command_blobs=command_blobs,
+                     guide_searches=guide_searches) for kind in sorted(CLAUSES)})
             for cell in cells])

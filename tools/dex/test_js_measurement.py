@@ -23,7 +23,7 @@ FUNC='''function calculate(items) {
 class Tests(unittest.TestCase):
     def test_markdown_advisory_comment_roles_keep_raw_and_material_occurrences(self):
         from unittest.mock import patch
-        from invalidation import markdown_applicability
+        from invalidation import markdown_applicability, markdown_consumers
         from markdown_reference_evidence import markdown_consumer_roles
         from snapshot import git
         owners=('invalidation.py','markdown_reference_evidence.py','js_measurement.py','flow_sensor.cjs')
@@ -36,10 +36,12 @@ class Tests(unittest.TestCase):
                 relative=Path('tools/dex')/name
                 (repo/relative).parent.mkdir(parents=True,exist_ok=True)
                 (repo/relative).write_bytes(Path(__file__).with_name(name).read_bytes())
-            for name, content in {'Guide.md':'# Guide\n','Mixed.js':'const x="😀Guide.md"; // Guide.md\n',
+            for name, content in {'Guide.md':'# Guide\n','Mixed.js':'const x="ðŸ˜€Guide.md"; // Guide.md\n',
                     'Text.js':'// Guide.md\n','Read.mjs':'import fs from "node:fs"; fs.readFileSync("Guide.md");\n',
                     'Invalid.js':'const broken=; // Guide.md\n','Shebang.js':'#!/usr/bin/env Guide.md\n','external.py':'print("Guide.md")\n'}.items():
                 (repo/name).write_bytes(content.encode('utf-8'))
+            (repo/'other').mkdir()
+            (repo/'other'/'Guide.md').write_text('# Other',encoding='utf-8')
             git(repo,'add','.')
             git(repo,'commit','-qm','Exact advisory fixtures')
             commit,_,entries=snapshot(repo)
@@ -47,6 +49,10 @@ class Tests(unittest.TestCase):
             proof=markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)
             raw=markdown_applicability(repo,commit,commit,'Guide.md',exact,exact)['trackedLiteralConsumersAfter']
             self.assertEqual(proof['candidateSources'],raw)
+            search={}
+            self.assertEqual(markdown_consumers(repo,commit,'Guide.md',exact,_searches=search),raw)
+            with patch('snapshot.subprocess.check_output',side_effect=AssertionError('repeat basename search')):
+                self.assertEqual(markdown_consumers(repo,commit,'other/Guide.md',exact,_searches=search),{})
             pairs=[(r['source'],r['classification']) for r in proof['observations']]
             self.assertEqual(pairs,[('Invalid.js','UNKNOWN'),('Mixed.js','UNKNOWN'),('Mixed.js','PARSED_COMMENT_ONLY'),
                                     ('Read.mjs','UNKNOWN'),('Shebang.js','UNKNOWN'),('Text.js','PARSED_COMMENT_ONLY'),('external.py','UNKNOWN')])
