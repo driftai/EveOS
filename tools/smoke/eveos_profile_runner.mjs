@@ -207,7 +207,7 @@ function main() {
   const args = process.argv.slice(2);
   const profile = argValue(args, '--profile', 'fast');
   const verbose = args.includes('--verbose') || args.includes('-v');
-  const reuse = args.includes('--reuse-pass');
+  const reuse = args.includes('--reuse-pass') && process.env.EVEOS_REQUIRE_FRESH_SMOKES !== '1';
   const scoped = args.includes('--scoped');
   const additional = argValue(args, '--also-profile', '');
   if (!Object.hasOwn(PROFILES, profile) || (additional && !Object.hasOwn(PROFILES, additional))) {
@@ -240,7 +240,7 @@ function main() {
     if (!result.ok) break;
   }
 
-  if (scoped && process.env.EVEOS_TIMED_CHILD_REPORT_DIR !== undefined) {
+  if (process.env.EVEOS_TIMED_CHILD_REPORT_DIR !== undefined) {
     publishProfileTiming(profile, results, process.env.EVEOS_TIMED_CHILD_REPORT_DIR);
   }
   const failed = results.filter((result) => !result.ok);

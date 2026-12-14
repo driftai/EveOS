@@ -199,7 +199,8 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     if not quiet:
         say('QUALIFICATION_V3_STARTED', 'profile', profile, 'gates', len(gates), 'workers', jobs,
             'estimate', clock(estimate) if estimate else 'UNKNOWN', 'evidence', evidence)
-    runner = partial(run_gate, fresh_nested=profile in {'affected', 'verify', 'release'})
+    fresh_nested = profile in {'affected', 'verify', 'release'} or (profile == 'fast' and fresh)
+    runner = partial(run_gate, fresh_nested=fresh_nested)
     cache = None
     if profile == 'affected':
         cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
@@ -354,7 +355,7 @@ def main():
     parser.add_argument('--dex-impact',type=Path,help='Add candidates from exact DEX invalidation evidence.')
     parser.add_argument('--dex-impact-sha256',help='SHA-256 witness for the supplied DEX impact file.')
     parser.add_argument('--plan', action='store_true', help='Print the selected commands as JSON without executing them.')
-    parser.add_argument('--fresh', action='store_true', help='Run affected checks without reusing local passes.')
+    parser.add_argument('--fresh', action='store_true', help='Disable affected-pass reuse or force fresh children in timed fast.')
     parser.add_argument('--verbose', action='store_true', help='Show per-gate progress in the affected profile.')
     parser.add_argument('--jobs', type=int, choices=[1,2,3,4], default=3)
     parser.add_argument('--heartbeat', type=int, default=15)

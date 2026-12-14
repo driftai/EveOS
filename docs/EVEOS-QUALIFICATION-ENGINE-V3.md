@@ -86,6 +86,9 @@ The affected profile can reuse passing WatchFusion room-lab and World Book clien
 cache matches the command, input contents, Node executable, and environment, and requires the
 original log. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
+For timed `--profile fast`, add `--fresh` to bypass the smoke wrapper's matching-pass cache.
+Owned child timings list only npm commands the wrapper attempted, not individual fixture
+observations or release evidence.
 Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. See the [native DEX capture contract](../tools/dex/README.md#runtime-statement-evidence) for supported evidence and exact replay.
 
 The selective reload gate launches a private browser process and intercepts the

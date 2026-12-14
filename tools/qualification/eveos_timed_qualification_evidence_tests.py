@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -50,6 +51,43 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
                 if not failed:
                     log = (fixture/row['log']).read_text(encoding='utf-8')
                     assert log.strip() == 'EVEOS SMOKE: PASS 8 | FAIL 0 | PROFILE fast'
+
+    def test_timed_fresh_fast_runs_children_even_with_a_matching_cache(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-fresh-fast-') as folder:
+            fixture = pathlib.Path(folder)
+            script = 'tools/smoke/eveos_profile_runner.mjs'
+            for relative in (script, 'tools/smoke/helpers/quiet_child_suite.js'):
+                dest = fixture/relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(runner.ROOT/relative, dest)
+            argv = ['node', script, '--profile', 'fast', '--reuse-pass']
+            names = json.loads(subprocess.check_output([*argv, '--list-scripts'], cwd=fixture))
+            self.assertEqual(names[2], 'smoke:capability-surfaces')
+            self.assertEqual(len(names), 8)
+            scripts = dict.fromkeys(names, 'echo profile-freshness-control')
+            scripts['test:smoke'] = 'node tools/smoke/eveos_profile_runner.mjs --profile fast --reuse-pass'
+            (fixture/'package.json').write_text(json.dumps({'scripts': scripts}), encoding='utf-8')
+            evidence = fixture/runner.EVIDENCE.relative_to(runner.ROOT)
+            with patch.dict(os.environ, {'EVEOS_REQUIRE_FRESH_SMOKES': ''}):
+                os.environ.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
+                first = subprocess.check_output(argv, cwd=fixture, text=True)
+                reused = subprocess.check_output(argv, cwd=fixture, text=True)
+                self.assertIn('EVEOS SMOKE: PASS 8', first)
+                self.assertIn('EVEOS SMOKE: REUSED PASS 8', reused)
+                with patch.object(runner, 'ROOT', fixture), patch.object(runner, 'EVIDENCE', evidence), patch(
+                        'eveos_timed_qualification_execution.ROOT', fixture), patch.object(
+                        runner, 'source_fingerprint', return_value=('fixture', {})):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        report = runner.run('fast', evidence/'synthetic', jobs=1, fresh=True)
+            self.assertEqual((report['profile'], report['status'], report['releaseEligible']), ('fast', 'PASS', False))
+            row, = report['gates']
+            self.assertEqual((row['status'], row['execution']), ('PASS', 'executed'))
+            log = (fixture/row['log']).read_text(encoding='utf-8')
+            self.assertEqual(log.strip(), 'EVEOS SMOKE: PASS 8 | FAIL 0 | PROFILE fast')
+            report, = row['nestedReports']
+            self.assertEqual(report['name'], 'smoke-profile-fast')
+            self.assertEqual([(r['id'], r['exitCode']) for r in report['results']], [(name, 0) for name in names])
+            self.assertTrue(all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results']))
 
     def test_wall_limit_retains_pass_and_reports_owned_gate_without_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
