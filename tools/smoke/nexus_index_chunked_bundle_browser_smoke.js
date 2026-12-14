@@ -59,7 +59,8 @@ function buildSeedPayload() {
       category,
       folderId,
       tags: index % 7 === 0 ? ['reading', 'chunked'] : [],
-      relatedUrls: index % 11 === 0 ? [{ url: `https://mirror.example.com/item/${index}` }] : [],
+      relatedUrls: index === 154 ? [{ url: '' }, { title: 'Missing destination' }, { url: 'https://mirror.example.com/item/154' }]
+        : index % 11 === 0 ? [{ url: `https://mirror.example.com/item/${index}` }] : [],
       updatedAt: now - index
     });
   }
@@ -150,6 +151,10 @@ async function main() {
           && syncRecord.title === chunkedRecord.title
           && syncRecord.url === chunkedRecord.url
           && syncRecord.searchableText === chunkedRecord.searchableText
+          && JSON.stringify(syncRecord.provenance.relatedUrls) === JSON.stringify(chunkedRecord.provenance.relatedUrls)
+          && (id !== 'chunk-link-154'
+            || (JSON.stringify(syncRecord.provenance.relatedUrls) === '["https://mirror.example.com/item/154"]'
+              && !syncRecord.searchableText.includes('[object object]')))
           && JSON.stringify(syncRecord.baseHealth) === JSON.stringify(chunkedRecord.baseHealth);
         if (!ok) {
           sampleDifferences.push({

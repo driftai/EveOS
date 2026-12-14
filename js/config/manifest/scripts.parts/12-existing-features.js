@@ -20,7 +20,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/search-advanced/sa-index.records.library.js?v=b2b3d1033d09",
     "js/modules/features/search-advanced/sa-index.records.folder-diagnostics.js?v=219efe3ac339",
     "js/modules/features/search-advanced/sa-index.records.folders.js?v=e0440af37be0",
-    "js/modules/features/search-advanced/sa-index.records.local.js?v=18a10953a5e8",
+    "js/modules/features/search-advanced/sa-index.records.local.js?v=9c7735c29e3a",
     "js/modules/features/search-advanced/sa-index.records.worker-context.js?v=dc631c1bec8b",
     "js/modules/features/search-advanced/sa-index.records.chunking.js?v=a1298f20c0ed",
     "js/modules/features/search-advanced/sa-index.records.sources.js?v=3a84f61c43ca",
