@@ -66,12 +66,38 @@ def _named_outcomes(repo, path, gate, witness):
                 assertionSensitivity=False, statementCoverage=False, wholeClauseCarried=False)
 
 
+def _finite_named_loop_suite(method, statement):
+    """Written checks in nonempty literal loops; never infer an executed iteration."""
+    import ast
+    from relationships import python_binding_obscured
+
+    if not isinstance(statement,ast.For) or statement.orelse:
+        return ()
+    iterator=statement.iter
+    if isinstance(iterator,ast.Name):
+        name=iterator.id
+        assignments=[node for node in method.body if node.lineno<statement.lineno and isinstance(node,ast.Assign)
+                     and len(node.targets)==1 and isinstance(node.targets[0],ast.Name) and node.targets[0].id==name]
+        if len(assignments)!=1 or sum(isinstance(node,ast.Name) and node.id==name for node in ast.walk(method))!=2:
+            return ()
+        owner,=assignments
+        remainder=ast.Module(body=[node for node in method.body if node is not owner],type_ignores=[])
+        if python_binding_obscured(remainder,name) or any(
+                isinstance(arg,ast.arg) and arg.arg==name for arg in ast.iter_child_nodes(method.args)):
+            return ()
+        iterator=owner.value
+    if isinstance(iterator,(ast.Tuple,ast.List)) and 0<len(iterator.elts)<=32 and not any(
+            isinstance(item,ast.Starred) for item in iterator.elts):
+        return statement.body
+    return ()
+
+
 def _unambiguous_written_assertions(text):
     """Reject lexical rebinding before using the narrower written assertion grammar."""
     import ast
     from relationships import explicit_unittest_methods, python_binding_obscured
 
-    recognized = set(explicit_unittest_methods(text))
+    recognized = set(explicit_unittest_methods(text,additional_suites=_finite_named_loop_suite))
     if not recognized:
         return ()
     tree = ast.parse(text)

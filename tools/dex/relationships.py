@@ -165,7 +165,7 @@ def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None, attr
                 alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
             return True
     return False
-def explicit_unittest_methods(text):
+def explicit_unittest_methods(text, *, additional_suites=None):
     """Written unittest checks, not test registration, invocation or outcome."""
     if len(text)>262144:
         return ()
@@ -199,6 +199,7 @@ def explicit_unittest_methods(text):
                 elif isinstance(stmt,ast.With):
                     calls.extend(item.context_expr for item in stmt.items)
                     pending.extend(stmt.body)
+                elif additional_suites: pending.extend(additional_suites(method,stmt))
             if any(isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute)
                    and isinstance(call.func.value,ast.Name) and call.func.value.id=='self'
                    and call.func.attr in checks for call in calls):
@@ -222,7 +223,6 @@ def written_import_call_sites(expression):
                               ast.Compare,ast.UnaryOp,ast.BinOp)):
             pending.extend(ast.iter_child_nodes(node))
     return calls if not pending else []
-
 def bounded_written_calls(pools, limit):
     """Give an exact consumer one candidate before taking another from a dense one."""
     from itertools import islice, zip_longest

@@ -3,6 +3,38 @@ import unittest
 
 
 class WrittenProvenanceBoundaries(unittest.TestCase):
+    def test_named_entry_recognizes_only_bounded_written_loop_assertions(self):
+        from named_unittest_evidence import _unambiguous_written_assertions
+        from relationships import explicit_unittest_methods
+
+        prefix=('import unittest\nclass Cases(unittest.TestCase):\n'
+                '    def test_case(self):\n')
+        def check(*lines):
+            return prefix+''.join('        '+line+'\n' for line in lines)
+        assertion='    self.assertEqual(value, 1)'
+        positive=(
+            check('for value in (1, 2):', assertion),
+            check('values=[1, 2]', 'for value in values:', '    with self.subTest(value=value):',
+                  '        self.assertEqual(value, 1)'),
+            check('for group in ((1,), (2,)):', '    for value in (group[0],):',
+                  '        self.assertEqual(value, 1)'),
+        )
+        for text in positive:
+            with self.subTest(text=text):
+                self.assertEqual(_unambiguous_written_assertions(text),(('Cases','test_case',3),))
+                self.assertEqual(explicit_unittest_methods(text),())
+        negative=(
+            check('for value in ():', assertion),
+            check('for value in build_cases():', assertion),
+            check('values=[1, 2]', 'values=[]', 'for value in values:', assertion),
+            check('values=[1, 2]', 'values.clear()', 'for value in values:', assertion),
+            check('for value in (*cases,):', assertion),
+            check('for value in (1, 2):', '    if guard:', '        self.assertEqual(value, 1)'),
+        )
+        for text in negative:
+            with self.subTest(text=text):
+                self.assertEqual(_unambiguous_written_assertions(text),())
+
     def test_finally_does_not_inherit_only_normal_path_provenance(self):
         import ast
         from python_assertion_bindings import written_bindings
