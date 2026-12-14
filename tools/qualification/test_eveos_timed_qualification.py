@@ -20,6 +20,7 @@ spec.loader.exec_module(runner)
 from eveos_affected_passes import AffectedPasses, RULE_INPUTS
 from eveos_affected_selection import WORLD_BOOK_CLIENT, WORLD_BOOK_CLIENT_INPUTS
 from eveos_publication_scope import publication_scripts
+from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests
 
 
 class TimedQualificationTests(unittest.TestCase):
@@ -396,27 +397,6 @@ class TimedQualificationTests(unittest.TestCase):
             report=runner.make_report('affected',root,[refused,child],results,skipped,0,'fixture',1,{},'fixture',{})
             self.assertEqual((report['status'],report['executedChecks'],report['releaseEligible']),
                              ('FAIL',0,False))
-
-    def test_wall_limit_retains_pass_and_reports_owned_gate_without_verdict(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root=pathlib.Path(folder); out=root/'sample'
-            fast=runner.gate('fast-fixture',[sys.executable,'-c','import sys; sys.stdout.buffer.write(b"line\\r\\nraw\\rmarker\\n")'])
-            slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; print("started",flush=True); time.sleep(20)'],
-                             depends=('fast-fixture',))
-            pending=runner.gate('pending-fixture',fast['argv'],depends=('slow-fixture',))
-            with patch.object(runner,'EVIDENCE',root), patch.object(runner,'ROOT',root), patch(
-                    'eveos_timed_qualification_execution.ROOT',root), patch.object(
-                    runner,'gate_plan',side_effect=[([fast,slow,pending],{}),([fast],{})]), patch.object(
-                    runner,'source_fingerprint',return_value=('fixture',{})):
-                runner.run('affected',out,jobs=1,fresh=True,wall_limit=2)
-                normal=runner.run('affected',root/'normal',jobs=1,fresh=True)
-            self.assertEqual((normal['status'],normal.get('interruptionReason'),normal['gates'][0]['logSha256']),('PASS',None,hashlib.sha256(b'line\r\nraw\rmarker\n').hexdigest()))
-            report=json.loads((out/'report.json').read_bytes())
-            self.assertEqual((report['status'],report['interruptionReason'],report['releaseEligible']),('INTERRUPTED','WALL_LIMIT',False))
-            self.assertEqual([(x['gate'],x['status']) for x in report['gates']],[('fast-fixture','PASS')])
-            self.assertEqual({x['gate'] for x in report['skippedChecks'] if x['reason'].startswith('wall budget expired')},
-                             {'slow-fixture','pending-fixture'})
-            self.assertIn('started',(out/'slow-fixture.log').read_text(encoding='utf-8'))
 
     def test_release_rejects_any_reused_checks(self):
         gates = [runner.gate('sample', ['node'], category='pure')]

@@ -1,0 +1,74 @@
+"""Hermetic checks of the timed runner's owned execution evidence."""
+import contextlib
+import hashlib
+import io
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import eveos_timed_qualification as runner
+
+
+class TimedExecutionEvidenceTests(unittest.TestCase):
+    def test_profile_timing_publishes_only_attempted_commands(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-profile-evidence-') as folder:
+            self._check_profile_child_timing(pathlib.Path(folder))
+
+    def _check_profile_child_timing(self, evidence):
+        fixture = evidence/'profile-fixture'
+        script = 'tools/smoke/eveos_profile_runner.mjs'
+        for relative in (script, 'tools/smoke/helpers/quiet_child_suite.js'):
+            dest = fixture/relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(runner.ROOT/relative, dest)
+        timed = fixture/runner.EVIDENCE.relative_to(runner.ROOT)/'synthetic'
+        timed.mkdir(parents=True)
+        argv = ['node', script, '--scoped', '--profile', 'fast']
+        listed = subprocess.check_output([*argv, '--list-scripts'], cwd=fixture)
+        names = json.loads(listed)
+        assert len(names) == 8 and names[2] == 'smoke:capability-surfaces:release'
+        scripts = dict.fromkeys(names, 'echo profile-capture-sentinel')
+        with patch('eveos_timed_qualification_execution.ROOT', fixture):
+            for failed in (False, True):
+                if failed:
+                    scripts[names[1]] = 'exit 7'
+                (fixture/'package.json').write_text(json.dumps({'scripts': scripts}), encoding='utf-8')
+                spec = runner.gate(f'profile-{str(failed).lower()}', argv)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    row = runner.run_gate(spec, timed, registry=runner.ProcessRegistry(), heartbeat=120, quiet=True)
+                assert row['status'] == ('FAIL' if failed else 'PASS')
+                report, = row['nestedReports']
+                assert report['name'] == 'smoke-profile-fast'
+                assert [r['id'] for r in report['results']] == (names[:2] if failed else names)
+                assert [r['exitCode'] for r in report['results']] == ([0, 7] if failed else [0]*8)
+                assert all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results'])
+                if not failed:
+                    log = (fixture/row['log']).read_text(encoding='utf-8')
+                    assert log.strip() == 'EVEOS SMOKE: PASS 8 | FAIL 0 | PROFILE fast'
+
+    def test_wall_limit_retains_pass_and_reports_owned_gate_without_verdict(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=pathlib.Path(folder); out=root/'sample'
+            fast=runner.gate('fast-fixture',[sys.executable,'-c','import sys; sys.stdout.buffer.write(b"line\\r\\nraw\\rmarker\\n")'])
+            slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; print("started",flush=True); time.sleep(20)'],
+                             depends=('fast-fixture',))
+            pending=runner.gate('pending-fixture',fast['argv'],depends=('slow-fixture',))
+            with patch.object(runner,'EVIDENCE',root), patch.object(runner,'ROOT',root), patch(
+                    'eveos_timed_qualification_execution.ROOT',root), patch.object(
+                    runner,'gate_plan',side_effect=[([fast,slow,pending],{}),([fast],{})]), patch.object(
+                    runner,'source_fingerprint',return_value=('fixture',{})):
+                runner.run('affected',out,jobs=1,fresh=True,wall_limit=2)
+                normal=runner.run('affected',root/'normal',jobs=1,fresh=True)
+            self.assertEqual((normal['status'],normal.get('interruptionReason'),normal['gates'][0]['logSha256']),('PASS',None,hashlib.sha256(b'line\r\nraw\rmarker\n').hexdigest()))
+            report=json.loads((out/'report.json').read_bytes())
+            self.assertEqual((report['status'],report['interruptionReason'],report['releaseEligible']),('INTERRUPTED','WALL_LIMIT',False))
+            self.assertEqual([(x['gate'],x['status']) for x in report['gates']],[('fast-fixture','PASS')])
+            self.assertEqual({x['gate'] for x in report['skippedChecks'] if x['reason'].startswith('wall budget expired')},
+                             {'slow-fixture','pending-fixture'})
+            self.assertIn('started',(out/'slow-fixture.log').read_text(encoding='utf-8'))
+

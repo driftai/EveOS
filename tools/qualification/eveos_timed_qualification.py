@@ -10,7 +10,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -254,42 +253,7 @@ def self_test():
         return _self_test(Path(scratch))
 
 
-def _check_profile_child_timing(evidence):
-    from unittest.mock import patch
-
-    fixture = evidence/'profile-fixture'
-    runner = 'tools/smoke/eveos_profile_runner.mjs'
-    for relative in (runner, 'tools/smoke/helpers/quiet_child_suite.js'):
-        dest = fixture/relative
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT/relative, dest)
-    timed = fixture/EVIDENCE.relative_to(ROOT)/'synthetic'
-    timed.mkdir(parents=True)
-    argv = ['node', runner, '--scoped', '--profile', 'fast']
-    listed = subprocess.check_output([*argv, '--list-scripts'], cwd=fixture)
-    names = json.loads(listed)
-    assert len(names) == 8 and names[2] == 'smoke:capability-surfaces:release'
-    scripts = dict.fromkeys(names, 'node -e "console.log(12345678)"')
-    with patch('eveos_timed_qualification_execution.ROOT', fixture):
-        for failed in (False, True):
-            if failed:
-                scripts[names[1]] = 'node -e "process.exit(7)"'
-            (fixture/'package.json').write_text(json.dumps({'scripts': scripts}), encoding='utf-8')
-            spec = gate(f'profile-{str(failed).lower()}', argv)
-            row = run_gate(spec, timed, registry=ProcessRegistry(), heartbeat=120, quiet=True)
-            assert row['status'] == ('FAIL' if failed else 'PASS')
-            report, = row['nestedReports']
-            assert report['name'] == 'smoke-profile-fast'
-            assert [r['id'] for r in report['results']] == (names[:2] if failed else names)
-            assert [r['exitCode'] for r in report['results']] == ([0, 7] if failed else [0]*8)
-            assert all(set(r) == {'id', 'runtime', 'exitCode', 'seconds'} for r in report['results'])
-            if not failed:
-                log = (fixture/row['log']).read_text(encoding='utf-8')
-                assert log.strip() == 'EVEOS SMOKE: PASS 8 | FAIL 0 | PROFILE fast'
-
-
 def _self_test(evidence):
-    _check_profile_child_timing(evidence)
     sleeper = lambda label, resource=(), code=0, depends=(): gate(label,
         [sys.executable, '-c', f'import time; time.sleep(.12); raise SystemExit({code})'],
         resource, depends, 'pure')
