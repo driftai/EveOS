@@ -368,7 +368,7 @@ _ROLE_READERS = {
     'tools/qualification/eveos_qualification_manifest.py':'9c87752b89ff52d04ab5797416baa3aa1d5db840',
     'tools/qualification/eveos_timed_qualification_execution.py':'520d81764c804a5c63d7f1e15a021264efaf7199',
     'tools/dex/qualification_evidence.py':'01c01c17436265ede705b51ebd3b455897b63f64',
-    'tools/dex/qualification_log_evidence.py':'54b847c64a40cf401577ac35e0ee2486c87e6279',
+    'tools/dex/qualification_log_evidence.py':'2efc2e9ab7f6c14b956ecb282f51a69d924b0ec3',
 }
 
 def cross_catalog_counts(dispatch, plan, evidence, package):

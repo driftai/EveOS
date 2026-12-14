@@ -400,6 +400,8 @@ def registered_input_checks(repo, earlier, current, before, after):
 
 def native_contract_changes(earlier, current, *, repo=None):
     from collections import Counter
+    from qualification_log_evidence import affected_log_comparator
+    compare_log = affected_log_comparator(repo, earlier, current)
 
     def fixture_rows(view):
         return {(cell['id'],contract['fixture']): (cell,contract)
@@ -411,6 +413,7 @@ def native_contract_changes(earlier, current, *, repo=None):
     for key in sorted(before.keys() | after.keys()):
         prior_cell, prior = before.get(key, ({},{}))
         cell, observed = after.get(key, (current.rows.get(key[0],{}),{}))
+        log_check = {}
         if not prior:
             state = 'FIRST_OBSERVATION'
         elif not observed:
@@ -422,10 +425,11 @@ def native_contract_changes(earlier, current, *, repo=None):
                 state = 'HISTORICAL_ONLY'
         elif (prior_cell['path'],prior_cell['revision'],prior['dependenciesSha256']) == (
               cell['path'],cell['revision'],observed['dependenciesSha256']):
-            state = 'FRESH_OBSERVATION_SAME_INPUTS'
+            state, log_check = compare_log(prior, observed)
+            state = 'FRESH_OBSERVATION_' + state
         else:
             state = 'FRESH_OBSERVATION_CHANGED_INPUTS'
-        changes.append(dict(currentQualificationCarried=False,executionComparability='NOT_ESTABLISHED',**checked.get(key,{}),
+        changes.append(dict(currentQualificationCarried=False,executionComparability='NOT_ESTABLISHED',**log_check,**checked.get(key,{}),
                             id=key[0],path=(cell or prior_cell)['path'],fixture=key[1],state=state,
                             priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
                             priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))

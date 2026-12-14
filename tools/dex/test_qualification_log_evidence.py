@@ -213,3 +213,54 @@ class FixtureLogEvidenceTests(unittest.TestCase):
                 self.assertRaisesRegex(ManifestError,f'requires {field} as an array',
                                        validate_manifest,broken,package)
         self.assertEqual(gate_specs(validate_manifest(manifest,package)),gates)
+
+class FixtureLogEvaluatorContinuity(unittest.TestCase):
+    def test_same_fixture_inputs_require_exact_reader_for_affected_only_evidence(self):
+        from named_case_evidence import native_contract_changes
+        from subprocess import CalledProcessError
+        pin = 'e'*64
+        affected = dict(profile='affected',fixtureLogEvidence=dict(state='MATCHED_SEALED_GATE_LOG',logSha256=pin))
+        release = dict(profile='release')
+        prior_ref, current_ref = 'a'*40, 'b'*40
+        helper = b'tools/dex/qualification_log_evidence.py'
+
+        def view(commit, reports):
+            record=dict(fixture='sample',dependenciesSha256=pin,qualificationReports=reports)
+            row=dict(id='id',path='subject.py',revision='c'*40,advisory=dict(nativeContracts=[record]))
+            return SimpleNamespace(commit=commit,rows={'id':row})
+
+        def reader(blob):
+            return b'100644 blob '+blob.encode()+b'\t'+helper+b'\0'
+
+        repo = Path.cwd()
+        before = view(prior_ref,[affected])
+        after = view(current_ref,[affected])
+        cases=((reader('1'*40),reader('1'*40),'FRESH_OBSERVATION_SAME_INPUTS','EXACT_AFFECTED_LOG_READER_UNCHANGED'),
+               (reader('1'*40),reader('2'*40),'FRESH_OBSERVATION_CHANGED_EVIDENCE_READER','AFFECTED_LOG_READER_CHANGED'),
+               (reader('1'*40),b'','FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED','AFFECTED_LOG_READER_UNVERIFIED'),
+               (reader('1'*40),reader('1'*40).replace(b'100644',b'120000'),
+                'FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED','AFFECTED_LOG_READER_UNVERIFIED'),
+               (reader('1'*40),CalledProcessError(128,'git'),
+                'FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED','AFFECTED_LOG_READER_UNVERIFIED'))
+        for first,last,status,check in cases:
+            with self.subTest(check=check),patch('snapshot.git',side_effect=(first,last)) as read:
+                result,=native_contract_changes(before,after,repo=repo)['observations']
+                self.assertEqual(result['state'],status)
+                self.assertEqual(result['affectedLogReaderCheck'],check)
+                self.assertEqual(result['priorInputs'],result['inputs'])
+                self.assertFalse(result['currentQualificationCarried'])
+                self.assertEqual(result['executionComparability'],'NOT_ESTABLISHED')
+                self.assertEqual(read.call_count,2)
+        with patch('snapshot.git') as read:
+            mixed,=native_contract_changes(view(prior_ref,[release,affected]),view(current_ref,[release]),repo=repo)['observations']
+            self.assertEqual(mixed['state'],'FRESH_OBSERVATION_SAME_INPUTS')
+            self.assertNotIn('affectedLogReaderCheck',mixed)
+            different,=native_contract_changes(before,view(current_ref,[release,affected]),repo=repo)['observations']
+            self.assertEqual(different['state'],'FRESH_OBSERVATION_DIFFERENT_EVIDENCE_BASIS')
+            for bad in ({'profile':'affected'},dict(affected,fixtureLogEvidence=dict(
+                        state='MATCHED_SEALED_GATE_LOG',logSha256=1))):
+                legacy,=native_contract_changes(view(prior_ref,[bad]),after,repo=repo)['observations']
+                self.assertEqual(legacy['state'],'FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED')
+            read.assert_not_called()
+        unknown,=native_contract_changes(before,after)['observations']
+        self.assertEqual(unknown['state'],'FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED')

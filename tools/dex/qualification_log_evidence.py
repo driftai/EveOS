@@ -81,3 +81,52 @@ def partition_fixture_contracts(contracts):
             target=confirmed if row['evidenceKind']=='VALIDATED_FIXTURE_CONTRACT' else reported
             target.setdefault(path,[]).append(row)
     return confirmed,reported
+
+
+def affected_log_comparator(repo, earlier, current):
+    """Separate the log reader's Git identity from registered execution inputs."""
+    from functools import cache
+    from subprocess import CalledProcessError
+    from snapshot import git
+
+    path = 'tools/dex/qualification_log_evidence.py'
+
+    @cache
+    def reader(commit):
+        if repo is None or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+            return None
+        try:
+            raw = git(repo, 'ls-tree', '-z', commit, '--', path)
+        except (OSError, CalledProcessError):
+            return None
+        match = re.fullmatch(rb'(100644|100755) blob ([0-9a-f]{40})\t' + re.escape(path.encode()) + rb'\0', raw)
+        return dict(mode=match[1].decode(), oid=match[2].decode()) if match else None
+
+    def evidence_basis(contract):
+        reports = contract.get('qualificationReports', ())
+        if any(r['profile'] in ('release', 'verify') for r in reports):
+            return 'existing'
+        affected = [r.get('fixtureLogEvidence', {}) for r in reports if r['profile'] == 'affected']
+        if not affected:
+            return 'existing'
+        return 'affected' if any(w.get('state') == 'MATCHED_SEALED_GATE_LOG' and
+            isinstance(w.get('logSha256'), str) and HEX.fullmatch(w['logSha256'])
+            for w in affected) else 'unverified'
+
+    def compare(prior, now):
+        before, after = map(evidence_basis, (prior, now))
+        if 'unverified' in (before, after):
+            return 'EVIDENCE_READER_UNVERIFIED', dict(affectedLogReaderCheck='AFFECTED_LOG_READER_UNVERIFIED')
+        if before != after:
+            return 'DIFFERENT_EVIDENCE_BASIS', {}
+        if before == 'existing':
+            return 'SAME_INPUTS', {}
+        old, new = (reader(getattr(view, 'commit', None)) for view in (earlier, current))
+        if old is None or new is None:
+            state, check = 'EVIDENCE_READER_UNVERIFIED', 'AFFECTED_LOG_READER_UNVERIFIED'
+        elif old != new:
+            state, check = 'CHANGED_EVIDENCE_READER', 'AFFECTED_LOG_READER_CHANGED'
+        else:
+            state, check = 'SAME_INPUTS', 'EXACT_AFFECTED_LOG_READER_UNCHANGED'
+        return state, dict(affectedLogReaderCheck=check, priorAffectedLogReader=old, affectedLogReader=new)
+    return compare
