@@ -38,14 +38,16 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
                 self.calls += 1
                 return unittest.TestSuite(Cases(name) for name in names)
 
-        def run(runner_type):
+        def run(runner_type, *, timed=False):
+            stream=io.StringIO()
             class Runner(runner_type):
                 def __init__(self, **options):
-                    super().__init__(stream=io.StringIO(), **options)
+                    super().__init__(stream=stream, **options)
             loader = Loader()
             with self.assertRaises(SystemExit) as exited:
                 unittest.TestProgram(module=None, argv=['unittest', *DISCOVERY],
                                      testLoader=loader, testRunner=Runner)
+            self.assertEqual(stream.getvalue().count('Slowest test durations'),int(timed and bool(names)))
             return exited.exception.code, loader.calls
 
         cases = [
@@ -59,7 +61,7 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
             with self.subTest(names=names), TemporaryDirectory() as path:
                 directory = Path(path)
                 plain = run(unittest.TextTestRunner)
-                self.assertEqual(run(_optional_runner(directory)), plain)
+                self.assertEqual(run(_optional_runner(directory),timed=True), plain)
                 self.assertEqual(plain[1], 1)
                 artifact = directory / ARTIFACT
                 if states is None:
@@ -73,7 +75,7 @@ class OptionalNamedOutcomeTests(unittest.TestCase):
                     for key, value in states.items()
                 })
                 original = artifact.read_bytes()
-                self.assertEqual(run(_optional_runner(directory)), plain)
+                self.assertEqual(run(_optional_runner(directory),timed=True), plain)
                 self.assertEqual(artifact.read_bytes(), original)
 
     def test_custom_suite_runs_once_without_optional_discovery(self):
