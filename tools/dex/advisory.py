@@ -10,18 +10,15 @@ from cell_review import canonical, require, sha
 from clause_evidence import cohort_reassessment_inputs
 from interconnectivity import context_index, scoped_memberships
 from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pending_cohort_changes
-from relationships import GENERIC
+from advisory_candidates import GROUP_LIMIT, ORDER, candidates, guarded_owner_routes, storage_write_groups
 from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
          'markdown_fragments.py','clause_evidence.py',
          'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','asset_discovery.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
+         'advisory_candidates.py','advisory_js_inventory.py','advisory_callable_sites.py','advisory_loader_routes.py','js_callable_analysis.cjs',
          'qualification_evidence.py','qualification_log_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py','snapshot.py','cohort_populations.py')
-GROUP_LIMIT=96
-ORDER={'exact-blob':0,'exact-definition':1,'binding-name-independent-definition':2,
-       'multiple-state-writers':3,'competing-global-owners':4,'shared-api-literal':5,'boolean-signal-contract':6,
-       'guarded-owner-route':7,'same-symbol':8}
 
 
 def cohort_hint_key(cohort):
@@ -170,133 +167,6 @@ def receipt_ids(receipts):
     return ids
 
 
-def storage_write_groups(rows, source):
-    groups=defaultdict(list)
-    for cid,facts in source.items():
-        row=rows[cid]
-        for operation in facts.get('storageWrites',[]):
-            family=operation['family']
-            key=operation.get('keySha256')
-            # A computed key cannot establish shared state across owners.
-            # Scope it to the originating cell until the receiver and key are resolved.
-            scope=key or cid
-            disposition=('TEST_CANDIDATE' if row['category']=='test-candidate' else
-                         'SESSION_STORAGE_CANDIDATE' if family=='sessionStorage' else 'WRITER_AUTHORITY_UNVERIFIED')
-            groups[family,operation['operation'],scope,disposition].append(
-                dict(cell=cid,line=operation['line'],column=operation['column'],dynamic=operation['dynamic']))
-    return [
-        dict(id=sha(canonical([family,operation,scope,disposition])),family=family,operation=operation,
-             scope=scope,disposition=disposition,sites=sorted(sites,key=lambda row:(row['cell'],row['line'],row['column'])),
-             cellCount=len({row['cell'] for row in sites}))
-        for (family,operation,scope,disposition),sites in sorted(groups.items(),
-            key=lambda pair:(-len(pair[1]),pair[0]))
-    ]
-
-
-def guarded_owner_routes(rows, source):
-    owners=defaultdict(list)
-    for cell,facts in source.items():
-        if rows[cell]['category']=='test-candidate':
-            continue
-        for symbol in facts['symbols']:
-            owners[symbol['name']].append((cell,symbol))
-    for name,declared in sorted(owners.items()):
-        if len(declared)!=1:
-            continue
-        predecessor,symbol=declared[0]
-        if not (route:=symbol.get('ownerRoute')):
-            continue
-        target=route['target']
-        if not symbol.get('topLevelMember') or target.rsplit('.',1)[-1]!=name.rsplit('.',1)[-1]:
-            continue
-        destinations=owners.get(target,())
-        if len(destinations)!=1 or destinations[0][0]==predecessor:
-            continue
-        successor,definition=destinations[0]
-        if not definition.get('topLevelMember') or definition.get('ownerRoute'):
-            continue
-        sites=dict(predecessor=predecessor,successor=successor,sourceDefinitionLine=symbol['line'],
-                   successorDefinitionLine=definition['line'],**route)
-        yield dict(id=sha(canonical(['guarded-owner-route',name,target,predecessor,successor])),
-                   kind='guarded-owner-route',key=name,members=[predecessor,successor],
-                   subsystems=sorted({rows[c]['subsystem'] for c in (predecessor,successor)}),
-                   status='INVESTIGATE',ownerRoute=sites)
-
-
-def candidates(rows, source, graph):
-    groups=defaultdict(set)
-    writers=defaultdict(set)
-    shapes,signals=defaultdict(list),defaultdict(list)
-    omitted=Counter()
-    for item in graph['groups']:
-        if item['kind']=='exact-blob-candidate' and len(item['ids'])>1:
-            groups['exact-blob',item['key']].update(item['ids'])
-    for cid,facts in source.items():
-        for symbol in facts['symbols']:
-            name=symbol['name'].casefold()
-            if len(name)>=5 and name not in GENERIC:
-                groups['same-symbol',name].add(cid)
-        for route in facts['apiLiterals']:
-            groups['shared-api-literal',route].add(cid)
-        for role in facts['roles']:
-            if role['operation']=='write' and role['family'] in ('browser-storage','global-function'):
-                kind='multiple-state-writers' if role['family']=='browser-storage' else 'competing-global-owners'
-                writers[kind,role['key']].add(cid)
-        if rows[cid]['category']!='test-candidate':
-            for signal in facts.get('globalBooleanSignals',()):
-                if len(sites:=signals[signal['key']])<=GROUP_LIMIT:
-                    sites.append(dict(cell=cid,**{k:v for k,v in signal.items() if k!='key'}))
-        for unit in facts['definitions']:
-            # Test peers and production peers are separate eligible populations.
-            category='test' if rows[cid]['category']=='test-candidate' else 'source'
-            key=category+':'+unit['fingerprint']
-            shapes['exact-definition',key].append((cid,unit))
-            if 'bindingIndependentFingerprint' in unit:
-                key=category+':'+unit['bindingIndependentFingerprint']
-                shapes['binding-name-independent-definition',key].append((cid,unit))
-    groups.update(writers)
-    for key,units in shapes.items():
-        members={cid for cid,_ in units}
-        if len(members)<2:
-            continue
-        if key[0]=='binding-name-independent-definition' and len({u.get('symbol') for _,u in units})<2:
-            continue
-        groups[key]=members
-    for key,sites in signals.items():
-        if len(sites)>GROUP_LIMIT:
-            omitted['boolean-signal-contract']+=1
-            continue
-        writers={row['cell'] for row in sites if row['role']=='write'}
-        readers={row['cell'] for row in sites if row['role']=='compare'}
-        if writers and readers and len(writers|readers)>1:
-            groups['boolean-signal-contract',key]=writers|readers
-    result=[]
-    for (kind,key),cells in groups.items():
-        if len(cells)<2:
-            continue
-        if len(cells)>GROUP_LIMIT:
-            omitted[kind]+=1
-            continue
-        domains=sorted({rows[cid]['subsystem'] for cid in cells})
-        members=sorted(cells,key=lambda cid:rows[cid]['path'])
-        group=dict(id=sha(canonical([kind,key,members])),kind=kind,key=key,members=members,
-                   subsystems=domains,status='INVESTIGATE')
-        if kind=='boolean-signal-contract':
-            group['signalSites']=sorted(signals[key],key=lambda row:(row['cell'],row['line'],row['column']))
-        if (kind,key) in shapes:
-            group['definitions']=[dict(cell=cid,line=unit['startLine'],endLine=unit['endLine'],
-                                      symbol=unit.get('symbol'))
-                                  for cid,unit in sorted(shapes[kind,key],key=lambda item:(item[0],item[1]['ordinal']))]
-        result.append(group)
-    result.extend(guarded_owner_routes(rows,source))
-    result.sort(key=lambda group:(ORDER[group['kind']],-len(group['subsystems']),len(group['members']),group['key']))
-    peers=Counter()
-    for (kind,_),units in shapes.items():
-        if kind=='exact-definition' and len({cid for cid,_ in units})>1:
-            peers.update(cid for cid,_ in units)
-    return result,dict(omitted),peers
-
-
 def clause_coverage(rows, groups):
     def grouped(*kinds):
         return len({cid for group in groups if group['kind'] in kinds for cid in group['members']})
@@ -319,7 +189,8 @@ def clause_coverage(rows, groups):
         'structural-hygiene':dict(cells=population('first-party-line-policy'),method='native first-party line policy',limit='Responsibility splits require review'),
         'test-vitality':dict(cells=population('direct-fixture-results'),method='exact fixture and direct input pairs',limit='Behavior coverage requires exact assertions and interfaces'),
         'dup-code':dict(cells=len(definition_candidates),scannedCells=supporting('definitionOverlap'),
-                        method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review'),
+                        method='exact and binding-name-independent parsed definitions',limit='Behavioral substitutability requires review',
+                        nestedCallableLeadCells=grouped('nested-callable-comparison')),
         'outdated-code':dict(cells=len({row['id'] for row in rows if row['advisory'].get('deprecationLines')}
             | {group['ownerRoute']['predecessor'] for group in groups if group['kind']=='guarded-owner-route'}),
             method='source deprecation annotations and exact guarded delegation leads',
@@ -393,6 +264,12 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                 ('native-contract',contracts),('exact-statement-entry',found)) if seen]
         if facts.get('symbolsOmitted') or facts.get('literalsOmitted') or facts.get('globalBooleanSignalsOmitted'):
             profile['facetBudgetLimited']=True
+        if comparison:=facts.get('nestedCallableComparison'):
+            profile['nestedCallableComparison']=dict(state=comparison['state'],sites=len(comparison['sites']),
+                omissions=comparison['omissions'])
+            availability['nestedCallableCandidateSites']+=len(comparison['sites'])
+            for reason,count in comparison['omissions'].items():
+                availability['nestedCallableOmitted_'+reason]+=count
         attach_definition_evidence(profile,facts,definition_peers[cid])
         if facts.get('deprecationLines'):
             deprecations.append(dict(cell=cid,lines=facts['deprecationLines'],

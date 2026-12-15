@@ -25,6 +25,9 @@ from snapshot import git, snapshot
 
 
 class ProducerScopeRulesTest(unittest.TestCase):
+    def test_executed_clause_evidence_pins_self_once(self):
+        from test_producer_scope_controls import test_executed_clause_evidence_pins_self_once
+        test_executed_clause_evidence_pins_self_once(self)
     def test_packet_publication_reuses_exact_retry_and_preserves_conflict(self):
         import tempfile
 
@@ -38,41 +41,12 @@ class ProducerScopeRulesTest(unittest.TestCase):
             self.assertEqual((packet/'packet.json').read_bytes(),exact['packet.json'])
 
     def test_reference_renderer_preserves_unknown_documentation_accuracy(self):
-        methods=ProducerMethods.__new__(ProducerMethods)
-        methods.declarations={}
-        methods.incoming_documents={}
-        path='docs/guide.md'
-        methods.documents={path:{'links':[dict(result='PASS',fragmentStatus='UNASSESSED',
-                                             referenceFragmentStatus='PASS')]}}
-        scope=methods.documentation(dict(path=path))
-        self.assertEqual({key:row['result'] for key,row in scope['observations'].items()},
-                         {'documentation-accuracy':'UNKNOWN','result':'PASS',
-                          'fragmentstatus':'UNKNOWN','referencefragmentstatus':'PASS'})
-        self.assertIn('tools/dex/markdown_renderer.ps1',scope['evidence'])
+        from test_producer_scope_controls import test_reference_renderer_preserves_unknown_documentation_accuracy
+        test_reference_renderer_preserves_unknown_documentation_accuracy(self)
 
     def test_discovery_links_do_not_decide_documentation_role(self):
-        from types import SimpleNamespace
-        methods=ProducerMethods.__new__(ProducerMethods)
-        methods.catalogs,methods.declarations={},{}
-        methods.view=SimpleNamespace(group_membership={'one':[]})
-        path,guide='docs/rules.md','docs/review.md'
-        row=dict(path=path,id='one',advisory={},category='document',functionalMemberships=[])
-        for parents in ({guide},set()):
-            methods.incoming_documents={path:parents}
-            for kind in ('dead-file','categorization'):
-                result=methods.clause(row,kind)
-                units=result['observations']
-                if parents:
-                    self.assertEqual(units['documentation-entry-1']['result'],'PASS')
-                    self.assertEqual(result['subjects']['documentation-entry-1']['path'],guide)
-                else:
-                    self.assertNotIn('documentation-entry-1',units)
-                self.assertNotIn('FAIL',[item['result'] for item in units.values()])
-                role='documented-role' if kind=='dead-file' else 'functional-ownership'
-                self.assertEqual(units[role]['result'],'UNKNOWN')
-                if kind=='dead-file':
-                    self.assertEqual(result['applicability'],'undetermined')
-                    self.assertEqual(units['whole-clause-closure']['result'],'UNKNOWN')
+        from test_producer_scope_controls import test_discovery_links_do_not_decide_documentation_role
+        test_discovery_links_do_not_decide_documentation_role(self)
 
     def test_route_enforcement_is_complementary_only_for_the_exact_pair(self):
         from types import SimpleNamespace

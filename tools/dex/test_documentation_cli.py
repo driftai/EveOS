@@ -120,12 +120,12 @@ class DocumentationCLI(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from markdown_reference_evidence import (BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,
-            BOOT_GUIDE_PINS,CURRENT_BOOT_GUIDE_CLAIM,CURRENT_BOOT_GUIDE_REVISION,attach_boot_guide)
+            BOOT_GUIDE_PINS,CURRENT_BOOT_GUIDE_CLAIM,CURRENT_BOOT_GUIDE_REVISION,attach_boot_guide,BOOT_GUIDE_ROUTE_EVALUATOR)
 
         a,b='js/chunk-a.js','js/styles.js'
         reader='js/script-loader.js'
         exact={p:dict(mode='100644',oid=oid) for p,oid in {**BOOT_GUIDE_PINS,BOOT_GUIDE:CURRENT_BOOT_GUIDE_REVISION,
-            BOOT_GUIDE_EVALUATOR:'1'*40,BOOT_GUIDE_MARKDOWN:'2'*40,a:'3'*40,b:'4'*40}.items()}
+            BOOT_GUIDE_EVALUATOR:'1'*40,BOOT_GUIDE_MARKDOWN:'2'*40,BOOT_GUIDE_ROUTE_EVALUATOR:'6'*40,a:'3'*40,b:'4'*40}.items()}
         calls=[]
         source=SimpleNamespace(exact=exact,arguments=('repo',),verify_policy=calls.append)
         doc='\n'.join(CURRENT_BOOT_GUIDE_CLAIM).encode()
@@ -138,7 +138,7 @@ class DocumentationCLI(unittest.TestCase):
             script=derive(a,reader,'script-chunk')
             style=derive(b,'js/style-loader.js','stylesheet-catalog')
         self.assertEqual(git.call_count,2)
-        self.assertCountEqual(calls,[BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN])
+        self.assertCountEqual(calls,[BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,BOOT_GUIDE_ROUTE_EVALUATOR])
         self.assertEqual(script['claimSha256'],style['claimSha256'])
         self.assertNotEqual(script['membershipSha256'],style['membershipSha256'])
         from cell_review import canonical
@@ -194,7 +194,7 @@ class DocumentationCLI(unittest.TestCase):
         calls=[]
         source=SimpleNamespace(exact=exact,asset_inventory=({},{}),verify_policy=calls.append)
         known=dict(kind='script-chunk',assets=(deferred,early,other,unrelated))
-        with patch('advisory_search.loader_routes',return_value=routes) as reader:
+        with patch('advisory_loader_routes.loader_routes',return_value=routes) as reader:
             self.assertEqual(guide_contexts(source,owner,known,lines),{
                 'local-scraper-deferral':dict(lines=[108],targets=[deferred],assemblySha256='exact-assembly'),
                 'earlier-audioflix-registration':dict(lines=[109],targets=[early],assemblySha256='exact-assembly'),

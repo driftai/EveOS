@@ -78,3 +78,40 @@ before one simple local copy preceding a call. Deferred lambdas, dynamic
 rebinding, open loop joins, arbitrary wrappers, and exception provenance
 remain outside this proof. Exercise the maintained controls from tools/dex
 with py -3.12 -B -m unittest -q test_python_execution.WrittenExceptionIdentity.
+
+## Nested JavaScript callable comparison leads
+
+The existing JS inventory additionally supplies `nestedCallableLeads` for a
+bounded subset of named ordinary functions and block-bodied arrows. These are
+NOT disjoint definition units. No definition overlap, score, statement-site,
+regression, clause denominator, or review result changes through these leads.
+Ordinary declarations, simple variable initializers and `=` assignments retain
+their binding form, but comparison hashes only the callable family, parameters
+and body (including local names and literal syntax). At least one occurrence
+must be beneath a measured enclosing definition; peers must be in distinct
+cells in the same source/test partition. A shape match is an investigation
+lead only, never evidence of semantic equivalence, safe extraction, or
+unnecessary duplication. In particular assignment receivers, invocation,
+strictness, initialization order, dynamic globals and prototypes are unproven.
+
+The conservative lexical subset accepts simple parameters, local consts,
+explicit local receivers, bounded expressions, blocks, if/return and nested
+arrows over local bindings. Unknown free names, implicit receiver/arguments,
+unsupported scopes and syntax are withheld. Only `Boolean`, `Set`, `String`
+are allowed as unverified ambient names; a file-wide declaration or recognized
+write to those names withholds their use, and direct eval/with withholds the
+file. This is not a general scope resolver or global-mutation analysis.
+
+The ordinary advisory candidate group `nested-callable-comparison` exposes
+`callableSites`, not `definitions`. Each site carries the exact Git path,
+revision and mode, verified decoded source-text SHA-256 and BOM convention, UTF-16 offsets (exclusive end),
+1-based lines, 0-based columns, occurrence SHA-256 over the UTF-8 encoding of
+the decoded slice, local syntax class, ambient names, binding form and covering
+measurement ordinal. The decoded text must reproduce the Git blob with or
+without the UTF-8 BOM, and source identities must match the scorecard row. Candidate
+attempts are capped at 256 named sites/file, retained leads at 128/file, sizes
+at 30–512 AST nodes/site, and groups at 96 occurrences; omissions and unavailable
+states are explicit. Group caps suppress the entire oversized group. Absence
+of a lead establishes nothing. Run the maintained `test_advisory.py` controls
+with the exact `DEX_TEST_PARSER`; original seven-source replay is a separate
+read-only review, not a test qualification or whole decision.

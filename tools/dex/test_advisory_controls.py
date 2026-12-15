@@ -1,0 +1,217 @@
+"""Maintained test bodies; discovery remains in the original registered test classes."""
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from advisory import candidates
+from advisory_query import View
+from advisory_source import SourceInventory
+from cell_review import canonical, sha
+from snapshot import git
+
+def test_collector_calibrates_exact_and_renamed_candidates(self):
+    source = '''function startPlayback(track) {
+    const entry = track.id;
+    const queue = [];
+    if (entry > 0) queue.push(entry * 2);
+    else queue.push(0);
+    return queue;
+    enqueue(entry);
+}'''
+    samples = {'a.js':source,'b.js':'// function decoy() {}\n'+source,
+               'rename.js':source.replace('startPlayback','restorePlayback'),
+               'different.js':source.replace('track.id','track.url'),'test.js':source,
+               'notes.py':'# def fake():\ndef genuine():\n    return "class decoy: pass"\n'}
+    with SourceInventory(Path(os.environ['DEX_TEST_PARSER']),['a.js']) as inventory:
+        for name, body in samples.items():
+            inventory.observe(name,SimpleNamespace(path=name),{},body,())
+    rows={name:dict(path=name,category='test-candidate' if name=='test.js' else 'source-candidate',
+                    subsystem='fixture') for name in samples}
+    groups,omitted,counts = candidates(rows,inventory.cells,{'groups':[]})
+    by_kind={row['kind']:row['members'] for row in groups if row['kind']!='same-symbol'}
+    self.assertEqual(by_kind['exact-definition'],['a.js','b.js'])
+    self.assertEqual(by_kind['binding-name-independent-definition'],['a.js','b.js','rename.js'])
+    self.assertEqual(dict(counts),{'a.js':1,'b.js':1})
+    self.assertFalse(omitted)
+    self.assertEqual([row['name'] for row in inventory.cells['b.js']['symbols']],['startPlayback'])
+    self.assertEqual([row['name'] for row in inventory.cells['notes.py']['symbols']],['genuine'])
+    self.assertEqual(inventory.cells['a.js']['statements']['directlyUnreachable'],1)
+    self.assertEqual(set(inventory.measurements),{'a.js'})
+
+
+def test_nested_callable_leads_preserve_units_and_bind_safe_syntax_only(self):
+    # Same callable body under disjoint measured owners and a property
+    # assignment. The assignment receiver is NOT an equivalence claim.
+    import hashlib
+    body = '''(value) {
+            const seen = new Set();
+            return String(value || '').split(',').map(item => item.trim())
+                .filter(Boolean).filter(item => {
+                    const key = item.toLowerCase();
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+        }'''
+    def nested(prefix='function owner() {', tail='', content=body):
+        return prefix+'\nfunction parseList'+content+'\nreturn parseList;\n}'+tail
+    samples={
+        'a.js':nested(),
+        'b.js':'ns.parseList = function '+body+';',
+        'different.js':nested(content=body.replace("split(',')","split(';')")),
+        'capture.js':nested('function owner(external) {',content=body.replace('String(value', 'String(external')),
+        'receiver.js':nested(content=body.replace('String(value', 'String(this.value')),
+        'arguments.js':nested(content=body.replace('String(value', 'String(arguments[0]')),
+        'shadow.js':nested('function owner(String) {'),
+        'shadow-destructure.js':nested('function owner({String}) {'),
+        'eval.js':nested(tail='\neval("anything");'),
+        'test.js':nested(),
+        'stale.js':nested(),
+    }
+    rows={}
+    with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+        for path,text in samples.items():
+            raw=text.encode('utf-8')
+            oid=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+            entry=SimpleNamespace(path=path,oid=oid,mode='100644')
+            rows[path]=dict(path=path,revision=oid,mode='100644',category='test-candidate' if path=='test.js' else 'source-candidate',subsystem='fixture')
+            inventory.observe(path,entry,{},text,())
+    facts=inventory.cells
+    rows['stale.js']['revision']='0'*40
+    for path in ('capture.js','receiver.js','arguments.js','shadow.js','shadow-destructure.js','eval.js'):
+        self.assertFalse(any(s['symbol'].endswith('parseList') for s in facts[path]['nestedCallableComparison']['sites']),path)
+    groups,omitted,peers=candidates(rows,facts,{'groups':[]})
+    group,=[g for g in groups if g['kind']=='nested-callable-comparison']
+    self.assertEqual(group['members'],['a.js','b.js'])
+    self.assertEqual(group['disposition'],'SYNTAX_CANDIDATE_ONLY')
+    self.assertFalse(group['semanticEquivalenceEstablished'] or group['extractionSafetyEstablished'] or group['measurementCredit'])
+    self.assertNotIn('definitions',group)
+    a,b=group['callableSites']
+    self.assertEqual((a['coveredByMeasuredDefinition'],b['coveredByMeasuredDefinition']),(True,False))
+    self.assertEqual((a['bindingForm'],b['bindingForm']),('declaration','assignment'))
+    self.assertEqual(a['ambientNames'],['Boolean','Set','String'])
+    for site in (a,b):
+        text=samples[site['path']]
+        self.assertEqual(site['revision'],rows[site['path']]['revision'])
+        self.assertEqual(site['sourceTextSha256'],sha(text.encode()))
+        self.assertEqual(site['occurrenceSha256'],sha(text[site['startOffset']:site['endOffset']].encode()))
+        self.assertEqual(site['measurementUnitOrdinal'],0)
+    self.assertEqual(len(facts['a.js']['definitions']),1)
+    self.assertEqual(facts['a.js']['definitions'][0]['symbol'],'owner')
+    old_facts={p:{k:v for k,v in f.items() if k!='nestedCallableComparison'} for p,f in facts.items()}
+    old_groups,old_omitted,old_peers=candidates(rows,old_facts,{'groups':[]})
+    self.assertEqual([g for g in groups if g['kind']!='nested-callable-comparison'],old_groups)
+    self.assertEqual(peers,old_peers)
+    self.assertEqual(omitted,old_omitted)
+
+
+def test_nested_callable_occurrence_budget_and_unbound_sites(self):
+    import hashlib
+    body='(value) { const a = value + 1; const b = a * 2; const c = b + 3; return c * 4 + 5 + 6; }'
+    text='\n'.join('function item'+str(i)+body for i in range(270))
+    raw=text.encode()
+    oid=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+    with SourceInventory(Path(os.environ['DEX_TEST_PARSER'])) as inventory:
+        inventory.observe('bound',SimpleNamespace(path='bound.js',oid=oid,mode='100644'),{},text,())
+        inventory.observe('unbound',SimpleNamespace(path='unbound.js'),{},text,())
+    bound=inventory.cells['bound']['nestedCallableComparison']
+    unbound=inventory.cells['unbound']['nestedCallableComparison']
+    self.assertEqual(len(bound['sites']),128)
+    self.assertEqual(bound['omissions']['attemptCap'],14)
+    self.assertEqual(bound['omissions']['retentionCap'],128)
+    self.assertEqual(len(inventory.cells['bound']['definitions']),270)
+    self.assertEqual(unbound['sites'],[])
+    self.assertEqual(unbound['omissions']['unbound'],128)
+    rows={'bound':dict(path='bound.js',revision=oid,mode='100644',category='source-candidate',subsystem='fixture')}
+    groups,omitted,_=candidates(rows,{'bound':inventory.cells['bound']},{'groups':[]})
+    self.assertFalse(any(g['kind']=='nested-callable-comparison' for g in groups))
+    self.assertEqual(omitted['nested-callable-comparison'],1)
+
+
+def test_callable_site_readback_exact_utf16_and_independent_cap(self):
+    # Exact Git objects, not worktree text. Exercise the query owner with
+    # a bounded synthetic candidate artifact (not a published scorecard).
+    import copy
+    from collections import defaultdict
+    from advisory_query import MAX_CALLABLE_READBACK_SITES
+    from advisory import GROUP_LIMIT
+    git(self.repo,'config','core.autocrlf','false')
+    body='function parseList(value) { return value + "😀"; }'
+    prefix='// 😀\r\n/* x */ '
+    text=prefix+body+'\r\n'
+    names=[f'site{i:02d}' for i in range(MAX_CALLABLE_READBACK_SITES+1)]
+    rows,entries,sites={},{},[]
+    def units(s): return len(s.encode('utf-16-le'))//2
+    for cid in names:
+        path=cid+'.js'
+        raw=text.encode('utf-8')
+        encoding='UTF8_BOM_REMOVED' if cid==names[0] else 'UTF8'
+        if encoding=='UTF8_BOM_REMOVED': raw=b'\xef\xbb\xbf'+raw
+        (self.repo/path).write_bytes(raw)
+        git(self.repo,'add','--',path)
+        oid=git(self.repo,'rev-parse',':'+path).decode().strip()
+        entries[cid]=SimpleNamespace(path=path,oid=oid,mode='100644')
+        rows[cid]=dict(id=cid,path=path,revision=oid,mode='100644',category='source-candidate',subsystem='fixture')
+        sites.append(dict(cell=cid,path=path,revision=oid,mode='100644',sourceEncoding=encoding,
+            sourceTextSha256=sha(text.encode()),startOffset=units(prefix),endOffset=units(prefix+body),
+            startLine=2,startColumn=units('/* x */ '),endLine=2,endColumn=units('/* x */ '+body),
+            occurrenceSha256=sha(body.encode()),ordinal=0,symbol='parseList',safeClass='LOCAL_SYNTAX_UNVERIFIED_AMBIENT',
+            shapeFingerprint='1'*64,ambientNames=[],coveredByMeasuredDefinition=True,
+            measurementUnitOrdinal=0,bindingForm='declaration',kind='FunctionDeclaration',astNodes=40))
+    git(self.repo,'commit','-qm','Callable source fixture')
+    # A later worktree edit cannot alter a committed-source readback.
+    (self.repo/(names[0]+'.js')).write_text('changed',encoding='utf-8')
+    group=dict(kind='nested-callable-comparison',key='source:LOCAL_SYNTAX_UNVERIFIED_AMBIENT:'+'1'*64,
+               members=names,callableSites=sites,disposition='SYNTAX_CANDIDATE_ONLY',
+               semanticEquivalenceEstablished=False,extractionSafetyEstablished=False,measurementCredit=False)
+    group['id']=sha(canonical([group['kind'],group['key'],names]))
+    view=View.__new__(View)
+    view.repo=self.repo
+    view.rows=rows
+    view.summary={'advisory':{'omittedOversizedGroups':{'nested-callable-comparison':2}}}
+    view.group_membership=defaultdict(list,{cid:[group] for cid in names})
+    origin=names[0]
+    # Exercise real Git blob reads; lookup isolation is explicit here.
+    with patch.object(view,'_review_entry',side_effect=lambda record:entries[record['id']]) as lookup:
+        result=view.callable_site_review(origin)
+        self.assertEqual(result['sitesReturned'],MAX_CALLABLE_READBACK_SITES)
+        self.assertEqual(result['sitesOmitted'],1)
+        self.assertEqual(result['globalOversizedOmissions'],2)
+        self.assertEqual(result['groups'][0]['callableSites'][0]['cell'],origin)
+        self.assertEqual(result['groups'][0]['callableSites'][0]['offsetBasis'],'UTF16_CODE_UNITS_HALF_OPEN')
+        self.assertEqual(lookup.call_count,MAX_CALLABLE_READBACK_SITES)
+        self.assertFalse(result['measurementCredit'])
+        self.assertFalse(result['semanticEquivalenceEstablished'])
+        self.assertEqual(view.definition_peer_review(origin,12),[])
+        self.assertEqual(view.callable_site_review(origin,GROUP_LIMIT)['sitesReturned'],MAX_CALLABLE_READBACK_SITES)
+        self.assertEqual(view.callable_site_review(origin,2)['sitesReturned'],2)
+        self.assertEqual(view.callable_site_review(origin,0)['sitesOmitted'],len(names))
+        for field,value,message in (
+            ('revision','0'*40,'row anchor'),('mode','100755','row anchor'),
+            ('sourceTextSha256','0'*64,'source digest'),('sourceEncoding','UTF8','source digest'),
+            ('occurrenceSha256','0'*64,'occurrence digest'),('startOffset',4,'surrogate pair'),
+            ('endOffset',9999,'offsets outside'),('startColumn',0,'line or column'),
+            ('shapeFingerprint','0'*64,'partition or row anchor')):
+            bad=copy.deepcopy(group)
+            bad['callableSites'][0][field]=value
+            view.group_membership[origin]=[bad]
+            with self.subTest(field=field),self.assertRaisesRegex(ValueError,message):
+                view.callable_site_review(origin,2)
+        view.group_membership[origin]=[group]
+        old=entries[origin].mode
+        entries[origin].mode='100755'
+        with self.assertRaisesRegex(ValueError,'committed object differs'):
+            view.callable_site_review(origin,2)
+        entries[origin].mode=old
+        rows[names[1]]['category']='test-candidate'
+        with self.assertRaisesRegex(ValueError,'partition or row anchor'):
+            view.callable_site_review(origin,2)
+        rows[names[1]]['category']='source-candidate'
+        bad=copy.deepcopy(group); bad['id']='0'*64
+        view.group_membership[origin]=[bad]
+        with self.assertRaisesRegex(ValueError,'group anchor'):
+            view.callable_site_review(origin,2)
+        bad=copy.deepcopy(group); bad['callableSites'].append(bad['callableSites'][0])
+        view.group_membership[origin]=[bad]
+        with self.assertRaisesRegex(ValueError,'Duplicate callable site ordinal'):
+            view.callable_site_review(origin,2)

@@ -159,25 +159,8 @@ class MarkdownRendererScopeTest(unittest.TestCase):
             self.assertFalse(supported(objects=dict(exact,**{path:dict(mode='100644',oid='0'*40)})))
 
     def test_route_applicability_uses_correlated_exact_versions(self):
-        from cell_review_policy import ROUTE_DATA_EXCLUSION, ROUTE_DATA_PATH, ROUTE_DATA_PINS, excludes_executable_scope
-        from invalidation import registered_route_continuity
-
-        resolver='tools/fixtures/storage/eveos_storage_fixture_inputs.py'
-        server='tools/fixtures/storage/server.py'
-        old={p:dict(mode='100644',oid=oid) for p,oid in ROUTE_DATA_PINS.items()}
-        new={**old, ROUTE_DATA_PATH:dict(mode='100644',oid='d7bee60b9800eec7c7077a5252f1869055cb1f8c'),
-             resolver:dict(mode='100644',oid='35a9c5ec23439da2c46e338203dec7b20291fa56')}
-        def applicable(objects,path=ROUTE_DATA_PATH):
-            return excludes_executable_scope(path,'100644',ROUTE_DATA_EXCLUSION,objects)
-        self.assertTrue(applicable(old))
-        self.assertTrue(applicable(new))
-        for path in (ROUTE_DATA_PATH,resolver):
-            self.assertFalse(applicable({**old,path:new[path]}))
-        self.assertFalse(applicable({**new,server:dict(mode='100644',oid='0'*40)}))
-        self.assertFalse(applicable(new,'js/modules/features/data-transfer/data-transfer.shared.restore.js'))
-        policy={'tools/dex/cell_review_policy.py':dict(mode='100644',oid='a'*40)}
-        continuity=registered_route_continuity(ROUTE_DATA_PATH,{**old,**policy},{**new,**policy})
-        self.assertEqual((continuity['state'],continuity['wholeAssessmentCarried']),('REVIEW_REQUIRED',False))
+        from test_boot_guide_controls import test_route_applicability_uses_correlated_exact_versions
+        test_route_applicability_uses_correlated_exact_versions(self)
 
     def test_route_continuity_checks_only_the_reviewed_premises_not_whole_closure(self):
         from cell_review_policy import ROUTE_DATA_PATH, ROUTE_DATA_PINS
@@ -434,6 +417,12 @@ class FragmentEvidenceTest(unittest.TestCase):
         self.assertEqual([(link['destination'],link['result']) for link in rendered],
                          [('docs/unsupported.md','PASS'),('docs/missing.md','FAIL'),('docs/spaced target.md','PASS')])
         self.assertEqual(rendered[0]['fragmentStatus'],'PASS')
+
+
+class CurrentBootGuideSuccessorTest(unittest.TestCase):
+    def test_exact_current_successor_witness_and_refusals(self):
+        from test_boot_guide_controls import test_exact_current_successor_witness_and_refusals
+        test_exact_current_successor_witness_and_refusals(self)
 
 
 if __name__=='__main__':

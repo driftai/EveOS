@@ -90,33 +90,16 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(bounds(dict(beneficial=1,adverse=1,unknown=1),thresholds=True)['boundsPercent'],[33.33,66.67])
 
     def test_collector_calibrates_exact_and_renamed_candidates(self):
-        source = '''function startPlayback(track) {
-    const entry = track.id;
-    const queue = [];
-    if (entry > 0) queue.push(entry * 2);
-    else queue.push(0);
-    return queue;
-    enqueue(entry);
-}'''
-        samples = {'a.js':source,'b.js':'// function decoy() {}\n'+source,
-                   'rename.js':source.replace('startPlayback','restorePlayback'),
-                   'different.js':source.replace('track.id','track.url'),'test.js':source,
-                   'notes.py':'# def fake():\ndef genuine():\n    return "class decoy: pass"\n'}
-        with SourceInventory(Path(os.environ['DEX_TEST_PARSER']),['a.js']) as inventory:
-            for name, body in samples.items():
-                inventory.observe(name,SimpleNamespace(path=name),{},body,())
-        rows={name:dict(path=name,category='test-candidate' if name=='test.js' else 'source-candidate',
-                        subsystem='fixture') for name in samples}
-        groups,omitted,counts = candidates(rows,inventory.cells,{'groups':[]})
-        by_kind={row['kind']:row['members'] for row in groups if row['kind']!='same-symbol'}
-        self.assertEqual(by_kind['exact-definition'],['a.js','b.js'])
-        self.assertEqual(by_kind['binding-name-independent-definition'],['a.js','b.js','rename.js'])
-        self.assertEqual(dict(counts),{'a.js':1,'b.js':1})
-        self.assertFalse(omitted)
-        self.assertEqual([row['name'] for row in inventory.cells['b.js']['symbols']],['startPlayback'])
-        self.assertEqual([row['name'] for row in inventory.cells['notes.py']['symbols']],['genuine'])
-        self.assertEqual(inventory.cells['a.js']['statements']['directlyUnreachable'],1)
-        self.assertEqual(set(inventory.measurements),{'a.js'})
+        from test_advisory_controls import test_collector_calibrates_exact_and_renamed_candidates
+        test_collector_calibrates_exact_and_renamed_candidates(self)
+
+    def test_nested_callable_leads_preserve_units_and_bind_safe_syntax_only(self):
+        from test_advisory_controls import test_nested_callable_leads_preserve_units_and_bind_safe_syntax_only
+        test_nested_callable_leads_preserve_units_and_bind_safe_syntax_only(self)
+
+    def test_nested_callable_occurrence_budget_and_unbound_sites(self):
+        from test_advisory_controls import test_nested_callable_occurrence_budget_and_unbound_sites
+        test_nested_callable_occurrence_budget_and_unbound_sites(self)
 
     def test_python_definition_candidates_stay_partitioned_and_nonsemantic(self):
         source = """def settle_total(values):
@@ -344,6 +327,10 @@ class AdvisorySnapshotTests(unittest.TestCase):
         (directory/'summary.json').write_bytes(summary)
         return directory,sha(summary)
 
+    def test_callable_site_readback_exact_utf16_and_independent_cap(self):
+        from test_advisory_controls import test_callable_site_readback_exact_utf16_and_independent_cap
+        test_callable_site_readback_exact_utf16_and_independent_cap(self)
+
     def test_queries_reuse_identity_and_peer_birth_without_import(self):
         old_args=self.repo,self.old,*self.fixture(self.old,('scheduler','consumer'))
         with patch('snapshot.git',wraps=git) as reads: old=View(*old_args)
@@ -351,6 +338,8 @@ class AdvisorySnapshotTests(unittest.TestCase):
         new=View(self.repo,self.new,*self.fixture(self.new,('scheduler','consumer','peer'),peer=True))
         self.assertEqual(new.search('Where is playback restored?',context='Queue')['results'][0]['id'],'scheduler')
         profile=new.profile('fixture/scheduler.js',6)
+        self.assertEqual(profile['callableSiteReview']['state'],'NO_REPORTED_CALLABLE_GROUPS')
+        self.assertEqual(profile['callableSiteReview']['sitesReturned'],0)
         self.assertEqual(profile['consumers'][0]['id'],'consumer')
         self.assertEqual(profile['definitionPeerReview'][0]['state'],'DEFINITION_SITE_PROVENANCE_UNAVAILABLE')
         self.assertEqual(new.context('Queue',6)['members'],3)

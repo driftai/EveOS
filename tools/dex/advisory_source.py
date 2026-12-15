@@ -1,5 +1,6 @@
 """Read-only capability and direct-statement evidence from the native Git scan."""
 import ast
+from advisory_js_inventory import project_javascript
 import json
 import os
 from pathlib import PurePosixPath
@@ -369,26 +370,7 @@ class SourceInventory:
                    statements=None,definitions=[])
         if suffix in EXTENSIONS:
             response=self.javascript(text,suffix)
-            facts.update(symbols=response.get('symbols',[]),
-                         deprecationLines=response.get('deprecationLines',[]),
-                         symbolsOmitted=response.get('symbolsOmitted',0),
-                         definitionState=response['state'])
-            facts['definitions']=response['units']
-            facts['writtenNodeChildLaunches']=[dict(caller=w['caller'],line=w['line'],scope=w['scope'],
-                path=PurePosixPath(entry.path).with_name(w['leaf']).as_posix(),executionEstablished=False)
-                for w in response.get('writtenNodeChildLaunches',[]) if SYMBOL.fullmatch(w['caller'])
-                and not SECRET_PATTERN.search(w['caller']+' '+w['leaf'])]
-            if entry.path.startswith(('tools/smoke/','tests/')):
-                facts['writtenOrderPreconditionLeads']=response.get('writtenOrderPreconditionLeads',[])
-            facts['storageWrites']=response.get('storageWrites',[])
-            facts['storageWritesOmitted']=response.get('storageWritesOmitted',0)
-            facts['globalBooleanSignals']=response.get('globalBooleanSignals',[])
-            facts['globalBooleanSignalsOmitted']=response.get('globalBooleanSignalsOmitted',0)
-            facts['protocolTags']=[tag for tag in response.get('protocolTags',[]) if not SECRET_PATTERN.search(tag['name'])]
-            facts['literalsOmitted']+=int(response.get('protocolTagsOmitted',False))
-            flow=response.get('flow')
-            if flow is not None:
-                self.record_flow(cid,'javascript',flow,facts)
+            project_javascript(response,cid,entry,text,facts,self.record_flow,SYMBOL=SYMBOL,SECRET_PATTERN=SECRET_PATTERN)
         elif suffix=='.py':
             tree,count,facts['symbols'],facts['symbolsOmitted']=python_shape(text)
             self.record_flow(cid,'python',python_tree_sites(tree,count,include_units=True),facts)

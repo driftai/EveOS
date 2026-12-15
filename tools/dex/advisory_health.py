@@ -4,12 +4,8 @@ from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
 from cell_review import canonical, require, sha
 
-# Candidate grouping is a shared hint, not a measured clause outcome.
-CANDIDATE_GROUP_CLAUSES = {
-    'exact-definition':'dup-code', 'binding-name-independent-definition':'dup-code',
-    'multiple-state-writers':'fragmentation', 'competing-global-owners':'fragmentation',
-    'shared-api-literal':'contract-divergence', 'boolean-signal-contract':'contract-divergence',
-}
+from advisory_candidates import CANDIDATE_GROUP_CLAUSES
+
 OUTCOMES = ('beneficial','adverse','unknown','dormant','complementary','excluded')
 MEASURES = {
     'tracked-markdown-destinations':dict(clause='documentation-vitality',unit='literal tracked link destination',

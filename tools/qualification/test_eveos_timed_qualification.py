@@ -161,7 +161,8 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
         self.assertEqual((gates[1]['category'],gates[1]['resources']),('browser-owned',['playwright']))
-        for path in ('tools/dex/advisory_reviews.py','tools/dex/test_advisory.py','tools/dex/browser_execution_evidence.py',
+        for path in ('tools/dex/test_advisory_controls.py','tools/dex/test_loader_route_controls.py','tools/dex/test_boot_guide_controls.py','tools/dex/test_producer_scope_controls.py',
+                     'tools/dex/advisory_reviews.py','tools/dex/test_advisory.py','tools/dex/browser_execution_evidence.py',
                      'tools/dex/cohort_populations.py','tools/dex/markdown_reference_evidence.py',
                      'tools/dex/markdown_npm_evidence.py','tools/dex/qualification_capture.py','tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py','tools/dex/manifest_observations.py',
                      'tools/dex/asset_discovery.py','tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py','tools/dex/bulk_assessment.py','tools/dex/bulk_methods.py','tools/dex/test_bulk_assessment.py',

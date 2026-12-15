@@ -4,6 +4,9 @@ from fractions import Fraction
 import re
 
 from cell_review import require
+from advisory_loader_routes import (written_loader_routes, loader_routes, _reviewed_loader_page,
+    _LOADER_PAGE, _LOADER_PAGE_SUCCESSOR, _LOADER_SUCCESSOR_PART, _LOADER_SUCCESSOR_PART_REVISION,
+    _BOOTSTRAP, _BOOTSTRAP_REVISION)
 from snapshot import git
 
 STOP = frozenset('a an and are before can code do does find for function functions how i in is it manage me module modules of or own owns should the there this to what where which who with would'.split())
@@ -324,80 +327,6 @@ def written_dashboard_test_consumers(view,cid,limit):
     return result[:limit]
 
 
-# Reviewed contiguous, classic script tags through both loaders, including
-# the readiness-only initializer. Revisit before projecting another page.
-_LOADER_PAGE = 'f856ccc2ee55264a8afb4d4d1e79489107fa5cba'
-_BOOTSTRAP = 'js/script-loader.bootstrap.js'
-_BOOTSTRAP_REVISION = '48bccfbb39cf0c4e4de7dcb8c7aee765a007e891'
-
-
-def written_loader_routes(repo, entries):
-    """Join the reviewed page's written order with the exact assembly and reader rules."""
-    from manifest_observations import ENTRY_PAGE, inventory
-    exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
-    if exact.get(ENTRY_PAGE)!=dict(mode='100644',oid=_LOADER_PAGE):
-        return {}
-    known,boot=inventory(repo,entries,exact,include_boot=True)
-    return loader_routes(exact,known,boot)
-
-
-def loader_routes(exact,known,boot):
-    from cell_review import canonical,sha
-    from manifest_observations import ENTRY_PAGE, ASSET_OWNER, READERS, REGULAR
-
-    if (not known or not boot or boot['opaque'] or boot['assetOwners']
-            or exact.get(ENTRY_PAGE)!=dict(mode='100644',oid=_LOADER_PAGE)
-            or exact.get(_BOOTSTRAP)!=dict(mode='100644',oid=_BOOTSTRAP_REVISION)
-            or any(boot['readers'].get(kind)!=path or exact.get(path)!=dict(mode='100644',oid=oid)
-                   for kind,(path,oid) in READERS.items())):
-        return {}
-    ordered=boot['orderedDeclarations']
-    # The page pin fixes the initial assembly boundary. A newly opaque first
-    # part must not silently shift the ordinal origin to a later declaration.
-    if not ordered or ordered[0]!='js/config/manifest/scripts.parts/00-core.js':
-        return {}
-    deps={ENTRY_PAGE,ASSET_OWNER,_BOOTSTRAP,*boot['dependencies'],*boot['readers'].values()}
-    if any(exact.get(p,{}).get('mode') not in REGULAR for p in deps):
-        return {}
-    scope=sha(canonical([ordered,{p:exact[p] for p in sorted(deps)}]))
-    routes={}
-    positions=Counter()
-    for owner in ordered:
-        item=known.get(owner)
-        kind=item['kind'] if item else 'script-chunk'
-        assets=item['assets'] if item else boot['mixedScriptDeclarations'][owner]
-        if not assets or kind not in READERS:
-            return {}
-        first=positions[kind]+1
-        phases=Counter()
-        for path in assets:
-            positions[kind]+=1
-            if path.startswith('https://'):
-                phases['external']+=1
-                continue
-            if exact.get(path,{}).get('mode') not in REGULAR:
-                return {}
-            phase=('style' if kind=='stylesheet-catalog' else
-                   'deferred' if '/scraper/' in path else 'critical')
-            phases[phase]+=1
-            positions[phase]+=1
-            key=(path,exact[path]['oid'])
-            if key in routes:
-                return {}
-            routes[key]=dict(role='local-target',assemblySha256=scope,owner=owner,
-                ownerRevision=exact[owner]['oid'],reader=READERS[kind][0],
-                manifestOrdinal=positions[kind],localhostBucket=phase,
-                localBucketOrdinal=positions[phase],earlierDirectOrdinal=boot['earlyScripts'].get(path),
-                scope='WRITTEN_LOADER_ROUTE_ONLY')
-        key=(owner,exact[owner]['oid'])
-        if key in routes:
-            return {}
-        routes[key]=dict(role='declaration',assemblySha256=scope,reader=READERS[kind][0],
-                         firstOrdinal=first,lastOrdinal=positions[kind],localhostCounts=dict(phases),
-                         scope='WRITTEN_LOADER_ROUTE_ONLY')
-    return routes
-
-
 _CONTEXT_INVENTORY = ('tools/fixtures/context_inventory.py','6fa4d0d18b105cb36b561d4b141aba2de305edd1')
 _HYGIENE = _PATH_PRESENCE_READERS[0][:2]
 
@@ -438,3 +367,23 @@ def written_document_checks(repo, entries):
         if checks:
             uses[path,objects[path]]=checks
     return uses
+
+
+def registered_fixture_context_changes(earlier, current):
+    """Reuse exact route continuity; fixture registration does not carry qualification."""
+    from invalidation import storage_route_delta
+    reports = [view.context_view.get('fixtureParticipation',{}) for view in (earlier,current)]
+    if any(report.get('state')!='EXACT_DECLARED_BROWSER_MOUNTS' for report in reports):
+        return dict(state='REGISTRATION_COMPARISON_UNAVAILABLE',outcomeEvidenceCarried=False)
+    def bindings(report):
+        return {f"{context['lane']}-route-{index}":
+                dict(lane=context['lane'],route=mount['route'],path=mount['path'],object=mount['object'])
+                for context in report['contexts'] for index,mount in enumerate(context['mounts'],1)}
+    before,after = reports
+    delta = storage_route_delta(bindings(before),bindings(after))
+    def labels(report):
+        return {item['lane']:(item['id'], sorted(item['declaredLaneCapabilities'])) for item in report['contexts']}
+    old,new = labels(before),labels(after)
+    delta['changedLaneDeclarations'] = sorted(lane for lane in old.keys()|new.keys()
+                                               if old.get(lane)!=new.get(lane))
+    return delta

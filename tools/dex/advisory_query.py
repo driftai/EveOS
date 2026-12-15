@@ -1,9 +1,12 @@
 """Query the exact native scorecard and its advisory observations."""
 from collections import Counter, defaultdict
+from advisory_callable_sites import (MAX_CALLABLE_READBACK_SITES, MAX_CALLABLE_SOURCE_BYTES,
+    _callable_site_span as read_callable_site_span, callable_site_review as read_callable_site_review)
 import json
 
 from advisory_health import MEASURES, bounds, scope_bounds
-from advisory_search import manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers
+from advisory_search import (manifest_vm_use_continuity, rank, terms, written_dashboard_test_consumers,
+    registered_fixture_context_changes)
 from cell_review import canonical, read_bounded, require, sha, unique_fields
 from interconnectivity import compare_source_responsibilities, context_index, context_review, scoped_memberships
 from invalidation import index, plan
@@ -11,6 +14,7 @@ from named_case_evidence import native_contract_changes
 from snapshot import commit_coordinates, git, snapshot, review_spans, span_digest
 
 MAX_SCORECARD_BYTES=96 * 1024 * 1024
+
 
 class View:
     def verify_ledger(self,ledger,pin,label):
@@ -245,6 +249,12 @@ class View:
                         return pairs
         return pairs
 
+    def _callable_site_span(self,site,cache):
+        return read_callable_site_span(self,site,cache)
+
+    def callable_site_review(self,cid,limit=MAX_CALLABLE_READBACK_SITES):
+        return read_callable_site_review(self,cid,limit)
+
     def signal_contract_review(self,cid,limit):
         """Keep write and comparison sites distinct; a shared name proves neither timing nor linkage."""
         if limit<=0:
@@ -290,6 +300,7 @@ class View:
             **({'testVitalityProofGaps':test_gaps} if test_gaps is not None else {}),
             fileUseReview=uses,definitionPeerReview=self.definition_peer_review(cid,limit),
             signalContractReview=self.signal_contract_review(cid,limit),
+            callableSiteReview=self.callable_site_review(cid,limit),
             **({'declarationPeerReview':peers} if (peers:=self.declaration_peer_review(cid,limit)) else {}),
             dependencies=self.relationship_rows(cid,'dependency',limit),
             consumers=self.relationship_rows(cid,'consumer',limit),
@@ -336,25 +347,6 @@ class View:
                            related=[link for link in self.context_view['links'] if cid in (link['parent'],link['child'])][:limit],
                            closure='UNPROVEN')
 
-
-def registered_fixture_context_changes(earlier, current):
-    """Reuse exact route continuity; fixture registration does not carry qualification."""
-    from invalidation import storage_route_delta
-    reports = [view.context_view.get('fixtureParticipation',{}) for view in (earlier,current)]
-    if any(report.get('state')!='EXACT_DECLARED_BROWSER_MOUNTS' for report in reports):
-        return dict(state='REGISTRATION_COMPARISON_UNAVAILABLE',outcomeEvidenceCarried=False)
-    def bindings(report):
-        return {f"{context['lane']}-route-{index}":
-                dict(lane=context['lane'],route=mount['route'],path=mount['path'],object=mount['object'])
-                for context in report['contexts'] for index,mount in enumerate(context['mounts'],1)}
-    before,after = reports
-    delta = storage_route_delta(bindings(before),bindings(after))
-    def labels(report):
-        return {item['lane']:(item['id'], sorted(item['declaredLaneCapabilities'])) for item in report['contexts']}
-    old,new = labels(before),labels(after)
-    delta['changedLaneDeclarations'] = sorted(lane for lane in old.keys()|new.keys()
-                                               if old.get(lane)!=new.get(lane))
-    return delta
 
 def compare(repo, earlier, current, *, prior_fixture=None):
     from unittest_observations import named_fixture_case_continuity

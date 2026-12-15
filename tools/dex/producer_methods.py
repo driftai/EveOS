@@ -280,7 +280,7 @@ class ProducerMethods:
     def clause(self, row, kind, *, executed=False, command_blobs=None, guide_searches=None):
         path=row['path']
         if kind=='dead-code' and executed:
-            return dict(method=STATEMENTS,applicability='eligible',evidence=[path,POLICY],
+            return dict(method=STATEMENTS,applicability='eligible',evidence=[path] if path==POLICY else [path,POLICY],
                 denominator='One unit per source-derived direct-suite statement site.',
                 counterevidence=NEXT[kind])
         if kind=='dead-code' and path==ROUTE_DATA_PATH and excludes_executable_scope(
@@ -299,7 +299,7 @@ class ProducerMethods:
                     denominator='No executable source units after checking the tracked Markdown role and direct literal consumers.',
                     counterevidence=role['limits'])
         if kind=='dead-file' and executed:
-            return dict(method=EXECUTED_FILE,applicability='eligible',evidence=[row['path'],POLICY],
+            return dict(method=EXECUTED_FILE,applicability='eligible',evidence=[path] if path==POLICY else [path,POLICY],
                 denominator='One active-use result per exact file witnessed by a registered fixture.',
                 counterevidence='Confirm the observed use fulfills an intended role. External and dormant reachability remain separate.')
         if kind in ASSET_CLAUSES and row['path'] in self.declarations:

@@ -275,6 +275,12 @@ list.push('unrelated mutation');
 
 
 
+class WrittenLoaderSuccessorReview(unittest.TestCase):
+    def test_exact_successor_restores_routes_without_expanding_authority(self):
+        from test_loader_route_controls import test_exact_successor_restores_routes_without_expanding_authority
+        test_exact_successor_restores_routes_without_expanding_authority(self)
+
+
 class DeclarationPeerReview(unittest.TestCase):
     def setUp(self):
         from advisory_query import View

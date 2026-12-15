@@ -5,6 +5,7 @@ const readline = require('node:readline');
 const fs = require('node:fs');
 const path = require('node:path');
 const flow = require('./flow_sensor.cjs');
+const {createCallableCollector} = require('./js_callable_analysis.cjs');
 const MIN = 30, MAX = 100000;
 const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
 const DEPRECATION = /^\s*\*?\s*(?:@deprecated\b|deprecated:\s+moved to [a-z_$][\w$]*(?:\.[a-z_$][\w$]*)+\s*\.?\s*$)/i;
@@ -312,6 +313,9 @@ function browserMutation(node, sourceUsesObjectStore) {
         dynamic:!method || method!=='clear' && key?.type!=='Literal',keySha256};
 }
 
+// Advisory-only callable leads. This deliberately small lexical subset is not
+// a scope resolver, purity proof, or safe-extraction contract. Explicit local
+// receivers are retained in the shape; ambient built-ins remain unverified.
 function analyze(parser, source, extension, inventory = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
     try {
@@ -328,7 +332,8 @@ function analyze(parser, source, extension, inventory = false) {
         } : undefined);
         if (!tree) throw new Error('parse');
         size(tree);
-        const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false }];
+        const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false, enclosingUnit: null }];
+        const callable = inventory ? createCallableCollector({children,digest,stable,minimum:MIN},source) : null;
         const protocolTags = new Map(), storageWrites = [], globalBooleanSignals = [];
         const topLevelAssignments = inventory ? new Set(tree.body.filter(node =>
             node.type==='ExpressionStatement' && node.expression.type==='AssignmentExpression'
@@ -337,8 +342,9 @@ function analyze(parser, source, extension, inventory = false) {
         const sourceUsesObjectStore = inventory && /\bobjectStore\s*\(/.test(source);
         let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0, globalBooleanSignalsOmitted = 0;
         while (stack.length) {
-            const { node, parent, key, enclosingDefinition } = stack.pop();
+            const { node, parent, key, enclosingDefinition, enclosingUnit } = stack.pop();
             if (inventory) {
+                callable.note(node);
                 const signal = globalBooleanSignal(node);
                 if (signal && globalBooleanSignals.length<256) {
                     if (closedIndex?.node===node) signal.closedIndexShape=closedIndex.shape;
@@ -377,7 +383,7 @@ function analyze(parser, source, extension, inventory = false) {
                     ...(topLevelMember ? {topLevelMember} : {}), ...(ownerRoute ? {ownerRoute} : {})});
                 else symbolsOmitted++;
             }
-            let measured = enclosingDefinition;
+            let measured = enclosingDefinition, measurementUnitOrdinal=enclosingUnit;
             if (binding && !measured) {
                 const count = size(node);
                 if (count >= MIN) {
@@ -392,21 +398,25 @@ function analyze(parser, source, extension, inventory = false) {
                         unit.symbol = name;
                     }
                     units.push(unit);
+                    measurementUnitOrdinal=unit.ordinal;
                     measured = true;
                     if (!inventory) continue;
                 }
             }
+            if (inventory && functionType) callable.collect(node,parent,key,binding,name,enclosingDefinition,measurementUnitOrdinal);
             const links = children(node);
             for (let i = links.length - 1; i >= 0; i--) stack.push({
-                node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured});
+                node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured,enclosingUnit:measurementUnitOrdinal});
         }
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
-        if (inventory) Object.assign(result,{symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
+        if (inventory) {
+            Object.assign(result,{...callable.finish(),symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
             deprecationLines:[...deprecationLines].sort((a,b)=>a-b),globalBooleanSignals,globalBooleanSignalsOmitted,
             protocolTags:[...protocolTags].map(([name,line])=>({name,line})),
             writtenNodeChildLaunches:source.includes('spawnSync')?writtenNodeChildLaunches(tree):[],
             writtenOrderPreconditionLeads:source.includes('.indexOf')?writtenOrderPreconditionLeads(tree):[],
             flow:flow.measure(parser,source,extension,true,tree)});
+        }
         return result;
     } catch (_) { return { state: 'PARSE_OR_BUDGET_UNAVAILABLE', units: [] }; }
 }

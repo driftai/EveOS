@@ -108,7 +108,7 @@ def measure(root, rows, prior, parser, *, ref='HEAD', node='node'):
         groups.append(dict(kind='javascript-exact-ast-candidate',partition=lane,key=key,members=[dict(id=i,ordinal=o) for i,o in sorted(members)]))
         for i,o in members:matched[i].add(o)
     analyzer=sha(canonical(dict(schema=SCHEMA,parser=PARSER_SHA,node=version,
-        files={n:sha(Path(__file__).with_name(n).read_bytes()) for n in ('js_ast_sensor.cjs','flow_sensor.cjs','js_measurement.py','awareness.py','snapshot.py','ledger_genesis.py')})))
+        files={n:sha(Path(__file__).with_name(n).read_bytes()) for n in ('js_ast_sensor.cjs','js_callable_analysis.cjs','flow_sensor.cjs','js_measurement.py','awareness.py','snapshot.py','ledger_genesis.py')})))
     fp=sha(canonical(dict(analyzer=analyzer,tree=tree,prior=prior['evidenceFingerprint'],measurements=sha(b''.join(canonical(r) for r in rows)))))
     for i,p in profiles.items():
         count=len(p['units']);hits=len(matched[i]);p.update(evidenceFingerprint=fp,eligibleJSDefinitions=count,matchedJSDefinitions=hits,
