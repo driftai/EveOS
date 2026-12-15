@@ -378,15 +378,15 @@ class CatalogCoordination(unittest.TestCase):
         from unittest.mock import patch
         import catalog_observations as c
         from producer_methods import observation
-
         files={c._DISPATCH:b'{"schema":1,"fixtures":[{"id":"x","adapter":"browser"}]}',
                c._PLAN:b'{"schema":"eveos.qualification-manifest.v3","gates":[{"id":"g","script":"s","legacyScript":"s"}]}',
                c._EVIDENCE:b'{"schema":"eveos.dex.qualification-observations.v1","fixtures":{"f":{"marker":"M","gate":"g"}}}',
                'package.json':b'{"scripts":{"s":"node test"}}'}
         exact={k:dict(mode='100644',oid=v) for k,v in {**c._ROLE_READERS,**{p:p for p in files},c.POLICY:'policy'}.items()}
+        exact['tools/qualification/eveos_timed_qualification_execution.py']['oid']='edb4ac005a428f8506ffbc6835d5590139fdd0c8'
+        exact['tools/dex/qualification_evidence.py']['oid']='4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098'
         source=SimpleNamespace(exact=exact,arguments=('.',),verify_policy=lambda _:None)
-        def check(path):
-            return c.catalog_subjects(path,'fragmentation',source,observation)
+        check=lambda path: c.catalog_subjects(path,'fragmentation',source,observation)
         with patch.object(c,'git',side_effect=lambda *args:files[args[-1]]):
             for path in (c._DISPATCH,c._PLAN,c._EVIDENCE):
                 subjects,inputs=check(path)
