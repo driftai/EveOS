@@ -28,7 +28,10 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
     await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
     await page.waitForFunction(() => !!window.EveAudioflixState
         && !!(window.EveDataStore && window.EveDataStore.Store && window.EveDataStore.Store.applyState)
-        && typeof window.exportDataJsonOnly === 'function', undefined, { timeout: 60000 });
+        && typeof window.exportDataJsonOnly === 'function'
+        // Export/restore exercises durable storage, not the pre-hydration startup path.
+        && window.__eveCoreDataLoaded === true && window.__eveCoreDataLoading !== true
+        && !window.__eveCoreStartupHold, undefined, { timeout: 60000 });
 
     // 1. Seed Audioflix content that must survive a JSON backup + restore.
     await page.evaluate(() => {
