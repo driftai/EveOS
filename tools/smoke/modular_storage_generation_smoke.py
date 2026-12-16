@@ -126,6 +126,13 @@ class BoundActualWriterContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d).resolve()/'store'; store=actual_store(root,bound_generation=True)
             t0=store.status()['generation']; state=fixture('same')
+            for invalid_version in ('fixture', True, 3):
+                with self.subTest(invalid_version=invalid_version):
+                    invalid = dict(state, metadata={'version': invalid_version})
+                    with self.assertRaisesRegex(ValueError, 'Unsupported Store representation version'):
+                        store.save(invalid, expected=t0)
+                    self.assertFalse(root.exists())
+                    self.assertEqual(t0, store.status()['generation'])
             t1=store.save(state,expected=t0)['status']['generation']
             t2=store.save(state,expected=t1)['status']['generation']
             fresh=actual_store(root,bound_generation=True)

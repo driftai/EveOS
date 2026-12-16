@@ -25,7 +25,7 @@ from server_modules.eve_state_store_transaction_service import (  # noqa: E402
 
 def fixture(label, count=4):
     return {
-        'metadata': {'version': 'fixture'},
+        'metadata': {'version': 1},
         'bookmarks': {'links': [
             {'id': f'{label}-{i}', 'title': f'{label} {i}', 'url': f'https://example.invalid/{label}/{i}',
              'workspace': 'main', 'category': f'Card {i%12}'} for i in range(count)],
@@ -340,7 +340,10 @@ class StartupSelectionContracts(unittest.TestCase):
         self.assertEqual((self.root/'data').read_text(), 'new'); self.assertFalse(self.txn.control.exists())
 
     def test_legacy_fallback_exposes_original_defect(self):
-        self.prepare('old-moved'); self.assertEqual(self.load(False), (self.default, True))
+        self.prepare('old-moved'); self.assertEqual(self.load(False), (self.root, False))
+        self.assertFalse(self.root.exists()); self.assertTrue(self.txn.backup.exists())
+        with patch('server_modules.eve_state_store_transaction_service.has_transaction_ownership', return_value=False):
+            self.assertEqual(self.load(False), (self.default, True))
         self.assertFalse(self.root.exists()); self.assertTrue(self.txn.backup.exists())
 
     def test_scoped_selection_preserved(self):
