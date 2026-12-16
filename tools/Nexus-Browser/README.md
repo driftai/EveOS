@@ -292,6 +292,8 @@ Key files:
 
 ## Run
 
+Run the commands in this section from the `tools/Nexus-Browser` package directory, not the EveOS repository root.
+
 Install dependencies once:
 
 ```text
@@ -313,8 +315,8 @@ npm start
 The supervisor keeps the localhost server alive and restarts it after repeated health failures without involving an LLM. Use `npm run start:raw` only when intentionally debugging `server.js` without supervision.
 
 Compact deterministic health/status:
-
-```text
+```powershell
+# From the `tools/Nexus-Browser` package directory:
 npm run doctor
 ```
 
@@ -359,16 +361,16 @@ npm run validate:shared
 ```
 
 Preferred one-command gate + Chrome extension reload after extension runtime changes:
-
-```text
+```powershell
+# From the `tools/Nexus-Browser` package directory:
 npm run extension:refresh
 ```
 
 `extension:refresh` runs `npm run validate:shared` first and only then runs `npm run extension:reload`. Reload always assembles current Nexus source into the unified unpacked EveOS extension first, so a pulled content-script fix cannot leave the generated `extension/` copy stale.
 
-The lower-level reload-only command remains:
-
-```text
+The lower-level reload-only command is an alternative, not a second step:
+```powershell
+# From the `tools/Nexus-Browser` package directory:
 npm run extension:reload
 ```
 
@@ -427,7 +429,6 @@ npm test
 - Provider websites can change their DOM and require online-adapter maintenance.
 
 ### Localhost durability and fast-path runtime
-
 Dex now pushes more routine work into the deterministic localhost bridge instead of requiring a local LLM:
 
 - A durable append-only turn ledger records the dispatch boundary before a prompt can cause a provider/local side effect. After a crash, reliable ledger evidence decides between safe replay (never dispatched) and capture-only recovery (dispatch may have happened).

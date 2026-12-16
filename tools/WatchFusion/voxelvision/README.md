@@ -145,14 +145,18 @@ Before publishing changes, run the public-release and verification checks descri
 
 ## Verification
 
+From the repository root:
+
 ```powershell
-npm run verify
+npm --prefix tools/WatchFusion/voxelvision run verify
 ```
 
-Successful verification prints one summary line. Full passing detail is opt-in:
+Successful verification prints one summary line. Use the verbose command instead when you need full passing detail.
+
+From the repository root:
 
 ```powershell
-npm run verify:verbose
+npm --prefix tools/WatchFusion/voxelvision run verify:verbose
 ```
 
 The verification runner checks syntax and focused smoke suites for model profiles, depth stability, aspect handling, adaptive quality/FPS behavior, durable cache reuse and resume, fusion, foreground recovery, scoring, feedback reports, YouTube selection, and public-release hygiene.
