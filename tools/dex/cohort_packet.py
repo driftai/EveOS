@@ -86,6 +86,7 @@ class CohortSource:
     def asset_manifest(self):
         return self.asset_inventory[0]
 def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=None, execution=(), source=None, sensitivity=None, held_inputs=None):
+    require(isinstance(plan,dict), 'Cohort plan must be a JSON object')
     source = source or CohortSource(repo,ref,ledger_path)
     require(source.arguments==(repo.resolve(),ref,ledger_path.resolve()),'Cohort snapshot inputs differ')
     ledger, entries, ledger_digest = source.ledger,source.entries,source.digest
@@ -99,6 +100,8 @@ def packet_for(repo, ref, ledger_path, plan, release_raw=None, *, flow_parser=No
         source.verify_policy(name)
     source_plan = plan['cells']
     require(isinstance(source_plan,list) and 0<len(source_plan)<=48, 'Cohort must contain 1 to 48 cells')
+    require(all(isinstance(r,dict) and isinstance(r.get('path'),str) and isinstance(r.get('clauses'),dict)
+                and all(isinstance(c,dict) for c in r['clauses'].values()) for r in source_plan), 'Cohort cells and clauses must be JSON objects with tracked paths')
     require(len({row['path'] for row in source_plan})==len(source_plan), 'Duplicate cohort path')
     require(all(row['path'] in by_path and set(row['clauses'])==CLAUSES for row in source_plan),
             'Every cell needs an active path and all ten clauses')

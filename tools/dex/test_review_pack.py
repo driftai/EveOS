@@ -92,7 +92,6 @@ class ReviewPackTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Parser hash mismatch'):
                 run(repo,commit,ledger,paths,None,1,root/'wrong-parser',flow_parser=bad_parser)
 
-
     def test_reviewer_resolves_same_units_from_exact_analyzer_tree(self):
         from cell_review_policy import index_scopes
         from cohort_packet import POLICY, ROLE_PLAN, prepare, verified_packet
@@ -157,7 +156,6 @@ class ReviewPackTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'contradicts native'):
                 prepare(repo,commit,ledger_path,plan_path,root/'false-producer',None,flow_parser=parser)
 
-
     def test_native_doc_exclusion_rejects_literal_executable_consumer(self):
         from cohort_packet import POLICY, ROLE_PLAN, packet_for
         from cohort_populations import POLICY as POPULATION_POLICY
@@ -187,6 +185,10 @@ class ReviewPackTest(unittest.TestCase):
         _,scope=packet_for(fixture.root,baseline,ledger,plan)
         self.assertEqual(scope['scopes'][0]['applicability'],'not-applicable')
         self.assertIn('tools/dex/invalidation.py',scope['scopes'][0]['dependencies'])
+        for bad, message in (([], 'plan must be a JSON object'), (dict(plan,cells=[None]), 'cells and clauses must be JSON objects'),
+                             (dict(plan,cells=[dict(plan['cells'][0],clauses=dict(clauses, **{'dead-file':None}))]), 'cells and clauses must be JSON objects')):
+            with self.assertRaisesRegex(ValueError,message):
+                packet_for(fixture.root,baseline,ledger,bad)
         fixture.write(guide,b'---\nexecutable: unknown\n---\n# Heading\n')
         generated=current('Unsupported generated Markdown content')
         with self.assertRaisesRegex(ValueError,'Markdown exclusion premises'):
@@ -196,7 +198,6 @@ class ReviewPackTest(unittest.TestCase):
         active=current('Literal reference in executable source')
         with self.assertRaisesRegex(ValueError,'Markdown exclusion premises'):
             packet_for(fixture.root,active,ledger,plan)
-
 
     def test_positive_review_input_continuity_and_unavailable_evidence(self):
         from advisory_health import independent_review_continuity, staged_review_reassessments
@@ -230,7 +231,6 @@ class ReviewPackTest(unittest.TestCase):
         checks,unavailable=staged_review_reassessments(origin,[dict(id='producer',path='producer.py',kind='revision-proposal')])
         self.assertFalse(checks)
         self.assertEqual(unavailable,[dict(id='guide',clause=kind,state='HISTORICAL_REVIEW_INPUTS_UNAVAILABLE')])
-
 
     def test_verified_successor_reopens_independent_scope_after_restored_input(self):
         from cell_review_policy import AUTHORITY, SCHEMA, SCOPE, WITNESS
