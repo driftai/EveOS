@@ -1,0 +1,153 @@
+"""Prospective exact scoped FAST asset child. Never reinterpret historical guard logs."""
+import json
+from hashlib import sha1
+import os
+import re
+import stat
+import subprocess
+from math import isfinite
+from pathlib import Path
+
+from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
+from snapshot import git, snapshot
+from manifest_observations import (ENTRY_PAGE, GRAPH_QUERY, checked_relationships, checked_vm_evaluation,
+                                   inventory, sealed_asset_count)
+
+OWNERS = {
+    'package.json': '53256b7987210240c882b8a1503638eab166aa66',
+    'tools/audit/runtime-asset-graph.js': '73ecb796e33a3a4d7ef1f29f2ff66cb58b9145f0',
+    'tools/audit/sync-runtime-asset-versions.js': '696c9954218de264e609822e981a3edee83e6f11',
+    'tools/audit/owned-asset-audit-receipt.js': '928bb7f2c3cd3fada23e5a38a7f1fcdf3aba491f',
+    'tools/smoke/helpers/quiet_child_suite.js': 'c179923df63830eb4c3c0dadb3fc0b120fa68ff2',
+    'tools/smoke/eveos_profile_runner.mjs': '50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
+    'tools/qualification/eveos_timed_qualification_execution.py': 'ba2366f6853a63149965b94d3c7fd4fc9e8a7c63',
+    'tools/qualification/eveos_timed_qualification.py': 'ae601c3d6c5fb7e138e30d38191f829b0c475103',
+    'tools/qualification/eveos_affected_selection.py': 'e8766ad210e29ec284ef216a8052372f3affdfcd',
+    'tools/qualification/eveos_affected_passes.py': '281c9d35ee1e5cb626826cc7f629b52a38c82215',
+    'tools/qualification/eveos_qualification_manifest.py': '771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',
+    'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
+    'tools/dex/qualification_observations.json': '13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0',
+    'tools/dex/role_obligations.py': 'e4b75b8ffd6b312950cff04ed3731a149d4eae45',
+    'tools/dex/qualification_log_evidence.py': 'dbf976de0254476f0c8dda052c531e1cfca67182',
+    'tools/dex/qualification_evidence.py': 'dcca2376f7c99b29993f7da7342fccccb925e648',
+    'tools/dex/manifest_observations.py': '9de2e9b646f686996d1375bfceca836bd709cd60',
+    'tools/dex/named_unittest_evidence.py': '8727ff4a62751832d0d99bd7fafcc9a1bae39ca7',
+    'tools/dex/advisory_test_vitality.py': '9aa9bd3e629ae2bbe6757a57b0b68bcfbb894cf8',
+    'tools/dex/asset_discovery.py': '053db751c4c1f80d54b1d1f1d876023e9e5af714',
+    'tools/dex/snapshot.py': 'bb1876d7deb292a85eb9e4799399e0d18a92220d',
+    'tools/dex/cell_review.py': '878a110f4acdc2efefde9bda36783a1874092ed4',
+    'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
+}
+READER = 'tools/dex/current_asset_audit.py'
+NAME = 'asset-version-audit'
+ARGV = ['node','tools/audit/sync-runtime-asset-versions.js']
+FAST = ['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
+UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+STAGES = ('test:guardrails','smoke:regressions','smoke:capability-surfaces:release',
+          'smoke:capability-behavior','smoke:local-moe','smoke:agent-nexus','smoke:nexus-browser','smoke:watchfusion')
+
+
+def _sealed(root, directory, gate, name, run):
+    rows = [r for r in gate['nestedReports'] if r.get('name') == name]
+    files = sorted(directory.glob(name+'-*.json'))
+    require(len(rows)==len(files)==1, 'Missing or ambiguous owned audit receipt')
+    row, file = rows[0], files[0]
+    require(re.fullmatch(re.escape(name)+'-'+UUID+r'\.json',file.name) and
+            str(row['path']).replace(chr(92),'/')==file.relative_to(root).as_posix() and
+            file.resolve(strict=True)==file and stat.S_ISREG(file.lstat().st_mode) and
+            not getattr(file.lstat(),'st_file_attributes',0)&0x400, 'Wrong owned audit path')
+    raw = read_bounded(file)
+    require(type(row['bytes']) is int and 0<len(raw)<=2*1024*1024 and len(raw)==row['bytes'] and
+            sha(raw)==row['sha256'], 'Wrong owned audit seal')
+    doc = json.loads(raw,object_pairs_hook=unique_fields)
+    require(set(doc)=={'schema','name','ok','totalSeconds','results','ownedRun'} and
+            doc['schema']=='eveos.quiet-child-suite.v1' and doc['ok'] is True and doc['ownedRun']==run and
+            all(doc[k]==row[k] for k in ('name','totalSeconds','results')) and
+            type(doc['totalSeconds']) in (int,float) and isfinite(doc['totalSeconds']) and doc['totalSeconds']>=0,
+            'Wrong owned audit run or summary')
+    return doc,row['sha256']
+
+
+def _proof(root, head, path, report):
+    # Called by combined_named_gate only after exact affected selection and named DEX verification.
+    path = Path(path).absolute(); parent = path.parent
+    require(path.name=='report.json' and parent.parent==root/'data/runtime/smoke-results/timed-qualification' and
+            parent.resolve()==parent and re.fullmatch(r'affected-[0-9]{8}T[0-9]{12}Z',parent.name), 'Wrong audit run path')
+    source = report['inputSourceMaterial']; tree = source['tree']
+    require(report['schema']=='eveos.timed-qualification.v3' and report['inputSourceStable'] is True and
+            (source['head'],source['status'],source['workingChanges'])==(head,[],{}) and
+            sha(canonical(source).rstrip(b'\n'))==report['inputSourceFingerprint'], 'Wrong audit source generation')
+    gates = [g for g in report['gates'] if g['gate']=='fast']; require(len(gates)==1,'Missing exact FAST gate')
+    gate = gates[0]; command = gate['commandEvidence']; run = command['ownedRun']
+    require((gate['status'],gate['execution'])==('PASS','executed') and type(gate['exitCode']) is int and gate['exitCode']==0 and
+            gate['qualificationNpmScript'] is None and gate['dependencies']==[] and
+            command==dict(logicalArgv=FAST,freshSmokes=True,ownedRun=run) and command['freshSmokes'] is True and
+            re.fullmatch(re.escape(parent.name)+':'+UUID,run), 'Wrong FAST execution contract')
+    log = parent/'fast.log'; directory = parent/'fast.child-reports'
+    require(str(gate['log']).replace(chr(92),'/')==log.relative_to(root).as_posix() and log.resolve()==log and
+            sha(read_bounded(log))==gate['logSha256'] and directory.resolve()==directory and directory.is_dir(), 'Wrong FAST gate seal')
+    timing,timing_pin = _sealed(root,directory,gate,'smoke-profile-fast',run)
+    require(tuple(r['id'] for r in timing['results'])==STAGES and all(r['runtime']=='npm' and
+            type(r['exitCode']) is int and r['exitCode']==0 and type(r['seconds']) in (int,float) and
+            isfinite(r['seconds']) and r['seconds']>=0 for r in timing['results']), 'Wrong FAST wrapper results')
+    doc,pin = _sealed(root,directory,gate,NAME,run)
+    row, = doc['results']
+    require(set(row)=={'id','runtime','exitCode','seconds','logicalArgv','npmScript','source','output','outputSha256'} and
+            row['id']==ARGV[1] and row['runtime']=='node' and type(row['exitCode']) is int and row['exitCode']==0 and
+            row['logicalArgv']==ARGV and row['npmScript']=='audit:asset-versions' and row['source']==dict(head=head,tree=tree) and
+            type(row['seconds']) in (int,float) and row['seconds']==doc['totalSeconds'] and
+            isinstance(row['output'],str) and len(row['output'])<=16384, 'Wrong audit child execution contract')
+    raw = row['output'].encode(); count = sealed_asset_count(raw,row['outputSha256'])
+    current,current_tree,entries = snapshot(root)
+    objects = {e.path:e.oid for e in entries if e.mode in ('100644','100755')}
+    require((current,current_tree)==(head,tree) and all(objects.get(p)==oid for p,oid in OWNERS.items()), 'Unreviewed asset owner generation')
+    require(READER in objects and Path(__file__).read_bytes().replace(b'\r\n',b'\n')==
+            git(root,'show',head+':'+READER).replace(b'\r\n',b'\n') and
+            not git(root,'status','--porcelain','-z','--untracked-files=all') and
+            all(row.startswith(b'H ') for row in git(root,'ls-files','-v','-z').split(b'\0') if row),
+            'Asset reader or source generation differs from Git')
+    for p in (*OWNERS, READER):
+        require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'), 'Asset owner differs from Git')
+    scripts = json.loads(git(root,'show',head+':package.json'),object_pairs_hook=unique_fields)['scripts']
+    require(scripts['test:guardrails'].split(' && ').count('npm run --silent test:guardrails:shared')==1 and
+            scripts['test:guardrails:shared'].split(' && ').count('npm run --silent audit:asset-versions')==1 and
+            scripts['audit:asset-versions']==' '.join(ARGV) and not any(k in scripts for k in
+                ('preaudit:asset-versions','postaudit:asset-versions','pretest:guardrails','posttest:guardrails','pretest:guardrails:shared','posttest:guardrails:shared')),
+            'Audit command differs')
+    phase = checked_vm_evaluation(raw,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines())
+    require(phase is not None,'Missing exact VM audit marker')
+    return entries,objects,count,phase,dict(auditBinding='OWNED_FRESH_FAST_ASSET_CHILD_V1',logSha256=gate['logSha256'],auditReceiptSha256=pin,timingSha256=timing_pin,
+        auditOutputSha256=row['outputSha256'],ownedRun=run,inputs={**OWNERS,READER:objects[READER]},commandAttestation='BOUND_EXECUTED_ARGV')
+
+
+def enrich_fast_asset(repo, head, path, report, evidence):
+    """Optional invalid/absent audit leaves named outcomes alone; source drift never qualifies."""
+    root = Path(repo).resolve()
+    try:
+        entries,objects,count,phase,binding = _proof(root,head,path,report)
+    except (KeyError,TypeError,AttributeError,ValueError,OSError,RuntimeError,subprocess.CalledProcessError):
+        return evidence
+    env = {k:v for k,v in os.environ.items() if not k.upper().startswith(('GIT_','NODE_'))}
+    unavailable = False
+    try:
+        known = inventory(root,entries,{e.path:dict(mode=e.mode,oid=e.oid) for e in entries})
+        data = json.loads(subprocess.check_output(['node','-e',GRAPH_QUERY],input=canonical(sorted(known)),cwd=root,env=env,timeout=60),object_pairs_hook=unique_fields)
+    except (OSError,subprocess.SubprocessError,UnicodeError,json.JSONDecodeError):
+        unavailable = True
+    require(git(root,'rev-parse','HEAD').strip()==head.encode() and not git(root,'status','--porcelain','-z'), 'Source changed during asset attribution')
+    if unavailable:
+        return dict(evidence,assetManifestVmOnly=dict(scope='SHARED_ASSET_MANIFEST_VM_ONLY',manifestVmEvaluation=phase,
+            assetRelationshipsEstablished=False,**binding))
+    # A contradictory relationship inventory is not an unavailable inventory.
+    return dict(evidence,assetVersionAudit=dict(scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,
+        manifestVmEvaluation=phase,**binding,**checked_relationships(data,known,objects,count)))
+
+
+def matches_current_asset_binding(audit):
+    """Prospective owned child only; do not broaden historical pinned tuples."""
+    raw = Path(__file__).read_bytes().replace(b'\r\n',b'\n')
+    reader = sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+    return (audit.get('inputs')=={**OWNERS,READER:reader} and audit.get('auditBinding')=='OWNED_FRESH_FAST_ASSET_CHILD_V1'
+            and all(isinstance(audit.get(k),str) and HEX.fullmatch(audit[k]) for k in
+                    ('auditReceiptSha256','timingSha256','auditOutputSha256','logSha256'))
+            and isinstance(audit.get('ownedRun'),str) and re.fullmatch(r'affected-[0-9]{8}T[0-9]{12}Z:'+UUID,audit['ownedRun']))

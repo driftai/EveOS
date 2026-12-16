@@ -13,6 +13,7 @@ const {
     stripQuery
 } = require('./runtime-asset-graph');
 
+const ownedAudit = require('./owned-asset-audit-receipt.js');
 const WRITE = process.argv.includes('--write');
 const VERSIONED_EXTENSIONS = new Set(['.js', '.mjs', '.css']);
 const MAX_WRITE_PASSES = 8;
@@ -220,6 +221,7 @@ function main() {
         return 0;
     }
 
+    const receipt = ownedAudit.begin();
     const vm = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' ? [] : null;
     const bootChunks = new Map();
     const { transformed, stale } = calculate((name, bytes, chunk) => {
@@ -246,8 +248,11 @@ function main() {
         console.error('\nRun npm run build:asset-versions, then include the generated references in the commit.');
         return 1;
     }
-    if (vm?.length && vm.length <= 64) console.log('RUNTIME_ASSET_MANIFEST_VM_V1 ' + JSON.stringify(vm));
-    console.log(`RUNTIME_ASSET_VERSIONS_OK (${transformed.size} assets checked)`);
+    const output = [];
+    if (vm?.length && vm.length <= 64) output.push('RUNTIME_ASSET_MANIFEST_VM_V1 ' + JSON.stringify(vm));
+    output.push(`RUNTIME_ASSET_VERSIONS_OK (${transformed.size} assets checked)`);
+    for (const line of output) console.log(line);
+    ownedAudit.finish(receipt, output);
     return 0;
 }
 

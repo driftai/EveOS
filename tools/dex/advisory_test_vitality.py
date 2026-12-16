@@ -50,7 +50,8 @@ def advisory_boot_declaration(view, row, entries):
                 or audit['executions']!=1):
             continue
         inputs=audit.get('inputs')
-        if inputs not in BOUND_AUDITS or any(
+        from current_asset_audit import matches_current_asset_binding
+        if (inputs not in BOUND_AUDITS and not matches_current_asset_binding(audit)) or any(
                 path not in entries or entries[path].mode not in ('100644','100755') or entries[path].oid!=revision
                 for path,revision in inputs.items()):
             continue

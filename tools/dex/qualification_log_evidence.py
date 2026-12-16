@@ -162,6 +162,8 @@ def combined_named_gate(repo, head, path, report):
     dex = gates[labels.index('dex-contracts')]
     evidence = _dex_named_evidence(repo,head,path,dex,witness)
     if not evidence.get('namedDexOutcomes'): return {}
+    from current_asset_audit import enrich_fast_asset
+    evidence = enrich_fast_asset(repo, head, path, report, evidence)
     return dict(evidence,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
                 commandEvidence=witness, combinedNamedReadback=True, releaseQualification=False,
                 statementCoverage=False,wholeClauseCarried=False,
