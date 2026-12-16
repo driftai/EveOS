@@ -369,8 +369,8 @@ _ROLE_READERS = {
     'tools/fixtures/run.py':'5f3aa64e057cbade0895548006e5dad10d599295',
     'tools/fixtures/fixture_catalog_reader.py':'6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8',
     'tools/qualification/eveos_qualification_manifest.py':'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',
-    'tools/qualification/eveos_timed_qualification_execution.py':'520d81764c804a5c63d7f1e15a021264efaf7199',
-    'tools/dex/qualification_evidence.py':'01c01c17436265ede705b51ebd3b455897b63f64',
+    'tools/qualification/eveos_timed_qualification_execution.py':'edb4ac005a428f8506ffbc6835d5590139fdd0c8',
+    'tools/dex/qualification_evidence.py':'4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098',
     'tools/dex/qualification_log_evidence.py':'2efc2e9ab7f6c14b956ecb282f51a69d924b0ec3',
 }
 
