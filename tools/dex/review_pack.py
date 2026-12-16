@@ -108,9 +108,7 @@ def run(repo, ref, ledger_path, selected, cursor, batch_size, out, *, flow_parse
         summary['limits'].append('Direct-suite statement populations are narrower than the Dead Code Clause')
     out = out.resolve()
     require(not out.is_relative_to(repo.resolve()), 'Review pack output must be outside the checkout')
-    out.mkdir(parents=True,exist_ok=False)
-    (out/'observations.jsonl').write_bytes(batches)
-    (out/'summary.json').write_bytes(canonical(summary))
+    publish_packet(out,{'observations.jsonl':batches,'summary.json':canonical(summary)})
     print(f'DEX_REVIEW_PACK proposed={len(rows)} remaining={summary["remaining"]}')
     return summary
 

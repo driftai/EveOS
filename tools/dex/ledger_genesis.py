@@ -136,12 +136,12 @@ def require_continuous_branch_path(repo, row, start, stop, chain, object_at, lab
         obj = object_at(rev,path)
         if (not allow_merges and (rev not in chain or not chain[rev][1])) or not obj or obj[0]!=row['mode']:
             raise ValueError(label+' path history needs explicit lineage review: '+row['id'])
-
 def verify_established_active_paths(repo, base, branches, *, verified_moves=()):
     """Use full path history even when the branch tip still has identical bytes."""
     original = {row['id']:row for row in base['records'] if row['state']=='active'}
     common = base['commit']
     for side,draft in enumerate(branches):
+        if not draft['records']: continue  # A fully replayed side has no endpoint-only work.
         tip = draft['commit']
         changed = set(git(repo,'log','--format=','--name-only','-z','--no-renames','--full-history',
                           '--diff-merges=separate',common+'..'+tip).decode('utf-8').split('\0'))

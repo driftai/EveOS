@@ -14,6 +14,28 @@ import test_dex
 
 
 class ConcurrentDrafts(unittest.TestCase):
+    def test_legacy_path_scan_only_visits_side_with_records(self):
+        from unittest.mock import patch, ANY
+        import ledger_genesis
+        row = dict(id='cell', state='active', path='src/a.py', mode='100644')
+        base = dict(commit='base', records=[row])
+        replayed = dict(commit='replayed', records=[])
+        endpoint = dict(commit='endpoint', records=[row])
+        for sides, expected in (((replayed, endpoint), ['endpoint']),
+                                ((endpoint, replayed), ['endpoint']),
+                                ((replayed, replayed), []),
+                                ((endpoint, dict(endpoint, commit='other')), ['endpoint', 'other'])):
+            with self.subTest(expected=expected), \
+                 patch.object(ledger_genesis, 'git', return_value=b'src/a.py\0') as git, \
+                 patch.object(ledger_genesis, 'require_continuous_branch_path') as check:
+                ledger_genesis.verify_established_active_paths('repo', base, sides)
+                self.assertEqual([call.args[-1] for call in git.call_args_list], ['base..'+tip for tip in expected])
+                self.assertEqual([call.args[:4] for call in check.call_args_list],
+                                 [('repo', row, 'base', tip) for tip in expected])
+                for call in check.call_args_list:
+                    self.assertEqual(call.args[4:], (None, ANY, 'Established active'))
+                    self.assertEqual(call.kwargs, {'allow_merges': True})
+
     def test_same_byte_restoration_discloses_only_bound_scope_presence(self):
         from cohort_admission import compare_history
         from cohort_packet import change_report
