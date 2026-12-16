@@ -20,7 +20,7 @@ OWNERS = {
     'tools/audit/owned-asset-audit-receipt.js': '928bb7f2c3cd3fada23e5a38a7f1fcdf3aba491f',
     'tools/smoke/helpers/quiet_child_suite.js': 'c179923df63830eb4c3c0dadb3fc0b120fa68ff2',
     'tools/smoke/eveos_profile_runner.mjs': '50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
-    'tools/qualification/eveos_timed_qualification_execution.py': 'ba2366f6853a63149965b94d3c7fd4fc9e8a7c63',
+    'tools/qualification/eveos_timed_qualification_execution.py': 'a8a84305aa9d54a096befc44098956930773773a',
     'tools/qualification/eveos_timed_qualification.py': 'ae601c3d6c5fb7e138e30d38191f829b0c475103',
     'tools/qualification/eveos_affected_selection.py': 'e8766ad210e29ec284ef216a8052372f3affdfcd',
     'tools/qualification/eveos_affected_passes.py': '281c9d35ee1e5cb626826cc7f629b52a38c82215',

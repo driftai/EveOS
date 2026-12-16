@@ -144,6 +144,51 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         self.assertIn('RUNTIME_ASSET_VERSIONS_OK',raw)
         self.assertNotIn(b'RUNTIME_ASSET_VERSIONS_OK',self.log.read_bytes())
 
+    def test_owned_runner_inherited_git_environment_and_restoration(self):
+        from tools.qualification import eveos_timed_qualification_execution as execution
+        inherited = dict(GIT_PAGER='cat', GIT_PYTHON_GIT_EXECUTABLE='git', GIT_PYTHON_REFRESH='quiet')
+        base = {k:v for k,v in os.environ.items() if not k.upper().startswith(('GIT_','NODE_','EVEOS_','NPM_'))}
+        hostile = ({'GIT_INDEX_FILE':str(self.root/'.git/index')},
+                   {'GIT_WORK_TREE':str(self.root)}, {'GIT_DIR':str(self.root/'.git')},
+                   {'GIT_OBJECT_DIRECTORY':str(self.root/'.git/objects')})
+        controls = [('clean',{},True),('inherited',inherited,True)]
+        controls += [(key,{key:value},True) for key,value in inherited.items()]
+        controls += [(next(iter(override)),{**inherited,**override},False) for override in hostile]
+        controls.append(('restored',inherited,True))
+        for index,(name,extra,expected) in enumerate(controls):
+            with self.subTest(case=name):
+                parent = self.parent.parent/f'affected-20261216T010204{index:06d}Z'
+                parent.mkdir()
+                with patch.dict(os.environ,{**base,**extra},clear=True), patch.object(execution,'ROOT',self.root):
+                    original = dict(os.environ)
+                    gate = execution.run_gate(dict(label='fast',argv=audit.FAST),parent,
+                        registry=execution.ProcessRegistry(),quiet=True,fresh_nested=True)
+                    self.assertEqual(dict(os.environ),original)
+                self.assertEqual((gate['status'],gate['exitCode']),('PASS',0))
+                self.assertIn('commandEvidence',gate)
+                self.assertIn('smoke-profile-fast',{r['name'] for r in gate['nestedReports']})
+                owned = [r for r in gate['nestedReports'] if r['name']==audit.NAME]
+                self.assertEqual(len(owned),int(expected))
+                report = deepcopy(self.report); report['gates'] = [gate]
+                result = audit.enrich_fast_asset(self.root,self.head,parent/'report.json',report,self.named)
+                self.assertEqual(result['namedDexOutcomes'],self.named['namedDexOutcomes'])
+                self.assertNotIn('assetManifestVmOnly',result)
+                self.assertEqual('assetVersionAudit' in result,expected)
+                if expected:
+                    receipt = result['assetVersionAudit']
+                    self.assertGreater(receipt['checked'],0)
+                    self.assertEqual(receipt['ownedRun'],gate['commandEvidence']['ownedRun'])
+        # Outside the exact owned fresh FAST invocation, inherited settings are not scrubbed.
+        import sys
+        parent = self.parent.parent/'environment-scope-control'; parent.mkdir()
+        with patch.dict(os.environ,{**base,**inherited},clear=True), patch.object(execution,'ROOT',self.root):
+            gate = execution.run_gate(dict(label='fast',argv=[sys.executable,'-c',
+                'import os; print(os.environ.get("GIT_PAGER"),os.environ.get("GIT_PYTHON_GIT_EXECUTABLE"),os.environ.get("GIT_PYTHON_REFRESH"))']),
+                parent,registry=execution.ProcessRegistry(),quiet=True,fresh_nested=True)
+        self.assertEqual(gate['status'],'PASS')
+        self.assertNotIn('commandEvidence',gate)
+        self.assertEqual((parent/'fast.log').read_text().strip(),'cat git quiet')
+
     def test_unavailable_inventory_and_restoration(self):
         self.healthy()
         with patch.object(audit,'inventory',side_effect=OSError('optional inventory unavailable')):

@@ -29,11 +29,9 @@ NESTED_REPORT_MAX_BYTES = 2 * 1024 * 1024
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
-
 def clock(seconds):
     seconds = max(0, round(seconds))
     return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'
-
 
 def say(*values):
     line = ' '.join(map(str, values))
@@ -43,7 +41,6 @@ def say(*values):
         except UnicodeEncodeError as error:
             escaped = line.encode(error.encoding, 'backslashreplace').decode(error.encoding)
             print(escaped, flush=True)
-
 
 class ResourceCoordinator:
     def __init__(self): self.active = {}
@@ -242,6 +239,9 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
                 raise OSError('redirected child report directory')
             run_id = evidence.name + ':' + str(uuid4())
             environment['EVEOS_EVENT_BUS_OWNED_RUN'] = run_id
+            # Only inert inherited Git presentation/GitPython settings; retain all source overrides.
+            for key in list(environment):
+                if key.upper() in ('GIT_PAGER','GIT_PYTHON_GIT_EXECUTABLE','GIT_PYTHON_REFRESH'): environment.pop(key)
             fast_witness = dict(logicalArgv=argv, freshSmokes=True, ownedRun=run_id)
         except OSError:
             environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
