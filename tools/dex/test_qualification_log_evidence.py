@@ -338,3 +338,78 @@ class FixtureLogEvaluatorContinuity(unittest.TestCase):
             read.assert_not_called()
         unknown,=native_contract_changes(before,after)['observations']
         self.assertEqual(unknown['state'],'FRESH_OBSERVATION_EVIDENCE_READER_UNVERIFIED')
+
+
+class ExplicitCombinedNamedReadback(unittest.TestCase):
+    def test_historical_plan_never_runs_when_trusted_owner_is_missing_or_differs(self):
+        from tempfile import TemporaryDirectory
+        from qualification_log_evidence import trusted_historical_affected_plan
+        with TemporaryDirectory() as folder, patch('snapshot.git',return_value=b'historical') as read:
+            installed=Path(folder).resolve()
+            root=installed/'historical-checkout'
+            executable='trusted-python'
+            from unittest.mock import Mock
+            plan=Mock()
+            check=lambda: trusted_historical_affected_plan(installed,root,'1'*40,'2'*40,{},plan,executable)
+            with self.assertRaises(FileNotFoundError):
+                check()
+            owner=installed/'package.json'
+            owner.write_bytes(b'changed installed package')
+            self.assertEqual(check(),{})
+            read.assert_called_once_with(root,'show','1'*40+':package.json')
+            plan.assert_not_called()
+
+    def test_combined_readback_projects_only_verified_named_engineering_evidence(self):
+        from named_unittest_evidence import verify_retained_named_run
+        from qualification_evidence import parse_report
+
+        head, tree = '1'*40, '2'*40
+        path = Path('report.json')
+        view = SimpleNamespace(repo=Path('.'),commit=head,tree=tree)
+        ran = dict(status='PASS',execution='executed',exitCode=0)
+        fast, dex, worker = [dict(ran,gate=label) for label in ('fast','dex-contracts','nexus-index-worker-parity')]
+        manifest = canonical(dict(gates=[dict(id=name,script=name,legacyScript=name) for name in ('fast','nexus-index-worker-parity','release')]))
+        report = dict(schema='eveos.timed-qualification.v3',profile='affected',status='PASS',
+                      inputSourceStable=True, releaseEligible=False, qualificationScope='partial',
+                      dependencyClosureComplete=True, expectedGates=3,observedGates=3,executedChecks=3,reusedChecks=0,
+                      inputSourceMaterial=dict(head=head,tree=tree,status=[],workingChanges={}),
+                      metadata=dict(changedFiles=['tools/dex/snapshot.py']), gates=[fast,dex,worker],
+                      skippedChecks=[dict(gate='release',reason='not selected by affected profile')])
+        named=dict(namedDexOutcomes=dict(scope='SEALED_NAMED_DEX_OUTCOMES'))
+        witness=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION')
+        with (patch('qualification_evidence.git',return_value=manifest),
+              patch('snapshot.git',return_value=manifest),
+              patch('role_obligations.affected_dex_command',return_value=witness) as selection,
+              patch('named_unittest_evidence._dex_named_evidence',return_value=named) as read,
+              patch('qualification_evidence.read_bounded') as artifact):
+            def explicit(doc):
+                data=canonical(doc)
+                artifact.return_value=data
+                return verify_retained_named_run(view,(path,sha(data)))
+
+            engineering={}
+            parse_report(view.repo,dict(commit=head,tree=tree),canonical(report),engineering=engineering,report_path=path)
+            self.assertEqual(engineering[sha(canonical(report))]['namedDexOutcomes'],named['namedDexOutcomes'])
+            self.assertFalse(engineering[sha(canonical(report))]['wholeClauseCarried'])
+            selection.reset_mock()
+            read.reset_mock()
+            result=explicit(report)
+            self.assertTrue(result['combinedNamedReadback'])
+            self.assertFalse(result['releaseQualification'])
+            read.assert_called_once_with(view.repo,head,path,dex,witness)
+            for change in (dict(gates=[fast,dex,dex]),dict(gates=[fast,dex,dict(worker,execution='reused')]),
+                           dict(gates=[fast,dex,dict(worker,status='FAIL')]),dict(reusedChecks=False),
+                           dict(skippedChecks=[]),dict(dependencyClosureComplete=False)):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError,'no verified exact named'):
+                    explicit(dict(report,**change))
+            read.assert_called_once()
+            selection.return_value=dict(selectionAttestation='CONTRADICTED_AFFECTED_SELECTION')
+            with self.assertRaisesRegex(ValueError,'no verified exact named'):
+                explicit(dict(report,gates=[dex,fast,worker]))
+            read.assert_called_once()
+            selection.return_value=witness
+            read.return_value={}
+            with self.assertRaisesRegex(ValueError,'no verified exact named'):
+                explicit(report)
+            with self.assertRaisesRegex(ValueError,'incomplete or stale'):
+                explicit(dict(report,inputSourceMaterial=dict(report['inputSourceMaterial'],head='f'*40)))

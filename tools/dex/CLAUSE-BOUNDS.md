@@ -119,3 +119,65 @@ read-only review, not a test qualification or whole decision.
 ### Written declaration callable projection
 
 Ordinary declaration peer review reports cross-declaration nested callable syntax candidates using the same exact written route replay and committed UTF-16 occurrence verifier. Counts are reported candidates, not measured definitions; displayed sites are bounded and individually verified. Omitted groups remain unreviewed, and no semantic equivalence, extraction safety, runtime execution or clause closure is inferred. The finite Library/Nexus runtime successor requires the exact combined stamped page and all four changed chunks. Historical page authority remains unchanged.
+
+## Governed subject continuity
+
+Ordinary advisory comparison now separates native fixture member identity,
+exact input/effect bindings and recorded receipt changes from aggregate counts.
+For `direct-fixture-results` and `native-qualification-contract`, a same-count
+member replacement is an explicit subject change. Missing/duplicate member
+rows or unsupported bindings are unresolved; other measurement populations
+retain their existing count-only boundary. No comparison carries qualification,
+independent decisions, health or admission.
+
+The ordinary Test Vitality producer and native semantic population evaluator
+also bind one written effect for `tools/dex/test_clause_evidence.py`: the exact
+cross-cell coverage-loss case. Its persistent cell, exact entry, governing
+mechanism, dependency objects and absent inputs identify the bounded subject.
+The native evaluator reconstructs the binding, refuses producer-supplied
+verdicts for it and preserves UNKNOWN pending independent effect attribution
+and actual sensitivity evidence. Ordinary advisory inspection reports any
+existing exact named-case receipt separately; a passing case name is not proof
+of effect protection. Same-byte dependency restoration does not renew a
+historical observation. Other cases and the full effectiveness denominator
+remain open. The new maintained suite runs under normal DEX discovery.
+
+### Detached governed-effect control readback
+
+The ordinary `advisory-cell --qualification-run REPORT SHA256` also accepts a
+pinned `eveos.dex.governed-effect-control-reference.v1` JSON reference. This
+selects evidence, not a feature flag. It binds one exact scorecard, ledger pin,
+Git snapshot, cell and written-effect dependency digest to the existing named
+qualification reader and a healthy/identity-only alteration/restoration log
+triplet. The exact case must have a verified retained PASS; the control edit
+and maintained assertion are reconstructed from Git. Wrong or incomplete
+inputs are refused, including same-byte successor snapshots. The result is
+recorded bounded sensitivity only: the standalone control logs do not attest
+the native invocation/environment, independent approval is absent, the native
+governed effect remains UNKNOWN, and no historical qualification or decision
+carries. Ordinary report-only inputs retain their existing semantics. No cohort,
+review, Store or registry record is modified by this readback.
+
+For a detached governed control reference targeting another checkout, the named
+receipt is reopened by the existing historical receipt owner in an isolated
+Python process at that exact clean checkout root. The installed source, HEAD,
+tree, native selector attestation, index binding, report, logs and sidecar must
+still verify. The successor does not substitute its own selector for the historical
+owner. The response is bound again to the requested commit, tree and report pin;
+case correspondence and detached-control checks remain in the advisory reader.
+No fallback to an unverified receipt, no historical checkout modification, and no
+substitute for the original pinned Scorecard. Ordinary report-only semantics are
+unchanged.
+
+Cross-root execution is a separate caller authorization, not evidence validity.
+By default a foreign checkout is not executed. A trusted caller may set the
+process-scoped `EVEOS_DEX_HISTORICAL_EXECUTOR` JSON object with exactly `root`
+(canonical absolute authorized checkout path), `commit` and `tree` (exact Git
+object IDs independently approved for execution). The selected repository and
+revision must match all three; the receipt, detached reference, Scorecard and
+`--repo` cannot grant execution. The grant is not passed to the child. All
+original exact-root, clean HEAD/index, selector and receipt checks still apply.
+Only grant to an already trusted checkout and its installed environment; this
+is not a sandbox or a safety judgment about arbitrary repository code. The
+installed reader's own historical verification and ordinary report-only reads
+retain their previous behavior. Clear the grant after the authorized invocation.

@@ -10,14 +10,12 @@ TOKEN = re.compile(r'[A-Za-z0-9_./:@=+-]+')
 SCRIPT = re.compile(r'[A-Za-z0-9_.:-]+')
 NODE_TEST_REPORTERS = {'--test-reporter=tap', '--test-reporter=spec', '--test-reporter=dot'}
 
-
 def no_duplicates(pairs):
     obj = {}
     for k, v in pairs:
         require(k not in obj, 'Duplicate JSON key in manifest')
         obj[k] = v
     return obj
-
 
 def explicit_targets(command):
     """Only simple literal && chains; complex shell syntax is unknown."""
@@ -57,7 +55,6 @@ def explicit_targets(command):
                 targets.append((ordinal, runtime, p.as_posix()))
     return targets
 
-
 def registrations(raw, manifest, bypath):
     data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=no_duplicates)
     scripts = data.get('scripts', {})
@@ -87,7 +84,6 @@ def registrations(raw, manifest, bypath):
     unique = {r['fingerprint']: r for r in output}
     stats['explicitRegistrations'] = len(unique)
     return sorted(unique.values(), key=lambda r: r['fingerprint']), stats
-
 
 def command_roles(repo, entries, graph):
     manifest = next((entry for entry in entries if entry.path=='package.json'),None)
@@ -138,7 +134,6 @@ OPERATOR_SCRIPT=re.compile(r'\./tools/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1')
 OPERATOR_FLAG=re.compile(r'-[A-Za-z][A-Za-z0-9]*')
 OPERATOR_VALUE=re.compile(r'(?:<[A-Za-z0-9][A-Za-z0-9_.-]*>|[A-Za-z0-9][A-Za-z0-9_./-]*)')
 
-
 def operator_invocations(lines, target, link_lines):
     """Recognize only direct written PowerShell recipes, not parameter validity or use."""
     from documentation_observations import ATX, document_lines
@@ -158,7 +153,6 @@ def operator_invocations(lines, target, link_lines):
                and not any(ATX.match(item) for item in lines[point:number-1])]
         if links:
             yield dict(commandLine=number,linkLine=max(links),writtenOptions=[flag[1:] for flag in flags])
-
 
 def documented_operator_uses(repo, entries, documents, *, selected=None):
     from documentation_observations import CAP, link_destinations, resolve_destination
@@ -187,7 +181,6 @@ def documented_operator_uses(repo, entries, documents, *, selected=None):
                 result[target.path].append(dict(state='DOCUMENTED_OPERATOR_INVOCATION',guide=guide.path,
                     guideRevision=guide.oid,path=target.path,revision=target.oid,**command))
     return dict(result)
-
 
 def recorded_affected_dex_gate(report):
     """Read the narrow DEX-only engineering gate result without expanding registered evidence."""
@@ -231,12 +224,10 @@ def recorded_affected_dex_gate(report):
                 commandAttestation='NOT_RECORDED_BY_THIS_REPORT',releaseQualification=False,
                 statementCoverage=False,wholeClauseCarried=False)
 
-
 def affected_dex_command(repo, head, report):
     """Verify recorded logical argv and direct selector provenance, not coverage or authority."""
     import os
     from subprocess import CalledProcessError
-
     gate=next(row for row in report['gates'] if row['gate']=='dex-contracts')
     command=gate.get('commandEvidence')
     if not isinstance(command,dict):
@@ -266,38 +257,32 @@ def affected_dex_command(repo, head, report):
         return None
     witness=dict(logicalArgv=argv,verifiedParserSha256=digest,comparisonBaseCommit=base,selectorRevision=selector)
     return dict(witness,selectionAttestation=affected_dex_selection(repo,head,report,witness))
-
-
 AFFECTED_PLAN_ENTRY='tools/qualification/eveos_timed_qualification.py'
-
-
-def affected_dex_selection(repo, head, report, command):
+def affected_dex_selection(repo, head, report, command, *, fast_command=None):
     """Replay the installed exact plan only; never execute a gate or assume historical parity."""
     import os
+    import re
     import sys
     from subprocess import PIPE, SubprocessError, run
-
     unknown='UNVERIFIED_AFFECTED_SELECTION'
     root=Path(__file__).resolve().parents[2]
-    if not command or repo.resolve()!=root:
-        return unknown
+    if not command: return unknown
+    original=repo.resolve()
     base=command['comparisonBaseCommit']
     index=report['inputSourceMaterial'].get('indexSha256')
     sources=(AFFECTED_PLAN_ENTRY,'tools/qualification/eveos_affected_selection.py')
     def anchored():
-        return (git(root,'rev-parse','HEAD').strip()==head.encode()
-                and not git(root,'status','--porcelain=v1','-z','--untracked-files=all','--no-renames')
-                and sha(git(root,'ls-files','--stage','-z'))==index
-                and all((root/rel).read_bytes().replace(b'\r\n',b'\n')==git(root,'show',head+':'+rel).replace(b'\r\n',b'\n')
+        return (git(original,'rev-parse','HEAD').strip()==head.encode()
+                and not git(original,'status','--porcelain=v1','-z','--untracked-files=all','--no-renames')
+                and sha(git(original,'ls-files','--stage','-z'))==index
+                and all((original/rel).read_bytes().replace(b'\r\n',b'\n')==git(original,'show',head+':'+rel).replace(b'\r\n',b'\n')
                         for rel in sources))
-
     try:
         if not anchored():
             return unknown
         env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
-        result=run([sys.executable,'-E','-s','-B',str(root/AFFECTED_PLAN_ENTRY),'--profile','affected','--base',base,'--plan'],
-                   cwd=root,env=env,stdout=PIPE,stderr=PIPE,check=True,timeout=30)
-        plan=json.loads(result.stdout)
+        from qualification_log_evidence import read_affected_plan
+        plan=read_affected_plan(root,original,head,base,env,run,sys.executable)
         if not anchored():
             return unknown
         metadata=plan['metadata']
@@ -306,16 +291,36 @@ def affected_dex_selection(repo, head, report, command):
         reported=[(g['gate'],g.get('dependencies'),g.get('category'),g.get('resources')) for g in report['gates']]
         if (plan['profile']!='affected' or planned!=reported
                 or any(g['argv']!=[sys.executable,*command['logicalArgv'][1:]] for g in plan['gates'] if g['label']=='dex-contracts')
-                or ('commandEvidence' in report['gates'][0] and report['gates'][0]['commandEvidence']!={'logicalArgv':plan['gates'][0].get('argv')})
                 or any(metadata[k]!=report['metadata'][k] for k in keys)):
+            return 'CONTRADICTED_AFFECTED_SELECTION'
+        # The new fast launch witness is not a DEX argv-only command. Validate
+        # it by its own selected gate; old reports need no new attestation.
+        exact_fast=['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
+        fast_attested=False
+        for i,(spec,row) in enumerate(zip(plan['gates'],report['gates'])):
+            if spec['label']=='fast':
+                if 'commandEvidence' not in row:
+                    continue
+                evidence=row['commandEvidence']
+                if evidence=={'logicalArgv':spec['argv']}:
+                    continue  # legacy argv-only witness, never fresh case credit
+                if (not isinstance(evidence,dict) or set(evidence)!={'logicalArgv','freshSmokes','ownedRun'}
+                        or spec['argv']!=exact_fast or evidence['logicalArgv']!=spec['argv']
+                        or row.get('qualificationNpmScript','missing') is not None
+                        or evidence['freshSmokes'] is not True
+                        or not isinstance(evidence['ownedRun'],str)
+                        or not re.fullmatch(r'affected-[0-9]{8}T[0-9]{12}Z:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',evidence['ownedRun'])):
+                    return 'CONTRADICTED_AFFECTED_SELECTION'
+                fast_attested=True
+            elif i==0 and 'commandEvidence' in row and row['commandEvidence']!={'logicalArgv':spec.get('argv')}:
+                return 'CONTRADICTED_AFFECTED_SELECTION'
+        if fast_command is not None and (fast_command!=exact_fast or not fast_attested
+                or [g['argv'] for g in plan['gates'] if g['label']=='fast']!=[fast_command]):
             return 'CONTRADICTED_AFFECTED_SELECTION'
     except (KeyError, OSError, SubprocessError, TypeError, ValueError):
         return unknown
     return 'VERIFIED_AFFECTED_SELECTION'
-
 QUALIFICATION_TRAVERSAL='tools/qualification/eveos_qualification_manifest.py'
-
-
 def verified_qualification_traversal(repo, regular, *, member='transitive_inventory', owner=QUALIFICATION_TRAVERSAL):
     from types import ModuleType
     from subprocess import CalledProcessError
@@ -335,8 +340,6 @@ def verified_qualification_traversal(repo, regular, *, member='transitive_invent
     module.__file__=str(path)
     exec(compile(local,str(path),'exec'),module.__dict__)
     return getattr(module,member,None)
-
-
 def fixture_gate_command(command, entry, name, capture_allowed):
     if not isinstance(command,str) or (targets:=explicit_targets(command)) is None:
         return None
@@ -348,7 +351,6 @@ def fixture_gate_command(command, entry, name, capture_allowed):
             if tokens[0] in ('python','python3') and tokens[1:] in ([CAPTURE,name,entry],['-B',CAPTURE,name,entry]):
                 return 'literal-capture-entry'
     return None
-
 def declared_file_uses(repo, commit, entries):
     """Bound literal qualification obligations; never schedule or claim execution."""
     regular={entry.path:entry.oid for entry in entries if entry.mode in ('100644','100755')}
@@ -408,8 +410,6 @@ def declared_file_uses(repo, commit, entries):
                     state='REGISTERED_NOT_EXECUTION',gateCommands=matches,bindings=pins,
                     **({'gateCommandTrails':trails} if trails else {})))
     return dict(uses)
-
-
 def review_cell_file_use(view,cid,limit):
     from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
     from manifest_observations import POLICY, asset_use_candidates, inventory

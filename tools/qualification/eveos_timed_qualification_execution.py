@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from uuid import uuid4
 
 if __package__:
     from .eveos_qualification_manifest import parse_qualification_json
@@ -90,7 +91,30 @@ class ProcessRegistry:
             self.terminate(process)
 
 
-def nested_reports(directory):
+def _event_bus_case_report(data, filename):
+    """Validate this smoke's actual assertion rows, not quiet-child timing or browser coverage."""
+    if (not re.fullmatch(r'scraper-event-bus-boot-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json', filename)
+            or data.get('name') != 'scraper-event-bus-boot'):
+        return False
+    cases, status, ok = data.get('cases'), data.get('status'), data.get('ok')
+    active = data.get('activeFallback')
+    order = ('normal', 'emergency')
+    if (not isinstance(cases, list) or len(cases) > 2 or type(ok) is not bool
+            or 'activeFallback' not in data or active not in (None, *order[max(0,len(cases)-1):len(cases)+1])):
+        return False
+    for fallback, case in zip(order, cases):
+        if (not isinstance(case, dict) or set(case) != {'fallback','preservedListeners','aliases','errors'}
+                or case['fallback'] != fallback or case['preservedListeners'] is not True
+                or case['aliases'] is not True or type(case['errors']) is not int or case['errors'] != 0):
+            return False
+    if status == 'PASS':
+        return ok and len(cases) == 2 and active is None and 'error' not in data
+    if status == 'FAIL':
+        return not ok and isinstance(data.get('error'), str) and bool(data['error'])
+    return status == 'INCOMPLETE' and not ok and 'error' not in data and len(cases) < 2
+
+
+def nested_reports(directory, *, case_reports=None):
     # The gate owns this directory. Shared standalone latest.json is not evidence of membership.
     reports, directory = [], directory.absolute()
     try:
@@ -114,6 +138,12 @@ def nested_reports(directory):
                 reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
                                 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(),
                                 'totalSeconds': data.get('totalSeconds'), 'results': rows})
+            elif (case_reports is not None and isinstance(data, dict)
+                  and data.get('schema') == 'eveos.scraper-event-bus-cases.v1'
+                  and _event_bus_case_report(data, path.name)):
+                case_reports.append({'path': str(path.relative_to(ROOT)), 'bytes': len(raw),
+                                     'sha256': hashlib.sha256(raw).hexdigest(),
+                                     **{key: data[key] for key in ('schema','name','status','ok','activeFallback','cases')}})
         except (OSError, RuntimeError, ValueError):
             continue
     return reports
@@ -200,6 +230,21 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
         npm_script = next((argument for argument in argv[argv.index('run')+1:] if not argument.startswith('-')),None)
     if fresh_nested:
         environment['EVEOS_REQUIRE_FRESH_SMOKES']='1'
+    environment.pop('EVEOS_EVENT_BUS_OWNED_RUN', None)
+    fast_witness = None
+    if (label == 'fast' and argv == ['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
+            and fresh_nested and environment.get('EVEOS_REQUIRE_FRESH_SMOKES') == '1'
+            and not any(value for key,value in environment.items() if key.upper() in
+                        ('NODE_OPTIONS','NODE_PATH','NPM_CONFIG_SCRIPT_SHELL','NPM_CONFIG_NODE_OPTIONS'))):
+        try:
+            owned_nested.mkdir(exist_ok=False)
+            if owned_nested.resolve() != owned_nested:
+                raise OSError('redirected child report directory')
+            run_id = evidence.name + ':' + str(uuid4())
+            environment['EVEOS_EVENT_BUS_OWNED_RUN'] = run_id
+            fast_witness = dict(logicalArgv=argv, freshSmokes=True, ownedRun=run_id)
+        except OSError:
+            environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
     root = environment.pop('EVEOS_DEX_CAPTURE_DIR',None)
     if root and expected_captures:
         capture_root=Path(root).resolve(strict=True)
@@ -264,6 +309,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
                 if captured and captured[1] in expected_captures:
                     captures.add(captured.groups())
     status = 'PASS' if exit_code == 0 else 'FAIL'
+    case_reports = []
     result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
               'resources': spec.get('resources', []), 'category': spec.get('category'),
               'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
@@ -271,11 +317,15 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
               'phaseSeconds': {'processLaunch': round(launched_at-started, 4),
                                'processExecution': round(ended-launched_at, 4)},
               'retryMentions': retries, 'timeoutMentions': timeouts,
-              'nestedReports': nested_reports(owned_nested),
+              'nestedReports': nested_reports(owned_nested, case_reports=case_reports),
               'qualificationObservationMarkers': sorted(qualification_observations),
               'qualificationNpmScript': npm_script,
               'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
               'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
+    if case_reports:
+        result['nestedCaseReports'] = case_reports
+    if fast_witness is not None:
+        result['commandEvidence'] = fast_witness
     if label=='guardrails' and argv==['npm.cmd' if os.name=='nt' else 'npm','run','--silent','test:guardrails:shared']:
         result['commandEvidence']={'logicalArgv':argv}
     if label == 'dex-contracts' and parser_witness and (named_command or
@@ -303,7 +353,6 @@ def validate_gate_graph(gates):
                 indegree[name] -= 1
                 if indegree[name] == 0: ready.append(name)
     if visited != len(gates): raise ValueError('qualification dependency cycle detected')
-
 
 def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate,
             quiet=False, stop_on_failure=True, wall_deadline=None):

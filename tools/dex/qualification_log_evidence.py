@@ -130,3 +130,277 @@ def affected_log_comparator(repo, earlier, current):
             state, check = 'SAME_INPUTS', 'EXACT_AFFECTED_LOG_READER_UNCHANGED'
         return state, dict(affectedLogReaderCheck=check, priorAffectedLogReader=old, affectedLogReader=new)
     return compare
+
+
+def combined_named_gate(repo, head, path, report):
+    """Verify only the named DEX leaf of a complete fresh cumulative plan."""
+    import json
+    from cell_review import unique_fields
+    from snapshot import git
+    from named_unittest_evidence import _dex_named_evidence
+    from cohort_packet import RELEASE_MANIFEST
+    from role_obligations import affected_dex_command
+    gates = report['gates']
+    labels, meta = [g.get('gate') for g in gates], report.get('metadata')
+    counts = tuple(report.get(k) for k in ('expectedGates','observedGates','executedChecks','reusedChecks'))
+    if (tuple(report.get(k) for k in ('profile','status','qualificationScope')) != ('affected','PASS','partial')
+            or report.get('releaseEligible') is not False or report.get('dependencyClosureComplete') is not True
+            or not isinstance(meta,dict) or not isinstance(meta.get('changedFiles'),list)
+            or not all(isinstance(p,str) for p in meta['changedFiles'])
+            or not (3 <= len(gates) <= 32 or labels==['fast','dex-contracts'])
+            or any(type(n) is not int for n in counts)
+            or counts != (len(gates),len(gates),len(gates),0) or labels.count('dex-contracts') != 1
+            or not all(isinstance(label,str) for label in labels) or len(set(labels)) != len(labels)
+            or any((g.get('status'),g.get('execution')) != ('PASS','executed')
+                   or type(g.get('exitCode')) is not int or g['exitCode'] != 0 for g in gates)):
+        return {}
+    manifest = json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'),object_pairs_hook=unique_fields)
+    skipped = [dict(gate=g['id'],reason='not selected by affected profile') for g in manifest['gates'] if g['id'] not in labels]
+    if report.get('skippedChecks') != skipped: return {}
+    witness = affected_dex_command(repo,head,report)
+    if not witness or witness['selectionAttestation'] != 'VERIFIED_AFFECTED_SELECTION': return {}
+    dex = gates[labels.index('dex-contracts')]
+    evidence = _dex_named_evidence(repo,head,path,dex,witness)
+    if not evidence.get('namedDexOutcomes'): return {}
+    return dict(evidence,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',
+                commandEvidence=witness, combinedNamedReadback=True, releaseQualification=False,
+                statementCoverage=False,wholeClauseCarried=False,
+                commit=head,tree=report['inputSourceMaterial']['tree'])
+
+
+def collect_engineering(repo,head,tree,report_path,report,pin,engineering):
+    from advisory_search import recorded_affected_index_gate
+    from role_obligations import affected_dex_command, recorded_affected_dex_gate
+    if outcome:=recorded_affected_dex_gate(report):
+        if any('commandEvidence' in gate for gate in report['gates'] if gate['gate']=='dex-contracts'):
+            witness=affected_dex_command(repo,head,report)
+            outcome['commandAttestation']='BOUND_RECORDED_LOGICAL_COMMAND' if witness else 'UNVERIFIED_REPORT_COMMAND'
+            if witness:
+                outcome['commandEvidence']=witness
+                if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
+                    from named_unittest_evidence import report_named_evidence
+                    outcome.update(report_named_evidence(repo, head, report_path, report['gates'], witness))
+        engineering[pin]=dict(outcome,commit=head,tree=tree)
+    elif report_path:
+        outcome=recorded_affected_index_gate(repo,head,report,report_path)
+        if not outcome:
+            outcome=combined_named_gate(repo,head,report_path,report)
+        if outcome:
+            engineering[pin]=dict(outcome,commit=head,tree=tree)
+
+    if report_path and any(g.get('nestedCaseReports') for g in report['gates']):
+        witness=event_bus_case_readback(repo,head,tree,report,report_path)
+        if witness:
+            result=engineering.setdefault(pin,dict(scope='RECORDED_AFFECTED_EVENT_BUS_CASES_ONLY',
+                gate='fast',recordedOutcome='EXECUTED_PASS',commit=head,tree=tree,
+                releaseQualification=False,statementCoverage=False,wholeClauseCarried=False))
+            result['eventBusCaseReceipt']=dict(witness,reportPath=Path(report_path).absolute().relative_to(Path(repo).resolve()).as_posix())
+
+# Keep the prior same-checkout CLI and give the explicit historical checkout a
+# plan-only back end using installed sources. A divergent owner abstains.
+def trusted_historical_affected_plan(installed, original, head, base, env, run, executable):
+    import json
+    from snapshot import git
+    from subprocess import PIPE
+
+    owners=('package.json','tools/qualification/eveos_qualification_manifest.v3.json',
+            'tools/qualification/eveos_timed_qualification.py',
+            'tools/qualification/eveos_qualification_manifest.py',
+            'tools/qualification/eveos_affected_selection.py',
+            'tools/qualification/eveos_affected_passes.py',
+            'tools/qualification/eveos_timed_qualification_execution.py',
+            'tools/qualification/eveos_named_unittest.py',
+            'tools/fixtures/fixture_catalog_reader.py','tools/fixtures/catalog.json',
+            'tools/fixtures/storage/store-scripts.json',
+            'tools/fixtures/storage/eveos_storage_fixture_inputs.py',
+            'tools/smoke/eveos_profile_runner.mjs','tools/smoke/helpers/quiet_child_suite.js')
+    def identical():
+        for rel in owners:
+            path=installed/rel
+            if path.resolve(strict=True)!=path or not path.is_file():
+                return False
+            if path.read_bytes().replace(b'\r\n',b'\n')!=git(original,'show',head+':'+rel).replace(b'\r\n',b'\n'):
+                return False
+        return True
+    if any(env.get(key) for key in ("NODE_OPTIONS","NODE_PATH")) or not identical():
+        return {}
+    script='''
+from pathlib import Path
+import json,sys
+installed,original,base=sys.argv[1:]
+sys.path.insert(0,str(Path(installed)/"tools/qualification"))
+from eveos_timed_qualification import affected_plan, validate_gate_graph, validate_manifest
+from eveos_qualification_manifest import DASHBOARD_HYDRATION_TESTS
+installed,original=Path(installed),Path(original)
+for _,_,entry,_,_ in DASHBOARD_HYDRATION_TESTS:
+    if (installed/entry).is_file()!=(original/entry).is_file():
+        raise ValueError("Dashboard gate population differs")
+validate_manifest()
+gates,metadata=affected_plan(base,root=original)
+validate_gate_graph(gates)
+print(json.dumps(dict(profile="affected",gates=gates,metadata=metadata)))
+'''
+    result=run([executable,'-I','-B','-c',script,str(installed),str(original),base],cwd=installed,
+               env=env,stdout=PIPE,stderr=PIPE,check=True,timeout=30)
+    return json.loads(result.stdout) if identical() else {}
+
+def read_affected_plan(installed, original, head, base, env, run, executable):
+    if installed!=original:
+        return trusted_historical_affected_plan(installed,original,head,base,env,run,executable)
+    import json
+    from role_obligations import AFFECTED_PLAN_ENTRY
+    from subprocess import PIPE
+    result=run([executable,'-E','-s','-B',str(installed/AFFECTED_PLAN_ENTRY),'--profile','affected','--base',base,'--plan'],
+               cwd=installed,env=env,stdout=PIPE,stderr=PIPE,check=True,timeout=30)
+    return json.loads(result.stdout)
+
+# This receipt is an exact two-case smoke, not a marker/capture or coverage registry.
+EVENT_BUS_ENTRY = 'tools/smoke/scraper_event_bus_boot_browser_smoke.mjs'
+EVENT_BUS_ARGV = ['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
+EVENT_BUS_STAGES = ('test:guardrails','smoke:regressions','smoke:capability-surfaces:release',
+                    'smoke:capability-behavior','smoke:local-moe','smoke:agent-nexus',
+                    'smoke:nexus-browser','smoke:watchfusion')
+EVENT_BUS_PINS = {
+    EVENT_BUS_ENTRY:'0e835e8abd58f5a4192eb0102971ce83dd639f13',
+    EVENT_BUS_ARGV[1]:'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
+    'tools/qualification/eveos_timed_qualification_execution.py':'ba2366f6853a63149965b94d3c7fd4fc9e8a7c63',
+    'tools/smoke/helpers/quiet_child_suite.js':'c179923df63830eb4c3c0dadb3fc0b120fa68ff2',
+    'js/config/manifest/scripts.parts/11-scraper.core.js':'97c54e476d4aab8e65edbde40e8cd3324582e094',
+    'js/config/manifest/scripts.parts/11-scraper.search.js':'cdc5b33b58414b324cb4487b973ce5c1af64c79c',
+    'js/modules/features/scraper/core/emergency-fallbacks/components/ef-core.js':'fd678abbd9675c3bcbbcd95c530e5a47a99d5fea',
+    'js/modules/features/scraper/core/global-fix-components/core.js':'3d5444085cb4c5a6f1d38a8872bde8da0780fe30',
+    'js/modules/features/scraper/discovery/wikipedia-internal/wd-core.js':'a70a0d56cd529387aaedeea1720835a3cad49e97',
+    'js/modules/features/scraper/utils/event-bus.js':'442e5ba7aeb0d413d243943f6a8a6a111cf4c017',
+}
+EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualification_evidence.py',
+                     'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py',
+                     'tools/dex/cohort_populations.py','tools/dex/producer_methods.py',
+                     'tools/qualification/eveos_qualification_manifest.py',
+                     'tools/qualification/eveos_timed_qualification.py','tools/qualification/eveos_affected_selection.py',
+                     'tools/qualification/eveos_affected_passes.py','tools/qualification/eveos_named_unittest.py',
+                     'tools/fixtures/fixture_catalog_reader.py','tools/fixtures/storage/eveos_storage_fixture_inputs.py')
+_EVENT_BUS_UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+
+
+def event_bus_case_readback(repo, head, tree, report, report_path):
+    """Verify only this prospective scoped fast receipt; absence is never a passing claim."""
+    import json
+    from math import isfinite
+    from subprocess import CalledProcessError
+    from cell_review import canonical, unique_fields
+    from snapshot import git
+    from role_obligations import affected_dex_selection, explicit_targets, verified_qualification_traversal
+
+    try:
+        root = Path(repo).resolve()
+        path = Path(report_path).absolute()
+        owner = path.parent
+        if (path.name != 'report.json' or owner.parent != root/'data/runtime/smoke-results/timed-qualification'
+                or not re.fullmatch(r'affected-[0-9]{8}T[0-9]{12}Z',owner.name) or owner.resolve()!=owner):
+            return None
+        source = report['inputSourceMaterial']
+        if (report.get('schema')!='eveos.timed-qualification.v3' or report.get('inputSourceStable') is not True
+                or (report['profile'],report['status'],report['qualificationScope'])!=('affected','PASS','partial')
+                or report['releaseEligible'] is not False or report['dependencyClosureComplete'] is not True
+                or tuple(source[k] for k in ('head','tree','status','workingChanges'))!=(head,tree,[],{})
+                or sha(canonical(source).rstrip(b'\n'))!=report['inputSourceFingerprint']
+                or git(root,'rev-parse',head+'^{tree}').strip().decode()!=tree):
+            return None
+        gates = report['gates']
+        labels = [g['gate'] for g in gates]
+        counts = tuple(report[k] for k in ('expectedGates','observedGates','executedChecks','reusedChecks'))
+        if (not 0<len(gates)<=64 or len(set(labels))!=len(labels) or labels.count('fast')!=1
+                or any(type(n) is not int for n in counts) or counts!=(len(gates),len(gates),len(gates),0)
+                or any((g['status'],g['execution'])!=('PASS','executed') or type(g['exitCode']) is not int
+                       or g['exitCode']!=0 for g in gates)):
+            return None
+        gate = gates[labels.index('fast')]
+        command = gate['commandEvidence']; run = command['ownedRun']
+        if (gate['qualificationNpmScript'] is not None or gate['dependencies']!=[]
+                or command!={'logicalArgv':EVENT_BUS_ARGV,'freshSmokes':True,'ownedRun':run}
+                or command['freshSmokes'] is not True or not re.fullmatch(re.escape(owner.name)+':'+_EVENT_BUS_UUID,run)
+                or any(g.get('nestedCaseReports') for g in gates if g is not gate)):
+            return None
+        meta = report['metadata']; base = meta['comparisonBaseCommit']
+        if (not re.fullmatch(r'[0-9a-f]{40}',base) or 'dexImpactReceiptSha256' in meta
+                or git(root,'merge-base',base,head).strip().decode()!=base):
+            return None
+        deps = set(EVENT_BUS_PINS)|set(EVENT_BUS_READERS)|{'package.json','tools/qualification/eveos_qualification_manifest.v3.json',
+                    'tools/fixtures/catalog.json','tools/fixtures/storage/store-scripts.json'}
+        exact = {}
+        for item in git(root,'ls-tree','-z',head,'--',*sorted(deps)).split(b'\0'):
+            if not item: continue
+            info, name = item.split(b'\t',1); mode, kind, oid = info.decode().split()
+            if kind!='blob' or mode not in ('100644','100755'): return None
+            exact[name.decode()] = dict(mode=mode,oid=oid)
+        if exact.keys()!=deps or any(exact[p]['oid']!=pin for p,pin in EVENT_BUS_PINS.items()):
+            return None
+        # Bind installed readers before running the existing plan-only attestation.
+        for p in EVENT_BUS_READERS:
+            local = Path(__file__).resolve().parents[2]/p
+            if local.read_bytes().replace(b'\r\n',b'\n')!=git(root,'cat-file','blob',exact[p]['oid']).replace(b'\r\n',b'\n'):
+                return None
+        package = json.loads(git(root,'show',head+':package.json'),object_pairs_hook=unique_fields)
+        scripts = package['scripts']
+        validator = verified_qualification_traversal(root,{p:obj['oid'] for p,obj in exact.items()},member='validate_manifest')
+        manifest = json.loads(git(root,'show',head+':tools/qualification/eveos_qualification_manifest.v3.json'),object_pairs_hook=unique_fields)
+        validated = validator(manifest,package) if validator else {}
+        if any(key not in source or validated.get(key)!=source[key] for key in ('manifestIdentity','coverageGraphIdentity')):
+            return None
+        if any(key in scripts for key in ('presmoke:regressions','postsmoke:regressions')):
+            return None
+        traversal = verified_qualification_traversal(root,{p:obj['oid'] for p,obj in exact.items()})
+        if traversal is None or explicit_targets(scripts['smoke:regressions']) is None:
+            return None
+        records,_ = traversal(['smoke:regressions'],scripts)
+        leaf = [row for row in records if row['kind']=='command' and EVENT_BUS_ENTRY in row['id']]
+        if leaf!=[dict(kind='command',id='node '+EVENT_BUS_ENTRY,trail=['smoke:regressions','command:4'])]:
+            return None
+        dex = next((g for g in gates if g['gate']=='dex-contracts'),None)
+        selection = dict(comparisonBaseCommit=base)
+        if dex: selection['logicalArgv']=dex['commandEvidence']['logicalArgv']
+        if affected_dex_selection(root,head,report,selection,fast_command=EVENT_BUS_ARGV)!='VERIFIED_AFFECTED_SELECTION':
+            return None
+        log = owner/'fast.log'
+        if (str(gate['log']).replace(chr(92),'/')!=log.relative_to(root).as_posix()
+                or sha(read_bounded(log))!=gate['logSha256']):
+            return None
+        directory = owner/'fast.child-reports'
+        if directory.resolve()!=directory or not directory.is_dir(): return None
+        def sealed(rows, name, fields):
+            matches = [r for r in rows if r.get('name')==name]
+            files = sorted(directory.glob(name+'-*.json'))
+            if len(matches)!=1 or len(files)!=1: raise ValueError('Ambiguous owned receipt')
+            row, file = matches[0], files[0]
+            if (not re.fullmatch(re.escape(name)+'-'+_EVENT_BUS_UUID+r'\.json',file.name)
+                    or str(row['path']).replace(chr(92),'/')!=file.relative_to(root).as_posix()):
+                raise ValueError('Wrong owned receipt path')
+            raw = read_bounded(file)
+            if type(row['bytes']) is not int or not 0<len(raw)<=2*1024*1024 or len(raw)!=row['bytes'] or sha(raw)!=row['sha256']:
+                raise ValueError('Wrong owned receipt seal')
+            doc = json.loads(raw,object_pairs_hook=unique_fields)
+            if doc['ownedRun']!=run or any(doc[k]!=row[k] for k in fields):
+                raise ValueError('Wrong run or summary')
+            return doc,row['sha256']
+        cases,case_pin = sealed(gate['nestedCaseReports'],'scraper-event-bus-boot',
+                                 ('schema','name','status','ok','activeFallback','cases'))
+        timing,timing_pin = sealed(gate['nestedReports'],'smoke-profile-fast',('name','totalSeconds','results'))
+        if (len(gate['nestedCaseReports'])!=1 or cases['schema']!='eveos.scraper-event-bus-cases.v1'
+                or cases['status']!='PASS' or cases['ok'] is not True or cases['activeFallback'] is not None
+                or set(cases)!={'schema','name','status','ok','activeFallback','cases','ownedRun'} or cases['cases']!=[dict(fallback=f,preservedListeners=True,aliases=True,errors=0)
+                    for f in ('normal','emergency')]
+                or any(type(c['errors']) is not int or c['preservedListeners'] is not True or c['aliases'] is not True
+                       for c in cases['cases'])
+                or timing['schema']!='eveos.quiet-child-suite.v1' or timing['ok'] is not True
+                or set(timing)!={'schema','name','ok','totalSeconds','results','ownedRun'}
+                or type(timing['totalSeconds']) not in (int,float) or not isfinite(timing['totalSeconds']) or timing['totalSeconds']<0
+                or tuple(r['id'] for r in timing['results'])!=EVENT_BUS_STAGES
+                or any(r['runtime']!='npm' or type(r['exitCode']) is not int or r['exitCode']!=0
+                       or type(r['seconds']) not in (int,float) or not isfinite(r['seconds']) or r['seconds']<0
+                       for r in timing['results'])):
+            return None
+        return dict(scope='RECORDED_EVENT_BUS_CASES_ONLY',caseNames=['normal','emergency'],caseSha256=case_pin,
+                    timingSha256=timing_pin,logSha256=gate['logSha256'],ownedRun=run,dependencies=exact,
+                    assertionSensitivity=False,statementCoverage=False,wholeClauseCarried=False)
+    except (KeyError,TypeError,AttributeError,ValueError,OSError,RuntimeError,CalledProcessError):
+        return None

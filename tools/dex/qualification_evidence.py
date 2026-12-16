@@ -84,20 +84,8 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
         if fixture_logs and markers and report['profile']=='affected':
             fixture_logs[1][gate]=fixture_log_readback(repo, report_path, row, fixture_logs[0])
     if engineering is not None and not release_only:
-        from advisory_search import recorded_affected_index_gate
-        from role_obligations import affected_dex_command, recorded_affected_dex_gate
-        if outcome:=recorded_affected_dex_gate(report):
-            if any('commandEvidence' in gate for gate in report['gates'] if gate['gate']=='dex-contracts'):
-                witness=affected_dex_command(repo,head,report)
-                outcome['commandAttestation']='BOUND_RECORDED_LOGICAL_COMMAND' if witness else 'UNVERIFIED_REPORT_COMMAND'
-                if witness:
-                    outcome['commandEvidence']=witness
-                    if report_path and witness['selectionAttestation']=='VERIFIED_AFFECTED_SELECTION':
-                        from named_unittest_evidence import report_named_evidence
-                        outcome.update(report_named_evidence(repo, head, report_path, report['gates'], witness))
-            engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
-        elif report_path and (outcome:=recorded_affected_index_gate(repo,head,report,report_path)):
-            engineering[sha(raw)]=dict(outcome,commit=head,tree=tree)
+        from qualification_log_evidence import collect_engineering
+        collect_engineering(repo,head,tree,report_path,report,sha(raw),engineering)
     if fixture_logs:
         captures={name:pair for name,pair in captures.items() if not fixture_logs[1].get(pair[0],{}).get('state','').startswith('CONTRADICTED_')}
     return observed,captures,report['profile'],seconds

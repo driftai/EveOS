@@ -11,7 +11,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-
 DIRECTORY = pathlib.Path(__file__).parent
 sys.path.insert(0, str(DIRECTORY))
 spec = importlib.util.spec_from_file_location('timed_qualification', DIRECTORY / 'eveos_timed_qualification.py')
@@ -21,7 +20,6 @@ from eveos_affected_passes import AffectedPasses, RULE_INPUTS
 from eveos_affected_selection import WORLD_BOOK_CLIENT, WORLD_BOOK_CLIENT_INPUTS
 from eveos_publication_scope import publication_scripts
 from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests
-
 
 class TimedQualificationTests(unittest.TestCase):
     def test_time_display(self):
@@ -161,13 +159,13 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         self.assertEqual(metadata['dexContractInputs'],['tools/dex/ledger.py'])
         self.assertEqual((gates[1]['category'],gates[1]['resources']),('browser-owned',['playwright']))
-        for path in ('tools/dex/test_advisory_controls.py','tools/dex/test_loader_route_controls.py','tools/dex/test_boot_guide_controls.py','tools/dex/test_producer_scope_controls.py',
+        for path in ('tools/dex/advisory_test_vitality.py','tools/dex/test_qualification_event_bus.py','tools/dex/test_advisory_controls.py','tools/dex/test_loader_route_controls.py','tools/dex/test_boot_guide_controls.py','tools/dex/test_producer_scope_controls.py',
                      'tools/dex/advisory_reviews.py','tools/dex/test_advisory.py','tools/dex/browser_execution_evidence.py',
                      'tools/dex/cohort_populations.py','tools/dex/markdown_reference_evidence.py',
                      'tools/dex/markdown_npm_evidence.py','tools/dex/qualification_capture.py','tools/dex/qualification_evidence.py','tools/dex/test_qualification_evidence.py','tools/dex/manifest_observations.py',
                      'tools/dex/asset_discovery.py','tools/dex/advisory.py','tools/dex/advisory_health.py','tools/dex/advisory_query.py','tools/dex/bulk_assessment.py','tools/dex/bulk_methods.py','tools/dex/test_bulk_assessment.py',
                      'tools/dex/ledger_branch_replay.py','tools/dex/test_invalidation_boundaries.py','tools/dex/runtime_python_trace.py','tools/dex/runtime_statement_evidence.py','tools/dex/runtime_js_runner.cjs','tools/smoke/quick_pins_live_first_context_smoke.js','tools/dex/test_runtime_statement_evidence.py','tools/dex/test_python_execution.py','tools/dex/test_review_pack_measurement.py',
-                     'tools/dex/advisory_source.py','tools/dex/markdown_fragments.py','tools/dex/advisory_search.py','tools/dex/producer_methods.py','tools/dex/test_producer_batches.py','tools/dex/cell_registry.py','tools/dex/producer_batches.py','tools/dex/test_admission_registry.py','tools/dex/test_ledger_derived_lineage.py','tools/dex/test_ledger_depth_three.py','tools/dex/test_documentation_renderer_scope.py','tools/dex/test_ledger_merge_lineage.py','tools/dex/test_fixture_written_assertions.py','tools/dex/named_case_evidence.py'):
+                     'tools/dex/advisory_source.py','tools/dex/markdown_fragments.py','tools/dex/advisory_search.py','tools/dex/producer_methods.py','tools/dex/test_producer_batches.py','tools/dex/cell_registry.py','tools/dex/producer_batches.py','tools/dex/test_admission_registry.py','tools/dex/test_ledger_derived_lineage.py','tools/dex/test_ledger_depth_three.py','tools/dex/test_documentation_renderer_scope.py','tools/dex/test_ledger_merge_lineage.py','tools/dex/test_fixture_written_assertions.py','tools/dex/named_case_evidence.py','tools/dex/governed_subjects.py','tools/dex/test_governed_subjects.py'):
             with self.subTest(path=path):
                 gates,metadata = runner.affected_plan_for_files([path],'fixture')
                 self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
@@ -185,6 +183,20 @@ class TimedQualificationTests(unittest.TestCase):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
         self.assertEqual(gates[0]['label'],'fast')
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
+    def test_written_effect_binding_test_routes_to_dex_contracts(self):
+        leaf='tools/dex/test_written_effect_binding.py'
+        owners=['tools/dex/cohort_populations.py','tools/dex/named_case_evidence.py','tools/dex/producer_methods.py']
+        for paths,labels,unclassified in (([leaf],['guardrails','dex-contracts'],[]),
+                ([leaf,*owners],['guardrails','dex-contracts'],[]),
+                ([leaf,'tools/dex/unknown_written_effect.py'],['fast','dex-contracts'],['tools/dex/unknown_written_effect.py'])):
+            with self.subTest(paths=paths):
+                gates,meta=runner.affected_plan_for_files(paths,'fixture')
+                self.assertEqual([g['label'] for g in gates],labels)
+                self.assertEqual(meta['dexContractInputs'],sorted(set(paths)-set(unclassified)))
+                self.assertEqual(meta['unclassifiedFiles'],unclassified)
+                self.assertEqual((gates[1]['category'],gates[1]['resources'],gates[1]['dependsOn']),
+                                 ('browser-owned',['playwright'],[labels[0]]))
+
     def test_development_leaf_plans_require_a_bound_owner_proof(self):
         from eveos_affected_selection import DEVELOPMENT_ASSERTION_LEAVES, build_affected_plan
         w=DEVELOPMENT_ASSERTION_LEAVES[0]
@@ -408,7 +420,6 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual(report['reusedChecks'], 1)
         self.assertFalse(report['releaseEligible'])
         self.assertEqual(report['status'], 'FAIL')
-
     def test_publication_runs_fresh_structural_checks_for_affected_areas(self):
         shared = ['test:guardrails:shared']
         cases = [
@@ -426,6 +437,4 @@ class TimedQualificationTests(unittest.TestCase):
                 gates, _ = runner.affected_plan_for_files(files, 'fixture')
                 self.assertEqual(publication_scripts(gates), expected)
                 self.assertEqual(publication_scripts(gates, full=True), ['test:guardrails'])
-
-
 if __name__ == '__main__': unittest.main()

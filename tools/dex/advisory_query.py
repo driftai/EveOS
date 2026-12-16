@@ -282,11 +282,11 @@ class View:
 
     def profile(self,key,limit,*,qualification_run=None):
         cid=self.identify(key)
-        retained=None
-        if qualification_run is not None:
-            from named_unittest_evidence import verify_retained_named_run
-            retained=verify_retained_named_run(self,qualification_run)
+        retained,effect_evidence=None,None
         profile=self.rows[cid]
+        if qualification_run is not None:
+            from governed_subjects import retained_governed_control
+            retained,effect_evidence=retained_governed_control(self,profile,qualification_run)
         supplemental=self.candidates['deprecations']
         populations={key:bounds(outcomes,thresholds=MEASURES[key]['healthThresholds'])
                      for key,outcomes in profile['advisory']['populations'].items()}
@@ -300,6 +300,7 @@ class View:
         test_gaps=advisory_test_vitality(self,profile,getattr(self,'_file_use_entries',{}),limit,retained=retained)
         return self.result(cell=profile,applicabilityEvidence=self.applicability(cid),
             **({'testVitalityProofGaps':test_gaps} if test_gaps is not None else {}),
+            **({'governedEffectEvidence':effect_evidence} if effect_evidence is not None else {}),
             fileUseReview=uses,definitionPeerReview=self.definition_peer_review(cid,limit),
             signalContractReview=self.signal_contract_review(cid,limit),
             callableSiteReview=self.callable_site_review(cid,limit),
@@ -412,7 +413,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
             if group['id'] in observation_changes:
                 candidate_cells[cid].add('group-observation-changed')
     return current.result(priorCommit=earlier.commit,candidateImpactCount=len(queue),candidateImpacts=queue,
-                          measurementCoverageContinuity=measurement_coverage_comparison(earlier,current),
+                          measurementCoverageContinuity=measurement_coverage_comparison(earlier,current,verified_presence_inputs=presence),
                           historicalCohortRechecks=cohort.get('historicalCohortRechecks',[]),
                           historicalCohortProvenanceUnavailable=cohort.get('historicalCohortProvenanceUnavailable',[]),
                           priorHistoricalCohortContinuity=earlier.summary.get('historicalCohortContinuity',

@@ -10,21 +10,18 @@ SCHEMA = 'eveos.dex.clause-evidence.v1'
 THRESHOLD = 55
 KEYS = ('id', 'path', 'revision', 'mode', 'category')
 
-
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True)+'\n').encode()
 
-
 def sha(data):
     return hashlib.sha256(data).hexdigest()
-
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
 
 
-def measurement_coverage_comparison(earlier, current):
+def measurement_coverage_comparison(earlier, current, *, verified_presence_inputs=()):
     """Return bounded observation changes, never improved health from a reduced population."""
     from advisory_health import MEASURES, scope_bounds
 
@@ -46,19 +43,24 @@ def measurement_coverage_comparison(earlier, current):
                        else 'LOWER_RECORDED_COVERAGE')
                 losses[method].append(dict(cell=cell,priorPath=row['path'],path=(revised or {}).get('path'),
                                            prior=prev,current=new,state=state))
+    from governed_subjects import effect_continuity, subject_continuity
+    exact_subjects=subject_continuity(earlier,current)
     changes=[]
     for method in sorted(before.keys()|after.keys()):
         items=sorted(losses.get(method,()),key=lambda row:(row['current']['adverse']-row['prior']['adverse'],row['priorPath'],row['cell']))
         left,right=before.get(method),after.get(method)
-        if not items and left==right:
+        changed_subjects=exact_subjects.get(method,{}).get('state')=='SUBJECTS_CHANGED'
+        if not items and left==right and not changed_subjects:
             continue
         changes.append(dict(method=method,clause=MEASURES[method]['clause'],prior=left,current=right,coverageLossCells=len(items),
             coverageLossExamples=items[:8],omittedCoverageLossExamples=max(0,len(items)-8),
             lossCellsWithReducedAdverse=sum(row['prior']['adverse']>row['current']['adverse'] for row in items),
-            interpretation=('RECORDED_COVERAGE_LOSS' if items else 'RECORDED_COUNTS_CHANGED'),
+            interpretation=('RECORDED_COVERAGE_LOSS' if items else 'RECORDED_SUBJECTS_CHANGED' if changed_subjects else 'RECORDED_COUNTS_CHANGED'),
             adverseReductionRequiresCoverageReview=bool(items and left and left['adverse']>(right or {}).get('adverse',0))))
     return dict(instrumentIdentity='SAME_REPORTED_INSTRUMENT' if same_instrument else 'CHANGED_OR_UNVERIFIED_INSTRUMENT',
-                differences=changes,scope='Recorded observations only; equal counts do not prove equal populations.',
+                differences=changes,governedSubjectContinuity=exact_subjects,
+                governedEffectContinuity=effect_continuity(earlier,current,verified_presence_inputs),
+                scope='Recorded observations only; equal counts do not prove equal populations.',
                 wholeHealthImprovementEstablished=False)
 
 

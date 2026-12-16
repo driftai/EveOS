@@ -317,20 +317,20 @@ class Cases(unittest.TestCase):
 
         view=SimpleNamespace(repo=Path('repo'),commit='exact-commit',tree='exact-tree',
                              summary={'nativeQualification':'ignore scorecard-only claims here'})
-        binding=(Path('retained/report.json'),'a'*64)
-        def accepted(repo, ledger, supplied, *, engineering):
-            self.assertEqual(repo,view.repo)
-            self.assertEqual(ledger,dict(commit=view.commit,tree=view.tree))
-            self.assertEqual(supplied,binding)
+        raw=b'{}'
+        binding=(Path('retained/report.json'),sha256(raw).hexdigest())
+        def accepted(repo, ledger, supplied, *, engineering, report_path, fixture_logs=None):
+            self.assertEqual((repo,ledger,supplied,report_path),(view.repo,dict(commit=view.commit,tree=view.tree),raw,binding[0]))
             engineering[binding[1]]=dict(namedDexOutcomes=dict(scope='SEALED_NAMED_DEX_OUTCOMES'))
-        with patch('qualification_evidence.gate_results',side_effect=accepted):
+        with patch('qualification_evidence.read_bounded',return_value=raw), patch('qualification_evidence.parse_report',side_effect=accepted):
             self.assertEqual(verify_retained_named_run(view,binding)['reportSha256'],binding[1])
-        with patch('qualification_evidence.gate_results',return_value=None):
+            with self.assertRaisesRegex(ValueError,'digest differs'):
+                verify_retained_named_run(view,(binding[0],'f'*64))
+        with (patch('qualification_evidence.read_bounded',return_value=raw),
+              patch('qualification_evidence.parse_report')):
             with self.assertRaisesRegex(ValueError,'no verified exact named DEX outcomes'):
                 verify_retained_named_run(view,binding)
-        with patch('qualification_evidence.gate_results',side_effect=ValueError('Qualification evidence digest differs')):
-            with self.assertRaisesRegex(ValueError,'digest differs'):
-                verify_retained_named_run(view,binding)
+
 
     def test_selection_replay_accepts_exact_guardrail_only_without_a_dex_argv(self):
         from types import SimpleNamespace

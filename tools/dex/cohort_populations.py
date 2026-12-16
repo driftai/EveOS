@@ -31,8 +31,6 @@ BROWSER_CONTRACTS = 'tools/fixtures/storage/browser-contracts.json'
 DOC_POLICY = 'tools/dex/documentation_observations.py'
 FRAGMENT_POLICY = 'tools/dex/markdown_fragments.py'
 STATEMENT_PATHS = tuple('tools/dex/'+name for name in ANALYZER_FILES)
-
-
 class PopulationEvaluatorUnavailable(ValueError):
     """The requested evaluator is not available as the exact local source."""
 def bind_evaluator(name, committed):
@@ -44,7 +42,6 @@ def bind_evaluator(name, committed):
     if actual.replace(b'\r\n', b'\n') != committed.replace(b'\r\n', b'\n'):
         raise PopulationEvaluatorUnavailable('Population evaluator differs from the committed tree: '+name)
     return local
-
 def require_evaluator(repo, exact, name):
     obj = exact.get(name)
     if not obj or obj['mode'] != '100644':
@@ -56,15 +53,12 @@ def storage_inventory(repo, exact):
     fixture = module_from_spec(spec)
     spec.loader.exec_module(fixture)
     return fixture, fixture.read_inventory(repo, lambda path: git(repo,'cat-file','blob',exact[path]['oid']))
-
 def storage_route_rows(fixture, manifest, exact):
     return {f'{lane}-route-{i}':dict(lane=lane,route=route,path=path,object=exact.get(path))
             for lane in fixture.LANES
             for i,(route,path) in enumerate(fixture.browser_scripts(manifest,lane).items(),1)}
 
-
 BROWSER_CASE_OWNERS = frozenset({INVENTORY,ROUTE_CONSUMER,ROUTE_POLICY,BROWSER_RUNNER,BROWSER_CONTRACTS})
-
 
 def browser_case_names_valid(contracts):
     return isinstance(contracts,dict) and all(
@@ -72,13 +66,11 @@ def browser_case_names_valid(contracts):
         and all(isinstance(case,str) and case for case in cases) and len(cases)==len(set(cases))
         for lane,cases in contracts.items())
 
-
 def browser_case_probe_scope(fixture, manifest, contracts, path):
     require(isinstance(contracts,dict) and contracts.keys()==set(fixture.LANES),
             'Browser case population is missing lane contracts')
     return {lane:probe for lane,probe in manifest['probes'].items()
             if path in BROWSER_CASE_OWNERS or path==probe}
-
 
 def uses_statements(path, row):
     suffix = PurePosixPath(path).suffix.lower()
@@ -89,7 +81,6 @@ def uses_statements(path, row):
                 'Supported executable cells require native statement enumeration')
         return True
     return False
-
 
 def closed_boolean_pair(raw, owner, first, second):
     """Compare two private implementations inside a single closed dispatcher."""
@@ -140,7 +131,6 @@ def closed_boolean_pair(raw, owner, first, second):
     except (ValueError,RecursionError):
         return None
 
-
 def bound_boolean_observation(repo, obj, names):
     if obj.get('mode') not in ('100644','100755') or int(git(repo,'cat-file','-s',obj['oid']))>16384:
         witness = None
@@ -155,7 +145,6 @@ def bound_boolean_observation(repo, obj, names):
     if witness['closed']:
         return witness,dict(result='FAIL',reason='Equal truth tables under the closed Boolean dispatcher.')
     return witness,dict(result='UNKNOWN',reason='Finite agreement cannot close the wider input domain.')
-
 
 class Populations:
     def __init__(self, repo, entries, ledger, exact, by_path, cells, parser, *, source=None, file_uses=()):
@@ -172,6 +161,11 @@ class Populations:
         self.docs, self.structure, self.fixture, self.manifest = None, None, None, None
 
     def build(self, path, cid, kind, proposed, criteria):
+        subjects = proposed.get('subjects')
+        if isinstance(subjects,dict) and any(isinstance(value,dict) and 'assertionBinding' in value
+                                             for value in subjects.values()):
+            require(kind=='test-vitality' and proposed.get('method')==SEMANTIC
+                    and proposed.get('applicability')=='eligible', 'Written effect requires eligible semantic Test Vitality')
         if proposed.get('applicability') == 'not-applicable':
             if proposed.get('reason') == ROUTE_DATA_EXCLUSION:
                 require(kind=='dead-code' and excludes_executable_scope(path,self.exact[path]['mode'],ROUTE_DATA_EXCLUSION,self.exact),
@@ -210,9 +204,13 @@ class Populations:
             return self.structural_contracts(path,proposed.get('subjects'),criteria)
         if method == ASSET_DECLARATION:
             require(kind in ASSET_CLAUSES,'Unsupported clause for a literal asset declaration')
-            return self.asset_declaration(path,kind)
+            result=self.asset_declaration(path,kind)
+            if 'eventBusReceipt' in proposed:
+                from named_case_evidence import attach_event_bus_population
+                return attach_event_bus_population(result,self.source,path,kind,proposed['eventBusReceipt'])
+            return result
         if method == SEMANTIC:
-            return self.semantic(proposed.get('subjects'), criteria, kind)
+            return self.semantic(proposed.get('subjects'), criteria, kind, target=path, cell=cid)
         require(method == UNESTABLISHED and not proposed.get('observations') and not proposed.get('units'),
                 'Unrecognized or unestablished population cannot carry assessment results')
         return self.held(method, 'Concrete contract evidence and eligible subjects are still required.')
@@ -253,15 +251,12 @@ class Populations:
                     dependencies=(DOC_POLICY,FRAGMENT_POLICY,'tools/dex/snapshot.py',*sorted(present)), absentPaths=absent,
                     measurement=rows, semantics='Exact relative file destinations. Document discoverability, '
                     'semantic accuracy, fragment validity and excluded syntax require separate evidence.')
-
     def read(self, path):
         return git(self.repo, 'cat-file', 'blob', self.exact[path]['oid'])
-
     def storage_inventory(self):
         if self.fixture is None:
             self.fixture,self.manifest = storage_inventory(self.repo,self.exact)
         return self.fixture,self.manifest
-
     def routes(self):
         fixture,manifest = self.storage_inventory()
         rows = storage_route_rows(fixture,manifest,self.exact)
@@ -274,7 +269,6 @@ class Populations:
                     absentPaths=sorted(paths-self.exact.keys()), measurement=rows,
                     semantics='Owned route bindings per lane. Script initialization order, runtime behavior and external '
                     'request handling require separate evidence.')
-
     def browser_cases(self, path):
         fixture,manifest = self.storage_inventory()
         contracts = json.loads(self.read(BROWSER_CONTRACTS),object_pairs_hook=unique_fields)
@@ -288,7 +282,6 @@ class Populations:
                     dependencies=sorted(BROWSER_CASE_OWNERS|set(probes.values())),
                     semantics='Registered browser cases. Outcome witnesses, coverage gaps, reload and recovery '
                     'observations outside that registry require separate evidence.')
-
     def structural(self, path):
         from scorecard import SIZE_POLICY, structural_observations
         require_evaluator(self.repo,self.exact,'tools/dex/scorecard.py')
@@ -302,7 +295,6 @@ class Populations:
                     dependencies=(SIZE_POLICY,'tools/dex/scorecard.py','tools/dex/snapshot.py'),
                     observations={'first-party-size':dict(result=row['result'],reason='Exact repository line-limit check.')},
                     semantics='The first-party line limit is measurable. Responsibility and coupling require independent review.')
-
     def structural_contracts(self, path, subjects, criteria):
         size = self.structural(path)
         if 'populationHold' in size:
@@ -316,7 +308,6 @@ class Populations:
             nativeOnly=[*size['units'],*proof['nativeOnly']],
             semantics='Exact physical line policy plus anchored structural responsibilities. '
                       'Neither the size result nor producer assertions substitute for independent semantic closure.')
-
     def asset_declaration(self, path, kind):
         from manifest_observations import ENTRY_PAGE, POLICY as MANIFEST_POLICY
         known = self.source.asset_manifest.get(path)
@@ -339,7 +330,6 @@ class Populations:
         elif kind!='categorization':
             self.asset_clause(path,kind,known,result)
         return dict(result,units=sorted(result['observations']))
-
     def asset_clause(self, path, kind, known, result):
         if kind=='dead-file':
             result['semantics'] = ('The whole file has a declared role in the tracked boot path. Runtime success, '
@@ -382,20 +372,26 @@ class Populations:
                        "The complete assembly or its ownership boundary could not be established.")
         result['semantics'] = ('Exact literal declaration, its assembly segment and registered reader. External target '
                                'contents, conditional execution and semantic contracts beyond this interface require review.')
-
-    def semantic(self, subjects, criteria, kind=None):
+    def semantic(self, subjects, criteria, kind=None, *, target=None, cell=None):
         require(isinstance(subjects,dict) and 0<len(subjects)<=256, 'Concrete assessment subjects required')
         require(set(subjects) != set(criteria), 'Review criteria alone cannot define the population')
         paths, anchors, measured, observed = set(), set(), {}, {}
         for key,value in subjects.items():
             require(isinstance(key,str) and ARTIFACT_NAME.fullmatch(key) and isinstance(value,dict)
-                    and {'path','contract'}<=set(value)<={'path','contract','closedBooleanPair','boundBooleanForwarders'}, 'Malformed contract subject')
+                    and {'path','contract'}<=set(value)<={'path','contract','closedBooleanPair','boundBooleanForwarders','assertionBinding'}, 'Malformed contract subject')
             path, label = value['path'], value['contract']
             require(isinstance(path,str) and self.exact.get(path,{}).get('mode') in ('100644','100755')
                     and isinstance(label,str) and 8<=len(label.strip())<=240 and (path,label) not in anchors,
                     'Contract subject lacks a unique exact source anchor')
             paths.add(path)
             anchors.add((path,label))
+            if 'assertionBinding' in value:
+                from named_case_evidence import owned_written_effect
+                verify = self.source.verify_policy if self.source else lambda p: require_evaluator(self.repo,self.exact,p)
+                binding, dependencies = owned_written_effect(self.repo,self.exact,target,cell,kind,key,value,verify)
+                paths.update(dependencies)
+                measured[key] = dict(value,writtenEffect=binding)
+                observed[key] = dict(result='UNKNOWN',reason='Exact written assertion only; independent execution and sensitivity remain unestablished.')
             if 'closedBooleanPair' in value:
                 names = value['closedBooleanPair']
                 require(kind=='dup-code' and path.endswith('.py') and isinstance(names,list) and len(names)==3
@@ -427,7 +423,6 @@ class Populations:
                         for e in inputs.values()), 'Forwarder evidence is not an exact regular file')
                 blobs = batch_blobs(self.repo, inputs.values(), 4096, lambda _, data: data)
                 def raw(anchor): return blobs.get(inputs[anchor].oid, b'')
-
                 proof=boolean_forwarder_comparison(raw(path),raw(config['peer']),
                     {name:raw(anchor) for name,anchor in owner_paths.items()})
                 paths.update({evaluator,*bound})
@@ -435,6 +430,11 @@ class Populations:
                 observed[key]=dict(result='PASS' if proof['state']=='DISTINGUISHED' else 'UNKNOWN',
                     reason='A bounded side effect distinguishes the implementations.' if proof['state']=='DISTINGUISHED'
                     else 'Behavioral comparison does not establish removable duplication or owner substitutability.')
+        from governed_subjects import native_effect
+        effects, findings, inputs = native_effect(target,kind,subjects,self.exact,lambda name:require_evaluator(self.repo,self.exact,name),cell=cell)
+        measured.update(effects); observed.update(findings); paths.update(inputs)
+        absent=sorted({path for proof in effects.values() for path in proof['governedEffect']['absentPaths']})
         return dict(unit=SEMANTIC, units=sorted(subjects), observations=observed,
                     dependencies=sorted(paths), measurement={**subjects,**measured}, nativeOnly=sorted(measured),
+                    **({'absentPaths':absent} if absent else {}),
                     semantics='Producer-bounded contract subjects. Exhaustiveness requires independent review.')

@@ -284,6 +284,10 @@ For a single Test Vitality inquiry with a retained exact affected report, pass
 `--qualification-run REPORT SHA256` to `advisory-cell`. This reopens the report,
 selected command, log and sealed named outcomes from the clean checkout that
 ran them; it does not rerun a gate or authenticate a successor snapshot.
+For a historical checkout, this explicit readback uses the installed planner only
+when its code and routing inputs match the original Git objects. It can enrich an
+existing advisory scorecard with named outcomes, but building a population
+scorecard still requires the evaluators committed in that scorecard's tree.
 A confirmed passing name can guide independent sensitivity review. It does
 not establish executed source lines, defect detection, or whole-clause closure.
 Without the report, matches projected from the scorecard remain reported only.

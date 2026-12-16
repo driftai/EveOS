@@ -1,6 +1,4 @@
 """Project bounded test evidence and compare exact qualification inputs."""
-
-
 def written_case_routes(path, written, linked_cases):
     """Exact names discovered by existing written-evidence producers."""
     by_entry={entry:set(cases) for entry,cases in (linked_cases or {}).items()}
@@ -8,8 +6,6 @@ def written_case_routes(path, written, linked_cases):
         by_entry.setdefault('tools/fixtures/test_catalog.py',set()).update(
             unit.rsplit('-',1)[-1] for unit in written if unit.startswith('fixture-written-'))
     return by_entry
-
-
 def named_case_proof_gaps(path, written, linked_cases, executed, *, receipt_pins=None):
     """Advise the smallest next proof for each bounded case, without scheduling work."""
     from unittest_observations import GUARDRAIL_TEST_SUITES
@@ -104,6 +100,47 @@ def fixture_case_execution_subjects(path, source, view, written, observation, *,
                             'Named execution is not assertion sensitivity or an observed fixture outcome.')))
     return subjects,tuple(sorted(dependencies|set(policy)|{joiner})) if subjects else ()
 
+EVENT_BUS_SUBJECT = 'recorded-event-bus-normal-emergency-handoff'
+
+
+def event_bus_subject(source, path, binding):
+    """Reopen pinned evidence at population construction, not trust the advisory summary."""
+    import json
+    from pathlib import Path
+    from cell_review import HEX, read_bounded, sha, unique_fields
+    from qualification_log_evidence import EVENT_BUS_PINS, event_bus_case_readback
+    if (path not in {p for p in EVENT_BUS_PINS if p.startswith('js/config/manifest/')}
+            or not isinstance(binding,dict) or set(binding)!={'reportPath','reportSha256'}):
+        return None
+    try:
+        repo=Path(source.arguments[0]).resolve()
+        relative=Path(binding['reportPath']); pin=binding['reportSha256']
+        if relative.is_absolute() or '..' in relative.parts or not HEX.fullmatch(pin): return None
+        report=repo/relative; raw=read_bounded(report)
+        if sha(raw)!=pin: return None
+        witness=event_bus_case_readback(repo,source.ledger['commit'],source.ledger['tree'],
+                                       json.loads(raw,object_pairs_hook=unique_fields),report)
+        if not witness or any(source.exact.get(p)!=obj for p,obj in witness['dependencies'].items()):
+            return None
+        return dict(witness,reportSha256=pin)
+    except (OSError,RuntimeError,ValueError,KeyError,TypeError):
+        return None
+
+
+def event_bus_binding(row, source, view):
+    """Only the two exact declaration identities may receive this prospective observation."""
+    from qualification_log_evidence import EVENT_BUS_PINS
+    path=row['path']; obj=source.exact.get(path,{})
+    if (not path.startswith('js/config/manifest/') or EVENT_BUS_PINS.get(path)!=obj.get('oid')
+            or (row.get('revision'),row.get('mode'))!=(obj.get('oid'),obj.get('mode'))
+            or row.get('id')!=getattr(source,'by_path',{}).get(path,{}).get('id')):
+        return None
+    gates=view.summary.get('advisory',{}).get('nativeQualification',{}).get('affectedEngineeringGates',())
+    candidates=[dict(reportPath=g['eventBusCaseReceipt'].get('reportPath'),reportSha256=g.get('reportSha256'))
+                for g in gates if isinstance(g,dict) and isinstance(g.get('eventBusCaseReceipt'),dict)]
+    return candidates[0] if len(candidates)==1 and event_bus_subject(source,path,candidates[0]) else None
+
+
 def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory=False):
     """Reuse the same written and execution owners for producer and advisory readers."""
     from catalog_observations import fixture_identity_subjects
@@ -122,37 +159,6 @@ def test_vitality_inputs(row, source, view, blob_sizes, observation, *, advisory
                                                               linked_cases=linked,receipt_pins=pins)
     cases=named_case_proof_gaps(path,fixture,linked,executed,receipt_pins=pins) if advisory else ()
     return {**written,**cli,**config,**fixture,**executed},(*written_inputs,*cli_inputs,*config_inputs,*fixture_inputs,*execution_inputs),cases
-
-
-def reported_python_capture(links, entries, limit):
-    """Project scorecard-reported captures, not authenticated receipts or per-call traces."""
-    from cell_review import HEX
-
-    if not isinstance(links,dict) or links.get('scope')!='SAME_CAPTURE_TEST_NAME_AND_WRITTEN_TARGET':
-        return None
-    observations=links.get('observations')
-    omitted=links.get('omitted')
-    if not isinstance(observations,list) or len(observations)>64 or type(omitted) is not int or omitted<0:
-        return None
-    rows=[]
-    for observation in observations:
-        if not isinstance(observation,dict):
-            continue
-        test,revision,test_name,receipt=(observation.get(key) for key in
-                                        ('test','testRevision','successfulTest','receiptSha256'))
-        entry=entries.get(test) if isinstance(test,str) else None
-        if (entry is None or entry.mode not in ('100644','100755') or entry.oid!=revision
-                or not isinstance(test_name,str) or not isinstance(receipt,str) or not HEX.fullmatch(receipt)):
-            continue
-        spans={key:observation.get(key) for key in ('targetCall','assertionCall')}
-        if any(value not in ('OBSERVED_IN_SUITE','UNKNOWN') for value in spans.values()):
-            continue
-        rows.append(dict(**spans,entry=test,entryRevision=revision,case=test_name,receiptSha256=receipt,
-                         assertionLine=observation.get('assertionLine'),sensitivity='UNKNOWN',
-                         nextProof='REVIEW_INDEPENDENT_EFFECT_TO_EXACT_CASE'))
-    return dict(scope='REPORTED_CAPTURE_WRITTEN_RELATIONSHIP_ONLY',total=len(rows),cases=rows[:limit],
-                omitted=omitted+max(0,len(rows)-limit),
-                causalityEstablished=False,wholeClauseCarried=False) if rows else None
 
 
 def repository_index_audit(repo, head, guard, raw):
@@ -223,121 +229,6 @@ def bound_index_audit_receipt(view, entries, reader, entry):
         if all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in (report,log)):
             return dict(reportSha256=report,logSha256=log)
     return None
-
-
-def advisory_boot_declaration(view, row, entries):
-    """Separate the shared version audit from a test of boot behavior."""
-    from cell_review import HEX
-    from manifest_observations import BOUND_AUDITS
-    from unittest_observations import named_fixture_engineering_gates
-
-    route=row.get('advisory',{}).get('writtenLoaderRoute')
-    if not isinstance(route,dict) or (route.get('role'),route.get('scope'))!=('declaration','WRITTEN_LOADER_ROUTE_ONLY'):
-        return None
-    for gate in named_fixture_engineering_gates(view):
-        audit=gate.get('assetVersionAudit',{})
-        if (not isinstance(audit,dict) or (gate.get('commit'),gate.get('tree'))!=(view.commit,view.tree)
-                or gate.get('scope')!='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY'
-                or gate.get('recordedOutcome')!='EXECUTED_PASS' or gate.get('releaseQualification') is not False
-                or gate.get('commandEvidence',{}).get('selectionAttestation')!='VERIFIED_AFFECTED_SELECTION'
-                or audit.get('scope')!='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY'
-                or audit.get('commandAttestation')!='BOUND_EXECUTED_ARGV' or type(audit.get('executions')) is not int
-                or audit['executions']!=1):
-            continue
-        inputs=audit.get('inputs')
-        if inputs not in BOUND_AUDITS or any(
-                path not in entries or entries[path].mode not in ('100644','100755') or entries[path].oid!=revision
-                for path,revision in inputs.items()):
-            continue
-        declarations=audit.get('declarations')
-        if not isinstance(declarations,list) or any(not isinstance(x,dict) for x in declarations):
-            continue
-        declared=[x for x in declarations if x.get('path')==row['path']]
-        if len(declared)!=1 or declared[0].get('revision')!=row['revision']:
-            continue
-        bound=declared[0]
-        pins=(gate.get('reportSha256'),audit.get('logSha256'),bound.get('relationshipsSha256'))
-        if (type(bound.get('checked')) is not int or bound['checked']<=0
-                or not all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in pins)):
-            continue
-        return dict(state='EXACT_SHARED_VERSION_AUDIT',checkedRelationships=bound['checked'],
-                    sharedAuditExecutions=1,reportSha256=pins[0],logSha256=pins[1],relationshipsSha256=pins[2],
-                    bootBehaviorTest='NOT_ESTABLISHED',nextProof='IDENTIFY_EXISTING_BOOT_BEHAVIOR_PREDICATE')
-    return dict(state='NO_BOUND_SHARED_VERSION_AUDIT',bootBehaviorTest='NOT_ESTABLISHED',
-                nextProof='LOOK_FOR_EXISTING_EXACT_AUDIT_OR_BOOT_BEHAVIOR_EVIDENCE')
-
-
-def advisory_test_vitality(view, row, entries, limit, *, retained=None):
-    """Explain the next proof using exact Git, not an assessment or authority record."""
-    from collections import Counter
-    from types import SimpleNamespace
-    from cohort_populations import PopulationEvaluatorUnavailable, require_evaluator
-
-    path=row['path']
-    boot=path.startswith('js/config/manifest/') and path.endswith('.js')
-    from named_unittest_evidence import CONFIG_VITALITY_ROUTES
-    if not boot and not path.endswith(('.py','.md')) and path not in CONFIG_VITALITY_ROUTES and path!='tools/fixtures/catalog.json':
-        return None
-    scope=dict(scope='BOUNDED_TEST_VITALITY_ADVISORY_ONLY',authorityGranted=False,wholeClauseCarried=False)
-    entry=entries.get(path)
-    if entry is None or (entry.oid,entry.mode)!=(row['revision'],row.get('mode')):
-        return dict(scope,state='EXACT_TARGET_UNAVAILABLE')
-    if boot:
-        boot_proof=advisory_boot_declaration(view,row,entries)
-        return dict(scope,bootDeclaration=boot_proof) if boot_proof else None
-    if path.endswith('.md'):
-        from advisory_search import advisory_path_presence
-        checks=advisory_path_presence(row,entries,limit,view=view)
-        return dict(scope,**checks) if checks else None
-    from named_unittest_evidence import named_test_entry_execution
-    entry_execution=named_test_entry_execution(view,entry,retained=retained)
-    entry_proof={'namedEntryExecution':entry_execution} if entry_execution else {}
-    captured=reported_python_capture(row.get('advisory',{}).get('pythonTestLinks'),entries,64)
-    exact={name:dict(mode=item.mode,oid=item.oid) for name,item in entries.items()}
-    source=SimpleNamespace(arguments=(view.repo,),ledger=dict(commit=view.commit,tree=view.tree),exact=exact,
-                           verify_policy=lambda name:require_evaluator(view.repo,exact,name))
-    sizes={p:e.size for p,e in entries.items() if e.kind=='blob' and isinstance(e.size,int)}
-    try:
-        subjects,_,cases=test_vitality_inputs(row,source,view,sizes,lambda result,reason:dict(result=result,reason=reason),
-                                             advisory=True)
-    except PopulationEvaluatorUnavailable:
-        if captured:
-            captured['omitted']+=max(0,len(captured['cases'])-limit)
-            captured['cases']=captured['cases'][:limit]
-        return dict(scope,state='EXACT_EVALUATOR_UNAVAILABLE',**entry_proof,
-                    **({'reportedPythonCapture':captured} if captured else {}))
-    if cases:
-        from named_unittest_evidence import project_advisory_case_receipts
-        project_advisory_case_receipts(view,entries,cases,retained=retained)
-    if captured:
-        from pathlib import PurePosixPath
-        observed={(case['entry'],case['case']) for case in captured['cases']}
-        # A scorecard may point to a retained capture, never authenticate it.
-        # Do not replace an exact receipt match with a weaker projection.
-        for case in cases:
-            entry=case['entry']
-            exact_name=PurePosixPath(entry).stem+'.'+case['case']
-            if (case['namedExecution'] in ('NO_BOUND_NAMED_RECEIPT','NAMED_ROUTE_UNESTABLISHED')
-                    and (entry,exact_name) in observed):
-                case.update(namedExecution='REPORTED_PYTHON_CAPTURE_MATCH',
-                            nextProof='CONFIRM_RETAINED_PYTHON_CAPTURE')
-        captured['omitted']+=max(0,len(captured['cases'])-limit)
-        captured['cases']=captured['cases'][:limit]
-    counts=Counter(item['namedExecution'] for item in cases)
-    native=bool(row.get('advisory',{}).get('nativeContracts'))
-    if cases or captured:
-        next_proof=None
-    elif entry_execution:
-        next_proof=entry_execution['nextProof']
-    elif native:
-        next_proof='BIND_WRITTEN_PREDICATE_TO_RECORDED_OUTCOME'
-    else:
-        next_proof='ESTABLISH_EXACT_WRITTEN_TARGET'
-    return dict(scope,countsByNamedExecution=counts,**entry_proof,
-                cases=cases[:limit],omittedCases=max(0,len(cases)-limit),nextProof=next_proof,
-                writtenProjectionBounded='written-target-projection-bounds' in subjects,
-                nativeContractObservationPresent=native,
-                **({'reportedPythonCapture':captured} if captured else {}))
 
 
 def written_registered_input_objects(literals, fixture, exact):
@@ -434,3 +325,108 @@ def native_contract_changes(earlier, current, *, repo=None):
                             priorRevision=prior_cell.get('revision'),revision=cell.get('revision'),
                             priorInputs=prior.get('dependenciesSha256'),inputs=observed.get('dependenciesSha256')))
     return dict(counts=dict(Counter(row['state'] for row in changes)), observations=changes)
+
+_WRITTEN_EFFECT_ENTRY = 'tools/dex/test_documentation_renderer_scope.py'
+_WRITTEN_EFFECT_CELL = '08b136d2-bc31-56b6-bcaf-bd58221456aa'
+_WRITTEN_EFFECT_MECHANISM = 'tools/dex/cohort_packet.py'
+_WRITTEN_EFFECT_CASE = 'MarkdownRendererScopeTest.test_wide_exact_documentation_dependencies_invalidate_without_carried_review'
+_WRITTEN_EFFECT_MAPPING = {
+    'evidence-budget-refuses-65th-input': (48, 'with self.assertRaisesRegex(ValueError, "exact tracked regular files"):',
+        'Refuse the 65th exact tracked evidence input after accepting the first 64.'),
+    'wide-scope-does-not-drop-late-exact-dependency': (54, 'self.assertEqual(row["changedDependencies"], [paths[63]])',
+        'Retain the last of 64 exact dependencies in the invalidation comparison and surface the changed anchor.'),
+}
+_WRITTEN_EFFECT_PINS = {_WRITTEN_EFFECT_ENTRY:'f96b0ae810812f3a13469d95852b63f3cb884f63',
+    _WRITTEN_EFFECT_MECHANISM:'48b5e3e96235f7fb0e8bc67ec2d487bf1db782fc',
+    'tools/dex/advisory_source.py':'92269cff1450b2bb0540955103bdf62c4661808d',
+    'tools/dex/unittest_observations.py':'b5bc1e973887c9fba30032abf6961175669b599c',
+    'tools/dex/relationships.py':'6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'}
+# A1's extraction preserves the exact target method and assertion coordinates.
+_WRITTEN_EFFECT_A1_PINS = dict(_WRITTEN_EFFECT_PINS, **{
+    _WRITTEN_EFFECT_ENTRY: '07f7468f73947be82e1819862d098dfdbe8cf641',
+    'tools/dex/advisory_source.py': '384b9f574e155fd3424d7ee8e00e9b8eff01bad2'})
+def _written_effect_pins(exact):
+    return next((pins for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS)
+                 if all(exact.get(path)==dict(mode='100644',oid=oid) for path,oid in pins.items())),None)
+_WRITTEN_EFFECT_OWNERS = ('tools/dex/named_case_evidence.py', 'tools/dex/cohort_populations.py')
+
+
+def owned_written_effect_subjects(exact, target, cell, kind):
+    """New producer plans only: abstain unless the reviewed identity is exact."""
+    entry, mechanism = _WRITTEN_EFFECT_ENTRY, _WRITTEN_EFFECT_MECHANISM
+    if ((target,cell,kind)!=(entry,_WRITTEN_EFFECT_CELL,'test-vitality')
+            or _written_effect_pins(exact) is None
+            or any(exact.get(path,{}).get('mode')!='100644' for path in _WRITTEN_EFFECT_OWNERS)):
+        return {}
+    return {unit:dict(path=mechanism,contract=contract,assertionBinding=dict(cell=cell,testPath=entry,
+        test=_WRITTEN_EFFECT_CASE,line=line,text=text,testObject=exact[entry],sourcePath=mechanism,sourceObject=exact[mechanism]))
+        for unit,(line,text,contract) in _WRITTEN_EFFECT_MAPPING.items()}
+
+
+def owned_written_effect(repo, exact, target, cell, kind, unit, subject, verify):
+    """Bind the reviewed written route, never infer execution or sensitivity.
+
+    Extend this existing case owner with individually reviewed effect mappings;
+    a producer cannot create one by supplying a plausible assertion coordinate.
+    Unstructured historical subjects do not enter this path.
+    """
+    from cell_review import canonical, require, sha
+    from snapshot import git
+    entry = _WRITTEN_EFFECT_ENTRY
+    require((target,cell,kind)==(entry,_WRITTEN_EFFECT_CELL,'test-vitality')
+            and unit in _WRITTEN_EFFECT_MAPPING, 'Written effect has no owned mapping for this cell or clause')
+    owned = owned_written_effect_subjects(exact,target,cell,kind)
+    require(unit in owned, 'Owned written effect source differs from the reviewed objects')
+    require(subject == owned[unit], 'Written effect assertion differs from its owned mapping')
+    expected = owned[unit]['assertionBinding']
+    pins = _written_effect_pins(exact)
+    dependencies = sorted({*pins,*_WRITTEN_EFFECT_OWNERS})
+    for path in dependencies:
+        verify(path)
+    from advisory_source import written_unittest_assertion
+    from unittest_observations import written_rejection_operand
+    witness = written_unittest_assertion(git(repo,'cat-file','blob',pins[entry]).decode('utf-8'),
+                                        expected['test'],expected['line'],expected['text'],context_operand=written_rejection_operand)
+    require(witness is not None, 'Owned written effect assertion is not uniquely resolved')
+    body = dict(unit=unit, **expected, assertion=witness,
+                dependencies={path:exact[path] for path in dependencies},
+                writtenBinding='BOUND_EXACT_WRITTEN_ASSERTION', execution='NOT_ESTABLISHED',
+                sensitivity='NOT_ESTABLISHED', wholeClauseCarried=False)
+    return dict(body,bindingSha256=sha(canonical(body))), dependencies
+
+def advisory_boot_declaration(view,row,entries):
+    from advisory_test_vitality import advisory_boot_declaration as project
+    return project(view,row,entries)
+def advisory_test_vitality(view,row,entries,limit,*,retained=None):
+    from advisory_test_vitality import advisory_test_vitality as project
+    return project(view,row,entries,limit,retained=retained)
+def reported_python_capture(links,entries,limit):
+    from advisory_test_vitality import reported_python_capture as project
+    return project(links,entries,limit)
+
+def attach_event_bus_population(result, source, path, kind, binding):
+    from cell_review import require
+    witness=event_bus_subject(source,path,binding) if kind=='test-vitality' else None
+    require(witness and 'populationHold' not in result,'Unverified event-bus case receipt or subject')
+    result['observations'][EVENT_BUS_SUBJECT]=dict(result='PASS',reason=(
+        'Exact fresh scoped fast report records normal and emergency handoff assertions; '
+        'not assertion sensitivity, statement coverage or full protected behavior.'))
+    result['units']=sorted(result['observations'])
+    result['nativeOnly']=[*result.get('nativeOnly',()),EVENT_BUS_SUBJECT]
+    result['dependencies']=sorted(set(result['dependencies'])|witness['dependencies'].keys())
+    result['measurement']['eventBusReceipt']=witness
+    return result
+
+def owned_producer_effects(row,kind,source,subjects,observation,reason):
+    """Emit only reviewed written mapping subjects, never a producer verdict."""
+    from cell_review import require
+    if kind!='test-vitality' or source is None:
+        return {}
+    exact,path=source.exact,row['path']
+    owned=owned_written_effect_subjects(exact,path,row['id'],kind) if exact.get(path,{}).get('oid')==row.get('revision') else {}
+    if owned:
+        for policy in ('tools/dex/producer_methods.py','tools/dex/named_case_evidence.py','tools/dex/cohort_populations.py'):
+            source.verify_policy(policy)
+        require(not (owned.keys() & subjects.keys()), 'Owned written effect collides with an existing subject')
+        subjects.update({key:(item['path'],item['contract'],observation('UNKNOWN',reason)) for key,item in owned.items()})
+    return owned

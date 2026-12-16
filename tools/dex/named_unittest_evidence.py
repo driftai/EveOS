@@ -6,7 +6,7 @@ import re
 import stat
 from subprocess import CalledProcessError
 
-from cell_review import HEX, read_bounded, sha, unique_fields
+from cell_review import HEX, read_bounded, require, sha, unique_fields
 from snapshot import git
 from unittest_observations import sealed_unittest_summary
 from runtime_python_trace import MAX_PYTHON_TESTS, test_population
@@ -16,7 +16,6 @@ ARGV = ['python', '-B', '-m', 'tools.qualification.eveos_named_unittest',
 ARTIFACT = 'dex-named-unittest-outcomes.json'
 SCHEMA = 'eveos.dex.named-unittest-outcomes.v2'
 LIMIT = 1024 * 1024
-
 
 def _named_outcomes(repo, path, gate, witness):
     if (witness.get('logicalArgv') != ARGV or witness.get('selectionAttestation') != 'VERIFIED_AFFECTED_SELECTION'
@@ -182,7 +181,6 @@ def _written_name_correspondence(repo, head, named):
 
 def verify_retained_named_run(view, binding):
     """Reopen the exact installed selection, report, log and named sidecar."""
-    from cell_review import require
     from qualification_evidence import gate_results
 
     engineering={}
@@ -327,11 +325,15 @@ def named_test_entry_execution(view, entry, *, retained=None):
 def report_named_evidence(repo, head, path, gates, witness):
     from manifest_observations import asset_audit_receipt
     from unittest_observations import guardrail_named_cases
-
     guard, dex = gates
     evidence = guardrail_named_cases(repo, head, path, guard)
     if audit := asset_audit_receipt(repo, head, path, guard):
         evidence['assetVersionAudit'] = audit
+    return dict(evidence,**_dex_named_evidence(repo,head,path,dex,witness))
+
+
+def _dex_named_evidence(repo, head, path, dex, witness):
+    evidence = {}
     if named := _named_outcomes(repo, path, dex, witness):
         evidence['namedDexOutcomes'] = named
         try:

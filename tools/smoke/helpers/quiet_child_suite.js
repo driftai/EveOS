@@ -19,7 +19,10 @@ function publishOwnedReport(root, destination, name, report) {
         if (path.relative(dir, fs.realpathSync(dir))) throw new Error('redirected timed evidence owner');
         const finalName = path.join(dir, name + '-' + randomUUID() + '.json');
         partial = finalName + '.pending';
-        fs.writeFileSync(partial, JSON.stringify(report, null, 2), { flag: 'wx' });
+        const ownedRun = process.env.EVEOS_EVENT_BUS_OWNED_RUN;
+        const bound = ownedRun && ['smoke-profile-fast', 'scraper-event-bus-boot'].includes(name)
+            ? { ...report, ownedRun } : report;
+        fs.writeFileSync(partial, JSON.stringify(bound, null, 2), { flag: 'wx' });
         fs.renameSync(partial, finalName);
         partial = undefined;
     } catch {

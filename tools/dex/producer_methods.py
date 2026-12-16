@@ -38,7 +38,6 @@ NEXT = {
     'fragmentation':'Verify allocation and coordination of the same responsibilities across the owning cells.',
     'contract-divergence':'Compare inputs, results, failure behavior and authority against exact interface consumers.',
 }
-
 def observation(result, reason):
     return dict(result=result,reason=reason)
 
@@ -52,7 +51,7 @@ def proposed(path, kind, *extra, subjects=None):
                 denominator='One unit per distinct subject in the documented artifact scope.',
                 counterevidence=NEXT[kind],
                 subjects={key:dict(path=owner,contract=contract) for key,(owner,contract,_) in subjects.items()},
-                observations={key:item for key,(_,_,item) in subjects.items()})
+                observations={key:item for key,(_,_,item) in subjects.items() if not key.startswith('governed-effect-')})
 
 def load_documents(view):
     return json.loads(view.artifact('documentation-file-links.json'),object_pairs_hook=unique_fields)
@@ -87,8 +86,6 @@ def written_placement_subjects(path, groups, source, view):
                 f'{second} is declared in {later[second]} for the later {reader} route. '
                 'The later route cannot supply the earlier position; actual execution, caller needs and other routes are separate.'))
     return subjects,tuple(sorted(dependencies)) if subjects else ()
-
-
 class ProducerMethods:
     def __init__(self, source, view):
         self.source,self.view=source,view
@@ -108,7 +105,6 @@ class ProducerMethods:
             for link in document.get('links',()):
                 if link['result']=='PASS' and link['destination']!=guide:
                     self.incoming_documents[link['destination']].add(guide)
-
     def structural(self, row):
         path=row['path']
         size=row['clauses']['structural-hygiene'].get('reproducibleObservation')
@@ -132,7 +128,6 @@ class ProducerMethods:
             subjects['responsibility-and-coupling']=(path,'Evaluate the responsibilities and effective coupling of the complete artifact.',
                 observation('UNKNOWN',NEXT['structural-hygiene']))
         return proposed(path,'structural-hygiene',*owners,subjects=subjects)
-
     def declared_fixture_roles(self, row):
         """Expose declared mounts without upgrading them to functional ownership."""
         context=getattr(self.view,'context_view',{}).get('fixtureParticipation',{})
@@ -158,7 +153,6 @@ class ProducerMethods:
                 observation('PASS',f'{len(mounts)} declared {role} mounts in {contexts}. '
                             'Registration is not execution or production ownership.'))
         return subjects,tuple(sorted(anchors|{'tools/dex/interconnectivity.py'})) if subjects else ()
-
     def categorical_call_observations(self, row):
         from relationships import bounded_written_calls, explicit_python_calls
         parts=PurePosixPath(row['path'])
@@ -183,7 +177,6 @@ class ProducerMethods:
             subjects[key]=(path,label,observation('PASS',f'{caller} contains a direct call to imported {name} (line {line}). '
                                                    'Static evidence only; execution, effective binding and ownership are unverified.'))
         return subjects,('tools/dex/relationships.py',) if subjects else ()
-
     def categorization(self, row):
         path=row['path']
         known=self.catalogs.get(path)
@@ -220,14 +213,12 @@ class ProducerMethods:
         if docs:=PurePosixPath(path).suffix.lower()=='.md':
             subjects.update(self.documentation_discovery(path))
         return proposed(path,'categorization',*owners,*(DOCUMENTATION_POLICY if docs else ()),subjects=subjects)
-
     def documentation_discovery(self, path):
         parents=sorted(self.incoming_documents.get(path,()))[:12]
         return {f'documentation-entry-{number}':(guide,
                 'Verify an incoming tracked documentation reference to this artifact.',
                 observation('PASS','The exact tracked guide links to this path.'))
                 for number,guide in enumerate(parents,1)}
-
     def documentation(self,row,*,commands=()):
         path=row['path']
         document=self.documents.get(path,{})
@@ -265,7 +256,6 @@ class ProducerMethods:
                     f'Absent exact declarations: {absent}. Unconfirmed options: {uncertain}.'))
         subjects.update(self.documentation_discovery(path))
         return proposed(path,'documentation-vitality',*policies,subjects=subjects)
-
     def document_commands(self,path,*,batch=None):
         repo=self.source.arguments[0]
         def read(anchor):
@@ -276,7 +266,6 @@ class ProducerMethods:
                 return batch[revision]
             return git(repo,'cat-file','blob',revision).decode('utf-8-sig',errors='replace')
         return command_references(read(path).splitlines(),self.source.exact,read,document=path)
-
     def clause(self, row, kind, *, executed=False, command_blobs=None, guide_searches=None):
         path=row['path']
         if kind=='dead-code' and executed:
@@ -303,9 +292,14 @@ class ProducerMethods:
                 denominator='One active-use result per exact file witnessed by a registered fixture.',
                 counterevidence='Confirm the observed use fulfills an intended role. External and dormant reachability remain separate.')
         if kind in ASSET_CLAUSES and row['path'] in self.declarations:
-            return dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
+            result=dict(method=ASSET_DECLARATION,applicability='eligible',evidence=[row['path'],POLICY,MANIFEST_POLICY],
                 denominator='One checked unit per full literal declaration, owning boot registration and applicable size policy.',
                 counterevidence=NEXT[kind])
+            if kind=='test-vitality':
+                from named_case_evidence import event_bus_binding
+                if binding:=event_bus_binding(row,self.source,self.view):
+                    result['eventBusReceipt']=binding
+            return result
         if kind=='structural-hygiene':
             return self.structural(row)
         if kind=='categorization':
@@ -313,7 +307,6 @@ class ProducerMethods:
         if kind=='documentation-vitality' and PurePosixPath(path).suffix.lower()=='.md':
             return self.documentation(row,commands=self.document_commands(path,batch=command_blobs))
         return self.partial(row,kind)
-
     def partial(self, row, kind):
         path=row['path']
         advisory=row['advisory']
@@ -321,6 +314,9 @@ class ProducerMethods:
             from named_case_evidence import test_vitality_inputs
             subjects,evidence_inputs,_=test_vitality_inputs(row,getattr(self,'source',None),self.view,
                                                            getattr(self,'blob_sizes',{}),observation)
+            from governed_subjects import producer_effect
+            effects,inputs=producer_effect(row,getattr(self,'source',None),observation)
+            subjects.update(effects); evidence_inputs=(*evidence_inputs,*inputs)
         else:
             subjects,evidence_inputs=manifest_file_subjects(path,kind,getattr(self,'source',None),observation)
         documentation_role = kind=='dead-file' and PurePosixPath(path).suffix.lower()=='.md'
@@ -411,6 +407,8 @@ class ProducerMethods:
                 subjects[f'current-consumer-{number}']=(consumer['path'],
                     f"Compare {consumer['relationship']} requirements against the current implementation and proposed successor.",
                     observation('UNKNOWN',f"Found {consumer['relationship']} evidence. Inspect compatibility and runtime use."))
+        from named_case_evidence import owned_producer_effects
+        owned=owned_producer_effects(row,kind,getattr(self,'source',None),subjects,observation,NEXT[kind])
         if not subjects:
             return proposed(path,kind)
         subjects['whole-clause-closure']=(path,'Complete the remaining clause scope and resolve evidence gaps.',
@@ -419,9 +417,13 @@ class ProducerMethods:
         if route_pair:
             support = (*support,*ROUTE_DATA_PINS,'tools/dex/cell_review_policy.py')
         plan=dict(proposed(path,kind,*support,*placement_inputs,*evidence_inputs,subjects=subjects),applicability='undetermined')
+        if owned:
+            plan['applicability']='eligible'
+            plan['subjects'].update(owned)
+            for key in owned:
+                del plan['observations'][key]  # Native measurement owns these observations.
         if fixture_claims: plan['fixtureClaims']=fixture_claims
         return plan
-
     def plan(self, cohort, producer, cells, *, executed=frozenset()):
         rules=self.view.rows
         cells=tuple(cells)
