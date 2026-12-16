@@ -345,8 +345,11 @@ _WRITTEN_EFFECT_PINS = {_WRITTEN_EFFECT_ENTRY:'f96b0ae810812f3a13469d95852b63f3c
 _WRITTEN_EFFECT_A1_PINS = dict(_WRITTEN_EFFECT_PINS, **{
     _WRITTEN_EFFECT_ENTRY: '07f7468f73947be82e1819862d098dfdbe8cf641',
     'tools/dex/advisory_source.py': '384b9f574e155fd3424d7ee8e00e9b8eff01bad2'})
+# A5 adds only early cohort shape refusals; both reviewed written effects remain unchanged.
+_WRITTEN_EFFECT_A5_PINS = dict(_WRITTEN_EFFECT_A1_PINS, **{
+    _WRITTEN_EFFECT_MECHANISM: '5c98f6410ab0a7fb696dfef211424bb19ba7d0de'})
 def _written_effect_pins(exact):
-    return next((pins for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS)
+    return next((pins for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS)
                  if all(exact.get(path)==dict(mode='100644',oid=oid) for path,oid in pins.items())),None)
 _WRITTEN_EFFECT_OWNERS = ('tools/dex/named_case_evidence.py', 'tools/dex/cohort_populations.py')
 

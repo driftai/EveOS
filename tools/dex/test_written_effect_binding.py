@@ -166,13 +166,59 @@ class WrittenEffectBindingTests(unittest.TestCase):
         self.command('verify-cohort','--packet',directory,'--packet-sha256',sha(canonical(packet)),'--out',self.base/'restored.json')
 
     def test_a1_written_mapping_accepts_only_complete_reviewed_pin_set(self):
+        from itertools import product
         from named_case_evidence import (_WRITTEN_EFFECT_PINS, _WRITTEN_EFFECT_A1_PINS,
-                                         owned_written_effect_subjects)
-        for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS):
-            exact={**self.exact,**{p:dict(mode='100644',oid=oid) for p,oid in pins.items()}}
-            self.assertEqual(set(owned_written_effect_subjects(exact,ENTRY,CELL,'test-vitality')),{FIRST,SECOND})
-            mixed=dict(exact,**{ENTRY:dict(mode='100644',oid=(_WRITTEN_EFFECT_A1_PINS if pins is _WRITTEN_EFFECT_PINS else _WRITTEN_EFFECT_PINS)[ENTRY])})
-            self.assertEqual(owned_written_effect_subjects(mixed,ENTRY,CELL,'test-vitality'),{})
+                                         _WRITTEN_EFFECT_A5_PINS, owned_written_effect_subjects)
+        historical = {ENTRY:'f96b0ae810812f3a13469d95852b63f3cb884f63',
+                      MECHANISM:'48b5e3e96235f7fb0e8bc67ec2d487bf1db782fc',
+                      RESOLVERS[0]:'92269cff1450b2bb0540955103bdf62c4661808d',
+                      RESOLVERS[1]:'b5bc1e973887c9fba30032abf6961175669b599c',
+                      RESOLVERS[2]:'6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'}
+        a1 = dict(historical, **{ENTRY:'07f7468f73947be82e1819862d098dfdbe8cf641',
+                                 RESOLVERS[0]:'384b9f574e155fd3424d7ee8e00e9b8eff01bad2'})
+        a5 = dict(a1, **{MECHANISM:'5c98f6410ab0a7fb696dfef211424bb19ba7d0de'})
+        reviewed = (historical,a1,a5)
+        self.assertEqual((_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS),reviewed)
+        def inventory(pins):
+            return {**self.exact,**{p:dict(mode='100644',oid=oid) for p,oid in pins.items()}}
+        def subjects(exact):
+            return owned_written_effect_subjects(exact,ENTRY,CELL,'test-vitality')
+        # Exhaust the distinct target/resolver/mechanism combinations, not individual blob allowlists.
+        changing = (ENTRY,RESOLVERS[0],MECHANISM)
+        for choices in product(*(sorted({p[key] for p in reviewed}) for key in changing)):
+            pins = dict(historical, **dict(zip(changing,choices)))
+            with self.subTest(generation=choices):
+                self.assertEqual(set(subjects(inventory(pins))),{FIRST,SECOND} if pins in reviewed else set())
+        for pins in reviewed:
+            exact = inventory(pins)
+            accepted = subjects(exact)
+            self.assertEqual(set(accepted),{FIRST,SECOND})
+            for unit in accepted.values():
+                self.assertEqual(unit['assertionBinding']['sourceObject'],exact[MECHANISM])
+                self.assertEqual(unit['assertionBinding']['testObject'],exact[ENTRY])
+            for path in pins:
+                for altered in (dict(mode='100755',oid=pins[path]),dict(mode='100644',oid='0'*40),None):
+                    changed = dict(exact)
+                    if altered is None:
+                        del changed[path]
+                    else:
+                        changed[path] = altered
+                    with self.subTest(path=path,altered=altered,generation=pins[MECHANISM]):
+                        self.assertEqual(subjects(changed),{})
+                    changed[path] = exact[path]
+                    self.assertEqual(subjects(changed),accepted)
+            for path in (OWNER,POPULATION_POLICY):
+                changed = dict(exact,**{path:dict(exact[path],mode='100755')})
+                self.assertEqual(subjects(changed),{})
+                del changed[path]
+                self.assertEqual(subjects(changed),{})
+                changed[path] = exact[path]
+                self.assertEqual(subjects(changed),accepted)
+        # A6's proposed source is a separate owner review, not an accepted successor.
+        candidate = inventory(dict(a5, **{RESOLVERS[0]:'565fb34de45b84b5f22b5b6226ea094b362add81'}))
+        self.assertEqual(subjects(candidate),{})
+        candidate[RESOLVERS[0]]=inventory(a5)[RESOLVERS[0]]
+        self.assertEqual(set(subjects(candidate)),{FIRST,SECOND})
 
     def test_legacy_subjects_and_stale_identity_remain_separate(self):
         _,packet=self.prepare(self.plan(False))
