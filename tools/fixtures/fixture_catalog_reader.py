@@ -9,5 +9,9 @@ def _unique_fields(pairs):
     return fields
 
 
+def decode_fixture_catalog(raw):
+    return json.loads(raw, object_pairs_hook=_unique_fields)
+
+
 def read_fixture_catalog(path):
-    return json.loads(path.read_bytes(), object_pairs_hook=_unique_fields)
+    return decode_fixture_catalog(path.read_bytes())

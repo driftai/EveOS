@@ -291,7 +291,12 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(actual), 18)
         self.assertEqual(actual, self.data['profiles']['all'])
     def test_strict_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['all']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['all'])
-    def test_quick_selection(self):self.assertIn('storage.selection.conditional',self.data['profiles']['quick']);self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
+    def test_quick_selection(self):
+        self.assertIn('storage.selection.conditional',self.data['profiles']['quick'])
+        self.assertNotIn('storage.selection.characterize',self.data['profiles']['quick'])
+        self.assertCountEqual([row['id'] for row in r.plan(self.data,self.ids,'quick')], [
+            'storage.selection.conditional','storage.profile.small','storage.consumers',
+            'storage.selection.review','storage.selection.commit'])
     def test_capability(self):self.assertEqual({x['id'] for x in r.plan(self.data,self.ids,capabilities=['reload'])},{'storage.browser.store'})
     def test_dedup(self):
         expected = self.data['profiles']['browser']
@@ -333,8 +338,43 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([(x['id'],x['expected']) for x in r.plan(self.data,self.ids,capabilities=['reviewed-owner-flush'])],[('storage.browser.selection',52)])
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError,'UNKNOWN_FIXTURE'):r.plan(self.data,self.ids,names=['unknown'])
+    def _committed_catalog(self, root):
+        source=root/'source'; path=source/'tools/fixtures/catalog.json'
+        path.parent.mkdir(parents=True); path.write_text(json.dumps(self.data),encoding='utf-8')
+        r.git(source,'init','-q'); r.git(source,'add','.')
+        r.git(source,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Catalog')
+        return source,path
     def test_heavy(self):
-        with self.assertRaisesRegex(ValueError,'HEAVY_OPT_IN_REQUIRED'):r.execute(r.plan(self.data,self.ids,'performance'),Path('unused'),None,False)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve(); source,_=self._committed_catalog(root)
+            with patch.object(r,'run_fixture',return_value={'status':'PASS'}) as child, redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError,'HEAVY_OPT_IN_REQUIRED'):
+                    r.execute(('performance',(),()),root/'refused',None,False,source=source)
+                child.assert_not_called(); self.assertFalse((root/'refused').exists())
+                self.assertEqual(r.execute(('performance',(),()),root/'allowed',None,True,source=source),0)
+                self.assertEqual(list(r.read(root/'allowed/summary.json')['results']),self.data['profiles']['performance'])
+    def test_run_selection_uses_same_committed_catalog_as_terminal_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve(); self.assertEqual(len(r.plan(self.data,self.ids,'context')),2)
+            self.data['profiles']['context']=['storage.consumers']
+            source,path=self._committed_catalog(root); execute=r.execute
+            with patch.object(r,'execute',side_effect=lambda *a,**kw:execute(*a,source=source,**kw)), \
+                    patch.object(r,'run_fixture',return_value={'status':'PASS'}) as child, redirect_stdout(io.StringIO()), \
+                    patch.object(sys,'argv',['run.py','run','--profile','context','--out',str(root/'output')]):
+                self.assertEqual(r.main(),0)
+                self.assertEqual([call.args[0]['id'] for call in child.call_args_list],['storage.consumers'])
+            final=r.read(root/'output/summary.json')
+            self.assertEqual(list(final['results']),['storage.consumers'])
+            self.assertEqual(final['catalogSha256'],hashlib.sha256(r.git(source,'show','HEAD:tools/fixtures/catalog.json')).hexdigest())
+            with patch.object(r,'run_fixture') as child:
+                path.write_text('{}',encoding='utf-8')
+                with self.assertRaisesRegex(ValueError,'SOURCE_NOT_CLEAN'):
+                    r.execute(('context',(),()),root/'dirty',None,False,source=source)
+                child.assert_not_called(); self.assertFalse((root/'dirty').exists())
+                r.git(source,'add','.'); r.git(source,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Invalid catalog')
+                with self.assertRaises((ValueError,KeyError)):
+                    r.execute(('context',(),()),root/'invalid',None,False,source=source)
+                child.assert_not_called(); self.assertFalse((root/'invalid').exists())
     def test_internal_output(self):
         with self.assertRaisesRegex(ValueError,'OUTPUT_MUST_BE_EXTERNAL'):r.external_output(r.ROOT,r.ROOT/'output')
     def test_duplicate_rejected(self):

@@ -1,13 +1,9 @@
 # Exact, bounded reader contracts of the existing configuration catalogs.
 import json
 from pathlib import PurePosixPath
-
 from cell_review import unique_fields
 from snapshot import git
-
 POLICY = 'tools/dex/catalog_observations.py'
-
-
 _QUALIFICATION_EXECUTION = ('tools/qualification/eveos_timed_qualification_execution.py',
                             '45975f74aab981e784fdb28f54894508f80c0c08')
 _CATALOG_EXECUTION = {
@@ -70,17 +66,23 @@ ROW_FIELDS = {
     'tools/qualification/eveos_qualification_manifest.v3.json': ('gates',
         'category contracts dependsOn id legacyScript resources script sourcePatterns'),
 }
-def catalog_consumer_pins(path, owner):
+_A12_FIXTURE_READERS = (('tools/fixtures/run.py','a7468ce1630461908d281d845e23aa968200c9b3'),
+                        ('tools/fixtures/fixture_catalog_reader.py','760d84cbf2d400aa03227f649feff83480333c79'))
+def fixture_reader_pins(exact):
+    return next((pins for pins in (_CATALOG_EXECUTION['tools/fixtures/catalog.json'][3],_A12_FIXTURE_READERS)
+                 if all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins)
+                 and (pins!=_A12_FIXTURE_READERS or exact.get(_FIXTURE_PATH)==dict(mode='100644',oid=_CATALOG_EXECUTION[_FIXTURE_PATH][0]))), ())
+def catalog_consumer_pins(path, owner, exact):
     if path == 'tools/fixtures/catalog.json':
-        pins = _CATALOG_EXECUTION[path][3]
-        return pins if pins[0][0] == owner else ()
+        pins = fixture_reader_pins(exact)
+        return pins if pins and pins[0][0] == owner else ()
     return ((owner, CONSUMER_REVISIONS[owner]),)
 
 def catalog_rule(path, definition, documents, exact):
     owner,schema,keys,role=definition
     lines=documents.get(path)
     consumer=documents.get(owner)
-    pins=catalog_consumer_pins(path,owner)
+    pins=catalog_consumer_pins(path,owner,exact)
     if (not lines or not consumer or not pins or any(exact.get(p,{}).get('oid')!=oid for p,oid in pins)
             or PurePosixPath(path).name not in '\n'.join(consumer)):
         return None
@@ -113,13 +115,14 @@ def policy_available(source):
     except PopulationEvaluatorUnavailable:
         return False
     return True
-
 def catalog_subjects(path, kind, source, observation):
     if kind=='fragmentation':
         return fragmentation_subjects(path,source,observation)
     if kind!='dead-code' or path not in _CATALOG_EXECUTION or not hasattr(source,'exact'):
         return {},()
     revision,role,reason,consumers=_CATALOG_EXECUTION[path]
+    if path==_FIXTURE_PATH and not (consumers:=fixture_reader_pins(source.exact)):
+        return {},()
     if not all(source.exact.get(anchor)==dict(mode='100644',oid=oid)
                for anchor,oid in ((path,revision),*consumers)):
         return {},()
@@ -137,7 +140,6 @@ def catalog_subjects(path, kind, source, observation):
         subjects[key]=(consumers[owner][0], f"Check the bounded reader responsibility for {fields}.",
                        observation('PASS',usage))
     return subjects,(POLICY,*(anchor for anchor,_ in consumers))
-
 # Each row pins its direct reader and the exact field instances, not all
 # consumers or contract behavior. A null control affects manifest identity.
 _FIELD_RULES = {
@@ -157,13 +159,11 @@ _FIELD_RULES = {
         'The adapter includes declared dependencies in the registered proof input closure; these entries are not runtime hit witnesses.',
         ()),
 }
-
 def dependency_field_continuity(repo, path, clause, pins, before, after, history, cell):
     """Reconstruct a supported written field slice; retain changed full objects."""
     from cell_review import canonical, sha
     from ledger_branch_replay import verified_event_paths
     from subprocess import CalledProcessError
-
     name='registered_dependencies'
     unit='catalog-field-bind-evidence-inputs'
     adapter='tools/dex/qualification_evidence.py'
@@ -180,7 +180,6 @@ def dependency_field_continuity(repo, path, clause, pins, before, after, history
             or pins.get(adapter)!=before.get(adapter) or before.get(adapter)==after.get(adapter)
             or before.get(adapter)!=dict(mode='100644',oid=CONSUMER_REVISIONS[adapter])):
         return None
-
     def extract(exact):
         oid=exact[adapter]['oid']
         if exact[adapter]['mode']!='100644' or int(git(repo,'cat-file','-s',oid))>262144:
@@ -189,9 +188,7 @@ def dependency_field_continuity(repo, path, clause, pins, before, after, history
         source=git(repo,'cat-file','blob',oid).decode('utf-8')
         return pinned_literal_function(source,name,('CATALOG','ADAPTER','RUNNER'),
             '696af98fe5e2cfb5fed6fb96f77d60184ab221291422053a57eb757888e885f9')
-
     from named_case_evidence import written_registered_input_objects
-
     try:
         old,new=extract(before),extract(after)
         if not old or old!=new:
@@ -210,7 +207,6 @@ def dependency_field_continuity(repo, path, clause, pins, before, after, history
                 pathClosuresSha256=sha(canonical({key:list(values) for key,values in a.items()})),
                 changedInputObjects=changed,recommendation='REVIEW_EXACT_CURRENT_OWNER',
                 runtimeExecutionEstablished=False,wholeAssessmentCarried=False)
-
 def field_subjects(path, source, observation):
     if path not in _FIELD_RULES or not hasattr(source,'exact'):
         return {},()
@@ -224,6 +220,9 @@ def field_subjects(path, source, observation):
         extra=(('package.json',source.exact['package.json']['oid']),)  # sourcePatterns only; exact mode checked below
     revision=_CATALOG_EXECUTION[path][0]
     bindings={path:revision,owner:oid,**dict(extra)}
+    if path==_FIXTURE_PATH:
+        if not (readers:=fixture_reader_pins(source.exact)): return {},()
+        bindings.update(readers)
     if path==_EVIDENCE and any(source.exact.get(p,{}).get('oid')==v
                               for p,v in _A4_ROLE_OVERRIDES.items()):
         # If any adopted reader appears, require the complete A4 generation.
@@ -246,7 +245,6 @@ def field_subjects(path, source, observation):
             'Identify remaining readers, invalid values, compatibility and unmeasured outcomes.',
             observation('UNKNOWN','This field-specific reader result does not cover other fields, readers, or complete contract agreement.')),
     },(POLICY,*sorted(bindings))
-
 _FIXTURE_PATH = 'tools/fixtures/catalog.json'
 _FIXTURE_IDENTITY = {
     'browser': ('tools/fixtures/storage/drive.py', {
@@ -264,11 +262,11 @@ _FIXTURE_IDENTITY = {
         'tools/fixtures/storage/snapshot_crash.py':'69918337c918b361a28cb850c7b40c7f4b478b82'},
         'The pinned child enumerates 14 unique operation-phase pairs and matches each recovery to its crash witness in a distinct case. The outer reader verifies count and witness flags, not pair identity.'),
 }
-
 def fixture_identity_subjects(path, source, observation):
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
         return {},()
-    revision,_,_,readers=_CATALOG_EXECUTION[path]
+    revision=_CATALOG_EXECUTION[path][0]
+    if not (readers:=fixture_reader_pins(source.exact)): return {},()
     runner=readers[0][0]
     common={path:revision,**dict(readers)}
     if not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in common.items()):
@@ -294,15 +292,15 @@ def fixture_identity_subjects(path, source, observation):
             'Bind actual execution and independent sensitivity to each relevant fixture.',
             observation('UNKNOWN','Written result constraints are not current fixture execution or full test adequacy.'))
     return subjects,tuple(sorted(inputs)) if subjects else ()
-
 def fixture_retention_subjects(path, source, observation):
     """Distinguish the retained characterization lane from strict current coverage."""
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
         return {},()
-    revision,_,_,readers=_CATALOG_EXECUTION[path]
+    revision=_CATALOG_EXECUTION[path][0]
+    if not (readers:=fixture_reader_pins(source.exact)): return {},()
     runner=readers[0][0]
     guide='tools/fixtures/README.md'
-    pins={path:revision,**dict(readers),guide:'74f09e83f389fa14c352c21dc97bd7b9286be810'}
+    pins={path:revision,**dict(readers),guide:('2b73048e58da935551bb72e8ea87998c90ceadc8' if readers==_A12_FIXTURE_READERS else '74f09e83f389fa14c352c21dc97bd7b9286be810')}
     if (not all(source.exact.get(name)==dict(mode='100644',oid=oid) for name,oid in pins.items())
             or not policy_available(source)):
         return {},()
@@ -324,16 +322,18 @@ def fixture_retention_subjects(path, source, observation):
             'Separate documented preservation from present execution and eventual removal authority.',
             observation('UNKNOWN','The retained pre-repair oracle was not executed, and its future removability is not established.')),
     },(POLICY,*sorted(pins))
-
 _FIXTURE_ASSERTION_TEST = 'tools/fixtures/test_catalog.py'
 _FIXTURE_ASSERTION_REVISION = '5fdff91b8ced52c1f3d6479274078983e1869705'
 _FIXTURE_ASSERTION_POLICIES = ('tools/dex/unittest_observations.py','tools/dex/relationships.py')
-
 def fixture_written_subjects(source, observation, profiles):
     from cohort_populations import PopulationEvaluatorUnavailable
     from unittest_observations import fixture_written_anchors
     path=_FIXTURE_ASSERTION_TEST
-    if (source.exact.get(path)!=dict(mode='100644',oid=_FIXTURE_ASSERTION_REVISION)
+    readers=fixture_reader_pins(source.exact)
+    if not readers and any(p in source.exact for p,_ in _A12_FIXTURE_READERS): return {}
+    revision='967d436ebd77457d56ee591c3ef68c38d20dedb7' if readers==_A12_FIXTURE_READERS else _FIXTURE_ASSERTION_REVISION
+    if readers==_A12_FIXTURE_READERS and not all(source.exact.get(p)==dict(mode='100644',oid=o) for p,o in zip(_FIXTURE_ASSERTION_POLICIES,('b5bc1e973887c9fba30032abf6961175669b599c','6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'))): return {}
+    if (source.exact.get(path)!=dict(mode='100644',oid=revision)
             or any(source.exact.get(policy,{}).get('mode')!='100644' for policy in _FIXTURE_ASSERTION_POLICIES)):
         return {}
     try:
@@ -341,7 +341,7 @@ def fixture_written_subjects(source, observation, profiles):
             source.verify_policy(policy)
     except PopulationEvaluatorUnavailable:
         return {}
-    raw=git(source.arguments[0],'cat-file','blob',_FIXTURE_ASSERTION_REVISION)
+    raw=git(source.arguments[0],'cat-file','blob',revision)
     subjects={}
     for kind,cls,test,line,evidence in fixture_written_anchors(raw,profiles):
         if kind=='cardinality':
@@ -412,7 +412,7 @@ def fragmentation_subjects(path, source, observation):
         return {},()
     exact=source.exact
     if not any(all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items())
-               for pins in (_ROLE_READERS,_A4_ROLE_READERS)):
+               for pins in (_ROLE_READERS,_A4_ROLE_READERS,{**_A4_ROLE_READERS,**dict(_A12_FIXTURE_READERS),_DISPATCH:_CATALOG_EXECUTION[_DISPATCH][0],_PLAN:'24a8e53d5d029cb4a65776f19b34668a447b96e2',_EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0','package.json':'53256b7987210240c882b8a1503638eab166aa66'})):
         return {},()
     if not all(exact.get(p,{}).get('mode')=='100644' for p in catalogs):
         return {},()

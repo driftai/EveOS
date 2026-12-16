@@ -39,7 +39,7 @@ journal and report `settlementAuthorized: false`. Pending startup and ordinary
 write and wipe admission remain fenced. Production activation and hydration
 after the journal clears remain separate qualification obligations.
 
-Use a fresh output path for every run. Select one or more `--fixture` IDs or `--capability` tags, or combine them with a profile. `plan` is nonexecuting. The runner uses the checkout containing the runner; a separate clean candidate checkout can use `--browser-repo` solely for its existing Playwright installation. No package download, production server, real datapack, or chat history is needed. Transaction-v3 implementation and the declared existing smoke helpers must be present in that checkout; browser lanes require the existing pinned Playwright version (1.58.2) and Chromium. A missing dependency is a failure, never a skip or PASS.
+Use a fresh output path for every run. Select one or more `--fixture` IDs or `--capability` tags, or combine them with a profile. `plan` is nonexecuting. Execution selects lanes from the exact committed catalog bytes that the receipt names; the working catalog is not execution authority. The runner uses the checkout containing the runner; a separate clean candidate checkout can use `--browser-repo` solely for its existing Playwright installation. No package download, production server, real datapack, or chat history is needed. Transaction-v3 implementation and the declared existing smoke helpers must be present in that checkout; browser lanes require the existing pinned Playwright version (1.58.2) and Chromium. A missing dependency is a failure, never a skip or PASS.
 
 ## Profiles and outcomes
 

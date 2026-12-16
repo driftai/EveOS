@@ -16,7 +16,7 @@ ROOT = HERE.parents[1]
 STORAGE = HERE / 'storage'
 sys.path.insert(0,str(HERE))
 try:
-    from fixture_catalog_reader import read_fixture_catalog
+    from fixture_catalog_reader import decode_fixture_catalog, read_fixture_catalog
 finally:
     sys.path.pop(0)
 ENV_KEYS = {'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOME','SYSTEMDRIVE','LANG','LC_ALL','PLAYWRIGHT_BROWSERS_PATH'}
@@ -39,8 +39,8 @@ def dump(path, data):
     tmp.replace(path)
 
 
-def catalog(path=HERE/'catalog.json'):
-    data = read_fixture_catalog(path)
+def catalog(path=HERE/'catalog.json', *, raw=None):
+    data = read_fixture_catalog(path) if raw is None else decode_fixture_catalog(raw)
     need(data['schema']==1, 'UNSUPPORTED_CATALOG')
     rows = data['fixtures']
     ids = {row['id']:row for row in rows}
@@ -160,9 +160,12 @@ def run_fixture(row, source, browser_repo, scratch, evidence, identity, *, state
     raise ValueError('UNKNOWN_ADAPTER')
 
 
-def execute(rows, output, browser_repo, allow_heavy, source=ROOT, *, statement_execution=False):
-    need(not any(r['cost']=='heavy' for r in rows) or allow_heavy,'HEAVY_OPT_IN_REQUIRED')
+def execute(request, output, browser_repo, allow_heavy, source=ROOT, *, statement_execution=False):
     source=source.resolve();identity=witness(source)
+    catalog_object=git(source,'show',identity['commit']+':tools/fixtures/catalog.json')
+    data,ids=catalog(raw=catalog_object)
+    rows=plan(data,ids,*request)
+    need(allow_heavy or not any(r['cost']=='heavy' for r in rows),'HEAVY_OPT_IN_REQUIRED')
     if browser_repo:
         browser_repo=browser_repo.resolve()
     output=external_output(source,output,browser_repo)
@@ -184,7 +187,6 @@ def execute(rows, output, browser_repo, allow_heavy, source=ROOT, *, statement_e
     unchanged=witness(source)==identity
     states={x['status'] for x in results.values()}
     status='FAILED' if 'FAILED' in states or not unchanged else 'CHARACTERIZED' if 'CHARACTERIZED' in states else 'PASS'
-    catalog_object = git(source,'show',identity['commit']+':tools/fixtures/catalog.json')
     dump(output/'summary.json',{'schema':1,'status':status,'source':identity,'sourceUnchanged':unchanged,
                                'catalogSha256':hashlib.sha256(catalog_object).hexdigest(),'results':results})
     print('FIXTURE_BATCH_'+status,flush=True)
@@ -199,14 +201,16 @@ def main():
     parser.add_argument('--out',type=Path);parser.add_argument('--browser-repo',type=Path)
     parser.add_argument('--allow-heavy',action='store_true')
     parser.add_argument('--statement-execution',action='store_true',help='Collect exact Chromium statement ranges in browser fixtures')
-    args=parser.parse_args();data,ids=catalog()
+    args=parser.parse_args()
+    request=(args.profile,args.fixture,args.capability)
+    if args.command=='run':
+        need(args.out is not None,'EXPLICIT_EXTERNAL_OUTPUT_REQUIRED')
+        return execute(request,args.out,args.browser_repo,args.allow_heavy,statement_execution=args.statement_execution)
+    data,ids=catalog()
     if args.command=='list':
         print(json.dumps(data,indent=2));return 0
-    rows=plan(data,ids,args.profile,args.fixture,args.capability)
-    if args.command=='plan':
-        print(json.dumps({'fixtures':rows,'heavyOptInRequired':any(r['cost']=='heavy' for r in rows)},indent=2));return 0
-    need(args.out is not None,'EXPLICIT_EXTERNAL_OUTPUT_REQUIRED')
-    return execute(rows,args.out,args.browser_repo,args.allow_heavy,statement_execution=args.statement_execution)
+    rows=plan(data,ids,*request)
+    print(json.dumps({'fixtures':rows,'heavyOptInRequired':any(r['cost']=='heavy' for r in rows)},indent=2));return 0
 
 if __name__=='__main__':
     try:sys.exit(main())
