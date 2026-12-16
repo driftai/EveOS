@@ -5,7 +5,7 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 window.EveModuleManifestScriptChunks.push([
     // Library Stats
     "js/modules/features/library/stats/chart-utils.js?v=76ec05516ab9",
-    "js/modules/features/library/stats/stats-calc.shared.core.js?v=3b87146b198c",
+    "js/modules/features/library/stats/stats-calc.shared.core.js?v=55373864eb22",
     "js/modules/features/library/stats/stats-calc.shared.origin.js?v=85cccff1b07d",
     "js/modules/features/library/stats/stats-calc.shared.utils.js?v=a3b245f4b843",
     "js/modules/features/library/stats/stats-calc.shared.metrics.js?v=4025608c3f03",

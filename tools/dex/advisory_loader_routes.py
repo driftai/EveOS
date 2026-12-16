@@ -15,6 +15,16 @@ _BOOTSTRAP = 'js/script-loader.bootstrap.js'
 _BOOTSTRAP_REVISION = '48bccfbb39cf0c4e4de7dcb8c7aee765a007e891'
 
 
+
+# Exact combined Library parser and Nexus runtime successor; no token normalization.
+_RUNTIME_BATCH_PAGE_PINS = {
+    'EveOS.html':'b21ba8bab010a235bb9f5a37b31964a37893a033',
+    'js/config/manifest/scripts.parts/05-library-feature.js':'682b9e031f23d5fe52bf9593ff3a19e9581ae855',
+    'js/config/manifest/scripts.parts/06-library-stats.js':'f1feea87dfaeab3283c0d6a9a25f449b56fba660',
+    'js/config/manifest/scripts.parts/08-modal-logic.js':'67795e9644dbeba2f4a2337ef02fa96a88247638',
+    'js/config/manifest/scripts.parts/12-existing-features.js':'a5c48c31f5f0811abb3c2f9b03c41df94fe7522d',
+}
+
 LOADER_ROUTE_EVALUATOR = 'tools/dex/advisory_loader_routes.py'
 
 
@@ -22,7 +32,8 @@ def reviewed_page_pins(exact):
     """One finite page/companion authority for routes and current guide claims."""
     from manifest_observations import ENTRY_PAGE
     for pins in ({ENTRY_PAGE:_LOADER_PAGE},
-                 {ENTRY_PAGE:_LOADER_PAGE_SUCCESSOR,_LOADER_SUCCESSOR_PART:_LOADER_SUCCESSOR_PART_REVISION}):
+                 {ENTRY_PAGE:_LOADER_PAGE_SUCCESSOR,_LOADER_SUCCESSOR_PART:_LOADER_SUCCESSOR_PART_REVISION},
+                 _RUNTIME_BATCH_PAGE_PINS):
         if all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items()):
             return pins
     return None
@@ -57,9 +68,8 @@ def loader_routes(exact,known,boot):
     # part must not silently shift the ordinal origin to a later declaration.
     if not ordered or ordered[0]!='js/config/manifest/scripts.parts/00-core.js':
         return {}
-    if (exact[ENTRY_PAGE]['oid']==_LOADER_PAGE_SUCCESSOR
-            and (_LOADER_SUCCESSOR_PART not in ordered
-                 or _LOADER_SUCCESSOR_PART not in boot['dependencies'])):
+    page_parts=set(reviewed_page_pins(exact))-{ENTRY_PAGE}
+    if not page_parts<=set(ordered) or not page_parts<=set(boot['dependencies']):
         return {}
     deps={ENTRY_PAGE,ASSET_OWNER,_BOOTSTRAP,*boot['dependencies'],*boot['readers'].values()}
     if any(exact.get(p,{}).get('mode') not in REGULAR for p in deps):

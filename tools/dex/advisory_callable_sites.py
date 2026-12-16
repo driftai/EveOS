@@ -65,11 +65,12 @@ def _callable_site_span(self,site,cache):
     return dict(site,offsetBasis='UTF16_CODE_UNITS_HALF_OPEN',
                 state='EXACT_COMMITTED_OCCURRENCE_SYNTAX_CANDIDATE_ONLY')
 
-def callable_site_review(self,cid,limit=MAX_CALLABLE_READBACK_SITES):
+def callable_site_review(self,cid,limit=MAX_CALLABLE_READBACK_SITES,*,selected_group=None,preferred_peers=()):
     """Independent bounded site readback; never projected as definitions or outcomes."""
     from advisory import GROUP_LIMIT
     cap=max(0,min(limit,MAX_CALLABLE_READBACK_SITES))
-    groups=[g for g in self.group_membership.get(cid,()) if g['kind']=='nested-callable-comparison']
+    groups=[g for g in self.group_membership.get(cid,()) if g['kind']=='nested-callable-comparison'
+            and (selected_group is None or g['id']==selected_group)]
     cache,results,seen={},[],set()
     total=shown=0
     for group in groups:
@@ -110,7 +111,7 @@ def callable_site_review(self,cid,limit=MAX_CALLABLE_READBACK_SITES):
         if remaining<=0:
             continue
         own=sorted((s for s in sites if s['cell']==cid),key=lambda s:s['ordinal'])
-        peers=sorted((s for s in sites if s['cell']!=cid),key=lambda s:(s['path'],s['ordinal']))
+        peers=sorted((s for s in sites if s['cell']!=cid),key=lambda s:(s['cell'] not in preferred_peers,s['path'],s['ordinal']))
         # Prioritize a direct occurrence and one peer before any extra sites.
         ordered=[own[0],peers[0],*own[1:],*peers[1:]]
         selected=[self._callable_site_span(site,cache) for site in ordered[:remaining]]
@@ -123,4 +124,56 @@ def callable_site_review(self,cid,limit=MAX_CALLABLE_READBACK_SITES):
                 sitesAvailable=total,sitesReturned=shown,sitesOmitted=total-shown,
                 globalOversizedOmissions=self.summary.get('advisory',{}).get('omittedOversizedGroups',{}).get(
                     'nested-callable-comparison'),
+                semanticEquivalenceEstablished=False,extractionSafetyEstablished=False,measurementCredit=False)
+
+
+def declaration_callable_projection(self,cid,routes,targets,limit):
+    """Project syntax candidates through already replayed written route membership.
+
+    Counts describe reported groups, never semantic duplication or whole-clause proof.
+    Only shown occurrences receive exact committed UTF-16 span verification.
+    """
+    own=set(targets)
+    route=routes[cid]
+    cap=max(0,min(limit,MAX_CALLABLE_READBACK_SITES))
+    seen,examples={},[]
+    affected=set();shown=0;available=0
+    for anchor in targets:
+        for group in self.group_membership.get(anchor,()):
+            if group['kind']!='nested-callable-comparison':
+                continue
+            gid=group['id']
+            if gid in seen:
+                require(seen[gid]==group,'Conflicting callable projection group')
+                continue
+            seen[gid]=group
+            local=own.intersection(group['members'])
+            peers={key for key in group['members'] if key in routes and routes[key]['role']=='local-target'
+                   and routes[key]['owner']!=self.rows[cid]['path']}
+            if not local or not peers:
+                continue
+            # Membership comes from the same native route replay used by declaration_peer_review.
+            # The existing callable owner validates the selected group's anchors and spans.
+            remaining=cap-shown
+            review=callable_site_review(self,anchor,remaining if remaining>=2 else 0,
+                                        selected_group=gid,preferred_peers=peers)
+            require(review['groupsAvailable']==1,'Callable projection group identity differs')
+            available+=1;affected.update(local)
+            if not review['groups']:
+                continue
+            example=review['groups'][0]
+            bound=[]
+            for site in example['callableSites']:
+                current=routes.get(site['cell'])
+                written=None
+                if current and current['role']=='local-target':
+                    require(current['assemblySha256']==route['assemblySha256'], 'Callable route assembly differs')
+                    written={k:current[k] for k in ('owner','ownerRevision','manifestOrdinal','localhostBucket')}
+                bound.append(dict(site,writtenRoute=written))
+            shown+=len(bound)
+            examples.append(dict(example,callableSites=bound,reportedCrossOwnerTargets=len(peers)))
+    return dict(state='WRITTEN_ROUTE_SYNTAX_CANDIDATES_ONLY',assemblySha256=route['assemblySha256'],
+                localTargets=len(targets),reportedGroups=available,groupsReturned=len(examples),
+                groupsOmitted=available-len(examples),targetsWithReportedCrossOwnerPeers=len(affected),
+                sitesReturned=shown,limit=cap,examples=examples,wholeClauseCarried=False,
                 semanticEquivalenceEstablished=False,extractionSafetyEstablished=False,measurementCredit=False)

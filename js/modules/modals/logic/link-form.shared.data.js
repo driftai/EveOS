@@ -12,17 +12,7 @@ window.EveLinkForm = window.EveLinkForm || {};
     };
 
     ns.parseUniqueCsvList = function (value) {
-        const seen = new Set();
-        return String(value || '')
-            .split(',')
-            .map(item => item.trim())
-            .filter(Boolean)
-            .filter(item => {
-                const key = item.toLowerCase();
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            });
+        return window.EveLibrary.UIShared.parseUniqueCsvList(value);
     };
 
     ns.normalizeCommaSeparatedValue = function (value) {

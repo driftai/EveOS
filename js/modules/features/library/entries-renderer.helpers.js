@@ -7,17 +7,7 @@ window.EveLibrary.Modules = window.EveLibrary.Modules || {};
 (function () {
     window.EveLibrary.Modules.createEntriesRendererHelpers = function createEntriesRendererHelpers() {
         function parseUniqueCsvList(value) {
-            const seen = new Set();
-            return String(value || '')
-                .split(',')
-                .map(item => item.trim())
-                .filter(Boolean)
-                .filter(item => {
-                    const key = item.toLowerCase();
-                    if (seen.has(key)) return false;
-                    seen.add(key);
-                    return true;
-                });
+            return window.EveLibrary.UIShared.parseUniqueCsvList(value);
         }
 
         function toUniqueList(value) {

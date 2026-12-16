@@ -136,26 +136,42 @@ async function main() {
       const syncIds = syncBundle.records.map((record) => `${record.type}::${record.id}`).sort();
       const chunkedIds = chunkedBundle.records.map((record) => `${record.type}::${record.id}`).sort();
       const sampleBookmarkIds = ['chunk-link-0', 'chunk-link-154', 'chunk-link-915', 'chunk-link-1219'];
-      const syncBookmarkMap = new Map(syncBundle.records
-        .filter((record) => record.type === 'bookmark')
+      const syncBookmarks = syncBundle.records.filter((record) => record.type === 'bookmark');
+      const chunkedBookmarks = chunkedBundle.records.filter((record) => record.type === 'bookmark');
+      const byLinkId = (records) => new Map(records
         .map((record) => [String(record.sourceIdentity?.linkId || ''), record]));
-      const chunkedBookmarkMap = new Map(chunkedBundle.records
-        .filter((record) => record.type === 'bookmark')
-        .map((record) => [String(record.sourceIdentity?.linkId || ''), record]));
+      const syncBookmarkMap = byLinkId(syncBookmarks);
+      const chunkedBookmarkMap = byLinkId(chunkedBookmarks);
+      const bookmarkDifferences = (id) => {
+        const syncRecord = syncBookmarkMap.get(id);
+        const chunkedRecord = chunkedBookmarkMap.get(id);
+        if (!syncRecord || !chunkedRecord) return ['missing-record'];
+        const fields = [];
+        for (const field of ['id', 'title', 'url', 'searchableText']) {
+          if (syncRecord[field] !== chunkedRecord[field]) fields.push(field);
+        }
+        if (!syncRecord.provenance || !chunkedRecord.provenance
+          || JSON.stringify(syncRecord.provenance.relatedUrls) !== JSON.stringify(chunkedRecord.provenance.relatedUrls)) {
+          fields.push('provenance.relatedUrls');
+        }
+        if (JSON.stringify(syncRecord.baseHealth) !== JSON.stringify(chunkedRecord.baseHealth)) {
+          fields.push('baseHealth');
+        }
+        if (id === 'chunk-link-154'
+          && (JSON.stringify(syncRecord.provenance?.relatedUrls) !== '["https://mirror.example.com/item/154"]'
+            || typeof syncRecord.searchableText !== 'string'
+            || syncRecord.searchableText.includes('[object object]'))) {
+          fields.push('malformed-related-url-contract');
+        }
+        return fields;
+      };
+      // Retain the existing sample marker for historical consumers; the gate now
+      // also checks the entire seeded bookmark population without short-circuiting.
       const sampleDifferences = [];
       const sampleParity = sampleBookmarkIds.every((id) => {
         const syncRecord = syncBookmarkMap.get(id);
         const chunkedRecord = chunkedBookmarkMap.get(id);
-        const ok = !!syncRecord
-          && !!chunkedRecord
-          && syncRecord.title === chunkedRecord.title
-          && syncRecord.url === chunkedRecord.url
-          && syncRecord.searchableText === chunkedRecord.searchableText
-          && JSON.stringify(syncRecord.provenance.relatedUrls) === JSON.stringify(chunkedRecord.provenance.relatedUrls)
-          && (id !== 'chunk-link-154'
-            || (JSON.stringify(syncRecord.provenance.relatedUrls) === '["https://mirror.example.com/item/154"]'
-              && !syncRecord.searchableText.includes('[object object]')))
-          && JSON.stringify(syncRecord.baseHealth) === JSON.stringify(chunkedRecord.baseHealth);
+        const ok = bookmarkDifferences(id).length === 0;
         if (!ok) {
           sampleDifferences.push({
             id,
@@ -171,6 +187,39 @@ async function main() {
         }
         return ok;
       });
+      const expectedBookmarkIds = seedPayload.links.map((link) => String(link.id));
+      const expectedBookmarkSet = new Set(expectedBookmarkIds);
+      let matchedBookmarkCount = 0;
+      let bookmarkMismatchCount = 0;
+      const bookmarkMismatchExamples = [];
+      for (const id of expectedBookmarkSet) {
+        if (syncBookmarkMap.has(id) && chunkedBookmarkMap.has(id)) matchedBookmarkCount += 1;
+        const fields = bookmarkDifferences(id);
+        if (fields.length) {
+          bookmarkMismatchCount += 1;
+          if (bookmarkMismatchExamples.length < 10) bookmarkMismatchExamples.push({ id, fields });
+        }
+      }
+      const expectedBookmarkCount = expectedBookmarkIds.length;
+      const bookmarkParity = expectedBookmarkCount > 0
+        && expectedBookmarkSet.size === expectedBookmarkCount
+        && syncBookmarks.length === expectedBookmarkCount
+        && chunkedBookmarks.length === expectedBookmarkCount
+        && syncBookmarkMap.size === expectedBookmarkCount
+        && chunkedBookmarkMap.size === expectedBookmarkCount
+        && matchedBookmarkCount === expectedBookmarkCount
+        && bookmarkMismatchCount === 0;
+      const bookmarkComparison = {
+        expectedCount: expectedBookmarkCount,
+        expectedUniqueCount: expectedBookmarkSet.size,
+        syncCount: syncBookmarks.length,
+        syncUniqueCount: syncBookmarkMap.size,
+        chunkedCount: chunkedBookmarks.length,
+        chunkedUniqueCount: chunkedBookmarkMap.size,
+        matchedCount: matchedBookmarkCount,
+        mismatchCount: bookmarkMismatchCount,
+        mismatchExamples: bookmarkMismatchExamples
+      };
       const workerStats = window.EveOS.SearchAdvanced._lastIndexWorkerStats || null;
       const typeCounts = (records) => records.reduce((acc, record) => {
         const key = String(record?.type || 'unknown');
@@ -183,6 +232,8 @@ async function main() {
         sameIds: JSON.stringify(syncIds) === JSON.stringify(chunkedIds),
         sampleParity,
         sampleDifferences,
+        bookmarkParity,
+        bookmarkComparison,
         syncTypes: typeCounts(syncBundle.records),
         chunkedTypes: typeCounts(chunkedBundle.records),
         chunkSize: window.eveState.config.nexusIndexBuildChunkSize,
@@ -194,6 +245,7 @@ async function main() {
     assert(result.syncCount === result.chunkedCount, `Chunked count mismatch: ${JSON.stringify(result)}`);
     assert(result.sameIds, `Chunked index changed record identities: ${JSON.stringify(result)}`);
     assert(result.sampleParity, `Worker bookmark sample parity failed: ${JSON.stringify(result)}`);
+    assert(result.bookmarkParity, `Worker seeded bookmark parity failed: ${JSON.stringify(result)}`);
     assert(JSON.stringify(result.syncTypes) === JSON.stringify(result.chunkedTypes), `Chunked type counts mismatch: ${JSON.stringify(result)}`);
     assert(result.workerStats?.attempted, `Worker path was not attempted: ${JSON.stringify(result)}`);
     assert(result.workerStats?.used, `Worker path was not used: ${JSON.stringify(result)}`);

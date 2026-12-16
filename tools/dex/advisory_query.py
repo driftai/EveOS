@@ -160,6 +160,7 @@ class View:
     def declaration_peer_review(self,cid,limit):
         """Group existing target evidence by declaration without transferring credit to owners."""
         from asset_discovery import declaration_members, declaration_gaps
+        from advisory_callable_sites import declaration_callable_projection
         route=self.rows[cid]['advisory'].get('writtenLoaderRoute',{})
         if route.get('role')!='declaration':
             return None
@@ -217,6 +218,7 @@ class View:
                     targetsWithCrossOwnerPeers=len(affected),groupCounts=dict(counts),
                     examples=groups,examplesOmitted=sum(counts.values())-len(groups),
                     globalOversizedOmissions={k:omitted[k] for k in kinds if k in omitted},
+                    callableProjection=declaration_callable_projection(self,cid,routes,targets,limit),
                     semanticEquivalence='UNKNOWN',wholeClauseCarried=False)
 
     def definition_peer_review(self,cid,limit):

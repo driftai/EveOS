@@ -68,3 +68,32 @@ def test_exact_successor_restores_routes_without_expanding_authority(self):
     changed=replay({**exact,core:obj('d'*40)})
     self.assertNotEqual(changed[(stats,exact[stats]['oid'])]['assemblySha256'],
                         new[(stats,exact[stats]['oid'])]['assemblySha256'])
+
+
+def test_parser_successor_binds_every_changed_chunk(self):
+    from advisory_loader_routes import _RUNTIME_BATCH_PAGE_PINS, reviewed_page_pins, loader_routes
+    from advisory_loader_routes import _BOOTSTRAP, _BOOTSTRAP_REVISION
+    from manifest_observations import ENTRY_PAGE, ASSET_OWNER, READERS
+    def obj(oid): return dict(mode='100644',oid=oid)
+    core='js/config/manifest/scripts.parts/00-core.js'
+    owners=[core,*[p for p in _RUNTIME_BATCH_PAGE_PINS if p!=ENTRY_PAGE]]
+    targets=['js/parser-fixture-%d.js'%i for i in range(len(owners))]
+    exact={p:obj('%040x'%i) for i,p in enumerate([ASSET_OWNER,*owners,*targets],1)}
+    exact.update({p:obj(oid) for p,oid in _RUNTIME_BATCH_PAGE_PINS.items()})
+    exact.update({p:obj(oid) for p,oid in READERS.values()});exact[_BOOTSTRAP]=obj(_BOOTSTRAP_REVISION)
+    known={p:dict(kind='script-chunk',assets=[t]) for p,t in zip(owners,targets)}
+    boot=dict(opaque=[],assetOwners={},orderedDeclarations=owners,dependencies=owners,
+              readers={k:p for k,(p,_) in READERS.items()},mixedScriptDeclarations={},earlyScripts={})
+    self.assertEqual(reviewed_page_pins(exact),_RUNTIME_BATCH_PAGE_PINS)
+    self.assertIsNone(reviewed_page_pins({**exact,ENTRY_PAGE:obj('771ac08bdf94048af3338872f73012969099ddab')}))
+    result=loader_routes(exact,known,boot)
+    self.assertEqual(len(result),2*len(owners))
+    for p in _RUNTIME_BATCH_PAGE_PINS:
+        with self.subTest(path=p):
+            self.assertIsNone(reviewed_page_pins({**exact,p:obj('0'*40)}))
+            self.assertEqual(loader_routes({**exact,p:dict(mode='100755',oid=exact[p]['oid'])},known,boot),{})
+            missing=dict(exact);missing.pop(p)
+            self.assertEqual(loader_routes(missing,known,boot),{})
+            if p!=ENTRY_PAGE:
+                self.assertEqual(loader_routes(exact,known,{**boot,'dependencies':[x for x in owners if x!=p]}),{})
+    self.assertEqual(loader_routes(exact,known,boot),result)

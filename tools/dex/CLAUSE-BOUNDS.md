@@ -115,3 +115,7 @@ states are explicit. Group caps suppress the entire oversized group. Absence
 of a lead establishes nothing. Run the maintained `test_advisory.py` controls
 with the exact `DEX_TEST_PARSER`; original seven-source replay is a separate
 read-only review, not a test qualification or whole decision.
+
+### Written declaration callable projection
+
+Ordinary declaration peer review reports cross-declaration nested callable syntax candidates using the same exact written route replay and committed UTF-16 occurrence verifier. Counts are reported candidates, not measured definitions; displayed sites are bounded and individually verified. Omitted groups remain unreviewed, and no semantic equivalence, extraction safety, runtime execution or clause closure is inferred. The finite Library/Nexus runtime successor requires the exact combined stamped page and all four changed chunks. Historical page authority remains unchanged.

@@ -279,6 +279,8 @@ class WrittenLoaderSuccessorReview(unittest.TestCase):
     def test_exact_successor_restores_routes_without_expanding_authority(self):
         from test_loader_route_controls import test_exact_successor_restores_routes_without_expanding_authority
         test_exact_successor_restores_routes_without_expanding_authority(self)
+        from test_loader_route_controls import test_parser_successor_binds_every_changed_chunk
+        test_parser_successor_binds_every_changed_chunk(self)
 
 
 class DeclarationPeerReview(unittest.TestCase):

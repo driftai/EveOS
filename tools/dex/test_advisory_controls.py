@@ -186,6 +186,53 @@ def test_callable_site_readback_exact_utf16_and_independent_cap(self):
         self.assertEqual(view.callable_site_review(origin,GROUP_LIMIT)['sitesReturned'],MAX_CALLABLE_READBACK_SITES)
         self.assertEqual(view.callable_site_review(origin,2)['sitesReturned'],2)
         self.assertEqual(view.callable_site_review(origin,0)['sitesOmitted'],len(names))
+        from advisory_callable_sites import declaration_callable_projection
+        owner='manifest-owner'; other='other-owner'; assembly='f'*64
+        rows[owner]=dict(path='manifest.js');routes={owner:dict(role='declaration',assemblySha256=assembly)}
+        for i,cid in enumerate(names):
+            routes[cid]=dict(role='local-target',owner='manifest.js' if i<2 else 'other.js',
+                ownerRevision='a'*40,manifestOrdinal=i+1,localhostBucket='critical',assemblySha256=assembly)
+        projected=declaration_callable_projection(view,owner,routes,names[:2],2)
+        self.assertEqual((projected['reportedGroups'],projected['groupsReturned'],projected['sitesReturned']),(1,1,2))
+        left,right=projected['examples'][0]['callableSites']
+        self.assertEqual(left['cell'],origin)
+        self.assertEqual(right['cell'],names[2])
+        self.assertEqual((left['writtenRoute']['owner'],right['writtenRoute']['owner']),('manifest.js','other.js'))
+        self.assertFalse(projected['measurementCredit'] or projected['semanticEquivalenceEstablished'] or projected['wholeClauseCarried'])
+        self.assertEqual(declaration_callable_projection(view,owner,routes,names[:2],1)['groupsOmitted'],1)
+        self.assertEqual(declaration_callable_projection(view,owner,routes,names[:2],0)['sitesReturned'],0)
+        wrong={**routes,names[2]:{**routes[names[2]],'assemblySha256':'e'*64}}
+        with self.assertRaisesRegex(ValueError,'route assembly differs'):
+            declaration_callable_projection(view,owner,wrong,names[:2],2)
+        # Route-less groups are not promoted to cross-owner candidates.
+        self.assertEqual(declaration_callable_projection(view,owner,{k:v for k,v in routes.items() if k in [owner,*names[:2]]},names[:2],12)['reportedGroups'],0)
+        # Exercise the ordinary View route with the actual declaration_members
+        # validator and exact committed occurrence reader. Only route acquisition
+        # is mocked here; the native loader replay remains a separate check.
+        from snapshot import Entry
+        for name,path in ((owner,'manifest.js'),(other,'other.js')):
+            data=b'// declaration fixture\n'
+            (self.repo/path).write_bytes(data)
+            revision=git(self.repo,'hash-object','-w','--no-filters',path).decode().strip()
+            entries[name]=SimpleNamespace(path=path,oid=revision,mode='100644')
+            rows[name]=dict(id=name,path=path,revision=revision,mode='100644',category='source-candidate',subsystem='fixture')
+            routes[name]=dict(role='declaration',assemblySha256=assembly,localhostCounts={'external':0})
+        for name,row in rows.items():
+            row['advisory']={'writtenLoaderRoute':routes[name]}
+        view.paths={row['path']:name for name,row in rows.items()}
+        view.nodes={name:dict(coverage='candidate-analysis') for name in rows}
+        view._file_use_entries={e.path:e for e in entries.values()}
+        expected={(row['path'],row['revision']):routes[name] for name,row in rows.items()}
+        with patch('advisory_search.written_loader_routes',return_value=expected):
+            ordinary=view.declaration_peer_review(owner,2)
+            self.assertEqual(ordinary['callableProjection']['sitesReturned'],2)
+            self.assertEqual(ordinary['callableProjection']['examples'][0]['callableSites'][1]['cell'],names[2])
+            del view._declaration_members
+            prior=rows[names[2]]['revision'];rows[names[2]]['revision']='0'*40
+            self.assertEqual(view.declaration_peer_review(owner,2)['state'],'ROUTE_BINDINGS_UNAVAILABLE')
+            rows[names[2]]['revision']=prior
+            del view._declaration_members
+        rows.pop(owner);rows.pop(other)
         for field,value,message in (
             ('revision','0'*40,'row anchor'),('mode','100755','row anchor'),
             ('sourceTextSha256','0'*64,'source digest'),('sourceEncoding','UTF8','source digest'),

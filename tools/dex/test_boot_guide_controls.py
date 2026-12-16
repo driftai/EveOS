@@ -104,6 +104,19 @@ def test_exact_current_successor_witness_and_refusals(self):
                     # Warm claim caches do not bypass current exact inputs.
                     current.exact=objects
                     self.assertIsNone(owner.current_boot_guide_witness(current,path,known,reader))
+            from advisory_loader_routes import _RUNTIME_BATCH_PAGE_PINS
+            parsed={**exact,**{p:regular(oid) for p,oid in _RUNTIME_BATCH_PAGE_PINS.items()}}
+            parsed_source=source(parsed)
+            parsed_witness=owner.current_boot_guide_witness(parsed_source,path,known,reader)
+            self.assertIsNotNone(parsed_witness)
+            self.assertNotEqual(parsed_witness['claimSha256'],witness['claimSha256'])
+            self.assertTrue(all(parsed_witness['inputs'][p]==parsed[p] for p in _RUNTIME_BATCH_PAGE_PINS))
+            self.assertIsNone(owner.boot_guide_witness(parsed_source,reader))
+            for p in _RUNTIME_BATCH_PAGE_PINS:
+                parsed_source.exact={**parsed,p:regular('0'*40)}
+                self.assertIsNone(owner.current_boot_guide_witness(parsed_source,path,known,reader))
+            parsed_source.exact=parsed
+            self.assertEqual(owner.current_boot_guide_witness(parsed_source,path,known,reader),parsed_witness)
             current.exact=exact
             self.assertIsNone(owner.current_boot_guide_witness(current,path,known,'js/style-loader.js'))
             self.assertEqual(owner.current_boot_guide_witness(current,path,known,reader),witness)

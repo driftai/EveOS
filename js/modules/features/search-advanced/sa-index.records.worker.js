@@ -108,7 +108,7 @@ function buildFolderPathLabel(context, workspaceId, categoryName, folderId) {
         parts.unshift(text(folder.name, folder.id));
         cursorId = text(folder.parentId, '');
     }
-    return parts.length ? parts.join(' / ') : targetId;
+    return parts.join(' / ');
 }
 
 function diagnoseFolder(context, workspaceId, categoryName, folderId) {
@@ -128,7 +128,18 @@ function diagnoseFolder(context, workspaceId, categoryName, folderId) {
     const issueReasons = [];
     let cursorId = targetId;
     const seen = new Set();
-    let missingFolder = false;
+    if (!byId[targetId]) {
+        // A missing bookmark target is not a known folder with a broken chain.
+        // The health builder already supplies the missing-folder reasons.
+        return {
+            missingFolder: true,
+            missingParent: true,
+            folderUnreachable: false,
+            folderParentBroken: false,
+            folderIssueTypes: [],
+            folderIssueReasons: []
+        };
+    }
     let parentBroken = false;
     while (cursorId) {
         if (seen.has(cursorId)) {
@@ -140,10 +151,9 @@ function diagnoseFolder(context, workspaceId, categoryName, folderId) {
         seen.add(cursorId);
         const folder = byId[cursorId];
         if (!folder) {
-            missingFolder = cursorId === targetId;
-            parentBroken = cursorId !== targetId;
-            issueTypes.push(missingFolder ? 'missing_folder' : 'missing_parent_folder');
-            issueReasons.push(missingFolder ? 'Folder parent no longer exists.' : 'Folder parent chain is broken.');
+            parentBroken = true;
+            issueTypes.push('missing_parent_folder');
+            issueReasons.push('Folder parent chain is broken.');
             break;
         }
         if (text(folder.parentId, '') === cursorId) {
@@ -155,8 +165,8 @@ function diagnoseFolder(context, workspaceId, categoryName, folderId) {
         cursorId = text(folder.parentId, '');
     }
     return {
-        missingFolder: missingFolder,
-        missingParent: missingFolder || parentBroken,
+        missingFolder: false,
+        missingParent: parentBroken,
         folderUnreachable: parentBroken,
         folderParentBroken: parentBroken,
         folderIssueTypes: Array.from(new Set(issueTypes)),
