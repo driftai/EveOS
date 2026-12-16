@@ -121,7 +121,6 @@ class DocumentationCLI(unittest.TestCase):
         from unittest.mock import patch
         from markdown_reference_evidence import (BOOT_GUIDE,BOOT_GUIDE_EVALUATOR,BOOT_GUIDE_MARKDOWN,
             BOOT_GUIDE_PINS,CURRENT_BOOT_GUIDE_CLAIM,CURRENT_BOOT_GUIDE_REVISION,attach_boot_guide,BOOT_GUIDE_ROUTE_EVALUATOR)
-
         a,b='js/chunk-a.js','js/styles.js'
         reader='js/script-loader.js'
         exact={p:dict(mode='100644',oid=oid) for p,oid in {**BOOT_GUIDE_PINS,BOOT_GUIDE:CURRENT_BOOT_GUIDE_REVISION,
@@ -153,7 +152,6 @@ class DocumentationCLI(unittest.TestCase):
         self.assertIsNone(derive(a,reader,'script-chunk'))
     def test_boot_continuity_separates_peer_change_from_same_byte_interruption(self):
         from markdown_reference_evidence import classify_boot_guide_continuity
-
         own='scripts.js'; guide='guide.md'; reader='reader.js'; peer='styles.js'
         pins={own:'file',guide:'guide',reader:'script'}
         prior=dict(membershipSha256='membership',inputs={guide:'guide',reader:'script'})
@@ -176,7 +174,6 @@ class DocumentationCLI(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from markdown_reference_evidence import guide_contexts, BOOT_GUIDE_ROUTE_EVALUATOR
-
         owner='part.js'
         deferred='js/modules/features/scraper/core.js'
         early='js/modules/features/audioflix/old.js'
@@ -268,7 +265,6 @@ class DocumentationCLI(unittest.TestCase):
             qualification_history_subjects,
         )
         from producer_methods import observation
-
         owners = {
             'tools/qualification/eveos_timed_qualification.py': '033fcbcf66902d861fe9b3c6683bfa64d3ac85be',
             'tools/qualification/eveos_qualification_manifest.py': '9e2651922ec97b4bcd6254cbb7bd71da9aac935a',
@@ -289,11 +285,18 @@ class DocumentationCLI(unittest.TestCase):
         from catalog_observations import POLICY, catalog_consumer_pins
         from cohort_populations import PopulationEvaluatorUnavailable
         from producer_methods import CATALOGS, ProducerMethods
-
+        # This synthetic policy fixture intentionally uses the historical reader pair.
+        fixture_readers = (('tools/fixtures/run.py','5f3aa64e057cbade0895548006e5dad10d599295'),
+                           ('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'))
         exact = {POLICY: dict(mode='100644', oid='policy')}
+        exact.update({p: dict(mode='100644', oid=oid) for p, oid in fixture_readers})
         inputs = {}
         for path, (owner, schema, keys, _) in CATALOGS.items():
-            exact.update({p: dict(mode='100644', oid=oid) for p, oid in catalog_consumer_pins(path, owner)})
+            pins = catalog_consumer_pins(path, owner, exact)
+            self.assertTrue(pins, path)
+            if path == 'tools/fixtures/catalog.json':
+                self.assertEqual(pins, fixture_readers)
+            exact.update({p: dict(mode='100644', oid=oid) for p, oid in pins})
             exact[path] = dict(mode='100644', oid=path)
             inputs[exact[owner]['oid']] = ([path.rsplit('/', 1)[-1]], 1)
             field = 'entry' if path.endswith('qualification_observations.json') else 'id'
@@ -319,7 +322,6 @@ class DocumentationCLI(unittest.TestCase):
             _QUALIFICATION_LEGACY,qualification_history_subjects,
         )
         from producer_methods import observation
-
         from markdown_npm_evidence import GUIDE, MANIFEST_OWNER, PINS, PROFILE_POLICY, STRICT_PROFILE_MANIFEST_OWNER
         raw='\n'.join(_QUALIFICATION_LEGACY).encode()
         for strict in (False,True):
@@ -336,7 +338,6 @@ class DocumentationCLI(unittest.TestCase):
                 self.assertEqual(qualification_history_subjects(_QUALIFICATION_MANIFEST,source,observation),({},()))
     def test_written_cli_options_survive_documentation_only_values_without_new_negative_claims(self):
         from documentation_observations import command_references
-
         path='tools/runner.py'
         parser="import argparse\np=argparse.ArgumentParser()\np.add_argument('--out')\np.add_argument('--profile')\np.parse_args()"
         documented=[
@@ -357,7 +358,6 @@ class DocumentationCLI(unittest.TestCase):
 
     def test_documented_subcommand_fallback_reports_only_direct_written_options(self):
         from documentation_observations import command_references
-
         source="""import argparse
 def main():
     p=argparse.ArgumentParser()

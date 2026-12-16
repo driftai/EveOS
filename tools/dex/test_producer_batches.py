@@ -94,7 +94,11 @@ class ProducerScopeRulesTest(unittest.TestCase):
         owner=rule[0]
         body=dict(schema=1,families={'storage':'definition'},fixtures=[{'id':'storage.example'}],profiles={'all':['storage.example']})
         documents={path:[json.dumps(body)],owner:['catalog.json']}
-        exact={p:dict(mode='100644',oid=oid) for p,oid in catalog_consumer_pins(path,owner)}
+        # The synthetic catalog is a historical reader-scope witness, not a current catalog blob.
+        fixture_readers=(('tools/fixtures/run.py','5f3aa64e057cbade0895548006e5dad10d599295'),
+                           ('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'))
+        exact={p:dict(mode='100644',oid=oid) for p,oid in fixture_readers}
+        self.assertEqual(catalog_consumer_pins(path,owner,exact),fixture_readers)
         self.assertEqual(set(catalog_rule(path,rule,documents,exact)[3]),{*exact,'tools/dex/catalog_observations.py'})
         for anchor in exact:
             with self.subTest(anchor=anchor):
@@ -281,7 +285,17 @@ class ProducerBatchTest(unittest.TestCase):
         self.assertTrue(completed['complete'])
         self.assertEqual(completed['obligationsStillMissing'],0)
         self.assertEqual(completed['independentlyAdmittedCellsAdded'],0)
-        expected={p for p,(owner,*_) in CATALOGS.items() if p!=RELEASE_MANIFEST and all(git(self.repo,'rev-parse','HEAD:'+dep).decode().strip()==oid for dep,oid in catalog_consumer_pins(p,owner))}
+        head,_,entries=snapshot(self.repo,'HEAD')
+        self.assertEqual(head,self.head)
+        exact={entry.path:dict(mode=entry.mode,oid=entry.oid) for entry in entries}
+        expected=set()
+        for p,(owner,*_) in CATALOGS.items():
+            if p==RELEASE_MANIFEST:
+                continue
+            pins=catalog_consumer_pins(p,owner,exact)
+            if pins and all(exact.get(dep)==dict(mode='100644',oid=oid) for dep,oid in pins):
+                expected.add(p)
+        self.assertIn('tools/fixtures/catalog.json',expected)
         for kind in ('categorization','structural-hygiene'):
             ready={cell['path'] for row in completed['packets'] for cell in
                    json.loads((self.output/row['path']/'packet.json').read_bytes())['cells']
