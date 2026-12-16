@@ -5,9 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
+const { createRequire } = require('node:module');
 
 const ROOT = path.resolve(__dirname, '..');
 const AUDIT = 'tools/audit/sync-runtime-asset-versions.js';
+const requireAudit = createRequire(path.join(ROOT, AUDIT));
 const PARTS = 'js/config/manifest/scripts.parts/';
 const STATS = PARTS + '06-library-stats.js';
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -36,7 +38,7 @@ function audit(inputs) {
         }
     };
     vm.runInNewContext(auditSource, {
-        require(name) { return name === './runtime-asset-graph' ? graphFixture : require(name); },
+        require(name) { return name === './runtime-asset-graph' ? graphFixture : requireAudit(name); },
         process: { argv: [], env: {}, exit(value) { code = value; } },
         console: { log() {}, error(value) { errors.push(String(value)); } }
     }, { filename: AUDIT });
