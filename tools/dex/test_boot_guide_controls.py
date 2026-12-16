@@ -117,6 +117,21 @@ def test_exact_current_successor_witness_and_refusals(self):
                 self.assertIsNone(owner.current_boot_guide_witness(parsed_source,path,known,reader))
             parsed_source.exact=parsed
             self.assertEqual(owner.current_boot_guide_witness(parsed_source,path,known,reader),parsed_witness)
+            from advisory_loader_routes import _INITIALIZER_BATCH_PAGE_PINS
+            initialized={**parsed,**{p:regular(oid) for p,oid in _INITIALIZER_BATCH_PAGE_PINS.items()}}
+            initialized_source=source(initialized)
+            initialized_witness=owner.current_boot_guide_witness(initialized_source,path,known,reader)
+            self.assertIsNotNone(initialized_witness)
+            self.assertNotEqual(initialized_witness['claimSha256'],parsed_witness['claimSha256'])
+            self.assertTrue(all(initialized_witness['inputs'][p]==initialized[p] for p in _INITIALIZER_BATCH_PAGE_PINS))
+            for p in _INITIALIZER_BATCH_PAGE_PINS:
+                initialized_source.exact={**initialized,p:regular('0'*40)}
+                self.assertIsNone(owner.current_boot_guide_witness(initialized_source,path,known,reader))
+            part='js/config/manifest/scripts.parts/11-scraper.features.js'
+            initialized_source.exact={**initialized,part:parsed[part]}
+            self.assertIsNone(owner.current_boot_guide_witness(initialized_source,path,known,reader))
+            initialized_source.exact=initialized
+            self.assertEqual(owner.current_boot_guide_witness(initialized_source,path,known,reader),initialized_witness)
             current.exact=exact
             self.assertIsNone(owner.current_boot_guide_witness(current,path,known,'js/style-loader.js'))
             self.assertEqual(owner.current_boot_guide_witness(current,path,known,reader),witness)

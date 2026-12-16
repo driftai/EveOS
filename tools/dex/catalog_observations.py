@@ -220,8 +220,8 @@ def field_subjects(path, source, observation):
             ('tools/dex/qualification_observations.json','4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098')):
         oid=source.exact[owner]['oid']
     if (path==_PLAN and oid=='771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'
-            and source.exact.get('package.json')==dict(mode='100644',oid='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23')):
-        extra=(('package.json','0457936906d2d26ae6a8b9ef984a6d7ee66a2c23'),)  # sourcePatterns only; execution contract unchanged
+            and source.exact.get('package.json',{}).get('oid') in ('0457936906d2d26ae6a8b9ef984a6d7ee66a2c23','53256b7987210240c882b8a1503638eab166aa66')):
+        extra=(('package.json',source.exact['package.json']['oid']),)  # sourcePatterns only; exact mode checked below
     revision=_CATALOG_EXECUTION[path][0]
     bindings={path:revision,owner:oid,**dict(extra)}
     if path==_EVIDENCE and any(source.exact.get(p,{}).get('oid')==v

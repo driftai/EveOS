@@ -97,3 +97,24 @@ def test_parser_successor_binds_every_changed_chunk(self):
             if p!=ENTRY_PAGE:
                 self.assertEqual(loader_routes(exact,known,{**boot,'dependencies':[x for x in owners if x!=p]}),{})
     self.assertEqual(loader_routes(exact,known,boot),result)
+
+    from advisory_loader_routes import _INITIALIZER_BATCH_PAGE_PINS
+    successor={**exact,**{p:obj(oid) for p,oid in _INITIALIZER_BATCH_PAGE_PINS.items()}}
+    self.assertEqual(reviewed_page_pins(successor),_INITIALIZER_BATCH_PAGE_PINS)
+    new=loader_routes(successor,known,boot)
+    self.assertEqual(len(new),len(result))
+    self.assertNotEqual(new[(core,exact[core]['oid'])]['assemblySha256'],result[(core,exact[core]['oid'])]['assemblySha256'])
+    part='js/config/manifest/scripts.parts/11-scraper.features.js'
+    for p in _INITIALIZER_BATCH_PAGE_PINS:
+        for value in (obj('0'*40),dict(mode='100755',oid=successor[p]['oid'])):
+            with self.subTest(path=p,value=value):
+                self.assertIsNone(reviewed_page_pins({**successor,p:value}))
+                self.assertEqual(loader_routes({**successor,p:value},known,boot),{})
+        missing=dict(successor); missing.pop(p)
+        self.assertEqual(loader_routes(missing,known,boot),{})
+    for mixed in ({**successor,part:exact[part]},{**exact,part:successor[part]},
+                  {**successor,ENTRY_PAGE:exact[ENTRY_PAGE]},{**exact,ENTRY_PAGE:successor[ENTRY_PAGE]}):
+        self.assertIsNone(reviewed_page_pins(mixed))
+        self.assertEqual(loader_routes(mixed,known,boot),{})
+    self.assertEqual(loader_routes(successor,known,boot),new)
+    self.assertEqual(loader_routes(exact,known,boot),result)

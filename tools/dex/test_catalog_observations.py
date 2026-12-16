@@ -125,7 +125,6 @@ class WrittenPathPresence(unittest.TestCase):
         layout.oid = '5'*40
         self.assertNotIn(key, observe())
         self.assertIn((layout.path,layout.oid), observe())
-
     def test_direct_list_abstains_on_ambiguous_or_nonliteral_source(self):
         from advisory_search import direct_markdown_list
         self.assertEqual(direct_markdown_list("OPEN 'one.md', 'two.js', ...qualificationRoots END","OPEN","END"),
@@ -133,19 +132,16 @@ class WrittenPathPresence(unittest.TestCase):
         for source in ("OPEN 'one.md' END OPEN", "OPEN prefix + 'one.md' END",
                        "OPEN 'one.md' /* 'comment.md' */ END", "END OPEN 'one.md'", "OPEN 'one.md'"):
             self.assertEqual(direct_markdown_list(source,"OPEN","END"), (), source)
-
 class NativeManifestVmEvidence(unittest.TestCase):
     def test_phase_use_continuity_does_not_copy_evidence_or_match_path_only(self):
         from types import SimpleNamespace
         from advisory_search import manifest_vm_use_continuity
-
         def row(path, rev, report=None, ordinal=1):
             advisory = {}
             if report:
                 advisory['nativeManifestVmUse'] = [dict(reportSha256=report, evaluationOrdinal=ordinal,
                                                         scope='NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY')]
             return dict(path=path, revision=rev, advisory=advisory)
-
         older = SimpleNamespace(rows=dict(same=row('a.js','1','old'), changed=row('b.js','1','old'),
             moved=row('c.js','1','old'), lost=row('d.js','1','old'), retired=row('e.js','1','old')))
         newer = SimpleNamespace(rows=dict(same=row('a.js','1','new',3), changed=row('b.js','2','new'),
@@ -160,7 +156,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertFalse(by_id['lost']['currentObservations'])
         self.assertFalse(by_id['replacement']['priorObservations'])
         self.assertFalse(any(x['currentQualificationCarried'] for x in by_id.values()))
-
     def test_index_joins_phase_use_by_exact_revision_without_fake_qualification(self):
         from manifest_observations import manifest_vm_file_uses
         scope = "NATIVE_ASSET_AUDIT_VM_SOURCE_ONLY"
@@ -171,11 +166,9 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertEqual(uses, {("z.js","8"*40):[dict(reportSha256="b"*64,evaluationOrdinal=1,scope=scope)],
                                 ("a.js","9"*40):[dict(reportSha256="b"*64,evaluationOrdinal=2,scope=scope)]})
         self.assertNotIn(("a.js","0"*40),uses)
-
     def test_written_boot_membership_preserves_predecessor_when_successor_omits_both(self):
         from asset_discovery import written_boot_registration_delta
         from manifest_observations import VM_TAIL
-
         a='js/config/manifest/scripts.parts/a.js'
         b='js/config/manifest/scripts.parts/b.js'
         def page(paths):
@@ -197,12 +190,10 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertEqual(reorder['findings'],[])
         self.assertEqual(written_boot_registration_delta(page(ordered[1:]),page(ordered),expected,expected)
                          ['state'],'PREDECESSOR_WRITTEN_POPULATION_UNESTABLISHED')
-
     def test_boot_recheck_targets_surviving_owner_and_never_approves_retirement(self):
         from types import SimpleNamespace
         from asset_discovery import boot_registration_reassessments
         from manifest_observations import ENTRY_PAGE
-
         item=dict(path='part.js',state='REMOVED_WRITTEN_REGISTRATION',predecessorRelationshipSha256='a'*64)
         prior=SimpleNamespace(paths={'part.js':'old'})
         current=SimpleNamespace(paths={ENTRY_PAGE:'page'},rows={'page':dict(path=ENTRY_PAGE)})
@@ -213,7 +204,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
         self.assertFalse(item['relationshipRetirementAuthorityEstablished'])
         self.assertEqual(boot_registration_reassessments(dict(findings=[item]),prior,
                          SimpleNamespace(paths={},rows={}),{}),())
-
     def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
         from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
         prefix='js/config/manifest/scripts.parts/'
@@ -274,13 +264,14 @@ class DeclarativeExecutionScope(unittest.TestCase):
         import json
         from unittest.mock import patch
         from types import SimpleNamespace
-        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIELD_RULES, _A4_ROLE_OVERRIDES, _EVIDENCE, field_subjects
+        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIELD_RULES, _A4_ROLE_OVERRIDES, _EVIDENCE, field_subjects, catalog_subjects
         from producer_methods import observation
         manifest='tools/qualification/eveos_qualification_manifest.v3.json'
         revisions=((manifest,'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'),('tools/dex/qualification_observations.json','4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098'),(_EVIDENCE,'dcca2376f7c99b29993f7da7342fccccb925e648'))
         cases=[*_FIELD_RULES.items(),*((path,(*_FIELD_RULES[path][:3],oid,*_FIELD_RULES[path][4:])) for path,oid in revisions)]
         current=_FIELD_RULES[manifest]
-        cases.append((manifest,(*current[:3],'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',*current[4:6],(('package.json','0457936906d2d26ae6a8b9ef984a6d7ee66a2c23'),))))
+        reviewed_packages=('0457936906d2d26ae6a8b9ef984a6d7ee66a2c23','53256b7987210240c882b8a1503638eab166aa66')
+        cases.extend((manifest,(*current[:3],'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',*current[4:6],(('package.json',p),))) for p in reviewed_packages)
         for path,(table,field,owner,oid,category,meaning,extra) in cases:
             with self.subTest(path=path,oid=oid):
                 pins={path:_CATALOG_EXECUTION[path][0],owner:oid,**dict(extra)}
@@ -304,12 +295,21 @@ class DeclarativeExecutionScope(unittest.TestCase):
                     if path==_EVIDENCE and oid==_A4_ROLE_OVERRIDES[owner]:
                         for name,old in (('tools/qualification/eveos_timed_qualification_execution.py','edb4ac005a428f8506ffbc6835d5590139fdd0c8'),('tools/dex/qualification_log_evidence.py','2efc2e9ab7f6c14b956ecb282f51a69d924b0ec3'),(owner,'4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098')):
                             with patch.dict(exact[name],oid=old): self.assertEqual(field_subjects(path,source,observation),({},()))
-                    if path==manifest and dict(extra).get('package.json')=='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23':
+                    if path==manifest and dict(extra).get('package.json') in reviewed_packages:
                         with patch.dict(exact[owner],oid=_FIELD_RULES[manifest][3]): self.assertEqual(field_subjects(path,source,observation),({},()))
                         self.assertEqual(field_subjects(path,source,observation)[0]['catalog-unmeasured-contract'][2]['result'],'UNKNOWN')
                     del exact[POLICY]
                     self.assertEqual(field_subjects(path,source,observation),({},()))
-                    self.assertEqual(read.call_count,2 if path==manifest and dict(extra).get('package.json')=='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23' else 1)
+                    self.assertEqual(read.call_count,2 if path==manifest and dict(extra).get('package.json') in reviewed_packages else 1)
+        old_execution={manifest:dict(mode='100644',oid=_CATALOG_EXECUTION[manifest][0]),POLICY:dict(mode='100644',oid='a'*40),**{p:dict(mode='100644',oid=oid) for p,oid in _CATALOG_EXECUTION[manifest][3]}}
+        execution=SimpleNamespace(exact=old_execution,verify_policy=lambda _:None)
+        original=catalog_subjects(manifest,'dead-code',execution,observation)
+        self.assertTrue(original[0]); old_package=old_execution['package.json']
+        for package in reviewed_packages:
+            old_execution['package.json']=dict(mode='100644',oid=package)
+            self.assertEqual(catalog_subjects(manifest,'dead-code',execution,observation),({},()))
+        old_execution['package.json']=old_package
+        self.assertEqual(catalog_subjects(manifest,'dead-code',execution,observation),original)
     def test_fixture_identity_keeps_other_adapter_proofs_when_one_reader_changes(self):
         import json
         from unittest.mock import patch

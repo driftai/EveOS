@@ -22,7 +22,15 @@ _RUNTIME_BATCH_PAGE_PINS = {
     'js/config/manifest/scripts.parts/05-library-feature.js':'682b9e031f23d5fe52bf9593ff3a19e9581ae855',
     'js/config/manifest/scripts.parts/06-library-stats.js':'f1feea87dfaeab3283c0d6a9a25f449b56fba660',
     'js/config/manifest/scripts.parts/08-modal-logic.js':'67795e9644dbeba2f4a2337ef02fa96a88247638',
+    'js/config/manifest/scripts.parts/11-scraper.features.js':'ec5bf7cf817c9aa3e3ae31ee4939f049959c426d',
     'js/config/manifest/scripts.parts/12-existing-features.js':'a5c48c31f5f0811abb3c2f9b03c41df94fe7522d',
+}
+
+# A7 stamps only the initializer reference and its declaring chunk.
+# Keep the complete A2/A7 page-part tuples distinct, including the old chunk.
+_INITIALIZER_BATCH_PAGE_PINS = {**_RUNTIME_BATCH_PAGE_PINS,
+    'EveOS.html':'b163e420a1060ffb83d4013791a9044faab586d3',
+    'js/config/manifest/scripts.parts/11-scraper.features.js':'bfd7b815596ab70cd471a1296e621c2318c7dcb2',
 }
 
 LOADER_ROUTE_EVALUATOR = 'tools/dex/advisory_loader_routes.py'
@@ -33,7 +41,7 @@ def reviewed_page_pins(exact):
     from manifest_observations import ENTRY_PAGE
     for pins in ({ENTRY_PAGE:_LOADER_PAGE},
                  {ENTRY_PAGE:_LOADER_PAGE_SUCCESSOR,_LOADER_SUCCESSOR_PART:_LOADER_SUCCESSOR_PART_REVISION},
-                 _RUNTIME_BATCH_PAGE_PINS):
+                 _RUNTIME_BATCH_PAGE_PINS, _INITIALIZER_BATCH_PAGE_PINS):
         if all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items()):
             return pins
     return None
