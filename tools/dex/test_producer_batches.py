@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 import uuid
+from types import SimpleNamespace
 
 import test_dex
 from advisory import METHODS
@@ -51,7 +52,6 @@ class ProducerScopeRulesTest(unittest.TestCase):
         self.assertIn('tools/dex/markdown_renderer.ps1',scope['evidence'])
 
     def test_discovery_links_do_not_decide_documentation_role(self):
-        from types import SimpleNamespace
         methods=ProducerMethods.__new__(ProducerMethods)
         methods.catalogs,methods.declarations={},{}
         methods.view=SimpleNamespace(group_membership={'one':[]})
@@ -95,8 +95,6 @@ class ProducerScopeRulesTest(unittest.TestCase):
             self.assertNotIn('declaration-enforcement-boundary',methods.partial(row,'dup-code')['observations'])
 
     def test_bound_fixture_pass_leaves_unmeasured_test_and_supersession_contracts_open(self):
-        from types import SimpleNamespace
-
         methods=ProducerMethods.__new__(ProducerMethods)
         methods.view=SimpleNamespace(group_membership={'example':[]},relationship_rows=lambda *_: [])
         contract=dict(revision='current-source',evidenceKind='VALIDATED_FIXTURE_CONTRACT',
@@ -108,9 +106,11 @@ class ProducerScopeRulesTest(unittest.TestCase):
             self.assertEqual(clause['applicability'],'undetermined')
             self.assertEqual(clause['observations']['current-fixture-1']['result'],'PASS')
             self.assertEqual(clause['observations']['whole-clause-closure']['result'],'UNKNOWN')
-        contract['revision']='older-source'
-        with self.assertRaisesRegex(ValueError,'does not bind'):
-            methods.partial(row,'test-vitality')
+        for patch in (dict(revision='older-source'),dict(evidenceKind='UNVERIFIED_FIXTURE_HINT')):
+            row['advisory']['nativeContracts']=[dict(contract,**patch)]
+            for kind in ('test-vitality','outdated-code'):
+                with self.subTest(patch=patch,kind=kind), self.assertRaisesRegex(ValueError,'does not bind'):
+                    methods.partial(row,kind)
 
     def test_catalog_scope_refuses_unreviewed_consumer_or_nested_fields(self):
         path='tools/fixtures/catalog.json'
