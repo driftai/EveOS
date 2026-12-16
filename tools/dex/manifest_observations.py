@@ -31,7 +31,6 @@ READERS = {
 }
 FLAG_INITIALIZER = ('(function () {','window.EveModuleManifestParts.scraperPartsReady = true;','})();')
 INERT_SCRIPT_PARENTS = frozenset({'template','noscript','textarea','title','xmp','iframe','noembed','noframes','plaintext'})
-
 class ScriptSources(HTMLParser):
     def __init__(self, lines):
         super().__init__()
@@ -321,7 +320,6 @@ BOUND_AUDITS = (*VM_AUDITS,COMMAND_INPUTS)
 VM_MARKER = b'RUNTIME_ASSET_MANIFEST_VM_V1 '
 VM_TAIL = (CHUNK_LOADER,'js/config/manifest/styles.js',ASSET_OWNER)
 VM_PART = re.compile(r'js/config/manifest/scripts\.parts/[^/]+\.js')
-
 def checked_vm_evaluation(raw, objects, page):
     from cell_review import require
     import json
@@ -347,7 +345,6 @@ def checked_vm_evaluation(raw, objects, page):
                 writtenBrowser=dict(status=state,revision=objects[ENTRY_PAGE],orderedParts=written),
                 statementTrace=False,operandTrace=False,browserExecution=False)
 
-
 # Query only the graph owner. Never execute the version audit here.
 GRAPH_QUERY = """
 const a = require('./tools/audit/runtime-asset-graph.js');
@@ -357,7 +354,6 @@ const rows = paths.map(p => [p, a.collectAssetLiterals(a.read(p)).map(l =>
     [l.valueStart, l.value, a.resolveReference(p, l.value)])]);
 process.stdout.write(JSON.stringify({graph:[...graph], reachable:[...reachable], rows}));
 """
-
 def sealed_asset_count(raw, digest):
     from cell_review import require, sha
     require(sha(raw)==digest, 'Shared guardrails log digest differs')
@@ -365,7 +361,6 @@ def sealed_asset_count(raw, digest):
     match=len(markers)==1 and re.fullmatch(rb'RUNTIME_ASSET_VERSIONS_OK \(([1-9][0-9]{0,7}) assets checked\)',markers[0])
     require(match,'Expected one exact asset-version success marker')
     return int(match[1])
-
 def checked_relationships(data, known, objects, count):
     from pathlib import PurePosixPath
     from cell_review import canonical, require, sha
@@ -390,7 +385,6 @@ def checked_relationships(data, known, objects, count):
     return dict(transformed=count,reachable=len(reachable),declarations=declarations,
                 graphSha256=digest([[p,objects[p],refs] for p,refs in sorted(graph)]),
                 checked=sum(d['checked'] for d in declarations),skipped=0)
-
 def bound_asset_audit_inputs(objects, *, command):
     return next((pins for pins in (BOUND_AUDITS if command else (AUDIT_INPUTS,))
                  if all(objects.get(p)==oid for p,oid in pins.items())),None)
@@ -428,13 +422,19 @@ def asset_audit_receipt(repo, head, report_path, guard):
     require(scripts['test:guardrails:shared'].split(' && ').count('npm run --silent audit:asset-versions')==1
             and scripts['audit:asset-versions']=='node tools/audit/sync-runtime-asset-versions.js',
             'Shared audit command differs')
-    known=inventory(root,entries,{e.path:dict(mode=e.mode,oid=e.oid) for e in entries})
+    phase=checked_vm_evaluation(raw_log,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines()) if uses_vm else None
     env={k:v for k,v in os.environ.items() if not k.upper().startswith(('GIT_','NODE_'))}
-    data=json.loads(subprocess.check_output(['node','-e',GRAPH_QUERY],input=canonical(sorted(known)),
-                                            cwd=root,env=env,timeout=60))
+    unavailable=False
+    try:
+        known=inventory(root,entries,{e.path:dict(mode=e.mode,oid=e.oid) for e in entries})
+        data=json.loads(subprocess.check_output(['node','-e',GRAPH_QUERY],input=canonical(sorted(known)),cwd=root,env=env,timeout=60))
+    except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError):
+        unavailable=True  # Optional relationship enrichment, never a seal or source-stability waiver.
     require(git(root,'rev-parse','HEAD').strip()==head.encode() and not git(root,'status','--porcelain','-z'),
             'Source changed during asset attribution')
-    phase=checked_vm_evaluation(raw_log,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines()) if uses_vm else None
+    if unavailable:
+        return dict(scope='SHARED_ASSET_MANIFEST_VM_ONLY',manifestVmEvaluation=phase,assetRelationshipsEstablished=False,
+                    logSha256=guard['logSha256'],inputs=dict(inputs),commandAttestation='BOUND_EXECUTED_ARGV') if phase else None
     return dict(**({'manifestVmEvaluation':phase} if phase else {}),scope='SHARED_ASSET_VERSION_RELATIONSHIPS_ONLY',executions=1,logSha256=guard['logSha256'],
                 commandAttestation='BOUND_EXECUTED_ARGV' if command else 'UNKNOWN_HISTORICAL_ARGV',
                 inputs=dict(inputs),**checked_relationships(data,known,objects,count))

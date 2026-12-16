@@ -328,7 +328,7 @@ def report_named_evidence(repo, head, path, gates, witness):
     guard, dex = gates
     evidence = guardrail_named_cases(repo, head, path, guard)
     if audit := asset_audit_receipt(repo, head, path, guard):
-        evidence['assetVersionAudit'] = audit
+        evidence['assetManifestVmOnly' if audit.get('assetRelationshipsEstablished') is False else 'assetVersionAudit'] = audit
     return dict(evidence,**_dex_named_evidence(repo,head,path,dex,witness))
 
 
