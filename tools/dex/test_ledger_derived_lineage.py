@@ -108,7 +108,9 @@ class DerivedLineage(unittest.TestCase):
         fx.git('commit','-qam','Edit independent inner parent')
         right_tip = take('inner-right',base_file)
         traces.append(('right',right_tip.parent,sha(right_tip.parent / 'summary.json')))
-        fx.git('merge','--no-ff','-qm','Merge both verified inner sides',left_commit)
+        right_commit = fx.head()
+        fx.git('switch','-q','--detach',left_commit)
+        fx.git('merge','--no-ff','-qm','Merge both verified inner sides',right_commit)
         inner_commit = fx.head()
         paths = (base_file,left_tip,right_tip)
         pins = tuple(map(sha,paths))
@@ -168,7 +170,9 @@ class DerivedLineage(unittest.TestCase):
         fx.write('tools/demo/tests/a.test.js',b'// Independent outer revision\n')
         fx.git('commit','-qam','Edit independent outer parent')
         outer_right = take('outer-right',base_file)
-        fx.git('merge','--no-ff','-qm','Compose bounded inner merge',inner_commit)
+        outer_right_commit = fx.head()
+        fx.git('switch','-q','--detach',inner_commit)
+        fx.git('merge','--no-ff','-qm','Compose bounded inner merge',outer_right_commit)
         paths = (base_file,inner / 'identity-ledger-draft.json',outer_right)
         out = fx.base / 'outer-derived'
         outer_steps=[('left',plan,sha(plan)),('right',outer_right.parent,sha(outer_right.parent / 'summary.json'))]
@@ -236,8 +240,8 @@ class DerivedLineage(unittest.TestCase):
         pins=(sha(base_file),sha(out / 'identity-ledger-draft.json'))
         self.assertEqual(partial['verifiedReplayTips'],{'left':inner_commit})
         self.assertIn(moved,cohort_presence_inputs(None,partial,*pins))
-        forged=dict(partial,lifecycleSteps=[dict(p,scope=[dict(p['scope'][0],tip=partial['lifecycleSteps'][-1]['parents'][0]),*p['scope'][1:]]) if p['scope'] else p for p in partial['lifecycleSteps']])
-        self.assertNotEqual(partial['lifecycleSteps'][-1]['parents'][0],inner_commit)
+        forged=dict(partial,lifecycleSteps=[dict(p,scope=[dict(p['scope'][0],tip=partial['lifecycleSteps'][-1]['parents'][1]),*p['scope'][1:]]) if p['scope'] else p for p in partial['lifecycleSteps']])
+        self.assertNotEqual(partial['lifecycleSteps'][-1]['parents'][1],inner_commit)
         self.assertFalse(cohort_presence_inputs(None,forged,*pins))
         self.assertFalse(cohort_lifecycle_events(partial,*pins))
         ledger_path = out / 'identity-ledger-draft.json'
@@ -278,7 +282,6 @@ class DerivedLineage(unittest.TestCase):
         retired_plan = plan_invalidation(after,retired_graph)
         rechecks = {r['id']:r['reasons'] for r in retired_plan['candidates']}
         self.assertIn('declared-parent-lineage-changed',rechecks[uid])
-
         # A real retire/restore round trip can be invisible at the endpoints.
         fx.write(parent_path,b'export const origin_lineage_changed = 42;\n')
         fx.git('add','--',parent_path)
@@ -338,7 +341,6 @@ class DerivedLineage(unittest.TestCase):
         self.assertEqual(score_impact['comparisonScope'],'VERIFIED_LINEAR_REPLAY')
         from cohort_admission import compare_history
         from cohort_packet import change_report
-
         historical=json.loads(current.read_bytes())
         index={r['id']:r for r in historical['records'] if r['state']=='active'}
         dep=lambda i:{key:index[i][key] for key in ('oid','mode')}
@@ -387,8 +389,6 @@ class DerivedLineage(unittest.TestCase):
                          ['retire','restore'])
         self.assertNotIn('verifiedPresenceEvents',runtime['receipts']['untouched'])
         self.assertFalse(runtime['wholeAssessmentCarried'])
-
-
     def test_declared_lineage_recheck_does_not_claim_supporting_test_changed(self):
         target,parent=node('target','target'),node('parent','parent')
         test=dict(node('test','test',category='test-candidate'),

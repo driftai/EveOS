@@ -80,6 +80,7 @@ def main():
                        metavar=('SIDE','ID','PATH','DRAFT','SHA256'),help='Explicit witness for exact restoration before revision')
     merge.add_argument('--branch-move',action='append',nargs=3,default=[],metavar=('SIDE','ID','COMMIT'))
     merge.add_argument('--branch-step',action='append',nargs=3,default=[],metavar=('SIDE','PACKET_OR_PLAN','SHA256'))
+    merge.add_argument('--legacy-two-level-replay',action='store_true',help='Historical compatibility only: use the superseded two-level replay')
     advance = sub.add_parser('advance-ledger-draft')
     for name in ('repo','prior-ledger','out'):
         advance.add_argument('--'+name,type=Path,required=True)
@@ -242,7 +243,7 @@ def main():
         pins=(args.base_sha256,args.left_sha256,args.right_sha256)
         if args.preview_conflicts:
             from ledger import endpoint_conflicts
-            if not all(pins) or args.ref is not None or args.restoration or args.branch_move or args.branch_step:
+            if not all(pins) or args.ref is not None or args.restoration or args.branch_move or args.branch_step or args.legacy_two_level_replay:
                 raise ValueError('Preview requires all three pins and no merge ref or branch witnesses')
             histories,digests=merge_inputs(*sources,pins)
             result=endpoint_conflicts(*histories)
@@ -251,7 +252,7 @@ def main():
         else:
             reconcile_branches(*sources,'HEAD' if args.ref is None else args.ref,args.out,
                                restorations=args.restoration,moves=args.branch_move,branch_steps=args.branch_step,
-                               input_pins=pins)
+                               input_pins=pins,allow_depth_three=False if args.legacy_two_level_replay else None)
     elif args.command=='advance-ledger-draft':
         from ledger_genesis import advance_draft
         advance_draft(args.repo,args.prior_ledger,args.prior_sha256,args.ref,args.out,

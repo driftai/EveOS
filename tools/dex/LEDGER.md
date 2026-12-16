@@ -71,10 +71,34 @@ of a linear packet. The JSON plan has schema `eveos.dex.merge-replay-plan.v1`,
 relative `packet` directory, `summarySha256`, relative `left` and `right`
 parent draft paths, and `steps` entries with `side`, relative `packet` and
 `sha256`. All references stay in the plan directory. Both parents must replay
-from the preceding pinned common draft with linear packets. Recompute and
-match the native merge summary, ledger, and events; the resulting pinned draft
-may feed the next linear advance. Deeper recursive plans remain held. The
-whole replay allows at most 64 steps and at most 32 per branch. A complete replay proves draft history only, not issuance or admission.
+from the preceding pinned common draft. Recompute and match the native merge
+summary, ledger and events; the pinned draft may feed the next linear advance.
+
+Complete native replay now supports up to three merge levels by default
+(including the outer merge), with exact pinned replay on both sides at every
+level and exact Git parent order (left first, right second). Ordinary
+`reconcile-ledgers` needs no feature flag for this capability. The same v1
+plan schema is used: a child plan cannot select the mode or budget.
+Nested plan references must remain under their plan directory; evidence paths
+must be outside the checkout and cannot traverse, redirect through symlinks or
+reparse points, or reuse a merge plan, its digest or its merge commit. Every
+linear edge and nested merge consumes one unit from the same native 64-step
+budget; each branch still permits at most 32 direct steps. Depth four, missing
+or substituted evidence, and incomplete deep parent histories are refused.
+The ordinary complete-history read-only `assess_merge_packet` and Scorecard
+merge-impact routes use the same current verifier. The existing bounded-merge
+linear lifecycle range also supports three merge levels within a merge step,
+with one shared budget across the entire range. A pure linear range still
+requires the linear contract; it does not silently accept merge steps.
+
+`--legacy-two-level-replay` is an explicit historical compatibility mode for
+reproducing superseded replay behavior, not the normal complete-history path.
+Endpoint-only reconciliation and one-sided historical proofs remain distinct
+limited-evidence operations; they do not acquire complete-replay authority.
+Partial assessment requires explicit `allow_partial` and marks the other side
+`LEGACY_ENDPOINT_ONLY`, with completeness `UNPROVEN`. A failed complete proof
+is never retried as a legacy or partial proof. Neither replay mode grants
+qualification carry, identity issuance or admission.
 
 A retirement first claimed on one side must bind that branch's exact removal
 commit, previous file mode and blob, and uninterrupted path history since the

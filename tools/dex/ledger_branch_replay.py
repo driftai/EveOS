@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import stat
 
 from cell_review import read_bounded, require, sha, unique_fields
 from cell_review_policy import read_json
@@ -13,6 +14,74 @@ MERGE_EVENTS = 'lineage-merge-events.json'
 MAX_STEPS_PER_BRANCH = 32
 MAX_TOTAL_STEPS = 64
 OBJECT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+
+
+def checked_path(repo, value, *, directory=None):
+    """Complete replay evidence paths must remain local, with no redirected component."""
+    path = Path(value).absolute()
+    require('..' not in path.parts and not path.is_relative_to(Path(repo).resolve()),
+            'Depth-three evidence must be outside the checkout without traversal')
+    for part in reversed((path, *path.parents)):
+        info = part.lstat()
+        require(not stat.S_ISLNK(info.st_mode) and not (getattr(info, 'st_file_attributes', 0) & 0x400),
+                'Depth-three evidence must not contain symlinks or reparse points')
+    require(path.resolve() == path and not path.resolve().is_relative_to(Path(repo).resolve()),
+            'Depth-three evidence path must not be redirected')
+    require(path.is_dir() if directory is True else path.is_file() if directory is False
+            else path.is_dir() or path.is_file(), 'Invalid depth-three evidence artifact type')
+    return path
+
+
+class _DepthReplay:
+    """Caller-owned bounded context. Only the root selects depth; children share state."""
+    def __init__(self, repo, remaining=3, budget=None, seen=None):
+        self.repo, self.remaining = Path(repo).resolve(), remaining
+        self.budget = [MAX_TOTAL_STEPS] if budget is None else budget
+        self.seen = set() if seen is None else seen
+
+    def child(self):
+        require(self.remaining > 1, 'Depth-three merge replay depth exceeded')
+        return _DepthReplay(self.repo, self.remaining-1, self.budget, self.seen)
+
+    def path(self, value, directory=None):
+        return checked_path(self.repo, value, directory=directory)
+
+    def plan(self, path, pin, commit):
+        info = path.stat()
+        keys = {('path', path), ('plan', pin), ('commit', commit)}
+        if info.st_ino:
+            keys.add(('file', info.st_dev, info.st_ino))
+        require(not self.seen.intersection(keys), 'Repeated merge plan or alias in depth-three replay')
+        self.seen.update(keys)
+
+
+def full_replay(steps):
+    return (isinstance(steps, (tuple, list)) and bool(steps)
+            and all(isinstance(step, (tuple, list)) and len(step) == 3
+                    and isinstance(step[0], str) for step in steps)
+            and {step[0] for step in steps} == {'left', 'right'})
+
+
+def depth_context(repo, inputs, pins, steps, opt_in, context, budget, allow_merge_steps):
+    # Complete rooted replay uses the current verifier by default. Explicit
+    # legacy replay, endpoint-only reconciliation and partial history are distinct.
+    if opt_in is None:
+        opt_in = context is None and allow_merge_steps and full_replay(steps)
+    if opt_in:
+        require(context is None and budget is None and allow_merge_steps,
+                'Depth-three replay requires one root context and the native shared budget')
+        context = _DepthReplay(repo)
+    if context is not None:
+        require(isinstance(context, _DepthReplay) and context.repo == Path(repo).resolve()
+                and budget is None, 'Invalid depth-three replay context')
+        require(isinstance(steps,(list,tuple)) and all(isinstance(step,(list,tuple)) and len(step)==3
+                for step in steps), 'Invalid depth-three branch step population')
+        require(len(pins)==3 and all(isinstance(pin,str) and re.fullmatch(r'[0-9a-f]{64}',pin) for pin in pins)
+                and {step[0] for step in steps}=={'left','right'},
+                'Depth-three replay requires all exact draft pins and both complete parent proofs')
+        for path in inputs:
+            context.path(path, False)
+    return context
 
 
 def declarations(data):
@@ -65,7 +134,7 @@ def reconciliation_events(data):
             for e in json.loads(data)]
 
 
-def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget, *, observe=None, position=None):
+def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budget, *, observe=None, position=None, _depth=None):
     from ledger_genesis import merge_edge
 
     plan = read_json(plan_file,plan_pin)
@@ -73,10 +142,16 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
             plan['schema']=='eveos.dex.merge-replay-plan.v1', 'Invalid merge replay plan')
     root = plan_file.parent
     directory = local_ref(root,plan['packet'])
+    if _depth is not None:
+        _depth.path(directory, True)
+        for name in (SUMMARY, LEDGER, MERGE_EVENTS):
+            _depth.path(directory / name, False)
     pin = plan['summarySha256']
     summary = read_json(directory / SUMMARY,pin)
     require(isinstance(summary.get('commit'),str) and OBJECT.fullmatch(summary['commit']),
             'Merge replay commit must be an exact Git object')
+    if _depth is not None:
+        _depth.plan(plan_file, plan_pin, summary['commit'])
     pins = summary.get('inputLedgerSha256')
     require(isinstance(pins,dict) and set(pins)=={'base','left','right'} and pins['base']==digest and
             summary.get('base')==prior['commit'], 'Merge replay is disconnected from the preceding pinned draft')
@@ -88,7 +163,11 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
         require(isinstance(step,dict) and set(step)=={'side','packet','sha256'} and
                 step['side'] in ('left','right'), 'Invalid merge parent step')
         artifact = local_ref(root,step['packet'])
-        require(artifact.is_dir(), 'Nested merge replay supports linear parent packets only')
+        if _depth is None:
+            require(artifact.is_dir(), 'Nested merge replay supports linear parent packets only')
+        else:
+            _depth.path(artifact)
+            require(artifact.is_dir() or _depth.remaining > 1, 'Depth-three merge replay depth exceeded')
         parents.append((step['side'],artifact,step['sha256']))
     require({step[0] for step in parents}=={'left','right'},
             'Merge replay requires complete proofs for both parents')
@@ -101,7 +180,8 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
     left,right=local_ref(root,plan['left']),local_ref(root,plan['right'])
     packet,generated = merge_edge(repo,prior_path,left,right,
                                   summary['commit'],input_pins=tuple(pins[k] for k in ('base','left','right')),
-                                  branch_steps=parents,replay_budget=budget,allow_merge_steps=False,
+                                  branch_steps=parents,replay_budget=budget if _depth is None else None,
+                                  allow_merge_steps=_depth is not None and _depth.remaining > 1,_depth=_depth,
                                   _observe=branch_observe if observe is not None else None)
     require(sha(packet[SUMMARY])==pin,'Merge replay summary does not match native recomputation')
     for name in (LEDGER,MERGE_EVENTS):
@@ -118,7 +198,7 @@ def verify_merge_step(repo, plan_file, plan_pin, prior, prior_path, digest, budg
     return current,directory / LEDGER,proof
 
 
-def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps, *, observe=None):
+def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budget, allow_merge_steps, *, observe=None, _depth=None):
     # Delayed import retains the native ledger/cell-review module ownership.
     from ledger_genesis import advance_edge
 
@@ -131,13 +211,19 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
         directory = Path(folder).absolute()
         require(not directory.resolve().is_relative_to(repo.resolve()),
                 'Branch step evidence must be outside the checkout')
+        if _depth is not None:
+            _depth.path(directory)
         if directory.is_file():
             require(allow_merge_steps,'Nested merge replay supports linear parent packets only')
             prior,prior_path,proof = verify_merge_step(repo,directory,pin,prior,prior_path,digest,budget,
-                                                       observe=collect,position=position)
+                                                       observe=collect,position=position,
+                                                       _depth=_depth.child() if _depth is not None else None)
             digest = proof['ledgerSha256']
             proofs.append(proof)
             continue
+        if _depth is not None:
+            for name in (SUMMARY, LEDGER, EVENTS):
+                _depth.path(directory / name, False)
         summary = read_json(directory / SUMMARY, pin)
         require(isinstance(summary.get('commit'), str) and OBJECT.fullmatch(summary['commit']),
                 'Branch step commit must be an exact Git object')
@@ -170,7 +256,10 @@ def verify_side(repo, base, base_path, base_pin, expected, tip_pin, steps, budge
 
 
 def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, budget=None,
-                          allow_merge_steps=True, observe=None):
+                          allow_merge_steps=True, observe=None, _depth=None):
+    if _depth is not None:
+        require(budget is None, 'Depth-three replay cannot reset its shared budget')
+        budget = _depth.budget
     if budget is None:
         budget = [MAX_TOTAL_STEPS]
     grouped = {'left': [], 'right': []}
@@ -178,7 +267,7 @@ def verify_branch_replays(repo, base, base_path, sides, digests, witnesses, *, b
         require(label in grouped, 'Invalid branch step witness side')
         require(len(grouped[label]) < MAX_STEPS_PER_BRANCH, 'Branch step limit exceeded')
         grouped[label].append((folder, pin))
-    return {label: verify_side(repo,base,base_path,digests['base'],side,digests[label],grouped[label],budget,allow_merge_steps,
+    return {label: verify_side(repo,base,base_path,digests['base'],side,digests[label],grouped[label],budget,allow_merge_steps,_depth=_depth,
                                observe=(lambda *args,label=label,tip=side['commit']:observe(label,tip,*args))
                                if observe is not None else None)
             for label, side in zip(('left', 'right'), sides) if grouped[label]}
@@ -231,6 +320,9 @@ def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allo
     from ledger import bound_active_records
     from snapshot import snapshot
 
+    if allow_bounded_merge:
+        for path in (old_path,new_path):
+            checked_path(repo,path,directory=False)
     repo,old_path,new_path=(Path(p).resolve() for p in (repo,old_path,new_path))
     require(not any(p.is_relative_to(repo) for p in (old_path,new_path)),
             'Lifecycle assessment ledgers must be outside the checkout')
@@ -240,18 +332,29 @@ def bind_linear_range(repo, old_path, old_pin, new_path, new_pin, steps, *, allo
     steps=[(Path(folder),pin) for folder,pin in steps]
 
     def verify(observe):
-        verify_side(repo,old,old_path,old_pin,new,new_pin,steps,[MAX_TOTAL_STEPS if allow_bounded_merge
-                    else MAX_STEPS_PER_BRANCH],allow_bounded_merge,observe=observe)
+        # The enclosing linear range is not a merge level. Its first merge
+        # may use three levels, with one budget for the entire verified range.
+        context = _DepthReplay(repo, remaining=4) if allow_bounded_merge else None
+        verify_side(repo,old,old_path,old_pin,new,new_pin,steps,
+                    context.budget if context is not None else [MAX_STEPS_PER_BRANCH],
+                    allow_bounded_merge,observe=observe,_depth=context)
 
     return repo,old,new,verify
 
 
 def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, allow_partial=False,
-                        _graphs=None, _tip_pin=None):
+                        allow_depth_three=None, _graphs=None, _tip_pin=None):
     """Read-only use of the existing top-level merge authority and its packet."""
     from invalidation import lifecycle_plan
     from ledger_genesis import merge_edge
 
+    if allow_depth_three is None:
+        allow_depth_three = full_replay(steps)
+    if allow_depth_three:
+        require(full_replay(steps), 'Depth-three replay requires both complete parent proofs')
+        checked_path(repo, packet_dir, directory=True)
+        for path in (*inputs, *(Path(packet_dir)/name for name in (SUMMARY, LEDGER, MERGE_EVENTS))):
+            checked_path(repo, path, directory=False)
     repo,packet_dir=Path(repo).resolve(),Path(packet_dir).resolve()
     inputs=tuple(Path(path).resolve() for path in inputs)
     require(not any(path.is_relative_to(repo) for path in (*inputs,packet_dir)),
@@ -271,7 +374,8 @@ def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, a
             parent=dict(merge=summary['commit'],side=label,tip=tip)
             pending.append((relations,events,dict(proof,scope=[parent,*proof['scope']])))
 
-        packet,proof=merge_edge(repo,*inputs,summary['commit'],input_pins=pins,branch_steps=steps,_observe=collect)
+        packet,proof=merge_edge(repo,*inputs,summary['commit'],input_pins=pins,branch_steps=steps,
+                                allow_depth_three=allow_depth_three,_observe=collect)
         require(sha(packet[SUMMARY])==summary_pin,'Top-level merge summary differs from native replay')
         for name in (LEDGER,MERGE_EVENTS):
             require(packet[name]==read_bounded(packet_dir / name),'Top-level merge output differs: '+name)

@@ -281,21 +281,24 @@ def merge_inputs(repo, base_path, left_path, right_path, input_pins, *, moves=()
         raise ValueError('Branch merge base must match the single verified common draft')
     return histories,digests
 
-
 def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), moves=(), branch_steps=(),
-               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True,_observe=None):
+               input_pins=(None,None,None),replay_budget=None,allow_merge_steps=True,_observe=None,
+               allow_depth_three=None,_depth=None):
     """Compute the native merge packet from exact Git inputs without writing."""
+    from ledger_branch_replay import verify_branch_replays, depth_context
+    _depth=depth_context(repo,(base_path,left_path,right_path),input_pins,branch_steps,
+                         allow_depth_three,_depth,replay_budget,allow_merge_steps)
     histories,digests=merge_inputs(repo,base_path,left_path,right_path,input_pins,moves=moves,branch_steps=branch_steps)
     base,left,right=histories
     sides=[left['commit'],right['commit']]
     commit,tree,entries,parents = snapshot(repo,ref,with_parents=True)
-    if len(parents) != 2 or set(parents) != set(sides):
+    if len(parents) != 2 or set(parents) != set(sides) or (_depth is not None and parents != sides):
         raise ValueError('Verify the exact two-parent merge candidate first')
-    from ledger_branch_replay import verify_branch_replays
-
+    pending=[]
+    observer=(lambda *args:pending.append(args)) if _depth is not None and _observe is not None else _observe
     branches = (left,right)
     replayed = verify_branch_replays(repo,base,base_path,branches,digests,branch_steps,
-                                     budget=replay_budget,allow_merge_steps=allow_merge_steps,observe=_observe)
+                                     budget=replay_budget,allow_merge_steps=allow_merge_steps,observe=observer,_depth=_depth)
     if any(w[0] in replayed for w in (*moves,*restorations)):
         raise ValueError('Do not mix branch replay with individual witnesses on the same side')
     # A full replay proves every transition on its side; legacy checks cover the other side.
@@ -333,9 +336,10 @@ def merge_edge(repo, base_path, left_path, right_path, ref, *, restorations=(), 
         summary['activeBirthWitnesses'] = birth_evidence
     if retirement_evidence:
         summary['retirementWitnesses'] = retirement_evidence
+    for item in pending:
+        _observe(*item)
     return {'identity-ledger-draft.json':ledger_bytes,
             'lineage-merge-events.json':event_bytes,'summary.json':canonical(summary)},summary
-
 def reconcile_branches(repo, base_path, left_path, right_path, ref, output, **options):
     from cohort_packet import publish_packet
 

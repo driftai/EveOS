@@ -356,7 +356,6 @@ class NestedPacketComposition(unittest.TestCase):
         base_file.write_bytes(canonical(base))
         def digest(file):
             return hashlib.sha256(file.read_bytes()).hexdigest()
-
         def advance(label, prior, path, data, restores=()):
             if data is None:
                 fx.git('rm','-q','--',path)
@@ -373,7 +372,9 @@ class NestedPacketComposition(unittest.TestCase):
         nested_left = json.loads(re_retired.read_bytes())
         fx.git('switch','-q','--detach',base['commit'])
         nested_right = advance('inner-right',base_file,'tools/demo/b.js',b'export const inner = 2;\n')
-        fx.git('merge','--no-ff','-qm','Merge both verified inner parents',nested_left['commit'])
+        inner_right_commit = fx.head()
+        fx.git('switch','-q','--detach',nested_left['commit'])
+        fx.git('merge','--no-ff','-qm','Merge both verified inner parents',inner_right_commit)
         inner = fx.base / 'inner-merge'
         traces = [('left',p.parent,digest(p.parent / 'summary.json')) for p in (restored,revised,re_retired)]
         traces.append(('right',nested_right.parent,digest(nested_right.parent / 'summary.json')))
@@ -391,7 +392,6 @@ class NestedPacketComposition(unittest.TestCase):
         right = advance('outer-right',base_file,'docs/README.md',b'# Independent outer change\n')
         fx.git('merge','--no-ff','-qm','Merge nested proof with outer side',left['commit'])
         outer = fx.head()
-
         def verify(label, common=base_file, *, error=None):
             paths = (common,after,right)
             pins = tuple(map(digest,paths))
