@@ -118,3 +118,43 @@ def test_parser_successor_binds_every_changed_chunk(self):
         self.assertEqual(loader_routes(mixed,known,boot),{})
     self.assertEqual(loader_routes(successor,known,boot),new)
     self.assertEqual(loader_routes(exact,known,boot),result)
+
+    # A8's intentional removal is one less late route, not a lost early owner.
+    from itertools import product
+    from advisory_loader_routes import _BOOT_OWNER_BATCH_PAGE_PINS
+    feature='js/config/manifest/scripts.parts/03-feature-modules.js'
+    queue='js/modules/features/audioflix/audioflix.audio.internal.queue.js'
+    final={**successor,**{p:obj(oid) for p,oid in _BOOT_OWNER_BATCH_PAGE_PINS.items()},queue:obj('e'*40)}
+    before={**successor,queue:obj('e'*40)}
+    known_before={**known,feature:dict(kind='script-chunk',assets=[*known[feature]['assets'],queue])}
+    boot_early={**boot,'earlyScripts':{queue:1}}
+    prior_routes=loader_routes(before,known_before,boot_early)
+    self.assertEqual(prior_routes[(queue,before[queue]['oid'])]['earlierDirectOrdinal'],1)
+    final_routes=loader_routes(final,known,boot_early)
+    self.assertEqual(len(final_routes),len(prior_routes)-1)
+    self.assertNotIn((queue,final[queue]['oid']),final_routes)
+    self.assertEqual(reviewed_page_pins(final),_BOOT_OWNER_BATCH_PAGE_PINS)
+    generations=(_RUNTIME_BATCH_PAGE_PINS,_INITIALIZER_BATCH_PAGE_PINS,_BOOT_OWNER_BATCH_PAGE_PINS)
+    varying=(ENTRY_PAGE,feature,part)
+    accepted=0
+    for values in product(*(sorted({g[p] for g in generations}) for p in varying)):
+        candidate={**final,**{p:obj(v) for p,v in zip(varying,values)}}
+        expected=next((g for g in generations if all(candidate[p]==obj(v) for p,v in g.items())),None)
+        with self.subTest(generation=values):
+            self.assertEqual(reviewed_page_pins(candidate),expected)
+            if expected is None:
+                self.assertEqual(loader_routes(candidate,known,boot_early),{})
+            else:
+                accepted+=1
+    self.assertEqual(accepted,3)
+    for p in _BOOT_OWNER_BATCH_PAGE_PINS:
+        for value in (obj('0'*40),dict(mode='100755',oid=final[p]['oid'])):
+            with self.subTest(final_path=p,value=value):
+                self.assertIsNone(reviewed_page_pins({**final,p:value}))
+                self.assertEqual(loader_routes({**final,p:value},known,boot_early),{})
+        missing=dict(final);missing.pop(p)
+        self.assertEqual(loader_routes(missing,known,boot_early),{})
+        if p!=ENTRY_PAGE:
+            self.assertEqual(loader_routes(final,known,{**boot_early,'dependencies':[x for x in owners if x!=p]}),{})
+    self.assertEqual(loader_routes(final,known,boot_early),final_routes)
+    self.assertEqual(loader_routes(before,known_before,boot_early),prior_routes)

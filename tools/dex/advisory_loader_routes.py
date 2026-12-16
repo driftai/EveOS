@@ -19,6 +19,8 @@ _BOOTSTRAP_REVISION = '48bccfbb39cf0c4e4de7dcb8c7aee765a007e891'
 # Exact combined Library parser and Nexus runtime successor; no token normalization.
 _RUNTIME_BATCH_PAGE_PINS = {
     'EveOS.html':'b21ba8bab010a235bb9f5a37b31964a37893a033',
+    # Preserve the exact pre-A8 Queue View declaration in both A2 and A7.
+    'js/config/manifest/scripts.parts/03-feature-modules.js':'9d1d7709af822a9341c741f6e0fe2d7084e648ec',
     'js/config/manifest/scripts.parts/05-library-feature.js':'682b9e031f23d5fe52bf9593ff3a19e9581ae855',
     'js/config/manifest/scripts.parts/06-library-stats.js':'f1feea87dfaeab3283c0d6a9a25f449b56fba660',
     'js/config/manifest/scripts.parts/08-modal-logic.js':'67795e9644dbeba2f4a2337ef02fa96a88247638',
@@ -33,6 +35,13 @@ _INITIALIZER_BATCH_PAGE_PINS = {**_RUNTIME_BATCH_PAGE_PINS,
     'js/config/manifest/scripts.parts/11-scraper.features.js':'bfd7b815596ab70cd471a1296e621c2318c7dcb2',
 }
 
+# A8 removes only the late Queue View declaration and stamps part 03.
+# The earlier direct owner remains; the written route population decreases by one.
+_BOOT_OWNER_BATCH_PAGE_PINS = {**_INITIALIZER_BATCH_PAGE_PINS,
+    'EveOS.html':'4d048f904c4df49c697a4ffe80cd3722ba8735b9',
+    'js/config/manifest/scripts.parts/03-feature-modules.js':'935accaadd4a39125402ceacc3844603f9e6051a',
+}
+
 LOADER_ROUTE_EVALUATOR = 'tools/dex/advisory_loader_routes.py'
 
 
@@ -41,7 +50,7 @@ def reviewed_page_pins(exact):
     from manifest_observations import ENTRY_PAGE
     for pins in ({ENTRY_PAGE:_LOADER_PAGE},
                  {ENTRY_PAGE:_LOADER_PAGE_SUCCESSOR,_LOADER_SUCCESSOR_PART:_LOADER_SUCCESSOR_PART_REVISION},
-                 _RUNTIME_BATCH_PAGE_PINS, _INITIALIZER_BATCH_PAGE_PINS):
+                 _RUNTIME_BATCH_PAGE_PINS, _INITIALIZER_BATCH_PAGE_PINS, _BOOT_OWNER_BATCH_PAGE_PINS):
         if all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items()):
             return pins
     return None

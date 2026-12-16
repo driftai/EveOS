@@ -29,6 +29,8 @@ function run(command, args, label) {
 
 const nodeContracts = [
     'tests/audioflix_library_mutation_observer_contract.test.js',
+    'tests/audioflix_queue_view_stability.test.cjs',
+    'tests/library_stats_boot_prerequisites.test.cjs',
     'tests/gemini_agentic_dialog_portal_hotloop_contract.test.js',
     'tests/gemini_agentic_loader_preload_contract.test.js',
     'tests/gemini_section_collapse_hotloop_contract.test.js',

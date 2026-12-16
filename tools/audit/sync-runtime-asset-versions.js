@@ -179,11 +179,16 @@ function calculate(onManifestEvaluated) {
     return { transformed, stale };
 }
 
-// These two critical boot dependents return without registering if their initializer
-// has not run. Check their declared chunk edges, not the order of independent scripts.
+// These consumers capture prerequisites at load time. Check only demonstrated
+// edges; independent providers may still appear in either order.
+const LIBRARY_STATS = 'js/modules/features/library/stats/stats-calc';
 const BOOT_PREREQUISITES = [
-    ['02-dashboard-categories.js', 'js/modules/ui/dashboard/categories/folder-view-v2.scope', 'links'],
-    ['09-api-search.js', 'js/modules/features/api-search/api-cache', 'storage']
+    ['02-dashboard-categories.js', 'js/modules/ui/dashboard/categories/folder-view-v2.scope', 'shared', 'links'],
+    ['09-api-search.js', 'js/modules/features/api-search/api-cache', 'shared', 'storage'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.core', 'shared.utils'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.origin', 'shared.utils'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.utils', 'shared.metrics'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.metrics', 'shared']
 ];
 
 function main() {
@@ -222,16 +227,16 @@ function main() {
         if (vm && vm.length <= 64) vm.push([name, crypto.createHash('sha1')
             .update(`blob ${bytes.length}\0`).update(bytes).digest('hex')]);
     });
-    const brokenBootEdges = BOOT_PREREQUISITES.filter(([owner, prefix, dependent]) => {
+    const brokenBootEdges = BOOT_PREREQUISITES.filter(([owner, prefix, provider, dependent]) => {
         const scripts = bootChunks.get('js/config/manifest/scripts.parts/' + owner) || [];
-        const before = prefix + '.shared.js', after = prefix + '.' + dependent + '.js';
+        const before = prefix + '.' + provider + '.js', after = prefix + '.' + dependent + '.js';
         const left = scripts.indexOf(before), right = scripts.indexOf(after);
         return left < 0 || right <= left || scripts.lastIndexOf(before) !== left || scripts.lastIndexOf(after) !== right;
     });
     if (brokenBootEdges.length) {
-        for (const [owner, prefix, dependent] of brokenBootEdges) {
+        for (const [owner, prefix, provider, dependent] of brokenBootEdges) {
             console.error('Runtime boot prerequisite: ' + owner + ' must declare '
-                + prefix + '.shared.js once before ' + prefix + '.' + dependent + '.js.');
+                + prefix + '.' + provider + '.js once before ' + prefix + '.' + dependent + '.js.');
         }
         return 1;
     }
