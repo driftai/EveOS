@@ -28,7 +28,7 @@ OWNERS = {
     'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
     'tools/dex/qualification_observations.json': '13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0',
     'tools/dex/role_obligations.py': 'e4b75b8ffd6b312950cff04ed3731a149d4eae45',
-    'tools/dex/qualification_log_evidence.py': 'dbf976de0254476f0c8dda052c531e1cfca67182',
+    'tools/dex/qualification_log_evidence.py': 'ae7668022735901da52690ae160674efcc101026',
     'tools/dex/qualification_evidence.py': 'dcca2376f7c99b29993f7da7342fccccb925e648',
     'tools/dex/manifest_observations.py': '9de2e9b646f686996d1375bfceca836bd709cd60',
     'tools/dex/named_unittest_evidence.py': '8727ff4a62751832d0d99bd7fafcc9a1bae39ca7',
@@ -38,6 +38,9 @@ OWNERS = {
     'tools/dex/cell_review.py': '878a110f4acdc2efefde9bda36783a1874092ed4',
     'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
 }
+def asset_owner_generation(objects):
+    return all(objects.get(p)==oid for p,oid in OWNERS.items())
+
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'
 ARGV = ['node','tools/audit/sync-runtime-asset-versions.js']
@@ -100,7 +103,7 @@ def _proof(root, head, path, report):
     raw = row['output'].encode(); count = sealed_asset_count(raw,row['outputSha256'])
     current,current_tree,entries = snapshot(root)
     objects = {e.path:e.oid for e in entries if e.mode in ('100644','100755')}
-    require((current,current_tree)==(head,tree) and all(objects.get(p)==oid for p,oid in OWNERS.items()), 'Unreviewed asset owner generation')
+    require((current,current_tree)==(head,tree) and asset_owner_generation(objects), 'Unreviewed asset owner generation')
     require(READER in objects and Path(__file__).read_bytes().replace(b'\r\n',b'\n')==
             git(root,'show',head+':'+READER).replace(b'\r\n',b'\n') and
             not git(root,'status','--porcelain','-z','--untracked-files=all') and

@@ -10,6 +10,71 @@ from qualification_evidence import contract_observations, verify_origin
 from qualification_log_evidence import fixture_log_readback
 
 
+class CrossReaderGenerationTests(unittest.TestCase):
+    """Exact finite generations, not runtime settlement or historical receipt carry."""
+    def test_event_bus_and_asset_owner_generations(self):
+        import current_asset_audit as a
+        import qualification_log_evidence as q
+        runner='tools/qualification/eveos_timed_qualification_execution.py'
+        log='tools/dex/qualification_log_evidence.py'
+        current=q.EVENT_BUS_GENERATIONS[1]
+        def exact(pins): return {p:dict(mode='100644',oid=o) for p,o in pins.items()}
+        self.assertNotEqual(current[runner],q.EVENT_BUS_PINS[runner])
+        self.assertEqual(set(current),set(q.EVENT_BUS_PINS))
+        self.assertEqual({p for p in current if current[p]!=q.EVENT_BUS_PINS[p]},{runner})
+        for pins in q.EVENT_BUS_GENERATIONS:
+            self.assertTrue(q.event_bus_owner_generation(exact(pins)))
+        for path in current:
+            for wrong in ('f'*40,None):
+                bad=exact(current)
+                if wrong is None: bad.pop(path)
+                else: bad[path]['oid']=wrong
+                self.assertFalse(q.event_bus_owner_generation(bad))
+        self.assertTrue(q.event_bus_owner_generation(exact(current)))
+        self.assertEqual(a.OWNERS[runner],current[runner])
+        from hashlib import sha1
+        root=Path(__file__).resolve().parents[2]
+        raw=(root/log).read_bytes().replace(b'\r\n',b'\n')
+        self.assertEqual(a.OWNERS[log],sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest())
+        self.assertTrue(a.asset_owner_generation(a.OWNERS))
+        for path in (runner,log):
+            bad=dict(a.OWNERS); bad[path]=q.EVENT_BUS_PINS[runner] if path==runner else 'dbf976de0254476f0c8dda052c531e1cfca67182'
+            self.assertFalse(a.asset_owner_generation(bad))
+            bad[path]='f'*40; self.assertFalse(a.asset_owner_generation(bad))
+            bad.pop(path); self.assertFalse(a.asset_owner_generation(bad))
+        self.assertTrue(a.asset_owner_generation(a.OWNERS))
+
+    def test_catalog_written_roles_require_complete_successor(self):
+        import catalog_observations as c
+        from snapshot import git
+        from hashlib import sha1
+        root=Path(__file__).resolve().parents[2]
+        raw=(root/c.POLICY).read_bytes().replace(b'\r\n',b'\n')
+        policy=sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+        runner='tools/qualification/eveos_timed_qualification_execution.py'
+        log='tools/dex/qualification_log_evidence.py'
+        self.assertEqual({p for p in c._A12_ROLE_READERS if c._A12_ROLE_READERS[p]!=c._A13_ROLE_READERS[p]},{runner,log})
+        self.assertEqual(set(c._A12_ROLE_READERS),set(c._A13_ROLE_READERS))
+        catalogs=(c._DISPATCH,c._PLAN,c._EVIDENCE)
+        def exact(pins): return {p:dict(mode='100644',oid=o) for p,o in {**pins,c.POLICY:policy}.items()}
+        def read(pins):
+            src=SimpleNamespace(arguments=(root,),exact=pins,verify_policy=lambda p: self.assertEqual(p,c.POLICY))
+            return [c.fragmentation_subjects(p,src,lambda result,reason:dict(result=result,reason=reason)) for p in catalogs]
+        current=exact(c._A13_ROLE_READERS); previous=exact(c._A12_ROLE_READERS)
+        baseline=read(previous); self.assertEqual(read(current),baseline)
+        for rows,inputs in baseline:
+            self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),3)
+            self.assertEqual(rows['complete-cross-owner-settlement'][2]['result'],'UNKNOWN')
+            self.assertEqual(set(inputs),set(current))
+        for path in (runner,log):
+            for bad in (previous[path],dict(mode='100644',oid='f'*40),dict(mode='100755',oid=current[path]['oid']),None):
+                trial=dict(current)
+                if bad is None: trial.pop(path)
+                else: trial[path]=bad
+                self.assertEqual(read(trial),[({},())]*3)
+        self.assertEqual(read(current),baseline)
+
+
 class EventBusOwnedCaseReaderTests(unittest.TestCase):
     """Disposable Git and synthetic child only; never a browser qualification."""
     def setUp(self):

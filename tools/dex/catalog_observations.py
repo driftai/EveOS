@@ -24,7 +24,6 @@ _CATALOG_EXECUTION = {
          ('tools/dex/qualification_browser_capture.cjs','126dbae6aec48e9121d68fdae3d9e468f366dfca'),
          _QUALIFICATION_EXECUTION,('tools/dex/cell_review.py','878a110f4acdc2efefde9bda36783a1874092ed4'))),
 }
-
 # Each subject labels one directly evidenced consumer role, not the catalog's
 # total field denominator. Qualified peers may interpret the same field differently.
 _CATALOG_FIELDS = {
@@ -51,7 +50,6 @@ _CATALOG_FIELDS = {
         (2,'timed-capture-expectation','gate, marker','Select registrations for a gate and derive expected markers, not receipt evidence.'),
     ),
 }
-
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
@@ -377,6 +375,8 @@ _A4_ROLE_OVERRIDES = {
     'tools/dex/qualification_log_evidence.py':'6791ce3e6c4e92ca2b198c1f6b5b394910c6602a',
 }
 _A4_ROLE_READERS = {**_ROLE_READERS,**_A4_ROLE_OVERRIDES}
+_A12_ROLE_READERS = {**_A4_ROLE_READERS,**dict(_A12_FIXTURE_READERS),_DISPATCH:_CATALOG_EXECUTION[_DISPATCH][0],_PLAN:'24a8e53d5d029cb4a65776f19b34668a447b96e2',_EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0','package.json':'53256b7987210240c882b8a1503638eab166aa66'}
+_A13_ROLE_READERS = {**_A12_ROLE_READERS,'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a', 'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
 def cross_catalog_counts(dispatch, plan, evidence, package):
     """Measure written joins only. No claim of schema validity or runtime parity."""
     def names(rows):
@@ -412,7 +412,7 @@ def fragmentation_subjects(path, source, observation):
         return {},()
     exact=source.exact
     if not any(all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items())
-               for pins in (_ROLE_READERS,_A4_ROLE_READERS,{**_A4_ROLE_READERS,**dict(_A12_FIXTURE_READERS),_DISPATCH:_CATALOG_EXECUTION[_DISPATCH][0],_PLAN:'24a8e53d5d029cb4a65776f19b34668a447b96e2',_EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0','package.json':'53256b7987210240c882b8a1503638eab166aa66'})):
+               for pins in (_ROLE_READERS,_A4_ROLE_READERS,_A12_ROLE_READERS,_A13_ROLE_READERS)):
         return {},()
     if not all(exact.get(p,{}).get('mode')=='100644' for p in catalogs):
         return {},()

@@ -274,6 +274,12 @@ EVENT_BUS_PINS = {
     'js/modules/features/scraper/discovery/wikipedia-internal/wd-core.js':'a70a0d56cd529387aaedeea1720835a3cad49e97',
     'js/modules/features/scraper/utils/event-bus.js':'442e5ba7aeb0d413d243943f6a8a6a111cf4c017',
 }
+# Finite successor: only the reviewed scoped FAST environment correction differs.
+EVENT_BUS_GENERATIONS = (EVENT_BUS_PINS, {**EVENT_BUS_PINS,
+    'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a'})
+def event_bus_owner_generation(exact):
+    return any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
+
 EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualification_evidence.py',
                      'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py',
                      'tools/dex/cohort_populations.py','tools/dex/producer_methods.py',
@@ -335,7 +341,7 @@ def event_bus_case_readback(repo, head, tree, report, report_path):
             info, name = item.split(b'\t',1); mode, kind, oid = info.decode().split()
             if kind!='blob' or mode not in ('100644','100755'): return None
             exact[name.decode()] = dict(mode=mode,oid=oid)
-        if exact.keys()!=deps or any(exact[p]['oid']!=pin for p,pin in EVENT_BUS_PINS.items()):
+        if exact.keys()!=deps or not event_bus_owner_generation(exact):
             return None
         # Bind installed readers before running the existing plan-only attestation.
         for p in EVENT_BUS_READERS:
