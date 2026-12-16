@@ -11,6 +11,7 @@ function assert(condition, message) {
 async function main() {
     await runBrowserSmoke({
         name: 'gemini-agent-space-stream',
+        isolateAudioFlixLoopback: true,
         viewport: { width: 1440, height: 1000 }
     }, async ({ page, events }) => {
         const pageErrors = events.pageErrors;

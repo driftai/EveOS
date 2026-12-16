@@ -101,12 +101,25 @@ async function runBrowserSmoke(options, body) {
     });
 
     try {
+        // Disposable UI tests can opt out of discovery of the installed AudioFlix host bridge.
+        // Page-local only: real bridge tests and all unrelated routes retain their normal behavior.
+        if (options?.isolateAudioFlixLoopback === true) {
+            events.audioflixNativeLoopbackBlocked = 0;
+            await page.route(url => ['127.0.0.1', 'localhost'].includes(url.hostname)
+                && url.pathname.startsWith('/api/audioflix/'), route => {
+                events.audioflixNativeLoopbackBlocked++;
+                return route.abort('connectionrefused');
+            });
+        }
         await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
         traceStarted.value = true;
         const result = await body({ page, context, browserMode: launched.mode, events });
         if (traceStarted.value) {
             await context.tracing.stop();
             traceStarted.value = false;
+        }
+        if (options?.isolateAudioFlixLoopback === true) {
+            console.log(`AUDIOFLIX_NATIVE_LOOPBACK_BLOCKED ${events.audioflixNativeLoopbackBlocked}`);
         }
         return result;
     } catch (error) {
