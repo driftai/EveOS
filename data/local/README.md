@@ -4,7 +4,10 @@ Runtime paths:
 - `%LOCALAPPDATA%\\EveOS\\lightpanda-site-cookies.json`
 - `%LOCALAPPDATA%\\EveOS\\lightpanda_local_extractors.py`
 
-This folder only keeps safe examples for shape/reference.
+This folder only keeps safe examples for shape/reference. Lightpanda can set
+its local root with `EVEOS_LIGHTPANDA_RUNTIME_ROOT` (without LOCALAPPDATA,
+the default is `~/.eveos`). `EVEOS_LIGHTPANDA_COOKIE_CONFIG` and
+`EVEOS_LIGHTPANDA_LOCAL_EXTRACTOR` override their respective file paths.
 
 ## Camofox bridge and AudioFlix session paths
 
@@ -12,7 +15,10 @@ The Camofox bridge checks `camofox-site-cookies.json`, then
 `lightpanda-site-cookies.json` in its own state directory. The standard
 Windows launcher selects `tools\camofox-runtime\state`; a direct launch
 can set `EVEOS_CAMOFOX_LOCAL_RUNTIME_ROOT`. An explicit
-`EVEOS_CAMOFOX_COOKIE_CONFIG` replaces the bridge's candidate list.
+`EVEOS_CAMOFOX_COOKIE_CONFIG` replaces the bridge's candidate list. A missing primary or valid JSON that is not an
+object allows the standalone bridge to try its fallback. If an existing
+primary cannot be read or parsed, the bridge reports the failure and does
+not fall back. An empty JSON object is accepted as the primary.
 
 The separate AudioFlix Instagram session owner defaults to
 `%LOCALAPPDATA%\EveOS\camofox-site-cookies.json`, or
