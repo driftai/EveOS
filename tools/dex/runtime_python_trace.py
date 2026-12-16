@@ -10,20 +10,14 @@ import sys
 import threading
 from types import CodeType, FunctionType
 import unittest
-
 OPTIMIZATION = {'CACHE','COPY_FREE_VARS','EXTENDED_ARG','NOP','RESUME','RETURN_GENERATOR'}
-
-
 def code_objects(root):
     yield root
     for child in root.co_consts:
         if isinstance(child,CodeType):
             yield from code_objects(child)
-
 def code_key(code):
     return code,code.co_linetable,code.co_exceptiontable
-
-
 def positions(code):
     result = {}
     for instruction in dis.get_instructions(code):
@@ -36,13 +30,10 @@ def positions(code):
             if start < end:
                 result[instruction.offset] = (*start,*end,instruction.opname)
     return result
-
-
 class _OwnedTraceChain:
     """Dispatch a frame to each active owned collector that independently binds its exact code."""
     def __init__(self, collectors):
         self.collectors = collectors
-
     @classmethod
     def attach(cls, collector, previous):
         owner, method = getattr(previous,'__self__',None), getattr(previous,'__func__',None)
@@ -56,32 +47,25 @@ class _OwnedTraceChain:
             raise ValueError('An existing trace session would interfere with the acquisition')
         collectors=tuple(dict.fromkeys((collector,*prior)))
         return collector.tracer if len(collectors)==1 else cls(collectors).tracer
-
     def tracer(self, frame, event, arg):
         callbacks=[callback for collector in self.collectors
                    if (callback:=collector.tracer(frame,event,arg)) is not None]
         if len(callbacks)<2:
             return callbacks[0] if callbacks else None
-
         def both(inner, kind, value):
             for callback in callbacks:
                 callback(inner,kind,value)
             return both
-
         return both
-
-
 class _TraceSession:
     """Expire inherited worker callbacks independently for each acquisition."""
     def __init__(self, collector):
         self.collector = collector
         self.owner = threading.get_ident()
         self.lock = threading.Lock()
-
     def close(self):
         with self.lock:
             self.collector = None
-
     def tracer(self, frame, event, _):
         collector = self.collector
         if collector is None or event!='call':
@@ -93,12 +77,14 @@ class _TraceSession:
         candidates = exact.get(code_key(frame.f_code))
         if candidates is None:
             return None
-        frame.f_trace_lines = False
+        frame.f_trace_lines = collector.arm_on_line
         frame.f_trace_opcodes = True
         local_owner = threading.get_ident() == self.owner
         observed = collector.events[path] if local_owner else None
 
         def local(inner, kind, _):
+            if kind=='line' and collector.arm_on_line and self.collector is not None:
+                inner.f_trace_opcodes = True
             if kind=='opcode':
                 position = candidates.get(inner.f_lasti)
                 if position is not None:
@@ -113,11 +99,11 @@ class _TraceSession:
 
         return local
 
-
 class Trace:
-    def __init__(self, sources, flags=0):
+    def __init__(self, sources, flags=0, *, arm_on_line=False):
         if sys.implementation.name!='cpython' or sys.version_info[:2]<(3,11):
             raise ValueError('Exact Python opcode positions require CPython 3.11 or later')
+        self.arm_on_line = arm_on_line
         self.allowed = {}
         self.events = defaultdict(set)
         for path,absolute,source in sources:
@@ -253,7 +239,6 @@ def test_population(names, count):
                                            for name in names) or len(set(names))!=count):
         raise ValueError('Invalid Python fixture test population')
     return names
-
 class ObservedResult(unittest.TextTestResult):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
@@ -270,7 +255,6 @@ class ObservedResult(unittest.TextTestResult):
             raise ValueError('Python passing test population exceeds its bound')
         self.passed.append(_test_identity(test))
         super().addSuccess(test)
-
 def completed_named_outcomes(names, result):
     """Classify an observed passing execution; missing or ambiguous outcomes abstain."""
     if getattr(result,'evidence_invalid',False) or not result.wasSuccessful() or result.started != names or result.testsRun != len(names):
@@ -286,21 +270,40 @@ def completed_named_outcomes(names, result):
     if set(seen) != set(names):
         return None
     return dict(sorted(terminal))
-
 def verify_capture_environment(environment, pattern):
-    if environment.get('registeredTestPattern')!=pattern:
+    if pattern=='@renderer-continue-transfer-v1':
+        from runtime_continue import verify_environment
+        return verify_environment(environment)
+    if any(key in environment for key in ('continueRoute','typedContinue')) or environment.get('captureMode')=='fresh-interpreter-continue-transfer':
+        raise ValueError('Continue evidence requires its registered route')
+    if pattern=='@renderer-direct-launcher-v1':
+        from runtime_launcher import verify_environment
+        return verify_environment(environment)
+    if environment.get('captureMode')=='fresh-interpreter-direct-launcher' or any(key in environment for key in ('launcherRoute','importContrast')) or environment.get('registeredTestPattern')!=pattern:
         raise ValueError('Python receipt discovery scope differs')
     test_population(environment.get('successfulTests'),environment.get('tests'))
-
 def capture_environment(data, pattern):
+    if pattern=='@renderer-continue-transfer-v1':
+        from runtime_continue import capture_environment as continue_environment
+        return continue_environment(data)
+    if pattern=='@renderer-direct-launcher-v1':
+        from runtime_launcher import capture_environment as launcher_environment
+        return launcher_environment(data)
     if data['pattern']!=(pattern or 'test*.py'):
         raise ValueError('Python fixture executed a different discovery pattern')
     names = test_population(data.get('successfulTests'),data.get('tests'))
     return dict(tests=len(names),successfulTests=names,captureMode='fresh-interpreter',
                 **({'registeredTestPattern':pattern} if pattern else {}))
-
 def run_fixture(request):
     pattern=request.get('pattern','test*.py')
+    if pattern=='@renderer-continue-transfer-v1':
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from runtime_continue import run_continue
+        return run_continue(request)
+    if pattern=='@renderer-direct-launcher-v1':
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from runtime_launcher import run_launcher
+        return run_launcher(request)
     if pattern!='test*.py' and (pattern not in DEX_TEST_PATTERNS.values() or Path(request['start']).resolve()!=Path(__file__).resolve().parent):
         raise ValueError('Unregistered Python fixture discovery pattern')
     sources = []
@@ -328,7 +331,6 @@ def run_fixture(request):
         raise ValueError('Python fixture execution differs from discovered test population')
     return dict(events={path:sorted(events) for path,events in trace.events.items()},tests=result.testsRun,
                 pattern=pattern,successfulTests=names)
-
 def _case_sites(raw, events):
     """Intersect the suite's events with exact assertion CALL spans in this interpreter."""
     import ast
@@ -352,8 +354,6 @@ def _case_sites(raw, events):
             if isinstance(func.value, ast.Name) and func.value.id == 'self' and func.attr.startswith('assert'):
                 calls[node.lineno, func.attr].append((node.lineno, node.col_offset, node.end_lineno, node.end_col_offset))
     return calls, {(next(iter(names)), pos[:4]) for pos, names in owners.items() if len(names) == 1}
-
-
 def verified_test_links(repo, entries, receipts):
     """Advisory only. Caller has verified these exact receipts and measured every row."""
     from pathlib import PurePosixPath

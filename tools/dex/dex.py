@@ -47,6 +47,15 @@ def inventory(root, ref, out):
     return result
 
 
+def add_reviewed_read_arguments(sub):
+    command=sub.add_parser('advisory-scoped-effect',help='Read one pinned governed command review; no whole assessment')
+    for name in ('repo','inputs','evidence','authority'):
+        command.add_argument('--'+name,type=Path,required=True)
+    for name in ('inputs-sha256','review-sha256','authority-sha256','producer','reviewer'):
+        command.add_argument('--'+name,required=True,help='Independently provisioned operator expectation')
+
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
@@ -193,6 +202,7 @@ def main():
                 command.add_argument('--flow-parser',type=Path)
                 command.add_argument('--qualification-run',nargs=2,metavar=('REPORT','SHA256'),
                                      help='Confirm retained named outcomes from one exact affected run')
+    add_reviewed_read_arguments(sub)
     q=sub.add_parser('query'); q.add_argument('--registry',type=Path,required=True); q.add_argument('--term',default=''); q.add_argument('--limit',type=int,default=30)
     for name in ('status', 'cell', 'search', 'plan-index'):
         command = sub.add_parser(name)
@@ -325,6 +335,9 @@ def main():
                                     if args.responsibility_evidence else None)
         if args.require_complete_admission and not report['signedAdmissionCoverage']['complete']:
             raise ValueError('Snapshot has incomplete signed admission coverage')
+    elif args.command=='advisory-scoped-effect':
+        from scorecard_scoped import reviewed_read_command
+        print(json.dumps(reviewed_read_command(args),indent=2,ensure_ascii=True))
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')

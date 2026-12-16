@@ -32,6 +32,8 @@ class View:
         raw=read_bounded(self.root/'summary.json')
         require(pin is None or sha(raw)==pin,'Advisory scorecard summary digest differs')
         self.summary=json.loads(raw,object_pairs_hook=unique_fields)
+        require(self.summary.get('schema')!='eveos.dex.scoped-written-effect.v1',
+                'Scoped written effect is not a complete scorecard')
         require(self.summary.get('advisory',{}).get('schema')=='eveos.dex.advisory.v1','Scorecard has no advisory evidence')
         self.commit,self.tree=commit_coordinates(repo,ref)
         require((self.commit,self.tree)==(self.summary['commit'],self.summary['tree']),'Advisory scorecard is stale for this ref')

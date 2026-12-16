@@ -89,6 +89,10 @@ class AdvisoryTests(unittest.TestCase):
                 self.assertEqual(result['thresholdBand'],expected)
         self.assertEqual(bounds(dict(beneficial=1,adverse=1,unknown=1),thresholds=True)['boundsPercent'],[33.33,66.67])
 
+    def test_typed_statement_readback_keeps_ordinary_counts(self):
+        from test_advisory_controls import test_typed_statement_readback
+        test_typed_statement_readback(self)
+
     def test_collector_calibrates_exact_and_renamed_candidates(self):
         from test_advisory_controls import test_collector_calibrates_exact_and_renamed_candidates
         test_collector_calibrates_exact_and_renamed_candidates(self)

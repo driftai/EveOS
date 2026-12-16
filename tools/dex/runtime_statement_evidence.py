@@ -8,16 +8,15 @@ import platform
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-
 from cell_review import HEX, canonical, read_bounded, require, sha, unique_fields
-from runtime_python_trace import (DEX_TEST_PATTERNS as PYTHON_SUBSETS, capture_environment,
+from runtime_python_trace import (DEX_TEST_PATTERNS as DISCOVERY_SUBSETS, capture_environment,
                                   match as match_python, verify_capture_environment)
 from snapshot import git
-
 SCHEMA = 'eveos.dex.runtime-statement-evidence.v1'
 COLLECTOR = 'tools/dex/runtime_statement_evidence.py'
 PYTHON = 'tools/dex/runtime_python_trace.py'
 NODE = 'tools/dex/runtime_js_runner.cjs'
+PYTHON_SUBSETS = {**DISCOVERY_SUBSETS, 'dex-renderer-direct-launcher':'@renderer-direct-launcher-v1', 'dex-renderer-continue-transfer':'@renderer-continue-transfer-v1'}
 PYTHON_FIXTURES = {'dex-native':'tools/dex','fixture-catalog':'tools/fixtures',**dict.fromkeys(PYTHON_SUBSETS,'tools/dex')}
 QUICK_PINS = 'quick-pins-live-first-context'
 QUICK_PINS_VM = frozenset('js/modules/features/quick-pins/quick-pins.'+name for name in
@@ -51,16 +50,19 @@ NODE_INPUTS = (
     'tools/fixtures/storage/statement_callbacks.cjs',
     'tools/fixtures/storage/indexeddb_contracts.cjs',
 )
-
 def callback_sources(fixture):
     return ({NODE_FIXTURES[fixture],*CALLBACK_INPUTS.get(fixture,())}
             if fixture in NODE_FIXTURES and fixture not in NODE_LAUNCH_FAILURES else set())
-
 def regular(entries):
     return {e.path:e for e in entries if e.mode in ('100644','100755') and e.kind=='blob'}
-
 def fixture_files(fixture, exact):
     if fixture in PYTHON_FIXTURES:
+        if fixture=='dex-renderer-continue-transfer':
+            from runtime_continue import validate_inventory
+            validate_inventory(exact)
+        if fixture=='dex-renderer-direct-launcher':
+            from runtime_launcher import validate_inventory
+            validate_inventory(exact)
         prefix = PYTHON_FIXTURES[fixture]+'/'
         paths = {p for p in exact if p.startswith(prefix) and p.endswith(('.py','.cjs','.json'))}
         return paths|{COLLECTOR,PYTHON}
@@ -71,7 +73,6 @@ def fixture_files(fixture, exact):
     fixture = NODE_LAUNCH_FAILURES.get(fixture,(fixture,None))[0]
     return {NODE_FIXTURES[fixture],COLLECTOR,NODE,*NODE_INPUTS,*FIXTURE_INPUTS.get(fixture,()),
             *CALLBACK_INPUTS.get(fixture,())}
-
 def working_source(repo, entry):
     local = repo/entry.path
     # Path equality folds case on Windows, but Git cells retain exact path spelling.
@@ -81,11 +82,8 @@ def working_source(repo, entry):
     require(raw.replace(b'\r\n',b'\n')==committed.replace(b'\r\n',b'\n'),
             'Runtime source differs from the exact committed object: '+entry.path)
     return local,raw,committed
-
 def utf16_size(text):
     return len(text.encode('utf-16-le'))//2
-
-
 def convert_ranges(ranges, executed, committed):
     """Translate only exact source or a CRLF checkout of the same source."""
     require(executed.replace('\r\n','\n')==committed.replace('\r\n','\n'),
@@ -101,8 +99,6 @@ def convert_ranges(ranges, executed, committed):
         start = index+2
     return sorted({(kind,start-bisect_left(offsets,start),end-bisect_left(offsets,end))
                    for kind,start,end in ranges if start not in offsets and end not in offsets})
-
-
 def callback_events(records, source):
     raw = source.encode('utf-16-le')
     events = []
@@ -123,8 +119,6 @@ def callback_events(records, source):
         require(points==sorted(set(points)),'Duplicate or unordered page statement points')
         events.extend(['POINT',start+p,start+p+1] for p in points)
     return events
-
-
 def require_callback_origins(row,source):
     replay = callback_events(row['pageCallbacks'],source)
     node = row.get('nodeEvents')
@@ -132,8 +126,6 @@ def require_callback_origins(row,source):
     events = {tuple(event) for event in row['events']}
     require(replay and {tuple(event) for event in node+replay}==events,
             'Node and page callback origins do not cover the exact combined events')
-
-
 def canonical_callbacks(records, live, committed):
     callback_events(records,live)
     exact = committed.encode('utf-16-le')
@@ -176,7 +168,6 @@ def match_javascript(units, events):
                     break
     return observed
 
-
 def mapped(measurement, events):
     units = measurement['units']
     match = match_python if measurement['language']=='python' else match_javascript
@@ -185,12 +176,12 @@ def mapped(measurement, events):
             'Runtime statement evidence contradicts a native unreachable witness')
     return {f'statement-{key}':value for key,value in sorted(observed.items())}
 
-
-def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
+def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts, *, typed_witnesses=None):
     exact = regular(entries)
     by_id = {row['id']:row for row in ledger['records'] if row['state']=='active'}
     witnesses = defaultdict(dict)
     python_matcher_verified = False
+    pending_typed = []
     for digest,raw in receipts:
         require(sha(raw)==digest,'Runtime evidence pin mismatch')
         doc = json.loads(raw,object_pairs_hook=unique_fields)
@@ -245,6 +236,13 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             else:
                 require(not LAUNCH_FAULT.keys() & doc['environment'].keys(),
                         'Expected failure evidence requires a registered failure fixture')
+        typed_transfer = None
+        if fixture=='dex-renderer-continue-transfer':
+            from runtime_continue import verify_receipt_route
+            typed_transfer = verify_receipt_route(repo, exact, rows, doc['environment'])
+        if fixture=='dex-renderer-direct-launcher':
+            from runtime_launcher import verify_receipt_route
+            verify_receipt_route(repo, exact, rows, doc['environment'])
         callbacks = {row['path'] for row in rows if 'pageCallbacks' in row}
         expected_callbacks = callback_sources(fixture) & {row['path'] for row in rows}
         if expected_callbacks or callbacks or doc['environment'].get('pageCallbacks'):
@@ -281,11 +279,17 @@ def verify_receipts(repo, entries, ledger, ledger_hash, measured, receipts):
             require(row['measurementSha256']==sha(canonical(current)) and current['language']==expected_language
                     and len(row['events'])<=50000,'Runtime evidence uses a different statement population')
             matches = mapped(current,row['events'])
+            if typed_transfer is not None:
+                from runtime_continue import verify_measurement
+                key = verify_measurement(current, matches)
+                pending_typed.append((cid,key,dict(receiptSha256=digest,fixture=fixture,**typed_transfer)))
             require(row['observed']==matches,'Runtime statement coordinates differ from the captured events')
             for unit,value in matches.items():
                 witnesses[cid].setdefault(unit,[]).append(dict(receiptSha256=digest,fixture=fixture,position=value))
+    if typed_witnesses is not None:
+        for cid,key,value in pending_typed:
+            typed_witnesses.setdefault(cid, {}).setdefault(key, []).append(value)
     return witnesses
-
 
 def read_receipts(paths, pins=None):
     require(len(paths)<=64 and (pins is None or len(paths)==len(pins)),'Invalid runtime receipt inventory')
@@ -302,7 +306,6 @@ def read_receipts(paths, pins=None):
                 and [digest for digest,_ in receipts]==pins,'Runtime receipt digest mismatch')
     return receipts
 
-
 def python_fixture(repo, start, sources, flow_parser, log, pattern=None):
     with TemporaryDirectory(prefix='dex-python-fixture-') as directory:
         spec = Path(directory)/'request.json'
@@ -318,13 +321,11 @@ def python_fixture(repo, start, sources, flow_parser, log, pattern=None):
         data = json.loads(read_bounded(output))
     return data['events'],capture_environment(data,pattern)
 
-
 def statement_locations(units):
     locations = {(unit['line']-1,unit['column']) for unit in units}
     locations.update((line-1,column) for unit in units
                      for _,line,column in unit.get('entryExpressions',()))
     return sorted(locations)
-
 
 def node_fixture(repo, fixture, sources, measured, log):
     with TemporaryDirectory(prefix='dex-runtime-inspector-') as directory:
@@ -378,8 +379,6 @@ def node_fixture(repo, fixture, sources, measured, log):
     if callbacks:
         runtime['pageCallbacks'] = 'chromium-default-world'
     return {path:[list(pair) for pair in sorted(set(values))] for path,values in ranges.items()},runtime,callbacks,node_events
-
-
 def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     from cohort_packet import external
     from review_pack_measurement import measure_review_scopes
@@ -392,6 +391,9 @@ def acquire(repo, ledger_path, flow_parser, fixture, paths, out):
     require(0<len(selected)<=48 and set(selected)<=exact.keys(),'Unrecognized or unbounded runtime source population')
     if fixture in NODE_LAUNCH_FAILURES:
         require(selected==[NODE_FIXTURES[fixture]],'Launch refusal capture requires the registered smoke entry')
+    if fixture in ('dex-renderer-direct-launcher','dex-renderer-continue-transfer'):
+        from runtime_launcher import SOURCE
+        require(selected==[SOURCE],'Renderer route requires its exact registered source')
     if fixture==QUICK_PINS:
         require(set(selected)<=QUICK_PINS_VM,'Quick Pins capture requires its exact owned VM sources')
     dependencies = fixture_files(fixture,exact)|set(selected)

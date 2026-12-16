@@ -325,7 +325,7 @@ class Tests(unittest.TestCase):
             cohort_reassessment_inputs(packet,{'scopes':[observed]},(),{('cell','dup-code'):['EveOS.html']})
 
     def test_valid(self):
-        r,g,q,s=reconcile(*fixture());self.assertEqual(len(r),3);self.assertEqual(len(g),1);self.assertEqual(len(q['structural-priority-review']),2);self.assertIsNone(s['healthScore'])
+        f=fixture();r,g,q,s=reconcile(*f);self.assertEqual([x['id'] for x in r],['a','b','c']);self.assertEqual(g,json.loads(f[4][2]['js-clone-groups.json']));self.assertEqual(q['structural-priority-review'],['a','b']);self.assertIsNone(s['healthScore'])
     def test_no_match_not_healthy(self):
         r,*_=reconcile(*fixture());self.assertEqual(r[2]['duplicationObservation']['priority'],'NO_MATCH_DETECTED');self.assertIsNone(r[2]['clauses']['dup-code']['score'])
     def test_typed_historical_reference_requires_cohort_pin_and_contained_bytes(self):
@@ -356,10 +356,10 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):reconcile(*f)
     def test_duplicate_id(self):
         f=fixture();f[2][1]['id']='a'
-        with self.assertRaises(ValueError):reconcile(*f)
+        with self.assertRaisesRegex(ValueError,'^Inventory mismatch$'):reconcile(*f)
     def test_partition(self):
         f=fixture();f[2][0]['partition']='test'
-        with self.assertRaises(ValueError):reconcile(*f)
+        with self.assertRaisesRegex(ValueError,'^Partition mismatch$'):reconcile(*f)
     def test_forged_score(self):
         f=fixture();f[2][0]['jsStructuralOverlapPercent']=99
         with self.assertRaises(ValueError):reconcile(*f)
@@ -368,7 +368,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):reconcile(*f)
     def test_duplicate_unit(self):
         f=fixture();f[2][0]['units']*=2
-        with self.assertRaises(ValueError):reconcile(*f)
+        with self.assertRaisesRegex(ValueError,'^Invalid definition inventory$'):reconcile(*f)
     def test_group_tamper(self):
         f=fixture();f[4][2]['js-clone-groups.json']=canonical([])
         with self.assertRaises(ValueError):reconcile(*f)

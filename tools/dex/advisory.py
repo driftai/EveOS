@@ -224,7 +224,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
     for role in roles:
         commands[role['targetId']].add(role['script'])
     require(receipt_ids(receipts)<=source.measurements.keys(),'Runtime receipt cell was outside the source scan')
-    execution=verify_receipts(repo,entries,ledger,ledger_hash,source.measurements,receipts)
+    typed={}
+    execution=verify_receipts(repo,entries,ledger,ledger_hash,source.measurements,receipts,typed_witnesses=typed)
     from assessment import attach_definition_evidence, statement_window_index
     indexed_uses=advisory_use_indexes(repo,entries,engineering,receipts)
     indexed_uses+=(('pythonStatementOverlap',statement_window_index(by_id,source.cells)),)
@@ -242,6 +243,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
         contracts=native_contracts.get(row['path'],[])
         counts=cell_outcomes(row,statement,found,bool(facts),contracts)
         profile=dict(lifecycle='active-draft',statements=statement,populations=counts)
+        if typed_record:=typed.get(cid):
+            profile['typedStatementEvidence']=dict(witnesses=typed_record,ordinaryPositionCredit=False,assessmentDisposition='UNREVIEWED')
         for field,index in indexed_uses:
             if use:=index.get((row['path'],row['revision'])):
                 profile[field]=use

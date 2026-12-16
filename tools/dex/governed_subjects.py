@@ -7,13 +7,14 @@ route.  It neither registers another population nor authenticates receipts.
 import re
 from collections import Counter
 from clause_evidence import canonical, require, sha
-
 METHODS = ('direct-fixture-results', 'native-qualification-contract')
 TEST_PATH = 'tools/dex/test_clause_evidence.py'
 EFFECT_UNIT = 'governed-effect-cross-cell-coverage-loss'
 EFFECT_PREFIX = 'governed-effect-'
 CASE = 'Tests.test_equal_reported_totals_do_not_hide_which_cell_lost_coverage'
 CASE_BLOB = '3d79eb52bcd8940056272ce37322a5a954494145'
+SUCCESSOR_CASE_BLOB = '4dcf1212a555d96d988e43e7194f07e1c56d4e38'
+SUCCESSOR_INPUTS_SHA256 = '1ca63c13b2c9aa1ed3effeb141221bd277989d427975df2cb53b5fd073c20295'
 POLICY = 'tools/dex/governed_subjects.py'
 # Bounded written route and its existing evaluators, not a full execution closure.
 EFFECT_INPUTS = tuple(sorted({TEST_PATH, POLICY, *('tools/dex/'+name for name in (
@@ -21,8 +22,6 @@ EFFECT_INPUTS = tuple(sorted({TEST_PATH, POLICY, *('tools/dex/'+name for name in
     'role_obligations.py', 'named_case_evidence.py', 'named_unittest_evidence.py',
     'producer_methods.py', 'cohort_populations.py', 'qualification_evidence.py',
     'snapshot.py', 'cohort_packet.py', 'cohort_admission.py'))}))
-
-
 def digest(value):
     return sha(canonical(value))
 
@@ -46,17 +45,19 @@ def effect_binding(exact, cell=None):
     dependencies = {path:exact[path] for path in EFFECT_INPUTS if regular(exact.get(path))}
     missing = sorted(set(EFFECT_INPUTS)-dependencies.keys())
     recognized = dependencies.get(TEST_PATH, {}).get('oid')==CASE_BLOB
+    successor = (not missing and dependencies.get(TEST_PATH)==dict(mode='100644',oid=SUCCESSOR_CASE_BLOB)
+                 and digest({p:v for p,v in dependencies.items() if p not in (POLICY,TEST_PATH)})==SUCCESSOR_INPUTS_SHA256)
     body = dict(unit=EFFECT_UNIT, cell=cell, entry=TEST_PATH, case=CASE,
         mechanism='tools/dex/clause_evidence.py:measurement_coverage_comparison',
         effect='Equal aggregate counts must not conceal loss of recorded coverage on a specific cell.',
         dependencies=dependencies, missingDependencies=missing,
         absentPaths=sorted(set(EFFECT_INPUTS)-exact.keys()),
         unavailableObjects={path:exact[path] for path in missing if path in exact},
-        writtenBinding='BOUND_EXACT_WRITTEN_CASE' if recognized and not missing else 'UNRESOLVED_WRITTEN_BINDING')
+        writtenBinding='BOUND_EXACT_WRITTEN_CASE' if recognized and not missing else
+        'BOUND_EXACT_SUCCESSOR_WRITTEN_CASE' if successor else 'UNRESOLVED_WRITTEN_BINDING')
     return dict(body, bindingSha256=digest(body), result='UNKNOWN',
                 execution='NOT_ESTABLISHED_BY_WRITTEN_BINDING', sensitivity='NOT_ESTABLISHED',
                 wholeClauseCarried=False)
-
 
 def effect_contract(binding):
     return dict(path=TEST_PATH, contract='Review exact cross-cell coverage-loss effect; binding '+binding['bindingSha256']+'.')
@@ -191,7 +192,7 @@ def effect_continuity(earlier, current, presence=()):
     changed=sorted(path for path in set(old_deps)|set(new_deps) if old_deps.get(path)!=new_deps.get(path))
     interrupted=sorted(set(EFFECT_INPUTS)&set(presence))
     state=('REASSESSMENT_REQUIRED' if old_cell!=new_cell or changed or interrupted else
-           'UNVERIFIED_WRITTEN_BINDING' if new['writtenBinding']!='BOUND_EXACT_WRITTEN_CASE' else
+           'UNVERIFIED_WRITTEN_BINDING' if new['writtenBinding'] not in ('BOUND_EXACT_WRITTEN_CASE','BOUND_EXACT_SUCCESSOR_WRITTEN_CASE') else
            'SAME_ENDPOINT_BINDING_NOT_RENEWED')
     return dict(priorCell=old_cell,cell=new_cell,prior=old,current=new,state=state,
                 changedDependencies=changed,verifiedPresenceInputs=interrupted,
@@ -199,6 +200,8 @@ def effect_continuity(earlier, current, presence=()):
 
 # Detached advisory evidence, not a second cohort or independent review owner.
 CONTROL_SCHEMA = 'eveos.dex.governed-effect-control-reference.v1'
+SUCCESSOR_CONTROL_SCHEMA = 'eveos.dex.governed-effect-control-reference.v2'
+SUCCESSOR_RECORD_SCHEMA = 'eveos.dex.governed-effect-control-record.v2'
 CONTROL_OWNER = 'tools/dex/clause_evidence.py'
 CONTROL_FROM = b'losses[method].append(dict(cell=cell,priorPath='
 CONTROL_TO = b'losses[method].append(dict(cell=next(iter(current.rows),cell),priorPath='
@@ -238,13 +241,17 @@ def control_log(raw, *, altered=False):
 
 
 def verify_control_records(repo, effect, doc, logs):
-    """Verify exact Git source, one identity-only edit and attributed log triplet."""
+    """Historical record only."""
+    require(not isinstance(doc,dict) or doc.get('schema')!=SUCCESSOR_RECORD_SCHEMA,'Historical control refuses successor record')
+    return _verify_control_records(repo,effect,doc,logs,blob=CASE_BLOB)
+def _verify_control_records(repo, effect, doc, logs, *, blob):
+    """Shared exact source and recorded triplet checks, not command attestation."""
     from snapshot import git
     from qualification_evidence import sensitivity_observation
     from advisory_source import written_unittest_assertion
-
     require(isinstance(doc,dict) and doc.get('cell')==effect['cell']==CONTROL_CELL and
-            doc.get('maintainedCase')==CONTROL_NAME and doc.get('testSourceGitBlob')==CASE_BLOB and
+            doc.get('maintainedCase')==CONTROL_NAME and doc.get('testSourceGitBlob')==blob and
+            effect['dependencies'].get(TEST_PATH,{}).get('oid')==blob and
             type(doc.get('exactIntendedAssertionLine')) is int and doc['exactIntendedAssertionLine']==CONTROL_LINE and
             all(doc.get(k) is False for k in ('faultNaturallyObserved','independentDecision','wholeDenominatorEstablished')),
             'Governed control subject, assertion or authority differs')
@@ -272,7 +279,6 @@ def verify_control_records(repo, effect, doc, logs):
                 controlCommandAttestation='NOT_ESTABLISHED_BY_RETAINED_LOGS',executedDuringVerification=False,
                 scope='ONE_RECORDED_IDENTITY_ONLY_CONTROL',naturalFault=False,independentDecision=False,
                 result='UNKNOWN',wholeClauseCarried=False,qualificationCarried=False)
-
 
 # Execution authority is supplied by the trusted caller, never by evidence or --repo.
 HISTORICAL_EXECUTOR_ENV = 'EVEOS_DEX_HISTORICAL_EXECUTOR'
@@ -385,6 +391,8 @@ def retained_governed_control(view, row, binding):
     raw = read_bounded(ref)
     require(valid_hex(pin) and sha(raw)==pin,'Retained evidence reference digest differs')
     doc = json.loads(raw,object_pairs_hook=unique_fields)
+    require(not isinstance(doc,dict) or doc.get('schema')!=SUCCESSOR_CONTROL_SCHEMA,
+            'Scoped successor reference requires scoped intake, not full View')
     if not isinstance(doc,dict) or doc.get('schema')!=CONTROL_SCHEMA:
         return verify_retained_named_run(view,binding),None
     require(set(doc)=={'schema','scope','scopeSha256','qualificationRun','artifacts'},'Invalid governed control reference')
@@ -426,3 +434,7 @@ def retained_governed_control(view, row, binding):
     result=verify_control_records(view.repo,effect,control,checked)
     return retained,dict(result,referenceSha256=pin,advisoryScope=scope,advisoryScopeSha256=digest(scope),
                          namedCase=case,controlRecordSha256=artifacts['control']['sha256'])
+
+def retained_scoped_governed_control(*args, **kwargs):
+    from scorecard_scoped import consume
+    return consume(*args, **kwargs)

@@ -185,8 +185,9 @@ class GovernedControlIntakeTests(TestCase):
         source=Path(__file__).resolve().parents[2]
         for name in EFFECT_INPUTS:
             p=self.repo/name; p.parent.mkdir(parents=True,exist_ok=True)
-            p.write_bytes(subprocess.check_output(['git','-C',str(source),'show','HEAD:'+name])
-                          if name in (CONTROL_OWNER,TEST_PATH) else b'# synthetic dependency\n')
+            p.write_bytes(subprocess.check_output(['git','-C',str(source),'cat-file','blob',CASE_BLOB]) if name==TEST_PATH else
+                          subprocess.check_output(['git','-C',str(source),'show','HEAD:'+name])
+                          if name==CONTROL_OWNER else b'# synthetic dependency\n')
         git('add','.'); git('commit','-qm','Exact authored test and synthetic dependency fixture')
         commit,tree,entries=snapshot(self.repo)
         self.exact={e.path:dict(mode=e.mode,oid=e.oid) for e in entries}
@@ -281,6 +282,16 @@ class GovernedControlIntakeTests(TestCase):
         self.git('commit','--allow-empty','-qm','New snapshot with identical bytes')
         self.view.commit,self.view.tree,_=snapshot(self.repo)
         with self.assertRaisesRegex(ValueError,'scope'): self.intake()
+
+    def test_successor_subject_refuses_historical_control(self):
+        from governed_subjects import SUCCESSOR_CASE_BLOB, control_scope, verify_control_records
+        successor=deepcopy(self.effect)
+        successor['dependencies'][TEST_PATH]['oid']=SUCCESSOR_CASE_BLOB
+        successor['writtenBinding']='BOUND_EXACT_SUCCESSOR_WRITTEN_CASE'
+        with self.assertRaisesRegex(ValueError,'subject'):
+            control_scope(self.view,dict(self.row,revision=SUCCESSOR_CASE_BLOB),successor)
+        with self.assertRaisesRegex(ValueError,'subject'):
+            verify_control_records(self.repo,successor,self.control,self.logs)
 
     def test_ordinary_report_route_preserved(self):
         from governed_subjects import retained_governed_control

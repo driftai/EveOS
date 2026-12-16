@@ -262,3 +262,36 @@ def test_callable_site_readback_exact_utf16_and_independent_cap(self):
         view.group_membership[origin]=[bad]
         with self.assertRaisesRegex(ValueError,'Duplicate callable site ordinal'):
             view.callable_site_review(origin,2)
+
+
+def test_typed_statement_readback(self):
+    # At the trusted receipt boundary only; acquisition/refusal controls live with the runtime owner.
+    from advisory import attach
+    from interconnectivity import SCHEMA as CONTEXT_SCHEMA
+    cid='renderer-cell'; peer='unrelated-cell'
+    claims={kind:{} for kind in ('documentation-vitality','structural-hygiene','test-vitality','dead-file')}
+    facts=dict(symbols=[],apiLiterals=[],roles=[],definitions=[],
+               statements=dict(state='MEASURED',eligible=257,directlyUnreachable=0))
+    source=SimpleNamespace(cells={cid:facts,peer:facts},measurements={cid:{},peer:{}},instrument={})
+    ordinary={f'statement-{i}':[dict(receiptSha256='a'*64)] for i in range(1,258) if i!=156}
+    typed={'statement-156':[dict(kind='CONTINUE_CONTROL_TRANSFER',ordinaryPositionCredit=False,
+                                 receiptSha256='b'*64,fixture='dex-renderer-continue-transfer')]}
+    def build(publish):
+        rows=[dict(id=key,path=key+'.py',revision='c'*40,mode='100644',category='source-candidate',
+                   subsystem='fixture',clauses=claims) for key in (cid,peer)]
+        def retained(*args,typed_witnesses=None):
+            if publish and typed_witnesses is not None: typed_witnesses[cid]=typed
+            return {cid:ordinary}
+        with patch('advisory.verify_receipts',side_effect=retained):
+            result,_=attach(Path('.'),[],dict(commit='c'*40,tree='d'*40),'e'*64,rows,
+                            dict(groups=[],edges=[]),dict(schema=CONTEXT_SCHEMA,contexts=[],memberships=[],links=[]),[],source,[])
+        return result,rows
+    baseline,without=build(False)
+    diagnostic,rows=build(True)
+    meta=rows[0]['advisory'].pop('typedStatementEvidence')
+    self.assertEqual(meta,dict(witnesses=typed,ordinaryPositionCredit=False,assessmentDisposition='UNREVIEWED'))
+    self.assertEqual(rows,without)
+    self.assertEqual(diagnostic,baseline)
+    self.assertEqual(rows[0]['advisory']['populations']['direct-suite-reachability'],
+                     dict(beneficial=256,adverse=0,unknown=1))
+    self.assertEqual(rows[0]['advisory']['executionReceipts'],['a'*64])

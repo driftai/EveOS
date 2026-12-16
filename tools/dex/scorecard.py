@@ -31,6 +31,10 @@ def exact_ledger(repo, ref, path):
         raise ValueError('Scorecard ledger snapshot mismatch' if error.kind=='snapshot' else 'Scorecard ledger differs from Git inventory') from error
     return ledger, entries, sha(raw)
 
+def scoped_written_effect(*args, **kwargs):
+    from scorecard_scoped import construct
+    return construct(*args, **kwargs)
+
 def structural_observations(repo, entries):
     policy = next((entry for entry in entries if entry.path == SIZE_POLICY),None)
     require(policy and policy.mode=='100644' and policy.kind=='blob', 'Owning size policy unavailable')
@@ -150,7 +154,6 @@ def fixture_observations(repo, ledger, binding):
     require(findings, 'Receipt has no measured browser fixture')
     return rows,dict(receiptSha256=expected,fixturePassCount=len(findings),boundCells=len(rows),fixtures=findings,
                      interpretation=fixture_intake_identity(repo,commit))
-
 def render(ledger, graph, contexts, structure, documents, fixture_links,
            proposed, reviewed, candidates, roles, prior=None, impacts=None):
     incoming = {row['id']:row for row in prior['records']} if prior else {}
@@ -239,7 +242,6 @@ def render(ledger, graph, contexts, structure, documents, fixture_links,
         graph=dict(candidateEdges=len(graph['edges']),contexts=len(contexts['contexts']),
                    multiContextCells=sum(len(values)>1 for values in memberships.values()),
                    candidateImpacts=len(impacted),semanticCompleteness='UNPROVEN'))
-
 def admitted_cohorts(repo, commit, ledger, parser, bindings, trust):
     from admission_registry import verify_registration
     from cohort_admission import admit, read_json
@@ -254,7 +256,6 @@ def admitted_cohorts(repo, commit, ledger, parser, bindings, trust):
             recorded[cell['id']] = (cell,digest)
         receipts.append(digest)
     return recorded,receipts
-
 def apply_admissions(rows, summary, admitted, receipts):
     summary['admissionReceipts'] = receipts
     for row in rows:
@@ -273,7 +274,6 @@ def apply_admissions(rows, summary, admitted, receipts):
             for counts in (summary['clauses'][kind],subsystem['clauses'][kind]):
                 counts['wholeClauseUnknown'] -= 1
                 counts['independentlyAdmittedWholeClauses'] += 1
-
 def run(repo, ref, ledger_path, out, *, prior_path=None, proposal_path=None, parser=None, review_binding=None, additional_review_bindings=(),
         fixture_binding=None, cohort_bindings=(), admission_bindings=(), advisory=False, runtime_paths=(), qualification=None,
         qualification_runs=(), admission_trust=None, markdown_reference_pwsh=None, responsibility_binding=None,
