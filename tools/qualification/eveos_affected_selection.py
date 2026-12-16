@@ -1,24 +1,21 @@
 """Proportional affected-test selection for EveOS qualification."""
-
 import hashlib
 import json
 import os
 import re
+from shutil import which
 import stat
 import sys
 import subprocess
-
 from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
                                          DEVELOPMENT_ASSERTION_LEAVES, load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
-
 sys.path.insert(0,str(ROOT / "tools/fixtures"))
 try:
     from fixture_catalog_reader import read_fixture_catalog
 finally:
     sys.path.pop(0)
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
-
 WORLD_BOOK_CLIENT = 'tools/smoke/world_book_client_smoke.js'
 WORLD_BOOK_CLIENT_INPUTS = (
     WORLD_BOOK_CLIENT, 'js/modules/core/eveos-local-control.js',
@@ -53,17 +50,14 @@ DOMAIN_RULES = (
       'tools/smoke/large_datapack_', 'tools/smoke/nebula_')),
     ('chat-handoff', 'smoke:chat-handoff', 'pure', (), ('tools/smoke/eveos_chat_handoff',)),
 )
-
 def _git(root, *argv):
     return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
-
 def comparison_base(base, root=ROOT):
     try:
         commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
         return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
     except subprocess.CalledProcessError as error:
         raise ValueError(f'Cannot determine affected paths for Git base {base!r}') from error
-
 def changed_files(base, root=ROOT, *, fork=None):
     try:
         fork = comparison_base(base, root) if fork is None else fork
@@ -75,15 +69,11 @@ def changed_files(base, root=ROOT, *, fork=None):
     except subprocess.CalledProcessError as error:
         raise ValueError(f'Cannot determine affected paths for Git base {base!r}') from error
     return sorted(names)
-
-
 ASSET_LITERAL = rb'["\'][a-zA-Z0-9_./-]+\.(?:js|css)\?v='
 HTML_VERSION = re.compile(rb'(?m)^([ \t]*<(?:script src=|link rel="stylesheet" href=)' +
                           ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'])')
 SCRIPT_VERSION = re.compile(rb'(?m)^([ \t]*' + ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'],?[ \t]*\r?$)')
 ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+\.js')
-
-
 def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
     """Recognize only unchanged manifest structure across commit, index and working copy."""
     candidates = [p for p in files if p == 'EveOS.html' or ASSET_MANIFEST.fullmatch(p)]
@@ -109,8 +99,6 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
         except (OSError, subprocess.CalledProcessError):
             continue
     return result
-
-
 # Explicitly supported DEX source and test contracts. Unknown births keep the
 # ordinary fallback until their ownership and test coverage have been reviewed.
 DEX_TOOLS = frozenset('advisory advisory_candidates advisory_js_inventory advisory_callable_sites advisory_test_vitality advisory_loader_routes asset_discovery advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence bulk_assessment bulk_methods calibration catalog_observations cell_registry cell_review cell_review_policy classification cohort_admission cohort_packet cohort_populations clause_bounds clause_evidence context_assessment '
@@ -123,8 +111,6 @@ DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/js_callable_analysis.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
                 'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py'})
-
-
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
     """Augment existing selection with exact, independently pinned DEX graph impacts."""
     if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
@@ -163,7 +149,6 @@ def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
             raise ValueError('DEX impact receipt contains a foreign or invalid cell')
         selected[path] = reasons
     return selected
-
 def _local_only(path):
     return (_documentation(path)
             or path.startswith(('tools/qualification/eveos_affected_', 'tools/qualification/eveos_timed_qualification',
@@ -173,36 +158,35 @@ def _local_only(path):
                                 'tests/publication_', 'tools/audit/', 'tools/hooks/'))
             or path in ('tools/qualification/test_eveos_timed_qualification.py', 'tools/fixtures/test_catalog.py')
             or path in ('tools/smoke/qualification_guardrails_contract_smoke.js', PROFILE_RUNNER))
-
 def _documentation(path):
     return path.endswith('.md') and (path.startswith(('docs/', 'tools/qualification/', 'tools/dex/', 'tools/fixtures/')) or '/' not in path)
-
 def _profile_scripts(argv):
     output = subprocess.run([*argv, '--list-scripts'],
                             cwd=ROOT, capture_output=True, check=True, encoding='utf-8').stdout
     return json.loads(output)
-
 def _without_nested_gates(specs, covered_by_profile=()):
     scripts = load_package()['scripts']
-    def inventory(roots):
-        records, _ = transitive_inventory(roots, scripts)
-        return {record['id'] for record in records if record['kind'] == 'script'}
-
-    profile_rows = transitive_inventory(covered_by_profile,scripts)[0] if covered_by_profile else ()
+    profile_rows, _ = transitive_inventory(covered_by_profile,scripts)
     covered = {row['id'] for row in profile_rows if row['kind']=='script'}
     exact_commands = {row['id'] for row in profile_rows if row['kind']=='command'}
+    leaf_commands = set(exact_commands)
+    if not covered_by_profile:
+        leaf_commands.update(r['id'] for r in transitive_inventory(['test:guardrails:shared'],scripts)[0] if r['kind']=='command')
     for spec in specs:
         if 'script' in spec:
-            covered.update(inventory([spec['script']]) - {spec['script']})
+            rows, _ = transitive_inventory([spec['script']],scripts)
+            covered.update(r['id'] for r in rows if r['kind']=='script' and r['id']!=spec['script'])
+            leaf_commands.update(r['id'] for r in rows if r['kind']=='command')
+        elif not spec.get('supplementalPure'):
+            leaf_commands.add(' '.join(spec['argv']))
     return [spec for spec in specs if spec.get('script') not in covered
             and not (spec.get('ownedBrowser') and ' '.join(spec['argv']) in exact_commands)
+            and not (spec.get('supplementalPure') and ' '.join(spec['argv']) in leaf_commands)
             and not (spec['label'] == 'world-book-client' and 'smoke:world-book' in covered)
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
-
 def storage_fixture_impact(files, root=ROOT):
     """Trace the browser lanes' declared inputs without implying semantic closure."""
     from eveos_storage_fixture_inputs import INVENTORY, input_paths, read_inventory
-
     raw = (root/INVENTORY).read_bytes()
     data = read_inventory(root,lambda _:raw)
     inventory_sha = hashlib.sha256(raw).hexdigest()
@@ -217,7 +201,6 @@ def storage_fixture_impact(files, root=ROOT):
             impacts.append(dict(id=row['id'],inputs=matched,
                                 inventorySha256=inventory_sha,closure='DIRECT_INPUTS_ONLY'))
     return impacts
-
 def verified_development_leaves(files, fork, root=ROOT):
     """Only immutable, reproduced assertion deltas get the direct leaf invocation."""
     changed=set(files)
@@ -254,8 +237,6 @@ def verified_development_leaves(files, fork, root=ROOT):
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):
         return ()
     return tuple(found)
-
-
 def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_leaves=()):
     selected, classes, owned = [], set(), set()
     synchronized = set(synchronized)
@@ -277,6 +258,13 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         # Native discovery includes the Chromium page-callback replay contract.
         selected.append(gate('dex-contracts', [sys.executable, *DEX_DISCOVERY_ARGS], resources=('playwright',),
                              depends=('guardrails',), category='browser-owned'))
+    transport_test = 'tools/dex/test_markdown_renderer_transport.py'
+    if {'tools/dex/markdown_renderer.ps1','tools/dex/markdown_renderer.py',transport_test}.intersection(lowered):
+        classes.add('markdown-renderer-transport')
+        # Full DEX discovery already executes this test when pwsh is available.
+        if not dex or not which('pwsh'):
+            selected.append(dict(gate('markdown-renderer-transport',[sys.executable,'-B',transport_test,'-q'],
+                                      depends=('guardrails',),category='pure'),supplementalPure=True))
     for leaf in verified_leaves:
         if leaf not in DEVELOPMENT_ASSERTION_LEAVES or leaf['entry'] not in lowered:
             raise ValueError('Unbound development leaf proof')
@@ -285,12 +273,10 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         selected.append(gate(leaf['label'],['node',leaf['entry']],(),('guardrails',),'pure'))
     if synchronized:
         classes.add('asset-version-only')
-
     def add(label, script, resources=(), category='integration'):
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
                          'script': script})
         classes.add(label)
-
     dashboard_entries = {row[2] for row in DASHBOARD_HYDRATION_TESTS}
     dashboard_requested = dashboard_entries if DASHBOARD_HYDRATION_SOURCE in lowered else dashboard_entries.intersection(lowered)
     if dashboard_requested:
@@ -300,7 +286,6 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
                     else 'dashboard-hydration-registration-incomplete')
         selected.extend(dict(gate(link['label'], ['node',link['path'],'--owned-file'],
             resources=('playwright',),depends=('guardrails',),category='browser-owned'),ownedBrowser=True) for link in links)
-
     if INDEX_PARITY_INPUTS.intersection(lowered):
         # Additional exact evidence; preserve the existing fallback for these paths.
         classes.add('nexus-index-worker-parity')
@@ -328,6 +313,11 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         else:
             add(label, script, resources, category)
 
+    nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
+    if any(nebula+suffix in lowered for suffix in ('shared.js','runtime.js')):
+        classes.add('nebula-json-link-contract')
+        selected.append(dict(gate('nebula-json-link-contract',['node','tools/smoke/nebula_json_link_smoke.js'],
+                                  depends=('guardrails',),category='pure'),supplementalPure=True))
     audioflix = [path for path in lowered if 'audioflix' in path or 'piano-auto-player/' in path
                  or path.startswith('tools/smoke/spotify_')]
     owned.update(audioflix)
@@ -396,7 +386,17 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
 
 
 def validate_affected_selection(gate, npm):
+    nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
+    transport = 'tools/dex/test_markdown_renderer_transport.py'
     cases = [
+        *(([nebula+suffix], ['fast','nebula-json-link-contract']) for suffix in ('runtime.js','shared.js')),
+        ([nebula+'js'], ['fast']),
+        ([nebula+'runtime.js','tools/smoke/nebula_json_link_smoke.js'], ['fast','datapack']),
+        ([nebula+'shared.js','server/modules.py'], ['deep','nebula-json-link-contract']),
+        ([nebula+'shared.js','server/modules.py','tools/smoke/nebula_json_link_smoke.js'], ['deep','datapack']),
+        *(([path], ['fast','markdown-renderer-transport']) for path in
+          ('tools/dex/markdown_renderer.ps1','tools/dex/markdown_renderer.py',transport)),
+        ([transport,'tools/dex/ledger.py'], ['fast','dex-contracts']+([] if which('pwsh') else ['markdown-renderer-transport'])),
         (['tools/Piano-Auto-Player/web/piano_pcm_capture.js',
           'js/modules/features/audioflix/audioflix.piano.pcm.js'],
          ['guardrails', 'audioflix-piano', 'audioflix-mode-requirements']),

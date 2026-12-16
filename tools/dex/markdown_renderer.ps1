@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+$utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+[Console]::InputEncoding = $utf8
+[Console]::OutputEncoding = $utf8
 $null = ConvertFrom-Markdown -InputObject '# Initialize Markdown pipeline'
 $builder = [Markdig.MarkdownPipelineBuilder]::new()
 $null = [Markdig.MarkdownExtensions]::UseAutoIdentifiers(
