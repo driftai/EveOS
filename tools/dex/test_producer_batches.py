@@ -82,9 +82,11 @@ class ProducerScopeRulesTest(unittest.TestCase):
             self.assertEqual(clause['applicability'],'undetermined')
             self.assertEqual(clause['observations']['current-fixture-1']['result'],'PASS')
             self.assertEqual(clause['observations']['whole-clause-closure']['result'],'UNKNOWN')
-        contract['revision']='older-source'
-        with self.assertRaisesRegex(ValueError,'does not bind'):
-            methods.partial(row,'test-vitality')
+        for patch in (dict(revision='older-source'),dict(evidenceKind='UNVERIFIED_FIXTURE_HINT')):
+            row['advisory']['nativeContracts']=[dict(contract,**patch)]
+            for kind in ('test-vitality','outdated-code'):
+                with self.subTest(patch=patch,kind=kind), self.assertRaisesRegex(ValueError,'does not bind'):
+                    methods.partial(row,kind)
 
     def test_catalog_scope_refuses_unreviewed_consumer_or_nested_fields(self):
         path='tools/fixtures/catalog.json'
