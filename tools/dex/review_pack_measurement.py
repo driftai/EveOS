@@ -9,7 +9,7 @@ from awareness import LIMIT, read_reason
 from cell_review import canonical, require, sha
 from classification import classify
 from flow_evidence import bounded, empty, python_sites
-from js_measurement import EXTENSIONS, PARSER_SHA
+from js_measurement import EXTENSIONS, PARSER_SHA, decode_bound_response
 from snapshot import batch_blobs
 
 
@@ -59,17 +59,22 @@ class StatementUnits:
         if language == 'python':
             self.results[entry.path] = self._report(language, python_sites(source, include_units=True))
         else:
-            self.jobs.append((entry.path, dict(source=source, extension=extension, includeUnits=True)))
+            self.jobs.append((entry.path, dict(source=source, extension=extension, includeUnits=True,
+                                               boundSourcePath=entry.path)))
 
     def finish(self):
         if self.jobs:
+            requests = [canonical(request) for _, request in self.jobs]
             result = subprocess.run(['node', str(SENSOR), str(self.parser), PARSER_SHA], check=True,
-                                    input=b''.join(canonical(request) for _, request in self.jobs),
+                                    input=b''.join(requests),
                                     capture_output=True, env=self.env, timeout=60)
             lines = result.stdout.splitlines()
-            require(len(lines) == len(self.jobs), 'Statement sensor output count mismatch')
-            for (path, _), line in zip(self.jobs, lines):
-                self.results[path] = self._report('javascript', json.loads(line))
+            require(len(lines) == len(requests), 'Statement sensor output count mismatch')
+            reports = {}
+            for (path, _), request, line in zip(self.jobs, requests, lines):
+                row = decode_bound_response(request, line, 'Statement sensor output binding mismatch: '+path)
+                reports[path] = self._report('javascript', row)
+            self.results.update(reports)
         return self.results
 
     @staticmethod

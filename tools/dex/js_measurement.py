@@ -20,6 +20,13 @@ SENSOR = Path(__file__).with_name('js_ast_sensor.cjs')
 def sha(data):return hashlib.sha256(data).hexdigest()
 
 
+def decode_bound_response(request, line, error):
+    reply = json.loads(line)
+    if not isinstance(reply,dict) or reply.get('requestSha256') != sha(request.removesuffix(b'\n')) or 'result' not in reply:
+        raise ValueError(error)
+    return reply['result']
+
+
 def verified_flow_parser(value):
     """Resolve the supplied local parser and verify its canonical pinned bytes."""
     try:
@@ -92,8 +99,9 @@ def measure(root, rows, prior, parser, *, ref='HEAD', node='node'):
                     if b'\0' in data:raise UnicodeError('Binary')
                     source=data.decode('utf-8-sig')
                 except UnicodeError:p['jsState']='NON_TEXT';continue
-                worker.stdin.write(canonical(dict(source=source,extension=ext)));worker.stdin.flush()
-                result=inspect_result(json.loads(worker.stdout.readline()))
+                request=canonical(dict(source=source,extension=ext,boundSourcePath=e.path))
+                worker.stdin.write(request);worker.stdin.flush()
+                result=inspect_result(decode_bound_response(request,worker.stdout.readline(),'JavaScript measurement response binding mismatch'))
                 p.update(jsState=result['state'],units=result['units'])
                 for u in p['units']:structural[(p['partition'],u['fingerprint'])].append((r['id'],u['ordinal']))
             blobs.stdin.close();worker.stdin.close()
@@ -157,12 +165,13 @@ def markdown_flow_roles(repo, entries, groups, parser):
         except UnicodeError: continue
         if '\0' in source: continue
         budget-=len(data); selected.append(path)
-        requests.append(canonical(dict(source=source,extension=extension,commentSpans=spans)))
+        requests.append(canonical(dict(source=source,extension=extension,commentSpans=spans,boundSourcePath=path)))
     if requests:
         try:
             worker=subprocess.run(['node',str(sensor),str(parser),PARSER_SHA],input=b''.join(requests),
                                   capture_output=True,env=env,timeout=30,check=True)
-            replies=[json.loads(line) for line in worker.stdout.splitlines()]
+            replies=[decode_bound_response(request,line,'Markdown comment sensor response binding mismatch')
+                     for request,line in zip(requests,worker.stdout.splitlines(),strict=True)]
         except (OSError,subprocess.SubprocessError,ValueError):
             replies=[]
         if len(replies)==len(selected):

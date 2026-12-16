@@ -14,6 +14,10 @@ function addViolation(id, detail) {
   violations.push({ id, detail });
 }
 
+function physicalLines(source) {
+  return source ? source.replace(/\r?\n$/, '').split(/\r?\n/).length : 0;
+}
+
 function scanDir(dir) {
   const files = [];
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -37,14 +41,14 @@ const targetDirs = [
 for (const dir of targetDirs) {
   if (!fs.existsSync(dir)) continue;
   for (const file of scanDir(dir)) {
-    const lines = fs.readFileSync(file, 'utf8').split('\n').length;
+    const lines = physicalLines(fs.readFileSync(file, 'utf8'));
     if (lines > MAX_LINES) {
       addViolation('MODULE-SIZE', `${path.relative(ROOT, file)} has ${lines} lines (max ${MAX_LINES})`);
     }
   }
 }
 
-const serverLines = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').split('\n').length;
+const serverLines = physicalLines(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'));
 if (serverLines > MAX_LINES) {
   addViolation('MODULE-SIZE', `server.js has ${serverLines} lines (max ${MAX_LINES})`);
 }

@@ -10,7 +10,7 @@ import sys
 
 from cell_review import canonical, require, sha
 from flow_evidence import python_tree_sites
-from js_measurement import EXTENSIONS, PARSER_SHA, SENSOR
+from js_measurement import EXTENSIONS, PARSER_SHA, SENSOR, decode_bound_response
 from review_pack_measurement import StatementUnits
 from structural_measurement import advisory_shapes
 
@@ -21,7 +21,6 @@ SECRET_PATTERN = re.compile(r'AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|[0-9a-f]{40
 MAX_SYMBOLS = 256
 MAX_LITERALS = 96
 DEPRECATION = re.compile(r'^\s*(?:(?:/\*+|\*|//)\s*@deprecated\b|@(?:warnings\.)?deprecated\b)',re.I)
-
 
 def written_row_projection(owner_raw, raw, module, symbol, caller):
     """Recognize one literal row projection, not return schema or runtime semantics."""
@@ -350,14 +349,14 @@ class SourceInventory:
                 self.worker.stdin.close()
                 self.worker.stdout.close()
 
-    def javascript(self,text,suffix):
+    def javascript(self,text,suffix,path):
         if self.worker is None:
             return dict(state='PARSE_NOT_REQUESTED',units=[])
-        self.worker.stdin.write(canonical(dict(source=text,extension=suffix,inventory=True)))
-        self.worker.stdin.flush()
+        request=canonical(dict(source=text,extension=suffix,inventory=True,boundSourcePath=path))
+        self.worker.stdin.write(request);self.worker.stdin.flush()
         raw = self.worker.stdout.readline()
         require(bool(raw),'Missing advisory JavaScript parser response')
-        return json.loads(raw)
+        return decode_bound_response(request,raw,'Advisory source response binding mismatch')
 
     def observe(self,cid,entry,_profile,text,roles):
         suffix=PurePosixPath(entry.path).suffix.lower()
@@ -369,7 +368,7 @@ class SourceInventory:
                           for family,operation,key in sorted(roles)],
                    statements=None,definitions=[])
         if suffix in EXTENSIONS:
-            response=self.javascript(text,suffix)
+            response=self.javascript(text,suffix,entry.path)
             project_javascript(response,cid,entry,text,facts,self.record_flow,SYMBOL=SYMBOL,SECRET_PATTERN=SECRET_PATTERN)
         elif suffix=='.py':
             tree,count,facts['symbols'],facts['symbolsOmitted']=python_shape(text)

@@ -262,7 +262,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
     storage_impact = storage_fixture_impact(files)
     lowered = [path.lower() for path in files if path not in synchronized and not _documentation(path.lower())]
     pointer_test = 'tests/eveos_agents_pointer.test.mjs'
-    if {'agents.md', 'docs/agents/agents.md', pointer_test}.intersection(path.lower() for path in files):
+    if {'agents.md', 'claude.md', 'gemini.md', 'docs/agents/agents.md', pointer_test}.intersection(path.lower() for path in files):
         owned.add(pointer_test)
         classes.add('agents-pointer-contract')
         selected.append(gate('agents-pointer-contract', ['node', '--test', pointer_test], depends=('guardrails',), category='pure'))
@@ -422,7 +422,7 @@ def validate_affected_selection(gate, npm):
         ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
         *(([path], ['guardrails']) for path in ('docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md', 'tools/fixtures/test_catalog.py')),
         *(([path], ['guardrails', 'agents-pointer-contract']) for path in
-          ('AGENTS.md', 'docs/agents/AGENTS.md', 'tests/eveos_agents_pointer.test.mjs')),
+          ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/AGENTS.md', 'tests/eveos_agents_pointer.test.mjs')),
         (['AGENTS.md', 'docs/agents/AGENTS.md', 'unknown.js'], ['fast', 'agents-pointer-contract']),
         (['unknown.js', 'tools/WatchFusion/public/playback-sync.js'], ['fast']),
         (['server/modules.py', 'tools/World-Book/app/server.py', 'tools/Nexus-Browser/server.js'], ['deep']),

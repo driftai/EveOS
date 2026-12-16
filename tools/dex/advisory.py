@@ -13,7 +13,7 @@ from invalidation import cohort_lifecycle_events, cohort_presence_inputs, pendin
 from advisory_candidates import GROUP_LIMIT, ORDER, candidates, guarded_owner_routes, storage_write_groups
 from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
-METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs',
+METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs','js_measurement.py',
          'markdown_fragments.py','clause_evidence.py','governed_subjects.py',
          'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','asset_discovery.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',

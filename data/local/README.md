@@ -6,6 +6,21 @@ Runtime paths:
 
 This folder only keeps safe examples for shape/reference.
 
+## Camofox bridge and AudioFlix session paths
+
+The Camofox bridge checks `camofox-site-cookies.json`, then
+`lightpanda-site-cookies.json` in its own state directory. The standard
+Windows launcher selects `tools\camofox-runtime\state`; a direct launch
+can set `EVEOS_CAMOFOX_LOCAL_RUNTIME_ROOT`. An explicit
+`EVEOS_CAMOFOX_COOKIE_CONFIG` replaces the bridge's candidate list.
+
+The separate AudioFlix Instagram session owner defaults to
+`%LOCALAPPDATA%\EveOS\camofox-site-cookies.json`, or
+`~/.eveos/camofox-site-cookies.json` without `LOCALAPPDATA`.
+It reads the same explicit configuration variable if set in its process.
+The matching filename alone does not mean the two owners share a file.
+Don't copy private files into this tracked directory.
+
 ## Windows AppData ownership and retention
 
 The default local root is `%LOCALAPPDATA%\EveOS`. Inspect file sizes, owning source and process references when reviewing storage. Keep authenticated data and operational state under their existing owners. Use the owner's `%USERPROFILE%\Downloads\To-Keep\README.md` policy for visible development scratch and authorized artifact cleanup. See the [cleanup procedure](../../docs/agents/CLEANUP-RELIABILITY.md).
@@ -17,7 +32,8 @@ The default local root is `%LOCALAPPDATA%\EveOS`. Inspect file sizes, owning sou
 | Browser cache subdirectories inside either Spotify profile | Edge-generated HTTP, compiled-code, GPU and shader caches are reproducible. Limit cleanup to verified cache paths with the owning browser closed. Preserve cookies, login data, preferences, sessions, site storage and service-worker data. |
 | `spotify-managed-browser.log` | Managed browser startup diagnostics. The launcher appends and reads from the current startup offset. No rotation is implemented in that writer. Retain only useful incident output and clear stale logs through an authorized idle cleanup. |
 | `spotify-session.log`, `spotify-session-launch.json` | Playlist sign-in helper. The log is replaced per new launch. The launch receipt supports existing-window detection and is replaced as part of the helper lifecycle. |
-| `camofox-site-cookies.json`, `lightpanda-site-cookies.json` | Private site authentication configuration. Camofox checks its own configuration and can fall back to the Lightpanda configuration. Keep only as required by the owning integration. |
+| `camofox-site-cookies.json` | AudioFlix Instagram session configuration at its AppData default. The standalone Camofox bridge uses a separate state directory unless explicitly pointed at the same file. |
+| `lightpanda-site-cookies.json` | Lightpanda site configuration at its AppData default. The Camofox bridge fallback looks for this filename in its own state directory, not in Lightpanda AppData. |
 | `gemini-credentials.json` | Gemini credential configuration. Manage through the credential owner. Use metadata only for retention review. |
 | `lightpanda_local_extractors.py` | Machine-local extractor override loaded by Lightpanda. The repository example defines the supported shape. Preserve local implementation differences until their owner reviews them. |
 | `__pycache__` | Generated Python bytecode, including caches from local overrides. Remove when unused and authorized. |

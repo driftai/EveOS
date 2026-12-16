@@ -8,7 +8,6 @@ import unittest
 from advisory_source import SourceInventory
 from js_measurement import measure, sha, PARSER_SHA
 from snapshot import snapshot
-
 FUNC='''function calculate(items) {
  const result = [];
  for (const item of items) {
@@ -18,8 +17,6 @@ FUNC='''function calculate(items) {
  return result;
 }
 '''
-
-
 class Tests(unittest.TestCase):
     def test_markdown_advisory_comment_roles_keep_raw_and_material_occurrences(self):
         from unittest.mock import patch
@@ -59,6 +56,19 @@ class Tests(unittest.TestCase):
             self.assertEqual([r['sourceObject'] for r in proof['observations']],[exact[p] for p,_ in pairs])
             self.assertEqual(proof['parserSha256'],PARSER_SHA)
             self.assertFalse(proof['wholeAssessmentCarried'])
+            run = subprocess.run
+            def duplicate_reply(command, *args, **kwargs):
+                result = run(command, *args, **kwargs)
+                if len(command)>1 and Path(command[1]).name=='flow_sensor.cjs':
+                    replies = result.stdout.splitlines()
+                    self.assertGreater(len(replies),1)
+                    result.stdout = (replies[0]+b'\n')*len(replies)
+                return result
+            with patch('js_measurement.subprocess.run',side_effect=duplicate_reply):
+                refused = markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)
+            self.assertEqual([(r['source'],r['classification']) for r in refused['observations']],
+                             [(p,'UNKNOWN') for p,_ in pairs])
+            self.assertEqual(markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32),proof)
             requested='tools/dex/flow_sensor.cjs'
             missing=[e for e in entries if e.path!=requested]
             from dataclasses import replace
@@ -86,7 +96,6 @@ class Tests(unittest.TestCase):
                 pretend.return_value.resolve.return_value.parents[2]=repo
                 (repo/'tools/dex/flow_sensor.cjs').write_bytes(b'stale')
                 self.assertEqual(markdown_consumer_roles(repo,commit,'Guide.md',self.parser,32)['state'],'EVALUATOR_MISMATCH')
-
     def test_written_order_preconditions_distinguish_presence_and_advisory_scope(self):
         from types import SimpleNamespace
         bad="assert(source.indexOf('first') < source.indexOf('second'));"
@@ -107,7 +116,6 @@ class Tests(unittest.TestCase):
             for key,line in (('unproved',1),('mismatch',2),('interrupted',3)):
                 self.assertEqual(probe.cells[key]['writtenOrderPreconditionLeads'],[
                     dict(line=line,scope='DIRECT_LITERAL_INDEX_ORDER_PRECONDITION_LEAD',executionEstablished=False)])
-
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory();cls.root=Path(cls.temp.name)
@@ -133,7 +141,6 @@ class Tests(unittest.TestCase):
         cls.prior=dict(commit=c,tree=t,records=len(e),evidenceFingerprint='fixture')
         cls.records,cls.groups,cls.summary=measure(cls.root,cls.rows,cls.prior,cls.parser)
         cls.by={p['path']:p for p in cls.records}
-
     def test_index_signal_replays_exact_bounded_predicate_with_separate_contract(self):
         from types import SimpleNamespace
         from advisory import candidates
@@ -175,7 +182,6 @@ class Tests(unittest.TestCase):
         self.assertEqual((numeric['result'],numeric['witness']['index']),('DIVERGENT',1.5))
         with self.assertRaisesRegex(ValueError,'Invalid bounded numeric'):
             compare_index_signal(interval,dict(bounded,domain=dict(numeric='finite-number',limits=[1,300])))
-
         names=original['members']
         case=dict(key='index-contract',clause='contract-divergence',candidateGroup=original['id'],
                   cells=[dict(path=n,revision='fixture-revision') for n in names],indexSignalContract='contract.json',
@@ -217,10 +223,8 @@ class Tests(unittest.TestCase):
             case['consumerPrerequisite']['consumer']='other.js'
             with self.assertRaisesRegex(ValueError,'two exact compatible interface roles'):
                 replay(premise)
-
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()
-
     def test_parser_pin(self):self.assertEqual(sha(self.parser.read_bytes()),PARSER_SHA)
     def test_coverage(self):self.assertEqual(len(self.records),len(self.rows))
     def test_comment(self):self.assertEqual(self.by['a.js']['units'][0]['fingerprint'],self.by['b.mjs']['units'][0]['fingerprint'])
@@ -264,7 +268,7 @@ window.EveCoreStorage.saveText(storageKey, '');
 indexedDB.deleteDatabase('test-db');
 delete localStorage[otherKey];
 list.push('unrelated mutation');
-''','.js')
+''','.js','storage-fixture.js')
         observed = [(site['family'],site['operation'],site['dynamic']) for site in result['storageWrites']]
         self.assertEqual(observed,[('localStorage','setItem',False),('sessionStorage','computed-call',True),
                                    ('object-store-candidate','put',True),('IDBStore','setIf',True),
@@ -273,15 +277,12 @@ list.push('unrelated mutation');
         self.assertNotIn('literal-key',str(result['storageWrites']))
         self.assertEqual(result['storageWrites'][0]['keySha256'],sha(b'literal-key'))
 
-
-
 class WrittenLoaderSuccessorReview(unittest.TestCase):
     def test_exact_successor_restores_routes_without_expanding_authority(self):
         from test_loader_route_controls import test_exact_successor_restores_routes_without_expanding_authority
         test_exact_successor_restores_routes_without_expanding_authority(self)
         from test_loader_route_controls import test_parser_successor_binds_every_changed_chunk
         test_parser_successor_binds_every_changed_chunk(self)
-
 
 class DeclarationPeerReview(unittest.TestCase):
     def setUp(self):
@@ -396,7 +397,6 @@ class DeclarationPeerReview(unittest.TestCase):
         self.assertEqual(view.declaration_peer_review('one',1)['state'],'ROUTE_BINDINGS_UNAVAILABLE')
         self.view.group_membership['alpha'][0]['definitions'].pop()
         self.assertEqual(self.view.declaration_peer_review('one',1)['state'],'PEER_MEMBERSHIP_UNAVAILABLE')
-
 
     def test_asset_observation_reuses_only_the_same_graph_and_preserves_separate_budgets(self):
         from unittest.mock import patch

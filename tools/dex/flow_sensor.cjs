@@ -127,6 +127,10 @@ function commentRoles(parser, source, extension, spans) {
         return comments.some(([a,b])=>a<=offset+start && b>=offset+end) ? 'PARSED_COMMENT_ONLY' : 'UNKNOWN';
     });
 }
+function bindResponse(row, line, result) {
+    return typeof row.boundSourcePath === 'string' && row.boundSourcePath.length > 0
+        ? {requestSha256:digest(line),result} : result;
+}
 function main() {
     const parserPath = path.resolve(process.argv[2]);
     if (digest(fs.readFileSync(parserPath)) !== process.argv[3]) throw new Error('Parser integrity mismatch');
@@ -137,9 +141,9 @@ function main() {
         try { const row=JSON.parse(line); const result=Object.hasOwn(row,'commentSpans')
             ? commentRoles(parser,row.source,row.extension,row.commentSpans)
             : measure(parser,row.source,row.extension,row.includeUnits === true);
-            process.stdout.write(JSON.stringify(result)+'\n'); }
+            process.stdout.write(JSON.stringify(bindResponse(row,line,result))+'\n'); }
         catch (_) { process.exitCode=1; rl.close(); }
     });
 }
 if (require.main===module) main();
-module.exports={measure,parse};
+module.exports={measure,parse,bindResponse};

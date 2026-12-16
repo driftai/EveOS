@@ -1,16 +1,118 @@
 """Statement review batching preserves immutable source and analyzer boundaries."""
 from dataclasses import replace
 import os
+import json
+import subprocess
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from ledger import seed
-from review_pack_measurement import ANALYZER_FILES, measure_review_scopes
+from review_pack_measurement import ANALYZER_FILES, StatementUnits, measure_review_scopes
 from snapshot import batch_blobs, snapshot
 
 
 class StatementBatchTest(unittest.TestCase):
+    def test_review_sensor_rejects_equal_count_substitution_before_publishing(self):
+        from types import SimpleNamespace
+        parser = Path(os.environ['DEX_TEST_PARSER'])
+        def prepare():
+            reader = StatementUnits(parser)
+            for path, source in (
+                ('one.js', 'function one() { throw new Error("caf\u00e9"); report(); }'),
+                ('two.js', 'function two() { report(); throw new Error("caf\u00e9"); }'),
+            ):
+                reader.add(SimpleNamespace(path=path, size=len(source.encode('utf-8')),
+                                           mode='100644', kind='blob'), source.encode('utf-8'))
+            return reader
+        healthy = prepare().finish()
+        self.assertEqual(healthy['one.js']['sites'], healthy['two.js']['sites'])
+        self.assertNotEqual(healthy['one.js']['provenUnreachableSites'],
+                            healthy['two.js']['provenUnreachableSites'])
+        run = subprocess.run
+        for reorder in (lambda rows: [rows[1], rows[0]],
+                        lambda rows: [rows[0], rows[0]],
+                        lambda rows: [{**rows[0], 'requestSha256': '0' * 64}, rows[1]]):
+            reader = prepare()
+            def substitute(*args, **kwargs):
+                reply = run(*args, **kwargs)
+                rows = [json.loads(line) for line in reply.stdout.splitlines()]
+                reply.stdout = b''.join(json.dumps(row).encode('utf-8') + b'\n' for row in reorder(rows))
+                return reply
+            with patch('review_pack_measurement.subprocess.run', side_effect=substitute):
+                with self.assertRaisesRegex(ValueError, 'Statement sensor output binding mismatch'):
+                    reader.finish()
+            self.assertEqual(reader.results, {})
+        self.assertEqual(prepare().finish(), healthy)
+
+    def test_streaming_consumers_reject_stale_replies_on_default_routes(self):
+        from tempfile import TemporaryDirectory
+        from advisory_source import SourceInventory
+        from flow_evidence import measure as direct_flow
+        from js_measurement import measure as definitions
+        from test_flow_evidence import fixture
+        parser=Path(os.environ['DEX_TEST_PARSER'])
+        real_popen=subprocess.Popen
+        substituted=[]
+        class StaleReply:
+            first=None
+            def __init__(self, stream):
+                self.stream=stream
+            def readline(self):
+                line=self.stream.readline()
+                if line and self.first is not None:
+                    substituted.append(line!=self.first)
+                    return self.first
+                self.first=line
+                return line
+            def close(self):
+                self.stream.close()
+        def stale(sensor):
+            def start(command,*args,**kwargs):
+                proc=real_popen(command,*args,**kwargs)
+                if len(command)>1 and Path(command[1]).name==sensor:
+                    proc.stdout=StaleReply(proc.stdout)
+                return proc
+            return patch.object(subprocess,'Popen',side_effect=start)
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            prior,progress,clause,rows,entries=fixture(root,second_js=True)
+            ast_rows=[dict(row,evidenceFingerprint=prior['evidenceFingerprint'],
+                           exactObjectState='MEASURED',redundancyScore=None,freshnessScore=None,outdatedScore=None)
+                      for row in rows]
+            for sensor, expected, run in (
+                ('flow_sensor.cjs','Direct flow sensor response binding mismatch',
+                 lambda:direct_flow(root,prior,progress,clause,rows,parser)),
+                ('js_ast_sensor.cjs','JavaScript measurement response binding mismatch',
+                 lambda:definitions(root,ast_rows,prior,parser)),
+            ):
+                with self.subTest(sensor=sensor):
+                    healthy=run()
+                    substituted.clear()
+                    with stale(sensor),self.assertRaisesRegex(ValueError,expected):
+                        run()
+                    self.assertEqual(substituted,[True])
+                    self.assertEqual(run(),healthy)
+            eligible=[entry for entry in entries if entry.path in ('b.js','next.js')]
+            def observe(owner,entry):
+                owner.observe(entry.path,entry,{},(root/entry.path).read_text(encoding='utf-8'),())
+            with SourceInventory(parser) as owner:
+                for entry in eligible:
+                    observe(owner,entry)
+                healthy=owner.cells.copy()
+            substituted.clear()
+            with stale('js_ast_sensor.cjs'),SourceInventory(parser) as owner:
+                first,second=eligible
+                observe(owner,first)
+                with self.assertRaisesRegex(ValueError,'Advisory source response binding mismatch'):
+                    observe(owner,second)
+                self.assertEqual(owner.cells,{first.path:healthy[first.path]})
+            self.assertEqual(substituted,[True])
+            with SourceInventory(parser) as owner:
+                for entry in eligible:
+                    observe(owner,entry)
+                self.assertEqual(owner.cells,healthy)
+
     def test_duplicate_object_reads_preserve_eligible_paths_and_refuse_wrong_analyzer(self):
         from test_dex import GenesisContract
         fixture = GenesisContract('test_complete_snapshot')

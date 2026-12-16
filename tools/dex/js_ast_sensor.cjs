@@ -431,7 +431,7 @@ function main() {
         try {
             const row = JSON.parse(line);
             const result = analyze(parser, row.source, row.extension, row.inventory === true);
-            process.stdout.write(JSON.stringify(result) + '\n');
+            process.stdout.write(JSON.stringify(flow.bindResponse(row,line,result)) + '\n');
         } catch (_) { process.exitCode = 1; rl.close(); }
     });
 }

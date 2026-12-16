@@ -21,13 +21,13 @@ def js(source, extension='.js'):
     env={k:v for k,v in os.environ.items() if k.upper() not in ('NODE_OPTIONS','NODE_PATH')}
     p=subprocess.run(['node',str(SENSOR),str(PARSER),PARSER_SHA],input=canonical(dict(source=source,extension=extension)),capture_output=True,check=True,env=env)
     return json.loads(p.stdout)
-
-def fixture(root):
+def fixture(root, *, second_js=False):
     def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL)
     git('init','-q');git('config','user.name','DEX fixture');git('config','user.email','dex@example.invalid')
     (root/'a.py').write_text('def f():\n    return 1\n    print(2)\n',encoding='utf-8')
     (root/'b.js').write_text('function f(){return 1; console.log(2);}\n',encoding='utf-8')
     (root/'secret.js').write_text('function f(){return 1; console.log(2);}\n',encoding='utf-8')
+    if second_js:(root/'next.js').write_text('function g(){return 3;}\n',encoding='utf-8')
     (root/'README.md').write_text('fixture',encoding='utf-8')
     git('add','.');git('commit','-qm','fixture')
     commit,tree,entries=snapshot(root)

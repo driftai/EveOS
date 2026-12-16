@@ -13,7 +13,7 @@ import warnings
 from awareness import read_reason, BUDGET
 from snapshot import snapshot
 from clause_evidence import canonical, sha, require, read_bundle, KEYS
-from js_measurement import PARSER_SHA, EXTENSIONS
+from js_measurement import PARSER_SHA, EXTENSIONS, decode_bound_response
 
 SCHEMA = 'eveos.dex.direct-flow.v1'
 TERMINATORS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
@@ -385,8 +385,9 @@ def measure(repo, prior, progress, clause_summary, clause_rows, parser, *, node=
                         else:
                             if lang=='python': result=python_sites(source)
                             else:
-                                worker.stdin.write(canonical(dict(source=source,extension=ext)));worker.stdin.flush()
-                                result=json.loads(worker.stdout.readline())
+                                request=canonical(dict(source=source,extension=ext,boundSourcePath=e.path))
+                                worker.stdin.write(request);worker.stdin.flush()
+                                result=decode_bound_response(request,worker.stdout.readline(),'Direct flow sensor response binding mismatch: '+e.path)
                 evidence=bounded(result)
                 record=dict(**{k:r[k] for k in KEYS},language=lang,partition=r['partition'],flow=evidence,limitation=limitation,
                     priorCellEvidence=r['evidenceFingerprint'],analyzerFingerprint=analyzer,snapshot=tree,
