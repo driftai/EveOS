@@ -134,5 +134,5 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/ui/templates/scraper-panel-template.js?v=2bf4b8c56ce2",
     "js/modules/features/scraper/ui/bookmark-intel/bookmark-intel-manager.js?v=2eb66c956581",
     "js/modules/features/scraper/core/scraper-init.js?v=a138ac6260ba",
-    "js/modules/features/scraper/core/module-system/module-initializer.js?v=155bf74ddd8c"
+    "js/modules/features/scraper/core/module-system/module-initializer.js?v=afebbd126aad"
 ]);
