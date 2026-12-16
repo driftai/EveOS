@@ -56,7 +56,6 @@ _CATALOG_FIELDS = {
     ),
 }
 
-
 # This rule records the exact consumer revision against which its scope was reviewed.
 # A changed consumer returns to semantic review even when its schema identifier is unchanged.
 CONSUMER_REVISIONS = {
@@ -76,7 +75,6 @@ def catalog_consumer_pins(path, owner):
         pins = _CATALOG_EXECUTION[path][3]
         return pins if pins[0][0] == owner else ()
     return ((owner, CONSUMER_REVISIONS[owner]),)
-
 
 def catalog_rule(path, definition, documents, exact):
     owner,schema,keys,role=definition
@@ -116,7 +114,6 @@ def policy_available(source):
         return False
     return True
 
-
 def catalog_subjects(path, kind, source, observation):
     if kind=='fragmentation':
         return fragmentation_subjects(path,source,observation)
@@ -141,7 +138,6 @@ def catalog_subjects(path, kind, source, observation):
                        observation('PASS',usage))
     return subjects,(POLICY,*(anchor for anchor,_ in consumers))
 
-
 # Each row pins its direct reader and the exact field instances, not all
 # consumers or contract behavior. A null control affects manifest identity.
 _FIELD_RULES = {
@@ -161,7 +157,6 @@ _FIELD_RULES = {
         'The adapter includes declared dependencies in the registered proof input closure; these entries are not runtime hit witnesses.',
         ()),
 }
-
 
 def dependency_field_continuity(repo, path, clause, pins, before, after, history, cell):
     """Reconstruct a supported written field slice; retain changed full objects."""
@@ -216,13 +211,23 @@ def dependency_field_continuity(repo, path, clause, pins, before, after, history
                 changedInputObjects=changed,recommendation='REVIEW_EXACT_CURRENT_OWNER',
                 runtimeExecutionEstablished=False,wholeAssessmentCarried=False)
 
-
 def field_subjects(path, source, observation):
     if path not in _FIELD_RULES or not hasattr(source,'exact'):
         return {},()
     table,field,owner,oid,category,meaning,extra=_FIELD_RULES[path]
+    if (path,source.exact.get(owner,{}).get('oid')) in (
+            ('tools/qualification/eveos_qualification_manifest.v3.json','771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'),
+            ('tools/dex/qualification_observations.json','4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098')):
+        oid=source.exact[owner]['oid']
+    if (path==_PLAN and oid=='771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'
+            and source.exact.get('package.json')==dict(mode='100644',oid='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23')):
+        extra=(('package.json','0457936906d2d26ae6a8b9ef984a6d7ee66a2c23'),)  # sourcePatterns only; execution contract unchanged
     revision=_CATALOG_EXECUTION[path][0]
     bindings={path:revision,owner:oid,**dict(extra)}
+    if path==_EVIDENCE and any(source.exact.get(p,{}).get('oid')==v
+                              for p,v in _A4_ROLE_OVERRIDES.items()):
+        # If any adopted reader appears, require the complete A4 generation.
+        bindings.update(_A4_ROLE_OVERRIDES)
     if not all(source.exact.get(item)==dict(mode='100644',oid=expected) for item,expected in bindings.items()):
         return {},()
     if not policy_available(source):
@@ -242,7 +247,6 @@ def field_subjects(path, source, observation):
             observation('UNKNOWN','This field-specific reader result does not cover other fields, readers, or complete contract agreement.')),
     },(POLICY,*sorted(bindings))
 
-
 _FIXTURE_PATH = 'tools/fixtures/catalog.json'
 _FIXTURE_IDENTITY = {
     'browser': ('tools/fixtures/storage/drive.py', {
@@ -260,7 +264,6 @@ _FIXTURE_IDENTITY = {
         'tools/fixtures/storage/snapshot_crash.py':'69918337c918b361a28cb850c7b40c7f4b478b82'},
         'The pinned child enumerates 14 unique operation-phase pairs and matches each recovery to its crash witness in a distinct case. The outer reader verifies count and witness flags, not pair identity.'),
 }
-
 
 def fixture_identity_subjects(path, source, observation):
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
@@ -292,8 +295,6 @@ def fixture_identity_subjects(path, source, observation):
             observation('UNKNOWN','Written result constraints are not current fixture execution or full test adequacy.'))
     return subjects,tuple(sorted(inputs)) if subjects else ()
 
-
-
 def fixture_retention_subjects(path, source, observation):
     """Distinguish the retained characterization lane from strict current coverage."""
     if path!=_FIXTURE_PATH or not hasattr(source,'exact'):
@@ -324,11 +325,9 @@ def fixture_retention_subjects(path, source, observation):
             observation('UNKNOWN','The retained pre-repair oracle was not executed, and its future removability is not established.')),
     },(POLICY,*sorted(pins))
 
-
 _FIXTURE_ASSERTION_TEST = 'tools/fixtures/test_catalog.py'
 _FIXTURE_ASSERTION_REVISION = '5fdff91b8ced52c1f3d6479274078983e1869705'
 _FIXTURE_ASSERTION_POLICIES = ('tools/dex/unittest_observations.py','tools/dex/relationships.py')
-
 
 def fixture_written_subjects(source, observation, profiles):
     from cohort_populations import PopulationEvaluatorUnavailable
@@ -358,8 +357,6 @@ def fixture_written_subjects(source, observation, profiles):
             f'Check the {kind} assertion in {cls}.{test} at line {line}.',
             observation('PASS',reason+' Execution and sensitivity remain unverified.'))
     return subjects
-
-
 # Bind the current written roles, including delegated log attribution; these
 # pins do not establish runtime settlement or renew an earlier decision.
 _DISPATCH = 'tools/fixtures/catalog.json'
@@ -373,7 +370,13 @@ _ROLE_READERS = {
     'tools/dex/qualification_evidence.py':'4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098',
     'tools/dex/qualification_log_evidence.py':'2efc2e9ab7f6c14b956ecb282f51a69d924b0ec3',
 }
-
+# Adopted A4: finite coherent successor, not independently interchangeable pins.
+_A4_ROLE_OVERRIDES = {
+    'tools/qualification/eveos_timed_qualification_execution.py':'ba2366f6853a63149965b94d3c7fd4fc9e8a7c63',
+    'tools/dex/qualification_evidence.py':'dcca2376f7c99b29993f7da7342fccccb925e648',
+    'tools/dex/qualification_log_evidence.py':'6791ce3e6c4e92ca2b198c1f6b5b394910c6602a',
+}
+_A4_ROLE_READERS = {**_ROLE_READERS,**_A4_ROLE_OVERRIDES}
 def cross_catalog_counts(dispatch, plan, evidence, package):
     """Measure written joins only. No claim of schema validity or runtime parity."""
     def names(rows):
@@ -403,14 +406,13 @@ def cross_catalog_counts(dispatch, plan, evidence, package):
     if not referenced<=gates or not all(isinstance(row['marker'],str) and row['marker'] for row in policies.values()):
         return None
     return len(fixtures),len(gates),len(aliases),len(policies),len(referenced)
-
-
 def fragmentation_subjects(path, source, observation):
     catalogs=(_DISPATCH,_PLAN,_EVIDENCE,'package.json')
     if path not in catalogs[:3] or not hasattr(source,'exact') or not policy_available(source):
         return {},()
     exact=source.exact
-    if not all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in _ROLE_READERS.items()):
+    if not any(all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items())
+               for pins in (_ROLE_READERS,_A4_ROLE_READERS)):
         return {},()
     if not all(exact.get(p,{}).get('mode')=='100644' for p in catalogs):
         return {},()

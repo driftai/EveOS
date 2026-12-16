@@ -126,7 +126,6 @@ class WrittenPathPresence(unittest.TestCase):
         self.assertNotIn(key, observe())
         self.assertIn((layout.path,layout.oid), observe())
 
-
     def test_direct_list_abstains_on_ambiguous_or_nonliteral_source(self):
         from advisory_search import direct_markdown_list
         self.assertEqual(direct_markdown_list("OPEN 'one.md', 'two.js', ...qualificationRoots END","OPEN","END"),
@@ -134,7 +133,6 @@ class WrittenPathPresence(unittest.TestCase):
         for source in ("OPEN 'one.md' END OPEN", "OPEN prefix + 'one.md' END",
                        "OPEN 'one.md' /* 'comment.md' */ END", "END OPEN 'one.md'", "OPEN 'one.md'"):
             self.assertEqual(direct_markdown_list(source,"OPEN","END"), (), source)
-
 
 class NativeManifestVmEvidence(unittest.TestCase):
     def test_phase_use_continuity_does_not_copy_evidence_or_match_path_only(self):
@@ -218,7 +216,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
 
     def test_exact_ordered_vm_identity_does_not_claim_browser_or_statement_trace(self):
         from manifest_observations import ENTRY_PAGE, VM_MARKER, VM_TAIL, checked_vm_evaluation
-
         prefix='js/config/manifest/scripts.parts/'
         a,b=prefix+'root.js',prefix+'feature.js'
         names=[a,b,*VM_TAIL]
@@ -239,8 +236,6 @@ class NativeManifestVmEvidence(unittest.TestCase):
                 checked_vm_evaluation(raw(changed),objects,page)
         with self.assertRaisesRegex(ValueError,'Ambiguous'):
             checked_vm_evaluation(raw(rows)*2,objects,page)
-
-
 class DeclarativeExecutionScope(unittest.TestCase):
     def test_declarative_execution_scope_distinguishes_real_consumer_contracts(self):
         from types import SimpleNamespace
@@ -275,18 +270,21 @@ class DeclarativeExecutionScope(unittest.TestCase):
                 methods.source.exact=dict(exact,**{anchor:dict(mode='100644',oid='f'*40)})
                 self.assertNotIn('observations',methods.partial(row,'dead-code'))
         self.assertNotIn('observations',methods.partial(dict(id='other',path='other.json',advisory={}), 'dead-code'))
-
-
     def test_catalog_fields_distinguish_presence_enforcement_and_evidence_binding(self):
         import json
         from unittest.mock import patch
         from types import SimpleNamespace
-        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIELD_RULES, field_subjects
+        from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIELD_RULES, _A4_ROLE_OVERRIDES, _EVIDENCE, field_subjects
         from producer_methods import observation
-
-        for path,(table,field,owner,oid,category,meaning,extra) in _FIELD_RULES.items():
-            with self.subTest(path=path):
+        manifest='tools/qualification/eveos_qualification_manifest.v3.json'
+        revisions=((manifest,'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd'),('tools/dex/qualification_observations.json','4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098'),(_EVIDENCE,'dcca2376f7c99b29993f7da7342fccccb925e648'))
+        cases=[*_FIELD_RULES.items(),*((path,(*_FIELD_RULES[path][:3],oid,*_FIELD_RULES[path][4:])) for path,oid in revisions)]
+        current=_FIELD_RULES[manifest]
+        cases.append((manifest,(*current[:3],'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',*current[4:6],(('package.json','0457936906d2d26ae6a8b9ef984a6d7ee66a2c23'),))))
+        for path,(table,field,owner,oid,category,meaning,extra) in cases:
+            with self.subTest(path=path,oid=oid):
                 pins={path:_CATALOG_EXECUTION[path][0],owner:oid,**dict(extra)}
+                if path==_EVIDENCE and oid==_A4_ROLE_OVERRIDES[owner]: pins.update(_A4_ROLE_OVERRIDES)
                 exact={name:dict(mode='100644',oid=blob) for name,blob in pins.items()}
                 exact[POLICY]=dict(mode='100644',oid='a'*40)
                 verified=[]
@@ -299,13 +297,19 @@ class DeclarativeExecutionScope(unittest.TestCase):
                     self.assertEqual(subjects[f'catalog-field-{category}'][2],
                                      observation('PASS','1/2 records declare the field. '+meaning))
                     self.assertEqual(subjects['catalog-unmeasured-contract'][2]['result'],'UNKNOWN')
-                    exact[owner]['oid']='f'*40
-                    self.assertEqual(field_subjects(path,source,observation),({},()))
-                    self.assertEqual(read.call_count,1)
-                    exact[owner]['oid']=oid
+                    for name,key,bad in ((n,k,v) for n in pins for k,v in (('oid','f'*40),('mode','100755'))):
+                        original=exact[name][key]; exact[name][key]=bad
+                        self.assertEqual(field_subjects(path,source,observation),({},()))
+                        exact[name][key]=original
+                    if path==_EVIDENCE and oid==_A4_ROLE_OVERRIDES[owner]:
+                        for name,old in (('tools/qualification/eveos_timed_qualification_execution.py','edb4ac005a428f8506ffbc6835d5590139fdd0c8'),('tools/dex/qualification_log_evidence.py','2efc2e9ab7f6c14b956ecb282f51a69d924b0ec3'),(owner,'4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098')):
+                            with patch.dict(exact[name],oid=old): self.assertEqual(field_subjects(path,source,observation),({},()))
+                    if path==manifest and dict(extra).get('package.json')=='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23':
+                        with patch.dict(exact[owner],oid=_FIELD_RULES[manifest][3]): self.assertEqual(field_subjects(path,source,observation),({},()))
+                        self.assertEqual(field_subjects(path,source,observation)[0]['catalog-unmeasured-contract'][2]['result'],'UNKNOWN')
                     del exact[POLICY]
                     self.assertEqual(field_subjects(path,source,observation),({},()))
-                    self.assertEqual(read.call_count,1)
+                    self.assertEqual(read.call_count,2 if path==manifest and dict(extra).get('package.json')=='0457936906d2d26ae6a8b9ef984a6d7ee66a2c23' else 1)
     def test_fixture_identity_keeps_other_adapter_proofs_when_one_reader_changes(self):
         import json
         from unittest.mock import patch
@@ -329,14 +333,12 @@ class DeclarativeExecutionScope(unittest.TestCase):
         self.assertEqual(set(before)-set(after),{'fixture-population-profile'})
         self.assertNotIn('tools/fixtures/storage/profile_evidence.py',inputs)
         self.assertEqual(after['fixture-sensitivity-unmeasured'][2]['result'],'UNKNOWN')
-
     def test_legacy_fixture_must_stay_outside_the_strict_profile(self):
         import json
         from unittest.mock import patch
         from types import SimpleNamespace
         from catalog_observations import POLICY, _CATALOG_EXECUTION, _FIXTURE_PATH, fixture_retention_subjects
         from producer_methods import observation
-
         revision,_,_,consumers=_CATALOG_EXECUTION[_FIXTURE_PATH]
         pins={_FIXTURE_PATH:revision,**dict(consumers),POLICY:'1'*40,
               'tools/fixtures/README.md':'74f09e83f389fa14c352c21dc97bd7b9286be810'}
@@ -354,8 +356,6 @@ class DeclarativeExecutionScope(unittest.TestCase):
         self.assertEqual(units['legacy-fixture-current-use'][2]['result'],'UNKNOWN')
         body['profiles']['all'].append(a)
         self.assertEqual(check(),({},()))
-
-
 class CatalogCoordination(unittest.TestCase):
     def test_distinct_execution_and_observation_ids_do_not_prove_settlement(self):
         from catalog_observations import cross_catalog_counts
@@ -372,7 +372,6 @@ class CatalogCoordination(unittest.TestCase):
         self.assertIsNone(cross_catalog_counts(data,plan,obs,dict(scripts={'current':'node a'})))
         with self.assertRaises(ValueError):
             cross_catalog_counts(data,dict(plan,gates=[gate,gate]),obs,package)
-
     def test_fragmentation_proposals_bind_every_reader_and_reject_duplicate_fields(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -382,29 +381,30 @@ class CatalogCoordination(unittest.TestCase):
                c._PLAN:b'{"schema":"eveos.qualification-manifest.v3","gates":[{"id":"g","script":"s","legacyScript":"s"}]}',
                c._EVIDENCE:b'{"schema":"eveos.dex.qualification-observations.v1","fixtures":{"f":{"marker":"M","gate":"g"}}}',
                'package.json':b'{"scripts":{"s":"node test"}}'}
-        exact={k:dict(mode='100644',oid=v) for k,v in {**c._ROLE_READERS,**{p:p for p in files},c.POLICY:'policy'}.items()}
-        exact['tools/qualification/eveos_timed_qualification_execution.py']['oid']='edb4ac005a428f8506ffbc6835d5590139fdd0c8'
-        exact['tools/dex/qualification_evidence.py']['oid']='4fcbe0fdaa2c7e64e3c0edd647a73aece7e77098'
-        source=SimpleNamespace(exact=exact,arguments=('.',),verify_policy=lambda _:None)
+        source=SimpleNamespace(exact={},arguments=('.',),verify_policy=lambda _:None)
         check=lambda path: c.catalog_subjects(path,'fragmentation',source,observation)
         with patch.object(c,'git',side_effect=lambda *args:files[args[-1]]):
-            for path in (c._DISPATCH,c._PLAN,c._EVIDENCE):
-                subjects,inputs=check(path)
-                self.assertEqual(set(inputs),set(exact))
-                self.assertEqual(subjects['complete-cross-owner-settlement'][2]['result'],'UNKNOWN')
-                self.assertEqual(sum(v[2]['result']=='PASS' for v in subjects.values()),3)
-            for reader in c._ROLE_READERS:
-                with patch.dict(exact[reader],oid='changed'):
-                    self.assertEqual(check(c._PLAN),({},()))
+            for pins,other in ((c._ROLE_READERS,c._A4_ROLE_READERS),(c._A4_ROLE_READERS,c._ROLE_READERS)):
+                exact={k:dict(mode='100644',oid=v) for k,v in {**pins,**{p:p for p in files},c.POLICY:'policy'}.items()}
+                source.exact=exact
+                for path in (c._DISPATCH,c._PLAN,c._EVIDENCE):
+                    subjects,inputs=check(path)
+                    self.assertEqual(set(inputs),set(exact))
+                    self.assertEqual(subjects['complete-cross-owner-settlement'][2]['result'],'UNKNOWN')
+                    self.assertEqual(sum(v[2]['result']=='PASS' for v in subjects.values()),3)
+                for reader in pins:
+                    for key,bad in (('oid','changed'),('mode','100755')):
+                        with patch.dict(exact[reader],{key:bad}): self.assertEqual(check(c._PLAN),({},()))
+                    if pins[reader]!=other[reader]:
+                        with patch.dict(exact[reader],oid=other[reader]): self.assertEqual(check(c._PLAN),({},()))
+                    with patch.dict(exact):
+                        del exact[reader]; self.assertEqual(check(c._PLAN),({},()))
             files['package.json']=b'{"scripts":{},"scripts":{"s":"node test"}}'
             self.assertEqual(check(c._DISPATCH),({},()))
-
-
 class LoaderRouting(unittest.TestCase):
     def test_boot_order_uses_page_not_sort_order_and_keeps_static_limits(self):
         from advisory_search import loader_routes, _LOADER_PAGE, _BOOTSTRAP, _BOOTSTRAP_REVISION
         from manifest_observations import ASSET_OWNER, ENTRY_PAGE, READERS
-
         first='js/config/manifest/scripts.parts/00-core.js'
         second='js/config/manifest/scripts.parts/01.js'
         last='js/config/manifest/scripts.parts/02.js'
