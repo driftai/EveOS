@@ -42,3 +42,68 @@ def test_discovery_links_do_not_decide_documentation_role(self):
             if kind=='dead-file':
                 self.assertEqual(result['applicability'],'undetermined')
                 self.assertEqual(units['whole-clause-closure']['result'],'UNKNOWN')
+
+
+def assert_fixture_catalog_reader_boundary(self, source, view, fixture_readers, healthy):
+    from unittest.mock import patch
+    from producer_methods import CATALOGS
+    exact = source.exact
+    path = 'tools/fixtures/catalog.json'
+    owner = CATALOGS[path][0]
+    reader, reader_oid = fixture_readers[1]
+    row = dict(path=path, clauses={'structural-hygiene': {}})
+    healthy_clause = healthy.structural(row)
+    self.assertEqual(healthy_clause['subjects']['consumer-boundary']['path'], owner)
+    self.assertEqual(healthy_clause['observations']['consumer-boundary']['result'], 'PASS')
+    self.assertIn(reader, healthy_clause['evidence'])
+
+    with patch.dict(exact, {reader: dict(mode='100644', oid='0'*40)}):
+        stale = ProducerMethods(source, view)
+        self.assertEqual(set(stale.catalogs), set(CATALOGS) - {path})
+        rejected = stale.structural(row)
+        self.assertNotIn('consumer-boundary', rejected['subjects'])
+        self.assertEqual(
+            rejected['observations']['responsibility-and-coupling']['result'], 'UNKNOWN')
+        self.assertNotIn(reader, rejected['evidence'])
+        self.assertNotIn(owner, rejected['evidence'])
+    self.assertEqual(exact[reader]['oid'], reader_oid)
+    self.assertEqual(ProducerMethods(source, view).structural(row), healthy_clause)
+
+
+def test_all_producer_catalog_families_require_shared_reader_policy(self):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from catalog_observations import POLICY, catalog_consumer_pins
+    from cohort_populations import PopulationEvaluatorUnavailable
+    from producer_methods import CATALOGS, ProducerMethods
+    # This synthetic policy fixture intentionally uses the historical reader pair.
+    fixture_readers = (('tools/fixtures/run.py','5f3aa64e057cbade0895548006e5dad10d599295'),
+                       ('tools/fixtures/fixture_catalog_reader.py','6cb3831a2d7e9872a1d38aaf6cc7c7285ace3ed8'))
+    exact = {POLICY: dict(mode='100644', oid='policy')}
+    exact.update({p: dict(mode='100644', oid=oid) for p, oid in fixture_readers})
+    inputs = {}
+    for path, (owner, schema, keys, _) in CATALOGS.items():
+        pins = catalog_consumer_pins(path, owner, exact)
+        self.assertTrue(pins, path)
+        if path == 'tools/fixtures/catalog.json':
+            self.assertEqual(pins, fixture_readers)
+        exact.update({p: dict(mode='100644', oid=oid) for p, oid in pins})
+        exact[path] = dict(mode='100644', oid=path)
+        inputs[exact[owner]['oid']] = ([path.rsplit('/', 1)[-1]], 1)
+        field = 'entry' if path.endswith('qualification_observations.json') else 'id'
+        inputs[path] = ([json.dumps(dict(schema=schema, **dict.fromkeys(keys, [{field: 'sample'}])))], 1)
+    entries = [SimpleNamespace(path=p, size=1, kind='blob', **v) for p, v in exact.items()]
+    source = SimpleNamespace(exact=exact, entries=entries, arguments=('repo',), asset_manifest={})
+    view = SimpleNamespace(artifact=lambda _: b'{}')
+    with patch('producer_methods.blob_prefixes', return_value=inputs), patch.object(
+            source, 'verify_policy', create=True) as verify:
+        healthy = ProducerMethods(source, view)
+        self.assertEqual(set(healthy.catalogs), set(CATALOGS))
+        for path in CATALOGS:
+            row = dict(path=path, clauses={'structural-hygiene': {}})
+            for clause in (healthy.categorization(row), healthy.structural(row)):
+                self.assertIn(POLICY, clause['evidence'])
+        assert_fixture_catalog_reader_boundary(self, source, view, fixture_readers, healthy)
+        verify.side_effect = PopulationEvaluatorUnavailable('stale catalog evaluator')
+        self.assertEqual(ProducerMethods(source, view).catalogs, {})
