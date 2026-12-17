@@ -215,6 +215,14 @@ class Tests(unittest.TestCase):
 
     def test_valid(self):
         f=fixture();r,g,q,s=reconcile(*f);self.assertEqual([x['id'] for x in r],['a','b','c']);self.assertEqual(g,json.loads(f[4][2]['js-clone-groups.json']));self.assertEqual(q['structural-priority-review'],['a','b']);self.assertIsNone(s['healthScore'])
+    def test_structural_review_does_not_score_unassessed_matches(self):
+        rows, _, queues, _ = reconcile(*fixture())
+        by_id = {row['id']: row for row in rows}
+        self.assertEqual(queues['structural-priority-review'], ['a', 'b'])
+        self.assertEqual({cell: by_id[cell]['clauses']['dup-code'] for cell in ('a', 'b')},
+                         {'a': {'state': 'UNASSESSED', 'score': None},
+                          'b': {'state': 'UNASSESSED', 'score': None}})
+
     def test_no_match_not_healthy(self):
         r,*_=reconcile(*fixture());self.assertEqual(r[2]['duplicationObservation']['priority'],'NO_MATCH_DETECTED');self.assertIsNone(r[2]['clauses']['dup-code']['score'])
     def test_typed_historical_reference_requires_cohort_pin_and_contained_bytes(self):
