@@ -67,7 +67,7 @@ class Tests(unittest.TestCase):
 
     def test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link(self):
         from test_advisory_controls import test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link
-        test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link(self)
+        self.assertFalse(test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link(self))
 
     def test_native_comparison_reopens_held_scope_after_same_byte_dependency_restoration(self):
         import uuid

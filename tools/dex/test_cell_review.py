@@ -259,29 +259,8 @@ class ReviewContract(unittest.TestCase):
 
     def test_bulk_next_evidence_separates_exact_fixture_from_changed_review(self):
         from bulk_methods import scoped_next_evidence
-        pin, fixture = 'a'*64, 'b'*64
-        clause = 'test-vitality'
-        row = dict(id='subject',clauses={clause:dict(producerFixtureObservations=[
-            dict(fixture='sync',observations=38,closure='DIRECT_INPUTS_ONLY',receiptSha256=fixture)])})
-        held=dict(state='HISTORICAL_REVIEW_HINT_ONLY',wholeAssessmentCarried=False,sourceScorecardSha256='c'*64,
-            reassessmentInputs=dict(provenance='HELD_PRODUCER_ONLY',scopeFingerprint='d'*64,
-                producerScopeFingerprint='e'*64,assessmentPaths=['bound.js'],runtimePaths={}),
-            pendingChanges=dict(assessmentInputs=[],presenceInputs=['bound.js'],runtimeInputs={}))
-        row['clauses'][clause]['historicalProducerCohorts']=[held]
-        self.assertEqual(scoped_next_evidence(row,{})[clause]['kind'],'EXACT_FIXTURE_ASSERTION_SCOPE')
-        row['independentReassessments'] = [dict(state='HISTORICAL_REASSESSMENT_REQUIRED',
-                                             clause=clause,obligationSha256=pin,currentEvidence='NO_CURRENT_REVIEW')]
-        scope = dict(cell='subject',clause=clause,changedDependencies=['smoke.js'],verifiedPresenceInputs=[])
-        item = scoped_next_evidence(row,{pin:scope})[clause]
-        self.assertEqual(item['kind'],'CHANGED_REVIEW_INPUTS')
-        self.assertEqual(item['heldProducerRechecks'][0]['verifiedPresenceInputs'],['bound.js'])
-        self.assertEqual(item['obligations'][0]['changedInputs'],['smoke.js'])
-        with self.assertRaisesRegex(ValueError,'scorecard subject'):
-            scoped_next_evidence(row,{pin:dict(scope,cell='different-cell')})
-        self.assertEqual(scoped_next_evidence(dict(row,clauses={}),{}),{})
-        held_only=dict(row,independentReassessments=[],clauses={clause:{'historicalProducerCohorts':[held]}})
-        self.assertEqual(scoped_next_evidence(held_only,{})[clause]['kind'],'RECHECK_HELD_PRODUCER_INPUTS')
-        held['pendingChanges']['presenceInputs']=['outside.js']
+        from test_producer_scope_controls import test_bulk_next_evidence_separates_exact_fixture_from_changed_review
+        held_only = test_bulk_next_evidence_separates_exact_fixture_from_changed_review(self)
         with self.assertRaisesRegex(ValueError,'verified input bindings'):
             scoped_next_evidence(held_only,{})
 

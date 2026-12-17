@@ -1,6 +1,37 @@
 """Maintained test bodies; discovery remains in the original registered test classes."""
 from producer_methods import POLICY, ProducerMethods
 
+def test_bulk_next_evidence_separates_exact_fixture_from_changed_review(self):
+    from bulk_methods import scoped_next_evidence
+    pin, fixture = 'a'*64, 'b'*64
+    clause = 'test-vitality'
+    row = dict(id='subject',clauses={clause:dict(producerFixtureObservations=[
+        dict(fixture='sync',observations=38,closure='DIRECT_INPUTS_ONLY',receiptSha256=fixture)])})
+    held=dict(state='HISTORICAL_REVIEW_HINT_ONLY',wholeAssessmentCarried=False,sourceScorecardSha256='c'*64,
+        reassessmentInputs=dict(provenance='HELD_PRODUCER_ONLY',scopeFingerprint='d'*64,
+            producerScopeFingerprint='e'*64,assessmentPaths=['bound.js'],runtimePaths={}),
+        pendingChanges=dict(assessmentInputs=[],presenceInputs=['bound.js'],runtimeInputs={}))
+    row['clauses'][clause]['historicalProducerCohorts']=[held]
+    item = scoped_next_evidence(row,{})[clause]
+    self.assertEqual(item['kind'],'EXACT_FIXTURE_ASSERTION_SCOPE')
+    self.assertEqual(item['receipts'],[dict(fixture='sync',sha256=fixture)])
+    row['independentReassessments'] = [dict(state='HISTORICAL_REASSESSMENT_REQUIRED',
+                                         clause=clause,obligationSha256=pin,currentEvidence='NO_CURRENT_REVIEW')]
+    scope = dict(cell='subject',clause=clause,changedDependencies=['smoke.js'],verifiedPresenceInputs=[])
+    item = scoped_next_evidence(row,{pin:scope})[clause]
+    self.assertEqual(item['kind'],'CHANGED_REVIEW_INPUTS')
+    self.assertNotIn('receipts',item)
+    self.assertEqual(item['heldProducerRechecks'][0]['verifiedPresenceInputs'],['bound.js'])
+    self.assertEqual(item['obligations'][0]['changedInputs'],['smoke.js'])
+    with self.assertRaisesRegex(ValueError,'scorecard subject'):
+        scoped_next_evidence(row,{pin:dict(scope,cell='different-cell')})
+    self.assertEqual(scoped_next_evidence(dict(row,clauses={}),{}),{})
+    held_only=dict(row,independentReassessments=[],clauses={clause:{'historicalProducerCohorts':[held]}})
+    self.assertEqual(scoped_next_evidence(held_only,{})[clause]['kind'],'RECHECK_HELD_PRODUCER_INPUTS')
+    held['pendingChanges']['presenceInputs']=['outside.js']
+    return held_only
+
+
 def test_executed_clause_evidence_pins_self_once(self):
     self.assertEqual([ProducerMethods.clause(None,dict(path=p),k,executed=True)['evidence'] for k in ('dead-code','dead-file') for p in (POLICY,'tools/dex/bulk_methods.py')],[[POLICY],['tools/dex/bulk_methods.py',POLICY]]*2)
 
@@ -106,4 +137,4 @@ def test_all_producer_catalog_families_require_shared_reader_policy(self):
                 self.assertIn(POLICY, clause['evidence'])
         assert_fixture_catalog_reader_boundary(self, source, view, fixture_readers, healthy)
         verify.side_effect = PopulationEvaluatorUnavailable('stale catalog evaluator')
-        self.assertEqual(ProducerMethods(source, view).catalogs, {})
+        return ProducerMethods(source, view).catalogs

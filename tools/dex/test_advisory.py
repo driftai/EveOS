@@ -88,6 +88,9 @@ class AdvisoryTests(unittest.TestCase):
                 result = bounds(dict(beneficial=favorable,adverse=100-favorable),thresholds=True)
                 self.assertEqual(result['thresholdBand'],expected)
         self.assertEqual(bounds(dict(beneficial=1,adverse=1,unknown=1),thresholds=True)['boundsPercent'],[33.33,66.67])
+        for malformed in ({'beneficial':True},{'unknown':-1},{'unregistered':1}):
+            with self.subTest(outcomes=malformed), self.assertRaisesRegex(ValueError,'^Invalid advisory unit outcomes$'):
+                bounds(malformed,thresholds=True)
 
     def test_typed_statement_readback_keeps_ordinary_counts(self):
         from test_advisory_controls import test_typed_statement_readback
@@ -287,6 +290,10 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(counts['parent'],scope_bounds(rows[cid] for cid in scopes['parent']))
         self.assertEqual(counts['empty'],{})
         self.assertEqual(result['repository']['first-party-line-policy']['eligible'],3)
+        subsystem=result['subsystems']['fixture']
+        self.assertEqual((subsystem['first-party-line-policy']['eligible'],subsystem['direct-suite-reachability']['unknown']),(3,9))
+        self.assertEqual(result['cellCoverage'],{'first-party-line-policy':3,'direct-suite-reachability':3})
+        self.assertIsNone(result['wholeHealthScore'])
 class AdvisorySnapshotTests(unittest.TestCase):
     def setUp(self):
         directory=tempfile.TemporaryDirectory()

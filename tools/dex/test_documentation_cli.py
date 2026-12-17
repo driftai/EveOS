@@ -280,7 +280,7 @@ class DocumentationCLI(unittest.TestCase):
                 read.assert_not_called()
     def test_all_producer_catalog_families_require_shared_reader_policy(self):
         from test_producer_scope_controls import test_all_producer_catalog_families_require_shared_reader_policy
-        test_all_producer_catalog_families_require_shared_reader_policy(self)
+        self.assertEqual(test_all_producer_catalog_families_require_shared_reader_policy(self), {})
 
     def test_legacy_oracle_does_not_depend_on_an_unrelated_v2_guide(self):
         from unittest.mock import patch

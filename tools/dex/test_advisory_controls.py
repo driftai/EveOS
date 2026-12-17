@@ -424,4 +424,4 @@ def test_native_comparison_distinguishes_lost_measurement_from_a_repaired_link(s
     fixed=bounds_report(repaired)
     self.assertEqual((fixed['prior']['eligible'],fixed['current']['eligible']), (2,2))
     self.assertEqual((fixed['prior']['adverse'],fixed['current']['adverse'],fixed['coverageLossCells']), (1,0,0))
-    self.assertFalse(fixed['adverseReductionRequiresCoverageReview'])
+    return fixed['adverseReductionRequiresCoverageReview']
