@@ -73,7 +73,7 @@ def consume(raw, artifact_pin, repo, ref, ledger_path, ledger_pin, tree_pin, tar
     from pathlib import PurePosixPath
     from types import SimpleNamespace
     from cell_review import read_bounded, unique_fields
-    from governed_subjects import (CASE, EFFECT_UNIT, SUCCESSOR_CASE_BLOB, SUCCESSOR_CONTROL_SCHEMA,
+    from governed_subjects import (CASE, EFFECT_UNIT, SUCCESSOR_CONTROL_SCHEMA,
                                   SUCCESSOR_RECORD_SCHEMA, _verify_control_records, digest, valid_hex)
     from named_unittest_evidence import verify_retained_named_run, project_advisory_case_receipts
     from snapshot import snapshot
@@ -89,9 +89,10 @@ def consume(raw, artifact_pin, repo, ref, ledger_path, ledger_pin, tree_pin, tar
     scoped=json.loads(verify(raw,artifact_pin,repo,ref,ledger_path,ledger_pin,tree_pin,target,evaluator_pins),
                       object_pairs_hook=unique_fields)
     effect=scoped['writtenEffect']
+    case_blob=target['revision']
     scope=dict(generation=SUCCESSOR_CONTROL_SCHEMA,commit=ref,tree=tree_pin,cell=target['id'],
                entry=target['path'],unit=EFFECT_UNIT,bindingSha256=effect['bindingSha256'],
-               ledgerSha256=ledger_pin,scopedArtifactSha256=artifact_pin,testSourceGitBlob=SUCCESSOR_CASE_BLOB)
+               ledgerSha256=ledger_pin,scopedArtifactSha256=artifact_pin,testSourceGitBlob=case_blob)
     refpath,refpin=reference; refpath=Path(refpath).absolute()
     require(not refpath.is_relative_to(repo) and valid_hex(refpin),'Exact detached scoped reference required')
     reference_raw=read_bounded(refpath)
@@ -154,7 +155,7 @@ def consume(raw, artifact_pin, repo, ref, ledger_path, ledger_pin, tree_pin, tar
                 'faultNaturallyObserved','independentDecision','wholeDenominatorEstablished','runs'} and
                 (record['schema'],record['candidate'],record['tree'],record['scopeSha256'])==
                 (SUCCESSOR_RECORD_SCHEMA,ref,tree_pin,digest(scope)),'Scoped control record lacks exact final scope')
-        control_result=_verify_control_records(repo,effect,record,checked,blob=SUCCESSOR_CASE_BLOB)
+        control_result=_verify_control_records(repo,effect,record,checked,blob=case_blob)
     # Re-read the authenticated scope and all detached inputs after the receipt owner runs.
     anchored()
     receipt_sources()
@@ -371,13 +372,16 @@ def read_reviewed(repo, inputs, inputs_pin, directory, review_pin, authority_fil
     require(len(set(paths))==len(paths) and all(not p.is_relative_to(repo) for p in paths if p!=Path(request['namedBinding'][0])),
             'Independent scoped read inputs alias or reside inside checkout')
     coordinates={k:request[k] for k in ('commit','tree','ledgerSha256')}
-    from governed_subjects import valid_hex, SUCCESSOR_CASE_BLOB
-    require(request['target']==dict(id=CELL,path=TEST_PATH,revision=SUCCESSOR_CASE_BLOB,mode='100644'),
+    from governed_subjects import valid_hex, SUCCESSOR_CASE_BLOBS
+    target=request['target']
+    require(isinstance(target,dict) and target.get('revision') in SUCCESSOR_CASE_BLOBS and
+            target==dict(id=CELL,path=TEST_PATH,revision=target['revision'],mode='100644'),
             'Exact supported scoped target required')
     require(valid_hex(coordinates['commit'],(40,)) and valid_hex(coordinates['tree'],(40,))
             and valid_hex(coordinates['ledgerSha256']),'Exact scoped read snapshot required')
     deps=_review_dependencies(repo,request['commit'],request['tree'])
     require(request['evaluatorPins']=={p:deps[p] for p in PIN_PATHS},'Exact scoped evaluator pins required')
+    require(deps[TEST_PATH]==dict(mode=target['mode'],oid=target['revision']), 'Scoped target revision differs from pinned input')
     envelope=_review_envelope(repo,directory,review_pin,authority_file,authority_pin,actors,coordinates,request['target'],deps)
     _,_,review,name,claim=envelope
     require(Path(directory).absolute()/name not in paths and claim['decisionSha256']==request['decisionBinding'][1],

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from cell_review import canonical, sha
-from governed_subjects import EFFECT_UNIT, SUCCESSOR_CASE_BLOB
+from governed_subjects import EFFECT_UNIT, SUCCESSOR_CASE_BLOB, SUCCESSOR_CASE_BLOBS
 import scorecard_scoped as scoped
 from dex import add_reviewed_read_arguments
 
@@ -25,6 +25,7 @@ class ScopedReviewRead(unittest.TestCase):
         self.coords=dict(commit='1'*40,tree='2'*40,ledgerSha256='3'*64)
         self.target=dict(id=scoped.CELL,path=scoped.TEST_PATH,revision=SUCCESSOR_CASE_BLOB,mode='100644')
         self.deps={p:dict(mode='100644',oid='5'*40) for p in scoped.REVIEW_DEPS}
+        self.deps[scoped.TEST_PATH]['oid']=SUCCESSOR_CASE_BLOB
         self.row=dict(id=scoped.CELL,kind=scoped.REVIEW_KIND,unit='governed-effect-command-tuple',
             units=[EFFECT_UNIT],applicability='applicable',analyzer='tools/dex/scorecard_scoped.py',dependencies=self.deps)
         self.request=dict(schema=scoped.READ_SCHEMA,**self.coords,target=self.target,
@@ -48,7 +49,7 @@ class ScopedReviewRead(unittest.TestCase):
         # command/log/receipt tests remain separate; no source-only test grants authority.
         self.dependency_mock=patch.object(scoped,'_review_dependencies',return_value=copy.deepcopy(self.deps))
         self.preview_mock=patch.object(scoped,'consume_attestation_preview',return_value=self.result)
-        self.dependency_mock.start(); self.addCleanup(self.dependency_mock.stop)
+        self.dependency=self.dependency_mock.start(); self.addCleanup(self.dependency_mock.stop)
         self.preview=self.preview_mock.start(); self.addCleanup(self.preview_mock.stop)
 
     def write(self,path,value):
@@ -74,6 +75,21 @@ class ScopedReviewRead(unittest.TestCase):
         self.assertEqual(r['authorityAttestation'],'NOT_ESTABLISHED_BY_DIGESTS_OR_ACTOR_LABELS')
         self.assertEqual((r['result'],r['sensitivity'],r['landingAuthorized']),('UNKNOWN','NOT_SETTLED',False))
         self.preview.assert_called_once()
+
+    def test_registered_maintenance_blob_needs_its_own_exact_target_pin(self):
+        former, maintenance=SUCCESSOR_CASE_BLOBS
+        self.assertEqual(former,SUCCESSOR_CASE_BLOB)
+        self.target['revision']=maintenance; self.seal()
+        with self.assertRaisesRegex(ValueError,'revision differs from pinned input'):
+            self.call()
+        self.preview.assert_not_called()
+        self.deps[scoped.TEST_PATH]['oid']=maintenance
+        self.dependency.return_value=copy.deepcopy(self.deps)
+        self.request['evaluatorPins'][scoped.TEST_PATH]=self.deps[scoped.TEST_PATH]
+        self.claim['scopeFingerprint']=sha(canonical(self.row))
+        self.seal()
+        self.assertEqual(self.call()['result'],'UNKNOWN')
+        self.assertEqual(self.preview.call_args.args[7],self.target)
 
     def test_separate_pins_required(self):
         for field in ('inputs_pin','review_pin','authority_pin'):

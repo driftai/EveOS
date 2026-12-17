@@ -14,6 +14,7 @@ EFFECT_PREFIX = 'governed-effect-'
 CASE = 'Tests.test_equal_reported_totals_do_not_hide_which_cell_lost_coverage'
 CASE_BLOB = '3d79eb52bcd8940056272ce37322a5a954494145'
 SUCCESSOR_CASE_BLOB = '4dcf1212a555d96d988e43e7194f07e1c56d4e38'
+SUCCESSOR_CASE_BLOBS = (SUCCESSOR_CASE_BLOB, 'fbc060fe62a21e41160bcfeb7f4e75808f37bee3')
 SUCCESSOR_INPUTS_SHA256 = '1ca63c13b2c9aa1ed3effeb141221bd277989d427975df2cb53b5fd073c20295'
 POLICY = 'tools/dex/governed_subjects.py'
 # Bounded written route and its existing evaluators, not a full execution closure.
@@ -24,7 +25,6 @@ EFFECT_INPUTS = tuple(sorted({TEST_PATH, POLICY, *('tools/dex/'+name for name in
     'snapshot.py', 'cohort_packet.py', 'cohort_admission.py'))}))
 def digest(value):
     return sha(canonical(value))
-
 
 def valid_hex(value, lengths=(64,)):
     return isinstance(value, str) and len(value) in lengths and re.fullmatch('[0-9a-f]+', value) is not None
@@ -45,8 +45,8 @@ def effect_binding(exact, cell=None):
     dependencies = {path:exact[path] for path in EFFECT_INPUTS if regular(exact.get(path))}
     missing = sorted(set(EFFECT_INPUTS)-dependencies.keys())
     recognized = dependencies.get(TEST_PATH, {}).get('oid')==CASE_BLOB
-    successor = (not missing and dependencies.get(TEST_PATH)==dict(mode='100644',oid=SUCCESSOR_CASE_BLOB)
-                 and digest({p:v for p,v in dependencies.items() if p not in (POLICY,TEST_PATH)})==SUCCESSOR_INPUTS_SHA256)
+    successor = (not missing and dependencies[TEST_PATH]['mode']=='100644'
+                 and dependencies[TEST_PATH]['oid'] in SUCCESSOR_CASE_BLOBS and digest({p:v for p,v in dependencies.items() if p not in (POLICY,TEST_PATH)})==SUCCESSOR_INPUTS_SHA256)
     body = dict(unit=EFFECT_UNIT, cell=cell, entry=TEST_PATH, case=CASE,
         mechanism='tools/dex/clause_evidence.py:measurement_coverage_comparison',
         effect='Equal aggregate counts must not conceal loss of recorded coverage on a specific cell.',
