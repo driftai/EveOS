@@ -1,8 +1,15 @@
-"""Source-bound CLI documentation controls; commands and fixtures are never launched."""
+"""Source-bound documentation controls; commands and fixtures are never launched."""
 import unittest
 
 
 class DocumentationCLI(unittest.TestCase):
+    def test_mismatched_html_close_does_not_expose_link_evidence(self):
+        from documentation_observations import link_destinations
+
+        lines = ['<PRE>', '</script>', '[still hidden](hidden.md)',
+                 '</pRe>', '[now visible](visible.md)']
+        self.assertEqual(list(link_destinations(lines)), [(5, 'visible.md')])
+
     def test_literal_npm_aliases_bind_separate_exact_manifests_without_recipes(self):
         from documentation_observations import command_references
 
