@@ -221,16 +221,16 @@ def field_subjects(path, source, observation):
     if path==_FIXTURE_PATH:
         if not (readers:=fixture_reader_pins(source.exact)): return {},()
         bindings.update(readers)
-    if path==_EVIDENCE and any(source.exact.get(p,{}).get('oid')==v
-                              for p,v in _A4_ROLE_OVERRIDES.items()):
-        # If any adopted reader appears, require the complete A4 generation.
-        bindings.update(_A4_ROLE_OVERRIDES)
+    if path==_EVIDENCE:
+        generations=(_A4_ROLE_OVERRIDES,{p:_A13_ROLE_READERS[p] for p in _A4_ROLE_OVERRIDES})
+        selected=next((g for g in generations if all(source.exact.get(p,{}).get('oid')==v for p,v in g.items())),None)
+        if selected: bindings.update(selected)
+        elif any(source.exact.get(p,{}).get('oid')==v for g in generations for p,v in g.items()): return {},()
     if not all(source.exact.get(item)==dict(mode='100644',oid=expected) for item,expected in bindings.items()):
         return {},()
     if not policy_available(source):
         return {},()
-    repo=source.arguments[0]
-    body=json.loads(git(repo,'cat-file','blob',revision),object_pairs_hook=unique_fields)[table]
+    body=json.loads(git(source.arguments[0],'cat-file','blob',revision),object_pairs_hook=unique_fields)[table]
     rows=body.values() if isinstance(body,dict) else body
     present=sum(field in row for row in rows)
     if not present:

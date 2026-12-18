@@ -91,6 +91,38 @@ class FixtureCatalogGenerations(unittest.TestCase):
         self.source.exact=old
         self.assertEqual(self.read(),before)
 
+    def test_dependency_field_requires_one_complete_adopted_reader_generation(self):
+        from itertools import product
+        runner='tools/qualification/eveos_timed_qualification_execution.py'
+        adapter='tools/dex/qualification_evidence.py'
+        log='tools/dex/qualification_log_evidence.py'
+        keys=(runner,adapter,log)
+        approved={
+            ('ba2366f6853a63149965b94d3c7fd4fc9e8a7c63','dcca2376f7c99b29993f7da7342fccccb925e648','6791ce3e6c4e92ca2b198c1f6b5b394910c6602a'),
+            ('a8a84305aa9d54a096befc44098956930773773a','dcca2376f7c99b29993f7da7342fccccb925e648','ae7668022735901da52690ae160674efcc101026')}
+        retained={c._EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0',c.POLICY:self.policy}
+        def observe():
+            return c.field_subjects(c._EVIDENCE,self.source,observation)
+        for pins in product(*(sorted({g[i] for g in approved}|{c._ROLE_READERS[k]}) for i,k in enumerate(keys))):
+            if pins==tuple(c._ROLE_READERS[k] for k in keys): continue  # Legacy adapter has its own contract.
+            current=exact({**retained,**dict(zip(keys,pins))})
+            self.source.exact=current
+            with self.subTest(pins=pins):
+                if pins not in approved:
+                    self.assertEqual(observe(),({},()))
+                    continue
+                rows,inputs=observe()
+                self.assertEqual(set(inputs),set(current))
+                self.assertEqual(rows['catalog-field-bind-evidence-inputs'][2]['result'],'PASS')
+                self.assertEqual(rows['catalog-unmeasured-contract'][2]['result'],'UNKNOWN')
+                for key in (*keys,c._EVIDENCE):
+                    for bad in (None,dict(current[key],mode='100755'),dict(current[key],oid='f'*40)):
+                        with patch.dict(current):
+                            if bad is None: current.pop(key)
+                            else: current[key]=bad
+                            self.assertEqual(observe(),({},()))
+                self.assertEqual(observe(),(rows,inputs))
+
     def test_a12_written_assertions_bind_exact_test_and_evaluators(self):
         current=self.generation(self.new,self.new_guide)
         current.update(exact({c._FIXTURE_ASSERTION_TEST:self.new_test,**self.policies}))
