@@ -326,14 +326,14 @@ _FIXTURE_ASSERTION_POLICIES = ('tools/dex/unittest_observations.py','tools/dex/r
 def fixture_written_subjects(source, observation, profiles):
     from cohort_populations import PopulationEvaluatorUnavailable
     from unittest_observations import fixture_written_anchors
-    path=_FIXTURE_ASSERTION_TEST
     readers=fixture_reader_pins(source.exact)
     if not readers and any(p in source.exact for p,_ in _A12_FIXTURE_READERS): return {}
     revision='967d436ebd77457d56ee591c3ef68c38d20dedb7' if readers==_A12_FIXTURE_READERS else _FIXTURE_ASSERTION_REVISION
     if readers==_A12_FIXTURE_READERS and not any(all(source.exact.get(p)==dict(mode='100644',oid=o) for p,o in zip(_FIXTURE_ASSERTION_POLICIES,pins)) for pins in (
             ('b5bc1e973887c9fba30032abf6961175669b599c','6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'),
-            ('b5bc1e973887c9fba30032abf6961175669b599c','9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'))): return {}
-    if (source.exact.get(path)!=dict(mode='100644',oid=revision)
+            ('b5bc1e973887c9fba30032abf6961175669b599c','9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'),
+            ('b5bc1e973887c9fba30032abf6961175669b599c','982ad2cc3bee77b9936de90f7cec8c4a9c222bcf'))): return {}
+    if (source.exact.get(_FIXTURE_ASSERTION_TEST)!=dict(mode='100644',oid=revision)
             or any(source.exact.get(policy,{}).get('mode')!='100644' for policy in _FIXTURE_ASSERTION_POLICIES)): return {}
     try:
         for policy in _FIXTURE_ASSERTION_POLICIES:
@@ -351,7 +351,7 @@ def fixture_written_subjects(source, observation, profiles):
             profile,member=evidence
             reason=(f'The written assertion equates the projected row IDs in order to profile {profile!r} '
                     f'when the already-present fixture {member!r} is explicitly selected again.')
-        subjects[f'fixture-written-{kind}-{cls}.{test}']=(path,
+        subjects[f'fixture-written-{kind}-{cls}.{test}']=(_FIXTURE_ASSERTION_TEST,
             f'Check the {kind} assertion in {cls}.{test} at line {line}.',
             observation('PASS',reason+' Execution and sensitivity remain unverified.'))
     return subjects

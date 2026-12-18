@@ -48,6 +48,19 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
             self.assertEqual(observe(source.replace(binding,'import unittest\n').replace('(TestCase)', '(unittest.TestCase)')),expected)
             mixed='import unittest\n'+source+'class Qualified(unittest.TestCase):\n    def test_good(self): self.assertTrue(True)\n'
             self.assertEqual(observe(mixed),(('Cases','test_good',4),('Qualified','test_good',6)))
+            qualified=cls.replace('(TestCase)','(unittest.TestCase)')
+            for edit in ('unittest.TestCase = object','del unittest.TestCase',
+                         'setattr(unittest, "TestCase", object)','delattr(unittest, "TestCase")',
+                         'import builtins; builtins.setattr(unittest, "TestCase", object)',
+                         'unittest.__setattr__("TestCase", object)','unittest.__delattr__("TestCase")',
+                         'import builtins; getattr(builtins,"setattr")(unittest,"TestCase",object)',
+                         'getattr(unittest,"__delattr__")("TestCase")',
+                         'setattr(*(unittest,"TestCase",object))',
+                         'import unittest as u; u.TestCase = object'):
+                with self.subTest(observer=observe.__name__,edit=edit):
+                    prelude='import unittest\n'+edit+'\n'
+                    self.assertEqual(observe(prelude+qualified),())
+                    self.assertEqual(observe(prelude+source),())
             for bad in (
                 cls+binding,
                 cls.replace('(TestCase)','(unittest.TestCase)')+'import unittest\n',

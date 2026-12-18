@@ -62,7 +62,6 @@ JS_EXPORT = re.compile(r'(?m)^\s*export\s+(?:default\s+)?(?:async\s+)?(?:functio
 MD_LINK = re.compile(r'\]\(([^\s)#]{1,300})(?:#[^)]*)?\)')
 GENERIC = {'main','init','setup','run','start','stop','test','config','default','handler','index','render'}
 
-
 # These patterns only produce candidate relationships. Scope, dispatch,
 # service origin and indirect callers cannot be established lexically.
 ROLE_CALLS = (
@@ -80,7 +79,6 @@ GLOBAL_NATIVE = {'dispatchEvent','addEventListener','removeEventListener','fetch
                  'clearTimeout','setInterval','clearInterval','requestAnimationFrame','cancelAnimationFrame'}
 ROLE_LIMIT = 256
 ROLE_EDGE_BUDGET = 100000
-
 
 def literal_browser_roles(path, text):
     if PurePosixPath(path).suffix.lower() not in JS and not path.endswith('.js.part'):
@@ -100,7 +98,6 @@ def literal_browser_roles(path, text):
     if definitions or calls: flags.add('global-function-lexical-candidate')
     return roles,flags
 
-
 def connected_browser_roles(registry):
     """Join same-literal data producers and consumers with bounded coverage."""
     edges, unknown = set(), set()
@@ -117,7 +114,6 @@ def connected_browser_roles(registry):
                 'global-function':'global-function-call-candidate'}[family]
         edges.update((reader,writer,kind) for reader in readers for writer in writers if reader!=writer)
     return edges,unknown
-
 
 def resolve(paths, source, value, *, relative=False):
     if ':' in value or '\\' in value or '\x00' in value:
@@ -141,8 +137,16 @@ def resolve(paths, source, value, *, relative=False):
     return sorted(result)
 def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None, attributes=False):
     nodes=tuple(ast.walk(scope))
-    if attributes and any(isinstance(n,ast.Call) and getattr(n.func,'id',None) in ('setattr','delattr')
-                          and n.args and getattr(n.args[0],'id',None)==wanted for n in nodes):
+    def mutates(call):
+        fn=call.func
+        name=getattr(fn,'id',getattr(fn,'attr',None))
+        if isinstance(fn,ast.Call) and getattr(fn.func,'id',None)=='getattr' and len(fn.args)>=2:
+            name=getattr(fn.args[1],'value',None)
+            if not isinstance(name,str): return True
+        if name not in ('setattr','delattr','__setattr__','__delattr__'): return False
+        if call.keywords or any(isinstance(a,ast.Starred) for a in call.args): return True
+        return any(getattr(x,'id',None)==wanted for arg in (fn,*call.args[:1]) for x in ast.walk(arg))
+    if attributes and any(mutates(n) for n in nodes if isinstance(n,ast.Call)):
         return True
     iterations={target for node in nodes if isinstance(node,ast.comprehension) for target in ast.walk(node.target)}
     parameters={parameter} if parameter is None else {parameter}|{arg for node in nodes if node is not scope
@@ -168,16 +172,15 @@ def explicit_unittest_methods(text, *, additional_suites=None):
     try:
         tree=ast.parse(text)
     except (SyntaxError, ValueError, RecursionError): return ()
-    bindings, module_import = {}, None
+    bindings = {}
     for wanted,expression in (('unittest','unittest.TestCase'),('TestCase','TestCase')):
         imports=[node for node in tree.body if (
             isinstance(node,ast.Import) and wanted=='unittest' and any(a.name==wanted and a.asname is None for a in node.names)
             or isinstance(node,ast.ImportFrom) and wanted=='TestCase' and node.level==0 and node.module=='unittest'
             and len(node.names)==1 and node.names[0].name==wanted and node.names[0].asname is None)]
-        if wanted=='unittest': module_import=imports[0] if len(imports)==1 else None
-        if wanted=='TestCase' and (python_binding_obscured(tree,'unittest',module_import,attributes=True)
+        if wanted=='unittest' and (python_binding_obscured(tree,wanted,imports[0] if len(imports)==1 else None,attributes=True)
                 or any(isinstance(n,ast.Import) and any(a.name.split('.')[0]=='unittest' and a.asname for a in n.names)
-                       for n in ast.walk(tree))): continue
+                       for n in ast.walk(tree))): return ()
         if (len(imports)==1 and sum((a.asname or a.name.split('.')[0])==wanted for a in imports[0].names)==1
                 and not python_binding_obscured(tree,wanted,imports[0],attributes=wanted=='TestCase')):
             bindings[ast.dump(ast.parse(expression,mode='eval').body)]=imports[0].lineno
@@ -228,7 +231,6 @@ def bounded_written_calls(pools, limit):
     from itertools import islice, zip_longest
     return tuple(islice((record for group in zip_longest(*pools)
                          for record in group if record is not None),limit))
-
 
 def explicit_python_calls(text, module, *, class_methods=False, loop_globals=False,
                           try_globals=False, guarded_locals=False, expression_sites=False, with_site=False, context_operand=None, method_scope=None, aliases=None):
@@ -320,7 +322,6 @@ def explicit_python_calls(text, module, *, class_methods=False, loop_globals=Fal
                     pending.append((stmt.body,depth+1,True,()))
     return tuple(sorted(found))
 
-
 def python_direct_call_absence(owner, consumer, symbol, caller):
     """Bound a lexical negative to a unique caller and declared function, never runtime routing."""
     if not owner or not consumer or max(len(owner),len(consumer))>262144:
@@ -361,7 +362,6 @@ def python_direct_call_absence(owner, consumer, symbol, caller):
             return None
     return dict(startLine=matches[0].lineno,endLine=matches[0].end_lineno,
                 scope='NO_LITERAL_NAME_OR_IMPORT_ALIAS_REFERENCE_IN_CALLER')
-
 
 def python_delegation_sites(owner, consumer, module):
     """Written same-module delegation to unique definitions; not runtime binding."""

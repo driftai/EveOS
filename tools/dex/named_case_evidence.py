@@ -353,11 +353,11 @@ _WRITTEN_EFFECT_A6_PINS = dict(_WRITTEN_EFFECT_A5_PINS, **{
     'tools/dex/advisory_source.py': '565fb34de45b84b5f22b5b6226ea094b362add81'})
 # Direct TestCase recognition preserves the two exact A6 written effects only.
 _WRITTEN_EFFECT_TESTCASE_PINS = dict(_WRITTEN_EFFECT_A6_PINS, **{'tools/dex/relationships.py':'9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'})
+_QUALIFIED_BASE_PINS = dict(_WRITTEN_EFFECT_A6_PINS, **{'tools/dex/relationships.py':'982ad2cc3bee77b9936de90f7cec8c4a9c222bcf'})
 def _written_effect_pins(exact):
-    return next((pins for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS,_WRITTEN_EFFECT_A6_PINS,_WRITTEN_EFFECT_TESTCASE_PINS)
+    return next((pins for pins in (_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS,_WRITTEN_EFFECT_A6_PINS,_WRITTEN_EFFECT_TESTCASE_PINS,_QUALIFIED_BASE_PINS)
                  if all(exact.get(path)==dict(mode='100644',oid=oid) for path,oid in pins.items())),None)
 _WRITTEN_EFFECT_OWNERS = ('tools/dex/named_case_evidence.py', 'tools/dex/cohort_populations.py')
-
 
 def owned_written_effect_subjects(exact, target, cell, kind):
     """New producer plans only: abstain unless the reviewed identity is exact."""

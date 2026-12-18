@@ -108,22 +108,23 @@ class FixtureCatalogGenerations(unittest.TestCase):
         with patch.dict(current,{c._FIXTURE_ASSERTION_TEST:dict(mode='100644',oid=c._FIXTURE_ASSERTION_REVISION)}):
             self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
         self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),written)
-        successor=dict(self.policies, **{c._FIXTURE_ASSERTION_POLICIES[1]:'9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'})
-        current.update(exact(successor))
-        self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),written)
-        for name in (c._FIXTURE_ASSERTION_TEST,*successor):
-            for bad in (dict(mode='100644',oid='f'*40),dict(mode='100755',oid=current[name]['oid']),None):
-                with self.subTest(successor=name,bad=bad),patch.dict(current):
-                    if bad is None: current.pop(name)
-                    else: current[name]=bad
-                    self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
-        with patch.dict(current,{c._FIXTURE_ASSERTION_POLICIES[1]:dict(mode='100644',oid='ed0e8d7222eef7467ae38f01bd183dccebc8c0cc')}):
-            self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
-        with patch.dict(current,{c._FIXTURE_ASSERTION_TEST:dict(mode='100644',oid=c._FIXTURE_ASSERTION_REVISION)}):
-            self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
-        for name in self.new:
-            with patch.dict(current,{name:dict(mode='100644',oid=self.old[name])}):
+        for revision in ('9b83c1b12be90bae08fcc0b306afe75e4e9d73d2', '982ad2cc3bee77b9936de90f7cec8c4a9c222bcf'):
+            successor=dict(self.policies, **{c._FIXTURE_ASSERTION_POLICIES[1]:revision})
+            current.update(exact(successor))
+            self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),written)
+            for name in (c._FIXTURE_ASSERTION_TEST,*successor):
+                for bad in (dict(mode='100644',oid='f'*40),dict(mode='100755',oid=current[name]['oid']),None):
+                    with self.subTest(successor=name,bad=bad),patch.dict(current):
+                        if bad is None: current.pop(name)
+                        else: current[name]=bad
+                        self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
+            with patch.dict(current,{c._FIXTURE_ASSERTION_POLICIES[1]:dict(mode='100644',oid='ed0e8d7222eef7467ae38f01bd183dccebc8c0cc')}):
                 self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
+            with patch.dict(current,{c._FIXTURE_ASSERTION_TEST:dict(mode='100644',oid=c._FIXTURE_ASSERTION_REVISION)}):
+                self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
+            for name in self.new:
+                with patch.dict(current,{name:dict(mode='100644',oid=self.old[name])}):
+                    self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),{})
         current.update(exact(self.policies))
         self.assertEqual(c.fixture_written_subjects(self.source,observation,self.profiles),written)
 
