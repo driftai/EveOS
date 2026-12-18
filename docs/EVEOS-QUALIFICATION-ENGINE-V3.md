@@ -215,3 +215,17 @@ changed-path selection and the tracked candidate paths are verified. Graph
 candidates can add obligations. They do not remove existing obligations
 or replace fresh guards. Dirty workspaces require a new immutable snapshot
 before reusing a graph plan.
+
+For an affected handoff with two retained advisory scorecards, supply the
+already selected, exact-bound inputs instead of a pre-generated receipt:
+
+    npm run test:handoff -- --plan --base <prior-commit> --dex-impact-scorecards <prior-dir> <prior-summary-sha256> <current-dir> <current-summary-sha256>
+
+The handoff generates an endpoint-only draft impact receipt and passes its
+exact digest to the normal affected planner. It requires a clean candidate,
+an exact ancestor base, and compatible pinned scorecard snapshots. It never
+discovers a scorecard automatically, runs a new assessment, or renews old
+evidence. Omit this option to keep the ordinary plan. It is mutually exclusive
+with explicit impact receipt inputs and unavailable for release or other
+profiles. Plan mode uses a temporary receipt; the affected run retains its
+generated input with the local smoke artifacts.
