@@ -168,7 +168,8 @@ class WrittenEffectBindingTests(unittest.TestCase):
     def test_a1_written_mapping_accepts_only_complete_reviewed_pin_set(self):
         from itertools import product
         from named_case_evidence import (_WRITTEN_EFFECT_PINS, _WRITTEN_EFFECT_A1_PINS,
-                                         _WRITTEN_EFFECT_A5_PINS, _WRITTEN_EFFECT_A6_PINS, owned_written_effect_subjects)
+                                         _WRITTEN_EFFECT_A5_PINS, _WRITTEN_EFFECT_A6_PINS,
+                                         _WRITTEN_EFFECT_TESTCASE_PINS, owned_written_effect_subjects)
         historical = {ENTRY:'f96b0ae810812f3a13469d95852b63f3cb884f63',
                       MECHANISM:'48b5e3e96235f7fb0e8bc67ec2d487bf1db782fc',
                       RESOLVERS[0]:'92269cff1450b2bb0540955103bdf62c4661808d',
@@ -178,14 +179,16 @@ class WrittenEffectBindingTests(unittest.TestCase):
                                  RESOLVERS[0]:'384b9f574e155fd3424d7ee8e00e9b8eff01bad2'})
         a5 = dict(a1, **{MECHANISM:'5c98f6410ab0a7fb696dfef211424bb19ba7d0de'})
         a6 = dict(a5, **{RESOLVERS[0]:'565fb34de45b84b5f22b5b6226ea094b362add81'})
-        reviewed = (historical,a1,a5,a6)
-        self.assertEqual((_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS,_WRITTEN_EFFECT_A6_PINS),reviewed)
+        testcase = dict(a6, **{RESOLVERS[2]:'9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'})
+        reviewed = (historical,a1,a5,a6,testcase)
+        self.assertEqual((_WRITTEN_EFFECT_PINS,_WRITTEN_EFFECT_A1_PINS,_WRITTEN_EFFECT_A5_PINS,
+                          _WRITTEN_EFFECT_A6_PINS,_WRITTEN_EFFECT_TESTCASE_PINS),reviewed)
         def inventory(pins):
             return {**self.exact,**{p:dict(mode='100644',oid=oid) for p,oid in pins.items()}}
         def subjects(exact):
             return owned_written_effect_subjects(exact,ENTRY,CELL,'test-vitality')
         # Exhaust the distinct target/resolver/mechanism combinations, not individual blob allowlists.
-        changing = (ENTRY,RESOLVERS[0],MECHANISM)
+        changing = (ENTRY,RESOLVERS[0],MECHANISM,RESOLVERS[2])
         for choices in product(*(sorted({p[key] for p in reviewed}) for key in changing)):
             pins = dict(historical, **dict(zip(changing,choices)))
             with self.subTest(generation=choices):
@@ -208,6 +211,8 @@ class WrittenEffectBindingTests(unittest.TestCase):
                         self.assertEqual(subjects(changed),{})
                     changed[path] = exact[path]
                     self.assertEqual(subjects(changed),accepted)
+            rejected = dict(exact, **{RESOLVERS[2]:dict(mode='100644',oid='ed0e8d7222eef7467ae38f01bd183dccebc8c0cc')})
+            self.assertEqual(subjects(rejected),{})
             for path in (OWNER,POPULATION_POLICY):
                 changed = dict(exact,**{path:dict(exact[path],mode='100755')})
                 self.assertEqual(subjects(changed),{})

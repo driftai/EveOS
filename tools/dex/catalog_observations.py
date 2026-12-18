@@ -330,15 +330,15 @@ def fixture_written_subjects(source, observation, profiles):
     readers=fixture_reader_pins(source.exact)
     if not readers and any(p in source.exact for p,_ in _A12_FIXTURE_READERS): return {}
     revision='967d436ebd77457d56ee591c3ef68c38d20dedb7' if readers==_A12_FIXTURE_READERS else _FIXTURE_ASSERTION_REVISION
-    if readers==_A12_FIXTURE_READERS and not all(source.exact.get(p)==dict(mode='100644',oid=o) for p,o in zip(_FIXTURE_ASSERTION_POLICIES,('b5bc1e973887c9fba30032abf6961175669b599c','6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'))): return {}
+    if readers==_A12_FIXTURE_READERS and not any(all(source.exact.get(p)==dict(mode='100644',oid=o) for p,o in zip(_FIXTURE_ASSERTION_POLICIES,pins)) for pins in (
+            ('b5bc1e973887c9fba30032abf6961175669b599c','6a11eafb6cee925e8c5e4d9be93b4b303cfaeff3'),
+            ('b5bc1e973887c9fba30032abf6961175669b599c','9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'))): return {}
     if (source.exact.get(path)!=dict(mode='100644',oid=revision)
-            or any(source.exact.get(policy,{}).get('mode')!='100644' for policy in _FIXTURE_ASSERTION_POLICIES)):
-        return {}
+            or any(source.exact.get(policy,{}).get('mode')!='100644' for policy in _FIXTURE_ASSERTION_POLICIES)): return {}
     try:
         for policy in _FIXTURE_ASSERTION_POLICIES:
             source.verify_policy(policy)
-    except PopulationEvaluatorUnavailable:
-        return {}
+    except PopulationEvaluatorUnavailable: return {}
     raw=git(source.arguments[0],'cat-file','blob',revision)
     subjects={}
     for kind,cls,test,line,evidence in fixture_written_anchors(raw,profiles):

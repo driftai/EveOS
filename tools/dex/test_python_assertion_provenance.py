@@ -35,6 +35,115 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(_unambiguous_written_assertions(text),())
 
+    def test_direct_unaliased_testcase_binding_preserves_written_grammar(self):
+        from relationships import explicit_unittest_methods
+        from named_unittest_evidence import _unambiguous_written_assertions
+
+        binding='from unittest import TestCase\n'
+        cls='class Cases(TestCase):\n    def test_good(self): self.assertTrue(True)\n'
+        source=binding+cls
+        expected=(('Cases','test_good',3),)
+        for observe in (explicit_unittest_methods,_unambiguous_written_assertions):
+            self.assertEqual(observe(source),expected)
+            self.assertEqual(observe(source.replace(binding,'import unittest\n').replace('(TestCase)', '(unittest.TestCase)')),expected)
+            mixed='import unittest\n'+source+'class Qualified(unittest.TestCase):\n    def test_good(self): self.assertTrue(True)\n'
+            self.assertEqual(observe(mixed),(('Cases','test_good',4),('Qualified','test_good',6)))
+            for bad in (
+                cls+binding,
+                cls.replace('(TestCase)','(unittest.TestCase)')+'import unittest\n',
+                source.replace(binding,'from unittest import TestCase as TestCase\n'),
+                source.replace(binding,'from unittest import TestCase as Base\n').replace('(TestCase)','(Base)'),
+                source.replace(binding,'from .unittest import TestCase\n'),
+                source.replace(binding,'from unittest import *\n'),
+                source.replace(binding,'from unittest import TestCase, skip\n'),
+                source.replace(binding,'if enabled:\n    '+binding),
+                binding+source,
+                source+'TestCase = other\n', source+'del TestCase\n',
+                source+'from other import TestCase\n', source+'from other import *\n',
+                source+'def shadow(TestCase): pass\n',
+                source+'try: pass\nexcept Error as TestCase: pass\n',
+                source+'match value:\n    case TestCase: pass\n',
+                source+'TestCase.assertTrue = other\n', source+'setattr(TestCase, name, other)\n',
+                'import unittest\nunittest.TestCase = other\n'+source,
+                'import unittest\ndel unittest.TestCase\n'+source,
+                'import unittest\nsetattr(unittest, "TestCase", other)\n'+source,
+                'import unittest\ndelattr(unittest, "TestCase")\n'+source,
+                'import unittest as u\nu.TestCase = other\n'+source,
+                'import unittest as u\ndel u.TestCase\n'+source,
+                'import unittest\n'+source+'unittest.TestCase = other\n',
+                'import unittest\n'+source+'unittest = other\n',
+                source.replace('class Cases(TestCase):','@decorate\nclass Cases(TestCase):'),
+                source.replace('(TestCase)', '(TestCase, Other)'),
+                source.replace('(TestCase)', '(TestCase, metaclass=Meta)'),
+                binding+'class Intermediate(TestCase): pass\n'+cls.replace('(TestCase)', '(Intermediate)'),
+                source.replace('def test_good(self):','def test_good(self): self = other;'),
+                source.replace('def test_good(self):','def test_good(self): self.assertTrue = other; self = other;'),
+                source.replace('def test_good(self): self.assertTrue(True)', 'def test_good(self):\n        if enabled: self.assertTrue(True)'),
+                source.replace('def test_good(self): self.assertTrue(True)', 'def test_good(self):\n        def helper(): self.assertTrue(True)'),
+                source.replace('def test_good','def helper'),
+                source.replace('self.assertTrue(True)','other.assertTrue(True)'),
+                source.replace('self.assertTrue(True)','self.custom_check(True)'),
+                source.replace('    def test_good','    @decorate\n    def test_good'),
+            ):
+                with self.subTest(owner=observe.__name__,source=bad):
+                    self.assertEqual(observe(bad),())
+        for bad in (source+'Cases.test_good = None\n', source+'setattr(Cases, "test_good", None)\n',
+                    source+'    def test_good(self): pass\n'):
+            self.assertEqual(_unambiguous_written_assertions(bad),())
+
+    def test_direct_testcase_governed_cases_join_exact_written_names_only(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from cell_review import canonical, sha
+        from named_unittest_evidence import _written_name_correspondence
+        from snapshot import git
+
+        original=Path(__file__).with_name('test_governed_subjects.py').read_bytes()
+        path='tools/dex/test_governed_subjects.py'
+        names={
+            'test_governed_subjects.GovernedSubjectTests.test_bound_original_case_remains_unknown_without_effect_proof':'PASS',
+            'test_governed_subjects.GovernedControlIntakeTests.test_recorded_control_stays_unknown_and_matches_exact_named_case':'PASS',
+        }
+        named=dict(artifactSha256='a'*64,outcomes=names)
+        # Synthetic reported outcomes, real tracked source and ordinary written join.
+        # No outcome artifact verification or execution claim is made by this test.
+        with TemporaryDirectory() as work:
+            repo=Path(work)
+            git(repo,'init','-q')
+            git(repo,'config','user.name','Fixture')
+            git(repo,'config','user.email','fixture@example.invalid')
+            target=repo/path
+            target.parent.mkdir(parents=True)
+            target.write_bytes(original)
+            git(repo,'add','--all')
+            git(repo,'commit','-qm','exact governed source')
+            head=git(repo,'rev-parse','HEAD').decode().strip()
+            revision=git(repo,'rev-parse',f'HEAD:{path}').decode().strip()
+            target.write_bytes(b'unrelated dirty bytes')
+            joined=_written_name_correspondence(repo,head,named)
+            self.assertEqual((joined['totalNames'],joined['matchedNames'],joined['unmatchedNames']),(2,2,0))
+            self.assertEqual(joined['scope'],'SEALED_NAMES_MATCH_WRITTEN_ASSERTIONS')
+            self.assertEqual(joined['artifactSha256'],named['artifactSha256'])
+            # Derive exact method lines independently of the recognition owner.
+            import ast
+            expected=sorted((f'test_governed_subjects.{cls.name}.{method.name}',method.lineno,'PASS')
+                for cls in ast.parse(original).body if isinstance(cls,ast.ClassDef)
+                for method in cls.body if isinstance(method,ast.FunctionDef)
+                and f'test_governed_subjects.{cls.name}.{method.name}' in names)
+            self.assertEqual(len(expected),2)
+            self.assertEqual(joined['files'],[dict(path=path,revision=revision,mode='100644',matchedCases=2,
+                outcomes={'PASS':2},nameLineOutcomeSha256=sha(canonical(expected)))])
+            for key in ('sourceExecutionAttested','assertionSensitivity','wholeClauseCarried'):
+                self.assertIs(joined[key],False)
+            # An actual changed tracked revision with a rebound base must abstain.
+            target.write_bytes(original+b'\nTestCase = object\n')
+            git(repo,'add','--all')
+            git(repo,'commit','-qm','ambiguous binding control')
+            rejected=_written_name_correspondence(repo,git(repo,'rev-parse','HEAD').decode().strip(),named)
+            self.assertEqual((rejected['matchedNames'],rejected['unmatchedNames'],rejected['files']),(0,2,[]))
+            for key in ('sourceExecutionAttested','assertionSensitivity','wholeClauseCarried'):
+                self.assertIs(rejected[key],False)
+
     def test_finally_does_not_inherit_only_normal_path_provenance(self):
         import ast
         from python_assertion_bindings import written_bindings

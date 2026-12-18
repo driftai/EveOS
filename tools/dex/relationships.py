@@ -153,13 +153,10 @@ def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None, attr
                 and (getattr(node,'id',None)==wanted or attributes and isinstance(node,ast.Attribute)
                      and getattr(node.value,'id',None)==wanted)):
             return True
-        if isinstance(node,ast.arg) and node not in parameters and node.arg==wanted:
-            return True
-        if isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name==wanted:
-            return True
-        if isinstance(node,ast.MatchMapping) and node.rest==wanted:
-            return True
-        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted:
+        if (isinstance(node,ast.arg) and node not in parameters and node.arg==wanted
+                or isinstance(node,(ast.ExceptHandler,ast.MatchAs,ast.MatchStar,ast.FunctionDef,
+                                    ast.AsyncFunctionDef,ast.ClassDef)) and node.name==wanted
+                or isinstance(node,ast.MatchMapping) and node.rest==wanted):
             return True
         if node is not allowed and isinstance(node,(ast.Import,ast.ImportFrom)) and any(
                 alias.name=='*' or (alias.asname or alias.name.split('.')[0])==wanted for alias in node.names):
@@ -167,35 +164,38 @@ def python_binding_obscured(scope, wanted, allowed=None, *, parameter=None, attr
     return False
 def explicit_unittest_methods(text, *, additional_suites=None):
     """Written unittest checks, not test registration, invocation or outcome."""
-    if len(text)>262144:
-        return ()
+    if len(text)>262144: return ()
     try:
         tree=ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
-        return ()
-    imports=[node for node in tree.body if isinstance(node,ast.Import)
-             and any(alias.name=='unittest' and alias.asname is None for alias in node.names)]
-    if (len(imports)!=1 or sum((a.asname or a.name.split('.')[0])=='unittest' for a in imports[0].names)!=1
-            or python_binding_obscured(tree,'unittest',imports[0])):
-        return ()
+    except (SyntaxError, ValueError, RecursionError): return ()
+    bindings, module_import = {}, None
+    for wanted,expression in (('unittest','unittest.TestCase'),('TestCase','TestCase')):
+        imports=[node for node in tree.body if (
+            isinstance(node,ast.Import) and wanted=='unittest' and any(a.name==wanted and a.asname is None for a in node.names)
+            or isinstance(node,ast.ImportFrom) and wanted=='TestCase' and node.level==0 and node.module=='unittest'
+            and len(node.names)==1 and node.names[0].name==wanted and node.names[0].asname is None)]
+        if wanted=='unittest': module_import=imports[0] if len(imports)==1 else None
+        if wanted=='TestCase' and (python_binding_obscured(tree,'unittest',module_import,attributes=True)
+                or any(isinstance(n,ast.Import) and any(a.name.split('.')[0]=='unittest' and a.asname for a in n.names)
+                       for n in ast.walk(tree))): continue
+        if (len(imports)==1 and sum((a.asname or a.name.split('.')[0])==wanted for a in imports[0].names)==1
+                and not python_binding_obscured(tree,wanted,imports[0],attributes=wanted=='TestCase')):
+            bindings[ast.dump(ast.parse(expression,mode='eval').body)]=imports[0].lineno
     cases=[]
     checks={'assertEqual','assertNotEqual','assertTrue','assertFalse','assertIsNone','assertIsNotNone',
             'assertIn','assertNotIn','assertRaises','assertRaisesRegex','assertIs','assertIsNot'}
     for node in tree.body:
         if (not isinstance(node,ast.ClassDef) or node.decorator_list or node.keywords
-                or len(node.bases)!=1 or ast.dump(node.bases[0])!=ast.dump(ast.parse('unittest.TestCase',mode='eval').body)):
+                or len(node.bases)!=1 or bindings.get(ast.dump(node.bases[0]),node.lineno)>=node.lineno):
             continue
         for method in node.body:
             if (not isinstance(method,ast.FunctionDef) or not method.name.startswith('test')
-                    or method.decorator_list or not method.args.args or method.args.args[0].arg!='self'):
-                continue
-            if python_binding_obscured(method,'self',parameter=method.args.args[0]):
-                continue
+                    or method.decorator_list or not method.args.args or method.args.args[0].arg!='self'
+                    or python_binding_obscured(method,'self',parameter=method.args.args[0])): continue
             calls,pending=[],list(method.body)
             while pending:
                 stmt=pending.pop()
-                if isinstance(stmt,ast.Expr):
-                    calls.append(stmt.value)
+                if isinstance(stmt,ast.Expr): calls.append(stmt.value)
                 elif isinstance(stmt,ast.With):
                     calls.extend(item.context_expr for item in stmt.items)
                     pending.extend(stmt.body)
