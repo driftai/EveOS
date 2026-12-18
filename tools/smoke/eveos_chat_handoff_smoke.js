@@ -74,7 +74,8 @@ for (const [args, diagnostic] of [
 }
 
 async function testGeneratedImpact() {
-  const { previewScopedHandoff } = await import(pathToFileURL(RUNNER));
+  const { createDexHandoffImpact } = await import(pathToFileURL(path.join(__dirname, 'eveos_chat_handoff_impact.mjs')));
+  const { previewScopedHandoff } = createDexHandoffImpact(ROOT, null, {});
   const base = '0'.repeat(40);
   const pair = ['prior fixture', 'a'.repeat(64), 'current fixture', 'b'.repeat(64)];
   const scoped = ['--', '--base', base];
@@ -86,7 +87,7 @@ async function testGeneratedImpact() {
   let seen;
   function invoke(command, args) {
     nodeAssert.equal(command, 'python');
-    nodeAssert.equal(path.basename(args[1]), 'invalidation.py');
+    nodeAssert.equal(path.basename(args[1]), 'pinned_scorecard_impact.py');
     nodeAssert.deepEqual(args.slice(2), ['--repo', ROOT, '--base', base, '--scorecard-pair', ...pair]);
     return { status: 0, stdout };
   }
