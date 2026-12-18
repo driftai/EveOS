@@ -314,8 +314,8 @@ function scorecardImpactPair(args, scoped, explicit) {
   return [path.resolve(ROOT, values[0]), values[1].toLowerCase(), path.resolve(ROOT, values[2]), values[3].toLowerCase()];
 }
 
-function generateDexImpact(pair, base, planOnly) {
-  const result = run('python', ['-B', path.join(ROOT, 'tools', 'dex', 'invalidation.py'),
+function generateDexImpact(pair, base, planOnly, invoke = run) {
+  const result = invoke('python', ['-B', path.join(ROOT, 'tools', 'dex', 'invalidation.py'),
     '--repo', ROOT, '--base', base, '--scorecard-pair', ...pair], { timeout: 30_000 });
   if (result.status !== 0) throw new Error(result.stderr || result.error || 'Pinned scorecard impact generation failed.');
   const digest = createHash('sha256').update(result.stdout, 'utf8').digest('hex');
@@ -331,6 +331,23 @@ function generateDexImpact(pair, base, planOnly) {
     fs.rmSync(receipt, { force: true });
     fs.rmdirSync(directory);
     throw error;
+  }
+}
+
+export function previewScopedHandoff(scopedArgs, pair, base, {
+  invoke = run,
+  preview = args => npmCommand('qualify:affected:timed', process.env, 30_000, args)
+} = {}) {
+  const generated = pair && generateDexImpact(pair, base, true, invoke);
+  try {
+    const result = preview([...scopedArgs, ...(generated ? generated.args : []), '--plan']);
+    if (result.status !== 0) throw new Error(result.stderr || result.error || 'Affected plan failed.');
+    return { affected: JSON.parse(result.stdout), digest: generated?.digest };
+  } finally {
+    if (generated) {
+      fs.unlinkSync(generated.receipt);
+      fs.rmdirSync(generated.directory);
+    }
   }
 }
 
@@ -366,22 +383,11 @@ function main() {
     console.log(`PROFILE ${profile}`);
     console.log(`RUN ${plan.join(' -> ') || '(none)'}`);
     if (scoped) {
-      const generated = scorecardPair && generateDexImpact(scorecardPair, base, true);
-      try {
-        const preview = npmCommand('qualify:affected:timed', process.env, 30_000,
-          [...scopedArgs, ...(generated ? generated.args : []), '--plan']);
-        if (preview.status !== 0) throw new Error(preview.stderr || preview.error || 'Affected plan failed.');
-        const affected = JSON.parse(preview.stdout);
-        if (generated) console.log('DEX IMPACT SHA256 ' + generated.digest);
-        console.log(`AFFECTED ${affected.gates.map(gate => gate.label).join(' -> ')}`);
-        console.log(`BASE ${base}`);
-        if (affected.metadata.changedFiles.length) console.log(`CHANGED ${affected.metadata.changedFiles.join(', ')}`);
-      } finally {
-        if (generated) {
-          fs.unlinkSync(generated.receipt);
-          fs.rmdirSync(generated.directory);
-        }
-      }
+      const { affected, digest } = previewScopedHandoff(scopedArgs, scorecardPair, base);
+      if (digest) console.log('DEX IMPACT SHA256 ' + digest);
+      console.log('AFFECTED ' + affected.gates.map(gate => gate.label).join(' -> '));
+      console.log('BASE ' + base);
+      if (affected.metadata.changedFiles.length) console.log('CHANGED ' + affected.metadata.changedFiles.join(', '));
     } else if (environment.changedFiles.length) console.log(`CHANGED ${environment.changedFiles.join(', ')}`);
     return;
   }
@@ -467,9 +473,11 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(`EVEOS CHAT HANDOFF ERROR: ${error?.message || error}`);
-  process.exit(2);
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main();
+  } catch (error) {
+    console.error('EVEOS CHAT HANDOFF ERROR: ' + (error?.message || error));
+    process.exit(2);
+  }
 }

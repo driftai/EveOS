@@ -2,8 +2,10 @@
 'use strict';
 
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { existsSync } = require('node:fs');
+const { createHash, randomUUID } = require('node:crypto');
+const { existsSync, readFileSync } = require('node:fs');
+const nodeAssert = require('node:assert/strict');
+const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -71,4 +73,63 @@ for (const [args, diagnostic] of [
     'affected plan must reject incomplete DEX inputs and forward an exact receipt path to its native verifier');
 }
 
-console.log('EVEOS_CHAT_HANDOFF_SMOKE_OK');
+async function testGeneratedImpact() {
+  const { previewScopedHandoff } = await import(pathToFileURL(RUNNER));
+  const base = '0'.repeat(40);
+  const pair = ['prior fixture', 'a'.repeat(64), 'current fixture', 'b'.repeat(64)];
+  const scoped = ['--', '--base', base];
+  const stdout = '{"schema":"eveos.dex.invalidation-plan.v1","candidates":[]}\n';
+  const pin = createHash('sha256').update(stdout).digest('hex');
+  const childOutput = JSON.stringify({ gates: [{ label: 'fixture' }], metadata: { changedFiles: [] } });
+  const good = { status: 0, stdout: childOutput };
+  let receipt;
+  let seen;
+  function invoke(command, args) {
+    nodeAssert.equal(command, 'python');
+    nodeAssert.equal(path.basename(args[1]), 'invalidation.py');
+    nodeAssert.deepEqual(args.slice(2), ['--repo', ROOT, '--base', base, '--scorecard-pair', ...pair]);
+    return { status: 0, stdout };
+  }
+  function capture(args, result) {
+    const receiptArg = args[4];
+    receipt = process.platform === 'win32' ? receiptArg.slice(1, -1) : receiptArg;
+    nodeAssert.equal(readFileSync(receipt, 'utf8'), stdout);
+    nodeAssert.deepEqual(args, [...scoped, '--dex-impact', receiptArg, '--dex-impact-sha256', pin, '--plan']);
+    seen = true;
+    return result;
+  }
+  const observed = previewScopedHandoff(scoped, pair, base, { invoke, preview: args => capture(args, good) });
+  nodeAssert.equal(observed.digest, pin);
+  nodeAssert.equal(observed.affected.gates[0].label, 'fixture');
+  nodeAssert.ok(seen && !existsSync(path.dirname(receipt)), 'temporary DEX receipt survived successful preview');
+  nodeAssert.throws(() => previewScopedHandoff(scoped, pair, base, {
+    invoke, preview: args => capture(args, { status: 2, stderr: 'fixture child refusal' })
+  }), /fixture child refusal/);
+  nodeAssert.ok(!existsSync(path.dirname(receipt)), 'temporary DEX receipt survived refused preview');
+  nodeAssert.throws(() => previewScopedHandoff(scoped, pair, base, {
+    invoke: () => ({ status: 2, stderr: 'fixture generation refusal' }),
+    preview: () => { throw new Error('ordinary fallback must never run'); }
+  }), /fixture generation refusal/);
+  const ordinary = previewScopedHandoff(scoped, null, base, {
+    invoke: () => { throw new Error('no-input preview must not generate a receipt'); },
+    preview: args => { nodeAssert.deepEqual(args, [...scoped, '--plan']); return good; }
+  });
+  nodeAssert.equal(ordinary.digest, undefined);
+
+  for (const args of [
+    ['--profile', 'fast'], ['--profile', 'affected', '--final'],
+    ['--dex-impact', missingImpact, '--dex-impact-sha256', 'c'.repeat(64)]
+  ]) {
+    const refusal = spawnSync(process.execPath, [RUNNER, '--plan', '--dex-impact-scorecards', ...pair, ...args], {
+      cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 30_000
+    });
+    nodeAssert.equal(refusal.status, 2);
+    nodeAssert.match(refusal.stderr, /requires affected handoff without --final or explicit DEX impact/);
+    nodeAssert.doesNotMatch(refusal.stdout, /AFFECTED |DEX IMPACT SHA256/);
+  }
+}
+
+testGeneratedImpact().then(
+  () => console.log('EVEOS_CHAT_HANDOFF_SMOKE_OK'),
+  error => { console.error(error); process.exitCode = 1; }
+);
