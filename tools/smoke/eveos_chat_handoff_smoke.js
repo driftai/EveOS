@@ -2,6 +2,8 @@
 'use strict';
 
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { existsSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -54,6 +56,19 @@ for (const [args, profile, command] of [
     assert(lines.some(line => line.startsWith('AFFECTED ')), 'affected handoff preview lost its selected gates');
     assert(lines.some(line => /^BASE [0-9a-f]{40}$/i.test(line)), 'affected handoff preview lost its exact base SHA');
   }
+}
+
+const missingImpact = 'missing impact ' + randomUUID() + '.json';
+assert(!existsSync(path.join(ROOT, missingImpact)), 'missing-impact control must not exist');
+for (const [args, diagnostic] of [
+  [['--dex-impact', missingImpact], 'together with a 64-hex'],
+  [['--dex-impact', missingImpact, '--dex-impact-sha256', 'a'.repeat(64)], missingImpact]
+]) {
+  const preview = spawnSync(process.execPath, [RUNNER, '--plan', '--base', 'HEAD', ...args], {
+    cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 30_000
+  });
+  assert(preview.status === 2 && preview.stderr.includes(diagnostic),
+    'affected plan must reject incomplete DEX inputs and forward an exact receipt path to its native verifier');
 }
 
 console.log('EVEOS_CHAT_HANDOFF_SMOKE_OK');

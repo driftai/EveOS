@@ -43,6 +43,7 @@ function run(command, args, options = {}) {
     cwd: ROOT,
     encoding: 'utf8',
     windowsHide: true,
+    windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
     timeout: options.timeout ?? DEFAULT_TIMEOUT_MS,
     maxBuffer: MAX_CAPTURE_CHARS,
     env: options.env || process.env
@@ -175,7 +176,7 @@ function npmCommand(script, env, timeout, args = []) {
   const command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const npmArgs = ['run', '--silent', script, ...args];
   return run(command, process.platform === 'win32' ? ['/d', '/s', '/c', `npm ${npmArgs.join(' ')}`] : npmArgs,
-    { env, timeout });
+    { env, timeout, windowsVerbatimArguments: process.platform === 'win32' && args.includes('--dex-impact') });
 }
 
 function relevantFailureLines(output) {
@@ -264,11 +265,40 @@ function buildPlan(args, scripts) {
   return { profile, plan: deduped };
 }
 
+function dexImpactArgs(args, scoped) {
+  const flags = ['--dex-impact', '--dex-impact-sha256'];
+  const values = new Map();
+  for (let i = 0; i < args.length; i++) {
+    const [flag, value] = args[i].split(/=(.*)/s);
+    if (!flags.includes(flag)) continue;
+    const supplied = value ?? args[++i];
+    if (values.has(flag) || !supplied || supplied.startsWith('-')) {
+      throw new Error('Provide each DEX impact option exactly once with a value.');
+    }
+    values.set(flag, supplied);
+  }
+  if (!values.size) return [];
+  if (!scoped || args.includes('--final')) {
+    throw new Error('DEX impact inputs require affected handoff without --final.');
+  }
+  const [receipt, pin] = flags.map(flag => values.get(flag));
+  if (!receipt || !/^[0-9a-f]{64}$/i.test(pin || '')) {
+    throw new Error('Provide --dex-impact together with a 64-hex --dex-impact-sha256 digest.');
+  }
+  // npmCommand uses cmd.exe on Windows. The new path must be a literal, not shell syntax.
+  if (process.platform === 'win32' && (!/^[A-Za-z0-9_./\\: -]+$/.test(receipt) || receipt.endsWith('\\'))) {
+    throw new Error('Use a supported literal Windows path for the DEX impact receipt.');
+  }
+  const pathArg = process.platform === 'win32' ? '"' + receipt + '"' : receipt;
+  return [flags[0], pathArg, flags[1], pin.toLowerCase()];
+}
+
 function main() {
   const args = process.argv.slice(2);
   const scripts = packageScripts();
   const { profile, plan } = buildPlan(args, scripts);
   const scoped = profile === 'affected';
+  const impactArgs = dexImpactArgs(args, scoped);
   const compareCurrentBranch = scoped || (plan.length === 1 && plan[0] === 'verify');
   let base = argValue(args, '--base', '');
   const verbose = args.includes('--verbose') || args.includes('-v');
@@ -286,7 +316,7 @@ function main() {
     run('git', ['merge-base', '--is-ancestor', scopeOrigin.head, 'HEAD'], {timeout: 60_000}).status === 0);
   const environment = environmentSnapshot(base, fetchResult);
   if (scopeOrigin) environment.scopeOrigin = scopeOrigin;
-  const scopedArgs = ['--', '--base', base, ...(args.includes('--fresh') ? ['--fresh'] : [])];
+  const scopedArgs = ['--', '--base', base, ...(args.includes('--fresh') ? ['--fresh'] : []), ...impactArgs];
 
   if (planOnly) {
     console.log('EVEOS CHAT HANDOFF PLAN');
