@@ -339,7 +339,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         add('audioflix-provider-capture', 'smoke:audioflix-provider-capture', ('audioflix-runtime', 'playwright'), 'browser-owned')
     if spotify_edge or spotify_other:
         add('audioflix-playback-policy', 'smoke:audioflix-playback-policy', ('audioflix-runtime', 'playwright'), 'browser-owned')
-    if spotify_other:
+    if spotify_other or 'tools/smoke/helpers/quiet_child_suite.js' in lowered:
         add('audioflix-spotify-managed', 'smoke:audioflix-spotify-managed', ('audioflix-runtime', 'playwright'), 'browser-owned')
     if shared_playback or unknown_audio:
         add('audioflix-playback', 'smoke:audioflix-playback', ('audioflix-runtime', 'playwright'), 'browser-owned')
@@ -384,7 +384,6 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
                                     'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 
-
 def validate_affected_selection(gate, npm):
     nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
     transport = 'tools/dex/test_markdown_renderer_transport.py'
@@ -405,6 +404,7 @@ def validate_affected_selection(gate, npm):
          ['guardrails', 'audioflix-playback-policy', 'audioflix-mode-requirements', 'spotify-mode-handoff']),
         (['js/modules/features/audioflix/audioflix.queue.completion.js', 'server_modules/audioflix_spotify_edge_session.py'],
          ['guardrails', 'audioflix-playback', 'audioflix-mode-requirements', 'spotify-mode-handoff']),
+        (['tools/smoke/helpers/quiet_child_suite.js'], ['fast', 'audioflix-spotify-managed']),
         (['server_modules/watchfusion_control.py'], ['guardrails', 'watchfusion']),
         (['tools/WatchFusion/public/playback-sync.js'], ['guardrails', 'watchfusion-sync']),
         (['tools/WatchFusion/public/playback-sync.js', 'tools/WatchFusion/src/server/room-routes.js'],
