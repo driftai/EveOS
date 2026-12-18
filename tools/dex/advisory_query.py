@@ -428,7 +428,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
                           nativeManifestVmContinuity=manifest_vm_use_continuity(earlier,current),
                           namedFixtureCaseContinuity=named_fixture_case_continuity(earlier,current), writtenBootRegistrationContinuity=boot_delta,
                           historicalBrowserFixtures=historical_browser_fixtures(repo,earlier,current,prior_fixture,presence),
-                          contextContinuity=context_review(earlier.context_view,current.context_view,()),
+                          contextContinuity=context_review(earlier.context_view,current.context_view,revised | verified.keys()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
                           sourceResponsibilityContinuity=responsibilities,
                           independentReviewContinuity=reviews,independentAdverseContinuity=adverse_continuity_view(reviews),

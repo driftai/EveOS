@@ -38,6 +38,14 @@ interpret missing registration evidence as a removed dependency. The comparison
 also shows context role continuity separately from the general reassessment
 queue; a named context review does not authorize qualification or admission.
 
+In `compare-advisory`, `contextContinuity` also notifies functional contexts
+when a retained member changes path, revision, mode, category or subsystem.
+A verified linear or bounded merge replay bound to the exact predecessor
+can reopen context review even if the member returned to its previous bytes.
+These notifications do not expand the cell reassessment queue or carry results.
+Run `py -3.12 -B -m unittest discover -s tools/dex -p test_context_continuity.py -q`
+from the repository root to check revision, restoration and stale-pin behavior.
+
 Context review uses old AND new memberships and parent links, handles cycles,
 and keeps review candidates distinct from mandatory reassessment. When an
 effectively retained cell changes direct role or becomes inherited-only, review
