@@ -369,7 +369,7 @@ def written_cli_vitality_subjects(row, source, view, blob_sizes, observation, li
     dispatch=dex_cli_dispatches(read(cli),path.stem)
     if not dispatch:
         return {},()
-    anchors={cli,'tools/dex/python_assertion_bindings.py','tools/dex/relationships.py',
+    anchors={cli,'tools/dex/python_assertion_names.py','tools/dex/python_assertion_bindings.py','tools/dex/relationships.py',
              'tools/dex/documentation_observations.py','tools/dex/named_unittest_evidence.py','tools/dex/named_case_evidence.py'}
     for owner in sorted(anchors):
         source.verify_policy(owner)

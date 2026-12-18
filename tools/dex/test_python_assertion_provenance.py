@@ -173,6 +173,38 @@ class WrittenProvenanceBoundaries(unittest.TestCase):
         self.assertFalse(observe('try:', '    value = decode()', 'finally:', '    self.assertEqual(value, 1)')[0])
         self.assertEqual([n.lineno for n in observe('try:', '    return', 'finally:', '    problem = Missing', guard)[1]], [10])
 
+    def test_method_builtin_exception_imports_require_a_unique_specific_binding(self):
+        from flow_evidence import written_target_assertions
+        def observe(binding, name='Missing', tail=''):
+            source = ('import unittest\nfrom owner import decode\nclass Cases(unittest.TestCase):\n'
+                      '    def test_case(self):\n        '+binding.replace('\n','\n        ')+
+                      f'\n        self.assertRaises({name}, decode)\n'+tail)
+            return written_target_assertions(b'def decode(): ...\n', source.encode(), 'owner')
+
+        direct = 'from builtins import IndexError as Missing'
+        module = 'import builtins as errors'
+        self.assertTrue(observe(direct))
+        self.assertTrue(observe(module, 'errors.OverflowError'))
+        for binding in ('from builtins import Exception as Missing', 'from .builtins import IndexError as Missing',
+                        'from custom import IndexError as Missing', direct+'\nMissing = Exception',
+                        direct+'\n'+direct, 'if self.flag:\n    '+direct, 'global Missing\n'+direct,
+                        'pass', 'print(Missing)\n'+direct):
+            with self.subTest(binding=binding):
+                self.assertFalse(observe(binding))
+        self.assertFalse(observe(module, 'errors.BaseException'))
+        self.assertFalse(observe('import custom as errors', 'errors.OverflowError'))
+        self.assertFalse(observe(module+'\nerrors = other', 'errors.OverflowError'))
+        self.assertFalse(observe(direct, tail='    def mutate(self): other.IndexError = Exception\n'))
+
+        for writer in ('builtins.setattr(builtins, "IndexError", Exception)',
+                       'builtins.__setattr__("IndexError", Exception)',
+                       'getattr(builtins, "setattr")(builtins, "IndexError", Exception)',
+                       'builtins.delattr(builtins, "IndexError")'):
+            with self.subTest(writer=writer):
+                tail = '    def mutate(self): import builtins; '+writer+'\n'
+                self.assertFalse(observe(direct, tail=tail))
+                self.assertFalse(observe(module, 'errors.IndexError', tail))
+
     def test_tuple_binding_uses_the_same_dynamic_execution_fence(self):
         from flow_evidence import written_target_assertions
 

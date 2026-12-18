@@ -118,7 +118,7 @@ def written_test_vitality_subjects(row, source, view, blob_sizes, observation, *
     if (path.suffix!='.py' or not hasattr(source,'arguments') or not hasattr(view,'relationship_rows')
             or blob_sizes.get(str(path),262145)>262144):
         return {},()
-    anchors=('tools/dex/clause_evidence.py','tools/dex/advisory_source.py','tools/dex/relationships.py','tools/dex/flow_evidence.py','tools/dex/unittest_observations.py','tools/dex/python_assertion_bindings.py')
+    anchors=('tools/dex/clause_evidence.py','tools/dex/advisory_source.py','tools/dex/relationships.py','tools/dex/flow_evidence.py','tools/dex/unittest_observations.py','tools/dex/python_assertion_bindings.py','tools/dex/python_assertion_names.py')
     exact=source.exact
     original=exact.get(str(path),{})
     if (original.get('mode') not in ('100644','100755') or original.get('oid')!=row.get('revision')

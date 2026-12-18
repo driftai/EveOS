@@ -67,7 +67,9 @@ on each reaching arm. A direct return or raise ends that arm. A second
 simple call with constant arguments can preserve an earlier whole reference,
 without promising unchanged contents. Unhandled statements end the trail.
 Built-in exception imports can use explicit aliases or a bound builtins
-module. Tuples receive no specific credit. The readout emits positive links
+module. Within a method, a direct single-name builtins import starts
+a new trail only for an unobscured binding. Conditional imports and
+rebindings receive no import credit. Tuples receive no specific credit. The readout emits positive links
 only. Absence cannot distinguish a proven overwrite from missing evidence.
 
 The Python reader isolates sibling method locals, resolves direct module

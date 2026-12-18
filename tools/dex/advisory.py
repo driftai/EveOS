@@ -15,7 +15,7 @@ from runtime_statement_evidence import verify_receipts
 SCHEMA='eveos.dex.advisory.v1'
 METHODS=('advisory.py','assessment.py','advisory_health.py','advisory_source.py','awareness.py','js_ast_sensor.cjs','js_measurement.py',
          'markdown_fragments.py','clause_evidence.py','governed_subjects.py',
-         'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
+         'flow_sensor.cjs','flow_evidence.py','unittest_observations.py','python_assertion_bindings.py','python_assertion_names.py','review_pack_measurement.py','relationships.py','structural_measurement.py',
          'scorecard.py','asset_discovery.py','advisory_query.py','advisory_search.py','invalidation.py','interconnectivity.py',
          'advisory_candidates.py','advisory_js_inventory.py','advisory_callable_sites.py','advisory_loader_routes.py','js_callable_analysis.cjs',
          'advisory_test_vitality.py','named_case_evidence.py','named_unittest_evidence.py','qualification_evidence.py','qualification_log_evidence.py','qualification_observations.json','role_obligations.py','manifest_observations.py','snapshot.py','cohort_populations.py')

@@ -1,77 +1,13 @@
 """Bounded lexical provenance for written unittest assertions. Never executes input."""
 import ast
-import copy
 from collections import defaultdict
 from relationships import python_binding_obscured
-from unittest_observations import exception_identity, written_rejection_operand
+from unittest_observations import written_rejection_operand
+from python_assertion_names import method_scope, module_names
 
 
-def _module_scope(tree):
-    # Keep module declarations and imports. Only bodies of ordinary top-level
-    # definitions are separate lexical scopes. Defaults and decorators still run.
-    body = []
-    for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            stmt = copy.copy(stmt)
-            stmt.body = []
-        body.append(stmt)
-    module = ast.Module(body=body, type_ignores=[])
-    return module
-
-
-def method_scope(tree):
-    """Ignore sibling locals while preserving module-wide writes."""
-    return tree if any(isinstance(n,ast.Global) for n in ast.walk(tree)) else _module_scope(tree)
-
-
-def _module_names(tree, target):
-    """Cache module-level exception identities independently of sibling method locals."""
-    masked = set()
-    writes = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Global):
-            masked.update(node.names)
-        elif isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load):
-            writes.add(node.attr)
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-              and node.func.id in {'setattr', 'delattr'} and len(node.args) > 1
-              and isinstance(node.args[1], ast.Constant)):
-            writes.add(node.args[1].value)
-    module = _module_scope(tree)
-    origins = {}
-    for stmt in tree.body:
-        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-            for alias in stmt.names:
-                origins[alias.asname or alias.name.split('.')[0]] = (stmt, alias.name)
-    cache = {}
-
-    def lookup(name, line):
-        local, dot, attr = name.partition('.')
-        origin, symbol = origins.get(local, (None, local))
-        if local in masked or origin and origin.lineno >= line:
-            return None
-        if name not in cache:
-            if (not dot and isinstance(origin, ast.Import) and symbol == 'builtins'
-                    and sum((a.asname or a.name.split('.')[0]) == local for a in origin.names) == 1
-                    and not python_binding_obscured(module, local, origin)):
-                cache[name] = ('module', local)
-            elif (not dot and isinstance(origin, ast.ImportFrom) and not origin.level
-                  and origin.module == target and not python_binding_obscured(module,local,origin)):
-                # Preserve the import spelling. The relationship owner revalidates
-                # source, import identity and target scope at the actual call site.
-                cache[name] = ('symbol', local)
-            elif ((attr or symbol) not in writes
-                  and exception_identity(module, name, line) == 'SPECIFIC'):
-                cache[name] = ('exception', attr or symbol)
-            elif not dot and symbol in ('Exception','BaseException') and exception_identity(module,name,line)=='BROAD':
-                cache[name] = ('broad',symbol)
-            else:
-                cache[name] = None
-        return cache[name]
-    return lookup
-
-
-def _method_bindings(method, lookup, operands, guards, aliases):
+def _method_bindings(method, names, operands, guards, aliases):
+    lookup, imported, member = names
     external = {name for node in method.body if isinstance(node, (ast.Global, ast.Nonlocal))
                 for name in node.names}
     # A dormant nested nonlocal declaration is not a write. Invoking a
@@ -92,6 +28,8 @@ def _method_bindings(method, lookup, operands, guards, aliases):
         value = read(local, line, env)
         if not dot:
             return value
+        if value and value[0] == 'local_module':
+            return member(method, value[1], attr, line)
         if value and value[0] == 'module':
             return lookup(value[1]+'.'+attr, line)
         return None
@@ -182,6 +120,8 @@ def _method_bindings(method, lookup, operands, guards, aliases):
                 env[target.id] = bound
                 previous = value
                 continue
+            elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                env = imported(method, stmt, external)
             elif isinstance(stmt, ast.Try):
                 normal = walk(stmt.body, env.copy(), depth+1)
                 # Exceptions may arise before any assignment. Keep the normal
@@ -242,13 +182,13 @@ def _result_operand(actual, stmt, env, previous, operands):
 
 def written_bindings(tree, cases, target):
     operands, guards = defaultdict(list), set()
-    lookup = _module_names(tree,target)
+    names = module_names(tree,target)
     aliases = {}
     for cls in tree.body:
         if isinstance(cls, ast.ClassDef):
             for method in cls.body:
                 if isinstance(method, ast.FunctionDef) and f'{cls.name}.{method.name}' in cases:
-                    _method_bindings(method, lookup, operands, guards, aliases)
+                    _method_bindings(method, names, operands, guards, aliases)
     return operands, guards, aliases
 
 def _expr(node, shape):
