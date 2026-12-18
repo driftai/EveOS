@@ -31,4 +31,52 @@ def main():
     print(summary['status'],json.dumps(summary,sort_keys=True))
 
 
+
+
+def registered_tool_context_review(earlier, current, changed_ids):
+    """Compare exact command registrations and direct imports, as review hints only."""
+    from role_obligations import command_roles, recorded_registration_roles
+    from snapshot import snapshot
+
+    def bindings(view):
+        recorded = recorded_registration_roles(view)
+        if recorded is None:
+            return None
+        commit,tree,entries = snapshot(view.repo,view.commit)
+        if (commit,tree)!=(view.commit,view.tree):
+            return None
+        authored,_ = command_roles(view.repo,entries,view.graph)
+        if recorded != authored:
+            return None
+        objects = {e.path:(e.mode,e.oid) for e in entries if e.kind=='blob'}
+        def tool(cell):
+            row = view.rows.get(cell)
+            return bool(row and row['path'].startswith('tools/') and row.get('mode') in ('100644','100755')
+                        and objects.get(row['path'])==(row['mode'],row['revision']))
+        roots = {}
+        for role in authored:
+            if role['runtime']=='node' and tool(role['targetId']):
+                roots.setdefault(role['targetId'],set()).add(role['script'])
+        return {(script,e['source'],e['target']) for e in view.graph['edges']
+                if e['kind']=='js-module-candidate' and e['source']!=e['target']
+                and e['source'] in roots and tool(e['target'])
+                for script in roots[e['source']]}
+
+    result = dict(state='REGISTERED_TOOL_CONTEXT_UNAVAILABLE', reviewCount=0, reviewContexts=[],
+                  reviewContextsTruncated=False, workspaceMembershipInferred=False,
+                  executionInferred=False, wholeAssessmentCarried=False)
+    analyzer = earlier.graph.get('analyzerIdentity')
+    if not analyzer or current.graph.get('analyzerIdentity')!=analyzer:
+        return result
+    old,new = bindings(earlier),bindings(current)
+    if old is None or new is None:
+        return result
+    changed=set(changed_ids)
+    reviews=[dict(script=s,root=(current.rows.get(r) or earlier.rows[r])['path'],
+                  dependency=(current.rows.get(d) or earlier.rows[d])['path'],
+                  prior=(s,r,d) in old,current=(s,r,d) in new)
+             for s,r,d in sorted(old|new) if r in changed or d in changed or ((s,r,d) in old)!=((s,r,d) in new)]
+    return dict(result,state='REGISTERED_TOOL_REVIEW_REQUIRED' if reviews else 'NO_DETECTED_REGISTERED_TOOL_CHANGE',
+                reviewCount=len(reviews),reviewContexts=reviews[:100],reviewContextsTruncated=len(reviews)>100)
+
 if __name__=='__main__':main()

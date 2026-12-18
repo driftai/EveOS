@@ -360,6 +360,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
     from advisory_health import (adverse_continuity_view, independent_review_continuity, independent_review_impact_reasons,
                                  merge_review_reassessments, retain_pending_independent_reviews)
     from asset_discovery import boot_registration_reassessments, written_boot_registration_continuity
+    from context_assessment import registered_tool_context_review
     from browser_execution_evidence import historical_browser_fixtures
     from clause_evidence import measurement_coverage_comparison
     responsibilities=compare_source_responsibilities(repo,earlier,current)
@@ -430,6 +431,7 @@ def compare(repo, earlier, current, *, prior_fixture=None):
                           historicalBrowserFixtures=historical_browser_fixtures(repo,earlier,current,prior_fixture,presence),
                           contextContinuity=context_review(earlier.context_view,current.context_view,revised | verified.keys()),
                           registeredFixtureContextContinuity=registered_fixture_context_changes(earlier,current),
+                          registeredToolContextReview=registered_tool_context_review(earlier,current,revised | verified.keys()),
                           sourceResponsibilityContinuity=responsibilities,
                           independentReviewContinuity=reviews,independentAdverseContinuity=adverse_continuity_view(reviews),
                           semanticReuseApproved=0)
