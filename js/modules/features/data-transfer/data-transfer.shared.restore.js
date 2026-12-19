@@ -222,7 +222,6 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     const detachedStageLeases = new WeakMap(), detachedCoreSlot = 'eve.modular.selection.core.v1';
-    const detachedCoreKeys = new Set(['eveV22Data','eveLibraryData','eveLibraryConnections']);
     function claimDetachedCoreStage(key, value, accept, options) {
         const entry = detachedStageLeases.get(options?.detachedStage);
         if (!entry || entry.claimed || !entry.current() || key !== detachedCoreSlot
@@ -236,9 +235,11 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     async function stageHeldCanonicalPreparedRestore(choice) {
         const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
         const db = window.IDBStore, runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
-        const sync = window.EveDataStore?._modularSync, state = sync?.state, locks = window.navigator?.locks;
+        const root = window.EveDataStore, sync = root?._modularSync, state = sync?.state, locks = window.navigator?.locks;
+        const native = root?._nativeReservation, supported = native?.supportedDetachedCoreStage;
         if (choice?.decision !== 'stage-detached-idb-owners' || choice.confirmed !== true || typeof wire !== 'function'
-            || typeof locks?.request !== 'function' || !state || state.transactionBusy || !Array.isArray(choice.changedKeys))
+            || typeof locks?.request !== 'function' || typeof supported !== 'function'
+            || !state || state.transactionBusy || !Array.isArray(choice.changedKeys))
             return held('detached-stage-authority-required');
         let sealed, retained;
         try { sealed = wire(choice); } catch { return held('detached-stage-authority-required'); }
@@ -248,14 +249,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 if (!lock || (window.__eveCoreStartupHold && window.__eveCoreStartupHold.reason !== 'restore-prepared')) return held('detached-stage-owner-held');
                 const plan = await captureHeldCanonicalPreparedRestore(choice.id);
                 const observed = plan.observation;
-                if (!observed?.ok || !observed.changedKeys.length || observed.changedKeys.some(key => !detachedCoreKeys.has(key))
+                if (!observed?.ok || !observed.changedKeys.length || !supported(observed.changedKeys,plan.predecessor,plan.projected,wire)
                     || ['generation','sourceSha256','targetSha256','predecessorProjectionSha256','projectionSha256']
                         .some(key => choice[key] !== observed[key]) || wire(choice.changedKeys) !== wire(observed.changedKeys))
                     return held(plan.reason || 'detached-stage-scope-held');
                 const {pending,predecessor,projected} = plan, changed = observed.changedKeys;
                 const journal = 'eve.modular.transaction.pending.v1';
                 const current = () => window.navigator?.locks === locks && sync.state === state && state.transactionBusy
-                    && window.IDBStore === db && wire(choice) === sealed && plan.current();
+                    && window.IDBStore === db && window.EveDataStore === root && root._nativeReservation === native
+                    && native.supportedDetachedCoreStage === supported && wire(choice) === sealed && plan.current();
                 const {chars:ignored,...recordFields} = pending;
                 const journalWire = wire({schema:1,...recordFields});
                 const exact = (value,expected) => { try { return wire(value) === expected; } catch { return false; } };

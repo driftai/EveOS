@@ -317,17 +317,58 @@
         return result.ok && current() && (advanceKnowledge ? result.knowledgeStaged === true : result.coreState === 'destination-core-staged') ? result : result.ok ? held : result;
     }
 
+    const detachedFolderKey = 'eveV22BookmarkFolders';
+    // Hold projection scope, not a writer capability. Both stage and cold evidence use it.
+    function supportedDetachedCoreStage(changed, before, after, wire) {
+        if (changed.every(key => ['eveV22Data','eveLibraryData','eveLibraryConnections'].includes(key))) return true;
+        if (changed.length !== 1 || changed[0] !== detachedFolderKey) return false;
+        const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+        const fields = (value, expected) => record(value) && Object.keys(value).sort().join(',') === expected;
+        const name = value => typeof value === 'string' && value !== '' && value === value.trim();
+        const canonicalTree = tree => fields(tree,'nodes,settings') && Array.isArray(tree.nodes)
+            && fields(tree.settings,'clickBehaviorMode') && typeof tree.settings.clickBehaviorMode === 'string'
+            && new Set(tree.nodes.map(node => node?.id)).size === tree.nodes.length
+            && tree.nodes.every(node => fields(node,'clickBehaviorMode,createdAt,id,name,order,parentId,taskMode,updatedAt')
+                && name(node.id) && name(node.name) && Number.isSafeInteger(node.order)
+                && (node.parentId === null || name(node.parentId))
+                && ['clickBehaviorMode','createdAt','taskMode','updatedAt'].every(key => typeof node[key] === 'string'));
+        const a = before[detachedFolderKey], b = after[detachedFolderKey];
+        if (!record(a) || !record(b) || wire(Object.keys(a).sort()) !== wire(Object.keys(b).sort())) return false;
+        const scopes = Object.keys(a).filter(key => wire(a[key]) !== wire(b[key]));
+        if (scopes.length !== 1) return false;
+        const [scope] = scopes, cut = scope.indexOf('::'), workspace = scope.slice(0,cut), card = scope.slice(cut+2);
+        const source = a[scope], target = b[scope], library = before.eveLibraryData, roots = before.eveV22Config?.workspaces;
+        if (cut < 1 || scope.lastIndexOf('::') !== cut || !name(workspace) || !name(card) || !record(library)
+            || !Object.hasOwn(library,scope) || !Array.isArray(library[scope]?.entries) || !Array.isArray(roots)
+            || !canonicalTree(source) || !canonicalTree(target) || source.nodes.length !== target.nodes.length
+            || wire(source.settings) !== wire(target.settings)) return false;
+        const pending = [...roots], seen = new Set();
+        while (pending.length) {
+            const row = pending.pop();
+            if (!name(row?.id) || seen.has(row.id) || (row.subTabs !== undefined && !Array.isArray(row.subTabs))) return false;
+            seen.add(row.id); for (const child of row.subTabs || []) pending.push(child);
+        }
+        if (!seen.has(workspace)) return false;
+        let renamed = 0;
+        return source.nodes.every((node,i) => {
+            const next = target.nodes[i];
+            if (node.name !== next.name) renamed++;
+            return wire({...node,name:next.name}) === wire(next);
+        }) && renamed === 1;
+    }
+
     // Observe an exact supported IDB-only stage. This cannot hydrate, resume,
     // roll back, or establish exclusion of older nonparticipating raw clients.
     async function inspectDetachedCoreStage(id) {
         const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false,rollbackAuthorized:false});
         const db = window.IDBStore, sync = ns._modularSync, store = ns.Store, runtime = window.EveStorageRuntime;
-        const keys = runtime?.reviewedOwnerKeys, wire = runtime?.ownerWire, request = sync?.requestJson;
+        const keys = runtime?.reviewedOwnerKeys, wire = runtime?.ownerWire, request = sync?.requestJson, owner = ns._nativeReservation;
         const journal = 'eve.modular.transaction.pending.v1', slot = 'eve.modular.selection.core.v1';
         const blockers = ['prepare','knowledge','audio','terminal','admission'].map(k=>'eve.modular.selection.'+k+'.v1');
         const history = window.EveIndexedDbSelectionPromotion?.admissionHistoryRange?.();
         const current = () => window.IDBStore === db && window.EveStorageRuntime === runtime && ns._modularSync === sync
-            && ns.Store === store && sync.requestJson === request;
+            && ns.Store === store && sync.requestJson === request && ns._nativeReservation === owner
+            && owner?.supportedDetachedCoreStage === supportedDetachedCoreStage;
         const boundariesClear = async () => (await Promise.all([...blockers,history].map(key=>db.hasKey(key)))).every(present=>present===false);
         try {
             if (!/^[a-f0-9]{32}$/.test(id ?? '') || typeof wire !== 'function' || keys?.length !== 7 || !history || !await boundariesClear())
@@ -340,8 +381,7 @@
                 || !sync.validateDetachedRestoreBinding(record.detached) || wire(stage.detached) !== wire(record.detached)
                 || !await sync.verifyDetachedRestoreWire(record)) return held('detached-stage-proof-held');
             const proof = record.detached, changed = proof.changedKeys;
-            if (changed.some(key=>!['eveV22Data','eveLibraryData','eveLibraryConnections'].includes(key))
-                || wire(Object.keys(stage.predecessor).sort()) !== wire(changed)
+            if (wire(Object.keys(stage.predecessor).sort()) !== wire(changed)
                 || keys.some(key=>snapshot['core_'+key]?.present!==true)) return held('detached-stage-extent-held');
             const physical = Object.fromEntries(keys.map(key=>[key,snapshot['core_'+key].value]));
             const predecessor = {...physical,...stage.predecessor};
@@ -349,7 +389,8 @@
             const projected = store.previewReviewedNativeCoreProjection(target,audio,predecessor);
             const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
                 new TextEncoder().encode(wire(value)))), n=>n.toString(16).padStart(2,'0')).join('');
-            if (!projected || await digest(predecessor)!==proof.predecessorProjectionSha256 || await digest(projected)!==proof.projectionSha256
+            if (!projected || !supportedDetachedCoreStage(changed,predecessor,projected,wire)) return held('detached-stage-extent-held');
+            if (await digest(predecessor)!==proof.predecessorProjectionSha256 || await digest(projected)!==proof.projectionSha256
                 || wire(projected)!==wire(physical) || wire(keys.filter(key=>wire(predecessor[key])!==wire(physical[key])).sort())!==wire(changed))
                 return held('detached-stage-physical-drift');
             const unchangedLocal = async () => await boundariesClear()
@@ -395,5 +436,5 @@
         return preview(Object.freeze({ ...options }), terminal ? 'native-terminal-inspect' : 'native-audio');
     }
 
-    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, reconcileColdCore, inspectDetachedCoreStage, dispatchReviewedNativeAction });
+    ns._nativeReservation = Object.freeze({ strictWire, recoverySlot, recoveryLimit, describeMirror, captureReservationRecovery, captureAuthority, inspect, advanceAudio, reconcileColdCore, inspectDetachedCoreStage, supportedDetachedCoreStage, dispatchReviewedNativeAction });
 })();
