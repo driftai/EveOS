@@ -138,9 +138,25 @@ class CheckoutDiscovery(unittest.TestCase):
             self.write(second, '// changed second')
             self.commit()
             change = self.lookup('compare-advisory', '--prior-ref',prior)
-            self.assertEqual(change['watchFusionBundle']['items'], [dict(path=second,ordinal=2)])
+            bundle = change['watchFusionBundle']
+            self.assertEqual(bundle['items'], [dict(path=second,ordinal=2,pathChanged=True)])
+            self.assertEqual(bundle['selection'], 'CHANGED_CURRENT_INPUT_PATHS')
+            self.assertEqual(bundle['changedDeclaredInputPathCount'], 1)
             self.assertEqual(change['qualification'],'NOT_ASSESSED')
             self.assertFalse(change['evidenceCarried'])
+
+            # An owner edit can reorder inputs without changing their file bytes.
+            # The full current declaration must not imply every listed path changed.
+            self.write(owner, start+b+a+end)
+            self.commit()
+            change = self.lookup('compare-advisory', '--prior-ref',prior,'--limit','1')
+            bundle = change['watchFusionBundle']
+            self.assertEqual(bundle['selection'], 'FULL_CURRENT_DECLARATION')
+            self.assertEqual(bundle['items'], [dict(path=second,ordinal=1,pathChanged=True)])
+            self.assertEqual((bundle['declaredInputCount'],bundle['changedDeclaredInputPathCount'],
+                              bundle['omitted']), (2,1,1))
+            change = self.lookup('compare-advisory', '--prior-ref',prior)
+            self.assertEqual(change['watchFusionBundle']['items'][1],dict(path=first,ordinal=2,pathChanged=False))
 
     def test_benchmark_and_search_share_bounded_mentions_without_ownership(self):
         self.write('transport.js', "const action = 'opensearch'; const resource = 'articles';")

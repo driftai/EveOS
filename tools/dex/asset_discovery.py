@@ -75,14 +75,22 @@ def watchfusion_bundle_advice(repo, rows, limit, *, owner=None, changed=None):
     if names is None:
         return {}
     indexed = list(enumerate(names, 1))
+    selection = 'FULL_CURRENT_DECLARATION'
     if changed is not None and _WATCHFUSION_BUNDLE_OWNER not in changed:
         indexed = [(index, path) for index, path in indexed if path in changed]
+        selection = 'CHANGED_CURRENT_INPUT_PATHS'
     if not indexed:
         return {}
+    items = [dict(ordinal=i,path=p) for i,p in indexed[:limit]]
+    comparison = {}
+    if changed is not None:
+        comparison['changedDeclaredInputPathCount'] = sum(path in changed for path in names)
+        for item in items:
+            item['pathChanged'] = item['path'] in changed
     return dict(watchFusionBundle=dict(
         owner=_WATCHFUSION_BUNDLE_OWNER, basis='DECLARED_CLIENT_INPUTS_ONLY', execution='NOT_ESTABLISHED',
-        declaredInputCount=len(names), items=[dict(ordinal=i,path=p) for i,p in indexed[:limit]],
-        omitted=max(0,len(indexed)-limit)))
+        selection=selection, declaredInputCount=len(names), items=items,
+        omitted=max(0,len(indexed)-limit), **comparison))
 
 
 def clean(value):
