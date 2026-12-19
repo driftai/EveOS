@@ -7,6 +7,7 @@ import concurrent.futures
 import contextlib
 import datetime
 from functools import partial
+import hashlib
 import io
 import json
 import os
@@ -20,6 +21,7 @@ import time
 from eveos_qualification_manifest import gate_specs, seal_source_report, source_fingerprint, validate_manifest
 from eveos_affected_selection import build_affected_plan, changed_files, validate_affected_selection
 from eveos_affected_passes import AffectedPasses
+from eveos_qualification_owned_reports import child_environment, owned_reports
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / 'data/runtime/smoke-results/timed-qualification'
@@ -119,29 +121,17 @@ class ProcessRegistry:
             except OSError: pass
 
 
-def nested_reports(started_epoch):
-    reports, root = [], ROOT / 'data/runtime/smoke-results'
-    for path in root.glob('**/latest.json') if root.exists() else []:
-        try:
-            if path.stat().st_mtime + .01 < started_epoch: continue
-            data = json.loads(path.read_text(encoding='utf-8'))
-            if data.get('schema') == 'eveos.quiet-child-suite.v1':
-                reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
-                                'totalSeconds': data.get('totalSeconds'), 'results': data.get('results', [])})
-        except (OSError, ValueError): pass
-    return reports
-
-
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], spec['argv']
-    started, started_epoch, cpu_before = time.monotonic(), time.time(), os.times()
+    started, cpu_before = time.monotonic(), os.times()
+    env, directory = child_environment(ROOT, evidence, label, fresh_nested)
     dest = evidence / f'{label}.log'; last_notice, warned = started, False
     if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
     with dest.open('wb') as log:
         try:
             process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                        shell=False, stdin=subprocess.DEVNULL,
-                                       env={**os.environ, 'EVEOS_REQUIRE_FRESH_SMOKES': '1'} if fresh_nested else None)
+                                       env=env)
         except OSError as error:
             log.write((str(error)+'\n').encode('utf-8', 'replace'))
             return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
@@ -160,7 +150,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
             exit_code = process.wait()
         finally: registry.discard(process)
     ended, cpu_after = time.monotonic(), os.times()
-    text = dest.read_text(encoding='utf-8', errors='replace')
+    raw = dest.read_bytes(); text = raw.decode('utf-8', errors='replace')
     status = 'PASS' if exit_code == 0 else 'FAIL'
     result = {'gate': label, 'status': status, 'seconds': round(ended-started, 2),
               'resources': spec.get('resources', []), 'category': spec.get('category'),
@@ -169,7 +159,7 @@ def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet
                   (cpu_after.children_user+cpu_after.children_system)-
                   (cpu_before.children_user+cpu_before.children_system), 3),
               'retryMentions': len(RETRY.findall(text)), 'timeoutMentions': len(TIMEOUT.findall(text)),
-              'nestedReports': nested_reports(started_epoch)}
+              'nestedReports': owned_reports(ROOT, directory), 'logSha256': hashlib.sha256(raw).hexdigest()}
     if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
     if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(text.splitlines()[-24:]))
     return result

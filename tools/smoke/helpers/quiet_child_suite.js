@@ -3,6 +3,34 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+
+function publishOwnedReport(root, destination, name, report) {
+    const timedRoot = path.join(root, 'data', 'runtime', 'smoke-results', 'timed-qualification');
+    const dir = path.resolve(destination);
+    const relative = path.relative(timedRoot, dir).split(path.sep);
+    let partial;
+    try {
+        if (relative.length !== 2 || relative[0] === '..' || path.isAbsolute(relative[0]) ||
+            !/^[a-z0-9-]+[.]child-reports$/.test(relative[1]) || !/^[a-z0-9-]{1,80}$/.test(name) ||
+            path.relative(path.dirname(dir), fs.realpathSync(path.dirname(dir))))
+            throw new Error('invalid timed evidence owner');
+        fs.mkdirSync(dir, { recursive: true });
+        if (path.relative(dir, fs.realpathSync(dir))) throw new Error('redirected timed evidence owner');
+        const finalName = path.join(dir, name + '-' + randomUUID() + '.json');
+        partial = finalName + '.pending';
+        fs.writeFileSync(partial, JSON.stringify(report, null, 2), { flag: 'wx' });
+        fs.renameSync(partial, finalName);
+        partial = undefined;
+    } catch {
+        // Timing is diagnostic: do not fail a suite or publish an ambiguous shared report.
+        console.warn('Timed child report unavailable: ' + name);
+    } finally {
+        if (partial) {
+            try { fs.rmSync(partial, { force: true }); } catch { /* best-effort owned scratch cleanup */ }
+        }
+    }
+}
 
 function createQuietChildSuite({ root, name, artifactDirectory }) {
     const verbose = process.argv.includes('--verbose');
@@ -44,7 +72,9 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
                 ...(ok ? {} : { stdout, stderr })
             }))
         };
-        fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
+        const owned = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+        if (owned !== undefined) publishOwnedReport(root, owned, name, report);
+        else fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
         return report;
     }
 
@@ -60,4 +90,4 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
         runPython: (relative, ...args) => run('python', relative, args), finish };
 }
 
-module.exports = { createQuietChildSuite };
+module.exports = { createQuietChildSuite, publishOwnedReport };

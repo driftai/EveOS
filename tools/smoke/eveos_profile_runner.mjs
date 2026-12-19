@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import quietChildSuite from './helpers/quiet_child_suite.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const RESULT_DIR = path.join(ROOT, 'data', 'runtime', 'smoke-results');
@@ -152,6 +153,7 @@ function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const args = windows ? ['/d', '/s', '/c', `npm run --silent ${name}`] : ['run', '--silent', name];
+  const started = process.hrtime.bigint();
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
@@ -160,7 +162,8 @@ function runScript(name, verbose) {
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
   if (verbose && output) process.stdout.write(output.endsWith('\n') ? output : `${output}\n`);
-  return { name, ok: result.status === 0, status: result.status, output, error: result.error?.message || '' };
+  const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+  return { name, ok: result.status === 0, status: result.status, seconds, output, error: result.error?.message || '' };
 }
 
 function writeFailure(profile, results) {
@@ -225,6 +228,15 @@ function main() {
   }
 
   const failed = results.filter((result) => !result.ok);
+  const destination = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+  if (destination !== undefined) {
+    const name = 'smoke-profile-' + profile;
+    const timings = results.map(({ name: id, seconds, status }) => ({ id, runtime: 'npm', seconds, exitCode: status }));
+    quietChildSuite.publishOwnedReport(ROOT, destination, name, {
+      schema: 'eveos.quiet-child-suite.v1', name, ok: failed.length === 0,
+      totalSeconds: timings.reduce((sum, row) => sum + row.seconds, 0), results: timings
+    });
+  }
   if (failed.length) {
     const diagnostic = writeFailure(profile, results);
     console.error(`EVEOS SMOKE: PASS ${results.length - failed.length} | FAIL ${failed.length} | PROFILE ${profile}`);
