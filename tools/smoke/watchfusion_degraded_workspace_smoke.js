@@ -53,6 +53,41 @@ function checkWorkspaceOrigin() {
 }
 checkWorkspaceOrigin();
 
+// The first canonical probe must get its intended cold/manual window without
+// defeating failure cooldown or attempting the same endpoint twice.
+async function checkCanonicalProbeWindow() {
+    const port = registry.ports.WATCHFUSION_PORT.port;
+    const host = 'http://127-0-0-1.sslip.io:' + port;
+    const local = 'http://127.0.0.1:' + port;
+    const attempts = [];
+    let duration = 0;
+    const window = { EveOSPortRegistry: { get: () => port }, addEventListener() {}, setInterval() {} };
+    vm.runInNewContext(sensor, {
+        window, URL, location: { protocol: 'file:' }, AbortController,
+        performance: { now: () => 0 }, clearTimeout() {},
+        setTimeout: (_, ms) => { duration = ms; return 1; },
+        fetch: async url => {
+            const origin = new URL(url).origin;
+            attempts.push([origin, duration]);
+            if (origin !== host || duration < 1500) throw Error('Fixture timed out');
+            return { ok: true, json: async () => ({ ok: true, app: 'WatchFusion', port }) };
+        }
+    });
+    const runtime = window.EveWatchFusionRuntimeSensor;
+    runtime.configureExposure({ exposureMode: 'local', localUrl: local, hostUrl: host, url: host });
+    const selected = await runtime.probe(host, { allowSlowCanonical: true });
+    check(selected?.origin === host && attempts.length === 1 && attempts[0][1] === 1800,
+        'WF-CANONICAL-WINDOW: a 1500ms cold response must pass with one 1800ms request; observed ' + JSON.stringify(attempts));
+    if (!selected) return;
+    attempts.length = 0;
+    await runtime.probe(host);
+    await runtime.probe(host);
+    const canonicalAttempts = attempts.filter(([origin]) => origin === host);
+    check(canonicalAttempts.length === 1 && canonicalAttempts[0][1] === 1100,
+        'WF-CANONICAL-COOLDOWN: passive polling must stay short and never repeat a fresh failure');
+}
+
+
 check(manifest.includes('watchfusion/watchfusion.runtime-sensing.js'), 'runtime sensing layer is not loaded before WatchFusion');
 check(manifest.includes('watchfusion/watchfusion.resilience.js'), 'resilience layer is not loaded after WatchFusion');
 check(resilience.includes('overview') && resilience.includes('nuvio') && resilience.includes('voxelvision')
@@ -118,26 +153,30 @@ check(Number(ports.WATCHFUSION_PORT?.port) > 0, 'WatchFusion has no canonical re
 check(Number(ports.WATCHFUSION_PORT?.port) !== Number(ports.GEMINI_WS_PORT?.port),
     'WatchFusion and Gemini still collide in the canonical registry');
 
-if (failures.length) {
-    console.error(`WATCHFUSION_DEGRADED_WORKSPACE_FAIL ${failures.length}`);
-    failures.forEach((failure) => console.error(`- ${failure}`));
-    process.exit(1);
-}
+checkCanonicalProbeWindow().then(finish).catch(error => { console.error(error); process.exitCode = 1; });
 
-console.log('WATCHFUSION_DEGRADED_WORKSPACE_OK');
-
-const fileCapabilitySmoke = spawnSync(
-    process.execPath,
-    [path.join(__dirname, 'watchfusion_frame_capabilities_file_smoke.js')],
-    {
-        cwd: ROOT,
-        encoding: 'utf8',
-        windowsHide: true,
-        stdio: 'inherit'
+function finish() {
+    if (failures.length) {
+        console.error(`WATCHFUSION_DEGRADED_WORKSPACE_FAIL ${failures.length}`);
+        failures.forEach((failure) => console.error(`- ${failure}`));
+        process.exit(1);
     }
-);
 
-if (fileCapabilitySmoke.status !== 0) {
-    console.error(`WATCHFUSION_FRAME_CAPABILITIES_FILE_CHAIN_FAIL exit=${fileCapabilitySmoke.status}`);
-    process.exit(fileCapabilitySmoke.status || 1);
+    console.log('WATCHFUSION_DEGRADED_WORKSPACE_OK');
+
+    const fileCapabilitySmoke = spawnSync(
+        process.execPath,
+        [path.join(__dirname, 'watchfusion_frame_capabilities_file_smoke.js')],
+        {
+            cwd: ROOT,
+            encoding: 'utf8',
+            windowsHide: true,
+            stdio: 'inherit'
+        }
+    );
+
+    if (fileCapabilitySmoke.status !== 0) {
+        console.error(`WATCHFUSION_FRAME_CAPABILITIES_FILE_CHAIN_FAIL exit=${fileCapabilitySmoke.status}`);
+        process.exit(fileCapabilitySmoke.status || 1);
+    }
 }

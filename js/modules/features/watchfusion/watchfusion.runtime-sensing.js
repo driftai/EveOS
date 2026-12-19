@@ -201,7 +201,7 @@
         }
     }
 
-    async function probe(preferredUrl, { retryCanonical = false } = {}) {
+    async function probe(preferredUrl, { allowSlowCanonical = false } = {}) {
         let preferredOrigin = '';
         if (preferredUrl) {
             try {
@@ -220,12 +220,11 @@
         const preferredLan = lanIpOrigin ? privateLanAlias(hostExposureOrigin) : '';
         const ordered = unique([preferredCanonical, preferredLan, lastCanonical, ...canonicals]).filter(origin => canonicals.includes(origin));
         for (const origin of ordered) {
-            const selected = await probeOrigin(origin, 1100);
+            // The failure cooldown makes an immediate retry ineffective. Give the
+            // primary canonical origin the cold/manual budget on its first read.
+            const timeoutMs = allowSlowCanonical && origin === ordered[0] ? 1800 : 1100;
+            const selected = await probeOrigin(origin, timeoutMs);
             if (selected) { lastCanonical = origin; return selected; }
-        }
-        if (retryCanonical && ordered.length) {
-            const selected = await probeOrigin(ordered[0], 1800);
-            if (selected) { lastCanonical = selected.origin; return selected; }
         }
         if (preferredOrigin && !ordered.includes(preferredOrigin)) {
             const preferred = await probeOrigin(preferredOrigin, 1100);

@@ -270,7 +270,7 @@ window.EveWatchFusion = window.EveWatchFusion || {};
         }
         const h=sensor()?.heartbeatState?.(), activeUrl=h?.embedded?h.embeddedUrl:h?.detached?h.detachedUrl:'';
         const preferredRuntime = sensor()?.isCanonical?.(activeUrl) ? activeUrl : runtimeUrl(controlled || status)?.href;
-        const direct = await sensor()?.probe?.(controlPortCurrent === false ? null : preferredRuntime, { retryCanonical: frame?.dataset.loaded !== '1' || options.reloadUi === true });
+        const direct = await sensor()?.probe?.(controlPortCurrent === false ? null : preferredRuntime, { allowSlowCanonical: frame?.dataset.loaded !== '1' || options.reloadUi === true });
         if (direct) {
             const controlWasStale = controllerAvailable && (controlPortCurrent === false || controlled?.running !== true);
             status = {
