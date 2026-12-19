@@ -202,7 +202,7 @@
     "smoke:unidex-smart-integrity": "node tools/smoke/smart_extract_card_per_file_smoke.js && node tools/smoke/smart_ghost_folder_calibration.js && node tools/smoke/smart_view_builder_modal_browser_smoke.js && node tools/smoke/unidex_datapack_summary_smoke.js && node tools/smoke/unidex_filtered_hybrid_scope_smoke.js && node tools/smoke/unidex_identifier_folder_reveal_smoke.js && node tools/smoke/unidex_reload_unified_entries_browser_smoke.js && node tools/smoke/unidex_unified_5k_progressive_browser_smoke.js && node tools/smoke/unidex_unified_masonry_browser_smoke.js && node tools/smoke/unidex_unified_subtabs_browser_smoke.js",
     "smoke:data-graph-integrity": "npm run --silent smoke:constellation-integrity && npm run --silent smoke:datapack-nebula-integrity && npm run --silent smoke:unidex-smart-integrity",
     "smoke:smoke-registry-contract": "node tools/smoke/smoke_registry_duplicate_scripts_smoke.js",
-    "smoke:modular-state-sync-outage": "node --test --test-reporter=tap tools/smoke/modular_state_sync_outage_smoke.js",
+    "smoke:modular-state-sync-outage": "node --test --test-reporter=tap tools/smoke/modular_state_sync_outage_smoke.js tools/smoke/modular_state_sync_startup_readiness_smoke.js",
     "smoke:modular-state-sync": "npm run --silent smoke:modular-state-sync-outage && node tools/smoke/modular_state_sync_payload_cache_smoke.js && node tools/smoke/modular_state_sync_sections_cache_smoke.js && node tools/smoke/modular_state_sync_worker_smoke.mjs",
     "smoke:modular-storage-transaction": "python tools/smoke/modular_storage_transaction_smoke.py",
     "smoke:modular-storage-generation": "python tools/smoke/modular_storage_generation_smoke.py",
