@@ -18,6 +18,45 @@ from eveos_timed_qualification_execution import nested_reports
 
 
 class TimedExecutionEvidenceTests(unittest.TestCase):
+    def test_asset_version_selection_follows_only_clean_checkout_conversion(self):
+        with tempfile.TemporaryDirectory(prefix='eveos-crlf-') as folder:
+            root = pathlib.Path(folder).resolve()
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'core.hooksPath=.no-hooks',
+                    '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', *args],
+                    cwd=root, stderr=subprocess.PIPE)
+            git('init')
+            git('config', 'core.autocrlf', 'false')
+            files = {'EveOS.html': b'<script src="js/boot.js?v=deadbeef1234"></script>\n',
+                     'js/config/manifest/scripts.parts/01-ui.js': b'  "js/boot.js?v=deadbeef1234",\n'}
+            def commit(version):
+                for name, row in files.items():
+                    path = root/name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(row.replace(b'deadbeef1234', version) + b'\n')
+                git('add', '.')
+                git('commit', '-qm', version.decode())
+            commit(b'deadbeef1234')
+            commit(b'cafe12345678')
+            def synced():
+                return runner.synchronized_asset_references('HEAD^', list(files), root)
+            self.assertEqual(synced(), set(files))
+            git('config', 'core.autocrlf', 'true')
+            for name in files:
+                path = root/name
+                path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+            git('diff', '--quiet')
+            self.assertEqual(synced(), set(files))
+            self.assertFalse(runner.synchronized_asset_references('HEAD', list(files), root))
+            html = root/'EveOS.html'
+            original = html.read_bytes()
+            for change in (original.replace(b'boot.js', b'next.js'), original.replace(b'\r\n', b'\n', 1)):
+                html.write_bytes(change)
+                self.assertNotIn('EveOS.html', synced())
+            html.write_bytes(original)
+            git('config', 'core.autocrlf', 'false')
+            self.assertFalse(synced())
+
     def test_profile_timing_publishes_only_attempted_commands(self):
         with tempfile.TemporaryDirectory(prefix='eveos-profile-evidence-') as folder:
             self._check_profile_child_timing(pathlib.Path(folder))

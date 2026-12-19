@@ -217,6 +217,10 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         original.unlink();self.assertEqual(self.read(),self.named);self.reset()
         self.sidecars[audit.NAME].write_bytes(b'{}');self.assertEqual(self.read(),self.named);self.reset()
         self.current['gates'][0]['logSha256']='f'*64;self.assertEqual(self.read(),self.named);self.reset()
+        with patch.object(audit, '_CONVERGED', self.pins), patch.object(
+                audit, 'OWNERS', {**self.pins, 'package.json':'f'*40}):
+            self.assertTrue(audit.asset_owner_generation(self.pins))
+            self.assertEqual(self.read(), self.named)
         with patch.object(audit,'OWNERS',{**self.pins,'package.json':'f'*40}):
             self.assertEqual(self.read(),self.named)
         self.healthy()

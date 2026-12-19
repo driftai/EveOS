@@ -38,7 +38,7 @@ _PREVIOUS = {
     'tools/dex/cell_review.py': '878a110f4acdc2efefde9bda36783a1874092ed4',
     'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
 }
-OWNERS = {**_PREVIOUS,
+_CONVERGED = {**_PREVIOUS,
     'package.json': 'deda38cb31962d13847ab2a2bf0d5f7307704c79',
     'tools/qualification/eveos_timed_qualification_execution.py': '346951aeadd40e6f66494013d38ce9f61e4c0985',
     'tools/qualification/eveos_timed_qualification.py': '04da0a01cf5bc631ea8b8789a2f774112ae0179c',
@@ -51,13 +51,15 @@ OWNERS = {**_PREVIOUS,
     'tools/qualification/eveos_qualification_owned_reports.py': '3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518',
 }
 
+OWNERS = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py':'1cebb1708ceeda966735f72fe83cc3d4e7764116'}
+
 
 def asset_owner_generation(objects):
     prior = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'
@@ -122,6 +124,8 @@ def _proof(root, head, path, report):
     current,current_tree,entries = snapshot(root)
     objects = {e.path:e.oid for e in entries if e.mode in ('100644','100755')}
     require((current,current_tree)==(head,tree) and asset_owner_generation(objects), 'Unreviewed asset owner generation')
+    # A recognized older tuple is never a witness for today's producer inputs.
+    require(all(objects.get(p) == oid for p, oid in OWNERS.items()), 'Asset producer generation changed')
     require(READER in objects and Path(__file__).read_bytes().replace(b'\r\n',b'\n')==
             git(root,'show',head+':'+READER).replace(b'\r\n',b'\n') and
             not git(root,'status','--porcelain','-z','--untracked-files=all') and

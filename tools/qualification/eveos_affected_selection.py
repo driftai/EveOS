@@ -1,12 +1,7 @@
 """Proportional affected-test selection for EveOS qualification."""
-import hashlib
-import json
-import os
-import re
+import hashlib, json, os, re
 from shutil import which
-import stat
-import sys
-import subprocess
+import stat, subprocess, sys
 from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
                                          DEVELOPMENT_ASSERTION_LEAVES, load_package, transitive_inventory)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
@@ -50,8 +45,8 @@ DOMAIN_RULES = (
       'tools/smoke/large_datapack_', 'tools/smoke/nebula_')),
     ('chat-handoff', 'smoke:chat-handoff', 'pure', (), ('tools/smoke/eveos_chat_handoff',)),
 )
-def _git(root, *argv):
-    return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
+def _git(root, *argv, data=None):
+    return subprocess.run(['git', *argv], cwd=root, input=data, capture_output=True, check=True).stdout
 def comparison_base(base, root=ROOT):
     try:
         commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
@@ -92,6 +87,11 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
             if modes != [b'100644', b'100644'] or indexed.count(b'\0') != 1 or not indexed.startswith(b'100644 '):
                 continue
             states = [_git(root, 'show', f'{ref}:{name}') for ref in (fork, 'HEAD', '')] + [path.read_bytes()]
+            # Ignore only a complete CRLF checkout of the exact LF index blob.
+            # Require Git's conversion too, keeping mixed or edited working bytes visible.
+            if states[-1] != states[-2] and states[-1] == states[-2].replace(b'\n', b'\r\n'):
+                if b'\r' not in states[-2] and _git(root, 'hash-object', '--path='+name, '--stdin', data=states[-1]).strip() == indexed.split()[1]:
+                    states[-1] = states[-2]
             pattern = HTML_VERSION if name == 'EveOS.html' else SCRIPT_VERSION
             bodies = {pattern.sub(lambda match: match[1]+b'0'*12, state) for state in states}
             if len(bodies) == 1 and len(set(states)) > 1:
