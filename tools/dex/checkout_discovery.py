@@ -13,6 +13,7 @@ from advisory_search import rank, terms
 from advisory_benchmark import read_judgments, evaluate_judgments
 from invalidation import plan
 from awareness import build_graph
+from asset_discovery import watchfusion_bundle_advice
 from cell_review import require
 from interconnectivity import build, context_index
 from ledger import seed
@@ -364,7 +365,8 @@ def comparison(repo, prior, view, limit):
                        priorCommandCoverage=prior.command_stats, comparisonScope='TRACKED_PATH_ENDPOINTS_ONLY',
                        completeness=impact['completeness'], evidenceCarried=False, sourceChanges=bounded(changes),
                        registrationChanges=bounded(registrations), affectedTests=bounded(tests),
-                       reviewOnlyTests=bounded(indirect), formerTests=bounded(removed), recheck=bounded(candidates))
+                       reviewOnlyTests=bounded(indirect), formerTests=bounded(removed), recheck=bounded(candidates),
+                       **watchfusion_bundle_advice(repo, new, limit, changed={row['path'] for row in changes}))
 
 
 def lookup(args):
@@ -398,7 +400,11 @@ def lookup(args):
             item.update(view.describe(view.identify(item['path']), min(args.limit, 5)))
     else:
         cid = view.identify(args.key)
-        result = view.result(cell=view.locate(cid), recheck=view.recheck(cid, args.limit), **view.describe(cid, args.limit))
+        owner = view.rows[cid]['path']
+        bundle = watchfusion_bundle_advice(args.repo, {p:view.rows[key] for p,key in view.paths.items()},
+                                           args.limit, owner=owner)
+        result = view.result(cell=view.locate(cid), recheck=view.recheck(cid, args.limit),
+                             **view.describe(cid, args.limit), **bundle)
     head, _ = commit_coordinates(args.repo)
     changes = git(args.repo, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
     dirty = bool(changes)

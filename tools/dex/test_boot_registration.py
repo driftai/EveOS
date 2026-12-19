@@ -7,6 +7,39 @@ from snapshot import snapshot
 
 
 class BootContinuity(unittest.TestCase):
+    def test_watchfusion_client_bundle_has_bounded_exact_order(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        import asset_discovery as assets
+
+        owner = assets._WATCHFUSION_BUNDLE_OWNER
+        config = assets._WATCHFUSION_CONFIG
+        public = assets._WATCHFUSION_PUBLIC
+        first, second = public+'client/core.js', public+'client/bootstrap.js'
+        rows = {p:{'mode':'100644','oid':str(i)*40}
+                for i,p in enumerate((owner,config,first,second),1)}
+        rows[config]['oid'] = assets._WATCHFUSION_ROOT_BINDING
+        pre = b'async function readAppBundle(){\n  const clientFiles = [\n'
+        post = b'  ];\n  return Promise.all(clientFiles.map(name => readContainedPublicText(name)));\n}\n'
+        a, b = b"    'client/core.js',\n", b"    'client/bootstrap.js',\n"
+        shell = sha256(pre+b'<<reviewed-public-client-list>>\n'+post).hexdigest()
+
+        def project(src, view=rows):
+            with patch.object(assets, '_WATCHFUSION_BUNDLE_SHELL', shell), patch(
+                    'snapshot.git', side_effect=lambda *args: str(len(src)).encode() if args[2]=='-s' else src):
+                return assets.watchfusion_bundle_inputs(Path('.'), view)
+
+        self.assertEqual(project(pre+a+b+post), [first,second])
+        self.assertEqual(project(pre+b+a+post), [second,first])
+        for invalid in (a+a, b"    '../core.js',\n"+b, b'    computed(),\n'+b,
+                        b"    'client/missing.js',\n"+b, a*129, a.replace(b',',b'')+b):
+            with self.subTest(invalid=invalid[:70]):
+                self.assertIsNone(project(pre+invalid+post))
+        self.assertIsNone(project(pre+a+b+post.replace(b'clientFiles.map',b'clientFiles.reverse().map')))
+        self.assertIsNone(project(pre+a+b+post, {**rows, config:{**rows[config], 'oid':'f'*40}}))
+        self.assertIsNone(project(pre+a+b+post, {**rows, first:{**rows[first], 'mode':'120000'}}))
+        self.assertIsNone(project(pre+a+b+post, {**rows, first.upper():rows[first]}))
+
     def test_written_stylesheet_roles_abstain_for_two_distinct_writers(self):
         from manifest_observations import ASSET_ASSEMBLY, ASSET_OWNER, ENTRY_PAGE, STYLES_START, declarations
 

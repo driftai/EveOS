@@ -111,6 +111,37 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertEqual(report['qualification'], 'NOT_ASSESSED')
         self.assertFalse(report['evidenceCarried'])
 
+    def test_watchfusion_bundle_projection_is_separate_and_ordered(self):
+        from hashlib import sha256
+        from asset_discovery import _WATCHFUSION_BUNDLE_OWNER as owner, _WATCHFUSION_CONFIG as config
+
+        public = 'tools/WatchFusion/public/client/'
+        first, second = public+'core.js', public+'bootstrap.js'
+        start, end = '  const clientFiles = [\n', '  ];\n'
+        a, b = "    'client/core.js',\n", "    'client/bootstrap.js',\n"
+        self.write(owner, start+a+b+end)
+        self.write(config, '// fixture root')
+        self.write(first, '// first')
+        self.write(second, '// second')
+        prior = self.commit()
+        oid = git(self.repo, 'rev-parse', prior+':'+config).decode().strip()
+        shell = sha256((start+'<<reviewed-public-client-list>>\n'+end).encode()).hexdigest()
+        live = ('--ref', prior, '--key', owner, '--limit', '1')
+        before = self.lookup('advisory-cell', *live)
+        with patch('asset_discovery._WATCHFUSION_ROOT_BINDING',oid), patch('asset_discovery._WATCHFUSION_BUNDLE_SHELL',shell):
+            after = self.lookup('advisory-cell', *live)
+            advisory = after.pop('watchFusionBundle')
+            self.assertEqual(advisory['items'], [dict(path=first,ordinal=1)])
+            self.assertEqual((advisory['declaredInputCount'],advisory['omitted']), (2,1))
+            self.assertEqual(advisory['execution'], 'NOT_ESTABLISHED')
+            self.assertEqual(after, before)
+            self.write(second, '// changed second')
+            self.commit()
+            change = self.lookup('compare-advisory', '--prior-ref',prior)
+            self.assertEqual(change['watchFusionBundle']['items'], [dict(path=second,ordinal=2)])
+            self.assertEqual(change['qualification'],'NOT_ASSESSED')
+            self.assertFalse(change['evidenceCarried'])
+
     def test_benchmark_and_search_share_bounded_mentions_without_ownership(self):
         self.write('transport.js', "const action = 'opensearch'; const resource = 'articles';")
         self.commit()

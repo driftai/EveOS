@@ -13,6 +13,78 @@ ROOT_PREFIXES = ('js/', 'css/', 'server/', 'tools/', 'config/', 'extension/')
 TEXT_EXT = {'.html','.css','.js','.mjs','.cjs','.ts','.tsx','.jsx','.json','.part'}
 
 
+_WATCHFUSION_BUNDLE_OWNER = 'tools/WatchFusion/src/server/static-files.js'
+_WATCHFUSION_CONFIG = 'tools/WatchFusion/src/server/config.js'
+_WATCHFUSION_PUBLIC = 'tools/WatchFusion/public/'
+_WATCHFUSION_ROOT_BINDING = 'c0a59417df2efbe1dfa469dbb3fe88c900b4fbaa'
+# Review the owner excluding only its literal list: the exact shell binds the
+# public root, reads the listed names, joins in order and serves /app.js.
+_WATCHFUSION_BUNDLE_SHELL = '339173ce582f0b75d1995164e5907f78bfe80bfd61cd922cbd69a33ca1d0bc81'
+_WATCHFUSION_LIST = re.compile(rb'^  const clientFiles = \[\n(.*?)^  \];\n', re.M | re.S)
+_WATCHFUSION_ITEM = re.compile(rb"    '((?:[a-z0-9-]+/)*[a-z0-9-]+\.js)'(,?)")
+
+
+def watchfusion_bundle_inputs(repo, rows):
+    """Read the reviewed owner's ordered declaration, not execution evidence."""
+    from hashlib import sha256
+    from subprocess import CalledProcessError
+    from snapshot import git
+
+    owner, config = rows.get(_WATCHFUSION_BUNDLE_OWNER), rows.get(_WATCHFUSION_CONFIG)
+    if not owner or not config or owner['mode'] != '100644' or config['mode'] != '100644':
+        return None
+    if config['oid'] != _WATCHFUSION_ROOT_BINDING:
+        return None
+    try:
+        if int(git(repo, 'cat-file', '-s', owner['oid'])) > 32768:
+            return None
+        raw = git(repo, 'cat-file', 'blob', owner['oid'])
+    except (CalledProcessError, OSError, ValueError):
+        return None
+    found = tuple(_WATCHFUSION_LIST.finditer(raw))
+    if len(found) != 1:
+        return None
+    match, = found
+    shell = raw[:match.start(1)] + b'<<reviewed-public-client-list>>\n' + raw[match.end(1):]
+    if sha256(shell).hexdigest() != _WATCHFUSION_BUNDLE_SHELL:
+        return None
+    lines = match[1].splitlines()
+    if not 1 <= len(lines) <= 128:
+        return None
+    names = []
+    for index, line in enumerate(lines, 1):
+        hit = _WATCHFUSION_ITEM.fullmatch(line)
+        if not hit or index < len(lines) and hit[2] != b',':
+            return None
+        names.append(_WATCHFUSION_PUBLIC + hit[1].decode('ascii'))
+    if len(names) != len(set(names)) or any(rows.get(path, {}).get('mode') != '100644' for path in names):
+        return None
+    folded = {path.casefold() for path in (*names, _WATCHFUSION_BUNDLE_OWNER, _WATCHFUSION_CONFIG)}
+    if sum(path.casefold() in folded for path in rows) != len(folded):
+        return None
+    return names
+
+
+def watchfusion_bundle_advice(repo, rows, limit, *, owner=None, changed=None):
+    if owner is not None and owner != _WATCHFUSION_BUNDLE_OWNER:
+        return {}
+    if changed is not None and not any(path.startswith(_WATCHFUSION_PUBLIC)
+            or path in (_WATCHFUSION_BUNDLE_OWNER, _WATCHFUSION_CONFIG) for path in changed):
+        return {}
+    names = watchfusion_bundle_inputs(repo, rows)
+    if names is None:
+        return {}
+    indexed = list(enumerate(names, 1))
+    if changed is not None and _WATCHFUSION_BUNDLE_OWNER not in changed:
+        indexed = [(index, path) for index, path in indexed if path in changed]
+    if not indexed:
+        return {}
+    return dict(watchFusionBundle=dict(
+        owner=_WATCHFUSION_BUNDLE_OWNER, basis='DECLARED_CLIENT_INPUTS_ONLY', execution='NOT_ESTABLISHED',
+        declaredInputCount=len(names), items=[dict(ordinal=i,path=p) for i,p in indexed[:limit]],
+        omitted=max(0,len(indexed)-limit)))
+
+
 def clean(value):
     value=value.strip()
     if not value or value.startswith(('//','#')) or ':' in value or '\\' in value or '${' in value:
