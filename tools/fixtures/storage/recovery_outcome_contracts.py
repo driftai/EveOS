@@ -102,3 +102,72 @@ class RecoveryOutcomeContracts(unittest.TestCase):
         self.assertEqual((result['oldFingerprint'], result['newFingerprint'], result['verifiedActiveFingerprint']), (old, new, old))
         self.assertTrue(result['verificationComplete'] and result['cleanupComplete'])
         self.assertFalse(tx.control.exists())
+
+    def test_ambiguous_prepared_copy_preserves_entire_layout(self):
+        tx, old, new = self._recovery_outcome_plan()
+        (tx.stage/'a').write_bytes(b'other')
+        for moved in (False, True):
+            if moved:
+                self.root.rename(tx.backup)
+            with root_lock(self.root, 3), self.assertRaisesRegex(ValueError, 'Ambiguous generation'):
+                tx.recover()
+            self.assertEqual(tx.read_plan(), (old,new))
+            self.assertEqual((tx.stage/'a').read_bytes(), b'other')
+            self.assertEqual(self.root.exists(), not moved)
+            self.assertEqual(scan(tx.backup if moved else self.root), old)
+
+    def test_foreign_backup_survives_promotion_and_recovery(self):
+        tx = self.transaction
+        def write(stage):
+            stage.mkdir()
+            (stage/'a').write_bytes(b'new')
+            return {'ok':True}
+        def interfere(phase):
+            if phase=='verified':
+                (tx.backup/'other').write_bytes(b'foreign')
+        with root_lock(self.root, 3):
+            with self.assertRaisesRegex(ValueError, 'Ambiguous generation'):
+                tx.save(write, lambda stage: None, interfere)
+            with self.assertRaisesRegex(ValueError, 'Ambiguous generation'):
+                tx.recover_outcome()
+        self.assertEqual((tx.backup/'other').read_bytes(), b'foreign')
+        self.assertEqual((tx.backup/'a').read_bytes(), b'old')
+        self.assertEqual((self.root/'a').read_bytes(), b'new')
+        self.assertTrue(tx.plan.exists())
+
+    def test_recovery_rejects_invalid_journal_before_cleanup(self):
+        tx, old, new = self._recovery_outcome_plan()
+        original = tx.plan.read_bytes()
+        for key, replacement in ((b'"schema": 1', b'"schema": true'),
+                                 (b'"schema": 1', b'"schema": 2, "schema": 1'),
+                                 (b'"count": 1', b'"count": 0, "count": 1'),
+                                 (b'"count": 1', b'"count": 0')):
+            with self.subTest(replacement=replacement):
+                raw = original.replace(key,replacement)
+                self.assertNotEqual(raw, original)
+                tx.plan.write_bytes(raw)
+                with root_lock(self.root, 3), self.assertRaisesRegex(ValueError, 'Invalid plan'):
+                    tx.recover_outcome()
+                self.assertEqual(tx.plan.read_bytes(), raw)
+                self.assertEqual((scan(self.root),scan(tx.stage)), (old,new))
+
+    def test_recovery_allows_incomplete_stage_only_before_preparation(self):
+        tx, old, _ = self._recovery_outcome_plan()
+        tx.write_plan(old,None)
+        (tx.stage/'a').write_bytes(b'partial')
+        with root_lock(self.root, 3):
+            self.assertEqual(tx.recover(), 'OLD_PRESERVED')
+        self.assertEqual(scan(self.root), old)
+        self.assertFalse(tx.control.exists())
+
+    def test_cleanup_rechecks_the_plan_bound_to_the_observed_winner(self):
+        tx, old, new = self._recovery_outcome_plan()
+        cleanup = tx.cleanup
+        def replace_plan(**options):
+            tx.write_plan(old, None)
+            cleanup(**options)
+        with root_lock(self.root, 3), patch.object(tx, 'cleanup', side_effect=replace_plan):
+            with self.assertRaisesRegex(ValueError, 'Transaction plan changed'):
+                tx.recover_outcome()
+        self.assertEqual((scan(self.root), scan(tx.stage)), (old,new))
+        self.assertTrue(tx.plan.exists())

@@ -153,11 +153,32 @@ class Transaction:
         for p in (self.plan,self.tmp):
             if exists(p):require(ordinary(p,False).st_size<4096,'Invalid journal size')
 
-    def cleanup(self):
-        # Never remove redirected content. Validate both trees before first deletion.
+    def read_plan(self):
+        def unique(pairs):
+            record = dict(pairs)
+            require(len(record)==len(pairs), 'Invalid plan: duplicate key')
+            return record
+        j=json.loads(self.plan.read_text(encoding='utf-8'), object_pairs_hook=unique)
+        require(isinstance(j,dict) and set(j)=={'schema','old','new'} and
+                type(j['schema']) is int and j['schema']==1, 'Invalid plan')
+        old,new=j['old'],j['new']
+        for item in (old,new):
+            if item is not None:
+                require(isinstance(item,dict) and set(item)=={'count','sha256'} and type(item['count']) is int and item['count']>=0 and isinstance(item['sha256'],str) and len(item['sha256'])==64 and all(c in '0123456789abcdef' for c in item['sha256']),'Invalid generation fingerprint')
+        require(new is None or new['count']>0, 'Invalid plan: empty target')
+        return old,new
+
+    def cleanup(self, *, expected=None):
+        # Validate the complete journal and both trees before the first deletion.
+        # An intent can have an unfinished stage but never an unbound backup.
         self.check_layout()
-        for p in (self.stage,self.backup):
-            if exists(p):scan(p)
+        old,new=self.read_plan()
+        require(expected is None or expected==(old,new), 'Transaction plan changed')
+        for path, generation in ((self.stage,new),(self.backup,old)):
+            if exists(path):
+                actual=scan(path)
+                require(actual==generation or (path==self.stage and new is None),
+                        'Ambiguous generation; preserve all evidence')
         for p in (self.stage,self.backup):
             if exists(p):shutil.rmtree(p)
         if exists(self.tmp):self.tmp.unlink()
@@ -195,12 +216,8 @@ class Transaction:
             # A crash during initial intent creation or final cleanup must not
             # delete an unrecognized directory or guess which generation wins.
             raise ValueError('Unmarked transaction; manual inspection required')
-        j=json.loads(self.plan.read_text(encoding='utf-8'))
-        require(set(j)=={'schema','old','new'} and j['schema']==1,'Invalid plan')
-        old,new=j['old'],j['new'];active=self.snapshot(self.root);backup=self.snapshot(self.backup)
-        for item in (old,new):
-            if item is not None:
-                require(isinstance(item,dict) and set(item)=={'count','sha256'} and type(item['count']) is int and item['count']>=0 and isinstance(item['sha256'],str) and len(item['sha256'])==64 and all(c in '0123456789abcdef' for c in item['sha256']),'Invalid generation fingerprint')
+        old,new=self.read_plan()
+        active=self.snapshot(self.root);backup=self.snapshot(self.backup)
         disposition=None
         if new is not None and active==new:
             verdict='NEW_COMMITTED'
@@ -210,12 +227,15 @@ class Transaction:
         elif active==old and backup is None:
             verdict='OLD_PRESERVED'
         elif active is None and old is not None and backup==old and new is not None:
+            # Preserve even the original layout if prepared bytes conflict.
+            require(not exists(self.stage) or self.snapshot(self.stage)==new,
+                    'Ambiguous generation; preserve all evidence')
             self.backup.rename(self.root)
             active=self.snapshot(self.root)
             require(active==old,'Rollback fingerprint mismatch');verdict='OLD_RESTORED'
         else:
             raise ValueError('Ambiguous generation; preserve all evidence')
-        self.cleanup()
+        self.cleanup(expected=(old,new))
         return result(verdict,disposition=disposition,old=old,new=new,active=active,verified=True,cleaned=True)
 
     def save(self,write,validate,checkpoint=lambda phase:None,*,expected=_UNCONDITIONAL):
@@ -237,5 +257,5 @@ class Transaction:
         self.stage.rename(self.root);checkpoint('new-promoted')
         require(self.snapshot(self.root)==new,'Promoted generation differs')
         checkpoint('verified')
-        self.cleanup();checkpoint('complete')
+        self.cleanup(expected=(old,new));checkpoint('complete')
         return result
