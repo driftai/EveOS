@@ -356,18 +356,16 @@
             return wire({...node,name:next.name}) === wire(next);
         }) && renamed === 1;
     }
-
-    // Observe an exact supported IDB-only stage. This cannot hydrate, resume,
-    // roll back, or establish exclusion of older nonparticipating raw clients.
+    // Cold readback only; never hydrate, resume, roll back, or exclude older raw clients.
     async function inspectDetachedCoreStage(id) {
         const held = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false,rollbackAuthorized:false});
         const db = window.IDBStore, sync = ns._modularSync, store = ns.Store, runtime = window.EveStorageRuntime;
         const keys = runtime?.reviewedOwnerKeys, wire = runtime?.ownerWire, request = sync?.requestJson, owner = ns._nativeReservation;
-        const journal = 'eve.modular.transaction.pending.v1', slot = 'eve.modular.selection.core.v1';
+        const journal = 'eve.modular.transaction.pending.v1', slot = 'eve.modular.selection.core.v1', scopeOwner = ns._detachedCardIntent;
         const blockers = ['prepare','knowledge','audio','terminal','admission'].map(k=>'eve.modular.selection.'+k+'.v1');
         const history = window.EveIndexedDbSelectionPromotion?.admissionHistoryRange?.();
         const current = () => window.IDBStore === db && window.EveStorageRuntime === runtime && ns._modularSync === sync
-            && ns.Store === store && sync.requestJson === request && ns._nativeReservation === owner
+            && ns.Store === store && sync.requestJson === request && ns._nativeReservation === owner && ns._detachedCardIntent === scopeOwner
             && owner?.supportedDetachedCoreStage === supportedDetachedCoreStage;
         const boundariesClear = async () => (await Promise.all([...blockers,history].map(key=>db.hasKey(key)))).every(present=>present===false);
         try {
@@ -389,7 +387,8 @@
             const projected = store.previewReviewedNativeCoreProjection(target,audio,predecessor);
             const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
                 new TextEncoder().encode(wire(value)))), n=>n.toString(16).padStart(2,'0')).join('');
-            if (!projected || !supportedDetachedCoreStage(changed,predecessor,projected,wire)) return held('detached-stage-extent-held');
+            if (!projected || !supportedDetachedCoreStage(changed,predecessor,projected,wire)
+                || (proof.scope !== undefined && !scopeOwner?.verifyPhysicalCardIntent(proof.scope,predecessor,projected,changed,wire))) return held('detached-stage-extent-held');
             if (await digest(predecessor)!==proof.predecessorProjectionSha256 || await digest(projected)!==proof.projectionSha256
                 || wire(projected)!==wire(physical) || wire(keys.filter(key=>wire(predecessor[key])!==wire(physical[key])).sort())!==wire(changed))
                 return held('detached-stage-physical-drift');
@@ -410,8 +409,9 @@
                 localStage:'retained-predecessors-verified', id, generation:record.expected, observedGeneration:observed.generation ?? null,
                 projectionSha256:proof.projectionSha256, predecessorProjectionSha256:proof.predecessorProjectionSha256, changedKeys:changed
             } : held('detached-stage-observation-changed');
-            const knowledge = ns.captureKnowledgePersistenceWitness(source.knowledge);
-            const mirror = window.EveAudioflixRecoveryMirror, hotkeys = window.EveAudioflixHotkeyJournal;
+            if (proof.scope !== undefined && !scopeOwner?.verifyCardIntent(proof.scope,source,target,changed,wire)) return held('detached-card-scope-held');
+            const knowledge = ns.captureKnowledgePersistenceWitness(source.knowledge),
+                mirror = window.EveAudioflixRecoveryMirror, hotkeys = window.EveAudioflixHotkeyJournal;
             const hot = hotkeys?.captureDestinationWitness(audio.portHotkeys);
             if (!knowledge || hot == null || !(await mirror?.verifyCombinedPersistence('eveAudioflixFallbackState',audio))?.ok
                 || (await load()).authority!=='source-observed' || !await unchangedLocal() || !knowledge.current()

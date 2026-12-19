@@ -16,7 +16,8 @@ window.EveDataStore = window.EveDataStore || {};
         'eveV22ConstellationDetached','eveV22Data','eveV22QuickPins'];
     function validateDetachedRestoreBinding(value) {
         if (value === undefined) return true;
-        return !!value && Object.keys(value).length === detachedDigests.length+1
+        return !!value && Object.keys(value).length === detachedDigests.length+1+(Object.hasOwn(value,'scope') ? 1 : 0)
+            && (!Object.hasOwn(value,'scope') || window.EveDataStore._detachedCardIntent?.cardIntentShape(value.scope) === true)
             && detachedDigests.every(k => typeof value[k] === 'string' && /^[a-f0-9]{64}$/.test(value[k]))
             && Array.isArray(value.changedKeys) && value.changedKeys.length > 0 && value.changedKeys.length <= detachedKeys.length
             && value.changedKeys.every((key,i) => detachedKeys.includes(key) && (i===0 || key > value.changedKeys[i-1]));

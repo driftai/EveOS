@@ -59,16 +59,17 @@ window.EveDataTransfer = window.EveDataTransfer || {};
 
     // Detached intake only. Never call applyState or reserve authority here.
     // Native AudioFlix and Knowledge must pass through unchanged in this scope.
-    async function inspectCanonicalPreparedRestore(candidate, expected) {
-        const result = await captureCanonicalPreparedRestore(candidate,expected);
+    async function inspectCanonicalPreparedRestore(candidate, expected, scope) {
+        const result = await captureCanonicalPreparedRestore(candidate,expected,scope);
         return result.observation || result;
     }
 
-    async function captureCanonicalPreparedRestore(candidate, expected) {
+    async function captureCanonicalPreparedRestore(candidate, expected, scope) {
         const refuse = reason => ({ok:false,reason,writeAuthorized:false,settlementAuthorized:false});
         const root = window.EveDataStore, store = root?.Store, sync = root?._modularSync;
         const runtime = window.EveStorageRuntime, storage = window.EveCoreStorage, db = window.IDBStore;
         const request = sync?.requestJson, wire = runtime?.ownerWire, epoch = sync?.state?.localStateEpoch;
+        const scopeOwner = root?._detachedCardIntent, verifyScope = scopeOwner?.verifyCardIntent;
         const helpers = () => [store?.isReviewedSelectionShape,store?.previewReviewedNativeCoreProjection,
             store?.verifyReviewedStorePersistence,sync?.inspectPreparedAudioflixNoChange,sync?.guardSelectionRecovery,
             sync?.transactionPayload,sync?.transactionEquivalent,sync?.captureStatePayloadAsync,sync?.transactionWireJson,
@@ -83,7 +84,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (typeof wire !== 'function' || typeof expected !== 'string' || expected.endsWith(':absent')
                 || !current() || !store?.isReviewedSelectionShape?.(candidate))
                 return refuse('unsupported-detached-intake');
-            const targetWire = wire(candidate), target = JSON.parse(targetWire);
+            const targetWire = wire(candidate), target = JSON.parse(targetWire), scopeWire = scope === undefined ? undefined : wire(scope);
+            const boundScope = scopeWire === undefined ? undefined : JSON.parse(scopeWire);
             if (!await sync.guardSelectionRecovery() || !current() || wire(candidate) !== targetWire) return refuse('restore-intake-changed');
             const keys = value => Object.keys(value).sort().join(',');
             if (keys(target) !== 'audioflix,bookmarks,knowledge,library,metadata'
@@ -119,10 +121,14 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (!current() || wire(candidate) !== targetWire || wire(storage.captureOwnerPersistence()) !== originalWire)
                 return refuse('restore-intake-changed');
             const changedKeys = Object.keys(projected).filter(key => wire(projected[key]) !== wire(original[key])).sort();
-            const binding = {sourceSha256,targetSha256,predecessorProjectionSha256,projectionSha256,changedKeys};
+            if (scopeWire !== undefined && (!verifyScope?.(boundScope,before,target,changedKeys,wire)
+                || !scopeOwner.verifyPhysicalCardIntent(boundScope,original,projected,changedKeys,wire))) return refuse('detached-card-scope-held');
+            const binding = {sourceSha256,targetSha256,predecessorProjectionSha256,projectionSha256,changedKeys,
+                ...(scopeWire === undefined ? {} : {scope:boundScope})};
             const knowledge = root.captureKnowledgePersistenceWitness?.(before.knowledge), audioSource = store.captureReviewedAudioflixSource?.();
             if (!knowledge || !audioSource) return refuse('incomplete-owner-predecessor');
-            const validate = () => current() && knowledge.current() && audioSource.current()
+            const validate = () => current() && (scopeWire === undefined || (root._detachedCardIntent === scopeOwner
+                && scopeOwner.verifyCardIntent === verifyScope && wire(scope) === scopeWire)) && knowledge.current() && audioSource.current()
                 && wire(candidate) === targetWire && wire(storage.captureOwnerPersistence()) === originalWire;
             if (!validate()) return refuse('restore-intake-changed');
             return {observation:{ok:true,generation:expected,...binding,writeAuthorized:false,settlementAuthorized:false},
@@ -141,7 +147,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (reviewed?.ok !== true || reviewed.generation !== expected || reviewed.writeAuthorized !== false
                 || reviewed.settlementAuthorized !== false || typeof wire !== 'function') return held('exact-detached-review-required');
             const reviewedWire = wire(reviewed);
-            const plan = await captureCanonicalPreparedRestore(candidate,expected);
+            const plan = await captureCanonicalPreparedRestore(candidate,expected,reviewed.scope);
             if (!plan.observation?.ok || wire(plan.observation) !== reviewedWire || wire(reviewed) !== reviewedWire
                 || !plan.binding.changedKeys.length || plan.codec?.(plan.targetWire) !== plan.targetWire || !plan.validate())
                 return held(plan.reason || 'detached-review-changed');
@@ -167,11 +173,12 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         const mirror = window.EveAudioflixRecoveryMirror, hotkeys = window.EveAudioflixHotkeyJournal;
         const helpers = () => [sync?.inspectTransactionRecovery,db?.readSelectionCoreSnapshot,store?.previewReviewedNativeCoreProjection,
             root?.captureKnowledgePersistenceWitness,mirror?.verifyCombinedPersistence,hotkeys?.captureDestinationWitness];
-        const readers = helpers();
+        const readers = helpers(), scopeOwner = root?._detachedCardIntent, verifyScope = scopeOwner?.verifyCardIntent;
         const current = () => window.EveDataStore === root && root?.Store === store && root?._modularSync === sync
             && window.IDBStore === db && window.EveStorageRuntime === runtime && runtime?.reviewedOwnerKeys === keys
             && window.EveAudioflixRecoveryMirror === mirror && window.EveAudioflixHotkeyJournal === hotkeys
             && sync?.requestJson === request && sync?.state?.localStateEpoch === epoch && window.__eveCoreStartupHold === hold
+            && root?._detachedCardIntent === scopeOwner && scopeOwner?.verifyCardIntent === verifyScope
             && helpers().every((fn,i) => typeof fn === 'function' && fn === readers[i]);
         try {
             if (!/^[a-f0-9]{32}$/.test(id ?? '') || typeof wire !== 'function' || keys?.length !== 7 || !current())
@@ -193,6 +200,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             };
             const source = await load();
             if (!source || await restoreWireDigest(wire(source)) !== proof.sourceSha256) return held('original-store-generation-or-source-changed');
+            if (proof.scope !== undefined && !verifyScope?.(proof.scope,source,target,proof.changedKeys,wire)) return held('detached-card-scope-held');
             const predecessor = await physical();
             if (!predecessor || await restoreWireDigest(wire(predecessor)) !== proof.predecessorProjectionSha256)
                 return held('physical-predecessor-changed');
@@ -207,6 +215,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (!projected || await restoreWireDigest(wire(projected)) !== proof.projectionSha256
                 || wire(Object.keys(projected).filter(key => wire(projected[key]) !== wire(predecessor[key])).sort()) !== wire(proof.changedKeys))
                 return held('target-projection-changed');
+            if (proof.scope !== undefined && !scopeOwner.verifyPhysicalCardIntent(proof.scope,predecessor,projected,proof.changedKeys,wire))
+                return held('detached-card-scope-held');
             const again = await load(), end = await read(), live = await physical();
             if (!again || wire(again) !== wire(source) || !end.ok || !end.pending || wire(end.pending) !== record
                 || !live || wire(live) !== wire(predecessor) || !(await mirror.verifyCombinedPersistence(audioKey,audio)).ok
@@ -251,7 +261,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 const observed = plan.observation;
                 if (!observed?.ok || !observed.changedKeys.length || !supported(observed.changedKeys,plan.predecessor,plan.projected,wire)
                     || ['generation','sourceSha256','targetSha256','predecessorProjectionSha256','projectionSha256']
-                        .some(key => choice[key] !== observed[key]) || wire(choice.changedKeys) !== wire(observed.changedKeys))
+                        .some(key => choice[key] !== observed[key]) || wire(choice.changedKeys) !== wire(observed.changedKeys) || wire(choice.scope ?? null) !== wire(observed.scope ?? null))
                     return held(plan.reason || 'detached-stage-scope-held');
                 const {pending,predecessor,projected} = plan, changed = observed.changedKeys;
                 const journal = 'eve.modular.transaction.pending.v1';
