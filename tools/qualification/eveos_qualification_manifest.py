@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -185,14 +187,75 @@ def gate_specs(validated=None):
     return gates
 
 
-def source_fingerprint(validated=None):
+def source_fingerprint(validated=None, root=ROOT):
+    """Bind a qualification to Git source, index and any visible working changes."""
     validated = validated or validate_manifest()
-    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True, capture_output=True, check=False)
-    status = subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, text=True, capture_output=True, check=False)
+
+    def git(*args):
+        return subprocess.check_output(['git', '--no-optional-locks', *args], cwd=root)
+
+    def anchor():
+        revisions = git('rev-parse', 'HEAD', 'HEAD^{tree}').decode('ascii').splitlines()
+        status = git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames')
+        index = git('ls-files', '--stage', '-z')
+        return revisions, status, _sha(index)
+
+    revisions, status, index = anchor()
+    working = {}
+    for change in status.split(b'\0'):
+        if not change:
+            continue
+        name = os.fsdecode(change[3:])
+        path = root/name
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            working[name] = {'kind': 'absent'}
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            working[name] = {'kind': 'symlink', 'sha256': _sha(os.fsencode(os.readlink(path)))}
+        elif stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400:
+            if path.resolve(strict=True) != path.absolute():
+                raise ValueError('Changed source path crosses a link: '+name)
+            digest = hashlib.sha256()
+            with path.open('rb') as source:
+                for block in iter(lambda: source.read(1024*1024), b''):
+                    digest.update(block)
+            after = path.lstat()
+            if (info.st_ino, info.st_dev, info.st_size, info.st_mode, info.st_mtime_ns) != (
+                    after.st_ino, after.st_dev, after.st_size, after.st_mode, after.st_mtime_ns):
+                raise ValueError('Changed source moved during qualification capture: '+name)
+            working[name] = {'kind': 'file', 'mode': stat.S_IMODE(info.st_mode), 'sha256': digest.hexdigest()}
+        else:
+            raise ValueError('Unsupported changed source type: '+name)
+    if (revisions, status, index) != anchor():
+        raise ValueError('Git source changed during qualification capture')
+    head, tree = revisions
     material = {
-        'head': head.stdout.strip() if head.returncode == 0 else 'UNKNOWN',
-        'status': status.stdout.splitlines() if status.returncode == 0 else ['UNKNOWN'],
+        'head': head, 'tree': tree, 'indexSha256': index,
+        'status': [os.fsdecode(v) for v in status.split(b'\0') if v],
+        'workingChanges': working,
         'manifestIdentity': validated['manifestIdentity'],
         'coverageGraphIdentity': validated['coverageGraphIdentity'],
     }
     return _sha(json.dumps(material, sort_keys=True, separators=(',', ':'))), material
+
+def seal_source_report(report, fingerprint, root, cache, gates):
+    """Only ordinary timed execution may seal the report and retain pure passes."""
+    try:
+        stable = source_fingerprint(root=root)[0] == fingerprint
+        problem = None if stable else 'Source changed during qualification'
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        stable, problem = False, 'Final source witness unavailable'
+    if any(gate.get('inputChangedDuringGate') is True for gate in report['gates']):
+        stable, problem = False, 'Gate input changed during qualification'
+    report['inputSourceStable'] = stable
+    if not stable:
+        report.update(releaseEligible=False, dependencyClosureComplete=False, sourceWitnessError=problem)
+        if report['status'] == 'PASS':
+            report['status'] = 'HELD'
+    elif cache:
+        by_label = {gate['label']: gate for gate in gates}
+        for result in report['gates']:
+            cache.retain(by_label[result['gate']], result)
+    return report

@@ -31,13 +31,20 @@ class AffectedPasses:
     def run(self, runner, spec, evidence, **options):
         key = self.fingerprint(spec)
         prior = self.lookup(spec, key)
-        if prior:
+        if prior and self.fingerprint(spec) == key:
             return prior
         result = runner(spec, evidence, **options)
         if key:
-            result['inputFingerprint'] = key
-            self.record(spec, key, result)
+            if self.fingerprint(spec) == key:
+                result['inputFingerprint'] = key
+            else:
+                result['inputChangedDuringGate'] = True
         return result
+
+    def retain(self, spec, result):
+        key = result.get('inputFingerprint')
+        if key and result.get('execution') == 'executed' and result.get('status') != 'INTERRUPTED':
+            self.record(spec, key, result)
 
     def fingerprint(self, spec):
         # Live, browser and security checks never get a key, even if another profile labels one pure.

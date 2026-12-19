@@ -86,7 +86,12 @@ class TimedQualificationTests(unittest.TestCase):
             def execute(*_args, status='PASS'):
                 return {'status': status, 'execution': 'executed', 'log': 'executed.log', 'seconds': 0.5}
 
-            self.assertEqual(cache.run(execute, check, root)['execution'], 'executed')
+            def sealed_run(owner, **options):
+                result = owner.run(execute, check, root, **options)
+                owner.retain(check, result)
+                return result
+
+            self.assertEqual(sealed_run(cache)['execution'], 'executed')
             self.assertEqual(cache.run(execute, check, root)['execution'], 'reused')
             (root/'unrelated-spotify.js').write_text('unrelated')
             self.assertEqual(cache.run(execute, check, root)['execution'], 'reused')
@@ -98,7 +103,7 @@ class TimedQualificationTests(unittest.TestCase):
                 self.assertIsNone(cache.fingerprint(check))
             self.assertIsNone(cache.fingerprint({**check, 'resources': ['playwright']}))
             fresh = AffectedPasses(root, root/'passes', reuse=False)
-            self.assertEqual(fresh.run(execute, check, root, status='FAIL')['status'], 'FAIL')
+            self.assertEqual(sealed_run(fresh, status='FAIL')['status'], 'FAIL')
             self.assertEqual(cache.run(execute, check, root)['execution'], 'executed')
 
     def test_release_rejects_any_reused_checks(self):

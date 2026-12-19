@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from eveos_qualification_manifest import gate_specs, source_fingerprint, validate_manifest
+from eveos_qualification_manifest import gate_specs, seal_source_report, source_fingerprint, validate_manifest
 from eveos_affected_selection import build_affected_plan, changed_files, validate_affected_selection
 from eveos_affected_passes import AffectedPasses
 
@@ -34,7 +34,13 @@ def clock(seconds):
 
 
 def say(*values):
-    with PRINT_LOCK: print(*values, flush=True)
+    line = ' '.join(map(str, values))
+    with PRINT_LOCK:
+        try:
+            print(line, flush=True)
+        except UnicodeEncodeError as error:
+            escaped = line.encode(error.encoding, 'backslashreplace').decode(error.encoding)
+            print(escaped, flush=True)
 
 
 def npm(*arguments):
@@ -322,6 +328,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         say('QUALIFICATION_V3_STARTED', 'profile', profile, 'gates', len(gates), 'workers', jobs,
             'estimate', clock(estimate) if estimate else 'UNKNOWN', 'evidence', evidence)
     runner = partial(run_gate, fresh_nested=profile in {'affected', 'verify', 'release'})
+    cache = None
     if profile == 'affected':
         cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
         runner = partial(cache.run, runner)
@@ -329,6 +336,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
                                             slow_warning=timeout, previous=previous, runner=runner, quiet=quiet)
     report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
                          fingerprint, fingerprint_material, interrupted)
+    seal_source_report(report, fingerprint, ROOT, cache, gates)
     (evidence/'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     say('QUALIFICATION_'+report['status'], 'elapsed', clock(report['elapsedSeconds']), 'gates',
         len(results), '/', len(gates), 'executed', report['executedChecks'], 'reused', report['reusedChecks'],
@@ -380,6 +388,8 @@ def self_test():
     assert validated['legacyObligations'] == validated['optimizedObligations'] == 41
     assert validated['optimizedDuplicates'] == [] and validated['deduplications']
     validate_affected_selection(gate, npm)
+    from test_eveos_qualification_source_witness import run_source_witness_tests
+    run_source_witness_tests()
     partial = make_report('verify', evidence, [sleeper('bad', code=7), sleeper('blocked', depends=('bad',))],
                           failed, skipped, time.monotonic(),
                           datetime.datetime.now(datetime.timezone.utc).isoformat(), 2,
