@@ -1,0 +1,243 @@
+"""Read-only discovery at a Git commit without a prior scorecard or durable identities."""
+from collections import Counter, defaultdict
+from pathlib import PurePosixPath
+import math
+import re
+import uuid
+
+from advisory_query import View
+from advisory_source import python_shape, textual_facets, MAX_SYMBOLS, SECRET_PATTERN
+from advisory_search import rank, terms
+from advisory_benchmark import read_judgments, evaluate_judgments
+from invalidation import plan
+from awareness import build_graph
+from cell_review import require
+from interconnectivity import build, context_index
+from ledger import seed
+from relationships import JS_EXPORT
+from role_obligations import command_roles
+from snapshot import commit_coordinates, git, snapshot
+
+
+# Classic scripts in EveOS often assign named functions to window namespaces.
+# Never call these parser observations. Comments and examples can match too.
+DECLARATION = re.compile(
+    r'^\s*(?:(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\s*\*?\s+|class\s+)([\w$]+)'
+    r'|(?:export\s+)?(?:(?:const|var|let)\s+)?([\w$]+(?:\.[\w$]+)*)\s*=\s*'
+    r'(?:async\s+)?(?:function\b|(?:\([^()]*\)|[\w$]+)\s*=>))', re.ASCII)
+
+
+def script_symbols(text):
+    symbols = []
+    for line, content in enumerate(text.splitlines(), 1):
+        match = DECLARATION.match(content) or JS_EXPORT.match(content)
+        if match:
+            name = next(item for item in match.groups() if item)
+            if len(name) > 140 or SECRET_PATTERN.search(name):
+                continue
+            if len(symbols) == MAX_SYMBOLS:
+                return symbols, 1
+            symbols.append(dict(name=name, kind='lexical-script-candidate', line=line))
+    return symbols, 0
+
+
+# Keep the file vocabulary private. Only retain words supplied by the caller.
+FILLER = frozenset('can does did since what that into when its both after up where have was do they this across '
+                   'about my which them being through by an as with from before than been have based all has '
+                   'and then reuse each another individual which current out their on if any his your were why '
+                   'while must too still instead same there'.split())
+
+
+def stems(words):
+    return {w[:-1] if len(w)>4 and w.endswith('s') and not w.endswith('ss') else w
+            for w in words if len(w)>2 and w not in FILLER}
+
+
+def source_words(query):
+    require(len(query)<=480 and 1<=len(terms(query))<=24, 'Supply 1 to 24 meaningful capability query terms')
+    # An API token such as OpenSearch can appear as one lowercase wire value.
+    return stems(terms(query)) | {word.lower() for word in re.findall(r'\b[A-Z][a-z]+[A-Z]\w+',query)}
+
+
+class SourceMentions:
+    """Supplement direct matches without conferring symbol or ownership credit."""
+    def __init__(self, queries):
+        self.requested = set().union(*(source_words(query) for query in queries))
+        self.index = {}
+        self.frequency = Counter()
+
+    def observe(self, cid, category, suffix, text):
+        if category not in ('source-candidate','script-candidate','test-candidate'):
+            return
+        if suffix not in ('.py','.js','.cjs','.mjs','.ts','.html','.css'):
+            return
+        words = stems(terms(text))
+        hits = words & self.requested
+        self.index[cid] = (len(words), hits)
+        self.frequency.update(hits)
+
+    def select(self, query):
+        wanted = source_words(query)
+        require(wanted<=self.requested,'Query outside the scanned term set')
+        self.matches, self.bonuses = {}, {}
+        for cid,(size,words) in self.index.items():
+            found = words & wanted
+            if len(found) < 2:
+                continue
+            # Downweight common words and long files. Do not let incidental
+            # mentions outweigh a full filename or declaration match.
+            weight = sum(max(0, math.log2(len(self.index)/(1+self.frequency[w]))) for w in sorted(found))
+            self.bonuses[cid] = min(16, weight/(1+(size/200)**0.65))
+            self.matches[cid] = found
+
+    @staticmethod
+    def focus(words):
+        return words-FILLER or words
+
+    def match(self, cid):
+        return self.matches.get(cid, ())
+
+    def bonus(self, cid):
+        return self.bonuses.get(cid, 0)
+
+
+class CheckoutView:
+    """Supply the existing capability ranker with graph-backed candidates only."""
+    identify = View.identify
+    context_id = View.context_id
+    members = View.members
+    relationship_rows = View.relationship_rows
+
+    def search(self, query, *, prefix=None, context=None, limit=12):
+        subset = self.members(self.context_id(context)) if context else self.rows
+        self.mentions.select(query)
+        return rank(self, query, subset, prefix, limit, mentions=self.mentions)
+
+    def __init__(self, repo, ref, *, queries=()):
+        self.mentions = SourceMentions(queries)
+        self.commit, self.tree, entries = snapshot(repo, ref)
+        # Internal graph keys only. Never mint, persist or expose ledger identities.
+        ids = {e.path: str(uuid.uuid5(uuid.NAMESPACE_URL, 'dex-lookup\0'+self.tree+'\0'+e.path)) for e in entries}
+        draft = seed(self.commit, self.tree, entries, ids)
+        self.paths = ids
+        self.rows = {}
+        self.incoming = defaultdict(list)
+        self.outgoing = defaultdict(list)
+        self.group_membership = defaultdict(list)
+        facts = {}
+
+        def observe(cid, entry, profile, text, roles):
+            if not queries:
+                return
+            suffix = PurePosixPath(entry.path).suffix.lower()
+            self.mentions.observe(cid, profile['category'], suffix, text)
+            routes, headings, omitted = textual_facets(text, suffix)
+            symbols = []
+            if suffix == '.py':
+                _, _, symbols, extra = python_shape(text)
+                omitted += extra
+            elif suffix in ('.js', '.mjs', '.cjs'):
+                symbols, extra = script_symbols(text)
+                omitted += extra
+            facts[cid] = dict(apiLiterals=routes, headings=headings, symbols=symbols,
+                              truncated=bool(omitted), commands=[])
+
+        graph = build_graph(repo, self.commit, draft, None, observe=observe)
+        self.graph = graph
+        self.contexts, self.memberships, self.context_cells, _ = context_index(build(graph))
+        for node in graph['nodes']:
+            cid = node['id']
+            self.rows[cid] = dict(node, revision=node['oid'], advisory=facts.get(cid, {}))
+        for edge in graph['edges']:
+            self.incoming[edge['target']].append(edge)
+            self.outgoing[edge['source']].append(edge)
+        for group in graph['groups']:
+            for cid in group['ids']:
+                self.group_membership[cid].append(group)
+        roles, self.command_stats = command_roles(repo, entries, graph)
+        for role in roles:
+            facts_for_target = self.rows[role['targetId']]['advisory']
+            facts_for_target.setdefault('commands', []).append(role['script'])
+        self.coverage = dict(Counter(row['coverage'] for row in graph['nodes']))
+        self.analyzer = graph['analyzerIdentity']
+
+    def locate(self, cid):
+        row = self.rows[cid]
+        return {k: row[k] for k in ('path', 'revision', 'category', 'subsystem')}
+
+    def result(self, **fields):
+        return dict(commit=self.commit, tree=self.tree, evidence='COMMITTED_SOURCE_CANDIDATES',
+                    graphAnalyzer=self.analyzer, coverage=self.coverage, commandCoverage=self.command_stats,
+                    qualification='NOT_ASSESSED', **fields)
+
+    def recheck(self, cid, limit):
+        # Replay the actual propagation rule, including indirect tests. No receipts or verdicts.
+        impact = plan(self.graph, self.graph, responsibility_rechecks=(cid,))
+        direct = {edge['source'] for edge in self.incoming[cid]}
+        others = sorted((item for item in impact['candidates'] if item['id'] != cid),
+                        key=lambda item: (item['id'] not in direct, item['path']))
+        tests = [item for item in others if self.rows[item['id']]['category'] == 'test-candidate']
+        def summarize(items):
+            return [dict(path=item['path'], reasons=item['reasons'],
+                         registeredScripts=self.scripts(item['path'], limit))
+                    for item in items[:limit]]
+        return dict(trigger='RESPONSIBILITY_REVIEW_ONLY', completeness=impact['completeness'],
+                    candidateCount=len(others), testCount=len(tests), tests=summarize(tests),
+                    candidates=summarize(others), qualification=impact['qualification'])
+
+    def scripts(self, path, limit):
+        return sorted(set(self.rows[self.paths[path]]['advisory'].get('commands', [])))[:limit]
+
+    def describe(self, cid, limit):
+        row = self.rows[cid]
+        tests = defaultdict(set)
+        for edge in self.incoming[cid]:
+            source = self.rows[edge['source']]
+            if source['category'] == 'test-candidate':
+                tests[source['path']].add(edge['kind'])
+        peers = defaultdict(set)
+        for group in self.group_membership[cid]:
+            for other in group['ids']:
+                if other != cid:
+                    peers[self.rows[other]['path']].add(group['kind'])
+        ordered = sorted(peers, key=lambda p: ('exact-blob-candidate' not in peers[p], p))
+
+        return dict(sourceCoverage=row['coverage'], hintsTruncated=row['advisory'].get('truncated'),
+                    registeredScripts=self.scripts(row['path'], limit),
+                    consumers=self.relationship_rows(cid, 'consumer', limit),
+                    dependencies=self.relationship_rows(cid, 'dependency', limit),
+                    candidateTests=[dict(path=p, relationships=sorted(tests[p]), registeredScripts=self.scripts(p, limit))
+                                    for p in sorted(tests)[:limit]],
+                    redundancyCandidates=[dict(path=p, reasons=sorted(peers[p])) for p in ordered[:limit]],
+                    counts=dict(consumers=len(self.incoming[cid]), dependencies=len(self.outgoing[cid]),
+                                tests=len(tests), peers=len(peers)))
+
+
+def lookup(args):
+    require(args.scorecard_sha256 is None, 'A scorecard pin requires --scorecard')
+    require(getattr(args, 'qualification_run', None) is None and getattr(args, 'flow_parser', None) is None,
+            'Qualification and Markdown evidence require --scorecard')
+    judgments = read_judgments(args.queries) if args.command == 'benchmark-advisory' else None
+    queries = [case['query'] for case in judgments[1]] if judgments else []
+    if args.command == 'find-capability':
+        queries.append(args.term)
+    view = CheckoutView(args.repo, args.ref, queries=queries)
+    if judgments:
+        result = view.result(benchmark=evaluate_judgments(view.search, view.paths, args.limit, *judgments))
+    elif args.command == 'find-capability':
+        result = view.search(args.term, prefix=args.prefix, context=args.context, limit=args.limit)
+        for item in result['results']:
+            item.update(view.describe(view.identify(item['path']), min(args.limit, 5)))
+    else:
+        cid = view.identify(args.key)
+        result = view.result(cell=view.locate(cid), recheck=view.recheck(cid, args.limit), **view.describe(cid, args.limit))
+    head, _ = commit_coordinates(args.repo)
+    changes = git(args.repo, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
+    dirty = bool(changes)
+    require(commit_coordinates(args.repo, args.ref) == (view.commit, view.tree), 'Reference changed during lookup')
+    require(commit_coordinates(args.repo)[0] == head, 'HEAD changed during lookup')
+    result.update(checkout=dict(head=head, sameCommit=head==view.commit, uncommittedChanges=dirty,
+                               includesLocalEdits=False),
+                  limitations='Committed files only. Candidate links, lexical matches and identical blobs do not '
+                              'establish ownership, duplication, test execution or complete coverage.')
+    return result

@@ -219,9 +219,11 @@ def protocol_candidates(rows, subset, query_terms, capability_words):
     return tags, peers
 
 
-def rank(view, query, subset, prefix, limit):
+def rank(view, query, subset, prefix, limit, *, mentions=None):
     query_terms=terms(query)
     require(1<=len(query_terms)<=24 and len(query)<=480,'Supply 1–24 meaningful capability query terms')
+    if mentions is not None:
+        query_terms=mentions.focus(query_terms)
     row_domains={cid:domain_names(row) for cid,row in view.rows.items()}
     aliases={name:terms(name) for name in set().union(*row_domains.values())}
     anchored={domain for domain,tokens in aliases.items() if tokens and tokens <= query_terms}
@@ -252,7 +254,8 @@ def rank(view, query, subset, prefix, limit):
         related = [(contract, words) for contract, words in contracts if len(words) >= 2]
         if related:
             matched['fixture'] = set().union(*(words for _,words in related))
-        if not matched and not peers[cid]:
+        hint=mentions.match(cid) if mentions is not None else None
+        if not matched and not peers[cid] and not hint:
             continue
         hits=set().union(*matched.values())
         content={key:matches&capability_words for key,matches in matched.items() if key in PRIMARY and matches&capability_words}
@@ -264,10 +267,21 @@ def rank(view, query, subset, prefix, limit):
         collected.append((cid,matched,hits,content,direct,relation,why,symbols,specific,related))
 
     def order(item):
-        cid,_,hits,content,direct,relation,_,_,specific,related=item
+        cid,matched,hits,content,direct,relation,_,_,specific,related=item
         points=sum(max(WEIGHTS[key] for key,matches in content.items() if word in matches)
                    *(1+Fraction(1,prevalence[word])) for word in direct)
         points+=11*len(content.get('file',()))
+        if mentions is not None:
+            points+=mentions.bonus(cid)
+        # A domain hint can itself be part of the capability name (e.g. recovery).
+        # Reward a complete phrase in one declaration or filename, never scattered terms.
+        if len(query_terms)>=2 and intent=='capability':
+            facts=view.rows[cid]['advisory']
+            if query_terms <= set(matched.get('file',())):
+                points+=32
+            elif query_terms <= set(matched.get('symbol',())) and any(
+                    query_terms<=terms(symbol['name']) for symbol in facts.get('symbols',())):
+                points+=28
         role_bonus={'owner-candidate':4,'implementation-candidate':2,'delegating-candidate':1,
                     'consumer-candidate':0,'test':-24,'documentation':-16}.get(relation,0)
         if relation==intent:
@@ -283,6 +297,7 @@ def rank(view, query, subset, prefix, limit):
         reviewed=independent_categorization(view.rows[cid])
         output.append(dict(**view.locate(cid),**({'independentCategorization':reviewed} if reviewed else {}),
             matched={key:sorted(value) for key,value in matched.items()},
+            **({'sourceMentions':sorted(mentions.match(cid))} if mentions is not None else {}),
             missingTerms=sorted(query_terms-hits),directCapabilityTerms=sorted(direct),responsibility=relation,
             responsibilityEvidence=why,subsystemMatch=specific,symbols=symbols[:limit],
             protocolTags=[tag for tag in facts.get('protocolTags',[])

@@ -230,6 +230,21 @@ Supply `--registry-anchor` and `--registry-anchor-sha256` for an operator-held J
 
 ## Advisory discovery before and after development
 
+Start with the committed source when no scorecard is available. From the repository root, use Git and Python 3.12. The commands read Git objects and print JSON. They need no server, parser installation, ledger file or registry.
+
+~~~sh
+python -B tools/dex/dex.py find-capability --repo . --term "AudioFlix state recovery" --limit 3
+python -B tools/dex/dex.py advisory-cell --repo . --key js/modules/features/audioflix/audioflix.state.recovery.js --limit 8
+~~~
+
+1. Check `commit`, `tree` and `checkout` first. The default is HEAD. Use `--ref` to inspect another commit. Local edits are excluded, including staged changes. If `uncommittedChanges` is true, inspect the local diff separately. An unstable reference fails the lookup.
+2. Start with the strongest matched terms and inspect `candidateTests`, `registeredScripts`, direct links and `redundancyCandidates` before writing another implementation. Use `--prefix` to narrow search by directory. Search previews show at most five entries per relationship list. Use an exact tracked path with `advisory-cell` for a larger view. The cell's `recheck` follows the existing responsibility invalidation rule to surface indirect tests. Compare the totals with the displayed lists.
+3. Treat `COMMITTED_SOURCE_CANDIDATES` as discovery only. Python definitions, lexical JavaScript declarations, path terms, headings and literal routes are hints. Comments can match. Exact blobs or overlapping names do not establish equivalent responsibilities. Dynamic links and unsupported npm commands can be missed. The bounded native graph reports files skipped by category, size or sensitivity. Empty results establish no absence. Run the normal affected plan for qualification.
+
+For committed-source search, `sourceMentions` shows normalized query words found in eligible source or test text. A mention can come from a comment or string. It requires at least two matching terms and contributes no direct symbol or ownership evidence. Rare words in compact files get more weight. Use `python -B tools/dex/dex.py benchmark-advisory --repo . --queries tools/dex/advisory_relevance.json --limit 5` to measure this mode against the maintained judgments in one scan. Results apply only to the specified questions, paths and revision. Missing judged paths fail the benchmark.
+
+A supplied scorecard always uses the existing verifier. A stale snapshot, missing explicit directory or mismatched digest fails without switching sources. For durable identities, scoped reviews, parser evidence or outcome claims, supply the reviewed artifacts below. Checkout discovery never issues IDs, carries outcomes or changes the qualification plan.
+
 Build the advisory view with `python -B tools/dex/dex.py scorecard --repo . --ledger <exact ledger> --flow-parser <pinned Acorn> --advisory --out <fresh external directory>`. Retain `summary.json` and its SHA-256 with the native artifacts. Add repeatable `--runtime-receipt` inputs to verify exact statement entry receipts. With a pinned `--fixture-receipt` and `--fixture-receipt-sha256`, the scorecard also associates passing fixture results with each exact direct source input. Receipt verification uses the supplied Git tree, ledger, instrument and evidence identities. If an input changes, regenerate affected evidence before reusing it.
 
 For a sealed, retained isolated first-load CDP route observation, use the existing browser owner: `python -B tools/dex/dex.py bind-browser-execution --repo . --ledger <observation ledger> --initial-route-observation <receipt> <SHA-256> --out <external JSON>`. This optional readback checks the exact fixture route and separate raw-wire and decoded CDP identities for one leading UTF-8 signature. A same-script top-level count is reported at its captured scope, not replayed. The supplied pin verifies bytes, not independent authority; the embedded program is not executed. No independent review, statement witnesses, fixture qualification, historical repair, or admission are conferred. The ordinary `--fixtures` and `--flow-parser` statement mode is unchanged.

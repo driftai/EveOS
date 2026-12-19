@@ -4,11 +4,19 @@ import json
 from cell_review import read_bounded, require, sha, unique_fields
 
 
-def evaluate(search, paths, queries, limit):
+def read_judgments(queries):
     raw=read_bounded(queries.absolute())
     corpus=json.loads(raw,object_pairs_hook=unique_fields)
     cases=corpus['cases']
     require(corpus['schema']=='eveos.dex.advisory-relevance.v1' and 1<=len(cases)<=64,'Invalid advisory benchmark')
+    return raw,cases
+
+
+def evaluate(search, paths, queries, limit):
+    return evaluate_judgments(search,paths,limit,*read_judgments(queries))
+
+
+def evaluate_judgments(search, paths, limit, raw, cases):
     results=[]
     prior=set()
     for case in cases:
