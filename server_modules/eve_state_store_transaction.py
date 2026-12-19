@@ -169,10 +169,28 @@ class Transaction:
         os.replace(self.tmp,self.plan)
 
     def recover(self):
+        return self._recover(report=False)
+
+    def recover_outcome(self):
+        """Internal return-only evidence; caller holds the usual root lock."""
+        return self._recover(report=True)
+
+    def _recover(self, *, report):
+        def result(verdict, *, disposition=None, old=None, new=None, active=None, verified=False, cleaned=False):
+            if not report:
+                return verdict
+            return {
+                'legacyVerdict': verdict, 'disposition': disposition or verdict,
+                'oldFingerprint': old, 'newFingerprint': new, 'verifiedActiveFingerprint': active,
+                'verificationComplete': verified, 'cleanupComplete': cleaned,
+                # The v1 plan does not retain these identities; do not guess.
+                'transactionId': None, 'checkpoint': None, 'resultingGeneration': None,
+                'writeAuthorized': False, 'settlementAuthorized': False, 'rollbackAuthorized': False,
+            }
         self.check_layout()
-        if not self.control.exists():return 'NO_TRANSACTION'
+        if not self.control.exists():return result('NO_TRANSACTION')
         if not any(self.control.iterdir()):
-            self.control.rmdir();return 'EMPTY_CONTROL_RETIRED'
+            self.control.rmdir();return result('EMPTY_CONTROL_RETIRED',cleaned=True)
         if not self.plan.exists():
             # A crash during initial intent creation or final cleanup must not
             # delete an unrecognized directory or guess which generation wins.
@@ -183,16 +201,22 @@ class Transaction:
         for item in (old,new):
             if item is not None:
                 require(isinstance(item,dict) and set(item)=={'count','sha256'} and type(item['count']) is int and item['count']>=0 and isinstance(item['sha256'],str) and len(item['sha256'])==64 and all(c in '0123456789abcdef' for c in item['sha256']),'Invalid generation fingerprint')
+        disposition=None
         if new is not None and active==new:
             verdict='NEW_COMMITTED'
+            # The existing legacy result is preserved; byte equality alone
+            # cannot attribute an observed winner to an old/new movement.
+            disposition='MATCHED_BOTH_NOT_ATTRIBUTED' if old==new else 'TARGET_OBSERVED'
         elif active==old and backup is None:
             verdict='OLD_PRESERVED'
         elif active is None and old is not None and backup==old and new is not None:
             self.backup.rename(self.root)
-            require(self.snapshot(self.root)==old,'Rollback fingerprint mismatch');verdict='OLD_RESTORED'
+            active=self.snapshot(self.root)
+            require(active==old,'Rollback fingerprint mismatch');verdict='OLD_RESTORED'
         else:
             raise ValueError('Ambiguous generation; preserve all evidence')
-        self.cleanup();return verdict
+        self.cleanup()
+        return result(verdict,disposition=disposition,old=old,new=new,active=active,verified=True,cleaned=True)
 
     def save(self,write,validate,checkpoint=lambda phase:None,*,expected=_UNCONDITIONAL):
         self.recover();old=self.snapshot(self.root)

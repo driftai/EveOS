@@ -18,10 +18,10 @@ sys.path.insert(0, str(ROOT))
 from server_modules.eve_state_store_transaction import (  # noqa: E402
     Transaction, StaleGeneration, UncertainTransaction, scan,
 )
+from tools.fixtures.storage.recovery_outcome_contracts import RecoveryOutcomeContracts  # noqa: E402,F401
 from server_modules.eve_state_store_transaction_service import (  # noqa: E402
     GENERATION_HEADER, TransactionalStore, format_generation, parse_generation,
 )
-
 
 def fixture(label, count=4):
     return {
