@@ -33,7 +33,7 @@ window.EveWorldBook = window.EveWorldBook || {};
 
     async function showRelated() {
         const { opened } = context();
-        if (!opened?.noteRef) return;
+        if (!opened?.noteRef || !workspace().isOpenedDiskCurrent(opened)) return;
         try {
             const payload = await ns.notesClient.related(opened.noteRef);
             closeRelated();
@@ -64,21 +64,29 @@ window.EveWorldBook = window.EveWorldBook || {};
 
     async function renameEntry() {
         const { opened } = context();
-        if (!opened || !(await workspace().canLeave())) return;
+        if (!workspace().isOpenedDiskCurrent(opened) || !(await workspace().canLeave())) return;
         const name = await requestText('New note name:', opened.name);
-        if (!name || name === opened.name) return;
+        if (!name || name === opened.name || !workspace().isOpenedDiskCurrent(opened)) return;
         try {
             const payload = await ns.notesClient.rename(opened.rootId, opened.path, name, opened.revision);
             workspace().clearEditor(payload.message);
             await workspace().refreshList();
-        } catch (error) { workspace().status(error.message, 'error'); }
+        } catch (error) {
+            let message = error.message;
+            if (error.payload?.code === 'NOTES_RENAME_INCOMPLETE') {
+                const held = workspace().holdIncompleteRename(opened, error.payload);
+                if (held?.draftHeld) message += ' Copy your unsaved edits before opening the renamed note.';
+                if (held) await workspace().refreshList();
+            }
+            workspace().status(message, 'error');
+        }
     }
 
     async function moveEntry() {
         const { opened } = context();
-        if (!opened || !(await workspace().canLeave())) return;
+        if (!workspace().isOpenedDiskCurrent(opened) || !(await workspace().canLeave())) return;
         const destination = await requestText('Move into which folder path? Use blank for the root:', '');
-        if (destination == null) return;
+        if (destination == null || !workspace().isOpenedDiskCurrent(opened)) return;
         try {
             const payload = await ns.notesClient.move(opened.rootId, opened.path, destination, opened.revision);
             workspace().clearEditor(payload.message);
@@ -88,9 +96,9 @@ window.EveWorldBook = window.EveWorldBook || {};
 
     async function deleteEntry() {
         const { opened } = context();
-        if (!opened || !(await workspace().canLeave())) return;
+        if (!workspace().isOpenedDiskCurrent(opened) || !(await workspace().canLeave())) return;
         const confirmation = await requestText(`Type "${opened.name}" to delete it. EveOS creates a recovery copy first:`, '');
-        if (confirmation == null) return;
+        if (confirmation == null || !workspace().isOpenedDiskCurrent(opened)) return;
         try {
             const payload = await ns.notesClient.delete(opened.rootId, opened.path, confirmation, opened.revision);
             workspace().clearEditor(payload.message);

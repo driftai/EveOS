@@ -404,7 +404,9 @@ def handle_post_request(handler, path: str) -> bool:
         action = actions.get(path)
         if not action:
             return False
-        return _send(handler, action())
+        payload = action()
+        status = 409 if path == "/api/notes/rename" and payload.get("code") == "NOTES_RENAME_INCOMPLETE" else 200
+        return _send(handler, payload, status)
     except RuntimeError as exc:
         if str(exc) == "revision-conflict":
             return _send(handler, {"ok": False, "conflict": True, "message": "This note changed on disk."}, 409)
