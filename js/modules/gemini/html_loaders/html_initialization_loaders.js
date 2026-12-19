@@ -6,7 +6,7 @@
 const HTML_LOADERS_BASE_PATH = (window.GEMINI_APP_ROOT || '') + 'js/modules/gemini/html_loaders';
 
 const htmlLoaderAggregatorScripts = [
-    `${HTML_LOADERS_BASE_PATH}/ext_dep/ext_dep.js?v=96aeaf4f0847`,
+    `${HTML_LOADERS_BASE_PATH}/ext_dep/ext_dep.js?v=8b65288cd2ed`,
     `${HTML_LOADERS_BASE_PATH}/layout/layout.js?v=bc371346c58d`,
     `${HTML_LOADERS_BASE_PATH}/agentic/agentic.js?v=cf1ba3ad51e6`,
     `${HTML_LOADERS_BASE_PATH}/comm/comm.js?v=539e9cdac9db`,

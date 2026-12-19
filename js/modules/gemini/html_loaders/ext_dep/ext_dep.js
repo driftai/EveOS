@@ -4,7 +4,7 @@
 
 const EXTERNAL_DEPENDENCIES_HTML_LOADERS_BASE_PATH = (window.GEMINI_APP_ROOT || '') + 'js/modules/gemini/html_loaders/ext_dep';
 
-const LOCAL_STYLESHEET_LOADER_SRC = `${EXTERNAL_DEPENDENCIES_HTML_LOADERS_BASE_PATH}/loc_style/localStylesheetUILoader.js?v=ad1adc053d56`;
+const LOCAL_STYLESHEET_LOADER_SRC = `${EXTERNAL_DEPENDENCIES_HTML_LOADERS_BASE_PATH}/loc_style/localStylesheetUILoader.js?v=61683631d57a`;
 const EXTERNAL_SCRIPTS_LOADER_SRC = `${EXTERNAL_DEPENDENCIES_HTML_LOADERS_BASE_PATH}/ext_scripts/externalStylesheetsAndScriptsUILoader.js?v=3ca5b8d6f880`;
 
 let localStylesheetLoaderPromise = null;
@@ -43,7 +43,7 @@ function loadLocalStylesheetLoaderScript() {
     return loadDependencyLoaderScriptOnce(
         LOCAL_STYLESHEET_LOADER_SRC,
         () => typeof window.loadLocalStylesheet === 'function',
-        'localStylesheetUILoader.js?v=ad1adc053d56',
+        'localStylesheetUILoader.js?v=61683631d57a',
         localStylesheetLoaderPromise,
         (value) => { localStylesheetLoaderPromise = value; }
     );

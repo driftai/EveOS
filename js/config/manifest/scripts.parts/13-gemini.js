@@ -23,7 +23,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/gemini/server_control/geminiShutdownUI.js?v=5cb5e9d03031",
     "js/modules/gemini/server_control/geminiServerInspector.js?v=ecf2906972d3",
     "js/modules/gemini/server_control/geminiCredentialWorkflow.js?v=344f1a5fb09d",
-    "js/modules/gemini/Script_Loader/Script_Loader.js?v=2c59c5b79c37",
+    "js/modules/gemini/Script_Loader/Script_Loader.js?v=48932f7e3853",
     "js/modules/gemini/client/connection_management/socket_core/nexusWorkspaceFeedUI.js?v=ebd1c5dd7f6a",
     "js/modules/gemini/ui/geminiSectionCollapse.js?v=351eb8d29c69"
 ]);

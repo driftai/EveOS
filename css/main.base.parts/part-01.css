@@ -177,6 +177,7 @@ body {
 }
 
 #main-display {
+    overflow-wrap: anywhere;
     font-size: 3.5rem;
     font-weight: 200;
     letter-spacing: 2px;

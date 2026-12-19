@@ -10,7 +10,7 @@ const COMPONENT_BASE_PATH = (window.GEMINI_APP_ROOT || '') + 'js/modules/gemini/
 
 const pageInitScripts = [
     `${COMPONENT_BASE_PATH}/svgLifecycle.js?v=4280c13560c2`,
-    `${COMPONENT_BASE_PATH}/displayLoader.js?v=825f22690925`,
+    `${COMPONENT_BASE_PATH}/displayLoader.js?v=14b85e138122`,
     `${COMPONENT_BASE_PATH}/connectivityStartup.js?v=f701e021de2c`,
     `${COMPONENT_BASE_PATH}/initializationCoordinator.js?v=7fa63b56b8e2`
 ];
