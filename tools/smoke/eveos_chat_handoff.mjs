@@ -203,18 +203,40 @@ function safeFileStamp() {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
-function writeArtifacts(report, outputs) {
-  fs.mkdirSync(RESULT_DIR, { recursive: true });
-  const stamp = safeFileStamp();
-  const jsonPath = path.join(RESULT_DIR, `chat-handoff-${stamp}.json`);
-  const logPath = path.join(RESULT_DIR, `chat-handoff-${stamp}.log`);
+function publishText(target, text, attempt) {
+  const pending = `${target}.${attempt}.tmp`;
+  fs.writeFileSync(pending, text, { encoding: 'utf8', flag: 'wx' });
+  try {
+    fs.renameSync(pending, target);
+  } catch (error) {
+    fs.rmSync(pending, { force: true });
+    throw error;
+  }
+}
+
+function beginHandoff(environment) {
+  const id = `${safeFileStamp()}-${process.pid}`;
   const latestPath = path.join(RESULT_DIR, 'LAST-CHAT-HANDOFF.txt');
-  fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(logPath, outputs.join('\n\n'), 'utf8');
-  fs.writeFileSync(latestPath, renderTextReport(report, {
-    jsonPath: rel(jsonPath),
-    logPath: rel(logPath)
-  }) + '\n', 'utf8');
+  const jsonPath = path.join(RESULT_DIR, `chat-handoff-${id}.json`);
+  const logPath = path.join(RESULT_DIR, `chat-handoff-${id}.log`);
+  try {
+    fs.mkdirSync(RESULT_DIR, { recursive: true });
+    publishText(latestPath, [
+      'EVEOS_CHAT_HANDOFF_LATEST', `ATTEMPT ${id}`, `HEAD ${environment.head}`,
+      'STATUS INCOMPLETE unless the referenced JSON is valid; read its handoffStatus.',
+      `JSON ${rel(jsonPath)}`, `LOG ${rel(logPath)}`, ''
+    ].join('\n'), id);
+  } catch (error) {
+    throw new Error(`Cannot publish current handoff attempt; existing latest report may be stale. ${error.message}`);
+  }
+  return { id, latestPath, jsonPath, logPath };
+}
+
+function writeArtifacts(report, outputs, { id, latestPath, jsonPath, logPath }) {
+  // Only a start updates the shared pointer. Finishing attempts write exclusively
+  // to their own archive, so an older run cannot supersede a newer start.
+  fs.writeFileSync(logPath, outputs.join('\n\n'), { encoding: 'utf8', flag: 'wx' });
+  publishText(jsonPath, JSON.stringify(report, null, 2) + '\n', id);
   return { jsonPath: rel(jsonPath), logPath: rel(logPath), latestPath: rel(latestPath) };
 }
 
@@ -347,6 +369,7 @@ function main() {
     process.exit(2);
   }
 
+  const attempt = beginHandoff(environment);
   if (scorecardPair) {
     const generated = generateDexImpact(scorecardPair, base, false);
     scopedArgs.push(...generated.args);
@@ -380,6 +403,7 @@ function main() {
   const complete = plan.length > 0 && results.length === plan.length
     && sourceStable && environment.worktreeClean && postState.worktreeClean;
   const report = {
+    attemptId: attempt.id,
     handoffStatus: failed ? 'FAILED' : complete ? 'COMPLETE' : 'INCOMPLETE',
     schemaVersion: 1,
     profile,
@@ -391,7 +415,7 @@ function main() {
     fail: results.filter((item) => !item.ok).length,
     skip: Math.max(0, plan.length - results.length)
   };
-  const artifacts = writeArtifacts(report, outputs);
+  const artifacts = writeArtifacts(report, outputs, attempt);
   console.log(renderTextReport(report, artifacts));
   if (report.fail) process.exit(1);
   if (

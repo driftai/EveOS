@@ -3,11 +3,11 @@
 
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const os = require('node:os');
 const nodeAssert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const RUNNER = path.join(ROOT, 'tools', 'smoke', 'eveos_chat_handoff.mjs');
@@ -168,6 +168,9 @@ function testHandoffSourceState() {
       nodeAssert.ok(receipt, name + ': missing receipt');
       const report = JSON.parse(readFileSync(path.join(receipts, receipt), 'utf8'));
       nodeAssert.equal(report.handoffStatus, outcome, name);
+      const latest = readFileSync(path.join(receipts, 'LAST-CHAT-HANDOFF.txt'), 'utf8');
+      nodeAssert.ok(latest.includes(`ATTEMPT ${report.attemptId}`) && latest.includes(receipt), name);
+      nodeAssert.match(latest, /STATUS INCOMPLETE unless the referenced JSON is valid/);
       if (name === 'source-unavailable') {
         nodeAssert.equal(report.pass, 1, 'successful child must remain visible');
         nodeAssert.equal(report.postState.sourceStateVerified, false);
@@ -181,7 +184,111 @@ function testHandoffSourceState() {
   }
 }
 
-testGeneratedImpact().then(testHandoffSourceState).then(
+async function testLatestAttemptPublication() {
+  const parent = path.resolve(os.tmpdir());
+  const fixture = mkdtempSync(path.join(parent, 'eveos-handoff-publication-'));
+  const children = [];
+  const tasks = [];
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_ALLOW_PROTOCOL: 'file' };
+  const entry = path.join(fixture, 'tools', 'smoke', 'eveos_chat_handoff.mjs');
+  const artifacts = path.join(fixture, 'data', 'runtime', 'smoke-results');
+  const latest = path.join(artifacts, 'LAST-CHAT-HANDOFF.txt');
+  const commands = [entry, '--profile', 'affected', '--timeout-ms', '15000'];
+  const options = mode => ({ cwd: fixture, env: { ...env, HANDOFF_FIXTURE: mode },
+    windowsHide: true, timeout: 25000, encoding: 'utf8' });
+  const active = text => path.join(fixture, /^JSON (.+)$/m.exec(text)[1]);
+  const readLatest = () => readFileSync(latest, 'utf8');
+  function start(mode) {
+    const child = spawn(process.execPath, commands, options(mode));
+    children.push(child);
+    child.stdout.resume();
+    child.stderr.resume();
+    const result = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+    tasks.push(result);
+    return { child, result };
+  }
+  async function waitFor(name) {
+    const limit = Date.now() + 12000;
+    while (!existsSync(path.join(artifacts, name)) && Date.now() < limit) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    nodeAssert.ok(existsSync(path.join(artifacts, name)), 'missing child marker: ' + name);
+  }
+  try {
+    mkdirSync(path.dirname(entry), { recursive: true });
+    for (const file of ['eveos_chat_handoff.mjs', 'eveos_chat_handoff_impact.mjs']) {
+      copyFileSync(path.join(__dirname, file), path.join(path.dirname(entry), file));
+    }
+    writeFileSync(path.join(fixture, '.gitignore'), 'data/\n');
+    writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({
+      name: 'handoff-publication-fixture', scripts: { 'qualify:affected:timed': 'node child.cjs' }
+    }));
+    writeFileSync(path.join(fixture, 'child.cjs'), [
+      "const fs=require('node:fs'), p='data/runtime/smoke-results/', m=process.env.HANDOFF_FIXTURE;",
+      "fs.writeFileSync(p+m+'-child','started');",
+      "if(m==='newer') process.exit(7);",
+      "if(m==='deny-final'){const f=/^JSON (.+)$/m.exec(fs.readFileSync(p+'LAST-CHAT-HANDOFF.txt','utf8'))[1];fs.mkdirSync(f);}",
+      "if(m==='older'||m==='interrupted'){const end=Date.now()+12000; const t=setInterval(()=>{",
+      "if(fs.existsSync(p+m+'-release')){clearInterval(t);} else if(Date.now()>end)process.exit(8);},25);}"
+    ].join('\n'));
+    for (const args of [['init', '-qb', 'main'], ['add', '.'],
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'],
+      ['remote', 'add', 'origin', '.']]) {
+      const git = spawnSync('git', args, options('setup'));
+      nodeAssert.equal(git.status, 0, git.stderr || git.error?.message);
+    }
+    nodeAssert.equal((await start('healthy').result).code, 0);
+    const historical = active(readLatest());
+    nodeAssert.equal(JSON.parse(readFileSync(historical, 'utf8')).handoffStatus, 'COMPLETE');
+    const old = start('older');
+    await waitFor('older-child');
+    const oldArchive = active(readLatest());
+    nodeAssert.ok(!existsSync(oldArchive) && oldArchive !== historical);
+    nodeAssert.equal((await start('newer').result).code, 1);
+    const newerPointer = readLatest();
+    nodeAssert.equal(JSON.parse(readFileSync(active(newerPointer), 'utf8')).handoffStatus, 'FAILED');
+    writeFileSync(path.join(artifacts, 'older-release'), '');
+    nodeAssert.equal((await old.result).code, 0);
+    nodeAssert.equal(readLatest(), newerPointer, 'older completion changed latest pointer');
+    nodeAssert.equal(JSON.parse(readFileSync(oldArchive, 'utf8')).handoffStatus, 'COMPLETE');
+    const interrupted = start('interrupted');
+    await waitFor('interrupted-child');
+    const pending = readLatest();
+    interrupted.child.kill();
+    writeFileSync(path.join(artifacts, 'interrupted-release'), '');
+    nodeAssert.notEqual((await interrupted.result).code, 0);
+    nodeAssert.equal(readLatest(), pending);
+    nodeAssert.ok(!existsSync(active(pending)), 'interrupted attempt published a final report');
+    nodeAssert.ok(existsSync(historical), 'prior timestamped archive was lost');
+    const deniedFinal = spawnSync(process.execPath, commands, options('deny-final'));
+    nodeAssert.equal(deniedFinal.status, 2);
+    const unusable = active(readLatest());
+    nodeAssert.ok(statSync(unusable).isDirectory() && unusable !== active(pending));
+    nodeAssert.match(readLatest(), /STATUS INCOMPLETE unless the referenced JSON is valid/);
+    renameSync(latest, latest + '.fixture-preserved');
+    mkdirSync(latest);
+    const denied = spawnSync(process.execPath, commands, options('denied'));
+    nodeAssert.equal(denied.status, 2);
+    nodeAssert.match(denied.stderr, /existing latest report may be stale/);
+    nodeAssert.ok(!existsSync(path.join(artifacts, 'denied-child')), 'qualification ran without a current pointer');
+  } finally {
+    if (existsSync(artifacts)) for (const mode of ['older', 'interrupted']) {
+      writeFileSync(path.join(artifacts, mode + '-release'), '');
+    }
+    for (const child of children) if (child.exitCode === null) child.kill();
+    await Promise.allSettled(tasks);
+    nodeAssert.equal(path.dirname(path.resolve(fixture)), parent);
+    nodeAssert.match(path.basename(fixture), /^eveos-handoff-publication-/);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+testGeneratedImpact().then(testHandoffSourceState).then(testLatestAttemptPublication).then(
   () => console.log('EVEOS_CHAT_HANDOFF_SMOKE_OK'),
   error => { console.error(error); process.exitCode = 1; }
 );

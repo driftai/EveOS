@@ -230,4 +230,8 @@ with explicit impact receipt inputs and unavailable for release or other
 profiles. Plan mode uses a temporary receipt; the affected run retains its
 generated input with the local smoke artifacts. A generated input is not a
 qualification result. The handoff reports INCOMPLETE when it cannot verify
-unchanged clean source before and after the checks, even if its child exited zero.
+unchanged clean source before and after the checks, even if its child exited zero. `LAST-CHAT-HANDOFF.txt` points to the latest
+started attempt's exact JSON. Missing or invalid JSON means no final result was published.
+The JSON appears only after its log is written, and its `handoffStatus` is authoritative.
+If the pointer cannot be updated, the handoff refuses to start qualification; the
+old pointer may be stale. Plan mode does not write the pointer.
