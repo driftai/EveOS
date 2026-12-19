@@ -153,11 +153,18 @@ function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const args = windows ? ['/d', '/s', '/c', `npm run --silent ${name}`] : ['run', '--silent', name];
+  // Keep the parent's console available even when the timed gate captures stdio.
+  const visible = windows && process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1';
+  if (visible) {
+    const terminal = fs.openSync('\\\\.\\CONOUT$', 'w');
+    try { fs.writeSync(terminal, '[EveOS] ' + name + '\n'); }
+    finally { fs.closeSync(terminal); }
+  }
   const started = process.hrtime.bigint();
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
-    windowsHide: true,
+    windowsHide: !visible,
     maxBuffer: MAX_CAPTURE_CHARS
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
