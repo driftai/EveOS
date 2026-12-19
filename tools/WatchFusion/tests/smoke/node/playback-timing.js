@@ -130,6 +130,40 @@ export async function runPlaybackTimingChecks(check) {
     assert.equal(receipt().at, mono);
   });
 
+  await check('Room join timing is recorded only after successful acceptance and never gates join', async () => {
+    const source = readClient('room-connection.js');
+    const notes = [], elements = {}; let tick = 100, accepted = true, recorderFails = false;
+    const room = vm.createContext({
+      networkInfoReady: Promise.resolve(), performance: {now: () => tick}, roomId: null, roomCode: null,
+      eventSource: null, accountId: 'fixture', session: null, state: null, joinCode: null,
+      lobby: {}, app: {}, renderedChatSignature: '', $: id => elements[id] ||= {},
+      window: {watchFusionRoomSyncLog: {note(kind, value) {
+        if (recorderFails) throw new Error('fixture recorder fault');
+        notes.push({kind, reason: value.reason, durationMs: value.durationMs});
+      }}},
+      setName() {}, currentName: () => 'Viewer', setStatus() {}, alert() {},
+      loadSavedSession: () => null, replaceRoomHistory() {}, saveRoomSession() {},
+      displayRoomLabel: () => 'fixture', render() {}, connectEvents() {}, startPing() {},
+      requestAnimationFrame() {}, apiUrl: path => path,
+      fetch: async () => {
+        tick += 240;
+        return {ok: accepted, status: accepted ? 200 : 403,
+          json: async () => accepted ? {session:{memberId:'viewer',roomId:'ROOM'},state:{roomId:'ROOM'}} : {error:'Rejected'}};
+      }
+    });
+    vm.runInContext(source.slice(0, source.indexOf('function hydrateRoomUi')), room);
+    assert.equal(await room.join('ROOM','Viewer'),true);
+    assert.deepEqual(notes,[{kind:'room-join-accepted',reason:'ordinary-join',durationMs:240}]);
+    accepted=false;
+    assert.equal(await room.join('ROOM','Viewer',null,{quiet:true}),false);
+    assert.equal(notes.length,1);
+    accepted=true;
+    assert.equal(await room.join('ROOM','Viewer',null,{quiet:true}),true);
+    assert.deepEqual(notes[1],{kind:'room-join-accepted',reason:'automatic-join',durationMs:240});
+    recorderFails=true;
+    assert.equal(await room.join('ROOM','Viewer'),true);
+  });
+
   await check('TIMING-24:room routes preserve authority and zero-position transitions', async () => {
     async function post(pathname, body, memberId = '') {
       const url = new URL(pathname, 'http://fixture.invalid');

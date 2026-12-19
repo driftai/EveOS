@@ -1,6 +1,7 @@
 let lastRoomStateReceipt = null;
 function noteRoomStateReceipt(){lastRoomStateReceipt={room:roomId,member:session?.memberId,at:performance.now()};}
 async function join(id, name, roomCodeHint = null, options = {}) {
+  const joinStartedAt = performance.now();
   await networkInfoReady;
   const requestedId = String(id || '').trim().toUpperCase();
   const quiet=options.quiet===true,attempts=Math.max(1,Math.min(4,Number(options.attempts)||1));
@@ -50,6 +51,12 @@ async function join(id, name, roomCodeHint = null, options = {}) {
   saveRoomSession(session, requestedId, roomId, roomCode, joinCode);
   if(typeof window!=='undefined'&&window.WatchFusionRoomUpdate?.observe(state,roomId,session.publicId))return true;
   noteRoomStateReceipt();
+  try {
+    window.watchFusionRoomSyncLog?.note?.('room-join-accepted', {
+      reason: quiet ? 'automatic-join' : 'ordinary-join',
+      durationMs: Math.max(0, Math.round(performance.now() - joinStartedAt))
+    });
+  } catch {}
   lobby.hidden = true; app.hidden = false;
   $('roomPill').textContent = displayRoomLabel();
   $('roomPill').title = `Copy join code: ${joinCode}`;
