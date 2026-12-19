@@ -54,35 +54,41 @@
         }
     }
 
+    // Coalesce simultaneous reads of the same endpoint with the same timeout.
+    // Never retain settled readiness, merge origins, or apply this to commands.
+    const pendingReads = new Map();
+    function readOnce(url, timeoutMs, options = null) {
+        const key = JSON.stringify([url, timeoutMs]);
+        let pending = pendingReads.get(key);
+        if (!pending) {
+            pending = fetchJson(url, options, timeoutMs).finally(() => pendingReads.delete(key));
+            pendingReads.set(key, pending);
+        }
+        return pending;
+    }
+
     async function status(timeoutMs) {
-        const payload = await fetchJson(`${baseUrl()}${STATUS_PATH}`, null, timeoutMs || 4000);
+        const origin = baseUrl();
+        const payload = await readOnce(origin + STATUS_PATH, timeoutMs || 4000);
         if (payload?.service !== 'eveos-control-plane' || payload?.controllerAvailable !== true) {
             throw new Error('A different service is using the EveOS control port.');
         }
         return {
             ...payload,
-            baseUrl: baseUrl()
+            baseUrl: origin
         };
     }
 
     async function health(timeoutMs) {
-        const payload = await fetchJson(`${baseUrl()}${HEALTH_PATH}`, null, timeoutMs || 1000);
+        const payload = await readOnce(baseUrl() + HEALTH_PATH, timeoutMs || 1000);
         if (payload?.service !== 'eveos-control-plane' || payload?.controllerAvailable !== true) {
             throw new Error('A different service is using the EveOS control port.');
         }
         return payload;
     }
 
-    // Share only simultaneous reads of the exact WatchFusion control origin.
-    const watchFusionReads = new Map();
     function watchFusionStatus() {
-        const url = `${baseUrl()}/api/watchfusion/status`;
-        let pending = watchFusionReads.get(url);
-        if (!pending) {
-            pending = fetchJson(url, {}, 6000).finally(() => watchFusionReads.delete(url));
-            watchFusionReads.set(url, pending);
-        }
-        return pending;
+        return readOnce(baseUrl() + '/api/watchfusion/status', 6000, {});
     }
 
     function invokeProtocol() {
