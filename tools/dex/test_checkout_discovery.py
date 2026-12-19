@@ -109,6 +109,65 @@ class CheckoutDiscovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             self.lookup('benchmark-advisory', '--queries', str(corpus))
 
+    def test_compare_unlinked_dependency_and_removed_test(self):
+        self.write('bridge.js', '// no longer a consumer\n')
+        (self.repo/'tests/player.test.js').unlink()
+        self.write('tests/new.test.js', "require('../player.js');\n")
+        head = self.commit()
+        result = self.lookup('compare-advisory', '--prior-ref', self.first)
+        self.assertEqual((result['priorCommit'], result['commit']), (self.first, head))
+        self.assertFalse(result['evidenceCarried'])
+        self.assertEqual(result['qualification'], 'NOT_ASSESSED')
+        self.assertEqual({r['path'] for r in result['affectedTests']['items']},
+                         {'tests/bridge.test.js', 'tests/new.test.js'})
+        self.assertEqual([r['path'] for r in result['formerTests']['items']], ['tests/player.test.js'])
+        self.assertEqual({r['path']:r['change'] for r in result['sourceChanges']['items']},
+                         {'bridge.js':'modified','tests/new.test.js':'added','tests/player.test.js':'removed'})
+        self.assertIn('player.js', [r['path'] for r in result['recheck']['items']])
+        self.assertNotIn('tests/state.test.js', json.dumps(result))
+        self.assertNotIn('"id":', json.dumps(result))
+        short = self.lookup('compare-advisory', '--prior-ref', self.first, '--limit', '1')
+        self.assertEqual(short['affectedTests']['omitted'], 1)
+        self.assertEqual(len(short['affectedTests']['items']), 1)
+
+    def test_compare_separates_indirect_and_removed_links(self):
+        self.write('player.js', 'function replacement() {}')
+        self.commit()
+        result = self.lookup('compare-advisory', '--prior-ref', self.first)
+        self.assertEqual([(r['path'], r['relation']) for r in result['affectedTests']['items']],
+                         [('tests/player.test.js','direct-reference')])
+        self.assertEqual([r['path'] for r in result['reviewOnlyTests']['items']], ['tests/bridge.test.js'])
+        self.assertEqual(result['formerTests']['count'], 0)
+
+    def test_compare_only_changed_registration_and_its_targets(self):
+        self.write('package.json', json.dumps({'scripts': {
+            'test:player':'node tests/player.test.js privateArgument', 'test:bridge':'node tests/bridge.test.js'}}))
+        self.commit()
+        result = self.lookup('compare-advisory', '--prior-ref', self.first)
+        self.assertEqual([r['path'] for r in result['registrationChanges']['items']], ['tests/player.test.js'])
+        self.assertEqual([r['path'] for r in result['affectedTests']['items']], ['tests/player.test.js'])
+        self.assertNotIn('privateArgument', json.dumps(result))
+        self.assertIn('supporting-evidence-changed',
+                      next(r['reasons'] for r in result['recheck']['items'] if r['path']=='player.js'))
+
+    def test_compare_never_ignores_explicit_evidence_or_moving_prior(self):
+        self.write('unrelated.txt', 'new')
+        current = self.commit()
+        args = ('compare-advisory', '--prior-ref', self.first)
+        for flag in (('--prior-sha256', '0'*64), ('--prior-scorecard','missing'),
+                     ('--staged-preview','file','0'*64), ('--prior-fixture-receipt','file','0'*64)):
+            with self.assertRaisesRegex(ValueError, 'scorecard'):
+                self.lookup(*args, *flag)
+        with self.assertRaisesRegex(ValueError, 'ancestor'):
+            self.lookup('compare-advisory', '--ref', self.first, '--prior-ref', current)
+        with self.assertRaisesRegex(ValueError, 'Prior reference changed'):
+            import checkout_discovery
+            resolve = checkout_discovery.commit_coordinates
+            def moved(repo, ref='HEAD'):
+                return (current, '') if ref==self.first else resolve(repo, ref)
+            with patch('checkout_discovery.commit_coordinates', side_effect=moved):
+                self.lookup(*args)
+
     def test_explicit_evidence_never_downgrades(self):
         args = ('advisory-cell', '--key', 'player.js')
         with self.assertRaisesRegex(ValueError, 'pin requires'):

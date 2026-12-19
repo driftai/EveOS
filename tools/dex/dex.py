@@ -176,8 +176,8 @@ def main():
     for name in advisory_commands:
         command=sub.add_parser(name)
         command.add_argument('--repo',type=Path,required=True)
-        command.add_argument('--scorecard',type=Path,required=name not in ('find-capability','advisory-cell','benchmark-advisory'),
-                             help='Advisory directory. Search, benchmark and cell lookup default to committed source only.')
+        command.add_argument('--scorecard',type=Path,required=name not in ('find-capability','advisory-cell','benchmark-advisory','compare-advisory'),
+                             help='Advisory directory. Search, benchmark, compare and cell lookup default to committed source only.')
         command.add_argument('--ref',default='HEAD')
         command.add_argument('--scorecard-sha256')
         command.add_argument('--limit',type=int,default=12)
@@ -186,7 +186,7 @@ def main():
             command.add_argument('--prefix')
             command.add_argument('--context')
         elif name=='compare-advisory':
-            command.add_argument('--prior-scorecard',type=Path,required=True)
+            command.add_argument('--prior-scorecard',type=Path)
             command.add_argument('--prior-ref',required=True)
             command.add_argument('--prior-sha256')
             command.add_argument('--prior-fixture-receipt',nargs=2,metavar=('FILE','SHA256'))
@@ -342,6 +342,8 @@ def main():
     elif args.command in advisory_commands:
         if not 1<=args.limit<=100:
             p.error('Advisory output limit must be 1..100')
+        if args.command=='compare-advisory' and args.scorecard and not args.prior_scorecard:
+            p.error('Evidence comparison requires --prior-scorecard')
         if args.scorecard is None:
             from checkout_discovery import lookup
             print(json.dumps(lookup(args),indent=2,ensure_ascii=True))

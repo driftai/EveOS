@@ -1,7 +1,9 @@
 """Read-only discovery at a Git commit without a prior scorecard or durable identities."""
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
+import json
 import math
+from subprocess import CalledProcessError
 import re
 import uuid
 
@@ -154,8 +156,8 @@ class CheckoutView:
         for group in graph['groups']:
             for cid in group['ids']:
                 self.group_membership[cid].append(group)
-        roles, self.command_stats = command_roles(repo, entries, graph)
-        for role in roles:
+        self.registrations, self.command_stats = command_roles(repo, entries, graph)
+        for role in self.registrations:
             facts_for_target = self.rows[role['targetId']]['advisory']
             facts_for_target.setdefault('commands', []).append(role['script'])
         self.coverage = dict(Counter(row['coverage'] for row in graph['nodes']))
@@ -213,16 +215,95 @@ class CheckoutView:
                                 tests=len(tests), peers=len(peers)))
 
 
+def comparison_graph(repo, view):
+    """Join endpoints on tracked paths only. No move or ledger continuity inference."""
+    paths = {cid: row['path'] for cid,row in view.rows.items()}
+    bindings = defaultdict(list)
+    if view.command_stats and view.command_stats['explicitRegistrations']:
+        # The role reader already validated the exact manifest, size and keys.
+        oid = view.rows[view.paths['package.json']]['revision']
+        commands = json.loads(git(repo, 'cat-file', 'blob', oid).decode('utf-8-sig'))['scripts']
+        for role in view.registrations:
+            name = role['script']
+            bindings[role['targetId']].append((name, role['ordinal'], role['runtime'], commands[name]))
+    # Compare command values in memory. Never print arguments or use the whole
+    # manifest revision to invalidate unrelated registered targets.
+    return dict(view.graph,
+                nodes=[dict(n, id=n['path'], bindings=sorted(bindings[n['id']])) for n in view.graph['nodes']],
+                edges=[dict(e, source=paths[e['source']], target=paths[e['target']]) for e in view.graph['edges']],
+                groups=[dict(g, ids=[paths[i] for i in g['ids']]) for g in view.graph['groups']])
+
+
+def comparison(repo, prior, view, limit):
+    before, after = (comparison_graph(repo, endpoint) for endpoint in (prior, view))
+    impact = plan(before, after)
+    old, new = ({n['path']:n for n in graph['nodes']} for graph in (before, after))
+    def revision(node):
+        return (node['oid'], node['mode']) if node else None
+    def test(node):
+        return node and node['category']=='test-candidate'
+    def bounded(items):
+        return dict(count=len(items), items=items[:limit], omitted=max(0,len(items)-limit))
+
+    inputs = {path for path in old.keys()|new.keys() if revision(old.get(path)) != revision(new.get(path))
+              or old[path]['bindings'] != new[path]['bindings']}
+    direct = {edge['source'] for graph in (before,after) for edge in graph['edges'] if edge['target'] in inputs}
+    def priority(item):
+        path = item['path']
+        return (0 if path in inputs else 1 if path in direct else 2, path)
+
+    changes, registrations, tests, indirect, removed, candidates = [], [], [], [], [], []
+    for item in sorted(impact['candidates'], key=priority):
+        path = item['path']
+        a, b = old.get(path), new.get(path)
+        reasons = item['reasons']
+        record = dict(path=path, reasons=reasons, priorRevision=a and a['oid'], revision=b and b['oid'])
+        if revision(a) != revision(b):
+            kind = 'added' if not a else 'removed' if not b else 'modified'
+            changes.append(dict(record, change=kind, priorMode=a and a['mode'], mode=b and b['mode']))
+        if (a or {}).get('bindings', []) != (b or {}).get('bindings', []):
+            registrations.append(dict(path=path, priorScripts=prior.scripts(path,limit) if a else [],
+                                      registeredScripts=view.scripts(path,limit) if b else []))
+            reasons.append('explicit-command-binding-changed')
+        if test(b):
+            if path in inputs or path in direct:
+                relation = 'changed-input' if path in inputs else 'direct-reference'
+                tests.append(dict(record, relation=relation, registeredScripts=view.scripts(path,limit)))
+            else:
+                indirect.append(record)
+        elif test(a):
+            removed.append(record)
+        elif b:
+            candidates.append(record)
+    return view.result(priorCommit=prior.commit, priorTree=prior.tree, priorCoverage=prior.coverage,
+                       priorCommandCoverage=prior.command_stats, comparisonScope='TRACKED_PATH_ENDPOINTS_ONLY',
+                       completeness=impact['completeness'], evidenceCarried=False, sourceChanges=bounded(changes),
+                       registrationChanges=bounded(registrations), affectedTests=bounded(tests),
+                       reviewOnlyTests=bounded(indirect), formerTests=bounded(removed), recheck=bounded(candidates))
+
+
 def lookup(args):
     require(args.scorecard_sha256 is None, 'A scorecard pin requires --scorecard')
     require(getattr(args, 'qualification_run', None) is None and getattr(args, 'flow_parser', None) is None,
             'Qualification and Markdown evidence require --scorecard')
+    comparing = args.command=='compare-advisory'
+    if comparing:
+        require(all(value is None for value in (args.prior_scorecard, args.prior_sha256, args.prior_fixture_receipt,
+                                                args.staged_preview)), 'Prior or staged evidence requires both scorecards')
     judgments = read_judgments(args.queries) if args.command == 'benchmark-advisory' else None
     queries = [case['query'] for case in judgments[1]] if judgments else []
     if args.command == 'find-capability':
         queries.append(args.term)
     view = CheckoutView(args.repo, args.ref, queries=queries)
-    if judgments:
+    if comparing:
+        prior = CheckoutView(args.repo, args.prior_ref)
+        require(view.commit!=prior.commit, 'Prior commit must be a distinct ancestor')
+        try:
+            git(args.repo,'merge-base','--is-ancestor',prior.commit,view.commit)
+        except CalledProcessError as exc:
+            raise ValueError('Could not verify the prior commit as an ancestor') from exc
+        result = comparison(args.repo, prior, view, args.limit)
+    elif judgments:
         result = view.result(benchmark=evaluate_judgments(view.search, view.paths, args.limit, *judgments))
     elif args.command == 'find-capability':
         result = view.search(args.term, prefix=args.prefix, context=args.context, limit=args.limit)
@@ -234,6 +315,8 @@ def lookup(args):
     head, _ = commit_coordinates(args.repo)
     changes = git(args.repo, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
     dirty = bool(changes)
+    if comparing:
+        require(commit_coordinates(args.repo, args.prior_ref)==(prior.commit,prior.tree), 'Prior reference changed during lookup')
     require(commit_coordinates(args.repo, args.ref) == (view.commit, view.tree), 'Reference changed during lookup')
     require(commit_coordinates(args.repo)[0] == head, 'HEAD changed during lookup')
     result.update(checkout=dict(head=head, sameCommit=head==view.commit, uncommittedChanges=dirty,
