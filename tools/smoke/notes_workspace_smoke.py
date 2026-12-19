@@ -257,6 +257,22 @@ def assert_concurrent_save() -> None:
     notes._resolve("spatial", "race.txt")[0].unlink()
 
 
+def assert_same_metadata_replacement() -> None:
+    notes.create_entry("spatial", "", "replace.txt", "file")
+    target = notes._resolve("spatial", "replace.txt")[0]
+    target.write_bytes(b"draft-A")
+    opened = notes.read_note("spatial", "replace.txt")
+    initial = target.stat()
+    target.write_bytes(b"draft-B")
+    os.utime(target, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+    assert (target.stat().st_size, target.stat().st_mtime_ns) == (initial.st_size, initial.st_mtime_ns)
+    conflict, code = notes.write_note("spatial", "replace.txt", "draft-C", opened["entry"]["revision"])
+    assert code == 409 and conflict["conflict"] and target.read_bytes() == b"draft-B"
+    saved, code = notes.write_note("spatial", "replace.txt", "draft-C", conflict["revision"])
+    assert code == 200 and saved["entry"]["revision"] == notes.read_note("spatial", "replace.txt")["entry"]["revision"]
+    target.unlink()
+
+
 def run() -> None:
     EVIDENCE["ownershipContracts"] = native_lifecycle.ownership_regressions(ROOT)
     with tempfile.TemporaryDirectory(prefix="eveos-notes-smoke-") as temporary:
@@ -279,6 +295,7 @@ def run() -> None:
             notes._project_root = lambda: root
             spatial.mkdir()
             assert_concurrent_save()
+            assert_same_metadata_replacement()
 
             for corrupt in ('{"tracked":', '{"tracked": "invalid"}'):
                 runtime.write_text(corrupt, encoding="utf-8")

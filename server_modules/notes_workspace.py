@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from hashlib import sha256
 import io
 import json
 import os
@@ -113,16 +114,24 @@ def _is_note(path: Path) -> bool:
     return path.is_file() and path.suffix.lower() in NOTE_EXTENSIONS
 
 
-def _revision(path: Path) -> str:
-    stat = path.stat()
-    return f"{stat.st_mtime_ns}:{stat.st_size}"
+def _read_note_bytes(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_TEXT_BYTES + 1)
+    if len(raw) > MAX_TEXT_BYTES:
+        raise ValueError("This note is too large to edit in EveOS.")
+    return raw
+
+
+def _revision(path: Path, raw: bytes | None = None) -> str:
+    # The mutation token must describe the actual bytes, not file metadata alone.
+    return "content:v1:" + sha256(_read_note_bytes(path) if raw is None else raw).hexdigest()
 
 
 def _note_key(root_id: str, relative_path: str) -> str:
     return f"{root_id}:{relative_path}"
 
 
-def _entry(path: Path, relative_path: str, root_id: str, state: dict) -> dict:
+def _entry(path: Path, relative_path: str, root_id: str, state: dict, *, revision: str | None = None) -> dict:
     key = _note_key(root_id, relative_path)
     stat = path.stat()
     return {
@@ -132,7 +141,7 @@ def _entry(path: Path, relative_path: str, root_id: str, state: dict) -> dict:
         "extension": path.suffix.lower(),
         "size": stat.st_size if path.is_file() else None,
         "modifiedAt": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
-        "revision": _revision(path),
+        "revision": revision if revision is not None else f"{stat.st_mtime_ns}:{stat.st_size}",
         "favorite": key in state["favorites"],
         "linkCount": len(state["links"].get(key, [])),
         "noteRef": key if path.is_file() else "",
@@ -212,13 +221,13 @@ def read_note(root_id: str, relative_path: str) -> dict:
     target, normalized, _record = _resolve(root_id, relative_path)
     if not _is_note(target):
         raise ValueError("Select a .txt or .md note file.")
-    if target.stat().st_size > MAX_TEXT_BYTES:
-        raise ValueError("This note is too large to edit in EveOS.")
+    raw = _read_note_bytes(target)
+    content = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     state = _load_state()
     key = _note_key(root_id, normalized)
     state["recent"] = [key, *[value for value in state["recent"] if value != key]][:50]
     _save_state(state)
-    return {"ok": True, "entry": _entry(target, normalized, root_id, state), "content": target.read_text(encoding="utf-8-sig")}
+    return {"ok": True, "entry": _entry(target, normalized, root_id, state, revision=_revision(target, raw)), "content": content}
 
 
 @notes_workspace_ops.serialized
@@ -235,7 +244,8 @@ def write_note(root_id: str, relative_path: str, content: str, expected_revision
     temporary = target.with_name(target.name + ".eve-notes-tmp")
     temporary.write_bytes(encoded)
     temporary.replace(target)
-    return {"ok": True, "entry": _entry(target, normalized, root_id, _load_state()), "message": "Note saved to disk."}, 200
+    return {"ok": True, "entry": _entry(target, normalized, root_id, _load_state(), revision=_revision(target, encoded)),
+            "message": "Note saved to disk."}, 200
 
 
 @notes_workspace_ops.serialized
