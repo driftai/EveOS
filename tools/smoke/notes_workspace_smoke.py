@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
 
 from server_modules import notes_workspace as notes, notes_workspace_ops as ops
 from server_modules import notes_control
-from tools.smoke.helpers import notes_fixture_lifecycle as native_lifecycle
+from tools.smoke.helpers import notes_fixture_lifecycle as native_lifecycle, notes_rename_contracts
 
 ARTIFACT = ROOT / "data" / "runtime" / "smoke-results" / "notes-workspace-native.json"
 EVIDENCE = {"ok": False, "cases": [], "workers": [], "requests": [], "python": sys.executable,
@@ -374,6 +374,7 @@ def run() -> None:
             notes._state_path = original_state_path
             notes._spatial_root = original_spatial_root
             notes._project_root = original_project_root
+        EVIDENCE["renameIncomplete"] = notes_rename_contracts.observe(notes, ops, root / "rename-incomplete")
         EVIDENCE["cases"].append("existing-workspace-roundtrip")
         assert_native_http(root / "native")
 
@@ -386,7 +387,7 @@ if __name__ == "__main__":
             EVIDENCE["head"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             EVIDENCE["sourceHashes"] = {relative: hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
                 for relative in ("tools/smoke/notes_workspace_smoke.py", "tools/smoke/helpers/notes_fixture_lifecycle.py",
-                                 "server/notes-server.py", "server_modules/notes_workspace.py", "server_modules/notes_workspace_ops.py")}
+                                 "tools/smoke/helpers/notes_rename_contracts.py", "server/notes-server.py", "server_modules/notes_workspace.py", "server_modules/notes_workspace_ops.py")}
             run()
             EVIDENCE["ok"] = True
             print(f"NOTES_WORKSPACE_SMOKE_OK passed={len(EVIDENCE['cases'])}/5")

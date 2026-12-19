@@ -83,6 +83,21 @@ window.EveWorldBook = window.EveWorldBook || {};
         });
     }
 
+    function isOpenedDiskCurrent(entry) {
+        return !!entry && !!opened && !opened.renameHold && opened.rootId === entry.rootId
+            && opened.path === entry.path && opened.revision === entry.revision;
+    }
+
+    function holdIncompleteRename(entry, outcome) {
+        if (!opened || opened.rootId !== entry.rootId || opened.path !== entry.path
+            || outcome.oldPath !== entry.path || typeof outcome.newPath !== 'string' || !outcome.newPath) return null;
+        if (!isDirty()) { clearEditor(); return { draftHeld: false }; }
+        openGeneration += 1;
+        opened.renameHold = Object.freeze({ oldPath: outcome.oldPath, newPath: outcome.newPath });
+        setEditorButtons(true);
+        return { draftHeld: true };
+    }
+
     function setEditorButtons(disabled) { overlay?.querySelectorAll('.eve-notes-editor-actions button').forEach(button => { button.disabled = disabled; }); }
     function clearEditor(message = 'Choose a note from the left.') {
         openGeneration += 1;
@@ -212,7 +227,11 @@ window.EveWorldBook = window.EveWorldBook || {};
             setEditorButtons(false);
             const favorite = one('[data-eve-notes-favorite]'); if (favorite) favorite.textContent = payload.entry.favorite ? '★ Favorited' : '☆ Favorite';
             renderEntries(); status('Ready. Edits are protected against newer on-disk changes.');
-        } catch (error) { clearEditor(error.message); status(error.message, 'error'); }
+        } catch (error) {
+            if (generation !== openGeneration || requestedRoot !== currentRoot) return;
+            if (!opened?.renameHold) clearEditor(error.message);
+            status(error.message, 'error');
+        }
     }
 
     async function openReference(rootId, path) {
@@ -223,26 +242,33 @@ window.EveWorldBook = window.EveWorldBook || {};
     }
 
     async function saveNote() {
+        if (opened?.renameHold) {
+            status('Copy your unsaved edits, then open "' + opened.renameHold.newPath + '" before saving.', 'error');
+            return;
+        }
         if (!opened || saveBusy) return;
+        const source = opened;
         const editor = one('[data-eve-notes-editor]'); if (!editor) return;
         const draft = editor.value; saveBusy = true;
         const saveButton = one('[data-eve-notes-save]'); if (saveButton) saveButton.disabled = true;
         status('Saving…');
         try {
-            const payload = await ns.notesClient.write(opened.rootId, opened.path, draft, opened.revision);
-            opened = { ...payload.entry, rootId: opened.rootId }; originalContent = draft;
+            const payload = await ns.notesClient.write(source.rootId, source.path, draft, source.revision);
+            if (opened !== source || !isOpenedDiskCurrent(source)) return;
+            opened = { ...payload.entry, rootId: source.rootId }; originalContent = draft;
             status(payload.message || 'Saved.', 'success');
             // Refreshing the browser is secondary. A post-save refresh failure must never turn a
             // successful disk write into a false "save failed" result or discard the saved revision.
             try { await loadList(currentPath); } catch (_error) {}
         } catch (error) {
+            if (opened !== source || !isOpenedDiskCurrent(source)) return;
             if (error.payload?.conflict) {
                 status('Disk changed. Your draft is preserved; reload only if you choose.', 'error');
-                if (await confirmAction('This note changed on disk. Reload the disk version and discard your draft?', { title: 'Revision conflict', confirmLabel: 'Reload disk version' })) await openEntry(opened.path, 'file');
+                if (await confirmAction('This note changed on disk. Reload the disk version and discard your draft?', { title: 'Revision conflict', confirmLabel: 'Reload disk version' }) && isOpenedDiskCurrent(source)) await openEntry(source.path, 'file');
             } else status(error.message, 'error');
         } finally {
             saveBusy = false;
-            if (saveButton) saveButton.disabled = !opened;
+            if (saveButton) saveButton.disabled = !opened || !!opened.renameHold;
         }
     }
 
@@ -290,9 +316,9 @@ window.EveWorldBook = window.EveWorldBook || {};
         finally { createBusy = false; buttons.forEach(button => { button.disabled = false; }); }
     }
 
-    async function toggleFavorite() { if (!opened) return; try { const payload = await ns.notesClient.favorite(opened.rootId, opened.path); opened.favorite = payload.favorite; const button = one('[data-eve-notes-favorite]'); if (button) button.textContent = payload.favorite ? '★ Favorited' : '☆ Favorite'; await loadList(currentPath); } catch (error) { status(error.message, 'error'); } }
+    async function toggleFavorite() { if (!isOpenedDiskCurrent(opened)) return; try { const payload = await ns.notesClient.favorite(opened.rootId, opened.path); opened.favorite = payload.favorite; const button = one('[data-eve-notes-favorite]'); if (button) button.textContent = payload.favorite ? '★ Favorited' : '☆ Favorite'; await loadList(currentPath); } catch (error) { status(error.message, 'error'); } }
     async function copyReference() { if (!opened?.noteRef) return; try { await navigator.clipboard.writeText(opened.noteRef); status('EveOS note link copied.', 'success'); } catch { status(`Note link: ${opened.noteRef}`); } }
-    async function linkNote() { if (!opened?.noteRef) return; const target = await promptValue('Paste another EveOS note link to connect it:', ''); if (!target) return; try { const payload = await ns.notesClient.link(opened.noteRef, target.trim()); status(`Linked to ${payload.links.length} note${payload.links.length === 1 ? '' : 's'}.`, 'success'); await loadList(currentPath); } catch (error) { status(error.message, 'error'); } }
+    async function linkNote() { const source = opened; if (!source?.noteRef || !isOpenedDiskCurrent(source)) return; const target = await promptValue('Paste another EveOS note link to connect it:', ''); if (!target || !isOpenedDiskCurrent(source)) return; try { const payload = await ns.notesClient.link(source.noteRef, target.trim()); status(`Linked to ${payload.links.length} note${payload.links.length === 1 ? '' : 's'}.`, 'success'); await loadList(currentPath); } catch (error) { status(error.message, 'error'); } }
     async function exportBackup() { try { status('Building Spatial Notes backup…'); status(await ns.notesBackup.exportSpatial(), 'success'); } catch (error) { status(error.message, 'error'); } }
     async function importBackup(file) { if (!file) return; try { status('Importing Spatial Notes backup…'); const payload = await ns.notesBackup.importSpatial(file); lastWorkspaceAt = 0; await loadList(currentPath); status(payload.message, 'success'); } catch (error) { status(error.message, 'error'); } }
 
@@ -328,7 +354,7 @@ window.EveWorldBook = window.EveWorldBook || {};
             else if (event.target.closest?.('[data-eve-notes-refresh]')) void refreshWorkspace({ preserve: true, force: true });
             else if (event.target.closest?.('[data-eve-notes-untrack]')) void removePath();
             else if (event.target.closest?.('[data-eve-notes-up]')) void loadList(currentPath.split('/').slice(0, -1).join('/'));
-            else if (event.target.closest?.('[data-eve-notes-revert]')) void openEntry(opened?.path || '', 'file');
+            else if (event.target.closest?.('[data-eve-notes-revert]') && isOpenedDiskCurrent(opened)) void openEntry(opened.path, 'file');
             else if (event.target.closest?.('[data-eve-notes-favorite]')) void toggleFavorite();
             else if (event.target.closest?.('[data-eve-notes-copy-ref]')) void copyReference();
             else if (event.target.closest?.('[data-eve-notes-link]')) void linkNote();
@@ -352,6 +378,7 @@ window.EveWorldBook = window.EveWorldBook || {};
     ns.notesWorkspace = Object.freeze({
         bind, activate, resume, isDirty, canLeave: allowDiscard, openEntry, openReference,
         context: () => ({ opened: opened ? { ...opened } : null, rootId: currentRoot, path: currentPath, mode }),
+        isOpenedDiskCurrent, holdIncompleteRename,
         showEntries(next, message) { entries = Array.isArray(next) ? next : []; renderEntries(); status(message); },
         refreshList: () => loadList(currentPath), clearEditor, status,
         focusActive() { one(mode === 'scratchpad' ? '[data-world-book-notes]' : '[data-eve-notes-editor]')?.focus(); }

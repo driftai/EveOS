@@ -22,11 +22,13 @@ async function main() {
             let notesRunning = false;
             let saved = '';
             let writeRequests = 0;
+            const writePaths = [];
             let spatialFolderCreated = false;
             let spatialNoteCreated = false;
+            let spatialNoteRenamed = false;
             const requests = [];
             window.__smoke = {
-                requests,
+                requests, writePaths,
                 prompt: '',
                 get worldRunning() { return worldRunning; },
                 get notesRunning() { return notesRunning; },
@@ -72,8 +74,9 @@ async function main() {
                     const body = JSON.parse(options.body);
                     if (body.rootId === 'spatial') {
                         const inIdeas = body.path === 'Ideas';
+                        const noteName = spatialNoteRenamed ? 'renamed.md' : 'world.md';
                         const entries = inIdeas
-                            ? (spatialNoteCreated && body.includeMarkdown ? [{ name: 'world.md', path: 'Ideas/world.md', kind: 'file', extension: '.md', size: 5, revision: 'r1', favorite: false, linkCount: 1, noteRef: 'spatial:Ideas/world.md' }] : [])
+                            ? (spatialNoteCreated && body.includeMarkdown ? [{ name: noteName, path: 'Ideas/' + noteName, kind: 'file', extension: '.md', size: 5, revision: 'r1', favorite: false, linkCount: 1, noteRef: 'spatial:Ideas/' + noteName }] : [])
                             : (spatialFolderCreated ? [{ name: 'Ideas', path: 'Ideas', kind: 'folder', extension: '', size: null, revision: 'r-folder', favorite: false, linkCount: 0, noteRef: '' }] : []);
                         return reply({ ok: true, path: body.path || '', entries });
                     }
@@ -90,11 +93,20 @@ async function main() {
                 if (url.endsWith('/api/notes/read')) {
                     const body = JSON.parse(options.body);
                     const spatial = body.rootId === 'spatial';
-                    return reply({ ok: true, entry: { name: spatial ? 'world.md' : 'test.txt', path: body.path, kind: 'file', extension: spatial ? '.md' : '.txt', size: 5, revision: 'r1', favorite: false, noteRef: `${body.rootId}:${body.path}` }, content: spatial ? 'world lore' : 'hello' });
+                    return reply({ ok: true, entry: { name: body.path.split('/').at(-1), path: body.path, kind: 'file', extension: spatial ? '.md' : '.txt', size: 5, revision: 'r1', favorite: false, noteRef: `${body.rootId}:${body.path}` }, content: spatial ? 'world lore' : 'hello' });
                 }
                 if (url.endsWith('/api/notes/write')) {
-                    const body = JSON.parse(options.body); writeRequests += 1; saved = body.content;
+                    const body = JSON.parse(options.body); writeRequests += 1; writePaths.push(body.path); saved = body.content;
                     return reply({ ok: true, entry: { name: body.path.split('/').pop(), path: body.path, extension: body.path.endsWith('.md') ? '.md' : '.txt', size: saved.length, revision: `r${writeRequests + 1}`, noteRef: `${body.rootId}:${body.path}` }, message: 'Saved.' });
+                }
+                if (url.endsWith('/api/notes/rename')) {
+                    const body = JSON.parse(options.body);
+                    if (body.rootId !== 'spatial' || body.path !== 'Ideas/world.md' || body.name !== 'renamed.md') {
+                        throw new Error('Unexpected rename request');
+                    }
+                    spatialNoteRenamed = true;
+                    return reply({ ok: false, code: 'NOTES_RENAME_INCOMPLETE', oldPath: 'Ideas/world.md', newPath: 'Ideas/renamed.md',
+                        message: 'Rename incomplete: the file moved from "Ideas/world.md" to "Ideas/renamed.md". Open the new location.' }, false, 409);
                 }
                 if (url.endsWith('/api/notes/related')) return reply({ ok: true, entries: [{ rootId: 'spatial', name: 'world.md', path: 'Ideas/world.md', kind: 'file', noteRef: 'spatial:Ideas/world.md' }] });
                 throw new Error(`Unexpected request: ${url}`);
@@ -224,6 +236,50 @@ async function main() {
         await page.evaluate(() => { window.__smoke.confirm = false; });
         await page.locator('[data-world-book-close]').click();
         expect(await page.locator('.notes-world-book-overlay').evaluate(node => node.classList.contains('is-open')), 'Dirty note closed without confirmation');
+        await page.evaluate(() => { window.__smoke.confirm = true; window.__smoke.prompt = 'renamed.md'; });
+        await page.locator('[data-eve-notes-rename]').click();
+        await page.waitForFunction(() => {
+            const status = document.querySelector('[data-eve-notes-status-toast]');
+            return status?.hidden === false && status.dataset.state === 'error' && status.textContent.includes('Ideas/world.md')
+                && status.textContent.includes('Ideas/renamed.md') && status.textContent.includes('Copy your unsaved edits before opening the renamed note.');
+        }, null, { timeout: 5000 }).catch(async () => {
+            const info = await page.evaluate(() => ({status:document.querySelector('[data-eve-notes-status]')?.textContent,
+                toast:document.querySelector('[data-eve-notes-status-toast]')?.textContent, context:window.EveWorldBook.notesWorkspace.context(),requests:window.__smoke.requests.slice(-6)}));
+            throw new Error('Incomplete rename did not reach its recovery UI: ' + JSON.stringify(info));
+        });
+        expect(await page.locator('[data-eve-notes-list] [data-path="Ideas/renamed.md"]').count() === 1, 'Incomplete rename did not refresh the actual file list');
+        expect(await page.locator('[data-eve-notes-editor]').inputValue() === 'unsaved draft', 'Incomplete rename discarded unsaved edits');
+
+        const held = await page.evaluate(() => window.EveWorldBook.notesWorkspace.context().opened?.renameHold);
+        expect(held?.oldPath === 'Ideas/world.md' && held.newPath === 'Ideas/renamed.md', 'Draft lost exact rename locations');
+        const heldRoutes = await page.evaluate(async () => {
+            const selectors = ['save','revert','rename','move','delete','favorite','link','related'];
+            const prior = window.__smoke.requests.length;
+            const allDisabled = selectors.every(key => document.querySelector('[data-eve-notes-' + key + ']')?.disabled === true);
+            // Explicit dispatch also exercises handler fences, not just disabled button semantics.
+            for (const key of selectors) document.querySelector('[data-eve-notes-' + key + ']')
+                ?.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+            await new Promise(resolve => setTimeout(resolve, 0));
+            return {allDisabled, requests:window.__smoke.requests.slice(prior)};
+        });
+        expect(heldRoutes.allDisabled && !heldRoutes.requests.some(url => /api\/notes\/(write|read|rename|move|delete|favorite|link|related)$/.test(url)),
+            'A stale path operation escaped the editor hold: ' + JSON.stringify(heldRoutes));
+        await page.locator('[data-eve-notes-editor]').press('Control+s');
+        expect(await page.evaluate(() => window.__smoke.writeRequests) === 3, 'Ctrl+S wrote the stale note path');
+        await page.evaluate(() => { window.__smoke.confirm = false; });
+        await page.locator('[data-eve-notes-list] [data-path="Ideas/renamed.md"]').click();
+        expect(await page.locator('[data-eve-notes-editor]').inputValue() === 'unsaved draft', 'Declining explicit reopen discarded the draft');
+        await page.evaluate(() => { window.__smoke.confirm = true; });
+        await page.locator('[data-eve-notes-list] [data-path="Ideas/renamed.md"]').click();
+        await page.waitForFunction(() => {
+            const ctx = window.EveWorldBook.notesWorkspace.context();
+            return ctx.opened?.path === 'Ideas/renamed.md' && !ctx.opened.renameHold;
+        });
+        await page.locator('[data-eve-notes-editor]').fill('saved only after explicit reopen');
+        await page.locator('[data-eve-notes-save]').click();
+        await page.waitForFunction(() => window.__smoke.saved === 'saved only after explicit reopen');
+        expect(await page.evaluate(() => window.__smoke.writeRequests === 4 && window.__smoke.writePaths.at(-1) === 'Ideas/renamed.md'),
+            'Explicitly reopened note did not save through its fresh new-path identity');
         expect(pageErrors.length === 0, `Notes browser emitted page errors: ${pageErrors.join(' | ')}`);
         console.log('NOTES_WORLDBOOK_BROWSER_SMOKE_OK');
     } finally {

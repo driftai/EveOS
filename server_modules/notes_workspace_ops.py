@@ -158,9 +158,20 @@ def rename(root_id: str, relative_path: str, name: str, revision: str = "") -> d
     root = core._root_path(record)
     if Path(os.path.commonpath([str(root), str(destination)])) != root or destination.exists():
         raise FileExistsError("The rename target already exists or is outside the Notes root.")
-    target.rename(destination)
+    single_note = core._is_note(target) and target.parent == destination.parent
     next_path = "" if root.is_file() else destination.relative_to(root).as_posix()
-    _remap_state(root_id, normalized, next_path)
+    target.rename(destination)
+    try:
+        _remap_state(root_id, normalized, next_path)
+    except (OSError, ValueError, TypeError):
+        if not single_note:
+            raise
+        # The file rename already completed. Do not guess at a safe inverse rename
+        # or expose the underlying filesystem error. Only report Notes-relative paths.
+        return {"ok": False, "code": "NOTES_RENAME_INCOMPLETE", "oldPath": normalized, "newPath": next_path,
+                "message": f'Rename incomplete: the file moved from "{normalized}" to "{next_path}", '
+                'but Notes could not update its references. Open the new location. Once Notes metadata is '
+                'writable, relink the note or rename it back if the original name is still free.'}
     return {"ok": True, "path": next_path, "message": f'Renamed to "{clean}".'}
 
 
