@@ -2,6 +2,12 @@
 
 Status: work begins after physically accepted FS22 same-build restart. Preserve FS22 baseline and receipts; no blanket smoke repeats for unchanged files. Qualify affected surfaces and changed behavior; no deployment of unqualified candidate.
 
+## Local engineering status at 27ac6bd8
+
+- Dashboard: long custom greetings wrap in the normal header flow (2867c1de). The served page passed dark and light checks at 1280 and 1001 px. The originally reported navigation overlap did not reproduce, so this is a clipping fix, not evidence of the earlier overlap's cause.
+- Request pressure: local-control shares simultaneous reads only when URL and timeout match (e98beaf6); the first cold/manual WatchFusion readiness probe uses its existing longer timeout without a repeat request (254bac4d); passive room network-info backs off on failure and resumes ordinary polling on success (27ac6bd8). These were qualified locally. The WatchFusion service was off during the last landing; the installed bundle was verified without starting it. Real outage request counts and physical room recovery remain unmeasured.
+- No change to maintenance, synchronization, or host authority. Keep physical whole-room restart acceptance and sync-acquisition work separate from the completed fixes.
+
 ## P0: permanent reconnect settings
 
 - Add accessible gear next to the existing WatchParty Room tools. Show actual room status and recovery operation state. Distinguish "Reconnect this device" (existing bounded session resume, no global restart) from "Reconnect entire room" (explicit authorized host-local coordinator, one scoped maintenance operation, original room identity and member ACKs). No dummy clickable button. Report ready, unavailable, unknown and blocked distinctly, never derive Nexus readiness from a playing media flag.
@@ -18,7 +24,7 @@ Supplied 1444-line console: 976 resource failure lines: 858 refused, 93 blocked 
 
 ## P1: EveOS main header geometry
 
-Screenshot shows large greeting over two rows of top navigation; investigate actual greeting/toolbar CSS owners and computed geometry, including zoom and narrow viewport. Make greeting occupy its own flow region, avoid absolute overlap, maintain menu sizing/spacing and responsive wrapping. Use screenshots/computed rectangle intersection tests at multiple widths, dark/light and zoom; do not globally shrink UI or edit unrelated layout. Not yet implemented. Collect exact DOM/CSS ownership before patch.
+Screenshot shows large greeting over two rows of top navigation; investigate actual greeting/toolbar CSS owners and computed geometry, including zoom and narrow viewport. Make greeting occupy its own flow region, avoid absolute overlap, maintain menu sizing/spacing and responsive wrapping. Use screenshots/computed rectangle intersection tests at multiple widths, dark/light and zoom; do not globally shrink UI or edit unrelated layout. See the local engineering status above. Reopen navigation overlap only with a reproducible viewport or a new report.
 
 ## P2: separate sync acquisition improvement
 
