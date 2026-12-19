@@ -39,6 +39,10 @@ def ensure_destination_ready(destination, overwrite=False, layer="layer"):
     if dest.exists() and not dest.is_dir():
         raise ValueError(f"Destination path is not a directory: {dest}")
 
+    from server_modules.eve_state_store_transaction_service import has_transaction_ownership
+    if any(has_transaction_ownership(path) for path in (dest, *dest.parents)):
+        raise ValueError("Transactional store requires its generation-aware snapshot protocol.")
+
     if overwrite:
         if dest.exists() and any(dest.iterdir()):
             shutil.rmtree(dest)

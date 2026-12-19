@@ -54,7 +54,7 @@ requireContract(!source.includes('/api/local-moe/start') && !tloSource.includes(
     'Agent Nexus can auto-start Local MoE');
 requireContract(!source.includes('/api/nexus-browser/start') && !nexusSource.includes("activate() {\n        return invoke('start')"),
     'Opening Agent Nexus can auto-start Nexus Browser');
-requireContract(manifest.indexOf('nexusBrowser.js') < manifest.indexOf('agentNexus.js'),
+requireContract(manifest.includes('nexusBrowser.js') && manifest.indexOf('nexusBrowser.js') < manifest.indexOf('agentNexus.js'),
     'Nexus Browser is not loaded before Agent Nexus');
 requireContract(manifest.indexOf('agentNexus.js') < manifest.indexOf('searchMonitorAiHome.js'),
     'Agent Nexus is not loaded before its Search Monitor host');

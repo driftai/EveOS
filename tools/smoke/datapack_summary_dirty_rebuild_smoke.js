@@ -32,7 +32,7 @@ async function waitForApp(page) {
 
 async function seedState(page, seed) {
   await page.evaluate(async (payload) => {
-    config = JSON.parse(JSON.stringify(payload.config));
+    config = Object.assign({}, config || {}, JSON.parse(JSON.stringify(payload.config)));
     links = JSON.parse(JSON.stringify(payload.links));
     window.config = config;
     window.links = links;
@@ -41,16 +41,11 @@ async function seedState(page, seed) {
       window.eveState.links = links;
     }
 
-    try {
-      localStorage.removeItem('eve.nexusIndex.v1');
-      localStorage.removeItem('eve.nexusIndex.v2');
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-    } catch (error) {
-      // file:// can reject localStorage writes
-    }
-
-    window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: 'dirty-rebuild-seed' } }));
+    // Establish the same acknowledged baselines as ordinary application edits.
+    // Direct legacy writes leave the config mutation baseline at startup values.
+    const configSaved = await window.saveConfig({ immediate: true, source: 'dirty-rebuild-seed-config' });
+    const dataSaved = await window.saveData({ immediate: true, skipRender: true, skipSuggestions: true, source: 'dirty-rebuild-seed-data' });
+    if (configSaved !== true || dataSaved !== true) throw new Error('Seed persistence refused: ' + JSON.stringify({ configSaved, dataSaved }));
     await window.EveOS.DatapackIndex.rebuild({ reason: 'dirty-rebuild-seed' });
     if (typeof window.renderDashboard === 'function') window.renderDashboard();
   }, seed);
@@ -71,39 +66,52 @@ async function mutateAndDirty(page) {
     links = nextLinks;
     window.links = nextLinks;
     if (window.eveState) window.eveState.links = nextLinks;
-    try {
-      localStorage.setItem('eveV22Data', JSON.stringify(nextLinks));
-    } catch (error) {
-      // file:// can reject localStorage writes
-    }
-
-    let persistedViaSaveData = false;
-    if (typeof window.saveData === 'function') {
-      try {
-        await window.saveData({
-          immediate: true,
-          skipRender: true,
-          skipSuggestions: true,
-          source: 'dirty-rebuild-drift'
-        });
-        persistedViaSaveData = true;
-      } catch (error) {
-        // fall back to a direct invalidation below
-      }
-    }
-    if (!persistedViaSaveData) {
-      window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: 'dirty-rebuild-drift' } }));
-    }
+    const pending = window.saveData({
+      immediate: true, skipRender: true, skipSuggestions: true, source: 'dirty-rebuild-drift'
+    });
+    // Capture the synchronous invalidation before waiting for asynchronous persistence.
+    const dirtyState = window.EveOS.DatapackIndex.getBuildState();
+    if (await pending !== true) throw new Error('Mutation persistence refused');
     if (typeof window.renderDashboard === 'function') window.renderDashboard();
-    return typeof window.EveOS?.DatapackIndex?.getBuildState === 'function'
-      ? window.EveOS.DatapackIndex.getBuildState()
-      : null;
+    return dirtyState;
   });
+}
+
+// Wait for a quiet, clean revision rather than the first transient clean sample.
+// This observes ordinary dashboard rebuilds; it never calls rebuild/ensureFresh.
+async function waitForSettledIndex(page, requiredKeys, minimumRevision = 0) {
+  return page.evaluate(async ({ requiredKeys, minimumRevision }) => {
+    const deadline = performance.now() + 30000;
+    let stableSince = null, stableRevision = null, lastKey = '', lastState = null;
+    const transitions = [];
+    while (performance.now() < deadline) {
+      const api = window.EveOS.DatapackIndex;
+      const state = api.getBuildState();
+      const usable = api.hasUsableSnapshot();
+      const key = JSON.stringify([state.revision, state.dirty, state.building, state.lastReason, usable]);
+      if (key !== lastKey) {
+        transitions.push({ atMs: Math.round(30000 - (deadline - performance.now())), revision: state.revision, dirty: state.dirty, building: state.building, reason: state.lastReason, usable });
+        if (transitions.length > 40) transitions.shift();
+        lastKey = key;
+      }
+      lastState = state;
+      const summary = usable && !state.dirty && !state.building ? api.getStructureSummary() : null;
+      const ready = !!summary && state.revision >= minimumRevision && requiredKeys.every(k => Object.hasOwn(summary.cards || {}, k));
+      if (!ready || stableRevision !== state.revision) {
+        stableSince = ready ? performance.now() : null;
+        stableRevision = ready ? state.revision : null;
+      }
+      if (stableSince !== null && performance.now() - stableSince >= 1500) return { state, transitions };
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('Datapack index did not converge to a quiet clean revision: ' + JSON.stringify({ lastState, transitions, requiredKeys, minimumRevision }));
+  }, { requiredKeys, minimumRevision });
 }
 
 async function runSmoke(page) {
   await page.waitForSelector('#dashboard-grid .category-card', { timeout: 15000 });
 
+  const seedSettlement = await waitForSettledIndex(page, ['main::Alpha', 'main::Beta']);
   const initialCards = await page.evaluate(() => {
     return Array.from(document.querySelectorAll('#dashboard-grid .category-card')).map((card) => {
       const titleNode = card.querySelector('.category-title-text, .category-title, h2, h3');
@@ -120,19 +128,16 @@ async function runSmoke(page) {
     throw new Error('Datapack index should be dirty immediately after mutation: ' + JSON.stringify(dirtyState));
   }
 
-  await page.waitForFunction(() => {
-    return !!window.EveOS?.DatapackIndex?.hasUsableSnapshot?.();
-  }, undefined, { timeout: 15000 });
-
-  await page.waitForTimeout(500);
+  const mutationSettlement = await waitForSettledIndex(page, ['main::Alpha', 'main::Beta', 'main::Gamma'], dirtyState.revision);
 
   const finalState = await page.evaluate(async () => {
-    const buildState = window.EveOS?.DatapackIndex?.getBuildState?.() || null;
-    const summary = window.EveOS?.DatapackIndex?.getStructureSummary?.() || null;
-    const liveLinkIds = (Array.isArray(window.eveState?.links) ? window.eveState.links : []).map((link) => String(link?.id || ''));
     const snapshotProbe = window.EveOS?.SearchAdvanced?.IndexRecordBuildersSources?.buildSnapshot
       ? await window.EveOS.SearchAdvanced.IndexRecordBuildersSources.buildSnapshot('dirty-rebuild-probe')
       : null;
+    // Read the final revision after the asynchronous probe, not before it.
+    const buildState = window.EveOS?.DatapackIndex?.getBuildState?.() || null;
+    const summary = window.EveOS?.DatapackIndex?.getStructureSummary?.() || null;
+    const liveLinkIds = (Array.isArray(window.eveState?.links) ? window.eveState.links : []).map((link) => String(link?.id || ''));
     const cards = Array.from(document.querySelectorAll('#dashboard-grid .category-card')).map((card) => {
       const titleNode = card.querySelector('.category-title-text, .category-title, h2, h3');
       return String(titleNode?.textContent || '').trim();
@@ -146,7 +151,8 @@ async function runSmoke(page) {
     };
   });
 
-  if (finalState.buildState?.dirty) {
+  if (!finalState.buildState || finalState.buildState.dirty || finalState.buildState.building
+      || finalState.buildState.revision !== mutationSettlement.state.revision) {
     throw new Error('Datapack index should have rebuilt back to a usable snapshot: ' + JSON.stringify(finalState));
   }
   if (!finalState.liveLinkIds.includes('gamma-1')) {
@@ -162,12 +168,16 @@ async function runSmoke(page) {
     throw new Error('Dashboard should reflect rebuilt datapack summary after mutation: ' + JSON.stringify(finalState));
   }
 
-  return { initialCards, dirtyState, finalState };
+  return { initialCards, seedSettlement, dirtyState, mutationSettlement, finalState };
 }
 
 async function main() {
-  const { browser } = await launchChromiumOrConnect({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  const offline = process.env.EVE_GP4K_OFFLINE === '1';
+  if (offline && ['PW_CDP_ENDPOINT', 'PLAYWRIGHT_CDP_ENDPOINT', 'PW_BROWSER_WS_ENDPOINT', 'PLAYWRIGHT_BROWSER_WS_ENDPOINT'].some(key => process.env[key])) {
+    throw new Error('Offline fixture requires a fresh browser, not an attached session');
+  }
+  const { browser } = await launchChromiumOrConnect({ headless: true, launchOptions: offline ? { args: ['--disable-background-networking'] } : {} });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, ...(offline ? { serviceWorkers: 'block' } : {}) });
   const consoleErrors = [];
   const pageErrors = [];
 
@@ -179,6 +189,11 @@ async function main() {
   });
 
   try {
+    if (offline) {
+      await page.route(/^https?:\/\//, route => route.abort());
+      if (typeof page.routeWebSocket !== 'function') throw new Error('Offline fixture requires WebSocket routing');
+      await page.routeWebSocket(/.*/, route => route.close());
+    }
     await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitForEveCoreHydrated(page);
     await waitForApp(page);

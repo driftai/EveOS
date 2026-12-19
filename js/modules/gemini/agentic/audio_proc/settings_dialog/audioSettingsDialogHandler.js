@@ -318,11 +318,7 @@ AudioProcessingControlsAgentic.initializeAudioSettingsDialog = function () {
                 }
             }
 
-            if (typeof playInterimAudio !== 'undefined') {
-                playInterimAudio = playInterimAudioToggle.checked;
-                localStorage.setItem('playInterimAudio', playInterimAudio.toString());
-            }
-
+            // The interim playback toggle commits on change. Save only settles the other settings.
             localStorage.setItem('speakingRate', speakingRateInput.value);
             localStorage.setItem('pitch', pitchInput.value);
 

@@ -235,6 +235,29 @@ window.EveLibrary = window.EveLibrary || {};
         });
         return removed;
     }
+    // Detached preview of this owner's actual bucket normalization and prune policy.
+    // Ratings migration and live hydration are separate persistence boundaries.
+    function previewReviewedLibraryBuckets(raw) {
+        try {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+            const wire = JSON.stringify(raw, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid library data');
+                return value;
+            });
+            const input = JSON.parse(wire), normalized = {}, pruned = [];
+            for (const [key, bucket] of Object.entries(input)) {
+                if (!key.trim() || !bucket || typeof bucket !== 'object' || Array.isArray(bucket)
+                    || !Array.isArray(bucket.entries) || bucket.entries.some(v => !v || typeof v !== 'object' || Array.isArray(v))) return null;
+                normalized[key] = normalizeLibraryBucket(bucket);
+                if (isEmptyTransientLibraryBucket(normalized[key])) pruned.push(key);
+            }
+            const persistence = Object.fromEntries(Object.entries(normalized).filter(([key]) => !pruned.includes(key)));
+            return JSON.parse(JSON.stringify({ normalized, persistence, pruned }));
+        } catch { return null; }
+    }
+
     function setAllLibraries(data) {
         const next = {};
         Object.entries(data && typeof data === 'object' ? data : {}).forEach(([key, value]) => {
@@ -341,6 +364,13 @@ window.EveLibrary = window.EveLibrary || {};
         pruneEmptyTransientLibraries,
         isEmptyTransientLibraryBucket,
         setAllLibraries,
+        installHeldTerminalLibraries(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !next || Array.isArray(next)) return null;
+            const old = categoryLibraries;
+            categoryLibraries = next;
+            return () => { categoryLibraries = old; };
+        },
+        previewReviewedLibraryBuckets,
         getDataTypes,
         getDataType,
         getCategoryDataType,

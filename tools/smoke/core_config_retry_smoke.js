@@ -34,7 +34,7 @@ function fixture({ fallback = false, quota = false, prune = false, staged = fals
     if (staged) window.EveCooperativeWork = { yieldTask: () => new Promise(resolve => yieldGates.push(resolve)) };
     const context = vm.createContext({ window, config, setTimeout, clearTimeout,
         console: { ...console, error: (...args) => errors.push(args.map(String).join(' ')) },
-        localStorage: { setItem(_key, value) {
+        localStorage: { getItem() { return null; }, setItem(_key, value) {
             localWrites.push(value);
             if (quota) throw Object.assign(new Error('fixture quota'), { name: 'QuotaExceededError', code: 22 });
         } },

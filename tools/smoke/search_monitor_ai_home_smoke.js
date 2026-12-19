@@ -114,7 +114,8 @@ function assert(condition, message) { if (!condition) throw new Error(message); 
         'Opening Workspace still boots Gemini before its provider is opened');
     assert(loaderSource.includes("getElementById('gemini-provider-runtime-host')"),
         'Gemini full UI is not scoped to its provider body');
-    assert(manifestSource.indexOf('tloChat.js') < manifestSource.indexOf('nexusBrowser.js')
+    assert(manifestSource.includes('tloChat.js')
+        && manifestSource.indexOf('tloChat.js') < manifestSource.indexOf('nexusBrowser.js')
         && manifestSource.indexOf('nexusBrowser.js') < manifestSource.indexOf('agentNexus.js')
         && manifestSource.indexOf('agentNexus.js') < manifestSource.indexOf('searchMonitorAiHome.markup.js')
         && manifestSource.indexOf('searchMonitorAiHome.markup.js') < manifestSource.indexOf('searchMonitorAiHome.js')

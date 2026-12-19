@@ -78,13 +78,7 @@ The local workspace audit catches the complementary problem: reusable-looking sc
 node tools/setup/eveos_local_hygiene.mjs
 ```
 
-Known promoted Lane 3 duplicates can be pruned without touching generated JSON/screenshots/log evidence:
-
-```powershell
-node tools/setup/eveos_local_hygiene.mjs --prune-promoted
-```
-
-Unknown scripts are never removed automatically. See `docs/REPOSITORY-LAYOUT.md` for the path contract.
+For known legacy drivers, follow the [shared retirement procedure](REPOSITORY-LAYOUT.md#retiring-known-promoted-drivers). The read-only audit above does not authorize removal.
 
 ## Audioflix Lane 3 live qualification
 

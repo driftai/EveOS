@@ -28,10 +28,16 @@ async function transactionFixture() {
     const db = {
         objectStoreNames: { contains: () => true },
         transaction(storeName, mode, options) {
-            const req = {}, getReq = {};
-            const tx = { error: null, objectStore: () => ({ put: () => req, get: () => getReq,
-                delete: () => req, clear: () => req }) };
-            transactions.push({ tx, req, getReq, storeName, mode, options });
+            const req = {}, getReq = {}, journalReq = {}, keysReq = { result: [] }, counts = new Map(), writes = [];
+            const count = key => {
+                if (!counts.has(key)) counts.set(key, { result: 0 });
+                return counts.get(key);
+            };
+            const write = operation => (...args) => { writes.push({ operation, args }); return req; };
+            const tx = { error: null, objectStore: () => ({ put: write('put'),
+                get: key => key === 'eve.modular.transaction.pending.v1' ? journalReq : getReq,
+                delete: write('delete'), clear: write('clear'), getAllKeys: () => keysReq, count }) };
+            transactions.push({ tx, req, getReq, journalReq, keysReq, counts, writes, storeName, mode, options });
             return tx;
         }
     };
@@ -133,7 +139,12 @@ function mirrorFixture(options = {}) {
             });
             await drain();
             assert.equal(f.transactions.length, 1);
-            const { req, tx } = f.transactions[0];
+            const { req, tx, journalReq, keysReq, writes } = f.transactions[0];
+            assert.equal(writes.length, 0, 'journal read must precede mutation');
+            if (operation === 'clear') keysReq.onsuccess?.();
+            assert.equal(typeof journalReq.onsuccess, 'function');
+            journalReq.onsuccess({ target: journalReq });
+            assert.equal(writes.length, 1, 'accepted journal must permit one mutation');
             req.onsuccess?.({ target: { result: true } });
             await drain();
             assert.equal(settled, false, 'request success is not committed durability');
@@ -145,7 +156,12 @@ function mirrorFixture(options = {}) {
             const f = await transactionFixture();
             const pending = Promise.resolve(f.api[operation]('test-key', { value: 1 }));
             await drain();
-            const { req, tx } = f.transactions[0];
+            const { req, tx, journalReq, keysReq, writes } = f.transactions[0];
+            assert.equal(writes.length, 0, 'journal read must precede mutation');
+            if (operation === 'clear') keysReq.onsuccess?.();
+            assert.equal(typeof journalReq.onsuccess, 'function');
+            journalReq.onsuccess({ target: journalReq });
+            assert.equal(writes.length, 1, 'accepted journal must permit one mutation');
             req.onsuccess?.();
             tx.error = new Error('synthetic transaction abort');
             assert.equal(typeof tx.onabort, 'function');
@@ -161,10 +177,16 @@ function mirrorFixture(options = {}) {
             previous = value; return value.revision < 2;
         }).then(result => { settled = true; return result; });
         await drain();
-        const { req, getReq, tx, mode } = f.transactions[0];
+        const { req, getReq, journalReq, tx, mode, writes } = f.transactions[0];
         assert.equal(mode, 'readwrite', 'predicate read and replacement share one write transaction');
+        assert.notEqual(getReq, journalReq);
+        assert.equal(typeof journalReq.onsuccess, 'function');
+        journalReq.onsuccess({ target: journalReq });
+        assert.equal(writes.length, 0, 'journal alone cannot accept a conditional write');
         getReq.result = { revision: 1 };
-        getReq.onsuccess?.({ target: getReq });
+        assert.equal(typeof getReq.onsuccess, 'function');
+        getReq.onsuccess({ target: getReq });
+        assert.equal(writes.length, 1);
         req.onsuccess?.(); await drain();
         assert.equal(previous.revision, 1);
         assert.equal(settled, false);
@@ -175,10 +197,31 @@ function mirrorFixture(options = {}) {
         const f = await transactionFixture();
         const pending = f.api.setIf('conditional', { revision: 1 }, () => false);
         await drain();
-        const { getReq, tx } = f.transactions[0];
-        getReq.result = { revision: 2 }; getReq.onsuccess?.({ target: getReq });
+        const { getReq, journalReq, tx, writes } = f.transactions[0];
+        getReq.result = { revision: 2 }; getReq.onsuccess({ target: getReq });
+        assert.equal(writes.length, 0, 'target read alone cannot accept a conditional write');
+        journalReq.onsuccess({ target: journalReq });
+        assert.equal(writes.length, 0, 'predicate refusal must prevent mutation');
         tx.oncomplete(); assert.equal(await pending, false);
     });
+
+    for (const operation of ['set', 'remove', 'setIf']) {
+        for (const hold of ['restore-prepared', 'terminal']) {
+            await test(`indexeddb-${operation}-refuses-${hold}`, async () => {
+                const f = await transactionFixture();
+                const pending = f.api[operation]('held-key', { revision: 1 }, () => true);
+                await drain();
+                const { journalReq, getReq, tx, counts, writes } = f.transactions[0];
+                if (hold === 'restore-prepared') journalReq.result = { kind: hold };
+                else counts.get('eve.modular.selection.terminal.v1').result = 1;
+                journalReq.onsuccess({ target: journalReq });
+                if (operation === 'setIf') getReq.onsuccess({ target: getReq });
+                assert.equal(writes.length, 0, 'held boundary must not mutate');
+                tx.oncomplete();
+                assert.equal(await pending, false);
+            });
+        }
+    }
 
     await test('large-mirror-awaits-commit-and-owns-capture', async () => {
         const f = mirrorFixture({ holdWrites: true, quota: 1024 * 1024 });

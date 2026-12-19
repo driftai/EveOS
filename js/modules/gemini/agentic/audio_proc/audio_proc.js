@@ -49,13 +49,13 @@ const audioProcessingScripts = [
 
     // Audio Seeking and Settings
     `${AUDIO_PROCESSING_BASE_PATH}/seek_ops/audioSeeker.js?v=037657dd4b5f`,
-    `${AUDIO_PROCESSING_BASE_PATH}/settings_dialog/audioSettingsDialogHandler.js?v=d791a0f92047`,
+    `${AUDIO_PROCESSING_BASE_PATH}/settings_dialog/audioSettingsDialogHandler.js?v=dcfbed6294af`,
 
     // Audio Processing Preferences and Toggles
     `${AUDIO_PROCESSING_BASE_PATH}/audio_preferences/audioProcessingPreferencesHandler.js?v=bfec08202e3b`,
     `${AUDIO_PROCESSING_BASE_PATH}/auto_play_toggle/autoAudioPlayToggleHandler.js?v=7bda035dcec3`,
     `${AUDIO_PROCESSING_BASE_PATH}/seq_play_toggle/sequentialAudioPlayToggleHandler.js?v=7b132068ca89`,
-    `${AUDIO_PROCESSING_BASE_PATH}/interim_audio_toggle/interimAudioToggleHandler.js?v=6930235f78be`,
+    `${AUDIO_PROCESSING_BASE_PATH}/interim_audio_toggle/interimAudioToggleHandler.js?v=c299675c8de7`,
 
     // Speech Recognition (Client-Side)
     `${AUDIO_PROCESSING_BASE_PATH}/speech_recognition/speechRecognitionHandler.js?v=bbb1f31440a6`,

@@ -49,13 +49,8 @@ if (process.argv.includes('--staged')) {
     if (!mergeBase) throw new Error('Cannot resolve staged growth baseline: ' + requestedBase);
     const entries = stagedFiles(ROOT,
         (relative) => CODE_EXTENSIONS.has(path.extname(relative).toLowerCase()))
-        .map(({ relative, source }) => ({
-            relative,
-            before: baseLines(mergeBase, relative),
-            after: physicalLines(source)
-        }));
-    const violations = entries.filter((entry) =>
-        entry.after > SOFT_MAX_LINES && entry.after > entry.before);
+        .map(({ relative, source }) => ({ relative, after: physicalLines(source) }));
+    const violations = findGrowthViolations(entries, mergeBase);
     if (violations.length) {
         throw new Error('Staged first-party growth exceeds 440 lines:\n'
             + violations.map(({ relative, before, after }) =>
@@ -88,17 +83,18 @@ const measured = [...changed]
     .map((relative) => relative.replace(/\\/g, '/'))
     .filter((relative) => CODE_EXTENSIONS.has(path.extname(relative).toLowerCase()))
     .filter((relative) => fs.existsSync(path.join(ROOT, relative)))
-    .map((relative) => ({
-        relative,
-        before: baseLines(mergeBase, relative),
-        after: currentLines(relative)
-    }))
+    .map((relative) => ({ relative, after: currentLines(relative) }))
     .sort((left, right) => right.after - left.after);
 
-const violations = measured.filter((entry) =>
-    entry.after > SOFT_MAX_LINES && entry.after > entry.before
-);
+function findGrowthViolations(entries, base) {
+    return entries
+        .map((entry) => entry.after > SOFT_MAX_LINES
+            ? Object.assign(entry, { before: baseLines(base, entry.relative) })
+            : entry)
+        .filter((entry) => entry.after > SOFT_MAX_LINES && entry.after > entry.before);
+}
 
+const violations = findGrowthViolations(measured, mergeBase);
 if (violations.length) {
     const details = violations
         .map((entry) => `${entry.relative}: ${entry.before} -> ${entry.after} lines`)
@@ -109,9 +105,12 @@ if (violations.length) {
     );
 }
 
+const largest = measured[0];
 console.log('FIRST_PARTY_FILE_GROWTH_GUARD_OK', JSON.stringify({
     base: mergeBase || null,
     softMaxLines: SOFT_MAX_LINES,
     changedCodeFiles: measured.length,
-    largestChanged: measured[0] || null
+    largestChanged: largest
+        ? { relative: largest.relative, before: largest.before ?? baseLines(mergeBase, largest.relative), after: largest.after }
+        : null
 }));

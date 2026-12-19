@@ -13,7 +13,8 @@ const check = (condition, message) => { if (!condition) failures.push(message); 
 
 const manifest = read('js/config/manifest/scripts.parts/03-feature-modules.js');
 const resilience = read('js/modules/features/watchfusion/watchfusion.resilience.js');
-const sensor = read('js/modules/features/watchfusion/watchfusion.runtime-sensing.js');
+const sensorPath = 'js/modules/features/watchfusion/watchfusion.runtime-sensing.js';
+const sensor = fs.readFileSync(path.join(ROOT,sensorPath),'utf8');
 const outer = read('js/modules/features/watchfusion/watchfusion.js');
 const audioflixLink = read('js/modules/features/watchfusion/watchfusion.audioflix-link.js');
 const bridge = read('tools/WatchFusion/public/client/eveos-embed-bridge.js');
@@ -30,7 +31,7 @@ function checkWorkspaceOrigin() {
     const lanUrl = `http://192-168-50-7.sslip.io:${port}/`;
     const publicUrl = 'https://example.trycloudflare.com/';
     const window = { EveOSPortRegistry: { get: () => port }, addEventListener() {}, setInterval() {} };
-    vm.runInNewContext(sensor, { window, URL, location: { protocol: 'file:' } });
+    vm.runInNewContext(sensor, { window, URL, location: { protocol: 'file:' } }, {filename:sensorPath});
     const runtime = window.EveWatchFusionRuntimeSensor;
     const origin = (url) => new URL(url).origin;
     for (const [status, expected] of [

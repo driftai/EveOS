@@ -395,3 +395,4 @@ def assess_merge_packet(repo, packet_dir, summary_pin, inputs, pins, steps, *, a
         tips={side:summary['branchReplayWitnesses'][side][-1]['commit'] for side in sides}
         result.update(comparisonScope='VERIFIED_PARTIAL_MERGE_REPLAY',completeness='UNPROVEN',verifiedReplayTips=tips)
     return result
+

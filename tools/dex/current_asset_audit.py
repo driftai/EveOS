@@ -13,7 +13,7 @@ from snapshot import git, snapshot
 from manifest_observations import (ENTRY_PAGE, GRAPH_QUERY, checked_relationships, checked_vm_evaluation,
                                    inventory, sealed_asset_count)
 
-OWNERS = {
+_PREVIOUS = {
     'package.json': '53256b7987210240c882b8a1503638eab166aa66',
     'tools/audit/runtime-asset-graph.js': '73ecb796e33a3a4d7ef1f29f2ff66cb58b9145f0',
     'tools/audit/sync-runtime-asset-versions.js': '696c9954218de264e609822e981a3edee83e6f11',
@@ -38,12 +38,26 @@ OWNERS = {
     'tools/dex/cell_review.py': '878a110f4acdc2efefde9bda36783a1874092ed4',
     'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
 }
+OWNERS = {**_PREVIOUS,
+    'package.json': 'deda38cb31962d13847ab2a2bf0d5f7307704c79',
+    'tools/qualification/eveos_timed_qualification_execution.py': '346951aeadd40e6f66494013d38ce9f61e4c0985',
+    'tools/qualification/eveos_timed_qualification.py': '04da0a01cf5bc631ea8b8789a2f774112ae0179c',
+    'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
+    'tools/qualification/eveos_affected_passes.py': '435be4a8cf35945022cda8df33db99a7250b9d37',
+    'tools/qualification/eveos_qualification_manifest.py': '94c0eca953f8cfee4d57e3ede0407dba98970b1d',
+    'tools/dex/qualification_log_evidence.py': '238defc7d8013e0e51a0b975937c6ecadafb576c',
+    'tools/dex/named_unittest_evidence.py': '8fdc510d12f85658aaf13873df5805c39c9c7ee0',
+    'tools/dex/asset_discovery.py': '90f5041b8ed287775d078e8cf3120f6a383be074',
+    'tools/qualification/eveos_qualification_owned_reports.py': '3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518',
+}
+
+
 def asset_owner_generation(objects):
-    prior = {**OWNERS, 'tools/smoke/eveos_profile_runner.mjs':'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
+    prior = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
-    visible = {**OWNERS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
+    visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'

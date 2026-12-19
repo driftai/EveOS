@@ -109,15 +109,15 @@
          * Helper to save domains to storage
          * Delegates to FandomDomainsStorage
          */
-        saveDomains: function (domains) {
+        saveDomains: async function (domains) {
             if (window.FandomDomainsStorage) {
                 return FandomDomainsStorage.saveDomains(domains);
             }
             // Fallback if module missing
-            if (window.WikiManager) {
-                WikiManager.fandomDomains = domains;
-            }
-            localStorage.setItem('fandomDomains', JSON.stringify(domains));
+            const manager = window.WikiManager;
+            const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('fandomDomains', () => domains);
+            if (saved && manager && manager === window.WikiManager) manager.fandomDomains = domains;
+            return saved === true;
         }
     };
 

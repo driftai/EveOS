@@ -57,6 +57,29 @@ window.EveDataStore = window.EveDataStore || {};
             return Promise.resolve(window.EveModularCaptureCodec.hashParts(parts));
         }
     });
+    // A lease is private to the context API instance, not the public busy flag.
+    // This is coordination among trusted owners, not a same-origin security boundary.
+    function createReviewedSelectionLease(fail) {
+        let active = null;
+        const current = (ticket, id, generation, reserve = false) => !!active && active.ticket === ticket
+            && ticket.id === id && ticket.generation === generation && (!reserve || ticket.reserve)
+            && ns.state === active.state && active.state.transactionBusy === true && window.navigator?.locks === active.locks;
+        async function run(options, action) {
+            const state = ns.state, locks = window.navigator?.locks;
+            if (state.transactionBusy || typeof locks?.request !== 'function') return fail();
+            const ticket = options ? Object.freeze({ id: options.id, generation: options.generation, decision: options.decision, reserve: options.decision === 'reserve-native-transition' || options.decision === 'stage-native-core', stage: options.decision === 'stage-native-core', recoveryDigest: options.recoveryDigest }) : null;
+            state.transactionBusy = true;
+            try {
+                return await locks.request('eve.modular.selection-resolution.v1', { mode: 'exclusive', ifAvailable: true }, async lock => {
+                    const held = () => !!lock && ns.state === state && state.transactionBusy === true && window.navigator?.locks === locks;
+                    if (!ticket || !held()) return held() ? await action(held) : fail();
+                    active = { ticket, state, locks };
+                    try { return await action(ticket); } finally { active = null; }
+                });
+            } catch { return fail(); } finally { state.transactionBusy = false; }
+        }
+        return Object.freeze({ current, run, beforeJournal: action => run(null, action) });
+    }
 
     function getStore() {
         return window.EveDataStore?.Store || null;
@@ -119,6 +142,73 @@ window.EveDataStore = window.EveDataStore || {};
 
     function hashState(sourceState) {
         return window.EveModularCaptureCodec.hashState(sourceState);
+    }
+
+    // Transaction-v3 persists the owned sections, not a derived recovery view.
+    // Validate the exact derivative before removing it; never drop unknown fields.
+    function transactionParts(json) {
+        const parts = window.EveModularCaptureCodec.splitObject(json);
+        if (!parts.has('audioflixStructure')) return { parts, omitted: false };
+        const audio = JSON.parse(parts.get('audioflix'));
+        let expected = audio ? window.EveAudioflixStateRecovery?.captureStructure?.(audio) || null : null;
+        const received = JSON.parse(parts.get('audioflixStructure'));
+        // Only the recovery view's own creation timestamp is observational.
+        // Validate it separately; nested timestamps and all topology must match.
+        if (expected && Object.hasOwn(expected, 'savedAt')) {
+            if (!received || !Number.isSafeInteger(received.savedAt) || received.savedAt < 0
+                || !Number.isSafeInteger(expected.savedAt) || expected.savedAt < 0) throw new Error('Unverified AudioFlix recovery structure');
+            expected = { ...expected, savedAt: received.savedAt };
+        }
+        if (JSON.stringify(received) !== JSON.stringify(expected)) throw new Error('Unverified AudioFlix recovery structure');
+        parts.delete('audioflixStructure');
+        return { parts, omitted: true };
+    }
+
+    function assembleTransactionParts(parts) {
+        return '{' + Array.from(parts, ([key, raw]) => JSON.stringify(key) + ':' + raw).join(',') + '}';
+    }
+
+    function transactionWireJson(json) {
+        const { parts, omitted } = transactionParts(json);
+        return omitted ? assembleTransactionParts(parts) : json;
+    }
+
+    function transactionPayload(snapshot) {
+        if (!snapshot?.json) return null;
+        const { parts, omitted } = transactionParts(snapshot.json);
+        if (!omitted) return snapshot;
+        return { ...snapshot, json: assembleTransactionParts(parts), hash: window.EveModularCaptureCodec.hashParts(parts) };
+    }
+
+    // Compare owned content after Store apply, not order-sensitive cache hashes.
+    // Only the two documented generated metadata envelopes may differ.
+    function transactionEquivalent(left, right) {
+        function equal(a, b) {
+            const stack = [[a, b]];
+            while (stack.length) {
+                const [x, y] = stack.pop();
+                if (x === y) continue;
+                if (!x || !y || typeof x !== 'object' || typeof y !== 'object'
+                    || Array.isArray(x) !== Array.isArray(y)) return false;
+                const keys = Object.keys(x);
+                if (keys.length !== Object.keys(y).length) return false;
+                for (const k of keys) {
+                    if (!Object.hasOwn(y, k)) return false;
+                    stack.push([x[k], y[k]]);
+                }
+            }
+            return true;
+        }
+        function envelope(m) {
+            if (!m || m.version !== 1 || typeof m.date !== 'string' || !Number.isFinite(Date.parse(m.date))) return false;
+            const browser = m.generator === 'EveOS Unified Backup' && Object.keys(m).length === 3;
+            const server = m.generator === 'EveOS Modular State Loader' && m.source === 'modular-state' && Object.keys(m).length === 4;
+            return browser || server;
+        }
+        if (equal(left, right)) return true;
+        if (!envelope(left?.metadata) || !envelope(right?.metadata)) return false;
+        const { metadata: lm, ...l } = left, { metadata: rm, ...r } = right;
+        return equal(l, r);
     }
 
     function clearLocalPayloadCache() {
@@ -317,6 +407,7 @@ window.EveDataStore = window.EveDataStore || {};
         constants,
         state,
         getStore,
+        createReviewedSelectionLease,
         getConfig,
         isHttpContext,
         isEnabled,
@@ -326,6 +417,7 @@ window.EveDataStore = window.EveDataStore || {};
         hashString,
         normalizeStateForHash,
         hashState,
+        transactionWireJson, transactionPayload, transactionEquivalent,
         clearLocalPayloadCache,
         invalidateLocalStateHash,
         shouldRunIdleRemoteCheck,

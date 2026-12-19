@@ -6,16 +6,37 @@ function normalizeUrl(url) {
     return url;
 }
 
+function captureNotesWriter() {
+    const key = 'eveV22Notes', runtime = window.EveStorageRuntime, storage = window.EveCoreStorage;
+    const db = window.IDBStore, save = storage?.saveText, capture = runtime?.captureOrdinaryWriteIntent;
+    const intentKey = storage?._idbKey?.(key);
+    const intent = typeof capture === 'function' ? capture.call(runtime,intentKey) : undefined;
+    const current = () => !window.__eveCoreStartupHold && runtime === window.EveStorageRuntime &&
+        storage === window.EveCoreStorage && db === window.IDBStore && storage?.saveText === save;
+    if (typeof save === 'function') return value => {
+        if (!current() || (typeof capture === 'function' &&
+            runtime.isOrdinaryWriteIntentCurrent?.(intent,intentKey) !== true)) return false;
+        const options = typeof capture === 'function' ? {ordinaryIntent:intent} : {};
+        return save.call(storage,key,value,{localFallbackKey:key,...options});
+    };
+    // A partial boot cannot prove the current journal on an IndexedDB-capable origin.
+    // Keep the legacy file-only route when no native backend or prior admission exists.
+    return value => {
+        try {
+            if (!current() || window.location?.protocol !== 'file:' || typeof window.indexedDB !== 'undefined' ||
+                db?.isAvailable?.() || window.__eveCoreAdmissionObserved || window.__eveCoreStartupAdmissionRequired ||
+                localStorage.getItem('eve.modular.transaction.v3-seen') === '1') return false;
+            localStorage.setItem(key,value);
+            return true;
+        } catch (_) { return false; }
+    };
+}
+
+window.EveNotesStorage = Object.freeze({captureWriter:captureNotesWriter});
+
 function saveNotes() {
     const notesArea = document.getElementById('notes-area');
-    if (!notesArea) return;
-    if (window.EveCoreStorage && typeof window.EveCoreStorage.saveText === 'function') {
-        void window.EveCoreStorage.saveText('eveV22Notes', notesArea.value, {
-            localFallbackKey: 'eveV22Notes'
-        });
-        return;
-    }
-    localStorage.setItem('eveV22Notes', notesArea.value);
+    if (notesArea) void captureNotesWriter()(notesArea.value);
 }
 
 function isRenderableImageUrl(url) {

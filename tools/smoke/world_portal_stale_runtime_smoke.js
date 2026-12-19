@@ -127,7 +127,7 @@ function waitFor(predicate, timeoutMs = 2000) {
 }
 
 (async () => {
-    vm.runInNewContext(source, context, { filename: 'world-portal-view.js' });
+    vm.runInNewContext(source, context, { filename: 'tools/World-Book/app/assets/js/world-portal-view.js' });
     await waitFor(() => portalRouteReady && startCalls === 1);
     await new Promise(resolve => setTimeout(resolve, 40));
 

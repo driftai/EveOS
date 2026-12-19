@@ -1,5 +1,6 @@
 const path = require('path');
 const { chromium } = require('playwright');
+const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -321,11 +322,14 @@ async function runSmoke(page, runtimeDiagnostics) {
   });
 
   try {
+    const settle=await attachFileFixture(page,REPO_ROOT,'nexus-search');
     await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitForApp(page);
     await seedState(page, buildSeedPayload());
     await runSmoke(page, runtimeDiagnostics);
     await page.screenshot({ path: screenshotPath, fullPage: true });
+    await settle('seeded-index-and-navigation');
+    console.log('NEXUS_SEARCH_FILE_ORIGIN_PASS');
     console.log(JSON.stringify({
       ok: true,
       screenshotPath

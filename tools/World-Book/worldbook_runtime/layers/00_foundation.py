@@ -20,6 +20,7 @@ import webbrowser
 import zipfile
 from datetime import datetime, timezone
 from http import HTTPStatus
+from functools import wraps
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse

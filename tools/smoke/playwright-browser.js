@@ -1,3 +1,6 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { chromium, firefox, webkit } = require('playwright');
 const { instrumentBrowser } = require('./renderer_watchdog');
 
@@ -54,15 +57,54 @@ function watchedBrowser(browser) {
     return instrumentBrowser(browser);
 }
 
+// File-origin qualification owns its Chromium and cannot attach to another browser.
+function privateFileExecutable(opts) {
+    const overrides = ['PW_CDP_ENDPOINT','PLAYWRIGHT_CDP_ENDPOINT','PW_BROWSER_WS_ENDPOINT',
+        'PLAYWRIGHT_BROWSER_WS_ENDPOINT','PW_BROWSER_CHANNEL','PLAYWRIGHT_BROWSER_CHANNEL',
+        'PW_BROWSER_NAME','PLAYWRIGHT_BROWSER_NAME','PW_EXECUTABLE_PATH','PLAYWRIGHT_EXECUTABLE_PATH',
+        'PLAYWRIGHT_BROWSERS_PATH'];
+    if (overrides.some(key => process.env[key]?.trim()) ||
+        opts.cdpEndpoint || opts.channel || opts.browserName || opts.executablePath || opts.launchOptions)
+        throw Error('Owned file smoke refuses browser attachment and executable overrides');
+    if (require('playwright/package.json').version !== '1.58.2')
+        throw Error('Owned file smoke requires Playwright 1.58.2');
+    const executable = chromium.executablePath();
+    if (!fs.existsSync(executable) || fs.realpathSync(executable) !== executable || !fs.statSync(executable).isFile())
+        throw Error('Owned file smoke requires the installed pinned Chromium executable');
+    return executable;
+}
+
+async function offlineFileContext(browser, sourceRoot, options) {
+    const context = await browser.newContext({...options, serviceWorkers: 'block'});
+    try {
+        const source = fs.realpathSync(sourceRoot);
+        await context.route('**/*', route => {
+            const request = route.request();
+            try {
+                if (request.method() === 'GET' && request.url().startsWith('file:')) {
+                    const file = fs.realpathSync(fileURLToPath(request.url()));
+                    const relative = path.relative(source, file);
+                    if (relative && !path.isAbsolute(relative) && relative !== '..' &&
+                        !relative.startsWith('..'+path.sep) && fs.statSync(file).isFile()) return route.continue();
+                }
+            } catch (_) { /* Invalid or unavailable file requests stay blocked. */ }
+            return route.abort('blockedbyclient');
+        });
+        await context.routeWebSocket('**/*', socket => socket.close({code: 1008, reason: 'Offline file smoke'}));
+    } catch (error) { await context.close(); throw error; }
+    return context;
+}
+
 async function launchChromiumOrConnect(options) {
     const opts = options && typeof options === 'object' ? options : {};
-    const headless = opts.headless !== false;
+    const ownedExecutable = opts.ownedFile ? privateFileExecutable(opts) : '';
+    const headless = opts.ownedFile || opts.headless !== false;
     const browserName = String(opts.browserName || getBrowserName()).trim().toLowerCase();
     const browserType = getBrowserType(browserName);
     const launchOptions = Object.assign({}, opts.launchOptions || {}, { headless: headless });
     const cdpEndpoint = String(opts.cdpEndpoint || getCdpEndpoint()).trim();
     const channel = String(opts.channel || getBrowserChannel()).trim();
-    const executablePath = String(opts.executablePath || getExecutablePath()).trim();
+    const executablePath = ownedExecutable || String(opts.executablePath || getExecutablePath()).trim();
 
     if (cdpEndpoint) {
         return {
@@ -80,8 +122,13 @@ async function launchChromiumOrConnect(options) {
     }
 
     try {
+        const browser = await browserType.launch(launchOptions);
+        if (ownedExecutable && browser.version() !== '145.0.7632.6') {
+            await browser.close();
+            throw Error('Owned file smoke Chromium version differs from the pinned browser');
+        }
         return {
-            browser: watchedBrowser(await browserType.launch(launchOptions)),
+            browser: watchedBrowser(browser),
             mode: 'launch',
             endpoint: ''
         };
@@ -113,6 +160,7 @@ module.exports = {
     firefox,
     webkit,
     launchChromiumOrConnect,
+    offlineFileContext,
     waitForEveCoreHydrated,
     getCdpEndpoint,
     getBrowserChannel,

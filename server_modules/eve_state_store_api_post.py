@@ -1,6 +1,12 @@
 import shutil
 from http import HTTPStatus
 
+from server_modules.eve_state_store_transaction_service import (
+    GENERATION_HEADER, parse_wire_generation, StaleGeneration,
+)
+
+from server_modules.eve_state_store_transaction import InvalidCategoryRepresentation
+
 from server_modules.eve_state_store_api_helpers import (
     read_request_json,
     send_json,
@@ -150,8 +156,8 @@ def handle_post_request(handler, path, deps):
                 folder_id=folder_id,
                 bookmark_id=bookmark_id,
             )
-            destination_root = resolve_destination_path(destination_path)
-            destination_root = ensure_destination_ready(destination_root, overwrite=overwrite, layer=layer)
+            requested_destination = resolve_destination_path(destination_path)
+            destination_root = ensure_destination_ready(requested_destination, overwrite=overwrite, layer=layer)
             if layer == "card":
                 result = write_card_layer_backup_to_root(
                     layer_state,
@@ -304,6 +310,26 @@ def handle_post_request(handler, path, deps):
         })
         return True
 
+    conditional_writer = deps.get("write_modular_state_conditional")
+    expected_generation = None
+    if callable(conditional_writer):
+        tokens = handler.headers.get_all(GENERATION_HEADER) or []
+        if not tokens:
+            send_json(handler, HTTPStatus.PRECONDITION_REQUIRED, {
+                "ok": False, "code": "GENERATION_REQUIRED", "error": "Read current generation before saving.",
+            })
+            return True
+        try:
+            if len(tokens) != 1:
+                raise ValueError("Duplicate generation header")
+            expected_generation = tokens[0]
+            parse_wire_generation(expected_generation)
+        except ValueError:
+            send_json(handler, HTTPStatus.BAD_REQUEST, {
+                "ok": False, "code": "INVALID_GENERATION", "error": "Invalid generation token.",
+            })
+            return True
+
     try:
         if callable(begin_operation_progress):
             begin_operation_progress(
@@ -313,7 +339,10 @@ def handle_post_request(handler, path, deps):
                 layer="store",
             )
         progress_callback = make_progress_callback(kind="save") if callable(make_progress_callback) else None
-        result = write_modular_state(payload, progress_callback=progress_callback)
+        if callable(conditional_writer):
+            result = conditional_writer(payload, expected=expected_generation, progress_callback=progress_callback)
+        else:
+            result = write_modular_state(payload, progress_callback=progress_callback)
         if callable(finish_operation_progress):
             finish_operation_progress(
                 ok=True,
@@ -327,6 +356,18 @@ def handle_post_request(handler, path, deps):
             "ok": True,
             "summary": result.get("summary") or {},
             "status": result.get("status") or collect_status(),
+        })
+    except InvalidCategoryRepresentation as exc:
+        if callable(finish_operation_progress):
+            finish_operation_progress(ok=False, kind="save", phase="error", message=str(exc))
+        send_json(handler, HTTPStatus.BAD_REQUEST, {
+            "ok": False, "code": "INVALID_CATEGORY_REPRESENTATION", "error": str(exc),
+        })
+    except StaleGeneration:
+        if callable(finish_operation_progress):
+            finish_operation_progress(ok=False, kind="save", phase="conflict", message="Generation conflict")
+        send_json(handler, HTTPStatus.CONFLICT, {
+            "ok": False, "code": "GENERATION_CONFLICT", "error": "Reload and resolve conflict before saving.",
         })
     except Exception as exc:
         if callable(finish_operation_progress):

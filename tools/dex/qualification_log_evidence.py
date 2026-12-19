@@ -216,6 +216,7 @@ def trusted_historical_affected_plan(installed, original, head, base, env, run, 
             'tools/fixtures/storage/store-scripts.json',
             'tools/fixtures/storage/eveos_storage_fixture_inputs.py',
             'tools/smoke/eveos_profile_runner.mjs','tools/smoke/helpers/quiet_child_suite.js')
+    owners += ('tools/qualification/eveos_qualification_owned_reports.py',)
     def identical():
         for rel in owners:
             path=installed/rel
@@ -288,7 +289,11 @@ _DESKTOP_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
     _DESKTOP_EXECUTION:'8e74bf6e2d87a6a39af25064d689b29ea81deca3',
     _DESKTOP_COLLECTOR:'d5b950cd1606ff376de3f4ff21514197a3580eb9',
     'js/config/manifest/scripts.parts/11-scraper.core.js':'3055af9a387266810414572e38f31a69819c4241'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS,)
+_MERGED_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
+    EVENT_BUS_ARGV[1]:'68742e5906335cde4e6cc5504e95bd8995e164a1',
+    _DESKTOP_EXECUTION:'346951aeadd40e6f66494013d38ce9f61e4c0985',
+    _DESKTOP_COLLECTOR:'3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518'}
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS)
 
 def event_bus_owner_generation(exact):
     return any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
@@ -354,7 +359,8 @@ def event_bus_case_readback(repo, head, tree, report, report_path):
             info, name = item.split(b'\t',1); mode, kind, oid = info.decode().split()
             if kind!='blob' or mode not in ('100644','100755'): return None
             exact[name.decode()] = dict(mode=mode,oid=oid)
-        if exact.get(_DESKTOP_EXECUTION,{}).get('oid')==_DESKTOP_EVENT_BUS[_DESKTOP_EXECUTION]:
+        if exact.get(_DESKTOP_EXECUTION,{}).get('oid') in {
+                pins[_DESKTOP_EXECUTION] for pins in EVENT_BUS_GENERATIONS if _DESKTOP_COLLECTOR in pins}:
             deps.add(_DESKTOP_COLLECTOR)
             info, name = git(root,'ls-tree','-z',head,'--',_DESKTOP_COLLECTOR).rstrip(b'\0').split(b'\t',1)
             mode,kind,oid=info.decode().split()

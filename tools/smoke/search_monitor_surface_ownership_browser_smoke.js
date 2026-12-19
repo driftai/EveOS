@@ -89,6 +89,7 @@ async function readState(page) {
 async function main() {
     await runBrowserSmoke({
         name: 'search-monitor-surface-ownership',
+        isolateAudioFlixLoopback: true,
         viewport: { width: 1600, height: 1200 }
     }, async ({ page }) => {
         await page.goto(FILE_URL, { waitUntil: 'load', timeout: 240000 });

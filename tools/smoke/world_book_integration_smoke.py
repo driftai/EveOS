@@ -301,6 +301,7 @@ def assert_narration_document_contract() -> None:
             "The scientific fore- bears asked a ques- tion.\nF R O M A P E T O A L E X A N D E R"
         )
         assert "forebears" in normalized and "question" in normalized
+
         assert "FROM APE TO ALEXANDER" in normalized
 
         lines = [
@@ -343,6 +344,7 @@ def assert_lifecycle_contract() -> None:
                 """
                 import argparse
                 import json
+                import os
                 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
                 parser = argparse.ArgumentParser()
@@ -364,7 +366,9 @@ def assert_lifecycle_contract() -> None:
                     def log_message(self, *_args):
                         return
 
-                ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+                server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+                print(f"World Book lifecycle fixture | PID {os.getpid()} | 127.0.0.1:{args.port}", flush=True)
+                server.serve_forever()
                 """
             ).strip()
             + "\n",
@@ -379,12 +383,11 @@ def assert_lifecycle_contract() -> None:
             world_book_control.WORLD_BOOK_PORT = port
             world_book_control._entry_point = lambda: fake_server
             world_book_control._preference_path = lambda: preference
-            # The lifecycle smoke uses a throwaway fake server. Keep that helper
-            # hidden while production remains explicitly headed by default.
-            world_book_control.eveos_console_prefs.headless_for = lambda _service=None: True
+            world_book_control.eveos_console_prefs.headless_for = lambda _service=None: False
 
             started = world_book_control.start_server()
             assert started["ok"] and wait_until(lambda: world_book_control.get_status()["running"])
+            first_pid = world_book_control._PROCESS.pid
             assert json.loads(preference.read_text(encoding="utf-8"))["desiredRunning"] is True
 
             stopped = world_book_control.stop_server()
@@ -394,7 +397,10 @@ def assert_lifecycle_contract() -> None:
             world_book_control._write_desired_state(True)
             world_book_control.restore_desired_state()
             assert wait_until(lambda: world_book_control.get_status()["running"])
+            second_pid = world_book_control._PROCESS.pid
             world_book_control.stop_server(persist=False)
+            assert wait_until(lambda: not world_book_control.get_status()["running"])
+            print(f"WORLD_BOOK_FIXTURE_CLOSED pids={first_pid},{second_pid} port={port}")
         finally:
             if world_book_control._PROCESS and world_book_control._PROCESS.poll() is None:
                 world_book_control.stop_server(persist=False)

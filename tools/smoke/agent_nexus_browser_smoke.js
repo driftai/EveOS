@@ -46,6 +46,7 @@ async function main() {
 
     await runBrowserSmoke({
         name: 'agent-nexus-browser',
+        isolateAudioFlixLoopback: true,
         viewport: { width: 1600, height: 1200 }
     }, async ({ page, browserMode, events }) => {
         events.mockRequests = requests;

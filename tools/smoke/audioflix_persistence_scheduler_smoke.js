@@ -10,7 +10,7 @@ const evidence = { ok: false, cases: [] };
 let current = 'startup';
 
 function fixture(options = {}) {
-    let clock = 0, nextTimer = 0, active = 0, peak = 0;
+    let clock = 0, nextTimer = 0, active = 0, peak = 0, ownerEpoch = 0;
     let state = { value: 1, revision: 0 };
     let mirrorResult = { written: true }, coreResult = true;
     const timers = new Map(), handlers = new Map(), mirrors = [], cores = [], errors = [], changes = [], held = [], yieldGates = [], mirrorGates = [];
@@ -41,7 +41,7 @@ function fixture(options = {}) {
         window,
         CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
         console: { error: (...args) => errors.push(args.map(value => String(value)).join(' ')) }
-    }, { filename: SOURCE });
+    }, { filename: 'js/modules/features/audioflix/audioflix.state.persistence.js' });
     const scheduler = window.EveAudioflixPersistenceScheduler.create({
         ensure: () => state,
         fallbackWrite() {
@@ -54,6 +54,10 @@ function fixture(options = {}) {
             mirrors.push({ at: clock, state: captured, result: mirrorResult });
             return new Promise((resolve, reject) => mirrorGates.push({ resolve, reject, captured, isCurrent: controls.isCurrent }));
         } : undefined,
+        captureWriteAuthority() {
+            const captured = ownerEpoch;
+            return () => captured === ownerEpoch;
+        },
         span: () => options.badDiagnostics ? () => { throw new Error('telemetry only'); } : () => {},
         touchDurability() { state.revision += 1; },
         persistTracked: work => work()
@@ -72,6 +76,7 @@ function fixture(options = {}) {
     return {
         scheduler, mirrors, cores, held, errors, changes, timers, yieldGates, mirrorGates, advance, drain,
         peak: () => peak,
+        retireAuthority() { ownerEpoch += 1; },
         setState(value) { state = { value, revision: state.revision }; },
         setMirror(value) { mirrorResult = value; },
         setCore(value) { coreResult = value; },
@@ -295,6 +300,27 @@ async function test(id, work) {
         assert.equal(result.written, true); assert.equal(f.cores.length, 1);
         assert.equal(f.changes[0].detail.reason, 'audioflix-pagehide');
         assert.equal(f.scheduler.hasUnmirrored(), false); assert.equal(f.scheduler.hasPending(), false);
+    });
+    await test('authority-retired-during-debounce-refuses-mirror-and-core', async () => {
+        const f = fixture();
+        f.scheduler.schedule('old-owner');
+        f.retireAuthority();
+        await f.advance(2200);
+        assert.equal(f.mirrors.length, 0);
+        assert.equal(f.cores.length, 0);
+        assert.equal(f.scheduler.hasUnmirrored(), true);
+        assert.equal((await f.scheduler.flush('new-owner')).written, true);
+    });
+    await test('accepted-mirror-cannot-rebase-deferred-core-after-owner-change', async () => {
+        const f = fixture();
+        f.scheduler.schedule('old-owner');
+        await f.advance(600);
+        assert.equal(f.mirrors.length, 1);
+        f.retireAuthority();
+        f.activity();
+        await f.advance(2400);
+        assert.equal(f.cores.length, 0);
+        assert.equal(f.scheduler.hasPending(), true);
     });
     await test('mirror-only-and-optional-telemetry', async () => {
         const mirror = fixture({ noCore: true }); mirror.scheduler.schedule('mirror-only'); await mirror.advance(500);

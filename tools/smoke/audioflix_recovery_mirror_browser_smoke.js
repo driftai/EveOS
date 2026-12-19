@@ -16,6 +16,9 @@ let phase = 'startup';
 function writeFixture() {
     const scripts = [
         'js/modules/core/indexeddb-store.js',
+        'js/modules/core/storage.runtime.shared.js',
+        'js/modules/core/storage.runtime.backend.js',
+        'js/modules/features/audioflix/audioflix.state.hotkey-journal.js',
         'js/modules/features/audioflix/audioflix.state.recovery.js',
         'js/modules/features/audioflix/audioflix.state.mirror.js',
         'js/modules/features/audioflix/audioflix.state.persistence.js',
@@ -152,7 +155,7 @@ async function proveStateIntegration(page) {
         if (window.EveAudioflixRecoveryMirror.needs(key, raw)) throw new Error('Fixture must initially take the below-2000-track path');
         api.replaceDatapackState(raw, 'state-quota-migration');
         const first = await api.flush('state-quota-migration');
-        if (!first.written || !first.mirrorWritten) throw new Error('Full State did not await its IndexedDB recovery commit');
+        if (!first.written || !first.mirrorWritten) throw new Error(`Full State did not await its IndexedDB recovery commit (${first.reason || 'no mirror ack'})`);
         const stored = await window.EveAudioflixRecoveryMirror.load(key);
         if (stored.state.music.length !== 16 || stored.state.music[15].caption !== caption) throw new Error('Small-count oversize mirror lost metadata');
         if (JSON.parse(localStorage.getItem(key)).music[0].id !== 'stale-legacy') throw new Error('Large recovery must not erase legacy fallback during migration');
@@ -183,15 +186,136 @@ async function proveStateIntegration(page) {
         if (previous.music.length !== 16 || previous.music[15].caption !== caption || previous.outputVolume !== 0.37) {
             throw new Error('Atomic replacement backup did not preserve the complete preceding generation');
         }
+        const firstKey = key + '-first-writer', fullKey = 'audioflix-recovery-v1:' + firstKey;
+        const mirror = window.EveAudioflixRecoveryMirror;
+        await mirror.load(firstKey); // Cache absence before another writer wins.
+        const winner = { format: 1, revision: 80, updated: 0, count: 0, body: new Blob(['{"durabilityRevision":80}']) };
+        if (!await IDBStore.set(fullKey, winner)) throw new Error('Could not plant the first-writer control');
+        const lost = await mirror.write(firstKey, { durabilityRevision: 81 }, { allowDestructive: true, allowEmpty: true });
+        const retained = await IDBStore.get(fullKey);
+        if (lost.written || retained?.revision !== winner.revision || await IDBStore.hasKey(fullKey + ':structure')) {
+            throw new Error('A racing first-owner mirror was overwritten or lost pair atomicity');
+        }
         return { tracks: 16, captionBytes: caption.length, quotaFailures: window.__quotaFailures,
             durableCommitted: first.mirrorWritten, staleLegacyPreserved: true, cachedRecovery: true,
-            closeBlockedWhileDirty, closeAllowedAfterCommit, authoritativeClear: true, previousGenerationPreserved: true };
+            closeBlockedWhileDirty, closeAllowedAfterCommit, authoritativeClear: true, previousGenerationPreserved: true,
+            firstWriterPreserved: true };
     });
+}
+
+async function proveRetiredWriteAuthority(slot, writer) {
+    const result = await writer.evaluate(async key => {
+        const mirror = window.EveAudioflixRecoveryMirror, runtime = window.EveStorageRuntime;
+        const seed = rev => ({durabilityRevision:rev,music:[{id:'durable-'+rev}]});
+        const prefix = 'audioflix-recovery-v1:'+key;
+        const read = async () => await Promise.all([prefix,prefix+':structure'].map(async name => {
+            const value = await IDBStore.get(name);
+            return [value.revision,await value.body.text()];
+        }));
+        if (!(await mirror.write(key,seed(1))).written) throw Error('Could not seed durable pair');
+        const before = await read(), original = window.EveCooperativeWork;
+        let enter, resume;
+        const entered = new Promise(resolve => { enter = resolve; });
+        const gate = new Promise(resolve => { resume = resolve; });
+        window.EveCooperativeWork = { jsonBody: async text => { enter(); await gate; return new Blob([text]); } };
+        try {
+            const inFlight = mirror.write(key,seed(2));
+            await Promise.race([entered,inFlight.then(() => { throw Error('Write did not reach staged preparation'); })]);
+            const queued = mirror.write(key,seed(3));
+            runtime.retireOrdinaryWriteIntents();
+            resume();
+            const refused = await Promise.all([inFlight,queued]);
+            const after = await read();
+            const fresh = await mirror.write(key,seed(4));
+            return { refused:refused.every(value => !value.written && value.kind==='superseded'),
+                pairPreserved:JSON.stringify(before)===JSON.stringify(after),
+                freshPair:fresh.written && (await read()).every(([revision]) => revision===4) };
+        } finally {
+            resume();
+            window.EveCooperativeWork = original;
+        }
+    },slot);
+    assert.deepEqual(result,{refused:true,pairPreserved:true,freshPair:true});
+    return result;
+}
+
+async function provePendingSelection(slot, writer, peer) {
+    const initial = await writer.evaluate(async key => {
+        const api = window.EveAudioflixRecoveryMirror;
+        const seed = {durabilityRevision:1,music:[{id:'retained'}]};
+        const result = await api.write(key,seed);
+        localStorage.setItem(key,'{unreadable legacy bytes');
+        await api.load(key);
+        return [result.written,window.__eveCoreAdmissionObserved === true];
+    },slot);
+    assert.deepEqual(initial,[true,false]);
+    await peer.evaluate(async () => {
+        const marker = {schema:1,kind:'selection',id:'1'.repeat(32),fixture:true};
+        if (!await IDBStore.set('eve.modular.transaction.pending.v1',marker)) throw new Error('Fixture could not place pending selection');
+    });
+    const attempt = await writer.evaluate(async key => {
+        const prefix = 'audioflix-recovery-v1:' + key;
+        const result = await window.EveAudioflixRecoveryMirror.write(key,{
+            durabilityRevision:2,music:[{id:'stale writer'}]
+        });
+        const [full,structure] = await Promise.all([IDBStore.get(prefix),IDBStore.get(prefix+':structure')]);
+        return { written:result.written, revisions:[full.revision,structure.revision],
+            hold:window.__eveCoreStartupHold?.reason, legacy:localStorage.getItem(key),
+            quarantine:localStorage.getItem(key+'.corrupt') };
+    },slot);
+    assert.deepEqual(attempt,{written:false,revisions:[1,1],hold:'selection-pending',
+        legacy:'{unreadable legacy bytes',quarantine:null});
+    return {pendingSelectionPreserved:true,unobservedWriterHeld:true,legacyInspectionReadOnly:true};
+}
+
+async function proveLegacyWriters(writer, peer) {
+    const slots = ['fixture-ordinary-audio','fixture-ordinary-audio.structure-v2','eveAudioflixHotkeyAssignmentsV1'];
+    const snapshot = () => writer.evaluate(keys => keys.map(key => localStorage.getItem(key)),slots);
+    await writer.evaluate(async ([key]) => {
+        const recovery = window.EveAudioflixStateRecovery, mirror = window.EveAudioflixRecoveryMirror;
+        window.legacyFixtureWrite = mirror.createWriter({key, fallbackWrite:(state,options) => recovery.write(key,state,options),
+            intent:() => null, accepted() {}, span() {}, project:value => value});
+        const result = await window.legacyFixtureWrite({durabilityRevision:1,music:[{id:'retained'}]});
+        if (!result.written) throw new Error('Healthy legacy write failed: '+result.reason);
+        window.EveAudioflixHotkeyJournal.record('retained','ctrl+a');
+    },slots);
+    await writer.waitForFunction(() => window.EveAudioflixHotkeyJournal.read().retained === 'ctrl+a');
+    const before = await snapshot();
+    await peer.evaluate(() => new Promise(resolve => {
+        window.selectionLock = navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive'}, async () => {
+            await new Promise(release => {window.releaseSelection = release; resolve();});
+            if (!await IDBStore.set('eve.modular.transaction.pending.v1',{kind:'selection',fixture:true})) {
+                throw new Error('Selection fixture journal could not be written');
+            }
+        });
+    }));
+    try {
+        const blocked = await writer.evaluate(async ([key]) => {
+            const stale = {durabilityRevision:2,music:[{id:'stale'}]};
+            const result = await window.legacyFixtureWrite(stale);
+            window.EveAudioflixHotkeyJournal.record('stale','ctrl+b');
+            window.staleStructure = window.EveAudioflixRecoveryMirror.writeLegacyStructure(key,stale);
+            return result.written;
+        },slots);
+        assert.equal(blocked,false);
+        assert.deepEqual(await snapshot(),before);
+    } finally {
+        await peer.evaluate(async () => {window.releaseSelection(); await window.selectionLock;});
+    }
+    const received = await writer.evaluate(async () => {
+        const structure = await window.staleStructure;
+        await navigator.locks.request('eve.modular.selection-resolution.v1',()=>{});
+        return [structure.written,window.__eveCoreStartupHold?.reason];
+    });
+    assert.deepEqual(received,[false,'selection-pending']);
+    assert.deepEqual(await snapshot(),before);
+    return {exclusiveLeaseFenced:true,queuedWritesRevalidated:true,originalLocalBytesRetained:true};
 }
 
 (async () => {
     writeFixture();
     await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+    console.log(`AUDIOFLIX_MIRROR_FIXTURE | PID ${process.pid} | 127.0.0.1:${server.address().port}`);
     const { browser } = await launchChromiumOrConnect({ headless: true });
     try {
         const relative = path.relative(ROOT, HTML).replace(/\\/g, '/');
@@ -220,12 +344,25 @@ async function proveStateIntegration(page) {
                 const coldPage = await inspect(page); requireRecovered(coldPage, `${entry.label} new page`);
                 phase = `${entry.label}:full-state-integration`;
                 const stateIntegration = await proveStateIntegration(page);
-                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration });
+                phase = entry.label+':retired-authority';
+                const retiredAuthority = await proveRetiredWriteAuthority(KEY+'-retired-authority',page);
+                phase = `${entry.label}:pending-selection`;
+                const peer = await context.newPage();
+                await peer.goto(entry.url, { waitUntil: 'load' });
+                await ready(peer);
+                const legacyFence = await proveLegacyWriters(page,peer);
+                // Remove only the fixture's synthetic journal between isolated trials.
+                assert.equal(await peer.evaluate(() => IDBStore.remove('eve.modular.transaction.pending.v1')),true);
+                const freshWriter = await context.newPage();
+                await freshWriter.goto(entry.url, { waitUntil:'load' });
+                await ready(freshWriter);
+                const selection = await provePendingSelection(KEY + '-selection-fence', freshWriter, peer);
+                evidence.scenarios.push({ entrypoint: entry.label, written, reloaded, coldPage, stateIntegration, legacyFence, selection, retiredAuthority });
             } finally { await context.close(); }
         }
         assert.deepEqual(evidence.errors, []);
         evidence.ok = true;
-        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true');
+        console.log('AUDIOFLIX_RECOVERY_MIRROR_BROWSER_SMOKE_OK http=true file=true tracks=25000 committed=true reload=true newPage=true fullState=true quotaMigration=true clear=true closeGuard=true pendingSelection=true retiredAuthority=true');
     } finally { await browser.close(); }
 })().catch(error => {
     evidence.failed = phase; evidence.error = String(error.stack || error);

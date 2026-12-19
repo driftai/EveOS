@@ -323,9 +323,10 @@ function sourceContract() {
     check(maskAssist.includes("current['anime-mask']") && maskAssist.includes('readyAt'), 'WF-MASK-MODEL-STATUS', 'anime mask readiness is not persisted for Setup Health');
 }
 
-function embeddedRuntime() {
+function embeddedRuntime({ exists = fs.existsSync, invoke = spawnSync, securityOnly = security,
+    fresh = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' } = {}) {
     const packagePath = path.join(TOOL, 'package.json');
-    if (!fs.existsSync(packagePath)) return { state: 'SKIP', reason: 'tools/WatchFusion has not been hydrated yet' };
+    if (!exists(packagePath)) return { state: 'SKIP', reason: 'tools/WatchFusion has not been hydrated yet' };
 
     const serverPath = path.join(TOOL, 'server.js');
     const healthPath = path.join(TOOL, 'src', 'server', 'system-routes.js');
@@ -336,11 +337,23 @@ function embeddedRuntime() {
         check(health.includes("app: 'WatchFusion'") && health.includes("parts[1] === 'health'"), 'WF-RUNTIME-IDENTITY', 'runtime health identity changed');
     }
 
-    const depsReady = fs.existsSync(path.join(TOOL, 'node_modules', 'ws'))
-        && fs.existsSync(path.join(TOOL, 'node_modules', 'hls.js'));
-    if (!depsReady) return { state: 'SKIP', reason: 'WatchFusion is hydrated but npm ci has not been run' };
+    const depsReady = exists(path.join(TOOL, 'node_modules', 'ws'))
+        && exists(path.join(TOOL, 'node_modules', 'hls.js'));
+    if (!depsReady) {
+        const reason = 'WatchFusion is hydrated but npm ci has not been run';
+        if (securityOnly || !fresh) return { state: 'SKIP', reason };
+        const lab = path.join(ROOT, 'tools', 'qualification', 'scoped_watchfusion_sync.mjs');
+        const proof = invoke(process.execPath, [lab], {
+            cwd: ROOT, stdio: 'inherit', windowsHide: true, timeout: 120000
+        });
+        if (proof.status !== 0 || proof.error || proof.signal) {
+            failures.push(`WF-SYNC-LAB-FALLBACK: ${proof.error?.code || proof.signal || proof.status}`);
+            return { state: 'FAIL', reason: 'cold synchronization lab' };
+        }
+        return { state: 'SKIP', reason: reason + '; isolated sync lab passed' };
+    }
 
-    const script = security ? 'test:security' : 'test:smoke';
+    const script = securityOnly ? 'test:security' : 'test:smoke';
     const npmExecPath = process.env.npm_execpath;
     const hasNodeCli = !!npmExecPath && fs.existsSync(npmExecPath);
     const command = hasNodeCli
@@ -351,7 +364,7 @@ function embeddedRuntime() {
         : (process.platform === 'win32'
             ? ['/d', '/s', '/c', `npm run --silent ${script}`]
             : ['run', '--silent', script]);
-    const result = spawnSync(command, args, {
+    const result = invoke(command, args, {
         cwd: TOOL,
         encoding: 'utf8',
         windowsHide: true,
@@ -359,20 +372,22 @@ function embeddedRuntime() {
     });
     if (result.status !== 0) {
         const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
-        failures.push(`WF-RUNTIME-${security ? 'SECURITY' : 'SMOKE'}: nested ${script} failed\n${output.slice(-5000)}`);
+        failures.push(`WF-RUNTIME-${securityOnly ? 'SECURITY' : 'SMOKE'}: nested ${script} failed\n${output.slice(-5000)}`);
         return { state: 'FAIL', reason: script };
     }
     return { state: 'PASS', reason: script };
 }
 
-sourceContract();
-continuityReattachContract();
-const runtime = embeddedRuntime();
-
-if (failures.length) {
-    console.error(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL ${failures.length} | RUNTIME ${runtime.state}`);
-    failures.slice(0, 20).forEach((failure) => console.error(`[FAIL] ${failure}`));
-    process.exit(1);
+if (require.main === module) {
+    sourceContract();
+    continuityReattachContract();
+    const runtime = embeddedRuntime();
+    if (failures.length || runtime.state === 'FAIL') {
+        console.error(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL ${failures.length || 1} | RUNTIME ${runtime.state}`);
+        failures.slice(0, 20).forEach((failure) => console.error(`[FAIL] ${failure}`));
+        process.exit(1);
+    }
+    console.log(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL 0 | RUNTIME ${runtime.state}${runtime.reason ? ` (${runtime.reason})` : ''}`);
 }
 
-console.log(`WATCHFUSION INTEGRATION: PASS ${checks.length} | FAIL 0 | RUNTIME ${runtime.state}${runtime.reason ? ` (${runtime.reason})` : ''}`);
+module.exports = { embeddedRuntime };

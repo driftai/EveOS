@@ -1,9 +1,4 @@
-/**
- * Guarded persistence + structural recovery for Audioflix.
- *
- * Full fallback data remains recoverable, while a separate small structural journal records
- * topology/provenance without copying playable song URLs or media bytes.
- */
+// Guarded AudioFlix persistence with a separate topology journal for recovery.
 window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
 (function () {
     'use strict';
@@ -44,7 +39,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     }
 
     function quarantine(key, raw) {
-        if (!raw) return null;
+        if (!raw || window.__eveCoreStartupHold) return null;
         const slot = `${key}${QUARANTINE_SUFFIX}`;
         try {
             localStorage.setItem(slot, raw);
@@ -56,7 +51,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
         }
     }
 
-    function read(key) {
+    function read(key, { quarantineDamaged = true } = {}) {
         let raw = null;
         try { raw = localStorage.getItem(key); }
         catch { return { state: {}, damaged: true, quarantinedAt: null }; }
@@ -65,7 +60,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') return { state: parsed, damaged: false, quarantinedAt: null };
         } catch {}
-        return { state: {}, damaged: true, quarantinedAt: quarantine(key, raw) };
+        return { state: {}, damaged: true, quarantinedAt: quarantineDamaged ? quarantine(key, raw) : null };
     }
 
     function musicRef(item, state) {
@@ -90,13 +85,14 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
 
     const REF_FIELDS = ['id', 'title', 'localPath', 'playlistId', 'sourceId', 'portConnectionId', 'sourceKind', 'folder', 'classifiers', 'groups', 'musicPortGroup', 'playbackPolicy'];
     const packStructure = value => ({ ...value, packedMusicRefs: 1, musicRefs: (value.musicRefs || []).map(ref => REF_FIELDS.map(field => ref[field] ?? null)) });
+    const encodeLegacyStructure = value => JSON.stringify(packStructure(value));
     const unpackStructure = value => !value || value.packedMusicRefs !== 1 ? value : ({ ...value, musicRefs: (value.musicRefs || []).map(row => Object.fromEntries(REF_FIELDS.map((field, i) => [field, Array.isArray(row) ? row[i] : null]).filter(([,v]) => v !== null))) });
 
-    function captureStructure(state) {
+    function captureStructure(state, savedAt = Date.now()) {
         const source = state && typeof state === 'object' ? state : {};
         return {
             schemaVersion: STRUCTURE_VERSION,
-            savedAt: Date.now(),
+            savedAt,
             durabilityRevision: Math.max(0, Number(source.durabilityRevision || 0) || 0),
             durabilityUpdatedAt: Math.max(0, Number(source.durabilityUpdatedAt || 0) || 0),
             ports: clone(source.ports || [], []),
@@ -129,8 +125,9 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     function writeStructure(key, state) {
         const slot = `${key}${STRUCTURE_SUFFIX}`;
         const structure = captureStructure(state);
+        if (window.__eveCoreStartupHold) return { written: false, slot, structure, reason: "Recovery held" };
         try {
-            localStorage.setItem(slot, JSON.stringify(packStructure(structure)));
+            localStorage.setItem(slot, encodeLegacyStructure(structure));
             return { written: true, slot, structure };
         } catch (error) {
             console.warn('[Audioflix] compact structural journal unavailable; the IndexedDB recovery mirror remains the fallback:', error);
@@ -360,7 +357,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     function nextRevision(key, state) {
         let floor = Number(revisionFloors.get(key) || 0);
         if (!revisionFloors.has(key)) {
-            const fallback = read(key).state || {};
+            const fallback = read(key, { quarantineDamaged: false }).state || {};
             const structure = readStructure(key) || {};
             floor = Math.max(
                 floor,
@@ -400,10 +397,12 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
     }
 
     function write(key, state, options = {}) {
+        if (window.__eveCoreStartupHold) return { written: false, kind: "guard", reason: "Recovery held" };
         const rejected = validateWrite(state, read(key), options);
         if (rejected) return rejected;
 
         writeStructure(key, state);
+        if (window.__eveCoreStartupHold) return { written: false, kind: "guard", reason: "Recovery held" };
         try {
             localStorage.setItem(key, JSON.stringify(state));
             revisionFloors.set(key, Math.max(
@@ -424,6 +423,7 @@ window.EveAudioflixStateRecovery = window.EveAudioflixStateRecovery || {};
         validateWrite,
         countEntries,
         captureStructure,
+        encodeLegacyStructure,
         snapshotStructure: captureStructure,
         writeStructure,
         readStructure,

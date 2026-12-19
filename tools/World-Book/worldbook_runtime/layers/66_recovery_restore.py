@@ -203,11 +203,15 @@ def archive_current_narration_documents() -> str:
         return ""
     RECOVERY_ROLLBACKS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    output = RECOVERY_ROLLBACKS_DIR / f"narration-before-restore-{stamp}.zip"
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in NARRATION_DOCUMENTS_DIR.rglob("*"):
-            if path.is_file():
-                archive.write(path, path.relative_to(NARRATION_DOCUMENTS_DIR).as_posix())
+    output = RECOVERY_ROLLBACKS_DIR / f"narration-before-restore-{stamp}-{new_id('copy')}.zip"
+    files = {path.relative_to(NARRATION_DOCUMENTS_DIR).as_posix(): path
+             for path in NARRATION_DOCUMENTS_DIR.rglob("*") if path.is_file()}
+    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, path in files.items():
+            archive.write(path, name)
+    with zipfile.ZipFile(output) as archive:
+        if set(archive.namelist()) != files.keys() or archive.testzip() is not None:
+            raise ValueError("Reader rollback archive failed integrity verification.")
     return str(output)
 
 
@@ -216,13 +220,14 @@ def restore_narration_documents(archive, prefix: str, manifest: dict) -> tuple[i
     if not records:
         return 0, ""
     staging = RECOVERY_TEMP_DIR / new_id("narration-restore")
-    staging.mkdir(parents=True, exist_ok=False)
+    incoming = staging / "incoming"
+    incoming.mkdir(parents=True, exist_ok=False)
     restored = 0
     try:
         for record in records:
             relative = safe_archive_relative(record.get("relativePath"))
-            target = (staging / Path(relative)).resolve()
-            if Path(os.path.commonpath([str(staging.resolve()), str(target)])) != staging.resolve():
+            target = (incoming / Path(relative)).resolve()
+            if Path(os.path.commonpath([str(incoming.resolve()), str(target)])) != incoming.resolve():
                 raise PermissionError("Narration recovery path escaped its staging directory.")
             target.parent.mkdir(parents=True, exist_ok=True)
             member_path = safe_archive_relative(record.get("path"))
@@ -231,10 +236,7 @@ def restore_narration_documents(archive, prefix: str, manifest: dict) -> tuple[i
             if sha256_file(target) != str(record.get("sha256") or ""):
                 raise ValueError(f"Reader document failed verification: {relative}")
             restored += 1
-        rollback = archive_current_narration_documents()
-        if NARRATION_DOCUMENTS_DIR.exists():
-            shutil.rmtree(NARRATION_DOCUMENTS_DIR)
-        staging.replace(NARRATION_DOCUMENTS_DIR)
+        rollback = publish_reader_restore(staging)
         return restored, rollback
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)

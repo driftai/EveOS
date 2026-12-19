@@ -40,7 +40,8 @@ function load(initial = {}, { failWrites = false } = {}) {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(SOURCE, 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(SOURCE, 'utf8'), sandbox,
+        { filename: 'js/modules/features/audioflix/audioflix.state.recovery.js' });
     return { api: sandbox.window.EveAudioflixStateRecovery, store, warnings };
 }
 

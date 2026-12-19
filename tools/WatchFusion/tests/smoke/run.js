@@ -26,6 +26,7 @@ import { runNuvioLiveSmoke } from './integration/nuvio-live.smoke.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const RESULTS = path.join(ROOT, 'test-results');
 const FAST_PASS_CACHE = path.join(RESULTS, 'fast-pass-cache.json');
+const FAST_PASS_PROVENANCE = 'deterministic-fast-v1';
 const MAX_FAILURE_CONTEXT_LINES = 38;
 const MAX_FAILURE_LINE_CHARS = 600;
 const MAX_DIAGNOSTIC_CHARS = 2 * 1024 * 1024;
@@ -76,7 +77,9 @@ function reusableFastPass(fingerprint) {
   try {
     const cached = JSON.parse(fs.readFileSync(FAST_PASS_CACHE, 'utf8'));
     if (cached.status !== 'PASS' || cached.profile !== 'fast' || cached.inputFingerprint !== fingerprint) return null;
-    if (!Number.isInteger(cached.pass) || cached.fail !== 0 || !Number.isInteger(cached.skip)) return null;
+    if (cached.provenance !== FAST_PASS_PROVENANCE) return null;
+    if (!Number.isInteger(cached.pass) || cached.pass <= 0 || cached.fail !== 0 ||
+        !Number.isInteger(cached.skip) || cached.skip < 0) return null;
     return cached;
   } catch {
     return null;
@@ -131,9 +134,10 @@ async function main() {
   // feature matrix, live integrations, and browser suite.
   const fast = !node && !browser && !integration && !has(args, '--security') || has(args, '--fast', '--smoke');
   const profile = browser ? 'browser' : integration ? 'integration' : node ? 'deep-node' : 'fast';
+  const deterministicFast = fast && !node && !browser && !integration && !security;
   const fingerprint = inputFingerprint();
   const canReuse = process.env.EVEOS_REQUIRE_FRESH_SMOKES !== '1' &&
-    has(args, '--reuse-pass') && fast && !node && !browser && !integration && !security && !verbose;
+    has(args, '--reuse-pass') && deterministicFast && !verbose;
   const reused = canReuse ? reusableFastPass(fingerprint) : null;
   if (reused) {
     console.log(`WATCHFUSION SMOKE: REUSED PASS ${reused.pass} | FAIL 0 | SKIP ${reused.skip} | TOTAL ${reused.pass + reused.skip}`);
@@ -192,11 +196,13 @@ async function main() {
     inputFingerprint: fingerprint,
     pass, fail, skip, results
   }, null, 2));
-  if (!fail && profile === 'fast') {
+  // Publish only after the entire deterministic fast path has completed.
+  if (deterministicFast && !fail && pass > 0 && pass + skip === results.length) {
     fs.writeFileSync(FAST_PASS_CACHE, JSON.stringify({
       timestamp: new Date().toISOString(),
       status: 'PASS',
       profile,
+      provenance: FAST_PASS_PROVENANCE,
       inputFingerprint: fingerprint,
       pass, fail, skip
     }, null, 2));

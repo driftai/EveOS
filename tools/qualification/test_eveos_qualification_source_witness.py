@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import eveos_timed_qualification_execution as execution
 from eveos_qualification_manifest import seal_source_report, source_fingerprint
 
 
@@ -35,8 +36,9 @@ class SourceWitness(unittest.TestCase):
             def stop(p):
                 registry.stopped=True
             with patch.object(registry,'add',side_effect=stop), patch.object(execution.subprocess,'Popen',return_value=child):
-                result = execution.execute_gate(root, dict(label='owned',argv=['node','local.js']), proof,
-                                                registry=registry,say=print,clock=str,quiet=True)
+                with patch.object(execution, 'ROOT', root):
+                    result = execution.run_gate(dict(label='owned',argv=['node','local.js']), proof,
+                                                registry=registry,quiet=True)
             self.assertEqual(result['status'],'INTERRUPTED')
             self.assertIsNone(result['exitCode'])
             child.wait.assert_not_called()
@@ -80,7 +82,7 @@ class SourceWitness(unittest.TestCase):
                 "console.log('owned log');"
             )
             gate = timed.gate('focused', ['node', '-e', script], category='pure')
-            with patch.object(timed, 'ROOT', root), patch.dict(
+            with patch.object(execution, 'ROOT', root), patch.dict(
                     os.environ, {'EVEOS_TIMED_CHILD_REPORT_DIR': str(foreign),
                                  'EVEOS_EVENT_BUS_OWNED_RUN': 'foreign'}):
                 result = timed.run_gate(gate, owned_run, registry=timed.ProcessRegistry(), quiet=True)
@@ -113,7 +115,7 @@ class SourceWitness(unittest.TestCase):
             start = root/'data/runtime/smoke-results/timed-qualification/affected-test'
             start.mkdir(parents=True)
             spec = timed.gate('fast', argv, category='pure')
-            with patch.object(timed,'ROOT',root):
+            with patch.object(execution,'ROOT',root):
                 result = timed.run_gate(spec,start,registry=timed.ProcessRegistry(),quiet=True,fresh_nested=True)
             self.assertEqual(result['status'],'PASS')
             receipt, = result['nestedReports']
@@ -161,22 +163,22 @@ class SourceWitness(unittest.TestCase):
     def test_affected_gate_does_not_publish_its_own_cache_receipt(self):
         from eveos_affected_passes import AffectedPasses
         cache = AffectedPasses(Path('.'), Path('unused'))
-        cache.fingerprint = Mock(return_value='stable-key')
-        cache.lookup = Mock(return_value=None)
+        cache.witness = Mock(return_value={'key':'stable-key','paths':[]})
+        cache.lookup_evidence = Mock(return_value=(None, 'fixture miss'))
         cache.record = Mock()
         spec = {'label': 'fixture'}
         result = cache.run(Mock(return_value={'status': 'PASS', 'execution': 'executed'}), spec, Path('.'))
         self.assertEqual(result['inputFingerprint'], 'stable-key')
         cache.record.assert_not_called()
-        cache.retain(spec, result)
-        cache.record.assert_called_once_with(spec, 'stable-key', result)
+        cache.retain(spec, result, Path('.'))
+        cache.record.assert_called_once_with(spec, 'stable-key', result, Path('.'))
 
     def test_gate_input_change_cannot_be_erased_before_final_seal(self):
         from eveos_affected_passes import AffectedPasses
         cache = AffectedPasses(Path('.'), Path('unused'))
-        cache.lookup = Mock(return_value=None)
+        cache.lookup_evidence = Mock(return_value=(None, 'fixture miss'))
         cache.record = Mock()
-        cache.fingerprint = Mock(side_effect=['A', 'B', 'A'])
+        cache.witness = Mock(side_effect=[{'key':key,'paths':[]} for key in ('A', 'B', 'A')])
         spec = {'label': 'fixture'}
         child = cache.run(Mock(return_value={'gate': 'fixture', 'status': 'PASS',
                                             'execution': 'executed'}), spec, Path('.'))
@@ -199,18 +201,18 @@ class SourceWitness(unittest.TestCase):
         self.assertTrue(report['inputSourceStable'])
         self.assertEqual(report['status'], 'PASS')
         self.assertFalse(report['releaseEligible'])
-        cache.retain.assert_called_once_with(gate, child)
+        cache.retain.assert_called_once_with(gate, child, None)
 
 
 
     def test_named_gate_never_replays_cached_pass(self):
         from eveos_affected_passes import AffectedPasses
         cache = AffectedPasses(Path('.'), Path('unused'))
-        cache.fingerprint = Mock(return_value='stable-key')
-        cache.lookup = Mock(return_value={'status': 'PASS', 'execution': 'reused'})
+        cache.witness = Mock(return_value={'key':'stable-key','paths':[]})
+        cache.lookup_evidence = Mock(return_value={'status': 'PASS', 'execution': 'reused'})
         runner = Mock(return_value={'gate': 'dex-contracts', 'status': 'PASS', 'execution': 'executed'})
         self.assertEqual(cache.run(runner, {'label': 'dex-contracts'}, Path('.'))['execution'], 'executed')
-        cache.lookup.assert_not_called()
+        cache.lookup_evidence.assert_not_called()
 
     def test_named_gate_binds_only_successful_owned_child(self):
         from hashlib import sha256
@@ -244,7 +246,7 @@ class SourceWitness(unittest.TestCase):
             for path in attempts:
                 path.mkdir(parents=True)
             spec = timed.affected_plan_for_files(['tools/dex/test_dex.py'], 'HEAD')[0][-1]
-            with patch.object(timed, 'ROOT', root), patch.dict(os.environ, {'DEX_TEST_PARSER': ''}):
+            with patch.object(execution, 'ROOT', root), patch.dict(os.environ, {'DEX_TEST_PARSER': ''}):
                 missing = timed.run_gate(spec, attempts[0], registry=timed.ProcessRegistry(), quiet=True)
                 self.assertEqual((missing['status'], missing['execution']), ('HELD', 'not-executed'))
                 self.assertNotIn('commandEvidence', missing)

@@ -2,10 +2,7 @@ import json
 import logging
 import time
 
-from server_modules.eve_state_store_files_pins import (
-    derive_quick_pins_from_links,
-    normalize_quick_pins,
-)
+from server_modules.eve_state_store_files_pins import normalize_quick_pins
 from server_modules.eve_state_store_files_shared import (
     connection_entry_id,
     load_json_file,
@@ -18,31 +15,33 @@ from server_modules.eve_state_store_files_workspaces import (
 )
 from server_modules.eve_state_store_io_read_ingest import ingest_cards_root
 from server_modules.eve_state_store_io_audioflix import read_audioflix_state
+from server_modules.eve_state_store_detached import read_detached, read_store_metadata, representation_version
 from server_modules.eve_state_store_io_shared import normalize_workspace_meta_record
 from server_modules.eve_state_store_io_write import _write_bookmark_payload  # noqa: F401
 from server_modules.eve_state_store_paths import infer_workspace_from_cards_root
 
 
-def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
+def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version, stable_metadata=False, version_aware=False):
     if not store_root.exists():
         raise FileNotFoundError(f"Modular state store not found at: {store_root}")
 
-    store_meta = {}
+    store_meta = read_store_metadata(meta_dir)
     config = {}
-    store_file = meta_dir / "store.json"
     config_file = meta_dir / "config.json"
     pins_file = meta_dir / "pins.json"
 
-    if store_file.exists():
-        store_meta = json.loads(store_file.read_text(encoding="utf-8"))
+    detached = read_detached(meta_dir, store_meta, version_aware=version_aware)
     if config_file.exists():
         config = json.loads(config_file.read_text(encoding="utf-8"))
     audioflix = read_audioflix_state(meta_dir, config=config)
     config.pop("audioflix", None)
-    quick_pins = []
+    raw_pins = None
     if pins_file.exists():
-        pins_payload = load_json_file(pins_file, fallback={})
-        quick_pins = normalize_quick_pins((pins_payload or {}).get("pins"), links=None)
+        pins_payload = json.loads(pins_file.read_text(encoding="utf-8"))
+        if (not isinstance(pins_payload, dict) or pins_payload.get("schema", "eveos.quick-pins.v1") != "eveos.quick-pins.v1"
+                or not isinstance(pins_payload.get("pins"), list)):
+            raise ValueError("Invalid explicit Quick Pins representation")
+        raw_pins = pins_payload["pins"]
     knowledge = {"scopedStorage": {}}
     knowledge_file = store_root / "knowledge" / "scoped-storage.json"
     if knowledge_file.exists():
@@ -260,10 +259,8 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
 
         workspaces = merged_workspaces
 
-    if not quick_pins:
-        quick_pins = derive_quick_pins_from_links(links)
-    else:
-        quick_pins = normalize_quick_pins(quick_pins, links=links)
+    # Only a missing owner file permits recovery from historical link flags.
+    quick_pins = normalize_quick_pins(raw_pins, links=links)
 
     if not workspaces:
         workspaces = [{"id": "main", "name": "Main", "icon": "home"}]
@@ -276,10 +273,14 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
         or workspaces[0]["id"]
     )
 
+    # Transactional readback must be stable for an unchanged byte snapshot.
+    # Older stores without a recorded timestamp leave it unknown, not invented.
+    persisted_date = store_meta.get("updatedAt")
+    readback_date = (persisted_date if isinstance(persisted_date, str) else "") if stable_metadata else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     state = {
         "metadata": {
-            "version": format_version,
-            "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "version": representation_version(store_meta) if detached else format_version,
+            "date": readback_date,
             "generator": "EveOS Modular State Loader",
             "source": "modular-state",
         },
@@ -297,4 +298,4 @@ def read_modular_state_raw(*, store_root, meta_dir, tabs_dir, format_version):
     }
     if audioflix is not None:
         state["audioflix"] = audioflix
-    return state
+    return {**state, **detached}

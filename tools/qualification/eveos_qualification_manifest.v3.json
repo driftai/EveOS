@@ -168,7 +168,7 @@
       "script": "smoke:selective-reload-browser",
       "category": "integration",
       "dependsOn": ["build-asset-versions"],
-      "resources": ["playwright", "ports", "services"],
+      "resources": ["selective-reload-artifacts"],
       "contracts": ["pointer-confirmed selective reload UI"],
       "sourcePatterns": ["tests/eveos_selective_reload_browser.test.mjs"]
     },
@@ -228,9 +228,10 @@
       "script": "smoke:regressions",
       "category": "integration",
       "dependsOn": ["build-asset-versions"],
-      "resources": [],
-      "contracts": ["cross-cutting regression contracts"],
-      "sourcePatterns": ["tools/smoke/"]
+      "resources": ["playwright"],
+      "contracts": ["cross-cutting regression contracts", "managed workspace settlement and stale storage owner refusal"],
+      "sourcePatterns": ["tools/smoke/", "js/modules/core/indexeddb-store.js", "js/modules/core/storage.load.js",
+                         "js/modules/core/storage.runtime.", "js/modules/core/workspace-metadata-guard.js"]
     },
     {
       "id": "matrix",

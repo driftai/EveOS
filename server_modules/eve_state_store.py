@@ -5,6 +5,7 @@ import threading
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from server_modules.eve_state_store_transaction_facade import build_facade, legacy_startup, dispatch_get, dispatch_post
 
 from server_modules.agent_management_api import (
     handle_get_request as _handle_agent_management_get,
@@ -120,6 +121,8 @@ ACTIVE_STORE_SELECTION = {
     "requestedPath": str(DEFAULT_STORE_ROOT.resolve())
 }
 _OPERATION_PROGRESS = _build_empty_progress()
+_TRANSACTION_MODE = os.environ.get("EVEOS_STORAGE_TRANSACTION_GATE") == "1"
+_TRANSACTION_FACADE = None
 
 
 def _pick_folder_path_native(initial_path=""):
@@ -148,24 +151,25 @@ def _load_store_settings_path():
         STORE_SETTINGS_FILE,
         _resolve_raw_path,
         _resolve_store_path,
-        logger,
+        logger, recover_transactions=_TRANSACTION_MODE,
     )
 
 
 def get_active_store_root():
-    return STORE_ROOT
+    return _TRANSACTION_FACADE.root() if _TRANSACTION_MODE else STORE_ROOT
 
 
 def get_active_store_selection():
-    return dict(ACTIVE_STORE_SELECTION)
+    return _TRANSACTION_FACADE.selected() if _TRANSACTION_MODE else dict(ACTIVE_STORE_SELECTION)
 
 
 def set_active_store_root(path_value, create_if_missing=False, persist=True):
     global ACTIVE_STORE_SELECTION
+    if _TRANSACTION_MODE: return _TRANSACTION_FACADE.switch(path_value, create_if_missing=create_if_missing, persist=persist)
     requested, resolved, selection = _resolve_active_store_change(
         path_value,
         create_if_missing=create_if_missing,
-        resolve_store_target=_resolve_store_target,
+        resolve_store_target=_resolve_store_target, reject_owned=persist or create_if_missing,
         logger=logger,
     )
     _set_store_root_paths(resolved)
@@ -178,6 +182,7 @@ def set_active_store_root(path_value, create_if_missing=False, persist=True):
 @contextmanager
 def _temporary_store_root(path_value):
     global STORE_ROOT, META_DIR, TABS_DIR
+    if _TRANSACTION_MODE: raise RuntimeError("Temporary root operations held")
     prev_store_root = STORE_ROOT
     prev_meta_dir = META_DIR
     prev_tabs_dir = TABS_DIR
@@ -190,23 +195,21 @@ def _temporary_store_root(path_value):
         TABS_DIR = prev_tabs_dir
 
 
-try:
-    startup_path, repaired_settings = _load_store_settings_path()
-    resolved_startup_root = set_active_store_root(startup_path, create_if_missing=False, persist=False)
-    if repaired_settings:
-        _save_store_settings(resolved_startup_root, requested_path=str(resolved_startup_root))
-except Exception as exc:
-    logger.warning("Failed to load modular store path from settings: %s", exc)
-    _set_store_root_paths(DEFAULT_STORE_ROOT)
-
+if _TRANSACTION_MODE:
+    _TRANSACTION_FACADE = build_facade(DEFAULT_STORE_ROOT.resolve(), STORE_SETTINGS_FILE.resolve(), _resolve_store_target,
+        _load_store_settings_path, _read_modular_state_raw, _write_modular_state_full_io, _ensure_clean_store_impl,
+        _collect_status_impl, FORMAT_VERSION, _STATE_LOCK, scoped_enabled=os.environ.get("EVEOS_STORAGE_SCOPED_GATE") == "1")
+else:
+    legacy_startup(_load_store_settings_path, set_active_store_root, _save_store_settings, _set_store_root_paths, DEFAULT_STORE_ROOT, logger)
 
 
 def _ensure_clean_store():
+    if _TRANSACTION_MODE: raise RuntimeError("Unconditional storage mutation held")
     _ensure_clean_store_impl(STORE_ROOT, META_DIR, TABS_DIR)
 
 
 def _collect_status():
-    return _collect_status_impl(STORE_ROOT)
+    return _TRANSACTION_FACADE.poll() if _TRANSACTION_MODE else _collect_status_impl(STORE_ROOT)
 
 
 def _begin_operation_progress(*, kind="", phase="preparing", message="", **fields):
@@ -263,6 +266,7 @@ def build_gemini_context(mode="summary", sample_limit=25, scope="workspace", wor
 
 
 def _write_modular_state_full(state, progress_callback=None):
+    if _TRANSACTION_MODE: raise RuntimeError("Unconditional storage mutation held")
     return _write_modular_state_full_io(
         state,
         store_root=STORE_ROOT,
@@ -276,6 +280,7 @@ def _write_modular_state_full(state, progress_callback=None):
 
 
 def write_modular_state(state, progress_callback=None):
+    if _TRANSACTION_MODE: raise RuntimeError("Unconditional storage mutation held")
     if not isinstance(state, dict):
         raise ValueError("State payload must be a JSON object.")
 
@@ -302,6 +307,12 @@ def write_modular_state(state, progress_callback=None):
 
 
 def read_modular_state(apply_selection=True):
+    if _TRANSACTION_MODE:
+        with _STATE_LOCK:
+            if not apply_selection and _TRANSACTION_FACADE.selected().get("layer") != "store": raise RuntimeError("Unscoped read held")
+            state, _ = _TRANSACTION_FACADE.load()
+            if state is None: raise FileNotFoundError("Modular state absent")
+            return state
     unified = _read_modular_state_raw(
         store_root=STORE_ROOT,
         meta_dir=META_DIR,
@@ -332,6 +343,7 @@ def read_modular_state(apply_selection=True):
 
 
 def normalize_modular_bookmark_filenames():
+    if _TRANSACTION_MODE: raise RuntimeError("Unconditional storage mutation held")
     if not STORE_ROOT.exists():
         raise FileNotFoundError(f"Modular state store not found at: {STORE_ROOT}")
     # read_modular_state() performs canonical bookmark filename normalization.
@@ -413,25 +425,16 @@ def _build_api_deps():
         "write_card_layer_backup_to_root": _write_card_layer_backup_to_root,
         "write_folder_layer_backup_to_root": _write_folder_layer_backup_to_root,
         "write_modular_state": write_modular_state,
+        **({"write_modular_state_conditional": _TRANSACTION_FACADE.save} if _TRANSACTION_MODE else {}),
         "write_state_to_root": _write_state_to_root,
     }
 
 
 def handle_get_request(handler, path, query):
-    if _handle_tlo_get(handler, path, query):
-        return True
-    if _handle_agent_management_get(handler, path, query):
-        return True
-    if path == "/api/eve-state/modular/progress":
-        return _handle_get_request_api(handler, path, query, _build_api_deps())
-    with _STATE_LOCK:
-        return _handle_get_request_api(handler, path, query, _build_api_deps())
+    return dispatch_get(handler, path, query, _TRANSACTION_FACADE, _STATE_LOCK, _handle_tlo_get,
+        _handle_agent_management_get, _handle_get_request_api, _build_api_deps)
 
 
 def handle_post_request(handler, path):
-    if _handle_tlo_post(handler, path):
-        return True
-    if _handle_agent_management_post(handler, path):
-        return True
-    with _STATE_LOCK:
-        return _handle_post_request_api(handler, path, _build_api_deps())
+    return dispatch_post(handler, path, _TRANSACTION_FACADE, _STATE_LOCK, _handle_tlo_post,
+        _handle_agent_management_post, _handle_post_request_api, _build_api_deps)

@@ -39,6 +39,8 @@ from server_modules.eve_state_store_layers_shared import (
     _workspace_config_entries,
 )
 
+from server_modules.eve_state_store_detached import DETACHED_VERSION, FIELD as DETACHED
+
 from server_modules.eve_state_store_layers_build import (
     _build_layer_state,
     _ensure_workspace_config_entry,
@@ -54,6 +56,8 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
         raise ValueError(f"Unsupported layer scope: {scope}")
 
     if scope == "store":
+        if DETACHED in base and DETACHED not in incoming:
+            raise ValueError("Older writer cannot downgrade detached Constellation representation")
         result = _build_layer_state(
             incoming["bookmarks"]["links"],
             incoming["bookmarks"]["config"],
@@ -67,6 +71,19 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
         )
         if "audioflix" in incoming:
             result["audioflix"] = dict(incoming["audioflix"])
+        if DETACHED in incoming:
+            result["metadata"]["version"] = DETACHED_VERSION
+            result[DETACHED] = incoming[DETACHED]
+        return result
+
+    if DETACHED in incoming:
+        raise ValueError("Scoped detached Constellation change held")
+
+    def build_preserving_detached(*args, **kwargs):
+        result = _build_layer_state(*args, **kwargs)
+        if DETACHED in base:
+            result["metadata"]["version"] = DETACHED_VERSION
+            result[DETACHED] = base[DETACHED]
         return result
 
     base_links = list(base["bookmarks"]["links"])
@@ -134,7 +151,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
         base_knowledge = _replace_knowledge_contexts(base_knowledge, incoming_knowledge, tab_category_names)
         _ensure_workspace_config_entry_recursive(base_config, ws_id, incoming_config=incoming_config)
         base_config["activeWorkspace"] = ws_id
-        return _build_layer_state(
+        return build_preserving_detached(
             base_links,
             base_config,
             base_folders,
@@ -201,7 +218,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
         base_knowledge = _replace_knowledge_contexts(base_knowledge, incoming_knowledge, [cat_name])
         _ensure_workspace_config_entry_recursive(base_config, ws_id, incoming_config=incoming_config)
         base_config["activeWorkspace"] = ws_id
-        return _build_layer_state(
+        return build_preserving_detached(
             base_links,
             base_config,
             base_folders,
@@ -292,7 +309,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
 
         _ensure_workspace_config_entry_recursive(base_config, ws_id, incoming_config=incoming_config)
         base_config["activeWorkspace"] = ws_id
-        return _build_layer_state(
+        return build_preserving_detached(
             base_links,
             base_config,
             base_folders,
@@ -357,7 +374,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
 
     _ensure_workspace_config_entry_recursive(base_config, ws_from_link, incoming_config=incoming_config)
     base_config["activeWorkspace"] = ws_from_link
-    return _build_layer_state(
+    return build_preserving_detached(
         base_links,
         base_config,
         base_folders,

@@ -10,17 +10,7 @@ window.EveLibrary.StatsCalcSharedModules = window.EveLibrary.StatsCalcSharedModu
         const DEMOGRAPHIC_NAMES = ['Shonen', 'Seinen', 'Shojo', 'Josei'];
 
         function parseUniqueCsvList(value) {
-            const seen = new Set();
-            return String(value || '')
-                .split(',')
-                .map(item => item.trim())
-                .filter(Boolean)
-                .filter(item => {
-                    const key = item.toLowerCase();
-                    if (seen.has(key)) return false;
-                    seen.add(key);
-                    return true;
-                });
+            return window.EveLibrary.UIShared.parseUniqueCsvList(value);
         }
 
         function toList(value) {

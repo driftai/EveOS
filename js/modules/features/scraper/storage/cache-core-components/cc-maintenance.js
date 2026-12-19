@@ -8,6 +8,12 @@
 (function () {
     'use strict';
 
+    function isCacheKey(key, prefix) {
+        const classify = window.StorageManager?.isManagedKnowledgeKey || window.EveDataStore?.parseKnowledgeStorageKey;
+        return typeof key === 'string' && key.startsWith(prefix) &&
+            typeof classify === 'function' && !classify(key);
+    }
+
     const CCMaintenance = {
         version: '1.0.0',
 
@@ -33,7 +39,7 @@
                 const cacheItems = [];
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
-                    if (key && key.startsWith(prefix)) {
+                    if (isCacheKey(key,prefix)) {
                         cacheItems.push(key);
                     }
                 }
@@ -67,7 +73,7 @@
                 const keysToRemove = [];
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
-                    if (key && key.startsWith(prefix)) {
+                    if (isCacheKey(key,prefix)) {
                         keysToRemove.push(key);
                     }
                 }
@@ -103,7 +109,7 @@
             try {
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
-                    if (key && key.startsWith(fullPrefix)) {
+                    if (isCacheKey(key,fullPrefix)) {
                         keysToRemove.push(key);
                     }
                 }
@@ -118,15 +124,14 @@
                 console.error('CCMaintenance: Error clearing prefixed cache:', e);
             }
 
-            if (window.IDBStore && typeof IDBStore.keys === 'function' && typeof IDBStore.remove === 'function') {
-                Promise.resolve()
-                    .then(() => IDBStore.keys())
+            const db=window.IDBStore;
+            if (typeof db?.keys === 'function' && typeof db.remove === 'function') {
+                return Promise.resolve()
+                    .then(() => db === window.IDBStore ? db.keys() : [])
                     .then((keys) => {
-                        const idbKeysToRemove = (Array.isArray(keys) ? keys : []).filter((key) => {
-                            return String(key || '').startsWith(fullPrefix);
-                        });
-                        if (!idbKeysToRemove.length) return 0;
-                        return Promise.all(idbKeysToRemove.map((key) => IDBStore.remove(key))).then(() => idbKeysToRemove.length);
+                        if (db !== window.IDBStore || !Array.isArray(keys)) return 0;
+                        return Promise.all(keys.filter(key => isCacheKey(key,fullPrefix)).map(key => db.remove(key)))
+                            .then(results => results.filter(result => result === true).length);
                     })
                     .then((removedCount) => {
                         if (removedCount > 0) {

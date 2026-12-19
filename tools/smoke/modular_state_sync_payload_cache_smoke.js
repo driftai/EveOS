@@ -75,6 +75,7 @@ function makeHarness(seed = { nested: { value: 1 }, bookmarks: { links: [] } }) 
     vm.runInContext(syncSource, sandbox, { filename: SYNC });
 
     const ns = sandbox.EveDataStore._modularSync;
+    ns.inspectTransactionRecovery = async () => ({ ok: true, pending: null });
     ns.requestJson = async (url, options = {}) => {
         requests.push({ url, options: clone(options) });
         return { ok: true, payload: { ok: true, status: { signature: `sig-${requests.length}` } } };

@@ -27,25 +27,32 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         }
     }
 
-    function persistConnections(nextConnections) {
+    async function persistConnections(nextConnections, preparedIntent) {
+        if (window.__eveCoreStartupHold) return false;
         const payload = Array.isArray(nextConnections) ? nextConnections.map(item => ({ ...item })) : [];
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
             return storage.saveJson(Core.STORAGE_KEY, payload, {
                 localFallbackKey: Core.STORAGE_KEY,
-                cleanupLocalKeys: [Core.STORAGE_KEY]
+                cleanupLocalKeys: [Core.STORAGE_KEY],
+                ...(preparedIntent === undefined ? {} : {preparedIntent})
             }).catch((error) => {
                 console.error('Failed to persist library connections:', error);
                 return false;
             });
         }
 
+        if (preparedIntent !== undefined) return false;
         try {
-            localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(payload));
-            return Promise.resolve(true);
+            const serialized = JSON.stringify(payload);
+            const write = () => { localStorage.setItem(Core.STORAGE_KEY, serialized); return true; };
+            const guard = window.EveStorageRuntime?.withOrdinaryLocalMirrorGuard;
+            if (guard) return await guard(write);
+            if (window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()) return false;
+            return localStorage.getItem('eve.modular.transaction.v3-seen') !== '1' && write();
         } catch (error) {
             console.error('Failed to persist library connections:', error);
-            return Promise.resolve(false);
+            return false;
         }
     }
 
@@ -243,7 +250,85 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         return normalized || 'Unsorted';
     }
 
+    // Review only already-canonical connections. Native repair may otherwise
+    // deduplicate links, generate IDs, migrate buckets or persist extra writes.
+    function previewReviewedConnections(raw, targetLinks, buckets, targetConfig) {
+        try {
+            const object = v => v && typeof v === 'object' && !Array.isArray(v);
+            const canonicalId = v => typeof v === 'string' && v.length > 0 && v.trim() === v
+                && !['__proto__', 'constructor', 'prototype'].includes(v);
+            if (!Array.isArray(raw) || !Array.isArray(targetLinks) || !object(buckets) || !object(targetConfig)) return null;
+            if (typeof Core.repairScopedLibraryEntries !== 'function') return null;
+            const clone = JSON.parse(JSON.stringify(raw, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid connection');
+                return value;
+            }));
+            const linksById = new Map(), ids = new Set(), seenLinks = new Set();
+            for (const link of targetLinks) {
+                if (!object(link) || !canonicalId(link.id) || linksById.has(link.id)) return null;
+                linksById.set(link.id, link);
+            }
+            for (const row of clone) {
+                if (!object(row) || ![row.id, row.linkId, row.libraryEntryId, row.workspace, row.categoryName].every(canonicalId)
+                    || ids.has(row.id) || seenLinks.has(row.linkId)) return null;
+                const link = linksById.get(row.linkId);
+                if (!link || String(link.workspace || row.workspace).trim() !== row.workspace
+                    || String(link.category || row.categoryName).trim() !== row.categoryName
+                    || row.workspace.includes('::') || row.categoryName.includes('::')) return null;
+                const key = row.workspace + '::' + row.categoryName;
+                const bucket = Object.hasOwn(buckets, key) ? buckets[key] : null;
+                if (!object(bucket) || !Array.isArray(bucket.entries)) return null;
+                // Coercion can identify an ambiguity, but cannot prove a typed reference.
+                const matches = bucket.entries.filter(e => String(e?.id).trim() === row.libraryEntryId);
+                if (matches.length !== 1 || matches[0]?.id !== row.libraryEntryId) return null;
+                ids.add(row.id); seenLinks.add(row.linkId);
+            }
+            return clone;
+        } catch { return null; }
+    }
+
+    // Read-only queue witness; never hydrate, cancel or flush connection work.
+    function captureTerminalConnectionQuiet() {
+        const revision = _connectionStateRevision, generation = _loadConnectionsGeneration;
+        const current = () => window.EveLibrary?.ConnectionsCore === Core && !_saveConnectionsTimer
+            && !_connectionsLoadPromise && revision === _connectionStateRevision && generation === _loadConnectionsGeneration;
+        return current() ? current : null;
+    }
+
+    // Keep the native owner quiet: no alias publication, repair, or event before the exact write.
+    function capturePreparedConnectionPersistence({links,buckets,config}) {
+        const quiet = captureTerminalConnectionQuiet(), storage = getCoreStorage(), owner = window.EveLibrary;
+        const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
+        if (!quiet || !storage || typeof wire !== 'function') return null;
+        try {
+            const before = getAll(), checked = previewReviewedConnections(before,links,buckets,config);
+            if (!checked || wire(checked) !== wire(before) || wire(owner.Connections) !== wire(before)) return null;
+            const json = wire(checked);
+            const current = () => {
+                try { return quiet() && window.EveLibrary === owner && getCoreStorage() === storage
+                    && window.EveStorageRuntime === runtime && wire(getAll()) === json && wire(owner.Connections) === json; }
+                catch { return false; }
+            };
+            return Object.freeze({key:Core.STORAGE_KEY,json,current,persist:token => current()
+                ? persistConnections(JSON.parse(json),token) : Promise.resolve(false)});
+        } catch { return null; }
+    }
+
     Object.assign(Core, {
+        captureTerminalConnectionQuiet,
+        capturePreparedConnectionPersistence,
+        installHeldTerminalConnections(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !captureTerminalConnectionQuiet() || !Array.isArray(next)) return null;
+            const old = Core.connections, alias = window.EveLibrary.Connections;
+            const hadAlias = Object.hasOwn(window.EveLibrary, 'Connections');
+            const copy = next.map(item => ({...item}));
+            Core.connections = next;
+            window.EveLibrary.Connections = copy;
+            invalidateConnectionIndex();
+            return () => { Core.connections = old; if (hadAlias) window.EveLibrary.Connections = alias; else delete window.EveLibrary.Connections; invalidateConnectionIndex(); };
+        },
         getLinks,
         getConfig,
         saveLinks,
@@ -252,6 +337,7 @@ window.EveLibrary.ConnectionsCore = window.EveLibrary.ConnectionsCore || {
         loadConnections,
         setAll,
         getAll,
+        previewReviewedConnections,
         deepClone,
         generateId,
         findConnectionByLinkId,

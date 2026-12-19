@@ -17,6 +17,7 @@ window.EveLibrary = window.EveLibrary || {};
     let libraryLoadGeneration = 0;
     let libraryHydrated = false;
     let libraryLoadPromise = null;
+    let backupLoads = 0, backupLoadEpoch = 0;
 
     function getCoreStorage() {
         return window.EveCoreStorage || window.EveStorageRuntime?.coreStorage || null;
@@ -32,7 +33,8 @@ window.EveLibrary = window.EveLibrary || {};
         }
     }
 
-    function persistJson(key, value, options = {}) {
+    async function persistJson(key, value, options = {}) {
+        if (window.__eveCoreStartupHold) return false;
         const storage = getCoreStorage();
         if (storage && typeof storage.saveJson === 'function') {
             return storage.saveJson(key, value, {
@@ -45,12 +47,17 @@ window.EveLibrary = window.EveLibrary || {};
             });
         }
 
+        if (options.preparedIntent !== undefined) return false;
         try {
-            localStorage.setItem(key, JSON.stringify(value));
-            return Promise.resolve(true);
+            const serialized = JSON.stringify(value);
+            const write = () => { localStorage.setItem(key, serialized); return true; };
+            const guard = window.EveStorageRuntime?.withOrdinaryLocalMirrorGuard;
+            if (guard) return await guard(write);
+            if (window.__eveCoreAdmissionObserved || window.IDBStore?.isAvailable?.()) return false;
+            return localStorage.getItem('eve.modular.transaction.v3-seen') !== '1' && write();
         } catch (error) {
             console.error(`Failed to persist ${key}:`, error);
-            return Promise.resolve(false);
+            return false;
         }
     }
 
@@ -73,7 +80,7 @@ window.EveLibrary = window.EveLibrary || {};
             });
     }
 
-    function migrateLibraryDataStructure(rawData) {
+    function migrateLibraryDataStructure(rawData, ratingOptions) {
         if (!rawData || typeof rawData !== 'object') return {};
         const migrated = JSON.parse(JSON.stringify(rawData));
         Object.values(migrated).forEach(category => {
@@ -82,7 +89,7 @@ window.EveLibrary = window.EveLibrary || {};
             category.entries.forEach(entry => {
                 if (!entry || typeof entry !== 'object') return;
                 if (Ratings?.applyDerivedRatings) {
-                    Ratings.applyDerivedRatings(entry);
+                    Ratings.applyDerivedRatings(entry, ratingOptions);
                 } else {
                     entry.apiRatings = entry.apiRatings || {};
                     entry.derivedRatings = entry.derivedRatings || {};
@@ -90,6 +97,27 @@ window.EveLibrary = window.EveLibrary || {};
             });
         });
         return migrated;
+    }
+
+    // Detached persistence proposal using the reviewed destination's rating settings.
+    // Never fall back to the current config or the legacy ratings shim for review.
+    function previewReviewedLibraryPersistence(raw, destinationConfig) {
+        try {
+            if (!destinationConfig || typeof destinationConfig !== 'object' || Array.isArray(destinationConfig)
+                || typeof Ratings?.applyDerivedRatings !== 'function' || typeof Ratings?.getSettings !== 'function'
+                || window.EveLibrary.Ratings !== Ratings) return null;
+            const configWire = JSON.stringify(destinationConfig, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid destination config');
+                return value;
+            });
+            const cfg = JSON.parse(configWire);
+            const proposal = State.previewReviewedLibraryBuckets(raw);
+            if (!proposal) return null;
+            const persistence = migrateLibraryDataStructure(proposal.persistence, { settings: Ratings.getSettings(cfg) });
+            return { persistence, pruned: proposal.pruned };
+        } catch { return null; }
     }
 
     function applyLibraryData(rawData) {
@@ -133,6 +161,7 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function saveLibrary(options = {}) {
+        if (window.__eveCoreStartupHold) return Promise.resolve(false);
         libraryStateRevision += 1;
         if (typeof State.pruneEmptyTransientLibraries === 'function') {
             State.pruneEmptyTransientLibraries();
@@ -152,9 +181,10 @@ window.EveLibrary = window.EveLibrary || {};
     function loadBackups() {
         const legacyBackups = readLegacyJson(BACKUP_KEY, []);
         backups = Array.isArray(legacyBackups) ? legacyBackups : [];
+        backupLoads++; backupLoadEpoch++;
         return hydrateJson(BACKUP_KEY, backups, (persistedBackups) => {
             backups = Array.isArray(persistedBackups) ? persistedBackups : [];
-        });
+        }).finally(() => { backupLoads--; });
     }
 
     function saveBackups() {
@@ -162,6 +192,7 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function createBackup(sourceData) {
+        if (window.__eveCoreStartupHold) return;
         const backup = {
             timestamp: new Date().toISOString(),
             data: JSON.stringify(sourceData || State.getAllLibraries())
@@ -176,6 +207,7 @@ window.EveLibrary = window.EveLibrary || {};
     function getBackups() { return backups; }
 
     function restoreBackup(index) {
+        if (window.__eveCoreStartupHold) return false;
         const backup = backups[index];
         if (backup) {
             try {
@@ -204,9 +236,11 @@ window.EveLibrary = window.EveLibrary || {};
     }
 
     function importCategoryLibrary(categoryName, file, callback) {
+        if (window.__eveCoreStartupHold) { if (callback) callback(false, "Recovery held"); return; }
         if (!file) return;
         const reader = new FileReader();
         reader.onload = function (evt) {
+            if (window.__eveCoreStartupHold) { if (callback) callback(false, "Recovery held"); return; }
             try {
                 let data = JSON.parse(evt.target.result);
 
@@ -271,9 +305,42 @@ window.EveLibrary = window.EveLibrary || {};
         reader.readAsText(file);
     }
 
+    // Observe pending loads and their generations without hydrating or cancelling.
+    function captureTerminalLibraryQuiet() {
+        const owner = window.EveLibrary.Storage, rev = libraryStateRevision, gen = libraryLoadGeneration, epoch = backupLoadEpoch;
+        const current = () => window.EveLibrary.Storage === owner && window.EveLibrary.State === State
+            && !libraryLoadPromise && backupLoads === 0 && libraryStateRevision === rev
+            && libraryLoadGeneration === gen && backupLoadEpoch === epoch;
+        return current() ? current : null;
+    }
+
+    // Prepared restore has no permission to normalize live state, emit a save,
+    // create backups, or enroll Connections. Only a canonical source may enter.
+    function capturePreparedLibraryPersistence() {
+        const quiet = captureTerminalLibraryQuiet(), dbOwner = getCoreStorage();
+        const runtime = window.EveStorageRuntime, wire = runtime?.ownerWire;
+        if (!quiet || !dbOwner || typeof wire !== 'function') return null;
+        try {
+            const raw = State.getAllLibraries(), config = window.eveState?.config;
+            const reviewed = previewReviewedLibraryPersistence(raw,config);
+            if (!reviewed || reviewed.pruned.length !== 0 || wire(raw) !== wire(reviewed.persistence)) return null;
+            const json = wire(reviewed.persistence);
+            const current = () => {
+                try { return quiet() && getCoreStorage() === dbOwner && window.EveStorageRuntime === runtime
+                    && window.EveLibrary.Ratings === Ratings && wire(State.getAllLibraries()) === json; }
+                catch { return false; }
+            };
+            return Object.freeze({key:STORAGE_KEY,json,current,persist:token => current()
+                ? persistJson(STORAGE_KEY,JSON.parse(json),{preparedIntent:token}) : Promise.resolve(false)});
+        } catch { return null; }
+    }
+
     window.EveLibrary.Storage = {
+        captureTerminalLibraryQuiet,
+        capturePreparedLibraryPersistence,
         loadLibrary,
         saveLibrary,
+        previewReviewedLibraryPersistence,
         getBackups,
         restoreBackup,
         exportCategoryLibrary,

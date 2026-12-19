@@ -47,9 +47,17 @@ DMImport.importData = function (file) {
     // Show immediate feedback
     if (window.DMUtils) DMUtils.showToast('Reading ' + file.name + '...', 'info');
 
-    const reader = new FileReader();
+    const reader = new FileReader(), manager = window.StorageManager;
+    const db = window.IDBStore, runtime = window.EveStorageRuntime;
+    const context = manager?.categoryContext;
+    const planned = Object.values(manager?.KEYS || {}).map(field => {
+        const key = manager._getPrefixedKey(field);
+        return {field,key,intent:runtime?.captureOrdinaryWriteIntent?.(key)};
+    });
+    const current = () => manager === window.StorageManager && manager?.categoryContext === context &&
+        db === window.IDBStore && runtime === window.EveStorageRuntime;
 
-    reader.onload = e => {
+    reader.onload = async e => {
         try {
             const data = JSON.parse(e.target.result);
 
@@ -62,12 +70,11 @@ DMImport.importData = function (file) {
             const domainCount = (data.fandomDomains || []).length;
             const entryCount = (data.wikiEntries || []).length;
 
-            // Restore data
-            if (data.fandomDomains) StorageManager.saveFandomDomains(data.fandomDomains);
-            if (data.wikiEntries) StorageManager.saveWikiEntries(data.wikiEntries);
-            if (data.wikiDataStore) StorageManager.saveToDataStore(data.wikiDataStore);
-            if (data.wikiCacheStore) StorageManager.saveToCacheStore(data.wikiCacheStore);
-            if (data.wikiCategories) StorageManager.saveData('wikiCategories', data.wikiCategories);
+            const rows = planned.filter(({field}) => data[field]).map(({field,key,intent}) => ({key,intent,value:data[field]}));
+            if (!current() || !db?.setKnowledgeBatch || rows.some(row => !row.intent) || !await db.setKnowledgeBatch(rows)) {
+                throw new Error('The backup could not be committed as a single Store transaction.');
+            }
+            if (!current() || rows.some(row => !runtime.isOrdinaryWriteIntentCurrent(row.intent,row.key))) return;
 
             // Update Global State & UI
             if (data.fandomDomains) {

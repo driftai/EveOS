@@ -90,6 +90,7 @@ active World Book data.
 """
 
 
+@reader_library_access
 def create_full_recovery_backup() -> tuple[Path, str, dict]:
     root = configured_root()
     with LOCK:

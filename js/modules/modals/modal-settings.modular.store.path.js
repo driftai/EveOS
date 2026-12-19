@@ -4,6 +4,14 @@ function _isHttpSettingsContext() {
     return /^https?:$/i.test(window.location.protocol || '');
 }
 
+let modularStorePathRefreshRequestId = 0;
+function invalidateModularStorePathRefresh() { modularStorePathRefreshRequestId += 1; }
+
+async function modularSettingsOperationMode() {
+    try { return await window.EveDataStore?.ModularSync?.getStoreOperationMode?.() || 'held'; }
+    catch { return 'held'; }
+}
+
 async function confirmDataPackOverwrite(actionLabel, detailMessage = '') {
     const action = String(actionLabel || 'This action').trim() || 'This action';
     const detail = String(detailMessage || '').trim();
@@ -15,6 +23,8 @@ async function confirmDataPackOverwrite(actionLabel, detailMessage = '') {
 }
 
 async function _activateDataPackFolderViaPicker(options = {}) {
+    // Server mode must never fall back to a browser-local destructive activation.
+    if (_isHttpSettingsContext()) { showToast('Server data-pack selection held; use the server path action.', 'warning'); return false; }
     if (typeof window.activateDataPackFolderFromPicker !== 'function') {
         showToast('Folder picker activation is unavailable', 'error');
         return false;
@@ -47,55 +57,59 @@ async function _activateDataPackFolderViaPicker(options = {}) {
 async function refreshModularStorePathFromServer() {
     const input = document.getElementById('modularStorePathInput');
     if (!input) return;
-    const localDraft = String(config.modularStateRootPath || '');
-    if (!_isHttpSettingsContext() || !window.EveDataStore?.ModularSync?.getStorePath) {
-        input.value = localDraft;
+    if (!_isHttpSettingsContext()) {
+        input.value = String(config.modularStateRootPath || '');
         if (typeof refreshModularLayerPathPreview === 'function') refreshModularLayerPathPreview();
         return;
     }
-
-    const result = await window.EveDataStore.ModularSync.getStorePath();
-    if (!result?.ok) {
-        input.value = localDraft;
-        if (typeof refreshModularLayerPathPreview === 'function') refreshModularLayerPathPreview();
-        return;
-    }
-    input.value = String(result.activePath || '');
-    config.modularStateRootPath = String(result.activePath || '');
-    saveConfig();
+    const requestId = ++modularStorePathRefreshRequestId, draft = input.value;
+    let result;
+    try { result = await window.EveDataStore?.ModularSync?.getStorePath?.(); } catch { result = null; }
+    if (requestId !== modularStorePathRefreshRequestId || input.value !== draft) return;
+    // Observations are not persisted configuration changes.
+    input.value = result?.ok === true ? String(result.activePath || '') : '';
     if (typeof refreshModularLayerPathPreview === 'function') refreshModularLayerPathPreview();
 }
 
 async function applyModularStorePath() {
-    const pathValue = String(document.getElementById('modularStorePathInput')?.value || '').trim();
-    const createIfMissing = !!document.getElementById('modularStoreCreateIfMissing')?.checked;
-    const canSetStorePath = _isHttpSettingsContext() && !!window.EveDataStore?.ModularSync?.setStorePath;
-
-    if (!canSetStorePath || !pathValue) {
+    if (!_isHttpSettingsContext()) {
         return _activateDataPackFolderViaPicker({
             confirmMessage: 'Set selected folder as active data pack? (Overwrites current bookmarks & library)',
             confirmTwice: true,
             finalConfirmMessage: 'Final confirmation: set this folder as active data pack now? This may revert loaded state.'
         });
     }
-
-    const confirmed = await confirmDataPackOverwrite(
-        'Set active data-pack folder',
-        pathValue
-    );
-    if (!confirmed) {
+    const api = window.EveDataStore?.ModularSync;
+    if (!api?.setStorePath || await modularSettingsOperationMode() !== 'legacy') {
+        return showToast('Server selection held; reviewed transactional selection is not yet available.', 'warning');
+    }
+    const input = document.getElementById('modularStorePathInput');
+    if (!input) return showToast('Store path input unavailable', 'error');
+    const original = input.value;
+    let pathValue = String(original || '').trim();
+    const createIfMissing = !!document.getElementById('modularStoreCreateIfMissing')?.checked;
+    if (!pathValue) {
+        let picked;
+        try { picked = await api.pickFolderPath?.(''); } catch { return showToast('Server folder picker unavailable.', 'warning'); }
+        if (picked?.ok !== true || picked.canceled || !picked.path) return showToast('Server folder not selected.', 'info');
+        if (input.value !== original) return showToast('Store path changed; selection canceled.', 'warning');
+        pathValue = String(picked.path).trim();
+        input.value = pathValue;
+    }
+    const draft = input.value;
+    if (!pathValue || !(await confirmDataPackOverwrite('Set active data-pack folder', pathValue))) {
         return showToast('Set active folder canceled.', 'info');
     }
-
-    const result = await window.EveDataStore.ModularSync.setStorePath(pathValue, {
-        createIfMissing,
-        bootstrap: true
-    });
-    if (!result?.ok) {
-        return showToast(result?.error || 'Could not set modular store folder', 'error');
+    if (input.value !== draft || !!document.getElementById('modularStoreCreateIfMissing')?.checked !== createIfMissing
+        || await modularSettingsOperationMode() !== 'legacy' || input.value !== draft
+        || !!document.getElementById('modularStoreCreateIfMissing')?.checked !== createIfMissing) {
+        return showToast('Selection authority or path changed; selection held.', 'warning');
     }
-
-    config.modularStateRootPath = String(result.activePath || pathValue || '');
+    let result;
+    try { result = await api.setStorePath(pathValue, { createIfMissing, bootstrap: true }); }
+    catch { return showToast('Selection unconfirmed; inspect server before retry.', 'error'); }
+    if (result?.ok !== true) return showToast(result?.error || 'Could not set modular store folder', 'error');
+    config.modularStateRootPath = String(result.activePath || pathValue);
     saveConfig();
     await refreshModularStorePathFromServer();
     refreshModularLayerSelectors();
@@ -112,7 +126,13 @@ async function pickModularLayerFolderPath(options = {}) {
 
     const input = document.getElementById('modularLayerPathInput');
     const initialPath = String(input?.value || config.modularLayerPath || '').trim();
-    const result = await picker(initialPath);
+    if (await modularSettingsOperationMode() !== 'legacy') {
+        if (!silentOnCancel) showToast('Folder picker held; enter an explicit path.', 'warning');
+        return '';
+    }
+    const original = input?.value;
+    let result;
+    try { result = await picker(initialPath); } catch { if (!silentOnCancel) showToast('Server folder picker unavailable.', 'warning'); return ''; }
     if (!result?.ok) {
         if (!silentOnCancel) showToast(result?.error || 'Could not open folder picker', 'error');
         return '';
@@ -122,9 +142,9 @@ async function pickModularLayerFolderPath(options = {}) {
         return '';
     }
 
-    if (input) input.value = result.path;
-    config.modularLayerPath = result.path;
-    saveConfig();
+    if (!input || input.value !== original) return '';
+    input.value = result.path;
+    if (typeof saveSettingsModularLayerPathDraft === 'function') saveSettingsModularLayerPathDraft();
     if (!silentOnCancel) showToast('Folder path set', 'success');
     return result.path;
 }

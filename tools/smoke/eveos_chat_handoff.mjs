@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createDexHandoffImpact } from './eveos_chat_handoff_impact.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,6 +44,7 @@ function run(command, args, options = {}) {
     cwd: ROOT,
     encoding: 'utf8',
     windowsHide: true,
+    windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
     timeout: options.timeout ?? DEFAULT_TIMEOUT_MS,
     maxBuffer: MAX_CAPTURE_CHARS,
     env: options.env || process.env
@@ -184,7 +186,7 @@ function npmCommand(script, env, timeout, args = []) {
   const command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const npmArgs = ['run', '--silent', script, ...args];
   return run(command, process.platform === 'win32' ? ['/d', '/s', '/c', `npm ${npmArgs.join(' ')}`] : npmArgs,
-    { env, timeout });
+    { env, timeout, windowsVerbatimArguments: process.platform === 'win32' && args.includes('--dex-impact') });
 }
 
 function relevantFailureLines(output) {
@@ -296,11 +298,16 @@ function buildPlan(args, scripts) {
   return { profile, plan: deduped };
 }
 
+const { dexImpactArgs, scorecardImpactPair, generateDexImpact, previewScopedHandoff } =
+  createDexHandoffImpact(ROOT, RESULT_DIR, { run, npmCommand });
+
 function main() {
   const args = process.argv.slice(2);
   const scripts = packageScripts();
   const { profile, plan } = buildPlan(args, scripts);
   const scoped = profile === 'affected';
+  const impactArgs = dexImpactArgs(args, scoped);
+  const scorecardPair = scorecardImpactPair(args, scoped, impactArgs);
   const compareCurrentBranch = scoped || (plan.length === 1 && plan[0] === 'verify');
   let base = argValue(args, '--base', '');
   const verbose = args.includes('--verbose') || args.includes('-v');
@@ -318,7 +325,7 @@ function main() {
     run('git', ['merge-base', '--is-ancestor', scopeOrigin.head, 'HEAD'], {timeout: 60_000}).status === 0);
   const environment = environmentSnapshot(base, fetchResult);
   if (scopeOrigin) environment.scopeOrigin = scopeOrigin;
-  const scopedArgs = ['--', '--base', base, ...(args.includes('--fresh') ? ['--fresh'] : [])];
+  const scopedArgs = ['--', '--base', base, ...(args.includes('--fresh') ? ['--fresh'] : []), ...impactArgs];
 
   if (planOnly) {
     console.log('EVEOS CHAT HANDOFF PLAN');
@@ -326,12 +333,11 @@ function main() {
     console.log(`PROFILE ${profile}`);
     console.log(`RUN ${plan.join(' -> ') || '(none)'}`);
     if (scoped) {
-      const preview = npmCommand('qualify:affected:timed', process.env, 30_000, [...scopedArgs, '--plan']);
-      if (preview.status !== 0) throw new Error(preview.stderr || preview.error || 'Affected plan failed.');
-      const affected = JSON.parse(preview.stdout);
-      console.log(`AFFECTED ${affected.gates.map(gate => gate.label).join(' -> ')}`);
-      console.log(`BASE ${base}`);
-      if (affected.metadata.changedFiles.length) console.log(`CHANGED ${affected.metadata.changedFiles.join(', ')}`);
+      const { affected, digest } = previewScopedHandoff(scopedArgs, scorecardPair, base);
+      if (digest) console.log('DEX IMPACT SHA256 ' + digest);
+      console.log('AFFECTED ' + affected.gates.map(gate => gate.label).join(' -> '));
+      console.log('BASE ' + base);
+      if (affected.metadata.changedFiles.length) console.log('CHANGED ' + affected.metadata.changedFiles.join(', '));
     } else if (environment.changedFiles.length) console.log(`CHANGED ${environment.changedFiles.join(', ')}`);
     return;
   }
@@ -363,9 +369,14 @@ function main() {
     process.exit(2);
   }
 
+  const attempt = beginHandoff(environment);
+  if (scorecardPair) {
+    const generated = generateDexImpact(scorecardPair, base, false);
+    scopedArgs.push(...generated.args);
+    environment.generatedDexImpact = { path: generated.receipt, sha256: generated.digest };
+  }
   const timeoutValue = Number(argValue(args, '--timeout-ms', String(DEFAULT_TIMEOUT_MS)));
   const timeoutMs = Number.isFinite(timeoutValue) && timeoutValue > 0 ? timeoutValue : DEFAULT_TIMEOUT_MS;
-  const attempt = beginHandoff(environment);
   const results = [];
   const outputs = [];
   for (const script of plan) {

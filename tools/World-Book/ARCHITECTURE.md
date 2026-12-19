@@ -21,6 +21,8 @@ Portable JSON remains suited to review and selective state restore. Full Recover
 
 Private Reader Library documents are stored under `data/narration_documents` and participate in checksum-verified Full Recovery backup and restore. Generated narration audio remains an IndexedDB cache because it can be rebuilt from the retained source text.
 
+Reader publication prepares verified incoming files, seals the prior Reader rollback ZIP and moves the predecessor into a same-volume recovery journal. Startup and the next managed Reader operation reconcile an interrupted swap before exposing the library. An unpublished candidate restores the predecessor. A promotion that already completed keeps the new Reader library and retains the rollback ZIP. Managed requests share the runtime lock across reads, writes and swaps. Out-of-process filesystem edits, storage power loss and whole-recovery atomicity across other World Book state remain separate boundaries.
+
 ## Narration onion
 
 `narration/text.js` normalizes and bounds passages. `store.js` owns settings and generated-audio retention. `browser.js` provides offline speech. `gemini.js` owns the isolated Gemini transport and playback. `controller.js` coordinates source, passage, prefetch, and playback state. `cache-ui.js` and `ui.js` expose private-document ingest, dictation, playback, and source-aware cache management.

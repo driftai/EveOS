@@ -103,20 +103,32 @@ No static review can prove a networked application vulnerability-free. Keep depe
 
 ## 🧪 Verification & Smoke Suite
 
+From the repository root:
+
 ```cmd
-npm run --silent test
+npm --prefix tools/WatchFusion run --silent test
 ```
 Runs:
 1. `scripts/CHECK-ARCHITECTURE.mjs --quiet` (enforces the $\le 450$-line module rule and smoke-output policy)
 2. `tests/smoke/run.js --full` (unit, integration, media, Nuvio, VoxelVision, security, and Playwright tests)
 
-Security-only qualification:
+For security-only qualification, use the package command below.
+
+From the repository root:
 
 ```cmd
-npm run --silent test:security
+npm --prefix tools/WatchFusion run --silent test:security
 ```
 
-For ordinary edits, use `npm run --silent test:smoke` or the smallest affected profile. Successful runs print one summary line; failure diagnostics are bounded in the terminal and stored under ignored `test-results/`. The fast profile can reuse an identical content-fingerprinted pass, while deeper and final gates always execute. Do not rerun an unchanged passing suite unless a new change or environment condition gives the rerun a reason.
+For ordinary edits, use the smallest affected profile. The fast smoke uses the same package:
+
+From the repository root:
+
+```cmd
+npm --prefix tools/WatchFusion run --silent test:smoke
+```
+
+Successful runs print one summary line; failure diagnostics are bounded in the terminal and stored under ignored `test-results/`. The fast profile can reuse an identical content-fingerprinted pass, while deeper and final gates always execute. Do not rerun an unchanged passing suite unless a new change or environment condition gives the rerun a reason.
 
 ---
 

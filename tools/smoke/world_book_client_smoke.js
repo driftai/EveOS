@@ -179,9 +179,9 @@ const context = {
     CustomEvent: CustomEventMock
 };
 
-vm.runInNewContext(localControlSource, context, { filename: 'eveos-local-control.js' });
-vm.runInNewContext(source, context, { filename: 'world-book.client.js' });
-vm.runInNewContext(notesSource, context, { filename: 'world-book.notes.client.js' });
+vm.runInNewContext(localControlSource, context, { filename: 'js/modules/core/eveos-local-control.js' });
+vm.runInNewContext(source, context, { filename: 'js/modules/features/world-book/world-book.client.js' });
+vm.runInNewContext(notesSource, context, { filename: 'js/modules/features/world-book/world-book.notes.client.js' });
 
 (async () => {
     const client = windowMock.EveWorldBook.client;

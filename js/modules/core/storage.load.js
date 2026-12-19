@@ -33,12 +33,45 @@ window.__eveWaitForCoreData = function waitForCoreData(timeoutMs = 15000) {
     });
 };
 
+// This early fence precedes legacy hydration and its migration writes. It is
+// intentionally not a settlement authority or a global writer exclusion lock.
+window.EveCoreStartupAdmission = async function () {
+    window.__eveCoreAdmissionObserved = true;
+    let timer;
+    let result = { ok: false, reason: 'journal-unavailable' };
+    try {
+        const db = window.IDBStore;
+        let fence = localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+        if (typeof db?.inspectSelectionStartup === 'function') {
+            result = await Promise.race([db.inspectSelectionStartup(), new Promise(resolve => {
+                timer = setTimeout(() => resolve({ ok: false, reason: 'journal-timeout' }), 5000);
+            })]);
+        }
+        fence = fence || localStorage.getItem('eve.modular.transaction.v3-seen') === '1';
+        if (result?.ok === true && result.reason === 'journal-absent' && fence)
+            result = { ok: false, reason: 'missing-fenced-journal' };
+        // Preserve the pre-transaction file:// fallback only when IDB is not
+        // supported at all and no transactional fence is present.
+        if (!fence && location.protocol === 'file:' && typeof indexedDB === 'undefined'
+            && result?.reason === 'journal-unavailable') result = { ok: true, reason: 'legacy-file-no-idb' };
+    } catch { result = { ok: false, reason: 'journal-unverified' }; }
+    finally { if (timer) clearTimeout(timer); }
+    if (result?.ok !== true) {
+        window.__eveCoreStartupHold = { reason: result?.reason || 'journal-unverified' };
+        console.warn('[Storage] Startup held for selection recovery:', window.__eveCoreStartupHold.reason);
+        return false;
+    }
+    window.__eveCoreStartupHold = null;
+    return true;
+};
+
 async function loadData() {
     if (window.__eveCoreDataLoading) {
         return window.__eveWaitForCoreData(120000);
     }
     window.__eveCoreDataLoading = true;
     try {
+    if (!await window.EveCoreStartupAdmission()) return finishCoreDataLoad(false);
     const storage = getCoreStorage();
     const loadedLinks = storage
         ? await storage.loadJson(EVE_LINKS_KEY, [], { legacyKeys: [EVE_LINKS_KEY], preferNonEmptyLegacy: true })
@@ -94,7 +127,8 @@ async function loadData() {
         }
     }
     if (storage) {
-        storage.syncThemeBootConfig(config);
+        const themeMirrored = await storage.syncThemeBootConfig(config);
+        if (!themeMirrored && !await window.EveCoreStartupAdmission()) return finishCoreDataLoad(false);
     }
 
     if (!['grid', 'list', 'unidex'].includes(config.viewMode)) config.viewMode = 'grid';
@@ -269,18 +303,19 @@ async function loadData() {
 }
 
 async function clearAllData() {
-    if (await showConfirm('WIPE ALL?')) {
-        try {
-            localStorage.clear();
-        } catch (error) {
-            console.warn('Core Storage: Failed to clear localStorage during wipe', error);
-        }
-        const storage = getCoreStorage();
-        if (storage) {
-            await storage.clearAll();
-        } else if (window.IDBStore && typeof window.IDBStore.clear === 'function') {
-            await window.IDBStore.clear();
-        }
-        location.reload();
+    const storage = getCoreStorage(), db = window.IDBStore;
+    const current = () => storage === getCoreStorage() && db === window.IDBStore && !window.__eveCoreStartupHold;
+    if (!await showConfirm('Wipe EveOS data stored in this browser context?') || !current()) return false;
+    if (!await window.EveCoreStartupAdmission() || !current()) return false;
+    try {
+        const cleared = storage ? await storage.clearAll() :
+            (typeof db?.clear === 'function' ? await db.clear() : false);
+        if (cleared !== true || !current()) return false;
+        localStorage.clear();
+    } catch (error) {
+        console.warn('Core Storage: Wipe held', error);
+        return false;
     }
+    location.reload();
+    return true;
 }

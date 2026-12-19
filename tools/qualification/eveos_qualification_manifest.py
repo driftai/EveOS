@@ -4,9 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import stat
 from pathlib import Path
 import re
+import stat
 import subprocess
 
 
@@ -37,7 +37,7 @@ def _npm_name(command):
 
 def load_package(path=None):
     package_path = Path(path) if path else ROOT / 'package.json'
-    return parse_qualification_json(package_path.read_text(encoding='utf-8'))
+    return json.loads(package_path.read_text(encoding='utf-8'))
 
 
 def parse_qualification_json(raw):
@@ -84,6 +84,18 @@ def _validate_graph(gates):
 
     for gate_id in by_id: visit(gate_id)
 
+    # Script parity cannot prove that generated asset inputs settle before audit.
+    if 'audit-runtime-assets' in by_id:
+        pending = list(by_id['audit-runtime-assets'].get('dependsOn', ()))
+        ancestors = set()
+        while pending:
+            dependency = pending.pop()
+            if dependency not in ancestors:
+                ancestors.add(dependency)
+                pending.extend(by_id[dependency].get('dependsOn', ()))
+        if 'build-asset-versions' not in ancestors:
+            raise ManifestError('audit-runtime-assets must depend on build-asset-versions')
+
 
 def _walk_script(name, scripts, *, stack=(), trail=()):
     if name in stack:
@@ -112,8 +124,112 @@ def transitive_inventory(root_scripts, scripts):
     return records, duplicates
 
 
+
+# Small owner declaration, not a general JavaScript resolver. Static evidence
+# is current only for these exact interface and literal caller objects.
+DASHBOARD_HYDRATION_SOURCE = 'js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.js'
+DASHBOARD_HYDRATION_DECLARATION = ('de048a977c83b83e464c848f41b87ceee3755e4b', 440,
+                                  'window.EveDashboardHydrationMemory.getDiagnostics')
+DASHBOARD_HYDRATION_TESTS = (
+    ('smoke:dashboard-hidden-state', 'dashboard-hydration-memory',
+     'tools/smoke/dashboard_adaptive_hydration_memory_browser_smoke.js', '854187b88ee2eda1f2351fc6a85f80ff208f185c', 174),
+    ('smoke:dashboard-core', 'dashboard-hydration-workspace-switch',
+     'tools/smoke/dashboard_adaptive_hydration_workspace_switch_browser_smoke.js', 'dc824efdd6deb4edfbf6339a59ae25d941c99d38', 148),
+)
+
+
+
+# Exact independently executable assertion-only development leaves.
+# Each record binds the old and repaired assertion source, the existing
+# registered parent, and the closed inputs of the reproduced Node invocation.
+# These are not release gates; a changed input or unsupported attempt falls back.
+DEVELOPMENT_ASSERTION_LEAVES = [
+  {
+    "label": "agent-nexus-surface",
+    "entry": "tools/smoke/agent_nexus_surface_smoke.js",
+    "before": "ad0b44eb6abe301c3f305a50d25c68e0e77689c7",
+    "after": "8de71934e3497e8ae98d44a3a5ca95842dec2b38",
+    "observedReads": "ae9e7bdad31024c35f4cbf645599f58f90026ea6eb7fae78d514c433a3389be0",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.agent-nexus.css": "efc95df8b97cbb52c3f806217ec3d0d3fa2df2a1",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/smoke/agent_nexus_integration_smoke.js": "f9848ca72ba189e18282ca3d86009d51964747b7",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "nexus-browser-surface",
+    "entry": "tools/smoke/nexus_browser_surface_smoke.js",
+    "before": "395111cb251180b3aa95cc5c9503701d4acea0ad",
+    "after": "d4010aa6c98dee6258d1f4a3705c70e375aec226",
+    "observedReads": "608238133f9171d6f716035b2cc49424b26841f107941a298906b75a5a273344",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.css": "0c192fdd55a556a9153169bb0d9df9b2afd3c697",
+      "css/modules/gemini/gemini_link_surfaces.nexus-browser.css": "c0499e581dee9f70e645bd534531bf87fb95abe3",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "tools/Nexus-Browser/public/detached-state.js": "cb9832e90db53615fcbdfff8023c035cba3b9d18",
+      "tools/Nexus-Browser/public/index.html": "8542a6eef5ce4f5a62437b4516f700d404611e4a",
+      "tools/smoke/nexus_browser_integration_smoke.js": "7c7134833afc96f63e8c95f092132e6088000a8f",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "search-monitor-ai-home",
+    "entry": "tools/smoke/search_monitor_ai_home_smoke.js",
+    "before": "384f85140368d1c3335ad99da7de4d28c6fce084",
+    "after": "1b19c32417130ead23c093952f146ec39fe52017",
+    "observedReads": "718b561cabb59fa1374852c259c036d2efeaa764ca4bf2501673d82a8c3c09a5",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.viewport.css": "d0c3e0562b6231b25507f4e96c780a9191b3f30e",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/gemini-init.js": "4eafbedc64c42834a38afd23e6746972ad10dea7",
+      "js/modules/gemini/html_loaders/layout/mdl_wrap/mdlLayoutWrapperUILoader.js": "e70ce4c89ff85b242162a6b4a85574aec1ea063a",
+      "js/modules/gemini/search_monitor/agentNexus.js": "2c4288207a2ec272415ff1d0f6f0b5f27e9d19e9",
+      "js/modules/gemini/search_monitor/nexusBrowser.js": "74fbe07453e6f738f4a3259cc11ed49c603e0de1",
+      "js/modules/gemini/search_monitor/searchMonitorAiHome.js": "270a8cac79d0e35ce7e63c8a1e326fb56ba7d6a9",
+      "js/modules/gemini/search_monitor/searchMonitorAiHome.markup.js": "ae5a059361cae9d7d3ba5e75e94d7750c0aff23a",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/Local-MoE-Harness/web/app.js": "948cbfcd64f51192d3e68687d5482a61a0daf174",
+      "tools/Local-MoE-Harness/web/index.html": "309994ecdeed37fe4d15cd4c413c49f0eac02286",
+      "tools/smoke/local_moe_integration_smoke.js": "b249ce197c27cedc2da0c49c518efcd91217ed38",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  },
+  {
+    "label": "tlo-chat-surface",
+    "entry": "tools/smoke/tlo_chat_surface_smoke.js",
+    "before": "fd25834033c6be64ce041333ad714252aaaf675b",
+    "after": "70472bddb0217945df76f7f7e61b887a8c6f43e1",
+    "observedReads": "a9809cdd8f7bdf54ccf60f06d03253e19855e4945e7afe9b6515d77e18911b33",
+    "inputs": {
+      "css/modules/gemini/gemini_link_surfaces.tlo-chat.css": "091b09fab4c00472b360691f2a329eaac316341d",
+      "js/config/manifest/scripts.parts/13-gemini.js": "3c97dd383072bfc2b23be58e042cd6f77fa3a193",
+      "js/modules/gemini/search_monitor/tloChat.js": "abd0c4db941f8093a1918040def36e285baf8d54",
+      "tools/smoke/agent_nexus_integration_smoke.js": "f9848ca72ba189e18282ca3d86009d51964747b7",
+      "package.json": "4cc799efa0417f397c0f2de78fdb6560e09a9ce5"
+    }
+  }
+]
+
+def dashboard_hydration_registrations(scripts):
+    for parent, label, entry, oid, line in DASHBOARD_HYDRATION_TESTS:
+        command = 'node '+entry
+        parts = _parts(scripts.get(parent,''))
+        if parts.count(command)==1:
+            yield dict(source=DASHBOARD_HYDRATION_SOURCE,export=DASHBOARD_HYDRATION_DECLARATION,
+                       parent=parent,label=label,path=entry,command=command,revision=oid,line=line,
+                       commandOrdinal=parts.index(command))
+
+
 def validate_manifest(manifest=None, package=None):
-    manifest = manifest or load_manifest()
+    manifest = load_manifest() if manifest is None else manifest
+    if not isinstance(manifest, dict):
+        raise ManifestError('qualification manifest must be an object')
     package = package or load_package()
     scripts = package.get('scripts') or {}
     if manifest.get('schema') != 'eveos.qualification-manifest.v3':
@@ -136,8 +252,8 @@ def validate_manifest(manifest=None, package=None):
             raise ManifestError(f"gate {item['id']} has unsupported category {item['category']}")
         if item['legacyScript'] not in scripts or item['script'] not in scripts:
             raise ManifestError(f"gate {item['id']} references an unknown npm script")
-
     _validate_graph(gates)
+
     legacy_name = manifest.get('legacyScript')
     if legacy_name not in scripts:
         raise ManifestError(f'legacy release script is missing: {legacy_name}')
@@ -149,7 +265,22 @@ def validate_manifest(manifest=None, package=None):
     legacy_records, legacy_duplicates = transitive_inventory(expected, scripts)
     optimized_roots = [item['script'] for item in gates]
     optimized_records, optimized_duplicates = transitive_inventory(optimized_roots, scripts)
-    allowed = {item['script']: item for item in manifest.get('deduplications', [])}
+    deduplications = manifest.get('deduplications', [])
+    if not isinstance(deduplications, list):
+        raise ManifestError('deduplications must be an array of declarations')
+    for index, declaration in enumerate(deduplications):
+        if not isinstance(declaration, dict):
+            raise ManifestError(f'deduplications[{index}] must be a declaration object')
+        for field in ('script', 'removedFromGate', 'authoritativeGate', 'optimizedScript'):
+            value = declaration.get(field)
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise ManifestError(f'deduplications[{index}] requires {field} as a non-blank name')
+    allowed = {item['script']: item for item in deduplications}
+    by_gate = {gate['id']: gate for gate in gates}
+    changed_roots = {gate['id'] for gate in gates if gate['script'] != gate['legacyScript']}
+    if (len(allowed) != len(deduplications)
+            or changed_roots != {item['removedFromGate'] for item in allowed.values()}):
+        raise ManifestError('optimized gate substitutions require exact deduplication declarations')
     optimized_duplicate_names = {item['script'] for item in optimized_duplicates}
     if optimized_duplicate_names:
         raise ManifestError('optimized release still repeats npm scripts: ' + ', '.join(sorted(optimized_duplicate_names)))
@@ -161,9 +292,17 @@ def validate_manifest(manifest=None, package=None):
     for name, item in allowed.items():
         if legacy_counts.get(name, 0) < 2 or optimized_counts.get(name) != 1:
             raise ManifestError(f'deduplication proof drifted for {name}')
-        original = scripts[expected[[gate['id'] for gate in gates].index(item['removedFromGate'])]]
-        removed = [part for part in _parts(original) if _npm_name(part) != name]
-        if ' && '.join(removed) != scripts[item['optimizedScript']]:
+        removal = by_gate[item['removedFromGate']]
+        authority = by_gate.get(item['authoritativeGate'])
+        if removal['script'] != item['optimizedScript']:
+            raise ManifestError(f'deduplication replacement is not selected by {removal["id"]}')
+        if authority is None or authority is removal or not any(
+                row['kind'] == 'script' and row['id'] == name and row['trail'][0] == authority['script']
+                for row in optimized_records):
+            raise ManifestError(f'deduplication survivor is not in the authoritative gate for {name}')
+        original = _parts(scripts[removal['legacyScript']])
+        remaining = [part for part in original if _npm_name(part) != name]
+        if len(original)-len(remaining) != 1 or ' && '.join(remaining) != scripts[item['optimizedScript']]:
             raise ManifestError(f'optimized script is not an exact one-command subtraction for {name}')
 
     manifest_identity = _sha(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
@@ -253,10 +392,12 @@ def source_fingerprint(validated=None, root=ROOT):
     }
     return _sha(json.dumps(material, sort_keys=True, separators=(',', ':'))), material
 
-def seal_source_report(report, fingerprint, root, cache, gates):
+
+def seal_source_report(report, fingerprint, root, cache, gates, *, validated=None, evidence=None, fingerprint_fn=None):
     """Only ordinary timed execution may seal the report and retain pure passes."""
     try:
-        stable = source_fingerprint(root=root)[0] == fingerprint
+        final = (fingerprint_fn(validated) if fingerprint_fn else source_fingerprint(root=root))
+        stable = final[0] == fingerprint
         problem = None if stable else 'Source changed during qualification'
     except (OSError, ValueError, subprocess.CalledProcessError):
         stable, problem = False, 'Final source witness unavailable'
@@ -270,5 +411,5 @@ def seal_source_report(report, fingerprint, root, cache, gates):
     elif cache:
         by_label = {gate['label']: gate for gate in gates}
         for result in report['gates']:
-            cache.retain(by_label[result['gate']], result)
+            cache.retain(by_label[result['gate']], result, evidence)
     return report

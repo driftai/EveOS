@@ -7,6 +7,7 @@
 const ModuleInitializer = {
     version: '1.0.0',
     _initialized: true,
+    _pendingFallbacks: new Map(),
 
     /**
      * Initialize the ModuleInitializer
@@ -136,13 +137,27 @@ const ModuleInitializer = {
 
             // Try to load missing modules
             missingModules.forEach(moduleName => {
-                if (moduleSourceMap[moduleName]) {
-                    this.loadScript(moduleSourceMap[moduleName], () => {
-                        // Module loaded
-                        if (window[moduleName]) {
+                const src = moduleSourceMap[moduleName];
+                if (!src || this._pendingFallbacks.has(moduleName)) return;
+
+                // The page-load and already-ready callbacks can overlap. Own only
+                // this initializer's pending fallback, not other script loaders.
+                const request = {};
+                this._pendingFallbacks.set(moduleName, request);
+                const settle = () => {
+                    if (this._pendingFallbacks.get(moduleName) !== request) return false;
+                    this._pendingFallbacks.delete(moduleName);
+                    return true;
+                };
+                try {
+                    this.loadScript(src, () => {
+                        if (settle() && window[moduleName]) {
                             this.registerModuleWithRegistry(moduleName, window[moduleName]);
                         }
-                    });
+                    }, settle);
+                } catch (error) {
+                    settle();
+                    throw error;
                 }
             });
         }
@@ -254,11 +269,13 @@ const ModuleInitializer = {
      * Load a script dynamically
      * @param {string} src - The source URL of the script
      * @param {Function} callback - Function to call when script is loaded
+     * @param {Function} [onError] - Optional terminal failure callback
      */
-    loadScript: function (src, callback) {
+    loadScript: function (src, callback, onError) {
         const script = document.createElement('script');
         script.src = src;
         script.onload = callback;
+        if (onError) script.onerror = onError;
         document.head.appendChild(script);
     }
 };

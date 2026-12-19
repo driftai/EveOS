@@ -34,7 +34,7 @@
          * @param {string} name - Optional custom name for the entry
          * @param {string} imageUrl - Optional image URL to preset
          */
-        addEntry: function (title, name, imageUrl) {
+        addEntry: async function (title, name, imageUrl) {
             // Get current entries
             const currentEntries = this.getEntries();
 
@@ -68,8 +68,10 @@
                 addedAt: new Date().toISOString()
             };
 
-            currentEntries.push(newEntry);
-            this.saveEntries(currentEntries);
+            if (!await this.saveEntries([...currentEntries,newEntry])) {
+                alert('The Wikipedia entry could not be saved. Please try again.');
+                return null;
+            }
 
             // Clear inputs
             const titleInput = document.getElementById('wikiEntryInput');
@@ -94,10 +96,13 @@
          * Remove a Wikipedia entry from the managed list
          * @param {string} title - The title of the entry to remove
          */
-        removeEntry: function (title) {
+        removeEntry: async function (title) {
             let currentEntries = this.getEntries();
             currentEntries = currentEntries.filter(entry => entry.title !== title);
-            this.saveEntries(currentEntries);
+            if (!await this.saveEntries(currentEntries)) {
+                alert('The Wikipedia entry could not be removed. Please try again.');
+                return;
+            }
 
             // Clear cache
             if (window.CacheManager && window.CacheManager.deleteWikipediaEntryData) {
@@ -168,8 +173,10 @@
                     imageUrl: data.imageUrl,
                     lastUpdate: data.lastUpdate || new Date().toISOString()
                 };
-                if (window.StorageManager) {
-                    StorageManager.saveData('wikiCacheStore', WikiManager.wikiCacheStore);
+                if (typeof window.StorageManager?.saveHeavyData === 'function') {
+                    StorageManager.saveHeavyData('wikiCacheStore',WikiManager.wikiCacheStore).then(saved => {
+                        if (!saved) console.warn('WikiEntries: Cache fallback save held');
+                    });
                 }
             }
 
@@ -181,8 +188,9 @@
             }
 
             if (entryIndex !== -1) {
-                currentEntries[entryIndex].imageUrl = data.imageUrl;
-                this.saveEntries(currentEntries);
+                const nextEntries = currentEntries.map((entry,index) =>
+                    index === entryIndex ? {...entry,imageUrl:data.imageUrl} : entry);
+                if (!await this.saveEntries(nextEntries)) return;
 
                 console.log(`Updated data for ${originalTitle}, re-rendering list.`);
                 if (window.WikiManager && typeof WikiManager.renderWikiEntryList === 'function') {
@@ -217,22 +225,22 @@
 
         // Helper to get entries from storage
         getEntries: function () {
-            if (window.WikiManager && WikiManager.wikiEntries && WikiManager.wikiEntries.length > 0) {
+            if (Array.isArray(window.WikiManager?.wikiEntries)) {
                 return WikiManager.wikiEntries;
             }
-            return window.StorageManager ? StorageManager.loadData('wikiEntries', []) : [];
+            if (typeof window.StorageManager?._getPrefixedKey === 'function') {
+                return StorageManager.loadData('wikiEntries', []);
+            }
+            return JSON.parse(localStorage.getItem('wikiEntries') || '[]');
         },
 
         // Helper to save entries to storage
-        saveEntries: function (entries) {
-            if (window.WikiManager) {
-                WikiManager.wikiEntries = entries;
-            }
-            if (window.StorageManager) {
-                StorageManager.saveData('wikiEntries', entries);
-            } else {
-                localStorage.setItem('wikiEntries', JSON.stringify(entries));
-            }
+        saveEntries: async function (entries) {
+            const manager = window.WikiManager;
+            const physicalKey = window.StorageManager?._getPrefixedKey?.('wikiEntries') || 'wikiEntries';
+            const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('wikiEntries', () => entries,physicalKey);
+            if (saved && manager && manager === window.WikiManager) manager.wikiEntries = entries;
+            return saved === true;
         }
     };
 

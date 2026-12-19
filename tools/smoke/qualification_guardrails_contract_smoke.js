@@ -32,6 +32,33 @@ function runRecoveredStructuralRegressions() {
     );
 }
 
+function checkWatchFusionColdCoverage() {
+    const { embeddedRuntime } = require('./watchfusion_integration_smoke.js');
+    const lab = path.join(ROOT, 'tools', 'qualification', 'scoped_watchfusion_sync.mjs');
+    for (const [deps, fresh, securityOnly, result, state, expectation] of [
+        [true, true, false, { status: 0 }, 'PASS', 'nested'],
+        [true, true, false, { status: 1 }, 'FAIL', 'nested'],
+        [false, true, false, { status: 0 }, 'SKIP', 'lab'],
+        [false, true, false, { status: 1 }, 'FAIL', 'lab'],
+        [false, true, false, { status: null, error: { code: 'ETIMEDOUT' } }, 'FAIL', 'lab'],
+        [false, true, true, { status: 0 }, 'SKIP', 'none'],
+        [false, false, false, { status: 0 }, 'SKIP', 'none']
+    ]) {
+        const calls = [];
+        const out = embeddedRuntime({ fresh, securityOnly,
+            exists: file => deps || !['ws', 'hls.js'].includes(path.basename(file)),
+            invoke: (command, args, options) => (calls.push({ args, options }), result)
+        });
+        const call = calls[0];
+        requireTrue(out.state === state && calls.length === +(expectation !== 'none') &&
+            (expectation !== 'lab' || (call.args.length === 1 && call.args[0] === lab &&
+                call.options.cwd === ROOT && call.options.timeout === 120000)) &&
+            (expectation !== 'nested' || call.args.at(-1).endsWith('test:smoke')),
+            'WatchFusion no longer preserves exact warm/cold qualification ownership',
+            { deps, fresh, securityOnly, input: result, out, expectation, calls });
+    }
+}
+
 function main() {
 const packageSource = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
 const pkg = JSON.parse(packageSource);
@@ -49,6 +76,11 @@ const baseline = JSON.parse(fs.readFileSync(
 ));
 
 const guardrailScript = String(scripts['test:guardrails:shared'] || '');
+requireTrue(
+    guardrailScript.split(' && ').includes('npm run --silent test:fixture-catalog') &&
+        scripts['test:fixture-catalog'] === 'python -B tools/fixtures/test_catalog.py',
+    'shared guardrails must execute the registered fixture catalog test'
+);
 const audioflixGuardrails = ['smoke:spotify-mode-handoff-regression', 'smoke:audioflix-mode-requirements'];
 requireTrue(
     scripts['test:guardrails'] === ['test:guardrails:shared', ...audioflixGuardrails].map(name => `npm run --silent ${name}`).join(' && ') &&
@@ -204,6 +236,7 @@ requireTrue(
     'zero-backlog registry no longer rejects newly dormant smokes'
 );
 
+checkWatchFusionColdCoverage();
 runRecoveredStructuralRegressions();
 
 console.log('QUALIFICATION_GUARDRAILS_CONTRACT_SMOKE_OK');

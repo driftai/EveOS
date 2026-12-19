@@ -94,13 +94,7 @@ To find stale reusable source left behind in ignored runtime evidence:
 node tools/setup/eveos_local_hygiene.mjs
 ```
 
-Known promoted Lane 3 driver duplicates can be removed safely after pulling the tracked replacements:
-
-```powershell
-node tools/setup/eveos_local_hygiene.mjs --prune-promoted
-```
-
-Unknown scripts are reported but never deleted automatically.
+For known legacy drivers, follow the [shared retirement procedure](REPOSITORY-LAYOUT.md#retiring-known-promoted-drivers). The read-only audit above does not authorize removal.
 
 See `docs/REPOSITORY-LAYOUT.md` for the complete tracked-vs-runtime path contract.
 

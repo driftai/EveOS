@@ -281,18 +281,21 @@ In Chromium, visit `chrome://extensions`, enable Developer mode, choose **Load u
 
 #### Nexus Browser operator commands
 
-With the EveOS-owned Nexus Browser service already running, use the commands from its own directory (these are **not root-package scripts**):
+With the EveOS-owned Nexus Browser service already running, change to `tools/Nexus-Browser` from the EveOS repository root. These are **not root-package scripts**.
+
+From the `tools/Nexus-Browser` package directory:
 
 ```powershell
-Set-Location tools/Nexus-Browser
 npm run doctor
-npm run extension:reload      # Reload the unpacked extension and verify reconnect
+# Reload the unpacked extension and verify reconnect
+npm run extension:reload
 # Alternative for extension-code changes: validate first, then reload
 npm run extension:refresh
-Set-Location ../..
 ```
 
 Run **one** of the two reload options, not both: `extension:refresh` includes `extension:reload` after `validate:shared`. Reloading the extension does not restart the localhost Nexus service; when server/supervisor code changed, restart the service through EveOS Local Control first. Qualified, exactly bound Online-Origin Dex agents can also issue `[[DEX:CMD {"action":"reload_extension","room":"<exact room id>"}]]`. Localhost authorizes the exact room/chat and requires every Dex room to be idle, then checks the extension reload acknowledgement, new connection epoch, fresh target snapshot, and recovered provider-control channel before returning success. This grants no shell execution. Keep the npm commands as the operator fallback, including for the initial update that installs this feature. See the [Nexus engineering workflow](tools/Nexus-Browser/ENGINEERING-EFFICIENCY.md) for the full qualification and diagnosis procedures.
+
+Return to the EveOS repository root before running the migration commands below.
 
 If you have private rooms in an older POC checkout, use the migration dry run first. Stop the Nexus Browser service before applying an import. Replace the placeholder with the **absolute path** to the legacy folder:
 
@@ -431,7 +434,9 @@ For a deeper implementation tour, see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.m
 
 ## Project Size
 
-Use the repository's scanner instead of hand-counting lines:
+Use the repository's scanner instead of hand-counting lines.
+
+From the repository root:
 
 ```powershell
 npm run smoke:file-size

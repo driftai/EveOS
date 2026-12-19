@@ -305,6 +305,13 @@ const TARGET_TYPES = new Set(['bookmark', 'card', 'folder']);
         getFolderApi,
         getStore,
         setRawStore,
+        installHeldTerminalPins(next, lease) {
+            if (!window.__eveCoreStartupHold || lease?.decision !== 'hydrate-native-terminal-held' || !window.EveDataStore?._modularSync?.isReviewedSelectionLeaseCurrent(lease,lease.id,lease.generation) || !core.captureTerminalPinsQuiet?.() || !Array.isArray(next)) return null;
+            const old = window.eveState.quickPins, signature = lastStoreSignature;
+            lastStoreSignature = JSON.stringify(next);
+            window.eveState.quickPins = next;
+            return () => { window.eveState.quickPins = old; lastStoreSignature = signature; };
+        },
         toId,
         normalizeCategoryName,
         normalizeWorkspaceId,

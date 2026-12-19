@@ -30,7 +30,7 @@ def assert_static_contract() -> None:
     ports = ports_json.get("ports", {})
     check("BOOKMARK_INTEL_PORT" in ports, "config/eveos-ports.json registers BOOKMARK_INTEL_PORT")
     check(ports["BOOKMARK_INTEL_PORT"]["port"] == 9077, "BOOKMARK_INTEL_PORT is 9077")
-    check(eveos_ports.service_port("BOOKMARK_INTEL_PORT") == 9077, "eveos_ports resolves BOOKMARK_INTEL_PORT to 9077")
+    check(eveos_ports.registered_port("BOOKMARK_INTEL_PORT") == 9077, "registry default is 9077")
 
     panel_js = (ROOT / "js" / "modules" / "core" / "eveos-console-panel.js").read_text(encoding="utf-8")
     check("bookmarkIntel" in panel_js, "eveos-console-panel.js registers bookmarkIntel service spec")
@@ -93,9 +93,12 @@ def assert_windows_wrapper_tree_contract() -> None:
 
 def assert_lifecycle() -> None:
     initial = bookmark_intel_control.get_status()
+    port = eveos_ports.service_port("BOOKMARK_INTEL_PORT")
     check(initial["controllerAvailable"] is True, "controller is available")
-    check(initial["port"] == 9077, "controller port is 9077")
+    check(initial["port"] == port, "controller reports the effective port")
     check(initial["installed"] is True, "installed is reported as True")
+    check(initial["state"] == "stopped" and not bookmark_intel_control._port_open(),
+          f"port {port} is already in use; choose an isolated BOOKMARK_INTEL_PORT")
 
     started = bookmark_intel_control.start_server(persist=False)
     try:
@@ -106,6 +109,7 @@ def assert_lifecycle() -> None:
         check(running_status["running"] is True, "get_status reports running=True")
         check(len(running_status.get("pids", [])) > 0, "get_status reports listener PID")
         check(running_status.get("appVersion") == "0.10.0", "health probe verified appVersion")
+        print(f"BOOKMARK_INTEL_FIXTURE | PID {running_status['pids']} | 127.0.0.1:{port}")
     finally:
         stopped = bookmark_intel_control.stop_server(persist=False)
         check(stopped.get("ok") is True, f"stop_server succeeded: {stopped.get('message')}")
@@ -113,13 +117,15 @@ def assert_lifecycle() -> None:
 
     final_status = bookmark_intel_control.get_status()
     check(final_status["running"] is False, "final get_status reports running=False")
+    check(not bookmark_intel_control._port_open(), "owned fixture port closed")
 
 
 def main() -> None:
     assert_static_contract()
     assert_health_observation_contract()
     assert_windows_wrapper_tree_contract()
-    assert_lifecycle()
+    with mock.patch.dict(os.environ, {"EVEOS_HEADLESS": "0"}):
+        assert_lifecycle()
     print("BOOKMARK_INTEL_INTEGRATION_SMOKE_OK")
 
 

@@ -23,9 +23,7 @@ function initializeInterimAudioToggle() {
         } else {
             // *** ENHANCED DEFAULT BEHAVIOR ***
             // Enable interim audio by default for optimal user experience
-            playInterimAudio = true;
-            playInterimAudioToggle.checked = playInterimAudio;
-            localStorage.setItem('playInterimAudio', 'true');
+            setInterimAudioState(true);
             console.log("Interim audio enabled by default - optimized for real-time responsiveness");
             
             // Show helpful message on first use
@@ -36,7 +34,7 @@ function initializeInterimAudioToggle() {
 
         // *** ENHANCED EVENT LISTENER WITH INTELLIGENT MESSAGING ***
         playInterimAudioToggle.addEventListener('change', function() {
-            playInterimAudio = this.checked;
+            setInterimAudioState(this.checked, false);
             
             if (typeof displayMessage === 'function') {
                 if (playInterimAudio) {
@@ -60,9 +58,6 @@ function initializeInterimAudioToggle() {
                 console.warn('displayMessage function not found. Cannot display system message for interim audio toggle.');
             }
             
-            // *** IMMEDIATE PERSISTENCE ***
-            // Save the setting immediately for better user experience
-            localStorage.setItem('playInterimAudio', playInterimAudio.toString());
             console.log(`Interim audio setting saved: ${playInterimAudio ? 'enabled' : 'disabled'}`);
         });
 
@@ -86,8 +81,7 @@ function initializeInterimAudioToggle() {
         if (savedPlayInterimAudio !== null) {
             playInterimAudio = savedPlayInterimAudio === 'true';
         } else {
-            playInterimAudio = true; // Default to enabled
-            localStorage.setItem('playInterimAudio', 'true');
+            setInterimAudioState(true, false);
         }
         console.log(`Interim audio fallback initialization: ${playInterimAudio ? 'enabled' : 'disabled'}`);
     }
@@ -125,4 +119,4 @@ function setInterimAudioState(enabled, updateUI = true) {
 // Expose functions via the namespace
 window.AudioProcessingControlsAgentic.initializeInterimAudioToggle = initializeInterimAudioToggle;
 window.AudioProcessingControlsAgentic.getInterimAudioState = getInterimAudioState;
-window.AudioProcessingControlsAgentic.setInterimAudioState = setInterimAudioState; 
+window.AudioProcessingControlsAgentic.setInterimAudioState = setInterimAudioState;

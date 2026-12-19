@@ -60,17 +60,6 @@ const CWView = {
             }
         }
         return;
-
-        if (!entryData) {
-            if (window.CacheUI) {
-                CacheUI.showToast('No cached data. Search within this entry to populate cache.', 'warning');
-            }
-            return;
-        }
-
-        if (window.CacheUI) {
-            CacheUI.displayCachedData(entryData, title);
-        }
     },
 
     /**

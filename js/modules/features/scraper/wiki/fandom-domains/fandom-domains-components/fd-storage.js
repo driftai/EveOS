@@ -26,11 +26,11 @@ const FandomDomainsStorage = {
      * Helper to save domains to storage
      * @param {Array} domains - List of domains to save
      */
-    saveDomains: function (domains) {
-        if (window.WikiManager) {
-            WikiManager.fandomDomains = domains;
-        }
-        localStorage.setItem('fandomDomains', JSON.stringify(domains));
+    saveDomains: async function (domains) {
+        const manager = window.WikiManager;
+        const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('fandomDomains', () => domains);
+        if (saved && manager && manager === window.WikiManager) manager.fandomDomains = domains;
+        return saved === true;
     }
 };
 

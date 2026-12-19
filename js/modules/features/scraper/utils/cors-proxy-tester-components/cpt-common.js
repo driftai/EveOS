@@ -10,17 +10,7 @@ const CPTCommon = {
      * @returns {string} Constructed proxy URL
      */
     constructProxyUrl: function (targetUrl, proxyBase) {
-        if (proxyBase.endsWith('?')) {
-            return `${proxyBase}${encodeURIComponent(targetUrl)}`;
-        } else if (proxyBase.includes('${url}')) {
-            return proxyBase.replace('${url}', encodeURIComponent(targetUrl));
-        } else if (proxyBase.includes('url=')) {
-            const urlParam = 'url=';
-            const urlParamIndex = proxyBase.indexOf(urlParam) + urlParam.length;
-            return proxyBase.slice(0, urlParamIndex) + encodeURIComponent(targetUrl) + proxyBase.slice(urlParamIndex);
-        } else {
-            return `${proxyBase}${proxyBase.endsWith('/') ? '' : '/'}${targetUrl}`;
-        }
+        return window.CPMUtils.constructProxyUrl(targetUrl, proxyBase);
     }
 };
 

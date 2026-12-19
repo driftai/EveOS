@@ -1,5 +1,6 @@
 /* Script Loader for EveOS */
 (function () {
+    window.__eveCoreStartupAdmissionRequired = true;
     const scripts = window.EveModuleManifest ? window.EveModuleManifest.scripts : [];
     const EXTERNAL_SCRIPT_LOAD_TIMEOUT_MS = 45000;
     const bootstrap = window.EveScriptLoaderBootstrap;
@@ -33,7 +34,6 @@
     const DEFERRED_LARGE_PACK_HOLD_MS = 45000;
     const DEFERRED_LARGE_PACK_BATCH_SIZE = 1, DEFERRED_LARGE_PACK_PAUSE_MS = 1500;
     let lastUserInteractionAt = Date.now();
-
     if (!window.EveModuleManifest) {
         console.error("EveOS Manifest not found! Scripts will not load.");
     }
@@ -97,7 +97,6 @@
             const s = document.createElement('script');
             let settled = false;
             let timeoutId = null;
-
             const cleanup = () => {
                 s.onload = null;
                 s.onerror = null;
@@ -194,7 +193,6 @@
         let pauseMs = DEFERRED_BATCH_PAUSE_MS;
         let phase = 'normal';
         const liveLinkCount = getDeferredLiveLinkCount();
-
         if (!window.__RUSH_DEFERRED_LOAD && liveLinkCount >= DEFERRED_LARGE_PACK_LINKS) {
             batchSize = DEFERRED_LARGE_PACK_BATCH_SIZE;
             pauseMs = DEFERRED_LARGE_PACK_PAUSE_MS;
@@ -267,7 +265,6 @@
 
     async function loadDeferredScriptsInBatches(deferredScripts) {
         if (!Array.isArray(deferredScripts) || !deferredScripts.length) return;
-
         window.__EVE_DEFERRED_SCRIPT_STATE = {
             total: deferredScripts.length,
             loaded: 0,
@@ -280,11 +277,9 @@
         };
 
         console.log(`Loading deferred scripts in background (${deferredScripts.length})...`);
-
         for (let i = 0; i < deferredScripts.length;) {
             await waitForQuietWindow();
             await waitForIdleTask();
-
             const plan = getDeferredBatchPlan();
             const batch = deferredScripts.slice(i, i + plan.batchSize);
             const batchStarted = nowMs();
@@ -296,7 +291,6 @@
             const results = await Promise.allSettled(batch.map((src) => loadScript(src)));
             const batchDuration = nowMs() - batchStarted;
             i += batch.length;
-
             results.forEach((result) => {
                 if (result.status === 'fulfilled') {
                     window.__EVE_DEFERRED_SCRIPT_STATE.loaded += 1;
@@ -355,6 +349,12 @@
                 console.log(`All scripts loaded in ${criticalMs}ms. Initializing...`);
             }
 
+            // Stop before UI initialization or hydration when recovery is held.
+            if (typeof window.EveCoreStartupAdmission !== 'function' || !await window.EveCoreStartupAdmission()) {
+                console.warn('[ScriptLoader] Core startup admission held; no deferred initialization.');
+                return;
+            }
+
             // Initialize Modals
             if (typeof initModals === 'function') initModals();
 
@@ -371,7 +371,7 @@
             attachGlobalBodyListeners();
 
             // Initialize Data
-            if (typeof loadData === 'function') await loadData();
+            if (typeof loadData !== 'function' || await loadData() !== true) return;
 
             const runDeferredLoad = async () => {
                 if (!hasDeferredScripts) {

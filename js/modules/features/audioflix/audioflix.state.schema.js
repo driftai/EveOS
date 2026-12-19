@@ -295,5 +295,50 @@ window.EveAudioflixStateSchema = window.EveAudioflixStateSchema || {};
         };
     };
 
+    // Preview only: exact destination ownership must not invoke the forgiving live journal.
+    // The source is reviewed JSON; reject unstable identity defaults rather than minting them.
+    ns.previewDestination = function previewDestination(raw, normalize) {
+        const journal = window.EveAudioflixHotkeyJournal;
+        if (!journal?.hasDestinationShape || !window.EveAudioflixGroupTree?.normalizeParents
+            || !window.EveAudioflixStateRecovery?.folderRegistry || !window.EveAudioflixSoundLabState?.normalize
+            || !window.EveAudioflixSoundLabConfig?.cleanConfig || !window.EveAudioflixSoundLabDrift?.cleanDrift) return null;
+        const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+        const stableId = value => typeof value?.id === 'string' && value.id.trim() === value.id && !!value.id;
+        const stamp = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+        const rows = (value, valid) => value === undefined || (Array.isArray(value) && value.every(valid));
+        const prompts = value => rows(value, item => stableId(item) && item.id.length <= 80);
+        const scene = value => object(value) && prompts(value.prompts);
+        try {
+            const serialized = JSON.stringify(raw, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('non-JSON destination');
+                return value;
+            });
+            const source = JSON.parse(serialized), lab = source?.soundLab;
+            if (!journal.hasDestinationShape(source) || !object(lab) || !prompts(lab.prompts)
+                || !rows(source.soundboard, item => stableId(item) && stamp(item.createdAt))
+                || !rows(source.music, item => stableId(item) && stamp(item.createdAt))
+                || !rows(source.ports, stableId)
+                || !rows(source.scopeBindings, item => stableId(item) && stamp(item.createdAt))
+                || !rows(lab.presets, item => stableId(item) && item.id.length <= 80 && stamp(item.createdAt) && stamp(item.updatedAt) && scene(item))
+                || (lab.sceneSlots?.a != null && !scene(lab.sceneSlots.a))
+                || (lab.sceneSlots?.b != null && !scene(lab.sceneSlots.b))) return null;
+            const first = normalize(source, true), second = normalize(JSON.parse(serialized), true);
+            if (!first || !second || JSON.stringify(first) !== JSON.stringify(second)) return null;
+            // A preview is a detached normalized proposal, not an assertion of losslessness or a write grant.
+            return JSON.parse(JSON.stringify(first));
+        } catch { return null; }
+    };
+
+    // Detached hotkey projection uses the owner's existing catalog cleaners.
+    ns.previewDatapackHotkeys = (raw, boundedItems, soundLimit) => {
+        const journal = window.EveAudioflixHotkeyJournal;
+        if (!journal?.projectDestination || !journal.hasDestinationShape(raw)) return null;
+        try {
+            const source = JSON.parse(JSON.stringify(raw));
+            return journal.projectDestination(source, boundedItems(source.soundboard, 'sound', soundLimit), boundedItems(source.music, 'music'));
+        } catch { return null; }
+    };
     ns.ready = true;
 })();

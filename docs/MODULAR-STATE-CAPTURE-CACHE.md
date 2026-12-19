@@ -38,6 +38,55 @@ The fast codec validates JSON without a whole-state replacer walk. Deep but
 native-valid snapshots use a native-validated/iterative compatibility path rather
 than silently becoming uncapturable.
 
+## Isolated Store representation for detached Constellation
+
+Existing capture and sync stay on v1. The explicit read-only
+`captureStateSections({ includeDetachedConstellation: true })` path delegates
+to the detached Constellation owner's non-repairing preview. This path produces
+Store metadata version 2 and a top-level `constellationDetachedChains` object;
+it does not establish native owner readiness or authorize selection.
+
+Legacy v1 omits this field. In v2 an explicit empty object remains represented,
+and neither an absent or malformed v2 field nor an unknown version is accepted.
+The version-aware transactional codec stores the section in
+`_meta/constellation-detached.json` alongside the existing Store version
+metadata. The staged file participates in exact readback, generation fencing
+and the existing rollback. Older writes cannot downgrade a represented root.
+Scoped writes carry the authoritative predecessor forward without exposing or
+accepting the field in scoped payloads. A full v2 HTTP load requires an explicit
+`X-Eve-Store-Representation: 2` request so an older client cannot partially apply
+content it cannot represent. Exact snapshot replacement remains v1-only for
+both source and destination. Native selection, adoption and terminal settlement
+remain held. Do not open a v2 root to an older server with independent filesystem
+write authority.
+
+### Quick Pins representation
+
+An explicit empty pins file keeps pins empty; legacy bookmark flags supply
+pins only when the owner file is absent. Valid bookmark, card and folder pin
+records round-trip through the Store without qualifying native adoption.
+Scoped writes refuse to create a newly missing or ambiguous folder-pin target,
+but can remove the folder and its pin together. An unchanged historical orphan
+can be retained without repairing it or silently retargeting it.
+
+The read-only native Connections preview requires an exact string entry ID in
+the selected bucket. Numeric or padded aliases do not establish a reference;
+mixed or ambiguous IDs are held for owner-reviewed migration. The preview
+does not rewrite legacy records.
+
+Detached bookmark evidence uses the existing raw owner layout and an exact
+fingerprint of a verified disposable Store copy. It neither normalizes legacy
+records nor resolves live pins. Bookmark target IDs are global: separate valid
+card, folder or workspace locations do not disambiguate a duplicate. A competing
+record with contradictory ancestry remains unresolved and is not discarded.
+An unsupported legacy layout withholds affirmative identity. A pin ID cannot
+supply a bookmark ID. This is an isolated observation, not authority to select,
+adopt, repair or settle a Store.
+Card and folder observations expose physical workspace, category and folder
+components separately, including supported empty cards and bookmark-free folders.
+A name containing the legacy delimiter can still describe a physical owner; this
+view does not decide whether the current Quick Pins key represents it.
+
 ## Verification and rollback
 
 `npm run --silent smoke:modular-state-sync` covers the existing bootstrap,

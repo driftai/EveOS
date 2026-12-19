@@ -20,10 +20,13 @@ These are shared, public, repository-wide development and verification rules for
 - Never force-push or delete `main`, a currently deployed revision, a diverged branch, or another agent's unexplained work. Do not rewrite production deployment history to create the appearance of a two-branch repository.
 - Cross-agent handoffs record exact source branch/SHA, completed work, protected live sessions and user data, do-not-redo scope, required tests, authorized local steps, deployment restrictions and the next safe cleanup step. A submitted receipt is not proof another agent consumed it.
 - Public source of truth: [docs index](../README.md), [repository layout](../REPOSITORY-LAYOUT.md), and the current branch's tests. Private ChatGPT Library or local agent instructions are supplementary and never copied into this public repository.
+- Before substantial implementation, consult the [native DEX advisory workflow](../../tools/dex/README.md#advisory-discovery-before-and-after-development) for the exact source snapshot. Review existing capabilities, consumers, tests, shared state and competing owners before editing. After changes, compare exact advisory snapshots when available and refresh affected evidence. Candidate relationships and hypothetical impacts require source review before consequential changes.
 
 ## Smoke-test output and quota policy
 
 EveOS inherits WatchFusion's output-efficient verification discipline.
+
+Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. Extend the [existing DEX evidence adapters](../../tools/dex/README.md#runtime-statement-evidence) when the test has a reproducible source and observation boundary.
 
 - Use [affected qualification](../EVEOS-QUALIFICATION-ENGINE-V3.md#scoped-development) for routine code changes. Preview it with `npm run --silent qualify:affected:timed -- --plan`. The default base is `HEAD` for local edits. Supply the pre-change commit via `--base` to include already committed work.
 - Scoped qualification starts with shared structural guardrails. They check asset hashes, smoke registration, coverage, and file-size limits. The full `test:guardrails` command retains Audioflix-specific checks, and pre-push selects those checks when the exact push range calls for them.
@@ -62,6 +65,8 @@ EveOS inherits WatchFusion's output-efficient verification discipline.
 - Never reduce coverage, skip a required test, suppress a meaningful warning, or weaken an assertion merely to save output/tokens.
 
 ## Agent execution efficiency
+
+- Discover the owning capability, registered tests, and reusable evidence before creating tooling. For repeated findings, establish the shared cause, qualify a common resolution, and keep the population and exceptions auditable. Preserve useful evidence in its existing owner so subsequent work can reuse it.
 
 - Distinguish requests to inspect or explain, requests to plan, and requests to execute. When the user authorizes a sufficiently specified action, carry it through and verify the outcome. Reuse the supplied plan and current evidence unless a new finding changes the work.
 - Apply destructive-action and publication safeguards to the exact operation. Reuse authorization that already covers it. When permanent cleanup is authorized, quarantine is an intermediate safeguard. Verify redundancy before purging, preserve unresolved unique data, and continue with independent targets that pass verification.
@@ -109,7 +114,7 @@ EveOS inherits WatchFusion's output-efficient verification discipline.
 - Eve is a model-independent coordinating agent; ChatGPT is her current brain, not a permanent identity dependency. Nova uses Codex, Iris uses Claude Code, Astro uses Gemini CLI. These are *visiting engineering agents*, not resident EveOS account profiles. Their working memory, provider configurations, overrides, transcripts, budgets, tokens and session state remain in their own private harness storage.
 - TLO (The Little One) is the **resident EveOS agent**. Only TLO's curated public identity, operating guidance, schemas and reproducible starter configuration may be tracked under `config/agents/tlo/`. Its real conversation history, editable user scopes, runtime state, grants and inference memory stay in the ignored local Agent Management/runtime stores.
 - `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` in the repository are portable public discovery pointers, not copies of the visiting agents' personal system prompts or internal memory. Never add personal usernames, host paths, room IDs, actual agent transcripts, browser profiles or auth material to public docs.
-- For all agents, read the [documentation index](../README.md); verify the active ref and live dependencies rather than treating a dated historical note as an instruction. Run the required qualification before publication. Do not merge/rebase/force-push without explicit authorization.
+- For all agents, read the [documentation index](../README.md); verify the active ref and live dependencies rather than treating a dated historical note as an instruction. Run the required qualification before publication. Do not merge/rebase/force-push without explicit authorization. Verify the current branch and exact SHA, preserve unrelated working state and live sessions, and report actual outcomes. Do not infer permissions or runtime health from a document.
 
 
 ## Public/private publication boundary

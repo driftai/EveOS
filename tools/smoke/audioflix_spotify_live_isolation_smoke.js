@@ -79,6 +79,7 @@ async function main() {
         const S = window.EveAudioflixState, sync = window.EveDataStore._modularSync;
         const capture = window.EveDataStore.CaptureModules.createCaptureCloneHelpers();
         window.EveDataStore.Store = { captureState: capture.captureState };
+        sync.inspectTransactionRecovery = async () => ({ ok: true, pending: null });
         const baseline = sync.captureStateHash();
         Object.assign(sync.state, { lastUploadedHash: baseline, lastSyncedLocalHash: baseline, remoteSignature: 'baseline' });
         S.addMusicGroup('Live fixture group');

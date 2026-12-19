@@ -64,6 +64,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     function deleteKnowledgeBucket(contextKey) {
+        if (window.__eveCoreStartupHold) return false;
         const normalizedContext = normalizeKnowledgeContextKey(contextKey);
         if (normalizedContext === '__global__') {
             KNOWLEDGE_STORAGE_KEYS.forEach((fieldKey) => {
@@ -99,6 +100,7 @@ window.EveDataStore = window.EveDataStore || {};
     }
 
     function saveKnowledgeBucket(contextKey, bucket) {
+        if (window.__eveCoreStartupHold) return false;
         const normalizedContext = normalizeKnowledgeContextKey(contextKey);
         const source = bucket && typeof bucket === 'object' ? bucket : {};
         if (normalizedContext === '__global__') {
@@ -159,7 +161,36 @@ window.EveDataStore = window.EveDataStore || {};
         }
     }
 
-    function applyKnowledgeState(knowledgeState, contexts = null) {
+    // Explicit IDB-only replacement of the wiki bucket, not a global/category
+    // restore or API-search migration. The immutable reviewed input supplies
+    // the complete prior bucket; omitted wiki fields are expected absent.
+    async function applyScopedKnowledgeReplacement(knowledgeState, context, before) {
+        const manager = window.StorageManager, runtime = window.EveStorageRuntime, db = window.IDBStore;
+        const wire = ns._nativeReservation?.strictWire;
+        const fields = Object.values(manager?.KEYS || {});
+        const valid = value => value && Object.getPrototypeOf(value) === Object.prototype;
+        const scopes = knowledgeState?.scopedStorage, bucket = scopes?.[context];
+        if (window.__eveCoreStartupHold || typeof wire !== 'function' || typeof db?.setKnowledgeBatch !== 'function'
+            || !/^[a-z0-9][a-z0-9_-]*$/.test(context) || ['global','constructor','prototype'].includes(context)
+            || fields.length !== 5 || !valid(knowledgeState) || Object.keys(knowledgeState).join() !== 'scopedStorage'
+            || !valid(scopes) || Object.keys(scopes).join() !== context || !valid(bucket) || !valid(before)
+            || [...Object.keys(bucket), ...Object.keys(before)].some(field=>!fields.includes(field))) return false;
+        try {
+            const rows = fields.map(field => {
+                const key = manager._getPrefixedKey(field,context);
+                return { key, intent:runtime.captureOrdinaryWriteIntent(key), before:Object.hasOwn(before,field) ? wire(before[field]) : null,
+                    ...(Object.hasOwn(bucket,field) ? {value:JSON.parse(wire(bucket[field]))} : {remove:true}) };
+            });
+            const current = () => window.IDBStore === db && window.StorageManager === manager && window.EveStorageRuntime === runtime
+                && rows.every(row=>runtime.isOrdinaryWriteIntentCurrent(row.intent,row.key));
+            return current() && await db.setKnowledgeBatch(rows) === true && current();
+        } catch { return false; }
+    }
+
+    function applyKnowledgeState(knowledgeState, contexts = null, review) {
+        if (review !== undefined) return review?.confirmed === true && typeof contexts === 'string'
+            ? applyScopedKnowledgeReplacement(knowledgeState, contexts, review.before) : Promise.resolve(false);
+        if (window.__eveCoreStartupHold) return false;
         if (!knowledgeState || typeof knowledgeState !== 'object') return;
 
         const incomingBuckets = knowledgeState.scopedStorage && typeof knowledgeState.scopedStorage === 'object'

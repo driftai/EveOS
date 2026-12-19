@@ -218,6 +218,8 @@ window.EveAudioflixStateMutations = window.EveAudioflixStateMutations || {};
         }
         return { addItem, setItemVolume, persistTracked, cancelPendingVolumes, registerFolder,
             durableProjection, durableSnapshot, finalizePendingVolumes,
+            // Active UI previews are not durable owner state. A completed no-op gesture still changes its epoch.
+            volumeWitness: () => [...pendingVolumes.values()].some(p => !p.invalid && p.phase === 'active') ? null : volumeGeneration,
             previewItemVolume: (type, id, value, gesture) => preview(type, id, value, false, undefined, gesture),
             commitItemVolume: (type, id, value, gesture) => commit(type, id, value, false, gesture),
             previewPortVolume: (id, value, original, gesture) => preview('sound', id, value, true, original, gesture),

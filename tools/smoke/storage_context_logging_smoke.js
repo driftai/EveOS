@@ -21,7 +21,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SOURCE = path.join(ROOT, 'js', 'modules', 'features', 'scraper', 'storage', 'storage-manager.js');
+const SOURCE = 'js/modules/features/scraper/storage/storage-manager.js';
 
 function assert(condition, message) {
     if (!condition) throw new Error('ASSERT FAILED: ' + message);
@@ -29,24 +29,208 @@ function assert(condition, message) {
 
 function loadManager() {
     const logs = [];
+    const persisted = new Map();
     const sandbox = {
         console: { log: (m) => logs.push(String(m)), warn() {}, error() {} },
-        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        localStorage: { getItem: key => persisted.get(key) ?? null,
+            setItem: (key,value) => persisted.set(key,String(value)), removeItem: key => persisted.delete(key) },
         CustomEvent: function () {},
         setTimeout, clearTimeout
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(SOURCE, 'utf8') + '\n;globalThis.__SM = StorageManager;', sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT,SOURCE),'utf8'),sandbox,{filename:SOURCE});
     // The module prints its own init line on load; only context lines are under test here.
     const contextLines = () => logs.filter((line) => line.includes('Context set to'));
     return {
-        manager: sandbox.__SM,
+        manager: sandbox.StorageManager,
+        sandbox,
         logs: { get length() { return contextLines().length; }, at: (i) => contextLines()[i] }
     };
 }
 
-function main() {
+async function verifyKnowledgeOwnership() {
+    const {manager,sandbox} = loadManager(), writes = [];
+    const key = 'global_wikiCacheStore';
+    const cache = sandbox.localStorage;
+    const active = new WeakMap();
+    const db = {
+        async set(name,value,options) { writes.push([name,value,options.ordinaryIntent]); return true; },
+        async remove(name,options) { writes.push([name,'remove',options.ordinaryIntent]); return true; }
+    };
+    sandbox.IDBStore = db;
+    sandbox.EveStorageRuntime = {
+        captureOrdinaryWriteIntent(name) {
+            const intent = {};
+            active.set(intent,{name,owner:sandbox.IDBStore});
+            return intent;
+        },
+        isOrdinaryWriteIntentCurrent(intent,name) {
+            const original = active.get(intent);
+            return original?.name===name && original.owner===sandbox.IDBStore;
+        },
+        withAcknowledgedLocalGuard(owner,task,intent,name) {
+            return owner===sandbox.IDBStore && this.isOrdinaryWriteIntentCurrent(intent,name) && task();
+        }
+    };
+    let resolve;
+    manager._waitForIndexedDb = () => new Promise(done => { resolve=done; });
+    const deferred = manager.saveHeavyData('wikiCacheStore',{old:true});
+    sandbox.IDBStore = {...db};
+    resolve(sandbox.IDBStore);
+    assert(await deferred===false && writes.length===0,'queued write cannot acquire a replacement owner');
+    const delayedRemoval = manager.deleteHeavyData('wikiCacheStore');
+    sandbox.IDBStore = db;
+    resolve(db);
+    assert(await delayedRemoval===false && writes.length===0,'queued removal cannot acquire a replacement owner');
+    manager._waitForIndexedDb = async () => db;
+    cache.setItem(key,'predecessor');
+    assert(await manager.saveHeavyData('wikiCacheStore',{current:true})===true && cache.getItem(key)===null,
+        'current owner commits and acknowledges the predecessor');
+    assert(active.get(writes[0][2])?.name===key,'durable save receives the original scoped intent');
+    cache.setItem(key,'predecessor');
+    assert(await manager.deleteHeavyData('wikiCacheStore')===true && cache.getItem(key)===null &&
+        active.get(writes[1][2])?.name===key,'current removal keeps the original scoped intent through settlement');
+    db.set = async () => { cache.setItem(key,'newer predecessor'); return true; };
+    assert(await manager.saveHeavyData('wikiCacheStore',{current:true})===false &&
+        cache.getItem(key)==='newer predecessor','acknowledgment cannot delete a changed mirror');
+}
+
+async function verifyLegacyWikiCallers() {
+    const {sandbox}=loadManager(), notices=[];
+    const root='js/modules/features/scraper/';
+    const load=source=>vm.runInContext(fs.readFileSync(path.join(ROOT,root,source),'utf8'),sandbox);
+    const save=(key,update)=>{
+        const prior=sandbox.localStorage.getItem(key);
+        const next=update(JSON.parse(prior));
+        if (next===undefined) return false;
+        sandbox.localStorage.setItem(key,JSON.stringify(next));
+        return true;
+    };
+    sandbox.confirm=()=>true;
+    sandbox.alert=message=>notices.push(message);
+    sandbox.WikiManager={fandomDomains:[],_notify:message=>notices.push(message)};
+    load('wiki/fandom-domains/fandom-domains-components/fd-storage.js');
+    load('wiki/wiki-cache-manager/wiki-cache-manager-components/wcm-storage.js');
+    load('core/emergency-fallbacks/components/ef-content.js');
+    sandbox.EmergencyFallbacksContent._ensureDirectAddWikiEntry();
+    sandbox.EveStorageRuntime={updateLegacyKnowledge:async ()=>false};
+    assert(!await sandbox.FandomDomainsStorage.saveDomains(['unsafe']) &&
+        sandbox.WikiManager.fandomDomains.length===0,'a refused domain save leaves the current list intact');
+    await sandbox.directAddWikiEntry('Fixture');
+    assert(notices.at(-1).includes('could not be saved') && sandbox.localStorage.getItem('wikiEntries')===null,
+        'an emergency add reports refusal and leaves storage untouched');
+    let acknowledge;
+    sandbox.EveStorageRuntime.updateLegacyKnowledge=(key,update)=>new Promise(resolve=>{
+        acknowledge=()=>resolve(save(key,update));
+    });
+    const removed=sandbox.WikiCacheManagerStorage.clearFandomCache('selected');
+    sandbox.localStorage.setItem('wikiDataStore','{"searchResults":{"selected":1,"keep":2}}');
+    assert(notices.length===1,'a deferred cache clear waits for durable acknowledgement');
+    acknowledge();
+    assert(await removed && notices.length===2 &&
+        sandbox.localStorage.getItem('wikiDataStore')==='{"searchResults":{"keep":2}}','cache clear keeps other domains');
+    const original=sandbox.WikiManager;
+    const pending=sandbox.FandomDomainsStorage.saveDomains(['fixture']);
+    sandbox.WikiManager={fandomDomains:[]};
+    acknowledge();
+    assert(await pending && sandbox.WikiManager.fandomDomains.length===0 && original.fandomDomains.length===0,
+        'a legacy acknowledgement cannot settle into a replacement WikiManager');
+}
+
+async function verifyImportAcknowledgement() {
+    const {sandbox,manager}=loadManager(), notices=[], delayed=[];
+    const pending=[];
+    let nextResult=false, reloads=0;
+    let reader;
+    sandbox.FileReader=class { constructor() { reader=this; } readAsText() {} };
+    sandbox.DMUtils={showToast:(_message,level)=>notices.push(level)};
+    sandbox.location={reload:()=>{ reloads++; }};
+    sandbox.setTimeout=task=>delayed.push(task);
+    sandbox.EveStorageRuntime={captureOrdinaryWriteIntent:key=>({key}),
+        isOrdinaryWriteIntentCurrent:(intent,key)=>intent?.key===key};
+    sandbox.IDBStore={setKnowledgeBatch:rows=>new Promise(resolve=>{
+        assert(rows.length===2 && rows.every(row=>row.intent.key===row.key),'both sections share one guarded batch');
+        pending.push(resolve);
+    })};
+    const source='js/modules/features/scraper/data/data-manager-components/dm-import.js';
+    vm.runInContext(fs.readFileSync(path.join(ROOT,source),'utf8'),sandbox);
+    const wire=JSON.stringify({wikiEntries:[],wikiCategories:['fixture']});
+    for (const expected of ['error','success']) {
+        sandbox.DMImport.importData({name:'fixture.json'});
+        const completion=reader.onload({target:{result:wire}});
+        assert(notices.at(-1)==='info' && !delayed.length,'import waits for Store acknowledgment');
+        pending.shift()(nextResult);
+        await completion;
+        assert(notices.at(-1)===expected,'import reports the actual acknowledgment');
+        if (!nextResult) assert(!delayed.length && !sandbox.wikiEntries,'held import neither changes UI nor reloads');
+        nextResult=true;
+    }
+    assert(delayed.length===1 && Array.isArray(sandbox.wikiEntries),'acknowledged import publishes once');
+    delayed[0]();
+    assert(reloads===1,'acknowledged import reloads once');
+}
+
+async function verifyCategoryResetScope() {
+    const { sandbox, manager } = loadManager(), notices = [], delayed = [];
+    const local = sandbox.localStorage;
+    for (const key of ['foo_wikiEntries','foo_bar_wikiEntries','foo_other','api_foo_apiSearchPrefs']) local.setItem(key,'predecessor');
+    sandbox.DMUtils = { showToast: (_message, type) => notices.push(type) };
+    sandbox.setTimeout = f => delayed.push(f);
+    let reloads = 0, confirm;
+    sandbox.location = { reload: () => { reloads++; } };
+    const src = 'js/modules/features/scraper/data/data-manager-components/dm-reset.js';
+    vm.runInContext(fs.readFileSync(path.join(ROOT,src),'utf8'),sandbox);
+    sandbox.DMReset._showConfirmDialog = (_title,_question,fn) => { confirm = fn; };
+    manager.setCategoryContext('foo');
+    sandbox.DMReset.clearData();
+    manager.setCategoryContext('foo_bar');
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'changed category prevents confirmed clear');
+    manager.setCategoryContext('foo');
+    sandbox.DMReset.clearData();
+    sandbox.__eveCoreStartupHold = true;
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'held reset has no effect');
+    sandbox.__eveCoreStartupHold = false;
+    let admitted = false;
+    sandbox.EveStorageRuntime = { withQueuedOrdinaryFallbackGuard: async task => admitted && task() };
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'managed owner refusal leaves local state intact');
+    admitted = true;
+    const guard = sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard;
+    let resume;
+    sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard = async task => {
+        await new Promise(resolve => { resume = resolve; });
+        return guard(task);
+    };
+    sandbox.DMReset.clearData();
+    const stale = confirm(); // Enter through the supported confirmation callback before queuing.
+    assert(typeof resume==='function','confirmed clear waits for the Store guard');
+    local.setItem('api_foo_apiSearchPrefs','newer preferences');
+    local.setItem('foo_wikiCacheStore','newly present');
+    resume();
+    await stale;
+    sandbox.EveStorageRuntime.withQueuedOrdinaryFallbackGuard = guard;
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries')==='predecessor'
+        && local.getItem('api_foo_apiSearchPrefs')==='newer preferences' && local.getItem('foo_wikiCacheStore')==='newly present',
+        'queued clear refuses changed and newly present own bytes before any deletion');
+    sandbox.DMReset.clearData();
+    const remove = local.removeItem;
+    local.removeItem = () => { throw new Error('controlled read-only storage'); };
+    await confirm();
+    assert(notices.at(-1)==='error' && !delayed.length && local.getItem('foo_wikiEntries'), 'refused clear never reports completion');
+    local.removeItem = remove;
+    await confirm();
+    assert(notices.at(-1)==='success' && delayed.length===1, 'successful local clear acknowledged');
+    assert(!local.getItem('foo_wikiEntries') && !local.getItem('api_foo_apiSearchPrefs')
+        && !local.getItem('foo_wikiCacheStore')
+        && local.getItem('foo_bar_wikiEntries') && local.getItem('foo_other'), 'exact scope protects overlapping categories and other storage');
+    delayed[0]();
+    assert(reloads===1,'successful clear reloads once');
+}
+
+async function main() {
     const { manager, logs } = loadManager();
 
     // ---- a real change is still reported; you must be able to see the context move ----
@@ -88,8 +272,11 @@ function main() {
     assert(manager._getPrefixedKey('wikiEntries') === 'global_wikiEntries',
         'a cleared context falls back to the global prefix rather than crashing');
 
-    console.log(`storage context logging OK — 400 push/pops logged 0 lines, real changes still logged`);
+    await verifyKnowledgeOwnership();
+    await verifyLegacyWikiCallers();
+    await verifyImportAcknowledgement();
+    await verifyCategoryResetScope();
     console.log('STORAGE_CONTEXT_LOGGING_SMOKE_OK');
 }
 
-main();
+main().catch(error=>{ console.error(error.message); process.exitCode=1; });

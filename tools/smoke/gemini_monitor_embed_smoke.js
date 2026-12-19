@@ -18,6 +18,7 @@ function isBenignConsoleError(entry) {
 async function main() {
     await runBrowserSmoke({
         name: 'gemini-monitor-embed',
+        isolateAudioFlixLoopback: true,
         viewport: { width: 1600, height: 1200 }
     }, async ({ page, events }) => {
         const pageErrors = events.pageErrors;

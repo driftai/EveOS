@@ -52,6 +52,13 @@ StorageManager._getPrefixedKey = function (key, contextOverride = null) {
     return `${normalized}_${key}`;
 };
 
+StorageManager.isManagedKnowledgeKey = function (physicalKey) {
+    const field = physicalKey.slice(physicalKey.lastIndexOf('_') + 1);
+    const fields = window.EveDataStore?.KNOWLEDGE_STORAGE_KEYS;
+    return fields ? fields.includes(field) : Object.values(StorageManager.KEYS).includes(field)
+        || field === 'apiSearchCachePool' || field === 'apiSearchPrefs';
+};
+
 StorageManager._emitCacheMutation = function (action, key, context = null, backend = 'localstorage') {
     if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
     const sourceKey = String(key || '').trim();
@@ -203,71 +210,71 @@ StorageManager.saveData = function (key, data, context = null) {
     }
 };
 
-/**
- * Save heavy data to IndexedDB asynchronously, falling back to localStorage.
- * Will wait briefly for IDBStore to become available if it hasn't loaded yet.
- */
-StorageManager.saveHeavyData = async function(key, data, context = null) {
-    // Wait for IDBStore deferred script if needed
+/** Wait briefly for the deferred IndexedDB wrapper. */
+StorageManager._waitForIndexedDb = async function () {
     if (!window.IDBStore) {
         await new Promise(function (resolve) {
-            var elapsed = 0;
-            var interval = 50;
-            var maxWait = 5000;
-            var timer = setInterval(function () {
-                elapsed += interval;
-                if (window.IDBStore || elapsed >= maxWait) {
+            let elapsed = 0;
+            const timer = setInterval(function () {
+                elapsed += 50;
+                if (window.IDBStore || elapsed >= 5000) {
                     clearInterval(timer);
                     resolve();
                 }
-            }, interval);
+            }, 50);
         });
     }
-
-    if (window.IDBStore) {
-        try {
-            const prefixedKey = this._getPrefixedKey(key, context);
-            await window.IDBStore.set(prefixedKey, data);
-            console.log(`StorageManager (IDB): Saved massive payload for [${key}]`);
-            // GC the old maxed out payload to free up the 5MB localStorage limit cleanly
-            try { localStorage.removeItem(prefixedKey); } catch(e) {}
-            this._emitCacheMutation('write', key, context, 'indexeddb');
-            return true;
-        } catch (e) {
-            console.warn(`StorageManager (IDB): Save failed for ${key}, falling back`, e);
-        }
-    }
-    return this.saveData(key, data, context);
+    return window.IDBStore;
 };
 
-/**
- * Load heavy data from IndexedDB asynchronously, falling back to localStorage.
- * Will wait briefly for IDBStore to become available if it hasn't loaded yet,
- * preventing a race condition where deferred scripts haven't initialized IDB
- * before the first cache read fires.
- */
-StorageManager.loadHeavyData = async function(key, defaultValue, context = null) {
-    // If IDBStore isn't available yet, wait briefly for deferred script to load.
-    // indexeddb-store.js sets window.IDBStore synchronously when its script runs,
-    // so this typically resolves in < 500ms after page load.
-    if (!window.IDBStore) {
-        await new Promise(function (resolve) {
-            var elapsed = 0;
-            var interval = 50;
-            var maxWait = 5000;
-            var timer = setInterval(function () {
-                elapsed += interval;
-                if (window.IDBStore || elapsed >= maxWait) {
-                    clearInterval(timer);
-                    resolve();
-                }
-            }, interval);
-        });
+// Managed knowledge writes keep the original owner through delayed startup,
+// the durable transaction, and settlement of the local predecessor.
+StorageManager._mutateHeavyData = async function(key, data, context, removal) {
+    context = context || this.categoryContext || 'global';
+    const prefixedKey = this._getPrefixedKey(key, context);
+    const managed = this.isManagedKnowledgeKey(prefixedKey);
+    const originalRuntime = window.EveStorageRuntime;
+    try {
+        const intent = managed ? originalRuntime?.captureOrdinaryWriteIntent?.(prefixedKey) : undefined;
+        if (managed && !intent) return false;
+        if (managed && !removal && data !== undefined) {
+            data = typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data));
+        }
+        const options = intent ? {ordinaryIntent:intent} : undefined;
+        const previous = localStorage.getItem(prefixedKey);
+        const db = await this._waitForIndexedDb();
+        const runtime = window.EveStorageRuntime;
+        if (managed && (runtime !== originalRuntime || !runtime.isOrdinaryWriteIntentCurrent(intent,prefixedKey))) return false;
+        if (!db) return await runtime?.withOrdinaryFallbackGuard?.(() => {
+            if (window.IDBStore || localStorage.getItem(prefixedKey) !== previous) return false;
+            return removal ? this.deleteData(key,context) : this.saveData(key,data,context);
+        },intent,prefixedKey) === true;
+        const committed = removal ? await db.remove(prefixedKey,options) : await db.set(prefixedKey,data,options);
+        if (committed !== true) return false;
+        return await runtime?.withAcknowledgedLocalGuard?.(db, () => {
+            if (localStorage.getItem(prefixedKey) !== previous) return false;
+            if (removal) return this.deleteData(key,context,{backend:'indexeddb'});
+            localStorage.removeItem(prefixedKey);
+            this._emitCacheMutation('write',key,context,'indexeddb');
+            return true;
+        },intent,prefixedKey) === true;
+    } catch (error) {
+        console.warn(`StorageManager (IDB): Save held for ${key}`, error);
+        return false;
     }
+};
 
-    if (window.IDBStore) {
+StorageManager.saveHeavyData = function(key,data,context = null) {
+    return this._mutateHeavyData(key,data,context,false);
+};
+
+/** Load heavy data, retaining the scoped context across deferred startup. */
+StorageManager.loadHeavyData = async function(key, defaultValue, context = null) {
+    context = context || this.categoryContext || 'global';
+    const db = await this._waitForIndexedDb();
+    if (db) {
         try {
-            const val = await window.IDBStore.get(this._getPrefixedKey(key, context));
+            const val = await db.get(this._getPrefixedKey(key, context));
             if (val !== undefined) return val;
         } catch (e) {
             console.warn(`StorageManager (IDB): Load failed for ${key}, falling back`, e);
@@ -284,16 +291,8 @@ StorageManager.saveDataAsync = StorageManager.saveHeavyData;
 /**
  * Delete heavy data from IndexedDB asynchronously
  */
-StorageManager.deleteHeavyData = async function(key) {
-    const prefixedKey = this._getPrefixedKey(key);
-    let backend = 'localstorage';
-    if (window.IDBStore) {
-        try {
-            await window.IDBStore.remove(prefixedKey);
-            backend = 'indexeddb';
-        } catch (e) {}
-    }
-    return this.deleteData(key, this.categoryContext, { backend: backend });
+StorageManager.deleteHeavyData = function(key) {
+    return this._mutateHeavyData(key,undefined,null,true);
 };
 
 /**
@@ -354,23 +353,28 @@ StorageManager.hasData = function (key) {
     return localStorage.getItem(prefixedKey) !== null;
 };
 
-StorageManager.clearAllData = function () {
-    // Only clear prefixed data if context is set
-    if (this.categoryContext) {
-        const prefix = this.categoryContext.toLowerCase().replace(/\s+/g, '_') + '_';
-        Object.keys(localStorage).forEach(key => {
-            if (key.startsWith(prefix)) {
-                localStorage.removeItem(key);
-            }
+StorageManager.clearAllData = async function () {
+    const context = this.categoryContext, runtime = window.EveStorageRuntime;
+    const current = () => !!context && this.categoryContext === context && window.StorageManager === this
+        && window.EveStorageRuntime === runtime && !window.__eveCoreStartupHold;
+    if (!current() || typeof runtime?.withQueuedOrdinaryFallbackGuard !== 'function') return false;
+    const fields = new Set([...Object.values(this.KEYS), 'apiSearchCachePool', 'apiSearchPrefs']);
+    try {
+        const keys = [...fields].flatMap(field => {
+            const key = this._getPrefixedKey(field, context);
+            return field === 'apiSearchCachePool' || field === 'apiSearchPrefs' ? [key, 'api_' + key] : [key];
         });
-        this._emitCacheMutation('clear-context', '*', this.categoryContext, 'localstorage');
-        console.log(`Cleared data for category: ${this.categoryContext}`);
-        return true;
+        const confirmed = keys.map(key => localStorage.getItem(key));
+        return await runtime.withQueuedOrdinaryFallbackGuard(() => {
+            if (!current() || keys.some((key,index) => localStorage.getItem(key) !== confirmed[index])) return false;
+            for (const key of keys) localStorage.removeItem(key);
+            this._emitCacheMutation('clear-context', '*', context, 'localstorage');
+            return true;
+        }) === true;
+    } catch (error) {
+        console.warn('StorageManager: Category local data clear did not complete.', error);
+        return false;
     }
-    
-    // Fallback: Clear nothing to be safe if no context
-    console.warn('StorageManager: clearAllData called without context, doing nothing for safety.');
-    return false;
 };
 
 // Wiki operations - delegate to SMWiki if available
@@ -408,22 +412,22 @@ StorageManager.loadWikiCategories = async function () {
 
 StorageManager.saveToDataStore = function (data) {
     if (window.SMWiki) return SMWiki.saveToDataStore(data);
-    return this.saveData(this.KEYS.WIKI_DATA_STORE, data, this.categoryContext);
+    return this.saveHeavyData(this.KEYS.WIKI_DATA_STORE, data, this.categoryContext);
 };
 
 StorageManager.loadFromDataStore = function () {
     if (window.SMWiki) return SMWiki.loadFromDataStore();
-    return this.loadData(this.KEYS.WIKI_DATA_STORE, {}, this.categoryContext);
+    return this.loadHeavyData(this.KEYS.WIKI_DATA_STORE, {}, this.categoryContext);
 };
 
 StorageManager.saveToCacheStore = function (data) {
     if (window.SMWiki) return SMWiki.saveToCacheStore(data);
-    return this.saveData(this.KEYS.WIKI_CACHE_STORE, data, this.categoryContext);
+    return this.saveHeavyData(this.KEYS.WIKI_CACHE_STORE, data, this.categoryContext);
 };
 
 StorageManager.loadFromCacheStore = function () {
     if (window.SMWiki) return SMWiki.loadFromCacheStore();
-    return this.loadData(this.KEYS.WIKI_CACHE_STORE, {}, this.categoryContext);
+    return this.loadHeavyData(this.KEYS.WIKI_CACHE_STORE, {}, this.categoryContext);
 };
 
 // Register

@@ -13,6 +13,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             ensure,
             fallbackWrite,
             fallbackWriteAsync,
+            captureWriteAuthority = fallbackWriteAsync?.captureWriteAuthority,
             span,
             touchDurability,
             persistTracked
@@ -24,11 +25,34 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
         let latestReason = 'audioflix';
         let generation = 0;
         let eligibleGeneration = -1;
+        let eligibleAuthority = null;
         let writtenGeneration = -1;
         let mirrorDirty = false;
         let coreDirty = false;
         let traceSequence = 0;
         const pendingReasons = new Map();
+        // Track complete async attempts, including pre-lock cooperative waits and superseded mirrors.
+        let activeAttempts = 0, attemptEpoch = 0;
+        const idleWitnesses = new WeakMap();
+        async function trackAttempt(work) {
+            activeAttempts++; attemptEpoch++;
+            try { return await work(); } finally { activeAttempts--; attemptEpoch++; }
+        }
+        function isIdle() { return activeAttempts === 0 && !hasPending(); }
+        function guardCurrent(guard) { try { return !guard || guard() === true; } catch { return false; } }
+        function captureIdleWitness(guard = () => true) {
+            if (!isIdle() || typeof guard !== 'function') return null;
+            const record = { generation, attemptEpoch, guard };
+            if (!guardCurrent(guard) || !matchesIdle(record)) return null;
+            const token = Object.freeze({});
+            idleWitnesses.set(token, record);
+            return token;
+        }
+        function matchesIdle(record) { return isIdle() && record.generation === generation && record.attemptEpoch === attemptEpoch; }
+        function isIdleWitnessCurrent(token) {
+            const record = idleWitnesses.get(token);
+            return !!record && matchesIdle(record) && guardCurrent(record.guard) && matchesIdle(record);
+        }
 
         const canSaveCore = () => typeof window.saveConfig === 'function';
         const traceEnabled = () => window.__soakDebug?.enabled === true;
@@ -51,14 +75,18 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             coreTimer = 0;
         }
 
-        async function replicateCore(reason, cooperative = false) {
-            const requestedGeneration = generation;
+        function replicateCore(reason, cooperative = false) {
+            return trackAttempt(() => replicateCoreAttempt(reason, cooperative));
+        }
+        async function replicateCoreAttempt(reason, cooperative = false) {
+            const requestedGeneration = generation, owner = eligibleAuthority;
             clearCoreTimer();
             if (cooperative) await (window.EveCooperativeWork?.yieldTask?.() || Promise.resolve());
             // Every waiter must reacquire the lock, then recheck the newest mirror.
             // A mutation or rejected mirror while waiting retires the older request.
             while (coreInFlight) await coreInFlight;
-            if (!canSaveCore() || requestedGeneration !== generation || eligibleGeneration !== generation) return null;
+            const current = () => guardCurrent(owner) && requestedGeneration === generation && eligibleGeneration === generation;
+            if (window.__eveCoreStartupHold || !canSaveCore() || !current()) return null;
             if (writtenGeneration === generation) return true;
             const capturedGeneration = generation;
             let release;
@@ -70,10 +98,11 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
                 const written = await Promise.resolve(window.saveConfig({
                     immediate: true,
                     ...(cooperative ? { cooperative: true,
-                        isCurrent: () => generation === capturedGeneration && eligibleGeneration === capturedGeneration } : {}),
+                        isCurrent: current } : {}),
                     source: reason || 'audioflix',
                     meta: { skipEditHistory: true }
                 }));
+                if (window.__eveCoreStartupHold || !guardCurrent(owner)) return false;
                 if (written === true) {
                     writtenGeneration = capturedGeneration;
                     if (generation === capturedGeneration) { coreDirty = false; mirrorDirty = false; }
@@ -95,7 +124,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
         }
 
         function scheduleCore(reason) {
-            if (!canSaveCore() || eligibleGeneration !== generation) return false;
+            if (window.__eveCoreStartupHold || !canSaveCore() || eligibleGeneration !== generation) return false;
 
             latestReason = reason || latestReason || 'audioflix';
             clearCoreTimer();
@@ -125,10 +154,15 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             return true;
         }
 
-        async function persist(reason, deferCore) {
+        function persist(reason, deferCore, owner) {
+            return trackAttempt(() => persistAttempt(reason, deferCore, owner));
+        }
+        async function persistAttempt(reason, deferCore, owner) {
             return persistTracked(async () => {
                 clearSaveTimer();
                 clearCoreTimer();
+                if (window.__eveCoreStartupHold || !guardCurrent(owner))
+                    return { written: false, reason: 'Recovery authority held' };
 
                 const traceThis = traceEnabled();
                 const started = traceThis ? traceClock() : 0;
@@ -137,9 +171,11 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
                 const state = ensure();
                 const mirrorStarted = traceThis ? traceClock() : 0;
                 let persisted = typeof fallbackWriteAsync === 'function'
-                    ? fallbackWriteAsync(state, { isCurrent: () => capturedGeneration === generation })
+                    ? fallbackWriteAsync(state, { waitForLegacyLease:true, isCurrent: () => guardCurrent(owner) && capturedGeneration === generation })
                     : fallbackWrite(state);
                 if (typeof persisted?.then === 'function') persisted = await persisted;
+                if (window.__eveCoreStartupHold || !guardCurrent(owner))
+                    return { state, written: false, reason: 'Recovery authority held' };
                 if (capturedGeneration !== generation) return { state, written: false, superseded: true,
                     reason: 'Persistence generation changed while the recovery copy was prepared.' };
                 const mirrorMs = traceThis ? Math.max(0, traceClock() - mirrorStarted) : 0;
@@ -148,6 +184,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
                 const mirrorWritten = persisted?.written === true;
                 const coreAllowed = persisted?.written !== false || persisted?.kind === 'storage';
                 eligibleGeneration = coreAllowed && capturedGeneration === generation ? capturedGeneration : -1;
+                eligibleAuthority = eligibleGeneration === capturedGeneration ? owner : null;
                 mirrorDirty = !mirrorWritten;
                 coreDirty = canSaveCore() && writtenGeneration !== generation;
 
@@ -170,6 +207,10 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
                     if (traceThis) coreMs = Math.max(0, traceClock() - coreStarted);
                 }
 
+                if (window.__eveCoreStartupHold || !guardCurrent(owner)) {
+                    mirrorDirty = true;
+                    return { state, written: false, reason: 'Recovery authority held' };
+                }
                 const written = mirrorWritten || coreWritten === true;
                 if (written) {
                     for (const [value, atGeneration] of capturedReasons) {
@@ -228,9 +269,10 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             // A prior timer must not capture this new state before its mirror is accepted.
             clearCoreTimer();
 
+            const owner = captureWriteAuthority?.();
             saveTimer = window.setTimeout(() => {
                 saveTimer = 0;
-                void persist(latestReason, true).then(result => {
+                void persist(latestReason, true, owner).then(result => {
                     if (result?.written !== true && result?.superseded !== true) reportDeferredFailure(result?.reason);
                 }, reportDeferredFailure);
             }, SAVE_DELAY_MS);
@@ -243,7 +285,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             generation += 1;
             mirrorDirty = true;
             coreDirty = canSaveCore();
-            return persist(reason || latestReason || 'audioflix', false);
+            return persist(reason || latestReason || 'audioflix', false, captureWriteAuthority?.());
         }
 
         function postponeCoreForActivity() {
@@ -275,6 +317,7 @@ window.EveAudioflixPersistenceScheduler = window.EveAudioflixPersistenceSchedule
             schedule,
             flush,
             hasPending,
+            captureIdleWitness, isIdleWitnessCurrent,
             hasUnmirrored: () => mirrorDirty || !!saveTimer
         });
     };

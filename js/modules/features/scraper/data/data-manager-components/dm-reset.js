@@ -8,23 +8,20 @@ const DMReset = {};
  * Clear all application data - uses custom confirm dialog
  */
 DMReset.clearData = function () {
+    const manager = window.StorageManager;
+    const category = manager?.categoryContext;
+    const current = () => !!category && window.StorageManager === manager
+        && manager.categoryContext === category && !window.__eveCoreStartupHold;
     this._showConfirmDialog(
-        'Clear All Data',
-        'Are you sure you want to clear ALL data? This includes domains, cached content, and settings. This cannot be undone.',
-        () => {
+        'Clear Local Category Data',
+        'Clear this category’s browser-local knowledge and cache entries? Other categories and stored database records are not cleared.',
+        async () => {
             try {
-                StorageManager.clearAllData();
-
-                // Reset global variables
-                window.wikiDomains = [];
-                window.fandomDomains = [];
-                window.wikiEntries = [];
-                window.wikiDataStore = { searchResults: {} };
-                window.wikiCacheStore = {};
-
-                if (window.DMUtils) DMUtils.showToast('All data cleared. Reloading...', 'success');
-
-                setTimeout(() => window.location.reload(), 1000);
+                if (!current() || await manager.clearAllData() !== true || !current()) {
+                    throw new Error('The selected category clear was not acknowledged.');
+                }
+                if (window.DMUtils) DMUtils.showToast('Local category data cleared. Reloading...', 'success');
+                setTimeout(() => { if (current()) window.location.reload(); }, 1000);
             } catch (e) {
                 console.error('Clear data failed:', e);
                 if (window.DMUtils) DMUtils.showToast('Failed to clear data: ' + e.message, 'error');

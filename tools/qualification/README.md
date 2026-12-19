@@ -2,6 +2,18 @@
 
 This directory contains **durable, tracked acceptance drivers**. Generated evidence belongs under ignored runtime storage (`data/runtime/smoke-results/`) and must never be copied back into Git.
 
+## Bounded timed qualification
+
+The existing timed runner accepts an optional `--wall-limit SECONDS`. That
+budget requests cancellation of only the runner's owned children and preserves
+completed results in its ordinary `report.json`. In-flight work without an
+outcome and work not scheduled are listed separately. The interrupted report
+is not release evidence; cleanup can finish after the budget. Omit the option
+to retain the default without a wall limit. `--slow-warning` only warns.
+Prior timing is optional and is read once per run. Invalid history is ignored;
+the same prior timing snapshot supplies progress estimates and the final report.
+It does not grant qualification or reuse credit.
+
 ## Deterministic repository gates
 
 Run these on every development installation before live provider qualification:
@@ -17,13 +29,17 @@ node tools/setup/eveos_verify.mjs
 
 The tracked bootstrap keeps the approval policy global, requires the exact branch and
 HEAD, uses only `workspace-write`, and never retries an unknown execution outcome.
-Its deterministic contract is part of `test:guardrails`:
+Its deterministic contract is part of `test:guardrails`.
+
+From the repository root:
 
 ```powershell
 npm run --silent smoke:codex-exec-bootstrap-contract
 ```
 
-The installed Windows CLI can be checked without model inference or mission dispatch:
+The installed Windows CLI can be checked without model inference or mission dispatch.
+
+From the repository root:
 
 ```powershell
 npm run --silent qualify:codex-exec-bootstrap-native
@@ -39,13 +55,7 @@ If an older workstation still contains Lane 3 `.mjs`/`.cjs` drivers under `data/
 node tools/setup/eveos_local_hygiene.mjs
 ```
 
-After pulling the tracked replacements, known promoted duplicates can be removed without deleting JSON/screenshots/log evidence:
-
-```powershell
-node tools/setup/eveos_local_hygiene.mjs --prune-promoted
-```
-
-Unknown scripts are only reported; promote or review them before deletion.
+For known legacy drivers, follow the [shared retirement procedure](../../docs/REPOSITORY-LAYOUT.md#retiring-known-promoted-drivers). The read-only audit above does not authorize removal.
 
 ## Audioflix Lane 3 live acceptance
 
@@ -126,10 +136,11 @@ pre-commit hook rejects files over 450 lines and growth beyond the 440-line
 headroom gate, alongside existing credential, runtime-asset and extension checks.
 The pre-push hook permits only one clean fast-forward update of
 `eve/nexus-machine-spaces` to a matching fetched origin SHA, then runs fresh shared
-guardrails and applicable feature checks for the exact push range. Broad or
-unclassified changes use full guardrails. A failing test
-or changing source blocks publication. Use `git fetch origin` and inspect
-remote drift rather than bypassing the hook. `main` remains protected.
+guardrails plus the applicable Spotify handoff and Audioflix mode checks for
+the exact push range. Broad or unclassified changes use full repository
+guardrails. Neither path replaces affected or full release qualification.
+A failing check or changing source blocks publication. Use `git fetch origin`
+and inspect remote drift rather than bypassing the hook. `main` remains protected.
 
 Use [affected qualification](../../docs/EVEOS-QUALIFICATION-ENGINE-V3.md#commit-push-and-chat-handoffs)
 before committing. Full release qualification is available through `npm run verify`.

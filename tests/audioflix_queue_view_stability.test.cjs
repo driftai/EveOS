@@ -6,6 +6,26 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
+// The early page owner runs before the internal controller. Do not also
+// enqueue a no-op re-evaluation from the later feature manifest.
+const queuePath = 'js/modules/features/audioflix/audioflix.audio.internal.queue.js';
+const controllerPath = 'js/modules/features/audioflix/audioflix.audio.internal.js';
+const html = fs.readFileSync(path.join(ROOT, 'EveOS.html'), 'utf8');
+const declaredScripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)]
+    .map(match => match[1].split('?')[0]);
+assert.equal(declaredScripts.filter(file => file === queuePath).length, 1);
+assert.ok(declaredScripts.indexOf(controllerPath) > declaredScripts.indexOf(queuePath));
+const manifestWindow = {};
+const manifestParts = declaredScripts.filter(file => file.startsWith('js/config/manifest/scripts.parts/'));
+assert.ok(manifestParts.includes('js/config/manifest/scripts.parts/03-feature-modules.js'));
+for (const part of manifestParts) {
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, part), 'utf8'), { window: manifestWindow });
+}
+assert.ok(manifestWindow.EveModuleManifestScriptChunks.every(chunk =>
+    chunk.every(src => src.split('?')[0] !== queuePath)),
+    'the early Queue View owner must not be enqueued again by the registered manifest parts');
+
+
 const source = fs.readFileSync(
     path.join(ROOT, 'js/modules/features/audioflix/audioflix.queue.completion.js'),
     'utf8'
@@ -87,7 +107,23 @@ assert.equal(delegatedQueueJumpDispatches.length, 1,
     'one delegated queue-jump click must dispatch exactly one onJump call');
 assert.match(internalSource, /stage\.addEventListener\('click'/,
     'queue-jump activation must remain delegated from the stable player stage');
-assert.match(internalSource, /data-url-player-action="queue-jump"/,
-    'Up Next rows must remain actionable queue-jump buttons');
+const queueRendererSource = fs.readFileSync(path.join(ROOT, queuePath), 'utf8');
+assert.match(internalSource, /EveAudioflixInternalQueue\.create\(ensureStage\)/,
+    'the controller must use the early queue renderer');
+const rendererWindow = {};
+vm.runInNewContext(queueRendererSource, { window: rendererWindow });
+const queueList = { innerHTML: '', childNodes: [] };
+const button = { setAttribute() {}, toggleAttribute() {} };
+const stage = { hidden: false, classList: { contains: () => false },
+    querySelector: selector => selector === '.audioflix-provider-queue-list' ? queueList : button,
+    querySelectorAll: () => [] };
+rendererWindow.EveAudioflixInternalQueue.create(() => stage)
+    .setQueue([{ id: 'a', title: 'Alpha' }, { id: 'b', title: 'Beta' }], 1);
+assert.equal([...queueList.innerHTML.matchAll(/<button\b[^>]*data-url-player-action="queue-jump"/g)].length, 2,
+    'two queue entries must render exactly two queue-jump buttons');
+for (const index of [0, 1]) {
+    assert.ok(queueList.innerHTML.includes(`<button type="button" data-url-player-action="queue-jump" data-queue-index="${index}">`),
+        `Up Next row ${index} must remain an actionable queue-jump button`);
+}
 
 console.log('AUDIOFLIX_QUEUE_VIEW_STABILITY_OK renders=6 redundantSyncsSuppressed=true stableNode=true singleJumpDispatch=true');

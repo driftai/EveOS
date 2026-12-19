@@ -74,20 +74,23 @@ The score estimates conversion consistency and plausibility; it is not metric-de
 
 ## Quick Start
 
-### Windows launcher
+### Inside WatchFusion
 
-Double-click `VoxelVision.bat`, then choose the launch option.
+Choose the **VoxelVision** source tab in WatchFusion. The WatchFusion server mounts the engine at `/voxelvision/`; this integrated mode does not need a separate VoxelVision server.
 
-### Command line
+### Standalone Windows launcher
 
-From the `Side-Builds` repository:
+From the bundled `voxelvision` directory, double-click `VoxelVision.bat` and choose the standalone launch option.
+
+### Standalone command line
+
+From the repository root:
 
 ```powershell
-cd VoxelVision
-npm start
+npm --prefix tools/WatchFusion/voxelvision run start
 ```
 
-Open [http://127.0.0.1:9095](http://127.0.0.1:9095).
+With the default standalone port, open [http://127.0.0.1:9095](http://127.0.0.1:9095).
 
 The repository has no npm package-install step. A recent Node.js runtime and a current Chromium-based browser are recommended. WebGPU provides the intended accelerated path; compatible WASM fallbacks remain available.
 
@@ -142,14 +145,18 @@ Before publishing changes, run the public-release and verification checks descri
 
 ## Verification
 
+From the repository root:
+
 ```powershell
-npm run verify
+npm --prefix tools/WatchFusion/voxelvision run verify
 ```
 
-Successful verification prints one summary line. Full passing detail is opt-in:
+Successful verification prints one summary line. Use the verbose command instead when you need full passing detail.
+
+From the repository root:
 
 ```powershell
-npm run verify:verbose
+npm --prefix tools/WatchFusion/voxelvision run verify:verbose
 ```
 
 The verification runner checks syntax and focused smoke suites for model profiles, depth stability, aspect handling, adaptive quality/FPS behavior, durable cache reuse and resume, fusion, foreground recovery, scoring, feedback reports, YouTube selection, and public-release hygiene.

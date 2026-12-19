@@ -12,6 +12,19 @@
 (function () {
     'use strict';
 
+    function queueWikiStore(key, value) {
+        const manager = window.StorageManager;
+        const runtime = window.EveStorageRuntime;
+        const save = typeof manager?.saveHeavyData === 'function'
+            ? manager.saveHeavyData(key,value)
+            : runtime?.updateLegacyKnowledge?.(key,() => value);
+        if (!save) return false;
+        save.then(saved => {
+            if (!saved) console.warn('CacheCore: Wiki store save held:',key);
+        },error => console.warn('CacheCore: Wiki store save failed:',key,error));
+        return true;
+    }
+
     if (!window.CacheCore) {
         const CacheCore = {
             version: '1.1.0-facade',
@@ -40,9 +53,10 @@
                             if (store) Object.assign(this.wikiDataStore, store);
                             if (!this.wikiDataStore.searchResults) this.wikiDataStore.searchResults = {};
                             console.log(`CacheCore: Async wiki data [${context}] loaded from IDB.`);
-                            if (window.WikiManager) {
-                                WikiManager.refreshCacheStores();
-                                if (typeof WikiManager.renderFandomDomainList === 'function') WikiManager.renderFandomDomainList();
+                            const manager = window.WikiManager;
+                            if (typeof manager?.refreshCacheStores === 'function') {
+                                manager.refreshCacheStores();
+                                if (typeof manager.renderFandomDomainList === 'function') manager.renderFandomDomainList();
                             }
                         });
                         loadPromises.push(dataPromise);
@@ -51,9 +65,10 @@
                         const cachePromise = StorageManager.loadHeavyData('wikiCacheStore', {}, context).then(store => {
                             if (store) Object.assign(this.wikiCacheStore, store);
                             console.log(`CacheCore: Async wiki cache [${context}] loaded from IDB.`);
-                            if (window.WikiManager) {
-                                WikiManager.refreshCacheStores();
-                                if (typeof WikiManager.renderWikiEntryList === 'function') WikiManager.renderWikiEntryList();
+                            const manager = window.WikiManager;
+                            if (typeof manager?.refreshCacheStores === 'function') {
+                                manager.refreshCacheStores();
+                                if (typeof manager.renderWikiEntryList === 'function') manager.renderWikiEntryList();
                             }
                         });
                         loadPromises.push(cachePromise);
@@ -217,40 +232,14 @@
              * Save the Wiki Data Store to localStorage
              */
             saveWikiDataStore: function () {
-                if (window.StorageManager) {
-                    if (typeof StorageManager.saveHeavyData === 'function') {
-                        StorageManager.saveHeavyData('wikiDataStore', this.wikiDataStore).catch(e => console.warn('CacheCore: Async heavy wiki data save failed', e));
-                        return true;
-                    }
-                    return StorageManager.saveData('wikiDataStore', this.wikiDataStore);
-                }
-                try {
-                    localStorage.setItem('wikiDataStore', JSON.stringify(this.wikiDataStore));
-                    return true;
-                } catch (e) {
-                    console.error('Error saving wikiDataStore:', e);
-                    return false;
-                }
+                return queueWikiStore('wikiDataStore',this.wikiDataStore);
             },
 
             /**
              * Save the Wiki Cache Store to localStorage
              */
             saveWikiCacheStore: function () {
-                if (window.StorageManager) {
-                    if (typeof StorageManager.saveHeavyData === 'function') {
-                        StorageManager.saveHeavyData('wikiCacheStore', this.wikiCacheStore).catch(e => console.warn('CacheCore: Async heavy wiki save failed', e));
-                        return true;
-                    }
-                    return StorageManager.saveData('wikiCacheStore', this.wikiCacheStore);
-                }
-                try {
-                    localStorage.setItem('wikiCacheStore', JSON.stringify(this.wikiCacheStore));
-                    return true;
-                } catch (e) {
-                    console.error('Error saving wikiCacheStore:', e);
-                    return false;
-                }
+                return queueWikiStore('wikiCacheStore',this.wikiCacheStore);
             },
 
             /**

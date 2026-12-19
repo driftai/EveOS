@@ -112,6 +112,7 @@ async function main() {
                 throw new Error(`Unexpected request: ${url}`);
             };
         });
+        await page.addScriptTag({ path: path.join(ROOT,'js/modules/core/utils.js') });
         for (const file of [
             'world-book.client.js', 'world-book.detach.js', 'world-book.notes.client.js',
             'world-book.notes.lifecycle.js', 'world-book.notes.backup.js', 'world-book.notes.editor-tools.js',
@@ -126,6 +127,30 @@ async function main() {
         expect(!await page.evaluate(() => window.__smoke.worldRunning), 'Visible Stop World Book button did not stop World Book');
 
         await page.locator('[data-world-book-view="notes"]').click();
+        const handoff = await page.evaluate(() => {
+            const writes = [], editor = document.querySelector('[data-world-book-notes]');
+            const write = label => ({saveText:(key,text) => { writes.push([label,key,text]); return true; }});
+            const realTimer = window.setTimeout;
+            let delayed;
+            window.setTimeout = (task,ms,...args) => {
+                if (ms===220) { delayed = task; return 0; }
+                return realTimer(task,ms,...args);
+            };
+            try {
+                window.EveCoreStorage = write('original');
+                editor.value = 'old request';
+                editor.dispatchEvent(new Event('input',{bubbles:true}));
+                window.EveCoreStorage = write('replacement');
+                delayed();
+                editor.value = 'fresh request';
+                editor.dispatchEvent(new Event('input',{bubbles:true}));
+                delayed();
+                return writes;
+            } finally { window.setTimeout = realTimer; delete window.EveCoreStorage; }
+        });
+        expect(JSON.stringify(handoff)===JSON.stringify([['replacement','eveV22Notes','fresh request']]),
+            'A debounced scratchpad write adopted a replacement owner');
+
         // The two file-backed Notes tabs are user-initiated workspaces. They should start their
         // independent Notes service themselves instead of looking dead until another button is found.
         await page.locator('button[data-eve-notes-mode="files"]').click();

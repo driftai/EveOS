@@ -1,111 +1,48 @@
-"""Execute one ordinary qualification gate and preserve its owned evidence."""
+"""Resource-aware qualification execution shared by all timed profiles."""
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import hashlib
-from pathlib import Path
-from uuid import uuid4
-
-ROOT = Path(__file__).resolve().parents[2]
+from io import BufferedReader, RawIOBase, TextIOWrapper
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
-import time
+import sys
 import threading
+import time
+from uuid import uuid4
 
 if __package__:
-    from .eveos_named_unittest import optional_unittest_result_type, seal_named_unittest_artifact
-    from .eveos_qualification_owned_reports import bind_named_result, child_environment, named_command_evidence, owned_reports
+    from .eveos_qualification_manifest import parse_qualification_json
+    from .eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+    from .eveos_qualification_owned_reports import _dex_parser_issue, bind_named_result, named_command_evidence
 else:
-    from eveos_named_unittest import optional_unittest_result_type, seal_named_unittest_artifact
-    from eveos_qualification_owned_reports import bind_named_result, child_environment, named_command_evidence, owned_reports
+    from eveos_qualification_manifest import parse_qualification_json
+    from eveos_named_unittest import LOGICAL_ARGV, optional_unittest_result_type, seal_named_unittest_artifact
+    from eveos_qualification_owned_reports import _dex_parser_issue, bind_named_result, named_command_evidence
 
+ROOT = Path(__file__).resolve().parents[2]
+PRINT_LOCK = threading.Lock()
+DEX_DISCOVERY_ARGS = LOGICAL_ARGV[1:]
+LEGACY_DEX_DISCOVERY_ARGS = ('-B', '-m', 'unittest', 'discover', '-s', 'tools/dex', '-q')
+WALL_EXPIRED = 'wall budget expired'
+NESTED_REPORT_MAX_BYTES = 2 * 1024 * 1024
 RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
 TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
 
+def clock(seconds):
+    seconds = max(0, round(seconds))
+    return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'
 
-def nested_reports(directory):
-    return owned_reports(ROOT,directory)
-
-
-def run_gate(spec, evidence, *, registry, quiet=False, fresh_nested=False, heartbeat=15, slow_warning=3600):
-    return execute_gate(ROOT, spec, evidence, registry=registry, say=print, clock=str, quiet=quiet,
-                        fresh_nested=fresh_nested, heartbeat=heartbeat, slow_warning=slow_warning)
-
-
-def execute_gate(root, spec, evidence, *, registry, say, clock, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
-    label, argv = spec['label'], spec['argv']
-    started, cpu_before = time.monotonic(), os.times()
-    env, directory = child_environment(root, evidence, label, fresh_nested)
-    issue, named_witness = named_command_evidence(root, label, argv, env)
-    if issue:
-        return dict(gate=label, status='HELD', seconds=0, exitCode=None, reason=issue,
-                    execution='not-executed', resources=spec.get('resources', []),
-                    category=spec.get('category'), dependencies=spec.get('dependsOn', []))
-    npm_script = None
-    if Path(argv[0]).stem.casefold()=='npm' and 'run' in argv:
-        npm_script = next((argument for argument in argv[argv.index('run')+1:] if not argument.startswith('-')),None)
-    fast = None
-    if (label=='fast' and list(argv)==['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
-            and fresh_nested and env.get('EVEOS_REQUIRE_FRESH_SMOKES')=='1'
-            and not any(v for k,v in env.items() if k.upper() in
-                        ('NODE_OPTIONS','NODE_PATH','NPM_CONFIG_SCRIPT_SHELL','NPM_CONFIG_NODE_OPTIONS'))):
-        run = evidence.name + ':' + str(uuid4())
-        env['EVEOS_EVENT_BUS_OWNED_RUN'] = run
-        for key in list(env):
-            if key.upper() in ('GIT_PAGER','GIT_PYTHON_GIT_EXECUTABLE','GIT_PYTHON_REFRESH'):
-                env.pop(key)
-        fast = dict(logicalArgv=list(argv),freshSmokes=True,ownedRun=run)
-    dest = evidence / f'{label}.log'; last_notice, warned = started, False
-    if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
-    with dest.open('wb') as log:
+def say(*values):
+    line = ' '.join(map(str, values))
+    with PRINT_LOCK:
         try:
-            process = subprocess.Popen(argv, cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                                       shell=False, stdin=subprocess.DEVNULL,
-                                       env=env)
-        except OSError as error:
-            log.write((str(error)+'\n').encode('utf-8', 'replace'))
-            return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
-                    'reason': str(error), 'log': str(dest.relative_to(root)), 'execution': 'executed'}
-        registry.add(process)
-        try:
-            while process.poll() is None:
-                if registry.stopped:
-                    return dict(gate=label,status='INTERRUPTED',execution='interrupted',
-                                exitCode=None,seconds=round(time.monotonic()-started,2))
-                time.sleep(.4); now = time.monotonic()
-                if not quiet and now-last_notice >= heartbeat:
-                    estimate = float(spec.get('estimateSeconds') or 0)
-                    say('IN_PROGRESS', label, 'elapsed', clock(now-started), 'remaining_estimate',
-                        clock(max(0, estimate-(now-started))) if estimate else 'UNKNOWN')
-                    last_notice = now
-                if now-started > slow_warning and not warned:
-                    say('LONG_RUNNING_GATE', label, clock(now-started)); warned = True
-            exit_code = process.wait()
-        finally: registry.discard(process)
-    ended, cpu_after = time.monotonic(), os.times()
-    raw = dest.read_bytes(); text = raw.decode('utf-8', errors='replace')
-    status = 'PASS' if exit_code == 0 else 'FAIL'
-    cases = []
-    result = {'gate': label, 'status': status, 'seconds': round(ended-started, 2),
-              'resources': spec.get('resources', []), 'category': spec.get('category'),
-              'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
-              'log': str(dest.relative_to(root)), 'cpuSeconds': round(
-                  (cpu_after.children_user+cpu_after.children_system)-
-                  (cpu_before.children_user+cpu_before.children_system), 3),
-              'retryMentions': len(RETRY.findall(text)), 'timeoutMentions': len(TIMEOUT.findall(text)),
-              'nestedReports': owned_reports(root, directory, cases=cases if fast else None), 'logSha256': hashlib.sha256(raw).hexdigest()}
-    result['qualificationNpmScript'] = npm_script
-    if fast:
-        result['commandEvidence'] = fast
-        if cases:
-            result['nestedCaseReports'] = cases
-    bind_named_result(result, directory, named_witness)
-    if not quiet or result['status'] != 'PASS': say(result['status'], label, 'time', clock(ended-started), 'log', result['log'])
-    if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(text.splitlines()[-24:]))
-    return result
-
-
-WALL_EXPIRED = 'wall budget expired'
-
+            print(line, flush=True)
+        except UnicodeEncodeError as error:
+            escaped = line.encode(error.encoding, 'backslashreplace').decode(error.encoding)
+            print(escaped, flush=True)
 
 class ResourceCoordinator:
     def __init__(self): self.active = {}
@@ -160,6 +97,238 @@ class ProcessRegistry:
         return [p.pid for p in processes if self.terminate(p) is False]
 
 
+def _event_bus_case_report(data, filename):
+    """Validate this smoke's actual assertion rows, not quiet-child timing or browser coverage."""
+    if (not re.fullmatch(r'scraper-event-bus-boot-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json', filename)
+            or data.get('name') != 'scraper-event-bus-boot'):
+        return False
+    cases, status, ok = data.get('cases'), data.get('status'), data.get('ok')
+    active = data.get('activeFallback')
+    order = ('normal', 'emergency')
+    if (not isinstance(cases, list) or len(cases) > 2 or type(ok) is not bool
+            or 'activeFallback' not in data or active not in (None, *order[max(0,len(cases)-1):len(cases)+1])):
+        return False
+    for fallback, case in zip(order, cases):
+        if (not isinstance(case, dict) or set(case) != {'fallback','preservedListeners','aliases','errors'}
+                or case['fallback'] != fallback or case['preservedListeners'] is not True
+                or case['aliases'] is not True or type(case['errors']) is not int or case['errors'] != 0):
+            return False
+    if status == 'PASS':
+        return ok and len(cases) == 2 and active is None and 'error' not in data
+    if status == 'FAIL':
+        return not ok and isinstance(data.get('error'), str) and bool(data['error'])
+    return status == 'INCOMPLETE' and not ok and 'error' not in data and len(cases) < 2
+
+
+def nested_reports(directory, *, case_reports=None):
+    # The gate owns this directory. Shared standalone latest.json is not evidence of membership.
+    reports, directory = [], directory.absolute()
+    try:
+        paths = sorted(directory.glob('*.json')) if directory.resolve() == directory else []
+    except (OSError, RuntimeError):
+        return reports
+    for path in paths[:64]:
+        try:
+            if path.is_symlink() or path.resolve().parent != directory or not path.is_file():
+                continue
+            # Derive the summary and digest from the same bounded bytes.
+            with path.open('rb') as stream:
+                raw = stream.read(NESTED_REPORT_MAX_BYTES + 1)
+            if len(raw) > NESTED_REPORT_MAX_BYTES:
+                continue
+            data = parse_qualification_json(raw.decode('utf-8'))
+            rows = data.get('results') if isinstance(data, dict) else None
+            if (isinstance(rows, list) and data.get('schema') == 'eveos.quiet-child-suite.v1'
+                    and all(isinstance(row, dict) and isinstance(row.get('id'), str)
+                            and type(row.get('seconds')) in (int, float) for row in rows)):
+                reports.append({'path': str(path.relative_to(ROOT)), 'name': data.get('name'),
+                                'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(),
+                                'totalSeconds': data.get('totalSeconds'), 'results': rows})
+            elif (case_reports is not None and isinstance(data, dict)
+                  and data.get('schema') == 'eveos.scraper-event-bus-cases.v1'
+                  and _event_bus_case_report(data, path.name)):
+                case_reports.append({'path': str(path.relative_to(ROOT)), 'bytes': len(raw),
+                                     'sha256': hashlib.sha256(raw).hexdigest(),
+                                     **{key: data[key] for key in ('schema','name','status','ok','activeFallback','cases')}})
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return reports
+
+
+def dex_parser_issue(label, python, environment, *, witness=None):
+    return _dex_parser_issue(ROOT, label, python, environment, witness=witness)
+
+
+class _GateLogBytes(RawIOBase):
+    """Bind the same raw bytes consumed by the existing gate-log parser."""
+    def __init__(self, stream):
+        super().__init__()
+        self.stream, self.digest = stream, hashlib.sha256()
+
+    def readable(self):
+        return True
+
+    def readinto(self, data):
+        size = self.stream.readinto(data)
+        if size:
+            self.digest.update(memoryview(data)[:size])
+        return size
+
+
+def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
+    label, argv = spec['label'], list(spec['argv'])
+    environment = os.environ.copy()
+    owned_nested = (evidence / f'{label}.child-reports').absolute()
+    environment['EVEOS_TIMED_CHILD_REPORT_DIR'] = str(owned_nested)
+    named_command = label == 'dex-contracts' and argv == [sys.executable, *DEX_DISCOVERY_ARGS]
+    owned_names = False
+    if spec.get('ownedBrowser'):
+        for key in list(environment):
+            if key.upper() in ('NODE_OPTIONS','NODE_PATH'):
+                environment.pop(key)
+    parser_witness = {}
+    if named_command:
+        issue, parser_witness = named_command_evidence(ROOT, label, argv, environment)
+    else:
+        issue = dex_parser_issue(label,argv[0],environment,witness=parser_witness)
+    if issue:
+        say('HELD',label,issue)
+        return dict(gate=label,status='HELD',reason=issue,seconds=0,execution='not-executed',
+                    exitCode=None,resources=spec.get('resources',[]),category=spec.get('category'),
+                    dependencies=spec.get('dependsOn',[]))
+    observation_policy = ROOT/'tools/dex/qualification_observations.json'
+    fixtures = parse_qualification_json(observation_policy.read_bytes())['fixtures'] if observation_policy.is_file() else {}
+    if named_command:
+        try:
+            owned_nested.mkdir(exist_ok=False)
+            if owned_nested.resolve() != owned_nested:
+                raise OSError('redirected child report directory')
+            owned_names = True
+        except OSError:
+            environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
+    registered = {name:row for name,row in fixtures.items() if row['gate']==label}
+    expected_markers = {row['marker'] for row in registered.values()}
+    expected_captures = {name for name,row in registered.items() if row.get('collector')}
+    npm_script = None
+    if Path(argv[0]).stem.casefold()=='npm' and 'run' in argv:
+        npm_script = next((argument for argument in argv[argv.index('run')+1:] if not argument.startswith('-')),None)
+    if fresh_nested:
+        environment['EVEOS_REQUIRE_FRESH_SMOKES']='1'
+    environment.pop('EVEOS_EVENT_BUS_OWNED_RUN', None)
+    fast_witness = None
+    if (label == 'fast' and argv == ['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
+            and fresh_nested and environment.get('EVEOS_REQUIRE_FRESH_SMOKES') == '1'
+            and not any(value for key,value in environment.items() if key.upper() in
+                        ('NODE_OPTIONS','NODE_PATH','NPM_CONFIG_SCRIPT_SHELL','NPM_CONFIG_NODE_OPTIONS'))):
+        try:
+            owned_nested.mkdir(exist_ok=False)
+            if owned_nested.resolve() != owned_nested:
+                raise OSError('redirected child report directory')
+            run_id = evidence.name + ':' + str(uuid4())
+            environment['EVEOS_EVENT_BUS_OWNED_RUN'] = run_id
+            # Only inert inherited Git presentation/GitPython settings; retain all source overrides.
+            for key in list(environment):
+                if key.upper() in ('GIT_PAGER','GIT_PYTHON_GIT_EXECUTABLE','GIT_PYTHON_REFRESH'): environment.pop(key)
+            fast_witness = dict(logicalArgv=argv, freshSmokes=True, ownedRun=run_id)
+        except OSError:
+            environment.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
+    root = environment.pop('EVEOS_DEX_CAPTURE_DIR',None)
+    if root and expected_captures:
+        capture_root=Path(root).resolve(strict=True)
+        if not capture_root.is_dir() or ROOT==capture_root or ROOT in capture_root.parents:
+            raise ValueError('Use an external qualification capture directory')
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]*',label):
+            raise ValueError('Invalid qualification capture gate name')
+        capture_path=capture_root/label
+        capture_path.mkdir(exist_ok=False)
+        environment['EVEOS_DEX_CAPTURE_DIR']=str(capture_path)
+    started = time.monotonic()
+    dest = evidence / f'{label}.log'; last_notice, warned = started, False
+    if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
+    with dest.open('xb') as log:
+        try:
+            process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                       shell=False, stdin=subprocess.DEVNULL,
+                                       env=environment)
+        except OSError as error:
+            log.write((str(error)+'\n').encode('utf-8', 'replace'))
+            return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
+                    'reason': str(error), 'log': str(dest.relative_to(ROOT)), 'execution': 'not-executed',
+                    'resources': spec.get('resources', []), 'category': spec.get('category'),
+                    'dependencies': spec.get('dependsOn', [])}
+        registry.add(process)
+        launched_at = time.monotonic()
+        try:
+            while not registry.stopped:
+                try:
+                    exit_code = process.wait(timeout=min(heartbeat, slow_warning, .5))
+                    break
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    if not quiet and now-last_notice >= heartbeat:
+                        estimate = float(spec.get('estimateSeconds') or 0)
+                        say('IN_PROGRESS', label, 'elapsed', clock(now-started), 'remaining_estimate',
+                            clock(max(0, estimate-(now-started))) if estimate else 'UNKNOWN')
+                        last_notice = now
+                    if now-started > slow_warning and not warned:
+                        say('LONG_RUNNING_GATE', label, clock(now-started))
+                        warned = True
+        finally:
+            registry.discard(process)
+    ended = time.monotonic()
+    if registry.stopped:
+        return dict(gate=label,status='INTERRUPTED',seconds=round(ended-started,4),execution='interrupted',
+                    exitCode=None,log=str(dest.relative_to(ROOT)))
+    retries = timeouts = 0
+    qualification_observations, captures = set(), set()
+    tail = deque(maxlen=24)
+    with dest.open('rb', buffering=0) as raw:
+        witnessed = _GateLogBytes(raw)
+        with TextIOWrapper(BufferedReader(witnessed), encoding='utf-8', errors='replace') as log:
+            for line in log:
+                retries += len(RETRY.findall(line))
+                timeouts += len(TIMEOUT.findall(line))
+                tail.append(line.rstrip())
+                marker = re.match(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)',line)
+                if marker and marker[0] in expected_markers:
+                    qualification_observations.add(marker[0])
+                captured = re.fullmatch(r'DEX_QUALIFICATION_CAPTURE ([a-z0-9-]{2,64}) ([0-9a-f]{64})',line.rstrip('\r\n'))
+                if captured and captured[1] in expected_captures:
+                    captures.add(captured.groups())
+    status = 'PASS' if exit_code == 0 else 'FAIL'
+    case_reports = []
+    result = {'gate': label, 'status': status, 'seconds': round(ended-started, 4),
+              'resources': spec.get('resources', []), 'category': spec.get('category'),
+              'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
+              'log': str(dest.relative_to(ROOT)), 'logSha256': witnessed.digest.hexdigest(), 'cpuSeconds': None,
+              'phaseSeconds': {'processLaunch': round(launched_at-started, 4),
+                               'processExecution': round(ended-launched_at, 4)},
+              'retryMentions': retries, 'timeoutMentions': timeouts,
+              'nestedReports': nested_reports(owned_nested, case_reports=case_reports),
+              'qualificationObservationMarkers': sorted(qualification_observations),
+              'qualificationNpmScript': npm_script,
+              'qualificationCaptures': [dict(fixture=fixture,sha256=digest) for fixture,digest in sorted(captures)],
+              'evidenceCollectionSeconds': round(time.monotonic()-ended, 4)}
+    if case_reports:
+        result['nestedCaseReports'] = case_reports
+    if fast_witness is not None:
+        result['commandEvidence'] = fast_witness
+    if label=='guardrails' and argv==['npm.cmd' if os.name=='nt' else 'npm','run','--silent','test:guardrails:shared']:
+        result['commandEvidence']={'logicalArgv':argv}
+    if label == 'dex-contracts' and parser_witness and (named_command or
+            argv == [sys.executable, *LEGACY_DEX_DISCOVERY_ARGS]):
+        result['commandEvidence']=dict(logicalArgv=['python',*argv[1:]],**parser_witness)
+        if named_command:
+            if not owned_names and status == 'PASS':
+                result.update(status='HELD', reason='Named DEX output directory not owned.')
+            elif owned_names:
+                bind_named_result(result, owned_nested, result['commandEvidence'])
+            status = result['status']
+    if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
+    if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(tail))
+    return result
+
+
 def validate_gate_graph(gates):
     by_id = {item['label']: item for item in gates}
     if len(by_id) != len(gates): raise ValueError('duplicate gate label')
@@ -176,8 +345,8 @@ def validate_gate_graph(gates):
                 if indegree[name] == 0: ready.append(name)
     if visited != len(gates): raise ValueError('qualification dependency cycle detected')
 
-def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner,
-            quiet=False, stop_on_failure=True, wall_deadline=None, say=print):
+def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate,
+            quiet=False, stop_on_failure=True, wall_deadline=None):
     validate_gate_graph(gates)
     previous_times = {item.get('gate'): item.get('seconds') for item in (previous or {}).get('gates', [])}
     for item in gates:

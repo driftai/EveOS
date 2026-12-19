@@ -67,6 +67,11 @@ function assert(condition, message) {
   runScript('js/modules/features/modular-state-sync/modular-state-sync.api.context.transport.js');
   runScript('js/modules/features/modular-state-sync/modular-state-sync.api.context.js');
   const api = context.window.EveDataStore._modularSync;
+  api.isHttpContext = () => true;
+  const selection = await api.previewReviewedSelectionAudioflix({
+    confirmed: true, id: 'a'.repeat(32), generation: `v3:${'b'.repeat(64)}:1:${'c'.repeat(64)}`
+  });
+  assert(selection.ok === false, 'reviewed selection stays held without its lease service');
   const result = await api.sendContextToGemini('full', 30);
 
   assert(result.ok && result.sent, 'large context should still report sent');

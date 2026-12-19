@@ -288,7 +288,7 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
             const folderDiagnostic = folderDiagnostics.getBookmarkFolderDiagnostic(folderIntegrityCache, path.workspaceId, path.categoryName, folderId);
             const identifierMeta = buildBookmarkIdentifierMeta(link.identifiers, identifierMap);
             const relatedUrls = toArray(link.relatedUrls).map(function (entry) {
-                return text(entry?.url || entry, '');
+                return text(entry && typeof entry === 'object' ? entry.url : entry, '');
             }).filter(Boolean);
             const entityLink = createEntityLink({
                 type: 'bookmark',

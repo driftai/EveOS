@@ -102,6 +102,7 @@ def narration_metadata(document_dir: Path) -> dict:
     return payload
 
 
+@reader_library_access
 def list_narration_documents() -> list[dict]:
     if not NARRATION_DOCUMENTS_DIR.exists():
         return []
@@ -119,6 +120,7 @@ def list_narration_documents() -> list[dict]:
     return records
 
 
+@reader_library_access
 def get_narration_document(document_id: str, include_text: bool = True) -> dict:
     document_dir = narration_document_dir(document_id)
     record = narration_metadata(document_dir)
@@ -130,6 +132,7 @@ def get_narration_document(document_id: str, include_text: bool = True) -> dict:
     return record
 
 
+@reader_library_access
 def save_narration_document(title: str, text: str, source_path: Path | None = None, format_name: str = "text") -> dict:
     clean_text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not clean_text:
@@ -163,6 +166,7 @@ def save_narration_document(title: str, text: str, source_path: Path | None = No
         raise
 
 
+@reader_library_access
 def delete_narration_document(document_id: str) -> dict:
     document_dir = narration_document_dir(document_id)
     record = narration_metadata(document_dir)

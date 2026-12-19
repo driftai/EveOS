@@ -20,6 +20,7 @@ window.EveQuickPins = window.EveQuickPins || {};
     const PERSIST_FALLBACK_DELAY_MS = 180;
     let persistFlushHandle = null;
     let persistFlushScheduled = false;
+    let terminalPersistenceEpoch = 0;
 
 function buildPinRecord(record, fallbackOrder = 0) {
 
@@ -160,6 +161,7 @@ function buildPinRecord(record, fallbackOrder = 0) {
 
 
     function flushPinPersistence() {
+        terminalPersistenceEpoch++;
 
         clearPersistFlushHandle();
 
@@ -185,6 +187,7 @@ function buildPinRecord(record, fallbackOrder = 0) {
 
 
     function schedulePinPersistence() {
+        terminalPersistenceEpoch++;
 
         persistFlushScheduled = true;
 
@@ -300,7 +303,15 @@ function buildPinRecord(record, fallbackOrder = 0) {
 
     
 
+    function captureTerminalPinsQuiet() {
+        const epoch = terminalPersistenceEpoch;
+        const current = () => window.EveQuickPins === ns && ns._core === core && !persistFlushScheduled
+            && persistFlushHandle === null && terminalPersistenceEpoch === epoch;
+        return current() ? current : null;
+    }
+
     Object.assign(core, {
+        captureTerminalPinsQuiet,
         buildPinRecord,
         normalizePins,
         clearLegacyBookmarkPinnedFlags,

@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -113,16 +114,38 @@ async function runIndexedDbScenario(browser) {
     ]);
 
     const beforeReload = await page.evaluate(async () => {
+        const staleNote = window.EveNotesStorage.captureWriter();
+        EveStorageRuntime.retireOrdinaryWriteIntents();
+        if (await staleNote('Retired writer contents') || await IDBStore.get('core_eveV22Notes') !== 'IDB notes payload')
+            throw Error('A deferred Notes writer acquired a new token after retirement');
         const snapshotSaved = await window.EveChronosEngine.captureSnapshot();
         const idbKeys = await window.IDBStore.keys();
+        const localSnapshotCount = Object.keys(localStorage).filter(key => key.startsWith('eveos_pulse_snapshot_')).length;
+        const dbPrefix = 'core_eveos_pulse_snapshot_', localPrefix = 'eveos_pulse_snapshot_';
+        const durable = { timestamp:101, links:[{id:'durable'}] }, incoming = { timestamp:101, links:[{id:'legacy'}] };
+        const identical = { timestamp:102, links:[{id:'identical'}] };
+        if (!await IDBStore.set(dbPrefix+101,durable) || !await IDBStore.set(dbPrefix+102,identical))
+            throw Error('Could not seed Chronos conflict controls');
+        localStorage.setItem(localPrefix+101,JSON.stringify(incoming));
+        localStorage.setItem(localPrefix+102,JSON.stringify(identical));
+        const snapshots = await EveChronosEngine.getSnapshots(), collision = snapshots.find(row => row.time===101);
+        const conflictPreserved = collision?.retainedLegacyKey===localPrefix+101 &&
+            JSON.stringify(await IDBStore.get(dbPrefix+101))===JSON.stringify(durable) &&
+            localStorage.getItem(localPrefix+101)===JSON.stringify(incoming);
+        const equalCopySettled = localStorage.getItem(localPrefix+102)===null &&
+            JSON.stringify(await IDBStore.get(dbPrefix+102))===JSON.stringify(identical);
+        const ambiguousRestoreRefused = !await EveChronosEngine.restoreSnapshot(101);
+        if (!conflictPreserved || !equalCopySettled || !ambiguousRestoreRefused)
+            throw Error('Chronos did not preserve differing inputs and settle the exact matching copy');
         return {
+            chronos: { conflictPreserved, equalCopySettled, ambiguousRestoreRefused },
             storageStatus: window.EveCoreStorage.getStatus(),
             idbKeys: idbKeys.filter((key) => String(key || '').startsWith('core_')).sort(),
             legacyLinksPresent: localStorage.getItem('eveV22Data') !== null,
             legacyConfigPresent: localStorage.getItem('eveV22Config') !== null,
             themeBootPresent: localStorage.getItem('eveV22ThemeBoot') !== null,
             snapshotSaved,
-            localSnapshotCount: Object.keys(localStorage).filter((key) => key.startsWith('eveos_pulse_snapshot_')).length
+            localSnapshotCount
         };
     });
 
@@ -226,6 +249,127 @@ async function runFallbackScenario(browser) {
     return { beforeReload, afterReload };
 }
 
+async function runLateAcknowledgementScenario(browser, kind) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const origin = 'http://127.0.0.1:49137';
+    try {
+        await context.route('**/*', route => route.request().url() === origin + '/'
+            ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Storage acknowledgement fixture</title>' })
+            : route.abort());
+        const setup = async () => {
+            const page = await context.newPage();
+            await page.goto(origin + '/');
+            for (const name of ['indexeddb-store.js','storage.runtime.shared.js','storage.runtime.backend.js','storage.runtime.io.js']) {
+                await page.addScriptTag({ path: path.join(REPO_ROOT, 'js/modules/core', name) });
+            }
+            await page.evaluate(() => window.IDBStore.init().then(() => null));
+            return page;
+        };
+        const writer = await setup(), peer = await setup();
+        const direct = kind === 'json' ? await exerciseDirectFallback(writer, peer) : null;
+        await writer.evaluate(type => {
+            localStorage.setItem('fixture-legacy', 'retain original alias');
+            localStorage.setItem('fixture-mirror', 'retain original mirror');
+            const db = window.IDBStore, set = db.set;
+            const release = new Promise(resolve => { window.releaseAcknowledgement = resolve; });
+            db.set = async function (key, value, options) {
+                const result = await set.call(this, key, value, options);
+                if (key === 'core_fixture-write') {
+                    window.fixtureCommitted = result;
+                    await release;
+                }
+                return result;
+            };
+            const store = window.EveCoreStorage;
+            window.fixtureCompletion = type === 'json'
+                ? store.saveJson('fixture-write',{value:'accepted-before-hold'},
+                    { cleanupLocalKeys:['fixture-legacy'],mirrorLocalKey:'fixture-mirror',mirrorValue:{stale:true} })
+                : store.saveText('fixture-write','accepted-before-hold',{localFallbackKey:'fixture-legacy'});
+        },kind);
+        await writer.waitForFunction(() => window.fixtureCommitted === true);
+        await peer.evaluate(() => navigator.locks.request('eve.modular.selection-resolution.v1', {mode:'exclusive'}, async () => {
+            // Synthetic terminal marker in this disposable origin. The full
+            // selection fixture separately qualifies the real promotion path.
+            const db = await window.IDBStore.init();
+            await new Promise((resolve,reject) => {
+                const tx = db.transaction('keyval','readwrite');
+                tx.oncomplete = resolve;
+                tx.onabort = () => reject(tx.error);
+                tx.objectStore('keyval').add({ fixture:true },'eve.modular.selection.terminal.v1');
+            });
+        }));
+        const theme = await peer.evaluate(async () => {
+            localStorage.setItem('eveV22ThemeBoot','original theme mirror');
+            const result = await window.EveCoreStorage.syncThemeBootConfig({theme:'dark'});
+            return [result,localStorage.getItem('eveV22ThemeBoot')];
+        });
+        assert.deepEqual(theme,[false,'original theme mirror']);
+        const result = await writer.evaluate(async () => {
+            window.releaseAcknowledgement();
+            return {
+                acknowledgement: await window.fixtureCompletion,
+                value: await window.IDBStore.get('core_fixture-write'),
+                alias: localStorage.getItem('fixture-legacy'),
+                mirror: localStorage.getItem('fixture-mirror'),
+                reason: window.__eveCoreStartupHold?.reason
+            };
+        });
+        assert.deepEqual(result.value,kind === 'json' ? {value:'accepted-before-hold'} : 'accepted-before-hold');
+        assert.equal(result.acknowledgement,false);
+        assert.equal(result.alias,'retain original alias');
+        assert.equal(result.mirror,'retain original mirror');
+        assert.equal(result.reason,'terminal-epoch-requires-admission');
+        return { preserved:true, persistedBeforeHold:true, direct };
+    } finally {
+        await context.close();
+    }
+}
+
+async function exerciseDirectFallback(page, peer) {
+    await page.evaluate(() => {
+        window.EveLibrary = { State: {
+            getAllLibraries: () => ({ Start: { entries: [] } }), setAllLibraries() {}
+        } };
+        // Reproduce a partial module load with the backend guard available.
+        window.fixtureCoreStorage = window.EveCoreStorage;
+        window.EveCoreStorage = null;
+        window.EveStorageRuntime.coreStorage = null;
+    });
+    for (const file of ['core/storage.js','features/library/library-storage.js',
+        'features/library/library-connections-components/lc-state.js']) {
+        await page.addScriptTag({path:path.join(REPO_ROOT,'js/modules',file)});
+    }
+    const save = name => page.evaluate(async name => {
+        const library = window.EveLibrary;
+        return [
+            await persistConfigCapture(null,{userName:name}),
+            await library.Storage.saveLibrary({skipBackup:true}),
+            await library.ConnectionsCore.setAll([{linkId:name}],{immediate:true})
+        ];
+    }, name);
+    const snapshot = () => page.evaluate(() => ['eveV22Config','eveLibraryData','eveLibraryConnections']
+        .map(key => localStorage.getItem(key)));
+    assert.deepEqual(await save('before selection'),[true,true,true]);
+    const before = await snapshot();
+    await peer.evaluate(() => new Promise(resolve => {
+        window.directLockDone = navigator.locks.request('eve.modular.selection-resolution.v1',{mode:'exclusive'}, () => {
+            return new Promise(release => { window.releaseDirectLock = release; resolve(); });
+        });
+    }));
+    try {
+        assert.deepEqual(await save('while selection owns lock'),[false,false,false]);
+        assert.deepEqual(await snapshot(),before);
+    } finally {
+        await peer.evaluate(async () => { window.releaseDirectLock(); await window.directLockDone; });
+    }
+    assert.deepEqual(await save('after selection releases lock'),[true,true,true]);
+    await page.evaluate(() => {
+        window.EveCoreStorage = window.fixtureCoreStorage;
+        window.EveStorageRuntime.coreStorage = window.fixtureCoreStorage;
+    });
+    return { config:true, library:true, connections:true };
+}
+
 async function main() {
     const browser = await chromium.launch({ headless: true });
     try {
@@ -269,9 +413,13 @@ async function main() {
             throw new Error(`Expected localStorage fallback state to restore after reload: ${JSON.stringify(fallbackScenario.afterReload)}`);
         }
 
+        for (const kind of ['json','text']) {
+            evidence.phase = 'late-' + kind + '-acknowledgement';
+            evidence.scenarios[evidence.phase] = await runLateAcknowledgementScenario(browser, kind);
+        }
         evidence.ok = true;
         evidence.phase = 'complete';
-        console.log('CORE_STORAGE_BACKEND_SMOKE_OK 2/2');
+        console.log('CORE_STORAGE_BACKEND_SMOKE_OK 4/4');
     } finally {
         await browser.close();
     }

@@ -38,6 +38,27 @@
         return `${SNAPSHOT_IDB_PREFIX}${Number(timestamp || 0)}`;
     }
 
+    function captureOwner() {
+        const db = window.IDBStore, runtime = window.EveStorageRuntime;
+        const capture = runtime?.captureOrdinaryWriteIntent;
+        return { db, runtime, capture, intent: capture?.call(runtime, SNAPSHOT_IDB_PREFIX) };
+    }
+
+    function ownerCurrent(owner) {
+        return !window.__eveCoreStartupHold && owner.db === window.IDBStore &&
+            owner.runtime === window.EveStorageRuntime && (typeof owner.capture !== 'function' ||
+                owner.runtime.isOrdinaryWriteIntentCurrent?.(owner.intent, SNAPSHOT_IDB_PREFIX) === true);
+    }
+
+    function saveSnapshot(owner, key, state) {
+        if (!ownerCurrent(owner) || !owner.db?.setIf) return false;
+        const wire = JSON.stringify(state);
+        return owner.db.setIf(key, state, previous => ownerCurrent(owner) &&
+            (previous === undefined || JSON.stringify(previous) === wire),
+            { requireSelectionAdmission: typeof owner.db.inspectSelectionStartup === 'function' ||
+                window.__eveCoreAdmissionObserved === true });
+    }
+
     async function canUseIndexedDb() {
         if (window.EveCoreStorage && typeof window.EveCoreStorage.canUseIndexedDb === 'function') {
             return await window.EveCoreStorage.canUseIndexedDb();
@@ -86,13 +107,13 @@
             .sort((a, b) => b.time - a.time);
     }
 
-    async function migrateLegacySnapshots() {
+    async function migrateLegacySnapshots(owner = captureOwner()) {
         if (legacyMigrationPromise) {
             return await legacyMigrationPromise;
         }
 
         legacyMigrationPromise = (async function () {
-            if (!await canUseIndexedDb()) {
+            if (!ownerCurrent(owner) || !await canUseIndexedDb() || !ownerCurrent(owner)) {
                 return false;
             }
 
@@ -101,19 +122,32 @@
                 return true;
             }
 
+            let complete = true;
             for (const snapshot of legacySnapshots) {
                 try {
                     const raw = localStorage.getItem(snapshot.key);
                     if (!raw) continue;
-                    const parsed = JSON.parse(raw);
-                    await window.IDBStore.set(snapshotIdbKey(snapshot.time), parsed);
-                    localStorage.removeItem(snapshot.key);
+                    const parsed = JSON.parse(raw), key = snapshotIdbKey(snapshot.time);
+                    const wire = JSON.stringify(parsed), {db,runtime} = owner;
+                    if (await saveSnapshot(owner,key,parsed) !== true) {
+                        complete = false;
+                        continue;
+                    }
+                    const settled = await runtime?.withAcknowledgedLocalGuard?.(db, async () => {
+                        if (!ownerCurrent(owner) || JSON.stringify(await db.get(key)) !== wire ||
+                            !ownerCurrent(owner) || localStorage.getItem(snapshot.key) !== raw) return false;
+                        localStorage.removeItem(snapshot.key);
+                        return true;
+                    });
+                    if (settled !== true) complete = false;
                 } catch (error) {
+                    complete = false;
                     console.warn(`[Chronos] Failed to migrate legacy snapshot ${snapshot.key}:`, error);
                 }
             }
 
-            await pruneSnapshots();
+            if (!complete) return false;
+            await pruneSnapshots(owner);
             debugLog(`[Chronos] Migrated ${legacySnapshots.length} legacy snapshots to IndexedDB.`);
             return true;
         })().finally(() => {
@@ -123,41 +157,33 @@
         return await legacyMigrationPromise;
     }
 
-    async function pruneSnapshots() {
-        if (await canUseIndexedDb()) {
-            try {
-                const keys = await getIndexedDbSnapshotMetadata();
-                if (keys.length > MAX_SNAPSHOTS) {
-                    for (let i = MAX_SNAPSHOTS; i < keys.length; i++) {
-                        await window.IDBStore.remove(keys[i].key);
-                        debugLog(`[Chronos] Pruned IndexedDB snapshot: ${keys[i].key}`);
-                    }
-                }
-                return;
-            } catch (error) {
-                console.error('[Chronos] Error pruning IndexedDB snapshots:', error);
-            }
-        }
-
+    async function pruneSnapshots(owner) {
+        if (!ownerCurrent(owner) || !await canUseIndexedDb() || !ownerCurrent(owner)) return false;
         try {
-            const keys = collectLegacySnapshotMetadata();
-            if (keys.length > MAX_SNAPSHOTS) {
-                for (let i = MAX_SNAPSHOTS; i < keys.length; i++) {
-                    localStorage.removeItem(keys[i].key);
-                    debugLog(`[Chronos] Pruned legacy snapshot: ${keys[i].key}`);
+            const keys = await getIndexedDbSnapshotMetadata();
+            let complete = true;
+            for (let i = MAX_SNAPSHOTS; i < keys.length; i++) {
+                if (!ownerCurrent(owner)) return false;
+                if (localStorage.getItem(SNAPSHOT_KEY_PREFIX + keys[i].time) !== null) continue;
+                if (await owner.db.remove(keys[i].key) !== true) {
+                    complete = false;
+                    continue;
                 }
+                debugLog(`[Chronos] Pruned IndexedDB snapshot: ${keys[i].key}`);
             }
+            return complete;
         } catch (error) {
-            console.error('[Chronos] Error pruning legacy snapshots:', error);
+            console.error('[Chronos] Error pruning IndexedDB snapshots:', error);
+            return false;
         }
     }
 
-    async function captureSnapshot() {
+    async function captureSnapshot(owner = captureOwner()) {
         const timestamp = Date.now();
         const liveLinks = typeof window.getLiveLinks === 'function'
             ? window.getLiveLinks()
             : (window.links || []);
-        let state = {
+        const liveState = {
             timestamp: timestamp,
             links: liveLinks,
             config: window.config || {},
@@ -165,8 +191,11 @@
         };
 
         try {
-            await migrateLegacySnapshots();
+            if (!ownerCurrent(owner)) return false;
+            const state = JSON.parse(JSON.stringify(liveState));
+            const migrated = await migrateLegacySnapshots(owner);
 
+            if (!ownerCurrent(owner)) return false;
             if (!await canUseIndexedDb()) {
                 if (!snapshotFallbackWarned) {
                     snapshotFallbackWarned = true;
@@ -175,9 +204,8 @@
                 return false;
             }
 
-            state = JSON.parse(JSON.stringify(state));
-            await window.IDBStore.set(snapshotIdbKey(timestamp), state);
-            await pruneSnapshots();
+            if (await saveSnapshot(owner,snapshotIdbKey(timestamp),state) !== true || !ownerCurrent(owner)) return false;
+            if (migrated) await pruneSnapshots(owner);
             debugLog(`[Chronos] Pulse snapshot saved to IndexedDB: ${timestamp}`);
             return true;
         } catch (e) {
@@ -192,7 +220,8 @@
         if (snapshotQueued) return;
         snapshotQueued = true;
 
-        const run = () => { void captureSnapshot(); };
+        const owner = captureOwner();
+        const run = () => { void captureSnapshot(owner); };
         if (typeof window.requestIdleCallback === 'function') {
             window.requestIdleCallback(run, { timeout: 5000 });
             return;
@@ -216,7 +245,15 @@
     async function getSnapshots() {
         await migrateLegacySnapshots();
         if (await canUseIndexedDb()) {
-            return await getIndexedDbSnapshotMetadata();
+            const durable = await getIndexedDbSnapshotMetadata();
+            const times = new Set(durable.map(entry => entry.time));
+            const legacy = collectLegacySnapshotMetadata();
+            const byTime = new Map(legacy.map(entry => [entry.time,entry.key]));
+            for (const entry of durable) {
+                if (byTime.has(entry.time)) entry.retainedLegacyKey = byTime.get(entry.time);
+            }
+            return durable.concat(legacy.filter(entry => !times.has(entry.time)))
+                .sort((a, b) => b.time - a.time);
         }
         return collectLegacySnapshotMetadata();
     }
@@ -233,15 +270,19 @@
             }
         }
 
-        if (!state) {
-            try {
-                const raw = localStorage.getItem(SNAPSHOT_KEY_PREFIX + timestamp);
-                if (raw) {
-                    state = JSON.parse(raw);
+        try {
+            const raw = localStorage.getItem(SNAPSHOT_KEY_PREFIX + timestamp);
+            if (raw) {
+                const legacy = JSON.parse(raw);
+                if (state && JSON.stringify(state) !== JSON.stringify(legacy)) {
+                    window.showToast?.('Chronos kept two different recovery snapshots at this timestamp.', 'warning');
+                    return false;
                 }
-            } catch (error) {
-                console.warn('[Chronos] Failed to load legacy snapshot:', error);
+                if (!state) state = legacy;
             }
+        } catch (error) {
+            console.warn('[Chronos] Failed to verify legacy snapshot:', error);
+            return false;
         }
 
         if (!state) return false;
@@ -279,7 +320,7 @@
         }
     }
 
-    window.EveChronosEngine.captureSnapshot = captureSnapshot;
+    window.EveChronosEngine.captureSnapshot = () => captureSnapshot();
     window.EveChronosEngine.getSnapshots = getSnapshots;
     window.EveChronosEngine.restoreSnapshot = restoreSnapshot;
 

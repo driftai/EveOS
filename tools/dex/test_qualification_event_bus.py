@@ -46,13 +46,17 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertEqual(set(newest),set(current))
         self.assertEqual({p for p in current if current[p]!=newest[p]},{profile})
         self.assertFalse(q.event_bus_owner_generation(exact({**newest,runner:q.EVENT_BUS_PINS[runner]})))
-        self.assertEqual(a.OWNERS[runner],current[runner])
+        self.assertEqual(a._PREVIOUS[runner],current[runner])
+        self.assertEqual(a.OWNERS[runner],q._MERGED_EVENT_BUS[runner])
+        self.assertEqual(a.OWNERS[q._DESKTOP_COLLECTOR],q._MERGED_EVENT_BUS[q._DESKTOP_COLLECTOR])
+        self.assertFalse(q.event_bus_owner_generation(exact({**q._MERGED_EVENT_BUS,
+            q._DESKTOP_COLLECTOR:q._DESKTOP_EVENT_BUS[q._DESKTOP_COLLECTOR]})))
         from hashlib import sha1
         root=Path(__file__).resolve().parents[2]
         raw=(root/log).read_bytes().replace(b'\r\n',b'\n')
         self.assertEqual(a.OWNERS[log],sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest())
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
-        old_asset={**a.OWNERS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
+        old_asset={**a._PREVIOUS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
         self.assertTrue(a.asset_owner_generation(old_asset))
         self.assertFalse(a.asset_owner_generation({**a.OWNERS,profile:current[profile]}))
         self.assertFalse(a.asset_owner_generation({**a.OWNERS,log:old_asset[log]}))

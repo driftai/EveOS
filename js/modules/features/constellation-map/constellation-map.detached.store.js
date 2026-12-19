@@ -205,6 +205,53 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         return changed;
     }
 
+    // Read-only representation preview, not adoption or permission to clear.
+    // Legacy entries needing repair must be reviewed separately, never normalized in place.
+    function previewReviewedDetachedStore(raw) {
+        try {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+            const wire = JSON.stringify(raw, (key, value) => {
+                if (['__proto__', 'prototype', 'constructor'].includes(key) || value === undefined
+                    || ['function', 'symbol', 'bigint'].includes(typeof value)
+                    || (typeof value === 'number' && !Number.isFinite(value))) throw Error('invalid detached data');
+                return value;
+            });
+            const copy = JSON.parse(wire), ids = new Set();
+            for (const [workspace, bucket] of Object.entries(copy)) {
+                if (!workspace.trim() || !Array.isArray(bucket)) return null;
+                for (const entry of bucket) {
+                    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.id !== 'string'
+                        || !entry.id.trim() || ids.has(entry.id) || typeof entry.kind !== 'string' || !entry.kind.trim()) return null;
+                    ids.add(entry.id);
+                    if (entry.kind === 'folder') {
+                        const folder = entry.folder;
+                        if (!folder || !Array.isArray(folder.nodes) || !Array.isArray(folder.links)
+                            || typeof folder.rootId !== 'string' || !folder.rootId.trim()) return null;
+                        const nodes = new Map();
+                        for (const node of folder.nodes) {
+                            if (!node || typeof node.id !== 'string' || !node.id.trim() || nodes.has(node.id)) return null;
+                            nodes.set(node.id, node);
+                        }
+                        if (!nodes.has(folder.rootId) || nodes.get(folder.rootId).parentId !== null) return null;
+                        // Resolve every parent chain once; a cycle or orphan cannot be represented as an exact tree.
+                        const resolved = new Set([folder.rootId]);
+                        for (const id of nodes.keys()) {
+                            let cursor = id; const trail = new Set();
+                            while (!resolved.has(cursor)) {
+                                if (!nodes.has(cursor) || trail.has(cursor)) return null;
+                                trail.add(cursor); cursor = nodes.get(cursor).parentId;
+                            }
+                            for (const step of trail) resolved.add(step);
+                        }
+                        if (folder.links.some(link => !link || !nodes.has(link.folderId))) return null;
+                    }
+                }
+            }
+            if (normalizeDetachedStore(copy) || JSON.stringify(copy) !== wire) return null;
+            return copy;
+        } catch { return null; }
+    }
+
     function syncDetachedStore(store) {
         const nextStore = setDetachedStore(store);
         if (normalizeDetachedStore(nextStore)) {
@@ -339,6 +386,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         buildSyntheticDetachedRootId,
         normalizeDetachedFolderEntry,
         normalizeDetachedStore,
+        previewReviewedDetachedStore,
         syncDetachedStore,
         getDetachedStore,
         persistDetachedStore,

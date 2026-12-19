@@ -48,6 +48,19 @@ release evidence is required.
 
 Preview the affected plan before launching checks.
 
+Changes to native Store sources served by the selection fixture also report
+`additionalFixtureEvidenceRequired`. The entry identifies the fixture and its
+matched paths using the same inventory consumed by the server. Structural
+dashboard manifest changes and these Store inputs retain the deep fallback.
+The timed report records the fixture requirement even though the browser run
+uses its separate explicit invocation and external evidence directory.
+
+```text
+python -B tools/fixtures/run.py run --fixture storage.browser.selection-store --browser-repo <isolated-checkout-with-pinned-playwright> --out <new-external-directory>
+```
+
+From the repository root:
+
 ```powershell
 npm run --silent qualify:affected:timed -- --plan
 npm run --silent qualify:affected:timed
@@ -71,8 +84,19 @@ already runs inside that plan.
 
 The affected profile can reuse passing WatchFusion room-lab and World Book client results. The
 cache matches the command, input contents, Node executable, and environment, and requires the
-original log. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
+original execution log. If that log is missing or changed before retention, the result is held
+and cannot seed reuse. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
+For timed `--profile fast`, add `--fresh` to bypass the smoke wrapper's matching-pass cache.
+Owned child timings list only npm commands the wrapper attempted, not individual fixture
+observations or release evidence.
+Every existing smoke, test and qualification run should become an opportunity for DEX to learn about EveOS. See the [native DEX capture contract](../tools/dex/README.md#runtime-statement-evidence) for supported evidence and exact replay.
+
+The selective reload gate launches a private browser process and intercepts the
+EveOS fixture origin. It retains the production icon-font geometry check and
+owns a distinct diagnostics directory. Its lock protects those artifacts.
+The asset-build dependency still orders the gate after generated inputs settle.
+
 Use an existing passing receipt when it already covers the task. Run a broader suite when its
 coverage is required and run release or publication gates through their normal entry points.
 
@@ -106,6 +130,9 @@ an exact one-command subtraction. Any new optimized transitive duplicate fails p
 
 The affected pass cache covers only the two in-process checks. Browser, provider, security,
 service, and full-release checks require fresh execution when selected by timed qualification.
+Only a scheduler-retained local result with a stable source witness can update the cache. A
+completed eligible check can be retained if a different check times out; a worker result that
+misses the deadline or is interrupted cannot become a reused pass.
 
 ## Evidence
 
@@ -146,12 +173,65 @@ Spotify 177.77s, AudioFlix playback 64.48s, Bookmark Intelligence 46.30s, Local 
 and World Book 35.31s. Further parallelism requires narrower proven runtime ownership; v3 does
 not trade lifecycle isolation for a lower number.
 
-### Local handoff status
 
-A handoff is complete only when the planned checks pass and the source is
-verified clean at the same commit before and after execution. A successful
-child does not make an unverifiable source snapshot complete.
-The latest pointer names the most recently started attempt. Read that attempt's
-JSON and its handoffStatus; a missing JSON means the attempt is incomplete.
-Older runs archive their own results without replacing the latest pointer.
-This is local qualification evidence, not release or publication authority.
+### Pass evidence and timing
+
+Affected qualification reports executed and reused passes separately. The two
+allowlisted in-process checks include runner and policy bytes, the complete
+declared inputs, file modes, Node executable and an environment digest in
+their key. A missing or corrupt receipt or log forces execution. Reuse
+requires the same key before and after receipt verification. Drift during a
+keyed execution holds the result. Local integrity hashes protect against
+accidental corruption and do not grant release or publication authority.
+Existing broader, browser, security and integration checks require fresh
+execution.
+
+The timed runner measures process launch and execution, qualification setup
+and report construction, queue waits, summed gate time and dependency critical
+path. Affected runs continue independent gates after a failure and hold all
+dependents. Full verification retains its release-stop policy. A slow warning
+is advisory. Child CPU figures are unavailable when per-child accounting is
+unreliable.
+
+
+Affected qualification recognizes version-only changes in the dashboard and
+script manifests when normalized literals match the base, HEAD, index and
+working copy. Structural guardrails still check the actual version values.
+Changes to paths, order, code, mode or unsupported literals retain fallback.
+Known isolated DEX analyzer and ledger changes select fresh DEX contracts
+using the pinned Acorn parser through DEX_TEST_PARSER. The affected DEX gate
+verifies that supplied file before native discovery; missing or mismatched
+bytes hold that gate without launching fixtures. Any path to the exact
+parser is valid; the verified absolute path is sent only to the gate child.
+No parser is fetched or written to the owner's settings.
+Unknown files retain
+the existing conservative fallback. Browser, integration and release gates
+keep their existing freshness requirements.
+
+
+To include DEX graph evidence, supply `--dex-impact <receipt>` and its
+`--dex-impact-sha256 <digest>` with the affected profile. Both Git trees,
+changed-path selection and the tracked candidate paths are verified. Graph
+candidates can add obligations. They do not remove existing obligations
+or replace fresh guards. Dirty workspaces require a new immutable snapshot
+before reusing a graph plan.
+
+For an affected handoff with two retained advisory scorecards, supply the
+already selected, exact-bound inputs instead of a pre-generated receipt:
+
+    npm run test:handoff -- --plan --base <prior-commit> --dex-impact-scorecards <prior-dir> <prior-summary-sha256> <current-dir> <current-summary-sha256>
+
+The handoff generates an endpoint-only draft impact receipt and passes its
+exact digest to the normal affected planner. It requires a clean candidate,
+an exact ancestor base, and compatible pinned scorecard snapshots. It never
+discovers a scorecard automatically, runs a new assessment, or renews old
+evidence. Omit this option to keep the ordinary plan. It is mutually exclusive
+with explicit impact receipt inputs and unavailable for release or other
+profiles. Plan mode uses a temporary receipt; the affected run retains its
+generated input with the local smoke artifacts. A generated input is not a
+qualification result. The handoff reports INCOMPLETE when it cannot verify
+unchanged clean source before and after the checks, even if its child exited zero. `LAST-CHAT-HANDOFF.txt` points to the latest
+started attempt's exact JSON. Missing or invalid JSON means no final result was published.
+The JSON appears only after its log is written, and its `handoffStatus` is authoritative.
+If the pointer cannot be updated, the handoff refuses to start qualification; the
+old pointer may be stale. Plan mode does not write the pointer.
