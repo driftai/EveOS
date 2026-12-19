@@ -324,11 +324,11 @@ async function readNetworkInfo() {
       : reportedMode === 'lan' ? (data?.preferredLanHost || data?.lanHosts?.[0] || data?.preferredLanAddress || data?.lanAddresses?.[0] || eveosShareBaseUrl)
         : null;
     $('runtimeMode').textContent = reportedMode === 'cloudflare' ? 'Remote' : reportedMode === 'lan' ? 'LAN' : 'Local';
-    if (!serverLanMode) { lanBaseUrl=null; updateLanCopyVisibility(); return; }
+    if (!serverLanMode) { lanBaseUrl=null; updateLanCopyVisibility(); return true; }
     lanBaseUrl = data?.preferredLanHost || data?.lanHosts?.[0]
       || data?.preferredLanAddress || data?.lanAddresses?.[0]
       || (reportedMode==='lan' ? (eveosShareBaseUrl || runtimeShareBaseUrl) : null);
-    updateLanCopyVisibility();
+    updateLanCopyVisibility(); return true;
   } catch {
     runtimeExposureMode = isTryCloudflare || eveosShareMode === 'cloudflare' ? 'cloudflare' : eveosShareMode === 'lan' || isReachableLanHost(location.hostname) ? 'lan' : 'local';
     $('runtimeMode').textContent = runtimeExposureMode === 'cloudflare' ? 'Remote' : runtimeExposureMode === 'lan' ? 'LAN' : 'Local';
@@ -339,7 +339,7 @@ async function readNetworkInfo() {
       serverLanMode=true;
       lanBaseUrl=location.origin;
     }
-    updateLanCopyVisibility();
+    updateLanCopyVisibility(); return false;
   }
 }
 function isReachableLanHost(hostname) { return /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname) || /(?:^|\.)sslip\.io$/i.test(hostname); }
