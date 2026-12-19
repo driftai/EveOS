@@ -228,4 +228,6 @@ discovers a scorecard automatically, runs a new assessment, or renews old
 evidence. Omit this option to keep the ordinary plan. It is mutually exclusive
 with explicit impact receipt inputs and unavailable for release or other
 profiles. Plan mode uses a temporary receipt; the affected run retains its
-generated input with the local smoke artifacts.
+generated input with the local smoke artifacts. A generated input is not a
+qualification result. The handoff reports INCOMPLETE when it cannot verify
+unchanged clean source before and after the checks, even if its child exited zero.

@@ -147,19 +147,28 @@ function portSnapshot() {
   }
 }
 
-function environmentSnapshot(base, fetchResult) {
-  const status = git(['status', '--short']);
+function sourceSnapshot() {
+  const status = run('git', ['status', '--short'], { timeout: 60_000 });
   const head = git(['rev-parse', 'HEAD']);
+  const sourceStateVerified = status.status === 0 && /^[0-9a-f]{40}$/i.test(head);
+  return {
+    head,
+    sourceStateVerified,
+    worktreeClean: sourceStateVerified && !status.stdout.trim(),
+    worktreeStatus: status.stdout.trim().split(/\r?\n/).filter(Boolean)
+  };
+}
+
+function environmentSnapshot(base, fetchResult) {
+  const source = sourceSnapshot();
   const originMain = git(['rev-parse', 'origin/main']);
   return {
     recordedAt: new Date().toISOString(),
     branch: git(['branch', '--show-current']),
-    head,
+    ...source,
     originMain,
-    syncedToOriginMain: fetchResult?.ok === true && !!head && head === originMain,
+    syncedToOriginMain: fetchResult?.ok === true && source.sourceStateVerified && source.head === originMain,
     fetchOrigin: fetchResult,
-    worktreeClean: !status,
-    worktreeStatus: status.split(/\r?\n/).filter(Boolean),
     base: base || '',
     changedFiles: changedFiles(base),
     platform: process.platform,
@@ -224,6 +233,7 @@ function renderTextReport(report, artifacts = {}) {
     `WORKTREE ${env.worktreeClean ? 'clean' : 'DIRTY'}`,
     `ENV ${env.platform}/${env.arch} | ${env.node || 'node?'} | ${env.python || 'python?'} | Playwright ${env.playwright || '?'}`,
     `PLAN ${report.plan.join(' -> ') || '(none)'}`,
+    `HANDOFF ${report.handoffStatus}`,
     `RESULT PASS ${report.pass} | FAIL ${report.fail} | SKIP ${report.skip}`
   ];
   for (const item of report.results) {
@@ -233,7 +243,7 @@ function renderTextReport(report, artifacts = {}) {
   if (!env.worktreeClean) lines.push(...env.worktreeStatus.map((line) => `DIRTY ${line}`));
   if (report.postState) {
     lines.push(`POST_HEAD ${report.postState.head || 'unknown'}`);
-    lines.push(`POST_WORKTREE ${report.postState.worktreeClean ? 'clean' : 'DIRTY'}`);
+    lines.push(`POST_WORKTREE ${!report.postState.sourceStateVerified ? 'UNKNOWN' : report.postState.worktreeClean ? 'clean' : 'DIRTY'}`);
     if (!report.postState.worktreeClean) {
       lines.push(...report.postState.worktreeStatus.map((line) => `POST_DIRTY ${line}`));
     }
@@ -328,6 +338,9 @@ function main() {
     process.exit(2);
   }
 
+  if (!environment.sourceStateVerified) {
+    throw new Error('Cannot verify source state before qualification.');
+  }
   if (!environment.worktreeClean && !args.includes('--allow-dirty')) {
     console.error('EVEOS CHAT HANDOFF REFUSED: worktree is dirty. Commit/reconcile it first, or rerun with --allow-dirty when intentional.');
     for (const line of environment.worktreeStatus) console.error(`  ${line}`);
@@ -361,13 +374,13 @@ function main() {
     if (!item.ok) break;
   }
 
-  const postStatus = git(['status', '--short']);
-  const postState = {
-    head: git(['rev-parse', 'HEAD']),
-    worktreeClean: !postStatus,
-    worktreeStatus: postStatus.split(/\r?\n/).filter(Boolean)
-  };
+  const postState = sourceSnapshot();
+  const sourceStable = postState.sourceStateVerified && postState.head === environment.head;
+  const failed = results.some(item => !item.ok);
+  const complete = plan.length > 0 && results.length === plan.length
+    && sourceStable && environment.worktreeClean && postState.worktreeClean;
   const report = {
+    handoffStatus: failed ? 'FAILED' : complete ? 'COMPLETE' : 'INCOMPLETE',
     schemaVersion: 1,
     profile,
     plan,
@@ -382,10 +395,10 @@ function main() {
   console.log(renderTextReport(report, artifacts));
   if (report.fail) process.exit(1);
   if (
-    (postState.head && environment.head && postState.head !== environment.head)
+    !sourceStable
     || (!postState.worktreeClean && !args.includes('--allow-post-dirty'))
   ) {
-    console.error('EVEOS CHAT HANDOFF INCOMPLETE: tests passed but the tested source state changed during qualification.');
+    console.error('EVEOS CHAT HANDOFF INCOMPLETE: tests passed but the tested source state changed or could not be verified.');
     console.error('Inspect the POST_* lines and generated diff before treating this SHA as qualified.');
     process.exit(3);
   }

@@ -3,7 +3,8 @@
 
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { existsSync, readFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const os = require('node:os');
 const nodeAssert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
@@ -130,7 +131,57 @@ async function testGeneratedImpact() {
   }
 }
 
-testGeneratedImpact().then(
+function testHandoffSourceState() {
+  const parent = path.resolve(os.tmpdir());
+  const fixture = mkdtempSync(path.join(parent, 'eveos-handoff-source-'));
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_ALLOW_PROTOCOL: 'file' };
+  try {
+    for (const [name, child, exitCode, outcome] of [
+      ['healthy', 'process.exit(0)', 0, 'COMPLETE'],
+      ['child-failure', 'process.exit(7)', 1, 'FAILED'],
+      ['source-unavailable', "require('node:fs').writeFileSync('.git/HEAD', 'invalid fixture HEAD')", 3, 'INCOMPLETE']
+    ]) {
+      const cwd = path.join(fixture, name);
+      const scripts = path.join(cwd, 'tools', 'smoke');
+      mkdirSync(scripts, { recursive: true });
+      for (const file of ['eveos_chat_handoff.mjs', 'eveos_chat_handoff_impact.mjs']) {
+        copyFileSync(path.join(__dirname, file), path.join(scripts, file));
+      }
+      writeFileSync(path.join(cwd, '.gitignore'), 'data/\n');
+      writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({
+        name: 'handoff-source-fixture', scripts: { 'qualify:affected:timed': 'node child.cjs' }
+      }));
+      writeFileSync(path.join(cwd, 'child.cjs'), child);
+      for (const args of [['init', '-qb', 'main'], ['add', '.'],
+        ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'],
+        ['remote', 'add', 'origin', '.']]) {
+        const git = spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+        nodeAssert.equal(git.status, 0, git.stderr || git.error?.message);
+      }
+      const trial = spawnSync(process.execPath, [path.join(scripts, 'eveos_chat_handoff.mjs'), '--profile', 'affected'],
+        { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+      nodeAssert.equal(trial.status, exitCode, name + ': ' + trial.stdout + trial.stderr);
+      const receipts = path.join(cwd, 'data', 'runtime', 'smoke-results');
+      const receipt = readdirSync(receipts).find(file => /^chat-handoff-.*\.json$/.test(file));
+      nodeAssert.ok(receipt, name + ': missing receipt');
+      const report = JSON.parse(readFileSync(path.join(receipts, receipt), 'utf8'));
+      nodeAssert.equal(report.handoffStatus, outcome, name);
+      if (name === 'source-unavailable') {
+        nodeAssert.equal(report.pass, 1, 'successful child must remain visible');
+        nodeAssert.equal(report.postState.sourceStateVerified, false);
+        nodeAssert.match(trial.stdout, /POST_WORKTREE UNKNOWN/);
+      }
+    }
+  } finally {
+    nodeAssert.equal(path.dirname(path.resolve(fixture)), parent);
+    nodeAssert.match(path.basename(fixture), /^eveos-handoff-source-/);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+testGeneratedImpact().then(testHandoffSourceState).then(
   () => console.log('EVEOS_CHAT_HANDOFF_SMOKE_OK'),
   error => { console.error(error); process.exitCode = 1; }
 );
