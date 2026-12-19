@@ -86,6 +86,29 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertEqual(after['recheck']['testCount'], 1)
         self.assertFalse(self.lookup(*args, '--ref', self.first)['checkout']['sameCommit'])
 
+    def test_compare_ranks_transitive_recheck_before_unverified_support(self):
+        self.write('a-other.js', 'function unrelatedHelper() {}\n')
+        self.write('z-wrapper.js', "import './bridge.js';\n")
+        self.write('tests/bridge.test.js', "require('../bridge.js'); require('../a-other.js');\n")
+        prior = self.commit()
+        self.write('player.js', 'window.Player.restorePlaybackQueue = function () { return 1; };\n')
+        self.commit()
+        args = ('compare-advisory', '--prior-ref', prior)
+        full = self.lookup(*args, '--limit', '40')
+        rows = full['recheck']['items']
+        paths = [row['path'] for row in rows]
+        pivot = paths.index('z-wrapper.js')
+        self.assertLess(pivot, paths.index('a-other.js'))
+        self.assertEqual(rows[paths.index('a-other.js')]['reasons'],
+                         ['supporting-evidence-impact-unverified'])
+        bounded = self.lookup(*args, '--limit', str(pivot + 1))
+        self.assertEqual(bounded['recheck']['items'], rows[:pivot + 1])
+        self.assertEqual(bounded['recheck']['count'], len(rows))
+        self.assertEqual(bounded['recheck']['omitted'], len(rows) - pivot - 1)
+        self.assertEqual(bounded['recheck']['supportingEvidenceUnverifiedOnlyCount'], 1)
+        self.assertFalse(bounded['evidenceCarried'])
+        self.assertEqual(bounded['qualification'], 'NOT_ASSESSED')
+
     def test_compare_labels_only_exact_loader_stamp_changes(self):
         chunk = 'js/config/manifest/scripts.parts/03-feature-modules.js'
         changed = 'js/config/manifest/scripts.parts/04-semantic-change.js'

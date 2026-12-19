@@ -28,7 +28,11 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         for p in ('tools/audit/sync-runtime-asset-versions.js','tools/audit/owned-asset-audit-receipt.js',
                   'tools/audit/runtime-asset-graph.js','tools/smoke/helpers/quiet_child_suite.js',audit.FAST[1],audit.READER):
             (root/p).parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(source/p,root/p)
+            if p == audit.READER:
+                # The fixture disables autocrlf; match the reader's committed LF identity.
+                (root/p).write_bytes((source/p).read_bytes().replace(b'\r\n',b'\n'))
+            else:
+                shutil.copyfile(source/p,root/p)
         scripts = {name:'node -e ""' for name in audit.STAGES}
         scripts.update({'test:guardrails':'npm run --silent test:guardrails:shared',
                         'test:guardrails:shared':'npm run --silent audit:asset-versions',

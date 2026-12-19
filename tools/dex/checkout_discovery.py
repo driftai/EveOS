@@ -329,6 +329,8 @@ def comparison(repo, prior, view, limit):
     inputs = {path for path in old.keys()|new.keys() if revision(old.get(path)) != revision(new.get(path))
               or old[path]['bindings'] != new[path]['bindings']}
     direct = {edge['source'] for graph in (before,after) for edge in graph['edges'] if edge['target'] in inputs}
+    def supporting_only(item):
+        return item['reasons'] == ['supporting-evidence-impact-unverified']
     def priority(item):
         path = item['path']
         return (0 if path in inputs else 1 if path in direct else 2, path)
@@ -361,11 +363,13 @@ def comparison(repo, prior, view, limit):
             removed.append(record)
         elif b:
             candidates.append(record)
+    candidates.sort(key=lambda row: supporting_only(row) and row['path'] not in inputs|direct)
     return view.result(priorCommit=prior.commit, priorTree=prior.tree, priorCoverage=prior.coverage,
                        priorCommandCoverage=prior.command_stats, comparisonScope='TRACKED_PATH_ENDPOINTS_ONLY',
                        completeness=impact['completeness'], evidenceCarried=False, sourceChanges=bounded(changes),
                        registrationChanges=bounded(registrations), affectedTests=bounded(tests),
-                       reviewOnlyTests=bounded(indirect), formerTests=bounded(removed), recheck=bounded(candidates),
+                       reviewOnlyTests=bounded(indirect), formerTests=bounded(removed),
+                       recheck=dict(bounded(candidates), supportingEvidenceUnverifiedOnlyCount=sum(map(supporting_only,candidates))),
                        **watchfusion_bundle_advice(repo, new, limit, changed={row['path'] for row in changes}))
 
 
