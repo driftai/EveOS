@@ -100,6 +100,7 @@ class FixtureCatalogGenerations(unittest.TestCase):
         approved={
             ('ba2366f6853a63149965b94d3c7fd4fc9e8a7c63','dcca2376f7c99b29993f7da7342fccccb925e648','6791ce3e6c4e92ca2b198c1f6b5b394910c6602a'),
             ('a8a84305aa9d54a096befc44098956930773773a','dcca2376f7c99b29993f7da7342fccccb925e648','ae7668022735901da52690ae160674efcc101026')}
+        approved.add(tuple(c._VISIBLE_ROLE_READERS[k] for k in keys))
         retained={c._EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0',c.POLICY:self.policy}
         def observe():
             return c.field_subjects(c._EVIDENCE,self.source,observation)

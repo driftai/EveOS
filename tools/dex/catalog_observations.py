@@ -75,7 +75,6 @@ def catalog_consumer_pins(path, owner, exact):
         pins = fixture_reader_pins(exact)
         return pins if pins and pins[0][0] == owner else ()
     return ((owner, CONSUMER_REVISIONS[owner]),)
-
 def catalog_rule(path, definition, documents, exact):
     owner,schema,keys,role=definition
     lines=documents.get(path)
@@ -103,7 +102,6 @@ def catalog_rule(path, definition, documents, exact):
     if path=='tools/fixtures/catalog.json' and any(exact[p].get('mode')!='100644' for p in inputs):
         return None
     return owner,role,keys,(*inputs,POLICY)
-
 def policy_available(source):
     from cohort_populations import PopulationEvaluatorUnavailable
     if source.exact.get(POLICY,{}).get('mode')!='100644':
@@ -222,7 +220,8 @@ def field_subjects(path, source, observation):
         if not (readers:=fixture_reader_pins(source.exact)): return {},()
         bindings.update(readers)
     if path==_EVIDENCE:
-        generations=(_A4_ROLE_OVERRIDES,{p:_A13_ROLE_READERS[p] for p in _A4_ROLE_OVERRIDES})
+        generations=(_A4_ROLE_OVERRIDES,*({p:reader[p] for p in _A4_ROLE_OVERRIDES}
+            for reader in (_A13_ROLE_READERS,_VISIBLE_ROLE_READERS)))
         selected=next((g for g in generations if all(source.exact.get(p,{}).get('oid')==v for p,v in g.items())),None)
         if selected: bindings.update(selected)
         elif any(source.exact.get(p,{}).get('oid')==v for g in generations for p,v in g.items()): return {},()
@@ -377,6 +376,7 @@ _A4_ROLE_OVERRIDES = {
 _A4_ROLE_READERS = {**_ROLE_READERS,**_A4_ROLE_OVERRIDES}
 _A12_ROLE_READERS = {**_A4_ROLE_READERS,**dict(_A12_FIXTURE_READERS),_DISPATCH:_CATALOG_EXECUTION[_DISPATCH][0],_PLAN:'24a8e53d5d029cb4a65776f19b34668a447b96e2',_EVIDENCE:'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0','package.json':'53256b7987210240c882b8a1503638eab166aa66'}
 _A13_ROLE_READERS = {**_A12_ROLE_READERS,'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a', 'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
+_VISIBLE_ROLE_READERS = {**_A13_ROLE_READERS,'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
 def cross_catalog_counts(dispatch, plan, evidence, package):
     """Measure written joins only. No claim of schema validity or runtime parity."""
     def names(rows):
@@ -412,7 +412,7 @@ def fragmentation_subjects(path, source, observation):
         return {},()
     exact=source.exact
     if not any(all(exact.get(p)==dict(mode='100644',oid=oid) for p,oid in pins.items())
-               for pins in (_ROLE_READERS,_A4_ROLE_READERS,_A12_ROLE_READERS,_A13_ROLE_READERS)):
+               for pins in (_ROLE_READERS,_A4_ROLE_READERS,_A12_ROLE_READERS,_A13_ROLE_READERS,_VISIBLE_ROLE_READERS)):
         return {},()
     if not all(exact.get(p,{}).get('mode')=='100644' for p in catalogs):
         return {},()

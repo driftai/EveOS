@@ -17,7 +17,7 @@ from cell_review import require
 from interconnectivity import build, context_index
 from ledger import seed
 from relationships import JS_EXPORT
-from role_obligations import command_roles
+from role_obligations import SCRIPT, command_roles, explicit_targets
 from snapshot import commit_coordinates, git, snapshot
 
 
@@ -103,6 +103,30 @@ class SourceMentions:
         return self.bonuses.get(cid, 0)
 
 
+def script_parents(commands):
+    """Reverse only simple registered npm run calls. No shell interpretation."""
+    parents=defaultdict(set)
+    for name, command in commands.items():
+        if not SCRIPT.fullmatch(name) or explicit_targets(command) is None:
+            continue
+        for part in command.split('&&'):
+            match=re.fullmatch(r'npm(?:\.cmd)?\s+run\s+(?:--silent\s+)?([\w.:-]+)',part.strip(),re.ASCII)
+            if match and not match[1].startswith('-') and match[1] in commands:
+                parents[match[1]].add(name)
+    return parents
+
+
+def enclosing_scripts(parents, roots):
+    seen=set(roots)
+    todo=list(seen)
+    while todo:
+        for parent in parents[todo.pop()]:
+            if parent not in seen:
+                seen.add(parent)
+                todo.append(parent)
+    return sorted(seen-set(roots))
+
+
 class CheckoutView:
     """Supply the existing capability ranker with graph-backed candidates only."""
     identify = View.identify
@@ -160,6 +184,14 @@ class CheckoutView:
         for role in self.registrations:
             facts_for_target = self.rows[role['targetId']]['advisory']
             facts_for_target.setdefault('commands', []).append(role['script'])
+        self.commands = {}
+        if self.registrations:
+            # command_roles has verified the exact manifest, its size and keys.
+            oid = self.rows[self.paths['package.json']]['revision']
+            self.commands = json.loads(git(repo,'cat-file','blob',oid).decode('utf-8-sig'))['scripts']
+        parents = script_parents(self.commands)
+        self.enclosing = {cid:enclosing_scripts(parents,row['advisory']['commands'])
+                          for cid,row in self.rows.items() if row['advisory'].get('commands')}
         self.coverage = dict(Counter(row['coverage'] for row in graph['nodes']))
         self.analyzer = graph['analyzerIdentity']
 
@@ -181,7 +213,7 @@ class CheckoutView:
         tests = [item for item in others if self.rows[item['id']]['category'] == 'test-candidate']
         def summarize(items):
             return [dict(path=item['path'], reasons=item['reasons'],
-                         registeredScripts=self.scripts(item['path'], limit))
+                         **self.scripts_for(item['path'], limit))
                     for item in items[:limit]]
         return dict(trigger='RESPONSIBILITY_REVIEW_ONLY', completeness=impact['completeness'],
                     candidateCount=len(others), testCount=len(tests), tests=summarize(tests),
@@ -189,6 +221,23 @@ class CheckoutView:
 
     def scripts(self, path, limit):
         return sorted(set(self.rows[self.paths[path]]['advisory'].get('commands', [])))[:limit]
+
+    def scripts_for(self, path, limit):
+        return dict(registeredScripts=self.scripts(path,limit),
+                    enclosingScripts=self.enclosing.get(self.paths[path],[])[:limit])
+
+    def script_targets(self, name, limit):
+        direct, nested = set(), set()
+        for cid, parents in self.enclosing.items():
+            row = self.rows[cid]
+            if name in row['advisory']['commands']:
+                direct.add(row['path'])
+            elif name in parents:
+                nested.add(row['path'])
+        paths=sorted(direct)+sorted(nested)
+        return dict(script=name, directCount=len(direct), nestedCount=len(nested),
+                    items=[dict(path=p, direct=p in direct, **self.scripts_for(p,limit)) for p in paths[:limit]],
+                    omitted=max(0,len(paths)-limit), execution='NOT_ESTABLISHED')
 
     def describe(self, cid, limit):
         row = self.rows[cid]
@@ -205,10 +254,10 @@ class CheckoutView:
         ordered = sorted(peers, key=lambda p: ('exact-blob-candidate' not in peers[p], p))
 
         return dict(sourceCoverage=row['coverage'], hintsTruncated=row['advisory'].get('truncated'),
-                    registeredScripts=self.scripts(row['path'], limit),
+                    **self.scripts_for(row['path'], limit),
                     consumers=self.relationship_rows(cid, 'consumer', limit),
                     dependencies=self.relationship_rows(cid, 'dependency', limit),
-                    candidateTests=[dict(path=p, relationships=sorted(tests[p]), registeredScripts=self.scripts(p, limit))
+                    candidateTests=[dict(path=p, relationships=sorted(tests[p]), **self.scripts_for(p, limit))
                                     for p in sorted(tests)[:limit]],
                     redundancyCandidates=[dict(path=p, reasons=sorted(peers[p])) for p in ordered[:limit]],
                     counts=dict(consumers=len(self.incoming[cid]), dependencies=len(self.outgoing[cid]),
@@ -219,13 +268,11 @@ def comparison_graph(repo, view):
     """Join endpoints on tracked paths only. No move or ledger continuity inference."""
     paths = {cid: row['path'] for cid,row in view.rows.items()}
     bindings = defaultdict(list)
-    if view.command_stats and view.command_stats['explicitRegistrations']:
-        # The role reader already validated the exact manifest, size and keys.
-        oid = view.rows[view.paths['package.json']]['revision']
-        commands = json.loads(git(repo, 'cat-file', 'blob', oid).decode('utf-8-sig'))['scripts']
-        for role in view.registrations:
-            name = role['script']
-            bindings[role['targetId']].append((name, role['ordinal'], role['runtime'], commands[name]))
+    for role in view.registrations:
+        name = role['script']
+        bindings[role['targetId']].append((name, role['ordinal'], role['runtime'], view.commands[name]))
+    for cid,names in view.enclosing.items():
+        bindings[cid].extend((name,-1,'npm-run',None) for name in names)
     # Compare command values in memory. Never print arguments or use the whole
     # manifest revision to invalidate unrelated registered targets.
     return dict(view.graph,
@@ -263,12 +310,14 @@ def comparison(repo, prior, view, limit):
             changes.append(dict(record, change=kind, priorMode=a and a['mode'], mode=b and b['mode']))
         if (a or {}).get('bindings', []) != (b or {}).get('bindings', []):
             registrations.append(dict(path=path, priorScripts=prior.scripts(path,limit) if a else [],
-                                      registeredScripts=view.scripts(path,limit) if b else []))
+                                      registeredScripts=view.scripts(path,limit) if b else [],
+                                      priorEnclosingScripts=prior.enclosing.get(prior.paths.get(path),[])[:limit],
+                                      enclosingScripts=view.enclosing.get(view.paths.get(path),[])[:limit]))
             reasons.append('explicit-command-binding-changed')
         if test(b):
             if path in inputs or path in direct:
                 relation = 'changed-input' if path in inputs else 'direct-reference'
-                tests.append(dict(record, relation=relation, registeredScripts=view.scripts(path,limit)))
+                tests.append(dict(record, relation=relation, **view.scripts_for(path,limit)))
             else:
                 indirect.append(record)
         elif test(a):
@@ -307,6 +356,8 @@ def lookup(args):
         result = view.result(benchmark=evaluate_judgments(view.search, view.paths, args.limit, *judgments))
     elif args.command == 'find-capability':
         result = view.search(args.term, prefix=args.prefix, context=args.context, limit=args.limit)
+        if args.term in view.commands and not args.prefix and not args.context:
+            result['scriptTargets']=view.script_targets(args.term,args.limit)
         for item in result['results']:
             item.update(view.describe(view.identify(item['path']), min(args.limit, 5)))
     else:

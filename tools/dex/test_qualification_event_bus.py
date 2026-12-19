@@ -14,6 +14,7 @@ class CrossReaderGenerationTests(unittest.TestCase):
     """Exact finite generations, not runtime settlement or historical receipt carry."""
     def test_event_bus_and_asset_owner_generations(self):
         import current_asset_audit as a
+        import catalog_observations as c
         import qualification_log_evidence as q
         runner='tools/qualification/eveos_timed_qualification_execution.py'
         log='tools/dex/qualification_log_evidence.py'
@@ -31,12 +32,20 @@ class CrossReaderGenerationTests(unittest.TestCase):
                 else: bad[path]['oid']=wrong
                 self.assertFalse(q.event_bus_owner_generation(bad))
         self.assertTrue(q.event_bus_owner_generation(exact(current)))
+        profile=q.EVENT_BUS_ARGV[1]; newest=q.EVENT_BUS_GENERATIONS[2]
+        self.assertEqual(set(newest),set(current))
+        self.assertEqual({p for p in current if current[p]!=newest[p]},{profile})
+        self.assertFalse(q.event_bus_owner_generation(exact({**newest,runner:q.EVENT_BUS_PINS[runner]})))
         self.assertEqual(a.OWNERS[runner],current[runner])
         from hashlib import sha1
         root=Path(__file__).resolve().parents[2]
         raw=(root/log).read_bytes().replace(b'\r\n',b'\n')
         self.assertEqual(a.OWNERS[log],sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest())
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
+        old_asset={**a.OWNERS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
+        self.assertTrue(a.asset_owner_generation(old_asset))
+        self.assertFalse(a.asset_owner_generation({**a.OWNERS,profile:current[profile]}))
+        self.assertFalse(a.asset_owner_generation({**a.OWNERS,log:old_asset[log]}))
         for path in (runner,log):
             bad=dict(a.OWNERS); bad[path]=q.EVENT_BUS_PINS[runner] if path==runner else 'dbf976de0254476f0c8dda052c531e1cfca67182'
             self.assertFalse(a.asset_owner_generation(bad))
@@ -62,6 +71,9 @@ class CrossReaderGenerationTests(unittest.TestCase):
             return [c.fragmentation_subjects(p,src,lambda result,reason:dict(result=result,reason=reason)) for p in catalogs]
         current=exact(c._A13_ROLE_READERS); previous=exact(c._A12_ROLE_READERS)
         baseline=read(previous); self.assertEqual(read(current),baseline)
+        visible=exact(c._VISIBLE_ROLE_READERS)
+        self.assertEqual(read(visible),baseline)
+        self.assertEqual(read({**visible,runner:previous[runner]}),[({},())]*3)
         for rows,inputs in baseline:
             self.assertEqual(sum(row[2]['result']=='PASS' for row in rows.values()),3)
             self.assertEqual(rows['complete-cross-owner-settlement'][2]['result'],'UNKNOWN')

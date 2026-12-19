@@ -274,9 +274,11 @@ EVENT_BUS_PINS = {
     'js/modules/features/scraper/discovery/wikipedia-internal/wd-core.js':'a70a0d56cd529387aaedeea1720835a3cad49e97',
     'js/modules/features/scraper/utils/event-bus.js':'442e5ba7aeb0d413d243943f6a8a6a111cf4c017',
 }
-# Finite successor: only the reviewed scoped FAST environment correction differs.
-EVENT_BUS_GENERATIONS = (EVENT_BUS_PINS, {**EVENT_BUS_PINS,
-    'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a'})
+# Retain both earlier generations; the Windows console change is a separate exact successor.
+_EVENT_BUS_A13 = {**EVENT_BUS_PINS,
+    'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a'}
+EVENT_BUS_GENERATIONS = (EVENT_BUS_PINS, _EVENT_BUS_A13,
+    {**_EVENT_BUS_A13, EVENT_BUS_ARGV[1]:'ecc05b74f90493172af7a22b0fd4e2338a7040bc'})
 def event_bus_owner_generation(exact):
     return any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
 

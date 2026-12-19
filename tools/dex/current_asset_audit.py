@@ -19,7 +19,7 @@ OWNERS = {
     'tools/audit/sync-runtime-asset-versions.js': '696c9954218de264e609822e981a3edee83e6f11',
     'tools/audit/owned-asset-audit-receipt.js': '928bb7f2c3cd3fada23e5a38a7f1fcdf3aba491f',
     'tools/smoke/helpers/quiet_child_suite.js': 'c179923df63830eb4c3c0dadb3fc0b120fa68ff2',
-    'tools/smoke/eveos_profile_runner.mjs': '50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
+    'tools/smoke/eveos_profile_runner.mjs': 'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
     'tools/qualification/eveos_timed_qualification_execution.py': 'a8a84305aa9d54a096befc44098956930773773a',
     'tools/qualification/eveos_timed_qualification.py': 'ae601c3d6c5fb7e138e30d38191f829b0c475103',
     'tools/qualification/eveos_affected_selection.py': 'e8766ad210e29ec284ef216a8052372f3affdfcd',
@@ -28,7 +28,7 @@ OWNERS = {
     'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
     'tools/dex/qualification_observations.json': '13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0',
     'tools/dex/role_obligations.py': 'e4b75b8ffd6b312950cff04ed3731a149d4eae45',
-    'tools/dex/qualification_log_evidence.py': 'ae7668022735901da52690ae160674efcc101026',
+    'tools/dex/qualification_log_evidence.py': '8485e78866fc2dfb0171e9e8d2a480440050477e',
     'tools/dex/qualification_evidence.py': 'dcca2376f7c99b29993f7da7342fccccb925e648',
     'tools/dex/manifest_observations.py': '9de2e9b646f686996d1375bfceca836bd709cd60',
     'tools/dex/named_unittest_evidence.py': '8727ff4a62751832d0d99bd7fafcc9a1bae39ca7',
@@ -39,7 +39,9 @@ OWNERS = {
     'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
 }
 def asset_owner_generation(objects):
-    return all(objects.get(p)==oid for p,oid in OWNERS.items())
+    prior = {**OWNERS, 'tools/smoke/eveos_profile_runner.mjs':'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
+             'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'

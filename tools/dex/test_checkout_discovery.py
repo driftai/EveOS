@@ -168,6 +168,43 @@ class CheckoutDiscovery(unittest.TestCase):
             with patch('checkout_discovery.commit_coordinates', side_effect=moved):
                 self.lookup(*args)
 
+    def test_nested_command_change_rechecks_only_the_disconnected_target(self):
+        scripts={'test:player':'node tests/player.test.js', 'test:bridge':'node tests/bridge.test.js',
+                 'test:bundle':'npm run --silent test:player && npm run test:bridge',
+                 'test:all':'npm.cmd run test:bundle', 'unsafe':'cd here && npm run test:bundle',
+                 'loop':'npm run loop && npm run test:all'}
+        self.write('package.json',json.dumps({'scripts':scripts}))
+        prior=self.commit()
+        result=self.lookup('find-capability','--term','test:all')
+        targets=result['scriptTargets']
+        self.assertEqual((targets['directCount'], targets['nestedCount']), (0,2))
+        self.assertEqual(targets['execution'],'NOT_ESTABLISHED')
+        self.assertEqual({item['path'] for item in targets['items']},{'tests/player.test.js','tests/bridge.test.js'})
+        player=self.lookup('advisory-cell','--key','tests/player.test.js')
+        self.assertEqual(player['registeredScripts'],['test:player'])
+        self.assertEqual(player['enclosingScripts'],['loop','test:all','test:bundle'])
+        scripts['test:bundle']='npm run test:bridge'
+        self.write('package.json',json.dumps({'scripts':scripts}))
+        self.commit()
+        delta=self.lookup('compare-advisory','--prior-ref',prior)
+        self.assertEqual([r['path'] for r in delta['registrationChanges']['items']],['tests/player.test.js'])
+        lost=delta['registrationChanges']['items'][0]
+        self.assertEqual(lost['priorEnclosingScripts'],player['enclosingScripts'])
+        self.assertEqual(lost['enclosingScripts'],[])
+        self.assertEqual(lost['priorScripts'],lost['registeredScripts'])
+        self.assertEqual([r['path'] for r in delta['affectedTests']['items']],['tests/player.test.js'])
+
+    def test_npm_options_are_not_script_operands(self):
+        from checkout_discovery import script_parents
+        commands={'valid':'npm run --silent smoke:real',
+                  'missing':'npm run --silent',
+                  'flag':'npm run --silent --other',
+                  'trailing':'npm run smoke:real -- --silent',
+                  '--silent':'node tests/player.test.js',
+                  '--other':'node tests/bridge.test.js',
+                  'smoke:real':'node tests/player.test.js'}
+        self.assertEqual(dict(script_parents(commands)),{'smoke:real':{'valid'}})
+
     def test_explicit_evidence_never_downgrades(self):
         args = ('advisory-cell', '--key', 'player.js')
         with self.assertRaisesRegex(ValueError, 'pin requires'):
