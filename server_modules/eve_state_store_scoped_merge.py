@@ -87,7 +87,8 @@ def _check_selected_folder_pin_targets(base, result, submitted_pins):
                 'Folder Quick Pin target would be missing or ambiguous')
 
 
-def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='', extract=None, merge=None):
+def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='', extract=None, merge=None,
+                       _reset_card_pins=False):
     """Use real layer semantics, but fail closed on loss, normalization or scope widening.
 
     Only tab/card content is admitted. Global config/hierarchy, knowledge, AudioFlix
@@ -116,7 +117,11 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     # discard a record that belongs to another workspace/card.
     for section,key in COLLECTIONS:
         require(_equal(incoming[section][key],submitted[section][key]), 'Out-of-scope or noncanonical input: '+key)
-    outside={ (s,k):_outside(base[s][k],old[s][k]) for s,k in COLLECTIONS }
+    checks = COLLECTIONS
+    if _reset_card_pins:
+        require(layer == 'card' and not incoming['bookmarks']['pins'], 'Reset pins require an empty card selection')
+        checks = tuple(member for member in COLLECTIONS if member != ('bookmarks','pins'))
+    outside={ (s,k):_outside(base[s][k],old[s][k]) for s,k in checks }
     # IDs are globally unique even when scoped data is edited.
     for s,k in (('bookmarks','links'),('library','connections')):
         selected_ids={r['id'] for r in old[s][k]}
@@ -130,10 +135,39 @@ def merge_scoped_state(base, incoming, *, layer, workspace_id, category_name='',
     _validate(result,full=True)
     _check_selected_folder_pin_targets(base,result,incoming["bookmarks"]["pins"])
     after=project(result)
-    for s,k in COLLECTIONS:
+    if _reset_card_pins:
+        from server_modules.eve_state_store_layers_pins import _normalize_quick_pins, _pin_matches_card_scope
+
+        links = base['bookmarks']['links']
+        retained = [pin for pin in base['bookmarks']['pins']
+                    if not _pin_matches_card_scope(pin, workspace_id, category_name, links=links)]
+        expected_pins = _normalize_quick_pins(retained, links=links)
+        require(len(expected_pins) == len(retained) and not after['bookmarks']['pins']
+                and _wire(result['bookmarks']['pins']) == _wire(expected_pins),
+                'Card reset changed unrelated pin identity, content or ordering')
+    for s,k in checks:
         require(_equal(after[s][k],incoming[s][k]), 'Scoped merge lost or changed input: '+k)
         after_outside = _outside(result[s][k],after[s][k])
         require(_equal(after_outside,outside[s,k]), 'Scoped merge changed unrelated data: '+k)
         if isinstance(base[s][k], list):
             require(_outside_order(base[s][k],old[s][k])==_outside_order(result[s][k],after[s][k]), 'Scoped merge reordered unrelated data: '+k)
+    return result
+
+
+def reset_card_content(base, *, workspace_id, category_name):
+    """Build one held scoped clear, retaining Library entries and other owners."""
+    from server_modules.eve_state_store_layers import extract_layer_state
+
+    scope = dict(layer='card', workspace_id=workspace_id, category_name=category_name)
+    incoming = extract_layer_state(deepcopy(base), **scope)
+    incoming['bookmarks'].update(links=[], folders={}, pins=[])
+    incoming['library']['connections'] = []
+    result = merge_scoped_state(base, incoming, **scope, _reset_card_pins=True)
+    order = result['bookmarks']['config'].get('categoryOrderByWorkspace', {})
+    require(isinstance(order, dict), 'Category order is not canonical')
+    if workspace_id in order:
+        rows = order[workspace_id]
+        require(isinstance(rows, list) and all(isinstance(row, str) for row in rows),
+                'Scoped category order is not canonical')
+        order[workspace_id] = [row for row in rows if row != category_name]
     return result

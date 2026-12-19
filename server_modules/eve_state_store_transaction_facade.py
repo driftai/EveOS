@@ -382,11 +382,20 @@ class FullStoreFacade:
                 return state, status
 
     def save(self, payload, *, expected, progress_callback=None):
+        return self._save(payload, expected=expected, progress_callback=progress_callback)
+
+    def reset_selected_card(self, *, expected, progress_callback=None):
+        """Held internal operation; no HTTP or browser route owns it yet."""
+        return self._save(None, expected=expected, progress_callback=progress_callback, reset_card=True)
+
+    def _save(self, payload, *, expected, progress_callback, reset_card=False):
         with self.selection_operation():
             service = self.ready()
             identity = self._identity()
             with service.operation():
                 self._check_selection(service.root, self.selection, identity)
+                if reset_card:
+                    require(identity[0] == 'card', 'Category reset requires an exact card selection')
                 if identity != SCOPE:
                     # Bind the exact full-store baseline to the scoped merge and
                     # subsequent conditional promotion under one root lock.
@@ -394,8 +403,11 @@ class FullStoreFacade:
                     if binding != service._binding or baseline != service.txn.snapshot(service.root):
                         raise StaleGeneration('Scoped generation changed')
                     base = self._read_copy(service.root, baseline=baseline)
-                    from server_modules.eve_state_store_scoped_merge import merge_scoped_state
-                    payload = merge_scoped_state(base, payload, layer=identity[0], workspace_id=identity[1], category_name=identity[2])
+                    from server_modules.eve_state_store_scoped_merge import merge_scoped_state, reset_card_content
+                    if reset_card:
+                        payload = reset_card_content(base, workspace_id=identity[1], category_name=identity[2])
+                    else:
+                        payload = merge_scoped_state(base, payload, layer=identity[0], workspace_id=identity[1], category_name=identity[2])
                 validate_payload(payload)
                 result = service.save(payload, expected=expected, progress_callback=progress_callback)
             result['status']['protocol'] = 'transaction-v3'

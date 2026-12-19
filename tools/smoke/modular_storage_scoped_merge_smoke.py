@@ -99,6 +99,83 @@ class ActualContracts(unittest.TestCase):
             self.assertEqual({r['id']:r['title'] for r in observed['bookmarks']['links']},{'original-a':'changed','original-b':'original other'})
             self.assertEqual(observed['audioflix'],base['audioflix']);self.assertEqual(observed['knowledge'],base['knowledge']);self.assertEqual(observed['bookmarks']['config'],base['bookmarks']['config'])
             print('ACTUAL_SCOPED_MERGE_PASS '+layer,flush=True)
+    def test_held_reset_clears_exact_card_and_order_atomically(self):
+        import json
+        import threading
+        from server_modules.eve_state_store_io import read_modular_state_raw, write_modular_state_full
+        from server_modules.eve_state_store_paths import resolve_store_target
+        from server_modules.eve_state_store_runtime import collect_status, ensure_clean_store
+        from server_modules.eve_state_store_transaction import StaleGeneration, scan
+        from server_modules.eve_state_store_transaction_facade import build_facade
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()/'store'
+            facade=build_facade(root,root.parent/'settings.json',resolve_store_target,lambda:(root,False),
+                read_modular_state_raw,write_modular_state_full,ensure_clean_store,collect_status,1,
+                threading.RLock(),scoped_enabled=True)
+            initial=payload('original')
+            initial['bookmarks']['links'].append(
+                {'id':'same-name','title':'Same name','url':'https://example.invalid/same',
+                 'workspace':'other','category':'Fixture'})
+            initial['bookmarks']['config']['categoryOrderByWorkspace']={
+                'main':['Fixture','Sibling'],'other':['Fixture','Other']}
+            for workspace,link_id in [('main','original-a'),('other','same-name')]:
+                key,entry=f'{workspace}::Fixture',f'entry-{workspace}'
+                initial['bookmarks']['folders'][key]={'nodes':[
+                    {'id':f'{workspace}-folder','name':'Witness','parentId':None,'order':0,
+                     'createdAt':'2026-01-01T00:00:00Z','updatedAt':'2026-01-01T00:00:00Z'}]}
+                initial['library']['categories'][key]={
+                    'dataType':'graphicNovels','entries':[{'id':entry,'title':workspace}]}
+                initial['library']['connections'].append({
+                    'id':f'connection-{workspace}','linkId':link_id,'workspace':workspace,
+                    'categoryName':'Fixture','libraryEntryId':entry})
+            initial['bookmarks']['pins']=[
+                {'id':'scope-pin','targetType':'card','targetId':'main::Fixture','scopeType':'tab','order':0},
+                {'id':'foreign-pin','targetType':'card','targetId':'other::Fixture','scopeType':'tab','order':1}]
+            initial['audioflix']['music']=[{'id':'preserved'}]
+            facade.save(initial,expected=facade.load()[1]['generation'])
+            before,status=facade.load()
+            with self.assertRaisesRegex(ValueError,'exact card selection'):
+                facade.reset_selected_card(expected=status['generation'])
+            selected=next(card.parent for card in root.rglob('card.json')
+                if json.loads(card.read_text(encoding='utf8')).get('workspaceId')=='main'
+                and json.loads(card.read_text(encoding='utf8')).get('categoryName')=='Fixture')
+            facade.switch(selected)
+            scoped,status=facade.load()
+            self.assertEqual(len(scoped['bookmarks']['folders']),1)
+            self.assertEqual(len(scoped['library']['connections']),1)
+            snapshot=scan(root)
+            from unittest.mock import patch
+            with patch.object(facade.ready(),'write_raw',side_effect=OSError('injected stage refusal')):
+                with self.assertRaises(OSError):
+                    facade.reset_selected_card(expected=status['generation'])
+            self.assertEqual(scan(root),snapshot)
+            observed,retained_status=facade.load()
+            self.assertEqual(retained_status['generation'],status['generation'])
+            # Scope exports have a read-time timestamp, not a persisted owner value.
+            observed['metadata'].pop('date')
+            scoped['metadata'].pop('date')
+            self.assertEqual(observed,scoped)
+            applied=facade.reset_selected_card(expected=status['generation'])
+            self.assertTrue(applied['ok'])
+            with self.assertRaises((StaleGeneration,FileNotFoundError)):
+                facade.reset_selected_card(expected=status['generation'])
+            facade.switch(root)
+            after,_=facade.load()
+            self.assertEqual(after['bookmarks']['links'],
+                [row for row in before['bookmarks']['links'] if row['id']!='original-a'])
+            self.assertEqual(after['bookmarks']['config']['categoryOrderByWorkspace'],
+                {'main':['Sibling'],'other':['Fixture','Other']})
+            self.assertEqual(after['bookmarks']['folders'],
+                {'other::Fixture':before['bookmarks']['folders']['other::Fixture']})
+            expected_pin=dict(before['bookmarks']['pins'][1],order=0)
+            self.assertEqual(after['bookmarks']['pins'],[expected_pin])
+            self.assertEqual(after['library']['categories'],before['library']['categories'])
+            self.assertEqual(after['library']['connections'],
+                [row for row in before['library']['connections'] if row['workspace']=='other'])
+            self.assertEqual(after['knowledge'],before['knowledge'])
+            self.assertEqual(after['audioflix'],before['audioflix'])
+
     def test_actual_card(self):self.check_scope('card')
     def test_actual_tab(self):self.check_scope('tab')
 
