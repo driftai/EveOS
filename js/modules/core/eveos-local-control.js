@@ -73,6 +73,18 @@
         return payload;
     }
 
+    // Share only simultaneous reads of the exact WatchFusion control origin.
+    const watchFusionReads = new Map();
+    function watchFusionStatus() {
+        const url = `${baseUrl()}/api/watchfusion/status`;
+        let pending = watchFusionReads.get(url);
+        if (!pending) {
+            pending = fetchJson(url, {}, 6000).finally(() => watchFusionReads.delete(url));
+            watchFusionReads.set(url, pending);
+        }
+        return pending;
+    }
+
     function invokeProtocol() {
         bootstrapAttemptedAt = Date.now();
         const frame = document.createElement('iframe');
@@ -159,6 +171,7 @@
         status,
         ensure,
         requestLaunch,
+        watchFusionStatus,
         getBootstrapAttemptedAt: () => bootstrapAttemptedAt
     });
 })();

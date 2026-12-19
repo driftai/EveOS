@@ -145,19 +145,28 @@ function portSnapshot() {
   }
 }
 
-function environmentSnapshot(base, fetchResult) {
-  const status = git(['status', '--short']);
+function sourceSnapshot() {
+  const status = run('git', ['status', '--short'], { timeout: 60_000 });
   const head = git(['rev-parse', 'HEAD']);
+  const sourceStateVerified = status.status === 0 && /^[0-9a-f]{40}$/i.test(head);
+  return {
+    head,
+    sourceStateVerified,
+    worktreeClean: sourceStateVerified && !status.stdout.trim(),
+    worktreeStatus: status.stdout.trim().split(/\r?\n/).filter(Boolean)
+  };
+}
+
+function environmentSnapshot(base, fetchResult) {
+  const source = sourceSnapshot();
   const originMain = git(['rev-parse', 'origin/main']);
   return {
     recordedAt: new Date().toISOString(),
     branch: git(['branch', '--show-current']),
-    head,
+    ...source,
     originMain,
-    syncedToOriginMain: fetchResult?.ok === true && !!head && head === originMain,
+    syncedToOriginMain: fetchResult?.ok === true && source.sourceStateVerified && source.head === originMain,
     fetchOrigin: fetchResult,
-    worktreeClean: !status,
-    worktreeStatus: status.split(/\r?\n/).filter(Boolean),
     base: base || '',
     changedFiles: changedFiles(base),
     platform: process.platform,
@@ -192,18 +201,40 @@ function safeFileStamp() {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
-function writeArtifacts(report, outputs) {
-  fs.mkdirSync(RESULT_DIR, { recursive: true });
-  const stamp = safeFileStamp();
-  const jsonPath = path.join(RESULT_DIR, `chat-handoff-${stamp}.json`);
-  const logPath = path.join(RESULT_DIR, `chat-handoff-${stamp}.log`);
+function publishText(target, text, attempt) {
+  const pending = `${target}.${attempt}.tmp`;
+  fs.writeFileSync(pending, text, { encoding: 'utf8', flag: 'wx' });
+  try {
+    fs.renameSync(pending, target);
+  } catch (error) {
+    fs.rmSync(pending, { force: true });
+    throw error;
+  }
+}
+
+function beginHandoff(environment) {
+  const id = `${safeFileStamp()}-${process.pid}`;
   const latestPath = path.join(RESULT_DIR, 'LAST-CHAT-HANDOFF.txt');
-  fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(logPath, outputs.join('\n\n'), 'utf8');
-  fs.writeFileSync(latestPath, renderTextReport(report, {
-    jsonPath: rel(jsonPath),
-    logPath: rel(logPath)
-  }) + '\n', 'utf8');
+  const jsonPath = path.join(RESULT_DIR, `chat-handoff-${id}.json`);
+  const logPath = path.join(RESULT_DIR, `chat-handoff-${id}.log`);
+  try {
+    fs.mkdirSync(RESULT_DIR, { recursive: true });
+    publishText(latestPath, [
+      'EVEOS_CHAT_HANDOFF_LATEST', `ATTEMPT ${id}`, `HEAD ${environment.head}`,
+      'STATUS INCOMPLETE unless the referenced JSON is valid; read its handoffStatus.',
+      `JSON ${rel(jsonPath)}`, `LOG ${rel(logPath)}`, ''
+    ].join('\n'), id);
+  } catch (error) {
+    throw new Error(`Cannot publish current handoff attempt; existing latest report may be stale. ${error.message}`);
+  }
+  return { id, latestPath, jsonPath, logPath };
+}
+
+function writeArtifacts(report, outputs, { id, latestPath, jsonPath, logPath }) {
+  // Only a start updates the shared pointer. Finishing attempts write exclusively
+  // to their own archive, so an older run cannot supersede a newer start.
+  fs.writeFileSync(logPath, outputs.join('\n\n'), { encoding: 'utf8', flag: 'wx' });
+  publishText(jsonPath, JSON.stringify(report, null, 2) + '\n', id);
   return { jsonPath: rel(jsonPath), logPath: rel(logPath), latestPath: rel(latestPath) };
 }
 
@@ -222,6 +253,7 @@ function renderTextReport(report, artifacts = {}) {
     `WORKTREE ${env.worktreeClean ? 'clean' : 'DIRTY'}`,
     `ENV ${env.platform}/${env.arch} | ${env.node || 'node?'} | ${env.python || 'python?'} | Playwright ${env.playwright || '?'}`,
     `PLAN ${report.plan.join(' -> ') || '(none)'}`,
+    `HANDOFF ${report.handoffStatus}`,
     `RESULT PASS ${report.pass} | FAIL ${report.fail} | SKIP ${report.skip}`
   ];
   for (const item of report.results) {
@@ -231,7 +263,7 @@ function renderTextReport(report, artifacts = {}) {
   if (!env.worktreeClean) lines.push(...env.worktreeStatus.map((line) => `DIRTY ${line}`));
   if (report.postState) {
     lines.push(`POST_HEAD ${report.postState.head || 'unknown'}`);
-    lines.push(`POST_WORKTREE ${report.postState.worktreeClean ? 'clean' : 'DIRTY'}`);
+    lines.push(`POST_WORKTREE ${!report.postState.sourceStateVerified ? 'UNKNOWN' : report.postState.worktreeClean ? 'clean' : 'DIRTY'}`);
     if (!report.postState.worktreeClean) {
       lines.push(...report.postState.worktreeStatus.map((line) => `POST_DIRTY ${line}`));
     }
@@ -322,6 +354,9 @@ function main() {
     process.exit(2);
   }
 
+  if (!environment.sourceStateVerified) {
+    throw new Error('Cannot verify source state before qualification.');
+  }
   if (!environment.worktreeClean && !args.includes('--allow-dirty')) {
     console.error('EVEOS CHAT HANDOFF REFUSED: worktree is dirty. Commit/reconcile it first, or rerun with --allow-dirty when intentional.');
     for (const line of environment.worktreeStatus) console.error(`  ${line}`);
@@ -330,6 +365,7 @@ function main() {
 
   const timeoutValue = Number(argValue(args, '--timeout-ms', String(DEFAULT_TIMEOUT_MS)));
   const timeoutMs = Number.isFinite(timeoutValue) && timeoutValue > 0 ? timeoutValue : DEFAULT_TIMEOUT_MS;
+  const attempt = beginHandoff(environment);
   const results = [];
   const outputs = [];
   for (const script of plan) {
@@ -350,13 +386,14 @@ function main() {
     if (!item.ok) break;
   }
 
-  const postStatus = git(['status', '--short']);
-  const postState = {
-    head: git(['rev-parse', 'HEAD']),
-    worktreeClean: !postStatus,
-    worktreeStatus: postStatus.split(/\r?\n/).filter(Boolean)
-  };
+  const postState = sourceSnapshot();
+  const sourceStable = postState.sourceStateVerified && postState.head === environment.head;
+  const failed = results.some(item => !item.ok);
+  const complete = plan.length > 0 && results.length === plan.length
+    && sourceStable && environment.worktreeClean && postState.worktreeClean;
   const report = {
+    attemptId: attempt.id,
+    handoffStatus: failed ? 'FAILED' : complete ? 'COMPLETE' : 'INCOMPLETE',
     schemaVersion: 1,
     profile,
     plan,
@@ -367,14 +404,14 @@ function main() {
     fail: results.filter((item) => !item.ok).length,
     skip: Math.max(0, plan.length - results.length)
   };
-  const artifacts = writeArtifacts(report, outputs);
+  const artifacts = writeArtifacts(report, outputs, attempt);
   console.log(renderTextReport(report, artifacts));
   if (report.fail) process.exit(1);
   if (
-    (postState.head && environment.head && postState.head !== environment.head)
+    !sourceStable
     || (!postState.worktreeClean && !args.includes('--allow-post-dirty'))
   ) {
-    console.error('EVEOS CHAT HANDOFF INCOMPLETE: tests passed but the tested source state changed during qualification.');
+    console.error('EVEOS CHAT HANDOFF INCOMPLETE: tests passed but the tested source state changed or could not be verified.');
     console.error('Inspect the POST_* lines and generated diff before treating this SHA as qualified.');
     process.exit(3);
   }

@@ -67,8 +67,21 @@ window.EveDataStore = window.EveDataStore || {};
             return;
         }
 
-        await waitForCoreDataBeforeSync(120000);
+        if (!await waitForCoreDataBeforeSync(120000) && window.__eveCoreDataLoaded !== true) {
+            // Refusal or timeout is not readiness. Leave the normal sync guards
+            // in charge after an accepted Core load, without polling a stalled startup.
+            const resume = (event) => {
+                if (event.detail?.ok !== true || window.__eveCoreDataLoaded !== true) return;
+                window.removeEventListener('eve:core-data-loaded', resume);
+                return startRuntime();
+            };
+            window.addEventListener('eve:core-data-loaded', resume);
+            return;
+        }
+        await startRuntime();
+    }
 
+    async function startRuntime() {
         bindMutationListeners();
         await ns.bootstrap();
         await ns.syncCycle();

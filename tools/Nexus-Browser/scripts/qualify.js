@@ -13,7 +13,7 @@ const AREA_TESTS = {
   extension: ['tests/extension-wiring.test.js', 'tests/online-target-recovery.test.js', 'tests/target-state.test.js', 'tests/dex-ui-ensure.test.js'],
   local: ['tests/local-targets.test.js', 'tests/service-chat-targets.test.js', 'tests/antigravity-existing.test.js', 'tests/antigravity-recovery-capture.test.js'],
   'app-origin': [
-    'tests/chatgpt-windows-app.test.js', 'tests/chatgpt-windows-composer-shape.test.js',
+    'tests/chatgpt-windows-app.test.js', 'tests/chatgpt-windows-deep-inspection.test.js', 'tests/chatgpt-windows-composer-shape.test.js',
     'tests/chatgpt-windows-codex-surface.test.js', 'tests/chatgpt-windows-codex-long-reply.test.js',
     'tests/chatgpt-windows-codex-long-reply-tail.test.js', 'tests/chatgpt-windows-turn-boundary.test.js',
     'tests/chatgpt-windows-frame-origin.test.js',

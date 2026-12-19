@@ -44,12 +44,13 @@ window.EveWatchFusion = window.EveWatchFusion || {};
             window.clearTimeout(timer);
         }
     }
+    function readControlStatus() { return window.EveOSLocalControl?.watchFusionStatus?.() ?? request('/api/watchfusion/status'); }
     function prepareOpen() {
         // Opening WatchFusion is presentation-only. Presentation-only: the header must never start a terminal or runtime.
     }
     async function verifyWatchFusionControl() {
         try {
-            const snapshot = await request('/api/watchfusion/status');
+            const snapshot = await readControlStatus();
             const matches = sensor()?.matchesControlStatus?.(snapshot) !== false;
             controlPortCurrent = matches;
             if (!matches) {
@@ -259,7 +260,7 @@ window.EveWatchFusion = window.EveWatchFusion || {};
         ensureOverlay();
         let controlled = null;
         try {
-            controlled = await request('/api/watchfusion/status');
+            controlled = await readControlStatus();
             controllerAvailable = true;
             controlPortCurrent = sensor()?.matchesControlStatus?.(controlled) !== false;
             if (controlPortCurrent) sensor()?.configureExposure?.(controlled);

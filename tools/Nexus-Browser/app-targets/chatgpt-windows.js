@@ -84,7 +84,7 @@ function createAdapter({
     return windowInfo;
   }
 
-  async function inspect(windowInfo = null, { includeOffscreen = false, depth = 12 } = {}) {
+  async function inspect(windowInfo = null, { includeOffscreen = false, depth = 12, requireObservedIdentity = false } = {}) {
     const resolved = windowInfo || await findWindow();
     if (!resolved) {
       const error = new Error('ChatGPT Windows app is not running or no visible app window was found.');
@@ -95,6 +95,13 @@ function createAdapter({
     const args = ['ui', 'inspect', '-w', String(hwnd), '--depth', String(depth)];
     if (!includeOffscreen) args.push('--hide-offscreen');
     const result = await runner.runJson(args, { timeoutMs: 12000 });
+    if (requireObservedIdentity) {
+      const observed = windowsFromEnvelope(result.json)[0];
+      if (!observed || !hwndOf(observed) || !pidOf(observed) ||
+          hwndOf(observed) !== hwnd || pidOf(observed) !== pidOf(resolved)) {
+        throw new Error('Cannot verify the window identity of the deeper inspection.');
+      }
+    }
     return snapshotFromInspect({ windowInfo: resolved, json: result.json });
   }
 
@@ -148,7 +155,17 @@ function createAdapter({
     recoverComposer = true,
     recoverSend = true
   } = {}) {
-    const snapshot = await inspect(windowInfo);
+    const shallow = await inspect(windowInfo);
+    let snapshot = shallow;
+    if (recoverComposer && !shallow.composerSelector && shallow.hwnd && shallow.pid) {
+      // Dots can nest the visible composer below the default UIA traversal.
+      // This is a bounded, read-only probe, not destination or write clearance.
+      try {
+        const deep = await inspect(shallow.windowInfo, { depth: 20, requireObservedIdentity: true });
+        if (deep.hwnd === shallow.hwnd && deep.pid === shallow.pid &&
+            deep.composerSelector && deep.sendSelector && deep.composerCandidates.length === 1) snapshot = deep;
+      } catch { /* fall back to the existing search if the deeper read cannot run */ }
+    }
     const composer = snapshot.composer
       || (recoverComposer ? await recoverComposerElement(snapshot) : null);
     const sendButton = snapshot.sendButton
@@ -165,8 +182,8 @@ function createAdapter({
       composerSelector: selectorOf(composer),
       sendButton,
       sendSelector: selectorOf(sendButton),
-      recoveredComposer: !snapshot.composerSelector && !!composer,
-      recoveredSend: !snapshot.sendSelector && !!sendButton
+      recoveredComposer: !shallow.composerSelector && !!composer,
+      recoveredSend: !shallow.sendSelector && !!sendButton
     };
   }
 

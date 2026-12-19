@@ -190,7 +190,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/quick-pins/quick-pins.main.collection.js?v=afa91a0ec39b",
     "js/modules/features/quick-pins/quick-pins.main.js?v=d8904b6688ed",
     "js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.markers.js?v=2434999cc057",
-    "js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.js?v=132b31a0cf7a",
+    "js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.js?v=81be643c6c0f",
     "js/modules/core/actions.js?v=c5b2b4cae972",
     "js/modules/ui/tab-nav-history.shared.core.js?v=24518da755fe",
     "js/modules/ui/tab-nav-history.shared.actions.js?v=7ba3cedb4f32",

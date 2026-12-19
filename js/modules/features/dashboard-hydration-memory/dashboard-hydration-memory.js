@@ -30,10 +30,6 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
     let saveTimer = 0;
     let session = null;
     let lastDecision = null;
-
-    function now() {
-        return Date.now();
-    }
     function getConfig() {
         return window.eveState?.config || (typeof config !== 'undefined' ? config : {});
     }
@@ -119,7 +115,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
                 const type = text(entry?.type, text(entry?.source, 'visit'));
                 return {
                     id: normWorkspace(entry?.id),
-                    at: Number(entry?.at || 0) || now(),
+                    at: Number(entry?.at || 0) || Date.now(),
                     source: text(entry?.source, ''),
                     type,
                     dwellMs,
@@ -135,7 +131,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
                     workspaceId: normWorkspace(entry?.workspaceId),
                     categoryName: normCategory(entry?.categoryName),
                     type,
-                    at: Number(entry?.at || 0) || now(),
+                    at: Number(entry?.at || 0) || Date.now(),
                     dwellMs,
                     weight: clampNumber(entry?.weight, typeWeight(type, dwellMs), 0, 5)
                 };
@@ -237,7 +233,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
     }
     function flushActiveCardDwell(source) {
         const memory = ensureMemory();
-        const changed = commitCardDwell(memory, '', now());
+        const changed = commitCardDwell(memory, '', Date.now());
         memory.activeCardKey = '';
         memory.activeCardStartedAt = 0;
         memory.recentCardInteractions = boundedList(memory.recentCardInteractions, memory.cardInteractionWindowLimit);
@@ -249,7 +245,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
         const memory = ensureMemory();
         if (!memory.enabled || memory.mode === 'off') return null;
         const id = normWorkspace(workspaceId);
-        const timestamp = now();
+        const timestamp = Date.now();
         commitWorkspaceDwell(memory, id, timestamp);
         const last = memory.recentWorkspaceVisits[memory.recentWorkspaceVisits.length - 1];
         if (!options.force
@@ -278,7 +274,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
         const wsId = normWorkspace(workspaceId);
         const cat = normCategory(categoryName);
         const key = cardKey(wsId, cat);
-        const timestamp = now();
+        const timestamp = Date.now();
         const dwellMs = Number(options.dwellMs || 0) || 0;
         const weight = typeWeight(type, dwellMs);
         commitCardDwell(memory, key, timestamp);
@@ -311,7 +307,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
         const memory = ensureMemory();
         const mode = memory.mode === 'conservative' ? 'conservative' : memory.mode;
         session = {
-            id: Number(meta.renderGen || 0) || now(),
+            id: Number(meta.renderGen || 0) || Date.now(),
             workspaceId: normWorkspace(meta.workspaceId),
             totalLinks: Number(meta.totalLinks || 0),
             usedCards: 0,
@@ -322,7 +318,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
             idleHydrationMs: 0,
             autoHydrated: [],
             mode,
-            startedAt: now()
+            startedAt: Date.now()
         };
         return session;
     }
@@ -380,7 +376,7 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
         const stat = recordCardInteraction(workspaceId, categoryName, 'auto-hydrate', options) || {};
         if (session) session.idleHydrationMs += Math.max(0, Number(options.durationMs || 0) || 0);
         window.__eveDashboardHydrationMemoryLastAuto = {
-            at: now(),
+            at: Date.now(),
             workspaceId: normWorkspace(workspaceId),
             categoryName: normCategory(categoryName),
             linkCount: Number(options.linkCount || 0)
@@ -419,24 +415,22 @@ window.EveDashboardHydrationMemory = window.EveDashboardHydrationMemory || {};
     function clear() {
         const cfg = getConfig();
         cfg.dashboardHydrationMemory = Object.assign({}, DEFAULTS, {
-            workspaces: {},
-            cards: {},
-            recentWorkspaceVisits: [],
-            recentCardInteractions: [],
-            activeWorkspaceId: '',
-            activeWorkspaceStartedAt: 0,
-            activeCardKey: '',
-            activeCardStartedAt: 0
+            workspaces: {}, cards: {},
+            recentWorkspaceVisits: [], recentCardInteractions: [],
+            activeWorkspaceId: '', activeWorkspaceStartedAt: 0,
+            activeCardKey: '', activeCardStartedAt: 0
         });
         scheduleSave('dashboard-hydration-memory-clear');
     }
-    function recordStartupVisit() {
-        const cfg = getConfig();
-        recordWorkspaceVisit(cfg.activeWorkspace || 'main', { source: 'startup' });
+    let startupVisitRecorded = false;
+    function recordStartupVisit(event) {
+        if (startupVisitRecorded || window.__eveCoreDataLoaded !== true || (event && event.detail?.ok !== true)) return;
+        startupVisitRecorded = true;
+        window.removeEventListener?.('eve:core-data-loaded', recordStartupVisit);
+        recordWorkspaceVisit(getConfig().activeWorkspace || 'main', { source: 'startup' });
     }
-    window.addEventListener?.('eve:core-data-loaded', recordStartupVisit, { once: true });
-    window.setTimeout(function () { if (window.__eveCoreDataLoaded) recordStartupVisit(); }, 0);
-
+    window.addEventListener?.('eve:core-data-loaded', recordStartupVisit);
+    window.setTimeout(recordStartupVisit, 0);
     Object.assign(ns, {
         ensureMemory, recordWorkspaceVisit, recordCardInteraction, flushActiveCardDwell,
         noteAutoHydrated, beginRender, shouldAutoHydrateCard, isWorkspaceFrequent,

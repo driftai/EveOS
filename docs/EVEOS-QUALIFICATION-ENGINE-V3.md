@@ -145,3 +145,13 @@ The remaining critical tail is deliberately serialized by `playwright` and `audi
 Spotify 177.77s, AudioFlix playback 64.48s, Bookmark Intelligence 46.30s, Local Control 41.78s,
 and World Book 35.31s. Further parallelism requires narrower proven runtime ownership; v3 does
 not trade lifecycle isolation for a lower number.
+
+### Local handoff status
+
+A handoff is complete only when the planned checks pass and the source is
+verified clean at the same commit before and after execution. A successful
+child does not make an unverifiable source snapshot complete.
+The latest pointer names the most recently started attempt. Read that attempt's
+JSON and its handoffStatus; a missing JSON means the attempt is incomplete.
+Older runs archive their own results without replacing the latest pointer.
+This is local qualification evidence, not release or publication authority.
