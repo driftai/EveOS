@@ -14,7 +14,7 @@ const MAX_FAILURE_LINES = 38;
 const MAX_FAILURE_LINE_CHARS = 700;
 const MAX_CAPTURE_CHARS = 3 * 1024 * 1024;
 // Docs-only edits should not invalidate a reusable fast code-smoke pass.
-const CODE_EXTENSIONS = new Set(['.js', '.mjs', '.py', '.html', '.css', '.json', '.bat', '.ps1']);
+const CODE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.py', '.html', '.css', '.json', '.bat', '.ps1']);
 const FINGERPRINT_FILES = new Set(['requirements.txt', 'package.json', 'package-lock.json', 'config/eveos-ports.json']);
 const SKIP_PARTS = ['/node_modules/', '/data/runtime/', '/test-results/', '/.git/', '/js/vendor/', '/public/vendor/'];
 
@@ -153,17 +153,37 @@ function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npm';
   const args = windows ? ['/d', '/s', '/c', `npm run --silent ${name}`] : ['run', '--silent', name];
+  // Keep the parent's console available even when the timed gate captures stdio.
+  const visible = windows && process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1';
+  if (visible) {
+    const terminal = fs.openSync('\\\\.\\CONOUT$', 'w');
+    try { fs.writeSync(terminal, '[EveOS] ' + name + '\n'); }
+    finally { fs.closeSync(terminal); }
+  }
   const started = process.hrtime.bigint();
   const result = spawnSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
-    windowsHide: true,
+    windowsHide: !visible,
     maxBuffer: MAX_CAPTURE_CHARS
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
   if (verbose && output) process.stdout.write(output.endsWith('\n') ? output : `${output}\n`);
   const seconds = Number(process.hrtime.bigint() - started) / 1e9;
-  return { name, ok: result.status === 0, status: result.status, seconds, output, error: result.error?.message || '' };
+  return { name, ok: result.status === 0, status: result.status, seconds, output,
+    error: result.error?.message || '' };
+}
+
+function publishProfileTiming(profile, results, destination) {
+  // These are npm wrapper outcomes, not proof that an inner suite ran freshly.
+  const name = `smoke-profile-${profile}`;
+  const rows = results.map(({ name: id, status: exitCode, seconds }) =>
+    ({ id, runtime: 'npm', exitCode, seconds: Number(seconds.toFixed(3)) }));
+  quietChildSuite.publishOwnedReport(ROOT, destination, name, {
+    schema: 'eveos.quiet-child-suite.v1', name, ok: results.every(result => result.ok),
+    totalSeconds: Number(rows.reduce((sum, result) => sum + result.seconds, 0).toFixed(3)),
+    results: rows
+  });
 }
 
 function writeFailure(profile, results) {
@@ -194,7 +214,7 @@ function main() {
   const args = process.argv.slice(2);
   const profile = argValue(args, '--profile', 'fast');
   const verbose = args.includes('--verbose') || args.includes('-v');
-  const reuse = args.includes('--reuse-pass');
+  const reuse = args.includes('--reuse-pass') && process.env.EVEOS_REQUIRE_FRESH_SMOKES !== '1';
   const scoped = args.includes('--scoped');
   const additional = argValue(args, '--also-profile', '');
   if (!Object.hasOwn(PROFILES, profile) || (additional && !Object.hasOwn(PROFILES, additional))) {
@@ -227,16 +247,10 @@ function main() {
     if (!result.ok) break;
   }
 
-  const failed = results.filter((result) => !result.ok);
-  const destination = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
-  if (destination !== undefined) {
-    const name = 'smoke-profile-' + profile;
-    const timings = results.map(({ name: id, seconds, status }) => ({ id, runtime: 'npm', seconds, exitCode: status }));
-    quietChildSuite.publishOwnedReport(ROOT, destination, name, {
-      schema: 'eveos.quiet-child-suite.v1', name, ok: failed.length === 0,
-      totalSeconds: timings.reduce((sum, row) => sum + row.seconds, 0), results: timings
-    });
+  if (process.env.EVEOS_TIMED_CHILD_REPORT_DIR !== undefined) {
+    publishProfileTiming(profile, results, process.env.EVEOS_TIMED_CHILD_REPORT_DIR);
   }
+  const failed = results.filter((result) => !result.ok);
   if (failed.length) {
     const diagnostic = writeFailure(profile, results);
     console.error(`EVEOS SMOKE: PASS ${results.length - failed.length} | FAIL ${failed.length} | PROFILE ${profile}`);

@@ -1,0 +1,342 @@
+{
+  "schema": 1,
+  "families": {
+    "storage": {
+      "version": 20,
+      "description": "Synthetic modular storage, real loopback HTTP, browser recovery, process-crash and disk profiles"
+    },
+    "engineering": {
+      "version": 1,
+      "description": "Read-only discovery of tracked engineering assets and capability owners"
+    }
+  },
+  "fixtures": [
+    {
+      "id": "storage.browser.sync",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "synthetic",
+      "cost": "normal",
+      "expected": 38,
+      "capabilities": [
+        "http",
+        "browser",
+        "transaction-v3"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.store",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "store",
+      "cost": "normal",
+      "expected": 31,
+      "capabilities": [
+        "http",
+        "browser",
+        "transaction-v3",
+        "indexeddb",
+        "reload",
+        "second-tab"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.apply",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "store-apply",
+      "cost": "normal",
+      "expected": 14,
+      "capabilities": [
+        "http",
+        "browser",
+        "transaction-v3",
+        "canonical-apply"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.backup",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "backup",
+      "cost": "normal",
+      "expected": 11,
+      "capabilities": [
+        "http",
+        "browser",
+        "snapshot"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.restore",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "restore",
+      "cost": "normal",
+      "expected": 24,
+      "capabilities": [
+        "http",
+        "browser",
+        "snapshot",
+        "rollback"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.settings",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "settings",
+      "cost": "normal",
+      "expected": 31,
+      "capabilities": [
+        "http",
+        "browser",
+        "transaction-v3",
+        "settings-consumers",
+        "snapshot"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.snapshot.crash",
+      "family": "storage",
+      "adapter": "crash",
+      "cost": "normal",
+      "expected": 14,
+      "capabilities": [
+        "snapshot",
+        "process-crash",
+        "rollback"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.selection.characterize",
+      "family": "storage",
+      "adapter": "selection",
+      "policy": "observed-gap",
+      "cost": "normal",
+      "expected": 17,
+      "capabilities": [
+        "http",
+        "selection",
+        "characterization"
+      ],
+      "qualification": "characterization"
+    },
+    {
+      "id": "storage.selection.conditional",
+      "family": "storage",
+      "adapter": "selection",
+      "policy": "conditional",
+      "cost": "normal",
+      "expected": 27,
+      "capabilities": [
+        "http",
+        "selection",
+        "conditional-selection"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.profile.small",
+      "family": "storage",
+      "adapter": "profile",
+      "count": 120,
+      "cost": "normal",
+      "expected": 15,
+      "capabilities": [
+        "disk",
+        "performance",
+        "scoped-storage"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.profile.large",
+      "family": "storage",
+      "adapter": "profile",
+      "count": 13200,
+      "cost": "heavy",
+      "expected": 15,
+      "capabilities": [
+        "disk",
+        "performance",
+        "scoped-storage"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.consumers",
+      "family": "storage",
+      "adapter": "inventory",
+      "cost": "normal",
+      "capabilities": [
+        "source-inventory",
+        "selection"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "engineering.context.inventory",
+      "family": "engineering",
+      "adapter": "context-inventory",
+      "cost": "normal",
+      "capabilities": [
+        "context-discovery",
+        "source-inventory"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.selection.review",
+      "family": "storage",
+      "adapter": "selection",
+      "policy": "review",
+      "cost": "normal",
+      "expected": 22,
+      "capabilities": [
+        "http",
+        "selection",
+        "target-review"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.selection.commit",
+      "family": "storage",
+      "adapter": "selection",
+      "policy": "commit",
+      "cost": "normal",
+      "expected": 26,
+      "capabilities": [
+        "http",
+        "selection",
+        "reviewed-commit"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.selection",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "selection",
+      "cost": "normal",
+      "expected": 52,
+      "capabilities": [
+        "http",
+        "browser",
+        "selection-journal",
+        "reviewed-owner-flush",
+        "selection-settlement-fence"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.selection-store",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "selection-store",
+      "cost": "normal",
+      "expected": 155,
+      "capabilities": [
+        "http",
+        "browser",
+        "actual-store-selection",
+        "integrated-store-owner-durability",
+        "reviewed-full-replacement",
+        "audioflix-indexed-mirror-witness",
+        "audioflix-legacy-mirror-witness",
+        "audioflix-owner-preflight",
+        "audioflix-combined-recovery-witness"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.core-persist",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "core-persist",
+      "cost": "normal",
+      "expected": 116,
+      "capabilities": [
+        "browser",
+        "core-persistence",
+        "core-library-hydration",
+        "owner-durability-witness",
+        "owner-flush-acknowledgement"
+      ],
+      "qualification": "strict"
+    },
+    {
+      "id": "storage.browser.selection-native",
+      "family": "storage",
+      "adapter": "browser",
+      "lane": "selection-native",
+      "cost": "normal",
+      "expected": 34,
+      "capabilities": [
+        "browser",
+        "reviewed-native-warm-selection"
+      ],
+      "qualification": "strict"
+    }
+  ],
+  "profiles": {
+    "browser": [
+      "storage.browser.sync",
+      "storage.browser.store",
+      "storage.browser.apply",
+      "storage.browser.backup",
+      "storage.browser.restore",
+      "storage.browser.settings",
+      "storage.browser.selection",
+      "storage.browser.selection-store",
+      "storage.browser.core-persist",
+      "storage.browser.selection-native"
+    ],
+    "quick": [
+      "storage.selection.conditional",
+      "storage.profile.small",
+      "storage.consumers",
+      "storage.selection.review",
+      "storage.selection.commit"
+    ],
+    "crash": [
+      "storage.snapshot.crash"
+    ],
+    "performance": [
+      "storage.profile.small",
+      "storage.profile.large"
+    ],
+    "all": [
+      "storage.browser.sync",
+      "storage.browser.store",
+      "storage.browser.apply",
+      "storage.browser.backup",
+      "storage.browser.restore",
+      "storage.browser.settings",
+      "storage.snapshot.crash",
+      "storage.selection.conditional",
+      "storage.profile.small",
+      "storage.profile.large",
+      "storage.consumers",
+      "engineering.context.inventory",
+      "storage.selection.review",
+      "storage.selection.commit",
+      "storage.browser.selection",
+      "storage.browser.selection-store",
+      "storage.browser.core-persist",
+      "storage.browser.selection-native"
+    ],
+    "context": [
+      "engineering.context.inventory",
+      "storage.consumers"
+    ]
+  }
+}

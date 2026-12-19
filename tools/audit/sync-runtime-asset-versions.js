@@ -9,9 +9,11 @@ const {
     buildReachabilityGraph,
     collectAssetLiterals,
     read,
-    resolveReference
+    resolveReference,
+    stripQuery
 } = require('./runtime-asset-graph');
 
+const ownedAudit = require('./owned-asset-audit-receipt.js');
 const WRITE = process.argv.includes('--write');
 const VERSIONED_EXTENSIONS = new Set(['.js', '.mjs', '.css']);
 const MAX_WRITE_PASSES = 8;
@@ -162,11 +164,11 @@ function transform(relativePath, versions) {
     return source;
 }
 
-function calculate() {
+function calculate(onManifestEvaluated) {
     // --write can rewrite a manifest that is itself fingerprinted by a parent entry point.
     // Never carry semantic source from the previous pass into the next dependency calculation.
     semanticSourceCache.clear();
-    const { graph, reachable } = buildReachabilityGraph();
+    const { graph, reachable } = buildReachabilityGraph(undefined, { onManifestEvaluated });
     const versions = buildVersions(graph, reachable);
     const transformed = new Map([...graph.keys()].sort().map((relativePath) => [
         relativePath,
@@ -177,6 +179,18 @@ function calculate() {
         .map(([relativePath]) => relativePath);
     return { transformed, stale };
 }
+
+// These consumers capture prerequisites at load time. Check only demonstrated
+// edges; independent providers may still appear in either order.
+const LIBRARY_STATS = 'js/modules/features/library/stats/stats-calc';
+const BOOT_PREREQUISITES = [
+    ['02-dashboard-categories.js', 'js/modules/ui/dashboard/categories/folder-view-v2.scope', 'shared', 'links'],
+    ['09-api-search.js', 'js/modules/features/api-search/api-cache', 'shared', 'storage'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.core', 'shared.utils'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.origin', 'shared.utils'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.utils', 'shared.metrics'],
+    ['06-library-stats.js', LIBRARY_STATS, 'shared.metrics', 'shared']
+];
 
 function main() {
     if (WRITE) {
@@ -207,14 +221,38 @@ function main() {
         return 0;
     }
 
-    const { transformed, stale } = calculate();
+    const receipt = ownedAudit.begin();
+    const vm = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' ? [] : null;
+    const bootChunks = new Map();
+    const { transformed, stale } = calculate((name, bytes, chunk) => {
+        if (Array.isArray(chunk)) bootChunks.set(name, Array.from(chunk, stripQuery));
+        if (vm && vm.length <= 64) vm.push([name, crypto.createHash('sha1')
+            .update(`blob ${bytes.length}\0`).update(bytes).digest('hex')]);
+    });
+    const brokenBootEdges = BOOT_PREREQUISITES.filter(([owner, prefix, provider, dependent]) => {
+        const scripts = bootChunks.get('js/config/manifest/scripts.parts/' + owner) || [];
+        const before = prefix + '.' + provider + '.js', after = prefix + '.' + dependent + '.js';
+        const left = scripts.indexOf(before), right = scripts.indexOf(after);
+        return left < 0 || right <= left || scripts.lastIndexOf(before) !== left || scripts.lastIndexOf(after) !== right;
+    });
+    if (brokenBootEdges.length) {
+        for (const [owner, prefix, provider, dependent] of brokenBootEdges) {
+            console.error('Runtime boot prerequisite: ' + owner + ' must declare '
+                + prefix + '.' + provider + '.js once before ' + prefix + '.' + dependent + '.js.');
+        }
+        return 1;
+    }
     if (stale.length) {
         console.error('Runtime asset versions are stale:');
         stale.forEach((relativePath) => console.error(`- ${relativePath}`));
         console.error('\nRun npm run build:asset-versions, then include the generated references in the commit.');
         return 1;
     }
-    console.log(`RUNTIME_ASSET_VERSIONS_OK (${transformed.size} assets checked)`);
+    const output = [];
+    if (vm?.length && vm.length <= 64) output.push('RUNTIME_ASSET_MANIFEST_VM_V1 ' + JSON.stringify(vm));
+    output.push(`RUNTIME_ASSET_VERSIONS_OK (${transformed.size} assets checked)`);
+    for (const line of output) console.log(line);
+    ownedAudit.finish(receipt, output);
     return 0;
 }
 

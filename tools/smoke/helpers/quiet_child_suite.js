@@ -2,8 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 
 function publishOwnedReport(root, destination, name, report) {
     const timedRoot = path.join(root, 'data', 'runtime', 'smoke-results', 'timed-qualification');
@@ -19,7 +19,10 @@ function publishOwnedReport(root, destination, name, report) {
         if (path.relative(dir, fs.realpathSync(dir))) throw new Error('redirected timed evidence owner');
         const finalName = path.join(dir, name + '-' + randomUUID() + '.json');
         partial = finalName + '.pending';
-        fs.writeFileSync(partial, JSON.stringify(report, null, 2), { flag: 'wx' });
+        const ownedRun = process.env.EVEOS_EVENT_BUS_OWNED_RUN;
+        const bound = ownedRun && ['smoke-profile-fast', 'scraper-event-bus-boot'].includes(name)
+            ? { ...report, ownedRun } : report;
+        fs.writeFileSync(partial, JSON.stringify(bound, null, 2), { flag: 'wx' });
         fs.renameSync(partial, finalName);
         partial = undefined;
     } catch {
@@ -62,7 +65,6 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
     }
 
     function writeReport(ok) {
-        fs.mkdirSync(directory, { recursive: true });
         const report = {
             schema: 'eveos.quiet-child-suite.v1', name, ok,
             totalSeconds: Number(results.reduce((sum, item) => sum + item.seconds, 0).toFixed(3)),
@@ -72,9 +74,12 @@ function createQuietChildSuite({ root, name, artifactDirectory }) {
                 ...(ok ? {} : { stdout, stderr })
             }))
         };
-        const owned = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
-        if (owned !== undefined) publishOwnedReport(root, owned, name, report);
-        else fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
+        const timed = process.env.EVEOS_TIMED_CHILD_REPORT_DIR;
+        if (timed !== undefined) publishOwnedReport(root, timed, name, report);
+        else {
+            fs.mkdirSync(directory, { recursive: true });
+            fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(report, null, 2));
+        }
         return report;
     }
 

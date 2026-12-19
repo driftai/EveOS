@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const consoleMode = require('./helpers/nexus_visible_console.cjs');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -52,11 +53,15 @@ async function main() {
   const port = Number.isSafeInteger(livePort) && livePort > 0 ? livePort : await reservePort();
   const dataDir = livePort ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-machine-spaces-'));
   const logs = [];
-  const child = livePort ? null : spawn(process.execPath, ['server.js'], { cwd: TOOL, windowsHide: true,
+  const child = livePort ? null : spawn(process.execPath, [...consoleMode.preload, 'server.js'], { cwd: TOOL, windowsHide: !consoleMode.visible,
     env: { ...process.env, NEXUS_BROWSER_PORT: String(port), NEXUS_BROWSER_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'] });
-  child?.stdout.on('data', (chunk) => logs.push(String(chunk)));
-  child?.stderr.on('data', (chunk) => logs.push(String(chunk)));
+  const capture = (chunk) => {
+    logs.push(String(chunk));
+    consoleMode.write(chunk);
+  };
+  child?.stdout.on('data', capture);
+  child?.stderr.on('data', capture);
   let browser, page, createdTargetId = '';
   const pageErrors = [], frames = [];
   try {

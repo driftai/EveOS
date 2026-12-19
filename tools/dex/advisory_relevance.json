@@ -1,0 +1,79 @@
+{
+  "schema": "eveos.dex.advisory-relevance.v1",
+  "cases": [
+    {
+      "id": "audioflix-queue",
+      "query": "Where do AudioFlix modules manage playback queue and repeat?",
+      "prefix": "js/modules/features/audioflix",
+      "relevant": [
+        "js/modules/features/audioflix/audioflix.ui.js",
+        "js/modules/features/audioflix/audioflix.queue.completion.js",
+        "js/modules/features/audioflix/audioflix.audio.internal.queue.js",
+        "js/modules/features/audioflix/audioflix.spotify.edge.queue.js",
+        "js/modules/features/audioflix/audioflix.spotify.queue-handoff.js"
+      ]
+    },
+    {
+      "id": "watchfusion-viewer-authority",
+      "query": "Which WatchFusion functions own viewer synchronization and recovery?",
+      "prefix": "tools/WatchFusion",
+      "relevant": [
+        "tools/WatchFusion/public/client/viewer-sync-arbiter.js",
+        "tools/WatchFusion/public/client/zero-converge.js",
+        "tools/WatchFusion/public/client/tv-decoder-rescue.js",
+        "tools/WatchFusion/public/playback-sync.js"
+      ]
+    },
+    {
+      "id": "nexus-runtime-and-host",
+      "query": "How does Nexus Browser runtime recover navigation and route Search Monitor workspaces?",
+      "relevant": [
+        "tools/runtime/nexus-browser-runtime.mjs",
+        "tools/Nexus-Browser/extension/chatgpt-navigation-recovery.js",
+        "tools/Nexus-Browser/extension/service-worker.js",
+        "js/modules/gemini/search_monitor/nexusServiceChatBridge.js",
+        "js/modules/gemini/search_monitor/nexusBrowser.js"
+      ]
+    },
+    {
+      "id": "world-book-reader-restore",
+      "query": "How does World Book restore narration documents and retain cache?",
+      "relevant": [
+        "tools/World-Book/worldbook_runtime/layers/65_recovery_backup.py",
+        "tools/World-Book/worldbook_runtime/layers/66_recovery_restore.py",
+        "tools/World-Book/worldbook_runtime/layers/72_narration_documents.py",
+        "js/modules/features/world-book/world-book.narration.cache.js",
+        "tools/World-Book/app/assets/js/narration/store.js"
+      ]
+    },
+    {
+      "id": "world-book-narration-tests",
+      "query": "Which tests protect World Book narration document behavior?",
+      "prefix": "tools/smoke",
+      "relevant": [
+        "tools/smoke/world_book_narration_smoke.js",
+        "tools/smoke/world_book_narration_browser_smoke.js",
+        "tools/smoke/world_book_integration_smoke.py"
+      ]
+    },
+    {
+      "id": "audioflix-recovery-mirror",
+      "query": "Where is AudioFlix recovery mirror persistence?",
+      "prefix": "js/modules/features/audioflix",
+      "relevant": [
+        "js/modules/features/audioflix/audioflix.state.mirror.js",
+        "js/modules/features/audioflix/audioflix.state.persistence.js",
+        "js/modules/features/audioflix/audioflix.state.recovery.js"
+      ]
+    },
+    {
+      "id": "nexus-runtime-documentation",
+      "query": "Nexus Browser runtime integration documentation",
+      "prefix": "docs",
+      "relevant": [
+        "docs/NEXUS-BROWSER-INTEGRATION.md",
+        "docs/DEVELOPMENT.md"
+      ]
+    }
+  ]
+}

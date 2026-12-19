@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import contextlib
 import datetime
 from functools import partial
@@ -19,21 +18,18 @@ import threading
 import time
 
 from eveos_qualification_manifest import gate_specs, seal_source_report, source_fingerprint, validate_manifest
-from eveos_affected_selection import build_affected_plan, changed_files, validate_affected_selection
+from eveos_affected_selection import build_affected_plan, changed_files, comparison_base, validate_affected_selection
 from eveos_affected_passes import AffectedPasses
-from eveos_qualification_owned_reports import child_environment, owned_reports
+from eveos_timed_qualification_execution import (WALL_EXPIRED, ProcessRegistry, ResourceCoordinator,
+    execute_gate, run_dag as execute_dag, validate_gate_graph)
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / 'data/runtime/smoke-results/timed-qualification'
 PRINT_LOCK = threading.Lock()
-RETRY = re.compile(r'\bretr(?:y|ies|ying)\b', re.I)
-TIMEOUT = re.compile(r'\btime(?:d?\s*out|out)\b', re.I)
-
 
 def clock(seconds):
     seconds = max(0, round(seconds))
     return f'{seconds // 3600:02d}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}'
-
 
 def say(*values):
     line = ' '.join(map(str, values))
@@ -59,7 +55,9 @@ def affected_plan_for_files(files, base):
 
 
 def affected_plan(base):
-    return affected_plan_for_files(changed_files(base), base)
+    fork = comparison_base(base)
+    plan, metadata = affected_plan_for_files(changed_files(base, fork=fork), base)
+    return plan, dict(metadata, comparisonBaseCommit=fork)
 
 
 def gate_plan(profile, base='HEAD', validated=None):
@@ -93,152 +91,15 @@ def gate_plan(profile, base='HEAD', validated=None):
     return plan, {}
 
 
-class ResourceCoordinator:
-    def __init__(self): self.active = {}
-    def acquire(self, label, resources):
-        if any(name in self.active for name in resources): return False
-        for name in resources: self.active[name] = label
-        return True
-    def release(self, label, resources):
-        for name in resources:
-            if self.active.get(name) == label: self.active.pop(name, None)
-
-
-class ProcessRegistry:
-    def __init__(self): self.guard, self.processes = threading.Lock(), {}
-    def add(self, process):
-        with self.guard: self.processes[process.pid] = process
-    def discard(self, process):
-        with self.guard: self.processes.pop(process.pid, None)
-    def terminate_all(self):
-        with self.guard: processes = list(self.processes.values())
-        for process in processes:
-            if process.poll() is not None: continue
-            try:
-                if os.name == 'nt':
-                    subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, check=False)
-                else: process.terminate()
-            except OSError: pass
-
-
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
-    label, argv = spec['label'], spec['argv']
-    started, cpu_before = time.monotonic(), os.times()
-    env, directory = child_environment(ROOT, evidence, label, fresh_nested)
-    dest = evidence / f'{label}.log'; last_notice, warned = started, False
-    if not quiet: say('RUNNING', label, 'resources', ','.join(spec.get('resources', ())) or 'none')
-    with dest.open('wb') as log:
-        try:
-            process = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                       shell=False, stdin=subprocess.DEVNULL,
-                                       env=env)
-        except OSError as error:
-            log.write((str(error)+'\n').encode('utf-8', 'replace'))
-            return {'gate': label, 'status': 'FAIL', 'seconds': 0, 'exitCode': None,
-                    'reason': str(error), 'log': str(dest.relative_to(ROOT)), 'execution': 'executed'}
-        registry.add(process)
-        try:
-            while process.poll() is None:
-                time.sleep(.4); now = time.monotonic()
-                if not quiet and now-last_notice >= heartbeat:
-                    estimate = float(spec.get('estimateSeconds') or 0)
-                    say('IN_PROGRESS', label, 'elapsed', clock(now-started), 'remaining_estimate',
-                        clock(max(0, estimate-(now-started))) if estimate else 'UNKNOWN')
-                    last_notice = now
-                if now-started > slow_warning and not warned:
-                    say('LONG_RUNNING_GATE', label, clock(now-started)); warned = True
-            exit_code = process.wait()
-        finally: registry.discard(process)
-    ended, cpu_after = time.monotonic(), os.times()
-    raw = dest.read_bytes(); text = raw.decode('utf-8', errors='replace')
-    status = 'PASS' if exit_code == 0 else 'FAIL'
-    result = {'gate': label, 'status': status, 'seconds': round(ended-started, 2),
-              'resources': spec.get('resources', []), 'category': spec.get('category'),
-              'dependencies': spec.get('dependsOn', []), 'exitCode': exit_code, 'execution': 'executed',
-              'log': str(dest.relative_to(ROOT)), 'cpuSeconds': round(
-                  (cpu_after.children_user+cpu_after.children_system)-
-                  (cpu_before.children_user+cpu_before.children_system), 3),
-              'retryMentions': len(RETRY.findall(text)), 'timeoutMentions': len(TIMEOUT.findall(text)),
-              'nestedReports': owned_reports(ROOT, directory), 'logSha256': hashlib.sha256(raw).hexdigest()}
-    if not quiet or status == 'FAIL': say(status, label, 'time', clock(ended-started), 'log', result['log'])
-    if status == 'FAIL': say('FAILURE_TAIL', label, '\n'.join(text.splitlines()[-24:]))
-    return result
+    return execute_gate(ROOT, spec, evidence, registry=registry, say=say, clock=clock,
+                        heartbeat=heartbeat, slow_warning=slow_warning, quiet=quiet, fresh_nested=fresh_nested)
 
 
-def validate_gate_graph(gates):
-    by_id = {item['label']: item for item in gates}
-    if len(by_id) != len(gates): raise ValueError('duplicate gate label')
-    for item in gates:
-        missing = set(item.get('dependsOn', ())) - set(by_id)
-        if missing: raise ValueError(f"{item['label']} missing dependencies: {sorted(missing)}")
-    indegree = {name: len(item.get('dependsOn', ())) for name, item in by_id.items()}
-    ready = [name for name, count in indegree.items() if count == 0]; visited = 0
-    while ready:
-        current = ready.pop(); visited += 1
-        for name, item in by_id.items():
-            if current in item.get('dependsOn', ()):
-                indegree[name] -= 1
-                if indegree[name] == 0: ready.append(name)
-    if visited != len(gates): raise ValueError('qualification dependency cycle detected')
-
-
-def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate, quiet=False):
-    validate_gate_graph(gates)
-    previous_times = {item.get('gate'): item.get('seconds') for item in (previous or {}).get('gates', [])}
-    for item in gates:
-        if previous_times.get(item['label']): item['estimateSeconds'] = previous_times[item['label']]
-    pending = {item['label']: item for item in gates}; completed, results, skipped = {}, [], []
-    ready_since, resource_blocked_since, dependency_wait, begun = {}, {}, {}, time.monotonic()
-    resources, registry, interrupted = ResourceCoordinator(), ProcessRegistry(), False
-    futures = {}
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            while pending or futures:
-                now = time.monotonic()
-                for label, item in list(pending.items()):
-                    deps = item.get('dependsOn', ())
-                    if any(completed.get(dep, {}).get('status') == 'FAIL' for dep in deps):
-                        skipped.append({'gate': label, 'reason': 'dependency failed'}); pending.pop(label); continue
-                    if all(completed.get(dep, {}).get('status') == 'PASS' for dep in deps): ready_since.setdefault(label, now)
-                capacity = jobs-len(futures)
-                if capacity > 0:
-                    for label, item in list(pending.items()):
-                        if capacity <= 0: break
-                        if label not in ready_since: continue
-                        if not resources.acquire(label, item.get('resources', ())):
-                            resource_blocked_since.setdefault(label, now)
-                            continue
-                        dependency_wait[label] = round(ready_since[label]-begun, 3)
-                        item['queueWaitSeconds'] = round(now-ready_since[label], 3)
-                        item['resourceWaitSeconds'] = round(
-                            now-resource_blocked_since.get(label, now), 3)
-                        item['workerWaitSeconds'] = round(max(
-                            0, item['queueWaitSeconds']-item['resourceWaitSeconds']), 3)
-                        future = pool.submit(runner, item, evidence, registry=registry,
-                                             heartbeat=heartbeat, slow_warning=slow_warning, quiet=quiet)
-                        futures[future] = item; pending.pop(label); capacity -= 1
-                if not futures:
-                    if pending: raise RuntimeError('scheduler stalled without runnable gates')
-                    break
-                done, _ = concurrent.futures.wait(futures, timeout=.5,
-                                                  return_when=concurrent.futures.FIRST_COMPLETED)
-                for future in done:
-                    item = futures.pop(future); resources.release(item['label'], item.get('resources', ()))
-                    result = future.result(); result['queueWaitSeconds'] = item.get('queueWaitSeconds', 0)
-                    result['resourceWaitSeconds'] = item.get('resourceWaitSeconds', 0)
-                    result['workerWaitSeconds'] = item.get('workerWaitSeconds', 0)
-                    result['dependencyWaitSeconds'] = dependency_wait.get(item['label'], 0)
-                    results.append(result); completed[item['label']] = result
-                    if not quiet: say('PROGRESS', len(results), '/', len(gates), 'active', len(futures), '/', jobs)
-                    if result['status'] == 'FAIL':
-                        for label in list(pending):
-                            reason = ('dependency failed' if item['label'] in pending[label].get('dependsOn', ())
-                                      else f"release stopped after {item['label']} failed")
-                            skipped.append({'gate': label, 'reason': reason})
-                            pending.pop(label)
-    except KeyboardInterrupt:
-        interrupted = True; registry.terminate_all(); say('INTERRUPTED', 'owned child processes terminated')
-    return results, skipped, interrupted
+def run_dag(gates, evidence, *, jobs, heartbeat, slow_warning, previous=None, runner=run_gate, quiet=False,
+            wall_deadline=None):
+    return execute_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat, slow_warning=slow_warning,
+                       previous=previous, runner=runner, quiet=quiet, wall_deadline=wall_deadline, say=say)
 
 
 def prior_report(profile, current):
@@ -282,7 +143,8 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'qualificationScope': 'full-release' if full else 'partial',
             'releaseEligible': bool(full and complete), 'elapsedSeconds': elapsed,
             'expectedGates': len(gates), 'observedGates': len(results), 'workerLimit': jobs,
-            'executedChecks': len(results)-reused, 'reusedChecks': reused, 'skippedChecks': [*skipped, *profile_skips],
+            'executedChecks': sum(item.get('execution') == 'executed' for item in results),
+            'reusedChecks': reused, 'skippedChecks': [*skipped, *profile_skips],
             'reusedSeconds': round(sum(item.get('previousSeconds', 0) for item in results), 2),
             'dependencyClosureComplete': complete, 'workerUtilization': round(
                 sum(item.get('seconds', 0) for item in results)/max(.001, elapsed*max(1, jobs)), 3),
@@ -306,9 +168,13 @@ def make_report(profile, evidence, gates, results, skipped, begun, started_at, j
             'gates': results, 'dynamicResultsCached': False, 'publicationPerformed': False}
 
 
-def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False):
+def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False, wall_limit=None):
+    deadline = None if wall_limit is None else time.monotonic()+wall_limit
     validated = validate_manifest(); fingerprint, fingerprint_material = source_fingerprint(validated)
     gates, metadata = gate_plan(profile, base, validated); validate_gate_graph(gates)
+    if any(g['label'] == 'dex-contracts' for g in gates):
+        pin = fingerprint_material['head'] + ':tools/qualification/eveos_affected_selection.py'
+        metadata['dexSelectorRevision'] = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', pin], cwd=ROOT, text=True).strip()
     evidence.mkdir(parents=True, exist_ok=False)
     previous, begun = prior_report(profile, evidence), time.monotonic()
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -323,9 +189,13 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
         runner = partial(cache.run, runner)
     results, skipped, interrupted = run_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat,
-                                            slow_warning=timeout, previous=previous, runner=runner, quiet=quiet)
+                                            slow_warning=timeout, previous=previous, runner=runner, quiet=quiet, wall_deadline=deadline)
     report = make_report(profile, evidence, gates, results, skipped, begun, started_at, jobs, metadata,
                          fingerprint, fingerprint_material, interrupted)
+    if wall_limit is not None: report['wallLimitSeconds'] = wall_limit
+    if interrupted:
+        report['interruptionReason'] = ('WALL_LIMIT' if any(
+            row['reason'].startswith(WALL_EXPIRED) for row in skipped) else 'OPERATOR_INTERRUPT')
     seal_source_report(report, fingerprint, ROOT, cache, gates)
     (evidence/'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     say('QUALIFICATION_'+report['status'], 'elapsed', clock(report['elapsedSeconds']), 'gates',
@@ -404,9 +274,12 @@ def main():
     parser.add_argument('--jobs', type=int, choices=[1,2,3,4], default=3)
     parser.add_argument('--heartbeat', type=int, default=15)
     parser.add_argument('--slow-warning', type=int, default=3600, dest='timeout')
+    parser.add_argument('--wall-limit', type=int, help='Optional wall budget in seconds for owned gates.')
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     if args.self_test: return self_test()
+    if args.wall_limit is not None and not 1 <= args.wall_limit <= 14400:
+        parser.error('Wall limit must be 1..14400 seconds.')
     if not (5 <= args.heartbeat <= 120) or not (60 <= args.timeout <= 14400):
         parser.error('Heartbeat must be 5..120 seconds; slow-warning must be 60..14400 seconds.')
     if args.plan:
@@ -421,7 +294,7 @@ def main():
     evidence = EVIDENCE/f'{args.profile}-{stamp}'
     try:
         report = run(args.profile, evidence, jobs=args.jobs, heartbeat=args.heartbeat,
-                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose)
+                     timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose, wall_limit=args.wall_limit)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     return 0 if report['status'] == 'PASS' else 1

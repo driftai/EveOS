@@ -9,6 +9,38 @@ from eveos_qualification_manifest import seal_source_report, source_fingerprint
 
 
 class SourceWitness(unittest.TestCase):
+    def test_unconfirmed_termination_is_bounded_and_retains_pid(self):
+        import eveos_timed_qualification_execution as execution
+        child = Mock(pid=1029)
+        child.poll.return_value = None
+        child.wait.side_effect = subprocess.TimeoutExpired('owned', 1)
+        registry = execution.ProcessRegistry()
+        registry.add(child)
+        with patch.object(execution.subprocess, 'run', side_effect=OSError('task termination failed')):
+            self.assertEqual(registry.terminate_all(), [child.pid])
+        self.assertTrue(registry.stopped)
+        child.kill.assert_called_once_with()
+        self.assertTrue(all(call.kwargs.get('timeout') for call in child.wait.call_args_list))
+
+    def test_interrupted_gate_does_not_wait_forever_on_uncertain_process(self):
+        import eveos_timed_qualification_execution as execution
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            proof = root/'data/runtime/smoke-results/timed-qualification/interrupt'
+            proof.mkdir(parents=True)
+            registry = execution.ProcessRegistry()
+            child = Mock(pid=1029)
+            child.poll.return_value = None
+            child.wait.side_effect = AssertionError('unbounded wait')
+            def stop(p):
+                registry.stopped=True
+            with patch.object(registry,'add',side_effect=stop), patch.object(execution.subprocess,'Popen',return_value=child):
+                result = execution.execute_gate(root, dict(label='owned',argv=['node','local.js']), proof,
+                                                registry=registry,say=print,clock=str,quiet=True)
+            self.assertEqual(result['status'],'INTERRUPTED')
+            self.assertIsNone(result['exitCode'])
+            child.wait.assert_not_called()
+
     def test_legacy_console_cannot_hide_the_failure_report(self):
         from io import BytesIO, TextIOWrapper
         from eveos_timed_qualification import say
@@ -168,6 +200,78 @@ class SourceWitness(unittest.TestCase):
         self.assertEqual(report['status'], 'PASS')
         self.assertFalse(report['releaseEligible'])
         cache.retain.assert_called_once_with(gate, child)
+
+
+
+    def test_named_gate_never_replays_cached_pass(self):
+        from eveos_affected_passes import AffectedPasses
+        cache = AffectedPasses(Path('.'), Path('unused'))
+        cache.fingerprint = Mock(return_value='stable-key')
+        cache.lookup = Mock(return_value={'status': 'PASS', 'execution': 'reused'})
+        runner = Mock(return_value={'gate': 'dex-contracts', 'status': 'PASS', 'execution': 'executed'})
+        self.assertEqual(cache.run(runner, {'label': 'dex-contracts'}, Path('.'))['execution'], 'executed')
+        cache.lookup.assert_not_called()
+
+    def test_named_gate_binds_only_successful_owned_child(self):
+        from hashlib import sha256
+        from shutil import copyfile
+        import json
+        import os
+        import eveos_timed_qualification as timed
+        from eveos_qualification_owned_reports import bind_named_result
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            dex, qualification = root/'tools/dex', root/'tools/qualification'
+            dex.mkdir(parents=True)
+            qualification.mkdir(parents=True)
+            copyfile(Path(__file__).with_name('eveos_named_unittest.py'),
+                     qualification/'eveos_named_unittest.py')
+            (dex/'dex.py').write_text('# controlled parser-owner fixture\n', encoding='utf-8')
+            (dex/'runtime_python_trace.py').write_text(
+                'def completed_named_outcomes(names, result):\n'
+                '    return dict.fromkeys(names, "PASS") if result.wasSuccessful() else None\n',
+                encoding='utf-8')
+            test = dex/'test_dex.py'
+            test.write_text('import unittest\nclass Fixture(unittest.TestCase):\n'
+                            '    def test_exact_name(self): self.assertEqual(2, 2)\n',
+                            encoding='utf-8')
+            repo = lambda *args: subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+            repo('init', '--quiet')
+            repo('add', '--', 'tools')
+            current = root/'data/runtime/smoke-results/timed-qualification'
+            attempts = [current/f'affected-20261219T07500000000{i}Z' for i in range(4)]
+            for path in attempts:
+                path.mkdir(parents=True)
+            spec = timed.affected_plan_for_files(['tools/dex/test_dex.py'], 'HEAD')[0][-1]
+            with patch.object(timed, 'ROOT', root), patch.dict(os.environ, {'DEX_TEST_PARSER': ''}):
+                missing = timed.run_gate(spec, attempts[0], registry=timed.ProcessRegistry(), quiet=True)
+                self.assertEqual((missing['status'], missing['execution']), ('HELD', 'not-executed'))
+                self.assertNotIn('commandEvidence', missing)
+                with patch('eveos_qualification_owned_reports._dex_parser_issue',
+                           side_effect=lambda *args, witness: witness.update(verifiedParserSha256='a'*64)):
+                    good = timed.run_gate(spec, attempts[1], registry=timed.ProcessRegistry(), quiet=True)
+                    self.assertEqual(good['status'], 'PASS')
+                    seal = good['namedUnittestOutcomes']
+                    artifact = attempts[1]/'dex-contracts.child-reports'/seal['name']
+                    self.assertEqual(seal['sha256'], sha256(artifact.read_bytes()).hexdigest())
+                    self.assertEqual(json.loads(artifact.read_bytes())['outcomes'],
+                                     {'test_dex.Fixture.test_exact_name': 'PASS'})
+                    self.assertEqual(good['commandEvidence']['verifiedParserSha256'], 'a'*64)
+                    test.write_text('import unittest\nclass Fixture(unittest.TestCase):\n'
+                                    '    def test_exact_name(self): self.fail("negative control")\n',
+                                    encoding='utf-8')
+                    failed = timed.run_gate(spec, attempts[2], registry=timed.ProcessRegistry(), quiet=True)
+                    self.assertEqual(failed['status'], 'FAIL')
+                    self.assertNotIn('namedUnittestOutcomes', failed)
+                    test.unlink()
+                    absent = timed.run_gate(spec, attempts[3], registry=timed.ProcessRegistry(), quiet=True)
+                    self.assertEqual((absent['status'], absent['execution']), ('HELD', 'not-executed'))
+                    self.assertNotIn('commandEvidence', absent)
+            no_receipt = {'status': 'PASS'}
+            bind_named_result(no_receipt, attempts[0], good['commandEvidence'])
+            self.assertEqual(no_receipt['status'], 'HELD')
+            self.assertNotIn('namedUnittestOutcomes', no_receipt)
 
 
 def run_source_witness_tests():

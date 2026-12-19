@@ -37,12 +37,20 @@ def _npm_name(command):
 
 def load_package(path=None):
     package_path = Path(path) if path else ROOT / 'package.json'
-    return json.loads(package_path.read_text(encoding='utf-8'))
+    return parse_qualification_json(package_path.read_text(encoding='utf-8'))
+
+
+def parse_qualification_json(raw):
+    def unique(pairs):
+        data = dict(pairs)
+        if len(data) != len(pairs):
+            raise ManifestError('Duplicate qualification JSON field')
+        return data
+    return json.loads(raw, object_pairs_hook=unique)
 
 
 def load_manifest(path=None):
-    manifest_path = Path(path) if path else MANIFEST_PATH
-    return json.loads(manifest_path.read_text(encoding='utf-8'))
+    return parse_qualification_json(Path(path or MANIFEST_PATH).read_text(encoding='utf-8'))
 
 
 def _top_level_scripts(command):
@@ -113,18 +121,23 @@ def validate_manifest(manifest=None, package=None):
     gates = manifest.get('gates') or []
     if not gates:
         raise ManifestError('qualification manifest has no release gates')
-    _validate_graph(gates)
     for item in gates:
         required = {'id', 'legacyScript', 'script', 'category', 'dependsOn', 'resources',
                     'contracts', 'sourcePatterns'}
         missing = sorted(required - set(item))
         if missing:
             raise ManifestError(f"gate {item.get('id', '<unknown>')} lacks: {', '.join(missing)}")
+        for field in ('dependsOn', 'resources'):
+            names = item[field]
+            if not isinstance(names, list) or any(not isinstance(name, str) or not name
+                                                  or name != name.strip() for name in names):
+                raise ManifestError(f"gate {item['id']} requires {field} as an array of non-blank names")
         if item['category'] not in CATEGORIES:
             raise ManifestError(f"gate {item['id']} has unsupported category {item['category']}")
         if item['legacyScript'] not in scripts or item['script'] not in scripts:
             raise ManifestError(f"gate {item['id']} references an unknown npm script")
 
+    _validate_graph(gates)
     legacy_name = manifest.get('legacyScript')
     if legacy_name not in scripts:
         raise ManifestError(f'legacy release script is missing: {legacy_name}')

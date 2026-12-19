@@ -1,0 +1,187 @@
+{
+  "schema": "eveos.dex.qualification-observations.v1",
+  "fixtures": {
+    "reader-recovery": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_book_reader_recovery_checks.py",
+      "marker": "WORLD_BOOK_READER_RECOVERY_PASS",
+      "collector": "python",
+      "scope": "Reader interruption, rollback retry, managed concurrency, repeated restore and refusal of ambiguous or unsafe recovery state",
+      "sources": ["tools/World-Book/worldbook_runtime/layers/64_reader_recovery.py", "tools/World-Book/worldbook_runtime/layers/66_recovery_restore.py"],
+      "dependencies": ["tools/World-Book/worldbook_runtime/bootstrap.py", "tools/World-Book/worldbook_runtime/layers/manifest.json"],
+      "dependencyPrefix": "tools/World-Book/worldbook_runtime/layers/",
+      "compilerAnnotations": true
+    },
+    "audioflix-mirror": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_recovery_mirror_smoke.js",
+      "marker": "AUDIOFLIX_RECOVERY_MIRROR_SMOKE_OK",
+      "collector": "node",
+      "scope": "Recovery mirror durability, legacy fallback and held-generation fencing",
+      "sources": ["js/modules/features/audioflix/audioflix.state.mirror.js", "js/modules/features/audioflix/audioflix.state.recovery.js", "js/modules/core/indexeddb-store.js"],
+      "dependencies": []
+    },
+    "gemini-interim-audio": {
+      "gate": "search-monitor",
+      "entry": "tools/smoke/gemini_interim_audio_browser_smoke.js",
+      "marker": "GEMINI_INTERIM_AUDIO_BROWSER_PASS",
+      "collector": "browser",
+      "scope": "Interim audio persistence, stale Save, Cancel and reopen in Chromium",
+      "sources": ["js/modules/gemini/agentic/audio_proc/interim_audio_toggle/interimAudioToggleHandler.js", "js/modules/gemini/agentic/audio_proc/settings_dialog/audioSettingsDialogHandler.js"],
+      "dependencies": ["js/modules/gemini/html_loaders/agentic/audio_proc/audioSettingsDialogUILoader.js", "js/modules/gemini/html_loaders/agentic/audio_proc/audioProcessingControlsUILoader.js", "js/modules/gemini/agentic/audio_proc/audio_proc.js", "tools/fixtures/storage/statement_coverage.cjs", "package-lock.json"]
+    },
+    "watchfusion-workspace": {
+      "gate": "watchfusion",
+      "entry": "tools/smoke/watchfusion_degraded_workspace_smoke.js",
+      "marker": "WATCHFUSION_DEGRADED_WORKSPACE_OK",
+      "collector": "node",
+      "scope": "File-origin runtime sensing for degraded and standalone WatchFusion surfaces",
+      "sources": ["js/modules/features/watchfusion/watchfusion.runtime-sensing.js"],
+      "dependencies": ["tools/WatchFusion/public/client/eveos-embed-bridge.js", "js/config/manifest/scripts.parts/03-feature-modules.js"]
+    },
+    "nexus-runtime": {
+      "gate": "nexus-browser",
+      "entry": "tools/smoke/nexus_browser_runtime_isolation_smoke.mjs",
+      "marker": "NEXUS_BROWSER_RUNTIME_ISOLATION_SMOKE_OK",
+      "scope": "Nexus Browser runtime launch plan and control-plane service isolation",
+      "sources": ["tools/runtime/nexus-browser-runtime.mjs"],
+      "dependencies": ["tools/runtime/search-monitor-runtime.shared.mjs"]
+    },
+    "gemini-context-names": {
+      "gate": "gemini-context",
+      "entry": "tools/smoke/gemini_selective_context_smoke.js",
+      "marker": "GEMINI_SELECTIVE_CONTEXT_SMOKE_OK",
+      "collector": "node",
+      "scope": "Gemini selective context naming for bookmark sources",
+      "sources": ["js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js", "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js"],
+      "dependencies": []
+    },
+    "gemini-mode2-backend": {
+      "gate": "gemini-context",
+      "entry": "tools/smoke/gemini_mode2_live_context_handoff_smoke.py",
+      "marker": "GEMINI_MODE2_LIVE_CONTEXT_HANDOFF_PASS",
+      "collector": "python",
+      "compilerAnnotations": true,
+      "scope": "Real backend context prefix, buffering, one-turn handoff, expiry and plain audio behavior against a synthetic Live session",
+      "sources": ["server/gemini-backend/interactions/main_server_files/media_processing/realtime_input_processor.py"],
+      "dependencies": ["js/modules/gemini/mode2/textBrainRelay.config.js"]
+    },
+    "storage-context-logging": {
+      "gate": "regressions",
+      "entry": "tools/smoke/storage_context_logging_smoke.js",
+      "marker": "STORAGE_CONTEXT_LOGGING_SMOKE_OK",
+      "collector": "node",
+      "scope": "Storage prefix identity, exact context casing and suppression of redundant log messages",
+      "sources": ["js/modules/features/scraper/storage/storage-manager.js"],
+      "dependencies": []
+    },
+    "workspace-metadata-settlement": {
+      "gate": "regressions",
+      "entry": "tools/smoke/workspace_metadata_settlement_smoke.cjs",
+      "marker": "WORKSPACE_METADATA_SETTLEMENT_PASS",
+      "collector": "browser",
+      "statementPoints": true,
+      "scope": "Exact HTTP and file execution across the writer, peer and reopened contexts for paired metadata settlement, retired-owner rejection and pre-settlement schema succession and isolated IndexedDB CRUD and recovery contracts",
+      "sources": ["js/modules/core/indexeddb-selection-promotion.js", "js/modules/core/indexeddb-store.js", "js/modules/core/storage.load.js", "js/modules/core/storage.runtime.io.js", "js/modules/core/workspace-metadata-guard.js"],
+      "dependencies": ["js/modules/core/storage.runtime.shared.js", "js/modules/core/storage.runtime.backend.js", "tools/dex/qualification_browser_capture.cjs", "tools/fixtures/storage/statement_coverage.cjs", "tools/fixtures/storage/statement_points.cjs", "tools/fixtures/storage/statement_callbacks.cjs", "tools/fixtures/storage/indexeddb_contracts.cjs", "tools/fixtures/storage/workspace_metadata_inputs.cjs", "tools/fixtures/storage/workspace_metadata_isolation.cjs", "js/modules/features/scraper/storage/storage-manager.js", "js/modules/features/scraper/storage/cache-core-components/cc-maintenance.js", "package-lock.json"]
+    },
+    "dashboard-card-links": {
+      "gate": "regressions",
+      "entry": "tools/smoke/dashboard_datapack_card_link_resolver_smoke.js",
+      "marker": "DASHBOARD_DATAPACK_CARD_LINK_RESOLVER_SMOKE_OK",
+      "collector": "browser",
+      "scope": "File-origin Dashboard rendering resolves exact-scope index-only bookmark IDs",
+      "sources": ["js/modules/ui/dashboard/categories/render.helpers.js", "js/modules/features/search-advanced/sa-index.exact-scope.js"],
+      "dependencies": ["EveOS.html", "js/config/manifest/scripts.parts/12-existing-features.js", "package-lock.json", "tools/fixtures/storage/statement_coverage.cjs", "tools/dex/qualification_browser_capture.cjs"]
+    },
+    "nexus-search": {
+      "gate": "nexus-functional",
+      "entry": "tools/smoke/nexus_search_smoke.js",
+      "marker": "NEXUS_SEARCH_FILE_ORIGIN_PASS",
+      "collector": "browser",
+      "scope": "File-origin Nexus uses a rebuilt index and opens synthetic search results in their owning workspace and folder",
+      "sources": ["js/modules/features/search-advanced/sa-navigation.js"],
+      "dependencies": ["EveOS.html", "js/config/manifest/scripts.parts/12-existing-features.js", "js/modules/features/search-advanced/sa-index.js", "js/modules/features/search-advanced/sa-index.search.js", "package-lock.json", "tools/fixtures/storage/statement_coverage.cjs", "tools/dex/qualification_browser_capture.cjs"]
+    },
+    "audioflix-persistence": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_persistence_scheduler_smoke.js",
+      "marker": "AUDIOFLIX_PERSISTENCE_SCHEDULER_SMOKE_OK",
+      "collector": "node",
+      "scope": "Acknowledgment, retry, scheduling and durable AudioFlix persistence in the synthetic scheduler",
+      "sources": ["js/modules/features/audioflix/audioflix.state.persistence.js"],
+      "dependencies": []
+    },
+    "audioflix-state-recovery": {
+      "gate": "audioflix-state",
+      "entry": "tools/smoke/audioflix_state_recovery_smoke.js",
+      "marker": "AUDIOFLIX_STATE_RECOVERY_SMOKE_OK",
+      "collector": "node",
+      "scope": "AudioFlix fallback recovery preserves valid structure and quarantines damaged state",
+      "sources": ["js/modules/features/audioflix/audioflix.state.recovery.js"],
+      "dependencies": []
+    },
+    "emergency-storage-fallback": {
+      "gate": "regressions",
+      "entry": "tools/smoke/emergency_storage_fallback_smoke.js",
+      "marker": "EMERGENCY_STORAGE_FALLBACK_SMOKE_OK",
+      "collector": "node",
+      "scope": "Missing real storage installs the fallback; hydrated or already installed storage is preserved",
+      "sources": ["js/modules/features/scraper/core/emergency-fallbacks/components/ef-core.js"],
+      "dependencies": ["js/modules/features/scraper/storage/storage-manager.js"]
+    },
+    "gemini-deep-context": {
+      "gate": "gemini-context",
+      "entry": "tools/smoke/gemini_deep_nesting_payload_smoke.js",
+      "marker": "GEMINI_DEEP_NESTING_PAYLOAD_SMOKE_JS_OK",
+      "collector": "node",
+      "scope": "Compact selective context and local relay fallback payloads across deep and linked bookmark hierarchies",
+      "sources": [
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.bookmarks.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.names.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.shared.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.scope.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.bookmarks.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.nexus.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.api.context.local.js"
+      ],
+      "dependencies": []
+    },
+    "world-book-client": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_book_client_smoke.js",
+      "marker": "WORLD_BOOK_CLIENT_SMOKE_OK",
+      "collector": "node",
+      "scope": "World Book and Notes service hydration and recovery behavior with synthetic local control",
+      "sources": ["js/modules/core/eveos-local-control.js", "js/modules/features/world-book/world-book.client.js", "js/modules/features/world-book/world-book.notes.client.js"],
+      "dependencies": []
+    },
+    "world-portal-refresh": {
+      "gate": "world-book",
+      "entry": "tools/smoke/world_portal_stale_runtime_smoke.js",
+      "marker": "WORLD_PORTAL_STALE_RUNTIME_SMOKE_OK",
+      "collector": "node",
+      "scope": "World Portal recovers its absent route through the controlled restart path",
+      "sources": ["tools/World-Book/app/assets/js/world-portal-view.js"],
+      "dependencies": []
+    },
+    "backup-mismatch-report": {
+      "gate": "capability-behavior",
+      "entry": "tools/smoke/backup_mismatch_report_smoke.js",
+      "marker": "BACKUP_MISMATCH_REPORT_SMOKE_OK",
+      "scope": "Backup mismatch inspection classifies missing parents, duplicates and recoverable stale links and renders the report in a synthetic DOM",
+      "sources": ["js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js", "js/modules/features/data-transfer/data-transfer.backup-mismatch-report.scan.js", "js/modules/features/data-transfer/data-transfer.backup-mismatch-report.ui.js"],
+      "dependencies": ["js/modules/features/search-advanced/sa-nebula-json-link.shared.js", "js/modules/features/search-advanced/sa-nebula-json-link.runtime.js", "js/modules/features/search-advanced/sa-nebula-json-link.js", "js/modules/features/data-transfer/data-transfer.shared.core.js", "js/modules/features/data-transfer/data-transfer.shared.restore.js", "js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js", "js/modules/features/data-transfer/data-transfer.shared.remap.js", "js/modules/features/data-transfer/data-transfer.shared.js", "js/modules/features/data-transfer/data-transfer.folder-import.fs.js"],
+      "collector": "node"
+    },
+    "json-only-export": {
+      "gate": "capability-behavior",
+      "entry": "tools/smoke/data_transfer_json_only_routes.js",
+      "marker": "DATA_TRANSFER_JSON_ONLY_ROUTES_OK",
+      "scope": "JSON-only backup exports across full, workspace, group, folder and card paths use the asserted fixtures and exclude native payload transfer",
+      "sources": ["js/modules/features/data-transfer/data-transfer.shared.core.js", "js/modules/features/data-transfer/data-transfer.export.js", "js/modules/features/data-transfer/data-transfer.core.js"],
+      "dependencies": [],
+      "collector": "node"
+    }
+  }
+}

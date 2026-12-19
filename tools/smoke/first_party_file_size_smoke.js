@@ -47,22 +47,31 @@ function collectCodeFiles(directory, files = []) {
     return files;
 }
 
+function eligibleStagedPath(relative) {
+    const normalized = relative.replace(/\\/g, '/');
+    const parents = normalized.split('/').slice(0, -1);
+    return CODE_EXTENSIONS.has(path.extname(normalized).toLowerCase())
+        && !EXCLUDED_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+        && !parents.some((part) => {
+            const name = part.toLowerCase();
+            return EXCLUDED_DIRECTORIES.has(name)
+                || name.endsWith('-venv') || name.includes('venv');
+        });
+}
+
+if (process.argv.includes('--classify-snapshot-paths')) {
+    const paths = JSON.parse(fs.readFileSync(0,'utf8'));
+    if (!Array.isArray(paths) || paths.some(name => typeof name !== 'string') ||
+        new Set(paths).size !== paths.length) throw new Error('Expected distinct Git paths');
+    console.log(JSON.stringify({limit:MAX_LINES,headroom:HEADROOM_LINES,eligible:paths.filter(eligibleStagedPath)}));
+    process.exit(0);
+}
+
 // A partially staged commit must be evaluated from Git's index, not from a
 // possibly smaller working-tree version of the same file.
 if (process.argv.includes('--staged')) {
     const { stagedFiles, physicalLines } = require('./first_party_staged_snapshot.js');
-    const eligible = (relative) => {
-        const normalized = relative.replace(/\\/g, '/');
-        const parents = normalized.split('/').slice(0, -1);
-        return CODE_EXTENSIONS.has(path.extname(normalized).toLowerCase())
-            && !EXCLUDED_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix))
-            && !parents.some((part) => {
-                const name = part.toLowerCase();
-                return EXCLUDED_DIRECTORIES.has(name)
-                    || name.endsWith('-venv') || name.includes('venv');
-            });
-    };
-    const entries = stagedFiles(REPO_ROOT, eligible)
+    const entries = stagedFiles(REPO_ROOT, eligibleStagedPath)
         .map(({ relative, source }) => ({ relative, lines: physicalLines(source) }));
     const violations = entries.filter((entry) => entry.lines > MAX_LINES);
     if (violations.length) {
@@ -91,10 +100,14 @@ if (oversized.length) {
 // crosses the hard 450-line boundary and starts blocking unrelated handoffs.
 const nearLimit = measured.filter((entry) => entry.lines >= HEADROOM_LINES && entry.lines <= MAX_LINES);
 if (nearLimit.length) {
+    // Keep the full early-cleanup queue available explicitly without flooding every guardrail log.
+    const visible = process.argv.includes('--verbose') ? nearLimit : nearLimit.slice(0, 8);
     console.warn('FIRST_PARTY_FILE_SIZE_HEADROOM', JSON.stringify({
         threshold: HEADROOM_LINES,
         maxLines: MAX_LINES,
-        files: nearLimit.map(({ relativePath, lines }) => ({ relativePath, lines, remaining: MAX_LINES - lines }))
+        total: nearLimit.length,
+        omitted: nearLimit.length - visible.length,
+        files: visible.map(({ relativePath, lines }) => ({ relativePath, lines, remaining: MAX_LINES - lines }))
     }));
 }
 

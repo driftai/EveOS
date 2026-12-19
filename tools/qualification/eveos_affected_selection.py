@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import sys
+from eveos_named_unittest import LOGICAL_ARGV
 
 from eveos_qualification_manifest import ROOT, load_package, transitive_inventory
 
@@ -44,10 +46,14 @@ def _git(root, *argv):
     return subprocess.run(['git', *argv], cwd=root, capture_output=True, check=True).stdout
 
 
-def changed_files(base, root=ROOT):
+def comparison_base(base, root=ROOT):
+    commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
+    return _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
+
+
+def changed_files(base, root=ROOT, *, fork=None):
     try:
-        commit = _git(root, 'rev-parse', '--verify', '--end-of-options', base+'^{commit}').strip().decode('ascii')
-        fork = _git(root, 'merge-base', commit, 'HEAD').strip().decode('ascii')
+        fork = comparison_base(base, root) if fork is None else fork
         diff = ('diff', '--name-only', '--no-renames', '-z')
         names = set()
         for argv in ((*diff, fork, 'HEAD', '--'), (*diff, '--'),
@@ -94,6 +100,19 @@ def _without_nested_gates(specs, covered_by_profile=()):
             and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
 
 
+# Explicitly supported DEX source and test contracts. Unknown births keep the
+# ordinary fallback until their ownership and test coverage have been reviewed.
+DEX_TOOLS = frozenset('advisory advisory_benchmark advisory_candidates advisory_js_inventory advisory_callable_sites advisory_test_vitality advisory_loader_routes asset_discovery advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence bulk_assessment bulk_methods calibration catalog_observations cell_registry cell_review cell_review_policy checkout_discovery classification cohort_admission cohort_packet cohort_populations clause_bounds clause_evidence context_assessment current_asset_audit '
+                      'dex discovery documentation_observations flow_evidence governed_subjects identity index_admission interconnectivity invalidation pinned_scorecard_impact '
+                      'js_measurement ledger ledger_branch_replay ledger_genesis manifest_observations markdown_fragments markdown_npm_evidence markdown_reference_evidence named_case_evidence producer_batches producer_methods qualification_capture qualification_evidence qualification_log_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
+                      'role_obligations runtime_python_trace runtime_launcher runtime_continue runtime_statement_evidence scorecard snapshot structural_measurement taxonomy python_assertion_bindings python_assertion_names unittest_observations workbench named_unittest_evidence'.split())
+DEX_TESTS = frozenset('admission_registry advisory checkout_discovery advisory_controls loader_route_controls boot_guide_controls producer_scope_controls assessment awareness bulk_assessment calibration catalog_observations cell_review cell_review_policy clause_bounds clause_evidence cohort_admission current_asset_audit dex discovery documentation_cli documentation_renderer_scope fixture_written_assertions flow_evidence governed_subjects '
+                      'interconnectivity invalidation_boundaries pinned_scorecard_impact js_measurement ledger ledger_conflicts ledger_depth_three ledger_derived_lineage ledger_merge_lineage boot_registration named_unittest_outcomes producer_batches python_assertion_provenance python_execution qualification_evidence qualification_log_evidence qualification_event_bus review_pack review_pack_measurement review_workbench runtime_launcher runtime_continue runtime_statement_evidence scoped_review_read structural_measurement workbench written_effect_binding'.split())
+DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
+             | frozenset('tools/dex/test_'+name+'.py' for name in DEX_TESTS)
+             | {'tools/dex/js_ast_sensor.cjs','tools/dex/js_callable_analysis.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
+                'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py'})
+
 def build_affected_plan(files, base, gate, npm):
     selected, classes, owned = [], set(), set()
     lowered = [path.lower() for path in files if not _documentation(path.lower())]
@@ -102,6 +121,14 @@ def build_affected_plan(files, base, gate, npm):
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
                          'script': script})
         classes.add(label)
+
+    dex = DEX_PATHS.intersection(lowered)
+    if dex:
+        owned.update(dex)
+        classes.add('dex-contracts')
+        # Native discovery includes the Chromium page-callback replay contract.
+        selected.append(gate('dex-contracts', [sys.executable, *LOGICAL_ARGV[1:]], resources=('playwright',),
+                             depends=('guardrails',), category='browser-owned'))
 
     client_inputs = {path.lower() for path in WORLD_BOOK_CLIENT_INPUTS if '/core/' not in path}
     for label, script, category, resources, prefixes in DOMAIN_RULES:
@@ -173,11 +200,14 @@ def build_affected_plan(files, base, gate, npm):
                          ('build-output',), category='build-dependent')
         selected = _without_nested_gates(selected)
     return [base_gate, *selected], {'base': base, 'changedFiles': files, 'affectedClasses': sorted(classes),
+                                    'dexContractInputs': sorted(path for path in files if path.lower() in dex),
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
 
 
 def validate_affected_selection(gate, npm):
     cases = [
+        (["tools/dex/checkout_discovery.py"], ["guardrails", "dex-contracts"]),
+        (["tools/dex/unknown_future_contract.py"], ["fast"]),
         (['tools/Piano-Auto-Player/web/piano_pcm_capture.js',
           'js/modules/features/audioflix/audioflix.piano.pcm.js'],
          ['guardrails', 'audioflix-piano', 'audioflix-mode-requirements']),

@@ -30,7 +30,7 @@ class AffectedPasses:
 
     def run(self, runner, spec, evidence, **options):
         key = self.fingerprint(spec)
-        prior = self.lookup(spec, key)
+        prior = None if spec["label"] == "dex-contracts" else self.lookup(spec, key)
         if prior and self.fingerprint(spec) == key:
             return prior
         result = runner(spec, evidence, **options)
