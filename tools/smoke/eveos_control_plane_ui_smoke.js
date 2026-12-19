@@ -246,6 +246,39 @@ vm.runInNewContext(source, context, { filename: 'eveosControlPlane.js' });
         throw new Error(`file-mode restart mismatch: ${statusNode.textContent}/${labelNode.textContent}`);
     }
 
+    // FS23: concurrent observers share transport, never settled health or another port.
+    const originalFetchJson = windowMock.GeminiServerNetwork.fetchJson;
+    const requests = [];
+    windowMock.GeminiServerNetwork.fetchJson = (url, options, timeoutMs) => new Promise((resolve, reject) => {
+        requests.push({ url, options, timeoutMs, resolve, reject });
+    });
+    const control = windowMock.EveOSLocalControl;
+    const first = control.watchFusionStatus();
+    const shared = control.watchFusionStatus();
+    assert.equal(requests.length, 1, 'same endpoint must issue one in-flight status read');
+    assert.equal(requests[0].timeoutMs, 6000);
+    assert.equal(new URL(requests[0].url).pathname, '/api/watchfusion/status');
+    assert.notEqual(requests[0].options.method, 'POST', 'status transport must remain a read');
+    windowMock.config.bridges.localControlPort = 9130;
+    const otherPort = control.watchFusionStatus();
+    assert.equal(requests.length, 2, 'different control origins never share status');
+    assert.equal(new URL(requests[1].url).port, '9130');
+    const failed = Promise.allSettled([first, shared]);
+    requests[0].reject(new Error('fixture control offline'));
+    requests[1].resolve({ running: false });
+    assert.ok((await failed).every(result => result.status === 'rejected'));
+    assert.equal((await otherPort).running, false);
+    windowMock.config.bridges.localControlPort = 9082;
+    const recovered = control.watchFusionStatus();
+    assert.equal(requests.length, 3, 'a failed request cannot poison later recovery');
+    requests[2].resolve({ running: true });
+    assert.equal((await recovered).running, true);
+    const rechecked = control.watchFusionStatus();
+    assert.equal(requests.length, 4, 'settled success is never reused');
+    requests[3].resolve({ running: false });
+    assert.equal((await rechecked).running, false);
+    windowMock.GeminiServerNetwork.fetchJson = originalFetchJson;
+
     setPageOrigin('http://localhost:3000');
     await windowMock.EveOSControlPlane.refreshStatus();
     if (statusNode.textContent !== 'Online' || windowMock.EveOSControlPlane.getState().currentWebPort !== 3000) {

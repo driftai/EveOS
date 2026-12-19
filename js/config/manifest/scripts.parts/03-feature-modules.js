@@ -36,7 +36,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/audioflix/audioflix.spotify.engine-surface.js?v=d334adb9d1a2",
     "js/modules/features/watchfusion/watchfusion.bootstrap.js?v=13ef45d36dba",
     "js/modules/features/watchfusion/watchfusion.runtime-sensing.js?v=bdc2b61bc71c",
-    "js/modules/features/watchfusion/watchfusion.js?v=d0b83be14eea",
+    "js/modules/features/watchfusion/watchfusion.js?v=fe9acf3dbd8d",
     "js/modules/features/watchfusion/watchfusion.reload.js?v=6912254eaf51",
     "js/modules/features/watchfusion/watchfusion.resilience.js?v=13f7a84e15a5"
 ]);
