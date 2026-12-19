@@ -182,6 +182,45 @@ async function runCase(seedMemory) {
     }
 }
 
+function checkStartupReadiness() {
+    const assert = require('node:assert/strict');
+    const vm = require('node:vm');
+    const fs = require('node:fs');
+    const source = fs.readFileSync(path.join(REPO_ROOT, 'js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.js'), 'utf8');
+    for (const scenario of ['refusal-only', 'retry-before-timer', 'retry-after-timer', 'already-ready']) {
+        const config = { activeWorkspace: scenario === 'already-ready' ? 'work' : 'main' };
+        const timers = [];
+        const window = new EventTarget();
+        Object.assign(window, { eveState: { config }, __eveCoreDataLoaded: scenario === 'already-ready',
+            setTimeout: callback => timers.push(callback), clearTimeout() {} });
+        vm.runInNewContext(source, { window });
+        const fallback = timers.shift();
+        const emit = ok => {
+            window.__eveCoreDataLoaded = ok;
+            window.dispatchEvent(new CustomEvent('eve:core-data-loaded', { detail: { ok } }));
+        };
+        const visits = () => Array.from(config.dashboardHydrationMemory?.recentWorkspaceVisits || [], row => row.id);
+        emit(false);
+        assert.deepEqual(visits(), [], scenario + ': refusal must not record the default workspace');
+        assert.equal(timers.length, 0, scenario + ': refusal must not schedule persistence');
+        if (scenario === 'refusal-only') { fallback(); assert.deepEqual(visits(), []); continue; }
+        if (scenario === 'retry-after-timer') fallback();
+        config.activeWorkspace = 'work';
+        if (scenario === 'already-ready') window.__eveCoreDataLoaded = true;
+        else emit(true);
+        if (scenario !== 'retry-after-timer') fallback();
+        config.activeWorkspace = 'later';
+        emit(true);
+        assert.deepEqual(visits(), ['work'], scenario + ': only one accepted startup workspace');
+    }
+}
+
+checkStartupReadiness();
+if (process.argv.includes('--startup-readiness-only')) {
+    console.log('DASHBOARD_STARTUP_READINESS_OK');
+    process.exit(0);
+}
+
 (async () => {
     const hot = await runCase(true);
     if (hot.autoCount < 1 || hot.hydratedMemoryLinks < 1) {
