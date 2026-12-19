@@ -281,6 +281,39 @@ def comparison_graph(repo, view):
                 groups=[dict(g, ids=[paths[i] for i in g['ids']]) for g in view.graph['groups']])
 
 
+_STAMP_CHUNK = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+\.js')
+_STAMP_PAGE_TAG = re.compile(
+    r"""[ \t]*<(?:script src=|link rel="stylesheet" href=)(["'])([a-zA-Z0-9_./-]+\.(?:js|css)\?v=[0-9a-f]{12})\1(?:></script>|>)[ \t]*""")
+_STAMP_SUFFIX = re.compile(r'\?v=[0-9a-f]{12}$')
+
+
+def cache_token_only(repo, path, old, new):
+    """A literal committed difference hint, not a claim about generation or impact."""
+    from manifest_observations import LITERAL
+    if not old or not new or old['mode'] != '100644' or new['mode'] != '100644':
+        return False
+    if path != 'EveOS.html' and not _STAMP_CHUNK.fullmatch(path):
+        return False
+    rule = _STAMP_PAGE_TAG if path == 'EveOS.html' else LITERAL
+
+    def body(text):
+        kept = []
+        for line in text.splitlines(keepends=True):
+            match = rule.fullmatch(line.rstrip('\r\n'))
+            end = match.end(2) if match and _STAMP_SUFFIX.search(match[2]) else None
+            kept.append(line if end is None else line[:end-12]+'0'*12+line[end:])
+        return ''.join(kept)
+
+    try:
+        oids = [old['oid'], new['oid']]
+        if any(int(git(repo, 'cat-file', '-s', oid)) > 256*1024 for oid in oids):
+            return False
+        a, b = (git(repo, 'cat-file', 'blob', oid).decode('utf-8') for oid in oids)
+    except (CalledProcessError, UnicodeError, ValueError, OSError):
+        return False
+    return a != b and body(a) == body(b)
+
+
 def comparison(repo, prior, view, limit):
     before, after = (comparison_graph(repo, endpoint) for endpoint in (prior, view))
     impact = plan(before, after)
@@ -307,7 +340,10 @@ def comparison(repo, prior, view, limit):
         record = dict(path=path, reasons=reasons, priorRevision=a and a['oid'], revision=b and b['oid'])
         if revision(a) != revision(b):
             kind = 'added' if not a else 'removed' if not b else 'modified'
-            changes.append(dict(record, change=kind, priorMode=a and a['mode'], mode=b and b['mode']))
+            change = dict(record, change=kind, priorMode=a and a['mode'], mode=b and b['mode'])
+            if cache_token_only(repo, path, a, b):
+                change['changeDetail'] = 'asset-version-token-only'
+            changes.append(change)
         if (a or {}).get('bindings', []) != (b or {}).get('bindings', []):
             registrations.append(dict(path=path, priorScripts=prior.scripts(path,limit) if a else [],
                                       registeredScripts=view.scripts(path,limit) if b else [],

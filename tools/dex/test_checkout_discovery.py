@@ -86,6 +86,31 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertEqual(after['recheck']['testCount'], 1)
         self.assertFalse(self.lookup(*args, '--ref', self.first)['checkout']['sameCommit'])
 
+    def test_compare_labels_only_exact_loader_stamp_changes(self):
+        chunk = 'js/config/manifest/scripts.parts/03-feature-modules.js'
+        changed = 'js/config/manifest/scripts.parts/04-semantic-change.js'
+        arbitrary = 'misc.js'
+        page = '<script src="js/player.js?v=112233445566"></script>\n'
+        lines = '    "js/player.js?v=112233445566",\n'
+        self.write('EveOS.html', page)
+        self.write(chunk, lines)
+        self.write(changed, lines)
+        self.write(arbitrary, lines)
+        prior = self.commit()
+        stamp = lambda text: text.replace('112233445566', 'aabbccddeeff')
+        self.write('EveOS.html', stamp(page))
+        self.write(chunk, stamp(lines))
+        self.write(changed, stamp(lines).replace('player.js','other.js'))
+        self.write(arbitrary, stamp(lines))
+        head = self.commit()
+        report = self.lookup('compare-advisory', '--ref', head, '--prior-ref', prior)
+        rows = {row['path']: row for row in report['sourceChanges']['items']}
+        self.assertEqual({path for path, row in rows.items()
+                          if row.get('changeDetail') == 'asset-version-token-only'}, {'EveOS.html', chunk})
+        self.assertEqual({path for path in rows}, {'EveOS.html', chunk, changed, arbitrary})
+        self.assertEqual(report['qualification'], 'NOT_ASSESSED')
+        self.assertFalse(report['evidenceCarried'])
+
     def test_benchmark_and_search_share_bounded_mentions_without_ownership(self):
         self.write('transport.js', "const action = 'opensearch'; const resource = 'articles';")
         self.commit()
