@@ -289,7 +289,9 @@ def rank_candidates(meta: dict, candidates) -> tuple[list[dict], list[dict], flo
                 artist_overlap = credit_overlap; artist_evidence = "soundcloud-description"
         if title_overlap < 0.5:
             entry["reason"] = f"weak title overlap ({title_overlap:.2f})"; rejected.append(entry); continue
-        if wanted_artists and artist_overlap <= 0 and (partial_title or title_overlap < 0.8):
+        # The overlap is directional: a candidate can contain every target word plus
+        # unrelated wording. Without artist evidence, only the full normalized title qualifies.
+        if wanted_artists and artist_overlap <= 0 and actual_title != title_variants[0]:
             entry["reason"] = "artist not corroborated"; rejected.append(entry); continue
         if not entry["url"]:
             entry["reason"] = "candidate has no playable URL"; rejected.append(entry); continue

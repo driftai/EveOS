@@ -67,6 +67,20 @@ class SpotifyUniversalRecoveryTests(unittest.TestCase):
         self.assertFalse(accepted)
         self.assertEqual(rejected[0]["reason"], "artist not corroborated")
 
+    def test_exact_normalized_title_remains_valid_without_artist_evidence(self):
+        meta = {"title": "Floating Away", "artists": ["SliceMaxxi"], "duration_seconds": 151.0}
+        candidate = {
+            "id": "exact-title",
+            "title": "Floating Away (Official Audio)",
+            "duration": 151,
+            "uploader": "unrelated account",
+            "webpage_url": "https://www.youtube.com/watch?v=exact-title",
+        }
+        accepted, rejected, _ = fallback.rank_candidates(meta, [candidate])
+        self.assertEqual([entry["id"] for entry in accepted], ["exact-title"])
+        self.assertEqual(accepted[0]["artistEvidence"], "")
+        self.assertFalse(rejected)
+
     def test_soundcloud_repost_description_can_corroborate_original_artist(self):
         meta = {"title": "*FloatingAway* pr/gosha", "artists": ["SliceMaxxi"], "duration_seconds": 151.0}
         candidate = {
