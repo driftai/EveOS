@@ -1,9 +1,11 @@
 from __future__ import annotations
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -17,6 +19,12 @@ def quota(five=80, weekly=90, reset=None, at=None):
     return dict(observedAt=at.isoformat(), state='AVAILABLE', incomplete=False, reached=False,
                 fiveHour=dict(remainingPercent=five, resetAt=reset),
                 weekly=dict(remainingPercent=weekly, resetAt=reset))
+
+
+def isolated_git_environment():
+    # Git hooks export repository selectors that take precedence over cwd.
+    local = subprocess.check_output(['git', 'rev-parse', '--local-env-vars'], text=True).splitlines()
+    return patch.dict(os.environ, {k: v for k, v in os.environ.items() if k.upper() not in local}, clear=True)
 
 
 class Tests(unittest.TestCase):
@@ -67,7 +75,6 @@ class Tests(unittest.TestCase):
             self.assertEqual(len((root / 'events.jsonl').read_text().splitlines()), 2)
 
     def test_git_porcelain_preserves_leading_status_column(self):
-        from unittest.mock import patch
         class Result:
             returncode = 0
             stdout = ' M package.json\n?? tools/qualification/new.py\n'
@@ -122,7 +129,6 @@ class Tests(unittest.TestCase):
                 coordinator.changed_files = old
 
     def test_asset_sync_is_host_owned_and_keeps_the_authorized_file_fence(self):
-        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             folder = root / 'run'
@@ -138,8 +144,33 @@ class Tests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'ASSET_SYNC_UNAUTHORIZED'):
                     coordinator.sync_runtime_assets(root, folder, ['source.js'], [])
 
+    def test_push_hook_fixture_leaves_callers_stash_intact(self):
+        # Exercise an inherited hook environment against a disposable outer checkout.
+        with isolated_git_environment(), tempfile.TemporaryDirectory() as d:
+            parent = Path(d)
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=parent).strip()
+
+            git('init', '-q')
+            git('config', 'user.name', 'Outer fixture')
+            git('config', 'user.email', 'outer@example.invalid')
+            (parent / 'source.py').write_text('original\n')
+            git('add', 'source.py')
+            git('commit', '-qm', 'initial')
+            (parent / 'source.py').write_text('unpublished\n')
+            git('stash', 'push', '-q')
+            before = git('rev-parse', 'HEAD', 'refs/stash')
+            with patch.dict(os.environ, GIT_DIR=str(parent / '.git'), GIT_WORK_TREE='.'):
+                self.check_draft_round_trip()
+            self.assertEqual(git('rev-parse', 'HEAD', 'refs/stash'), before)
+            self.assertEqual(git('status', '--porcelain'), b'')
+
     def test_preserved_draft_is_shelved_for_push_hook_and_restored_exactly(self):
-        with tempfile.TemporaryDirectory() as d:
+        self.check_draft_round_trip()
+
+    def check_draft_round_trip(self):
+        with isolated_git_environment(), tempfile.TemporaryDirectory() as d:
             root = Path(d)
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
             subprocess.run(['git', 'config', 'user.name', 'Fixture'], cwd=root, check=True)
