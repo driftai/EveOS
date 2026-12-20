@@ -13,6 +13,9 @@ Only a quoted literal equal to the previous blob id or SHA-256 of a file that
 changed is reported, and only when the pinning file does not already name the
 new value (a kept old value next to the new one is treated as history). Pins of
 unchanged files are left alone. --write edits the working tree only; review and stage the diff.
+Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
+the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
+run the owning tests after --write and revert any pin they reject.
 """
 import argparse, hashlib, re, subprocess, sys
 from pathlib import Path

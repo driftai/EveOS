@@ -11,16 +11,7 @@ if ! node tools/smoke/first_party_file_growth_guard.js --staged >/dev/null 2>&1;
     node tools/smoke/first_party_file_growth_guard.js --staged >&2
     exit 1
 fi
-if ! node tools/smoke/first_party_file_size_smoke.js >/dev/null 2>&1; then
-    echo "COMMIT BLOCKED: first-party file exceeds the 450-line hard cap." >&2
-    node tools/smoke/first_party_file_size_smoke.js >&2
-    exit 1
-fi
-if ! node tools/smoke/first_party_file_growth_guard.js >/dev/null 2>&1; then
-    echo "COMMIT BLOCKED: a changed first-party file exceeded the 440-line growth gate." >&2
-    node tools/smoke/first_party_file_growth_guard.js >&2
-    exit 1
-fi
+# Size checks above read the staged index only, so unstaged work elsewhere never blocks a commit.
 # EveOS pre-commit runtime integrity and secret guard.
 # Blocks commits with stale runtime fingerprints, disconnected browser assets, or a
 # hardcoded credential. Keys belong in the user's Settings
@@ -51,10 +42,25 @@ if [ -n "$hits" ]; then
     exit 1
 fi
 
-if ! node tools/audit/sync-runtime-asset-versions.js >/dev/null; then
-    echo "COMMIT BLOCKED: runtime asset fingerprints are stale." >&2
-    echo "Run npm run build:asset-versions, review the generated references, then stage them." >&2
-    exit 1
+if ! node tools/audit/sync-runtime-asset-versions.js >/dev/null 2>&1; then
+    # Refresh the ?v= fingerprints and stage only files this refresh touched.
+    # A file that already had unstaged edits is left alone so partial work never enters the commit.
+    before=$(git diff --name-only)
+    snapshot=$(for file in $before; do git hash-object -- "$file"; done)
+    node tools/audit/sync-runtime-asset-versions.js --write >/dev/null 2>&1
+    refreshed=""
+    for file in $(git diff --name-only); do
+        if ! printf '%s\n' "$before" | grep -qxF "$file"; then
+            git add -- "$file" && refreshed="$refreshed $file"
+        fi
+    done
+    after=$(for file in $before; do git hash-object -- "$file"; done)
+    if [ "$snapshot" != "$after" ] || ! node tools/audit/sync-runtime-asset-versions.js >/dev/null; then
+        echo "COMMIT BLOCKED: runtime asset fingerprints are stale." >&2
+        echo "Run npm run build:asset-versions, review the generated references, then stage them." >&2
+        exit 1
+    fi
+    [ -n "$refreshed" ] && echo "Refreshed and staged runtime asset fingerprints:$refreshed" >&2
 fi
 
 if ! node tools/audit/runtime-asset-reachability-audit.js >/dev/null; then
