@@ -88,8 +88,12 @@ def build_graph(root, ref, draft, profiles, *, observe=None):
                     else:
                         links,names,flags=inspect(e.path,text,paths,p['category'])
                         roles = set()
-                        if p['category']=='source-candidate':
+                        if p['category'] in ('source-candidate', 'test-candidate'):
                             roles, role_flags = literal_browser_roles(e.path,text)
+                            if p['category']=='test-candidate':
+                                # Fixtures can read a runtime global, not define its owner.
+                                roles = {role for role in roles if role[:2]==('global-function','read')}
+                                role_flags = {'global-function-lexical-candidate'} if roles else set()
                             flags = sorted(set(flags) | role_flags)
                             for family,action,name in roles:
                                 key = hashlib.sha256(name.encode()).hexdigest()

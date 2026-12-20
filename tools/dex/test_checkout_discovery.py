@@ -84,6 +84,32 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertEqual(self.lookup('find-capability', '--term', 'music manifest')['results'][0]['path'], 'codec.py')
         self.assertFalse(self.lookup('find-capability', '--term', 'uniquePrivateImplementation')['results'])
 
+    def test_browser_smoke_reads_unique_runtime_global_without_owning_it(self):
+        owner = 'category-actions.js'
+        smoke = 'smoke/category-delete.js'
+        decoy = 'tests/category-double.js'
+        self.write(owner, 'window.deleteCategory = async function () {};')
+        self.write(smoke, 'await page.evaluate(async () => window.deleteCategory("Alpha"));')
+        self.write(decoy, 'window.deleteCategory = function () {};')
+        self.write('package.json', json.dumps({'scripts': {'smoke:scope': 'node ' + smoke}}))
+        prior = self.commit()
+        report = self.lookup('advisory-cell', '--key', owner)
+        links = {r['path']: r for r in report['candidateTests']}
+        self.assertEqual(set(links), {smoke})
+        self.assertEqual(links[smoke]['relationships'], ['global-function-call-candidate'])
+        self.assertEqual(links[smoke]['registeredScripts'], ['smoke:scope'])
+        self.assertEqual(report['qualification'], 'NOT_ASSESSED')
+        self.write(owner, 'window.deleteCategory = async function () { return true; };')
+        self.commit()
+        result = self.lookup('compare-advisory', '--prior-ref', prior)
+        self.assertEqual([(r['path'], r['relation']) for r in result['affectedTests']['items']],
+                         [(smoke, 'direct-reference')])
+        self.assertFalse(result['evidenceCarried'])
+        self.assertEqual(result['qualification'], 'NOT_ASSESSED')
+        self.write('other-runtime.js', 'window.deleteCategory = function () {};')
+        self.commit()
+        self.assertEqual(self.lookup('advisory-cell', '--key', owner)['candidateTests'], [])
+
     def test_domain_word_is_not_lost_from_exact_capability_name(self):
         result = self.lookup('find-capability', '--term', 'AudioFlix state recovery', '--limit', '1')
         self.assertEqual(result['results'][0]['path'], 'js/modules/features/audioflix/audioflix.state.recovery.js')
