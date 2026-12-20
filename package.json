@@ -205,7 +205,7 @@
     "smoke:smoke-registry-contract": "node tools/smoke/smoke_registry_duplicate_scripts_smoke.js",
     "smoke:modular-state-sync-outage": "node --test --test-reporter=tap tools/smoke/modular_state_sync_outage_smoke.js tools/smoke/modular_state_sync_startup_readiness_smoke.js",
     "smoke:modular-state-sync": "npm run --silent smoke:modular-state-sync-outage && node tools/smoke/modular_state_sync_payload_cache_smoke.js && node tools/smoke/modular_state_sync_sections_cache_smoke.js && node tools/smoke/modular_state_sync_worker_smoke.mjs",
-    "smoke:modular-storage-transaction": "python tools/smoke/modular_storage_transaction_smoke.py",
+    "smoke:modular-storage-transaction": "node --test tests/dex_native_knowledge_plan.test.cjs && python tools/smoke/modular_storage_transaction_smoke.py",
     "smoke:modular-storage-generation": "python tools/smoke/modular_storage_generation_smoke.py",
     "smoke:modular-storage-facade": "python tools/smoke/modular_storage_facade_smoke.py",
     "smoke:modular-storage-scoped-merge": "python tools/smoke/modular_storage_scoped_merge_smoke.py",
