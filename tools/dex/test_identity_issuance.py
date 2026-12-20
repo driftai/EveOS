@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import json
+import sys
 import tempfile
 import unittest
 
@@ -102,7 +104,14 @@ class Issuance(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM issuance_receipts').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT head FROM custody').fetchone()[0],'EMPTY')
                 db.execute('DROP TRIGGER simulate_failure')
-            result = issue()
+            cli = [sys.executable, '-B', str(Path(__file__).with_name('dex.py')),
+                   'register-external-identity', '--repo', str(repo), '--registry', str(dbpath),
+                   '--anchor', str(anchor), '--anchor-sha256', pin, '--allowed-signers', str(allowed),
+                   '--plan', str(plan), '--plan-sha256', sha(plan.read_bytes()), '--ledger', str(ledger),
+                   '--sidecar', str(sidecar)]
+            for role in roles:
+                cli += ['--'+role+'-signature', str(sigs[role])]
+            result = json.loads(subprocess.check_output(cli, timeout=20))
             self.assertFalse(result['replay'])
             self.assertTrue(issue()['replay'])
             approval['expectedHead'] = result['head']

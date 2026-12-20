@@ -61,6 +61,12 @@ def main():
     sub=p.add_subparsers(dest='command',required=True)
     from identity_readiness_preview import arguments as readiness_arguments
     readiness_arguments(sub.add_parser('identity-readiness'))
+    issuance=sub.add_parser('register-external-identity', help='Use already provisioned and approved issuance custody')
+    for name in ('repo','registry','anchor','allowed-signers','plan','ledger','sidecar',
+                 'producer-signature','reviewer-signature','custodian-signature'):
+        issuance.add_argument('--'+name,type=Path,required=True)
+    for name in ('anchor-sha256','plan-sha256'):
+        issuance.add_argument('--'+name,required=True)
     i=sub.add_parser('inventory'); i.add_argument('--repo',type=Path,required=True); i.add_argument('--ref',default='HEAD'); i.add_argument('--out',type=Path,required=True)
     cell_registry = sub.add_parser('build-cell-registry')
     for name in ('repo','ledger','out'):
@@ -228,6 +234,12 @@ def main():
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
     args=p.parse_args()
+    if args.command == 'register-external-identity':
+        from identity_issuance import register_external
+        signatures={role:getattr(args,role+'_signature') for role in ('producer','reviewer','custodian')}
+        print(json.dumps(register_external(args.repo,args.registry,args.anchor,args.anchor_sha256,
+              args.allowed_signers,args.plan,args.plan_sha256,args.ledger,args.sidecar,signatures),
+              sort_keys=True)); return
     if args.command == 'identity-readiness':
         from identity_readiness_preview import execute
         print(json.dumps(execute(args),sort_keys=True)); return
