@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from server_modules import audioflix_instagram_metadata as metadata
+from server_modules import audioflix_instagram_public
 
 
 class InstagramOEmbedTests(unittest.TestCase):
@@ -34,10 +35,15 @@ class InstagramOEmbedTests(unittest.TestCase):
         self.assertEqual(result["creator"], "xarzzu")
         self.assertEqual(result["artist"], "xarzzu")
         self.assertEqual(result["creatorDisplayName"], "xarzzu")
+        self.assertEqual(result["audioTitle"], "Original audio — xarzzu")
+        self.assertEqual(result["audioArtist"], "xarzzu")
+        self.assertEqual(result["title"], "Original audio — xarzzu")
         self.assertEqual(result["metadataSource"], "instagram-oembed")
         self.assertEqual(result["thumbnail"], "https://cdn.example/thumb.jpg")
 
-    def test_resolve_metadata_uses_oembed_before_browser(self):
+    @patch.object(audioflix_instagram_public, "_graphql", return_value=None)
+    @patch.object(metadata, "_render_authenticated_instagram_html", return_value="")
+    def test_resolve_metadata_uses_oembed_before_anonymous_browser(self, _authenticated, _graphql):
         oembed = {
             "creator": "xarzzu",
             "creatorDisplayName": "Xarzzu",

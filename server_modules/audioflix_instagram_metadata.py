@@ -237,9 +237,15 @@ def _oembed_metadata(post_url: str) -> dict[str, Any]:
     display_name = parsed_embed.get("creatorDisplayName") or author
     audio_title = parsed_embed.get("audioTitle") or ""
     audio_kind = parsed_embed.get("audioKind") or ""
+    embed_artist = parsed_embed.get("artist") or ""
+    if audio_kind == "original_audio" and creator and embed_artist == "Instagram":
+        # The HTML lacked an author; prefer the one supplied by oEmbed.
+        embed_artist = creator
+        if audio_title == "Original audio — Instagram":
+            audio_title = f"Original audio — {creator}"
     if audio_title:
         final_title = audio_title
-        final_artist = parsed_embed.get("artist") or creator or display_name or "Instagram"
+        final_artist = embed_artist or creator or display_name or "Instagram"
     elif title:
         final_title = title
         final_artist = creator or display_name or "Instagram"

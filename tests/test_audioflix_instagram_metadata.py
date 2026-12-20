@@ -7,6 +7,12 @@ from server_modules import audioflix_instagram_public
 
 
 class InstagramMetadataTests(unittest.TestCase):
+    def setUp(self):
+        for attribute, result in (("_render_authenticated_instagram_html", ""), ("_oembed_metadata", {})):
+            patcher = patch.object(audioflix_instagram_metadata, attribute, return_value=result)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_supported_url_shapes_normalize_to_same_shortcode(self):
         shapes = [
             ("https://www.instagram.com/p/DS2r6KBDNCS/", "https://www.instagram.com/p/DS2r6KBDNCS/", "DS2r6KBDNCS"),

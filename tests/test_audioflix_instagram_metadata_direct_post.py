@@ -4,8 +4,10 @@ from unittest.mock import patch
 from server_modules import audioflix_instagram_metadata
 
 
+@patch.object(audioflix_instagram_metadata, "_render_authenticated_instagram_html", return_value="")
+@patch.object(audioflix_instagram_metadata, "_oembed_metadata", return_value={})
 class InstagramDirectPostMetadataTests(unittest.TestCase):
-    def test_direct_post_render_is_used_after_anonymous_embed_shell(self):
+    def test_direct_post_render_is_used_after_anonymous_embed_shell(self, _oembed, _authenticated):
         rendered = """
         <html><body>
           <p>A post shared by Xarzzu (@xarzzu)</p>
