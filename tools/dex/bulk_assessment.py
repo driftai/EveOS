@@ -75,6 +75,11 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
     require(len(runtime)==len(set(runtime)) and len(reports)==len(report_pins)
             and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in [*runtime,*report_pins]),
             'Bulk scorecard execution input digests differ')
+    historical = advisory.get('nativeQualification', {}).get('historicalReports', [])
+    historical_pins = {b['sha256']:(b['originalCommit'],b['originalTree']) for b in historical}
+    require(len(historical)==len(historical_pins) and not historical_pins.keys() & report_pins.keys()
+            and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in historical_pins),
+            'Bulk historical report inventory differs')
     execution_inputs = (set(runtime), report_pins)
     hashes = summary['artifactHashes']
     raw = pinned(directory/'cell-scorecard.jsonl',hashes['cell-scorecard.jsonl'])
@@ -102,7 +107,7 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
                 'Bulk scorecard cell differs from the pinned draft inventory')
         uses=(*declarations.get(row['path'],()),*operator.get(row['path'],()))
         results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins,pending=pending,
-                                execution_inputs=execution_inputs)
+                                execution_inputs=execution_inputs,historical_pins=historical_pins)
     require(results.keys()==inventory.keys() and len(results)==summary['activeCells'],
             'Bulk scorecard and registry cell populations differ')
     return summary,results
@@ -298,6 +303,9 @@ def apply(repo, ref, baseline_path, baseline_pin, scorecard, scorecard_pin, outp
             db.execute('BEGIN')
             report=summarize(db,binding,visited,units,perf_counter()-started)
             advisory=summary['advisory']
+            historical = advisory.get('nativeQualification',{}).get('historicalReports', [])
+            if historical:
+                report['historicalQualificationReferences'] = historical
             return dict(report,inputEvidence=dict(
                 runtimeReceipts=len(advisory.get('runtimeReceiptDigests',())),
                 qualificationReports=len(advisory.get('nativeQualification',{}).get('reports',())),

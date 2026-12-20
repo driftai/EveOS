@@ -202,10 +202,12 @@ def clause_coverage(rows, groups):
 
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
-    from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
+    from qualification_evidence import acquisition, catalog, contract_observations, historical_fixture_references, qualification_generations, verify_origin
     from qualification_log_evidence import partition_fixture_contracts
     engineering={}
+    qualifications,historical=qualification_generations(repo,ledger,qualifications)
     contracts,reports=contract_observations(repo,entries,ledger,qualifications,engineering=engineering)
+    historical_contracts,historical_summary=historical_fixture_references(repo,entries,ledger,historical)
     native_contracts,reported_contracts=partition_fixture_contracts(contracts)
     policies=catalog(repo,ledger['commit']) if reports else {}
     used=set()
@@ -259,6 +261,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
             profile['executionReceipts']=sorted({item['receiptSha256'] for observations in found.values() for item in observations})
         if contracts:
             profile['nativeContracts']=contracts
+        if prior:=historical_contracts.get(row['path']):
+            profile['historicalFixtureContracts']=prior
         if reported:=reported_contracts.get(row['path']):
             profile['reportedFixtureContracts']=reported
         if 'registered-functional-use' in counts:
@@ -313,6 +317,8 @@ def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, sou
                     executionCaptures=sorted({name for _,name in used}),
                     acquisition=acquisition(repo,ledger['commit'],policies,reports,native_contracts,execution,by_id),
                     reports=[dict(sha256=pin,profile=data[2]) for pin,data in sorted(reports.items())]))
+    if historical_summary:
+        report['nativeQualification']['historicalReports']=historical_summary
     if engineering:
         report['nativeQualification']['affectedEngineeringGates']=[dict(reportSha256=pin,**item) for pin,item in sorted(engineering.items())]
     return report,dict(groups=groups,deprecations=deprecations,storageWriteGroups=write_groups)

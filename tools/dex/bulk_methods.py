@@ -238,7 +238,7 @@ def exact_execution_references(advisory, revision, inputs):
     return references
 
 
-def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=(), pending=None, execution_inputs=None):
+def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=(), pending=None, execution_inputs=None, historical_pins=None):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
     retained = exact_execution_references(advisory, row.get('revision'), execution_inputs)
@@ -266,6 +266,20 @@ def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins
         candidates.setdefault('dup-code',[]).append(dict(method='parsed-definition-overlap',**shape))
     if deprecated := advisory.get('deprecationLines'):
         candidates.setdefault('outdated-code',[]).append(dict(method='source-deprecation-annotation',lines=deprecated))
+    historical = advisory.get('historicalFixtureContracts', [])
+    seen = set()
+    for prior in historical:
+        pin = prior['reportSha256']
+        key = (pin,prior['fixture'])
+        require(key not in seen and prior['state']=='HISTORICAL_BOUNDED_FIXTURE_REFERENCE'
+                and prior['wholeClauseCarried'] is False and prior['cell']==row['id']
+                and prior['sourceRevision']==row['revision'] and prior['originalCommit']!=commit
+                and (historical_pins or {}).get(pin)==(prior['originalCommit'],prior['originalTree'])
+                and HEX.fullmatch(prior['registeredDependenciesSha256'])
+                and type(prior['registeredDependencyCount']) is int and prior['registeredDependencyCount']>0,
+                'Bulk historical qualification reference differs from its exact bindings')
+        seen.add(key)
+        candidates.setdefault('test-vitality',[]).append(dict(method='historical-bounded-fixture',**prior))
     references = independent_references(row, commit, review_pins)
     advice = scoped_next_evidence(row, pending or {})
     records = []

@@ -45,7 +45,7 @@ def registered_dependencies(policy, exact):
     return paths
 
 
-def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, report_path=None, fixture_logs=None):
+def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, report_path=None, fixture_logs=None, fixture_log_root=None):
     from cohort_packet import RELEASE_MANIFEST, qualified_release
     head,tree=ledger['commit'],ledger['tree']
     manifest=json.loads(git(repo,'show',f'{head}:{RELEASE_MANIFEST}'))
@@ -82,18 +82,18 @@ def parse_report(repo, ledger, raw, *, release_only=False, engineering=None, rep
             require(name not in captures and HEX.fullmatch(digest),'Repeated or invalid native qualification capture')
             captures[name]=gate,digest
         if fixture_logs and markers and report['profile']=='affected':
-            fixture_logs[1][gate]=fixture_log_readback(repo, report_path, row, fixture_logs[0])
+            fixture_logs[1][gate]=fixture_log_readback(fixture_log_root or repo, report_path, row, fixture_logs[0])
     if engineering is not None and not release_only:
         from qualification_log_evidence import collect_engineering
         collect_engineering(repo,head,tree,report_path,report,sha(raw),engineering)
     if fixture_logs:
         captures={name:pair for name,pair in captures.items() if not fixture_logs[1].get(pair[0],{}).get('state','').startswith('CONTRADICTED_')}
     return observed,captures,report['profile'],seconds
-def gate_results(repo, ledger, binding, *, engineering=None, fixture_logs=None):
+def gate_results(repo, ledger, binding, *, engineering=None, fixture_logs=None, fixture_log_root=None):
     path,pin=binding
     raw=read_bounded(path.absolute())
     require(HEX.fullmatch(pin) and sha(raw)==pin,'Qualification evidence digest differs')
-    return parse_report(repo,ledger,raw,engineering=engineering,report_path=path,fixture_logs=fixture_logs)
+    return parse_report(repo,ledger,raw,engineering=engineering,report_path=path,fixture_logs=fixture_logs,fixture_log_root=fixture_log_root)
 
 
 def verify_origin(doc, gate_data, policies):
@@ -128,7 +128,7 @@ def replay_events(capture, source, collector):
     return [list(row) for row in convert_ranges(events,run.decode('utf-8-sig'),source.decode('utf-8-sig'))]
 
 
-def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
+def contract_observations(repo, entries, ledger, bindings, *, engineering=None, fixture_log_root=None):
     if not bindings:
         return {},{}
     from runtime_statement_evidence import regular
@@ -136,7 +136,9 @@ def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
     policies=catalog(repo,ledger['commit'])
     require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),'Repeated qualification report')
     readbacks={pin:{} for _,pin in bindings}
-    reports={pin:gate_results(repo,ledger,(path,pin),engineering=engineering,fixture_logs=(policies,readbacks[pin])) for path,pin in bindings}
+    options={'fixture_log_root':fixture_log_root} if fixture_log_root is not None else {}
+    reports={pin:gate_results(repo,ledger,(path,pin),engineering=engineering,
+                              fixture_logs=(policies,readbacks[pin]),**options) for path,pin in bindings}
     observations=defaultdict(list)
     for name,policy in sorted(policies.items()):
         matching=fixture_report_matches(reports,readbacks,name,policy)
@@ -149,6 +151,109 @@ def contract_observations(repo, entries, ledger, bindings, *, engineering=None):
             for path in policy['sources']:
                 observations[path].append(dict(record,revision=exact[path].oid))
     return observations,reports
+
+
+def qualification_generations(repo, ledger, bindings):
+    """Partition exact-current reports and authenticate historical source coordinates."""
+    from snapshot import commit_coordinates
+    import re
+
+    current, historical = [], []
+    require(len(bindings)<=12 and len({pin for _,pin in bindings})==len(bindings),
+            'Repeated or excessive qualification reports')
+    for path,pin in bindings:
+        raw = read_bounded(path.absolute())
+        require(isinstance(pin,str) and HEX.fullmatch(pin) and sha(raw)==pin,
+                'Qualification evidence digest differs')
+        report=json.loads(raw,object_pairs_hook=unique_fields)
+        source=report.get('inputSourceMaterial') or {}
+        original=source.get('head')
+        require(isinstance(original,str) and re.fullmatch(r'[0-9a-f]{40}',original),
+                'Qualification evidence lacks an exact source commit')
+        if original==ledger['commit']:
+            current.append((path,pin))
+        else:
+            origin=commit_coordinates(repo,original)
+            require(origin==(original,source.get('tree')),'Historical qualification source tree differs')
+            historical.append((path,pin,*origin))
+    return current,historical
+
+
+def historical_fixture_references(repo, entries, ledger, historical):
+    """Reuse only native fixture evidence with uninterrupted known registered inputs."""
+    from runtime_statement_evidence import regular
+    from snapshot import snapshot, commit_coordinates
+    from subprocess import CalledProcessError
+
+    if not historical:
+        return {},[]
+    head=ledger['commit']
+    active={r['path']:r for r in ledger['records'] if r['state']=='active'}
+    current=regular(entries)
+    current_catalog=catalog(repo,head)
+    result=defaultdict(list)
+    summary=[]
+    for path,pin,original,tree in historical:
+        # A native affected log lives under its original checkout, not the current one.
+        resolved=path.resolve()
+        owner=repo
+        if len(resolved.parents)>=6 and tuple(p.name for p in resolved.parents[1:5])==(
+                'timed-qualification','smoke-results','runtime','data'):
+            owner=resolved.parents[5]
+        old_head,old_tree,old_entries=snapshot(repo,original)
+        require((old_head,old_tree)==(original,tree),'Historical qualification coordinates differ')
+        records,_=contract_observations(repo,old_entries,dict(commit=original,tree=tree),[(path,pin)],fixture_log_root=owner)
+        old=regular(old_entries)
+        old_catalog=catalog(repo,original)
+        edge_changes=set()
+        cursor=head
+        uninterrupted=False
+        for _ in range(65):
+            if cursor==original:
+                uninterrupted=True
+                break
+            _,_,parents=commit_coordinates(repo,cursor,with_parents=True)
+            if len(parents)!=1:
+                break
+            parent,=parents
+            changed=git(repo,'diff','--no-ext-diff','--no-renames','--name-only','-z',parent,cursor,'--')
+            edge_changes.update(name.decode('utf-8') for name in changed.split(b'\0') if name)
+            cursor=parent
+        pairs=0
+        for subject,contracts in records.items():
+            cell=active.get(subject)
+            if not cell or not uninterrupted:
+                continue
+            try:
+                git(repo,'merge-base','--is-ancestor',cell['born'],original)
+            except (KeyError,CalledProcessError):
+                continue
+            for contract in contracts:
+                fixture=contract['fixture']
+                policy=old_catalog[fixture]
+                if (contract['evidenceKind']!='VALIDATED_FIXTURE_CONTRACT' or policy!=current_catalog.get(fixture)
+                        or subject not in policy['sources']):
+                    continue
+                lockfiles={'package-lock.json','npm-shrinkwrap.json'} & (old.keys() | current.keys())
+                known=registered_dependencies(policy,old) | lockfiles
+                prefix=policy.get('dependencyPrefix')
+                if prefix and any(k.startswith(prefix) for k in edge_changes):
+                    continue
+                if (known!=(registered_dependencies(policy,current) | lockfiles) or known & edge_changes
+                        or not known<=old.keys() or not known<=current.keys()
+                        or any((old[k].mode,old[k].oid)!=(current[k].mode,current[k].oid) for k in known)
+                        or (cell['mode'],cell['oid'],contract['revision'])!=(
+                            current[subject].mode,current[subject].oid,current[subject].oid)):
+                    continue
+                exact={k:dict(mode=old[k].mode,oid=old[k].oid) for k in sorted(known)}
+                result[subject].append(dict(fixture=fixture,cell=cell['id'],sourceRevision=cell['oid'],
+                    originalCommit=original,originalTree=tree,reportSha256=pin,
+                    registeredDependenciesSha256=sha(canonical(exact)),registeredDependencyCount=len(exact),
+                    state='HISTORICAL_BOUNDED_FIXTURE_REFERENCE',wholeClauseCarried=False))
+                pairs+=1
+        summary.append(dict(sha256=pin,originalCommit=original,originalTree=tree,
+                            reusedFixturePairs=pairs,wholeClauseCarried=False))
+    return result,summary
 
 
 def acquisition(repo, commit, policies, reports, contracts, execution, rows):
