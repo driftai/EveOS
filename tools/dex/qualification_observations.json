@@ -39,6 +39,16 @@
       "sources": ["js/modules/features/watchfusion/watchfusion.runtime-sensing.js"],
       "dependencies": ["tools/WatchFusion/public/client/eveos-embed-bridge.js", "js/config/manifest/scripts.parts/03-feature-modules.js"]
     },
+    "bridge-hub": {
+      "gate": "capability-surfaces",
+      "entry": "tools/smoke/eveos_extension_hub_smoke.js",
+      "marker": "EVEOS_EXTENSION_HUB_SMOKE_OK",
+      "collector": "node",
+      "scope": "EveOS Bridge protocol, service catalog and connector discovery in the synthetic hub",
+      "sources": ["extension/core/protocol.js", "extension/core/catalog.js", "extension/core/discovery.js"],
+      "dependencies": ["extension/manifest.json", "tools/extensions/assemble.cjs", "tools/extensions/media-regression.cjs",
+                       "tools/extensions/tab-collector-regression.cjs", "tools/extensions/dashboard-regression.cjs"]
+    },
     "nexus-runtime": {
       "gate": "nexus-browser",
       "entry": "tools/smoke/nexus_browser_runtime_isolation_smoke.mjs",

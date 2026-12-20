@@ -120,6 +120,9 @@ def main():
     require(policy['entry']==relative and policy['collector'] in {'python','node'},'Unexpected qualification fixture entry')
     entry=ROOT/relative
     directory=os.environ.get('EVEOS_DEX_CAPTURE_DIR')
+    if flags and policy['collector'] == 'node':
+        # Extra arguments select a different invocation, outside the registered observation.
+        raise SystemExit(subprocess.run(['node', str(entry), *flags], cwd=ROOT, check=False).returncode)
     if not directory:
         if policy['collector']=='python':
             sys.path.insert(0,str(entry.parent))

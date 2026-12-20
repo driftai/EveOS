@@ -97,7 +97,7 @@
     "smoke:audioflix-active-restart-contract": "node tools/qualification/audioflix_active_restart_acceptance.mjs --check",
     "smoke:selective-reload-browser": "node tests/eveos_selective_reload_browser.test.mjs",
     "smoke:control-plane": "python tools/smoke/eveos_control_plane_smoke.py && npm run --silent smoke:service-reload && npm run --silent smoke:audioflix-active-restart-contract && python tools/smoke/gemini_server_control_smoke.py && python tools/smoke/eveos_stop_and_console_smoke.py && python tools/smoke/eveos_console_panel_smoke.py && node tools/smoke/eveos_control_plane_ui_smoke.js",
-    "smoke:eveos-extension": "node tools/smoke/eveos_extension_hub_smoke.js",
+    "smoke:eveos-extension": "python -B tools/dex/qualification_capture.py bridge-hub tools/smoke/eveos_extension_hub_smoke.js",
     "smoke:eveos-extension-browser": "node tools/smoke/eveos_extension_hub_smoke.js --browser",
     "smoke:watchfusion": "node tools/smoke/watchfusion_integration_smoke.js && python -B tools/dex/qualification_capture.py watchfusion-workspace tools/smoke/watchfusion_degraded_workspace_smoke.js",
     "smoke:watchfusion-video-stream": "node tools/WatchFusion/scripts/smoke-video-stream.cjs",
