@@ -6,8 +6,9 @@ import { renderer, scene, camera, ctrl, waterMesh, atmosMesh, starsMesh,
          mapCamera, updateMapCameraFrustum, mapCtrl, canvas,
          tickZoom, tickMapZoom } from './scene.js';
 import { state } from './state.js';
+import { createBuildControls, wireExport } from './build-controls.js';
 import { importHeightmap, reapplyViaWorker, computeClimateViaWorker } from './generate.js';
-import { buildMesh, updateMeshColors, buildMapMesh, rebuildGrids, exportMap, exportMapBatch, buildWindArrows, buildOceanCurrentArrows, updateKoppenHoverHighlight, updateMapKoppenHoverHighlight } from './planet-mesh.js';
+import { buildMesh, updateMeshColors, buildMapMesh, rebuildGrids, buildWindArrows, buildOceanCurrentArrows, updateKoppenHoverHighlight, updateMapKoppenHoverHighlight } from './planet-mesh.js';
 import { detailFromSlider } from './detail-scale.js';
 import { KOPPEN_CLASSES } from './koppen.js';
 import { elevationToColor } from './color-map.js';
@@ -476,39 +477,7 @@ function updateLegend(layer) {
     }
 }
 
-// ─── Build overlay ────────────────────────────────────────────────
-
-const buildOverlay  = document.getElementById('buildOverlay');
-const buildBarFill  = document.getElementById('buildBarFill');
-const buildBarLabel = document.getElementById('buildBarLabel');
-let overlayActive = false;
-
-function onProgress(pct, label) {
-    if (!overlayActive) return;
-    if (buildBarFill) buildBarFill.style.transform = 'scaleX(' + (pct / 100) + ')';
-    if (buildBarLabel) buildBarLabel.textContent = label;
-}
-
-function showBuildOverlay() {
-    if (!buildBarFill || !buildOverlay) return;
-    buildBarFill.style.transition = 'none';
-    buildBarFill.style.transform = 'scaleX(0)';
-    buildBarLabel.textContent = '';
-    buildBarFill.offsetWidth;
-    buildBarFill.style.transition = '';
-    overlayActive = true;
-    buildOverlay.classList.remove('hidden');
-}
-
-function hideBuildOverlay() {
-    setTimeout(() => {
-        overlayActive = false;
-        if (buildOverlay) {
-            buildOverlay.classList.add('hidden');
-            buildOverlay.classList.remove('initial');
-        }
-    }, 500);
-}
+const { onProgress, showBuildOverlay, hideBuildOverlay } = createBuildControls({ initialOverlayActive: false });
 
 // ─── View mode ────────────────────────────────────────────────────
 
@@ -634,74 +603,7 @@ document.getElementById('viewMode').addEventListener('change', (e) => {
     }
 });
 
-// ─── Export modal ─────────────────────────────────────────────────
-
-(function initExport() {
-    const overlay   = document.getElementById('exportOverlay');
-    const closeBtn  = document.getElementById('exportClose');
-    const cancelBtn = document.getElementById('exportCancel');
-    const goBtn     = document.getElementById('exportGo');
-    const widthEl   = document.getElementById('exportWidth');
-    const dimsEl    = document.getElementById('exportDims');
-    const typeEl    = document.getElementById('exportType');
-    const openBtn   = document.getElementById('exportBtn');
-
-    function updateDims() {
-        const w = +widthEl.value;
-        dimsEl.textContent = w + ' \u00D7 ' + (w / 2);
-    }
-
-    function openModal() {
-        overlay.classList.remove('hidden');
-        updateDims();
-        for (const opt of typeEl.options) {
-            if (opt.value === 'biome' || opt.value === 'koppen') {
-                opt.disabled = !state.climateComputed;
-                if (opt.disabled && typeEl.value === opt.value) typeEl.value = 'color';
-            }
-        }
-    }
-    function closeModal() { overlay.classList.add('hidden'); }
-
-    openBtn.addEventListener('click', openModal);
-    closeBtn.addEventListener('click', closeModal);
-    cancelBtn.addEventListener('click', closeModal);
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !overlay.classList.contains('hidden')) closeModal();
-    });
-    widthEl.addEventListener('change', updateDims);
-
-    goBtn.addEventListener('click', async () => {
-        const type = typeEl.value;
-        const w = +widthEl.value;
-        closeModal();
-        showBuildOverlay();
-        onProgress(0, 'Preparing export...');
-        await exportMap(type, w, onProgress);
-        hideBuildOverlay();
-    });
-
-    const exportAllBtn = document.getElementById('exportAllGo');
-    const EXPORT_ALL_TYPES = [
-        { type: 'biome',         label: 'Satellite' },
-        { type: 'koppen',        label: 'Climate' },
-        { type: 'landheightmap', label: 'Heightmap' },
-        { type: 'landmask',      label: 'Land Mask' },
-    ];
-
-    exportAllBtn.addEventListener('click', async () => {
-        const w = +widthEl.value;
-        closeModal();
-        showBuildOverlay();
-        if (!state.climateComputed) {
-            onProgress(0, 'Computing climate...');
-            await new Promise(resolve => computeClimateViaWorker(onProgress, resolve));
-        }
-        await exportMapBatch(EXPORT_ALL_TYPES, w, onProgress);
-        hideBuildOverlay();
-    });
-})();
+wireExport({ onProgress, showBuildOverlay, hideBuildOverlay });
 
 // ─── Sidebar toggle + bottom sheet ────────────────────────────────
 
