@@ -26,7 +26,22 @@ class Capture(unittest.TestCase):
                                  ",{}, {filename:'unit.js'});\n")
                 _, events = capture.run_node(entry, {'unit.js':source}, repo=root,
                                              points={'unit.js':[(0, 0), (0, 11)]})
+                if expected:
+                    reference = [r[1] for r in events['unit.js'] if r[0]=='POINT']
                 self.assertEqual(any(row[0] == 'POINT' for row in events['unit.js']), expected)
+
+            bom = b'\xef\xbb\xbf' + source
+            entry.write_text("require('vm').runInNewContext(" + json.dumps(bom.decode()) +
+                             ",{}, {filename:'unit.js'});\n")
+            _, events = capture.run_node(entry, {'unit.js':bom}, repo=root,
+                                         points={'unit.js':[(0, 0), (0, 11)]})
+            self.assertEqual([r[1] for r in events['unit.js'] if r[0]=='POINT'], reference)
+
+    def test_scope_limits_debugger_to_registered_source(self):
+        sources = {'unit.js': b'run()', 'busy.js': b'loop()'}
+        self.assertEqual(capture.point_sources(sources, 'unit.js'), {'unit.js':b'run()'})
+        with self.assertRaises(ValueError):
+            capture.point_sources(sources, 'other.js')
 
     def test_browser_and_python_use_existing_capture_replay(self):
         with tempfile.TemporaryDirectory() as d:

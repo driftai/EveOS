@@ -32,18 +32,24 @@ def run_python(entry, sources, policy):
 
 
 def run_node(entry, sources, *, repo=ROOT, points=None):
+    # V8 sees the leading BOM in a vm script. DEX indexes decoded text without it.
+    prefix = {name: int(raw.startswith(b'\xef\xbb\xbf')) for name, raw in sources.items()}
     with TemporaryDirectory(prefix='dex-qualification-inspector-') as temp:
         request=Path(temp)/'request.json'
         result=Path(temp)/'result.json'
         request.write_bytes(canonical(dict(fixture=str(entry),out=str(result),statementPoints=bool(points),sources=[
-            dict(path=name,absolute=str(repo/name),virtualName=name,pointLocations=(points or {}).get(name, []),
-                 sha256=sha(raw.decode('utf-8-sig').encode('utf-8')))
+            dict(path=name,absolute=str(repo/name),virtualName=name,
+                 pointLocations=[(line, col + (prefix[name] if line == 0 else 0))
+                                 for line, col in (points or {}).get(name, [])],
+                 sha256=sha(raw))
             for name,raw in sources.items()])))
         subprocess.run(['node',str(repo/NODE_TOOL),str(request)],cwd=repo,check=True)
         data=json.loads(result.read_bytes())
     events={name:set() for name in sources}
     for row in data['rows']:
-        events[row['path']].update(tuple(event) for event in row['ranges'])
+        shift = prefix[row['path']]
+        events[row['path']].update((kind, start-shift, end-shift)
+                                   for kind, start, end in row['ranges'] if start >= shift)
     return dict(node=data['node'],v8=data['v8']),{name:[list(event) for event in sorted(ranges)] for name,ranges in events.items()}
 
 
@@ -83,6 +89,13 @@ def capture_document(name, policy, sources, environment, events):
                        for path, raw in sources.items()])
 
 
+def point_sources(sources, target):
+    if target is None:
+        return sources
+    require(target in sources, 'Unknown statement point source')
+    return {target: sources[target]}
+
+
 def point_locations(repo, sources):
     from review_pack_measurement import StatementUnits
     from runtime_statement_evidence import statement_locations
@@ -120,7 +133,7 @@ def run_browser(repo, name, policy, sources):
         return environment, {path: cell['events'] for path, cell in cells.items()}
 
 
-def observe_local(repo, name, policy, *, points=False, required=False):
+def observe_local(repo, name, policy, *, points=False, required=False, target_source=None):
     """One ordinary run. Never retry a fixture or turn missing observations into a pass."""
     from qualification_evidence import CAPTURE_LIMIT
     target = repo/LOCAL/(name+'.json')
@@ -138,7 +151,7 @@ def observe_local(repo, name, policy, *, points=False, required=False):
         elif policy['collector'] == 'python':
             environment, events = run_python(repo/policy['entry'], sources, policy)
         else:
-            locations = point_locations(repo, sources) if points else None
+            locations = point_locations(repo, point_sources(sources, target_source)) if points else None
             environment, events = run_node(repo/policy['entry'], sources, repo=repo, points=locations)
             environment['statementPoints'] = points
     except subprocess.CalledProcessError as exc:
@@ -173,10 +186,11 @@ def main():
     require(policy['entry']==relative and policy.get('collector') in {'python','node','browser'},'Unexpected qualification fixture entry')
     entry=ROOT/relative
     directory=os.environ.get('EVEOS_DEX_CAPTURE_DIR')
-    if flags in (['--observe'], ['--statement-points']):
-        points = flags == ['--statement-points']
+    points = flags[:1] == ['--statement-points'] and len(flags) <= 2
+    if flags == ['--observe'] or points:
         require(not directory and (not points or policy['collector'] == 'node'), 'Unexpected capture mode')
-        observe_local(ROOT, name, policy, points=points, required=True)
+        observe_local(ROOT, name, policy, points=points, required=True,
+                      target_source=flags[1] if len(flags) == 2 else None)
         return
     require(policy['collector'] != 'browser', 'Use --observe for registered browser fixtures')
     if flags and policy['collector'] == 'node':

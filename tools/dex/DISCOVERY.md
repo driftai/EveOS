@@ -105,7 +105,7 @@ a control. No historical score or assertion transfers to a new snapshot.
 Exact bands are FULLY_FRESH at 100%, MAINTAINABLE from 55% to below 100%,
 NEEDS_ACTION from 50% to below 55%, RISK above 20% to below 50%, and
 PRACTICALLY_DEAD at or below 20%. `--worst N` sorts by lowest upper bound,
-omitting inconclusive 0–100% intervals and empty populations. Counts cover the
+omitting inconclusive 0â€“100% intervals and empty populations. Counts cover the
 whole selection before limiting output. Inspect `--json` for source revisions,
 fixture pins, statement ordinals, witnesses and conflicts. All results are
 advisory. No score, retirement decision or registry write is issued.
@@ -113,6 +113,12 @@ advisory. No score, retirement decision or registry write is issued.
 ### Focused execution capture
 
 Use the exact names and entry paths from `qualification_observations.json`.
+For a hot Node fixture, pass one registered source path after `--statement-points`
+to restrict debugger pauses to that script. For example, use
+`--statement-points js/modules/features/modular-state-sync/modular-state-sync.api.context.local.nexus.js`
+for `gemini-deep-context`. Standard V8 range capture still covers all registered sources.
+The collector verifies exact UTF-8 bytes, then translates a leading BOM to DEX offsets.
+
 Keep `EVEOS_DEX_CAPTURE_DIR` unset for local observations. `--observe` uses
 the registered collector, including CPython tracing or the fixture's Playwright
 Chromium capture. Browser cases need the project's installed Playwright and
