@@ -132,7 +132,7 @@ DASHBOARD_HYDRATION_DECLARATION = ('de048a977c83b83e464c848f41b87ceee3755e4b', 4
                                   'window.EveDashboardHydrationMemory.getDiagnostics')
 DASHBOARD_HYDRATION_TESTS = (
     ('smoke:dashboard-hidden-state', 'dashboard-hydration-memory',
-     'tools/smoke/dashboard_adaptive_hydration_memory_browser_smoke.js', '854187b88ee2eda1f2351fc6a85f80ff208f185c', 174),
+     'tools/smoke/dashboard_adaptive_hydration_memory_browser_smoke.js', '4a4a26b1f8400c76540d426a8f54c10f11b5d6a9', 174),
     ('smoke:dashboard-core', 'dashboard-hydration-workspace-switch',
      'tools/smoke/dashboard_adaptive_hydration_workspace_switch_browser_smoke.js', 'dc824efdd6deb4edfbf6339a59ae25d941c99d38', 148),
 )

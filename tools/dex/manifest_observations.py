@@ -307,7 +307,7 @@ NAMED_VM_INPUTS = {**AUDIT_INPUTS,**VM_AUDIT_INPUTS,
     'tools/qualification/eveos_named_unittest.py':'44863e83e08fb103a9067bfff4e52f0f11798396'}
 # Strict configuration intake adds exact loader and fixture-catalog dependencies.
 STRICT_VM_COMMON = {**NAMED_VM_INPUTS,AUDIT_RUNNER:'520d81764c804a5c63d7f1e15a021264efaf7199',
-    'tools/dex/qualification_observations.json':'13fd43fe3ac3c4f6c0287a6d268b8b02d6383ed0'}
+    'tools/dex/qualification_observations.json':'731fcfc0f2e72a2016f122188db958babedcfc72'}
 QUAL_MANIFEST = 'tools/qualification/eveos_qualification_manifest.py'
 STRICT_LANDED_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'f2e028b6efeb5510efe53dcffb545db042ca99bd'}
 STRICT_BATCH_VM = {**STRICT_VM_COMMON,QUAL_MANIFEST:'771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',

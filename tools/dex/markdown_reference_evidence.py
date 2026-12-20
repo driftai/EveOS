@@ -98,7 +98,7 @@ BOOT_GUIDE_PINS = {
     'EveOS.html':'f856ccc2ee55264a8afb4d4d1e79489107fa5cba',
     'js/config/manifest.js':'2a294956cae623fa256e39271af001d1a6e63dff',
     'js/config/manifest/scripts.js':'dc8fc1bbae51dbab486a7684904ee972e70249f6',
-    'js/config/manifest/styles.js':'c79880ec7664a0adbd60dcdb6889b6fb8691b891',
+    'js/config/manifest/styles.js':'31024f0ad499e7b17f944bba1d42d578b3b9276d',
     'js/script-loader.js':'3adba367c01f013853812550d253dac127a8b62a',
     'js/style-loader.js':'6575d8c3a0b95f63414033f1ffcc1284a32f2a9b',
 }
