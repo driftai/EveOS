@@ -83,7 +83,13 @@
       "collector": "node",
       "scope": "Storage prefix identity, exact context casing and suppression of redundant log messages",
       "sources": ["js/modules/features/scraper/storage/storage-manager.js"],
-      "dependencies": []
+      "dependencies": [
+        "js/modules/features/scraper/wiki/fandom-domains/fandom-domains-components/fd-storage.js",
+        "js/modules/features/scraper/wiki/wiki-cache-manager/wiki-cache-manager-components/wcm-storage.js",
+        "js/modules/features/scraper/core/emergency-fallbacks/components/ef-content.js",
+        "js/modules/features/scraper/data/data-manager-components/dm-import.js",
+        "js/modules/features/scraper/data/data-manager-components/dm-reset.js"
+      ]
     },
     "workspace-metadata-settlement": {
       "gate": "regressions",

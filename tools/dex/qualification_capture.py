@@ -95,10 +95,12 @@ def observe_local(repo, name, policy):
     except subprocess.CalledProcessError as exc:
         raise SystemExit(exc.returncode) from None
     try:
+        from freshness_effects import contrasts
+        effects = contrasts(name, policy, inputs)
         require(commit_coordinates(repo) == (commit, tree) and
                 all((repo/path).read_bytes() == raw for path, raw in inputs.items()), 'Capture inputs changed')
         data = capture_document(name, policy, sources, environment, events)
-        data.update(commit=commit, tree=tree, advisory='ADVISORY_ONLY')
+        data.update(commit=commit, tree=tree, advisory='ADVISORY_ONLY', contrasts=effects)
         for row in data['cells']:
             row.update(bindings[row['path']])
         data['captureSha256'] = sha(canonical(data))

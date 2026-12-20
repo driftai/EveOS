@@ -4,7 +4,7 @@ Each module named here provides arguments(sub) to register its parser and cli(ar
 """
 import importlib
 
-MODULES = ('find',)
+MODULES = ('find', 'freshness')
 
 
 def register(sub):

@@ -71,3 +71,41 @@ the export or profile commands to select explicit inputs instead of local result
 A local capture is advisory and cannot substitute for a verified qualification report.
 Run `python -B tools/dex/test_analyzer_evidence.py` with `DEX_TEST_PARSER` set for
 the fixture contracts.
+
+## Dead Code freshness
+
+Use CPython 3.12 with Node 24 and the pinned Acorn file described above.
+
+```sh
+python -B tools/dex/dex.py freshness js/modules/features/scraper/storage/storage-manager.js --json
+python -B tools/dex/dex.py freshness --folder tools/dex --worst 10
+python -B tools/dex/dex.py freshness --summary --json
+```
+
+The scope is DEX direct-suite statement sites in committed first-party files at HEAD
+or `--ref`. `--file` accepts one exact path. Folder matching is recursive at path
+boundaries. Generated, excluded and nonregular entries are counted separately.
+Unsupported, sensitive, unparsable and empty files stay UNKNOWN. These readings
+do not measure lines, excluded declarations, every expression, or whole-file health.
+
+For N measured sites, U verified useful sites and D directly unreachable sites,
+the bounds are 100 U/N through 100 (N-D)/N. Evidence coverage is 100 (U+D)/N.
+The JSON `exact` value stays null until all sites are resolved. A direct exit
+in the same statement list supplies a dead-site witness. A conflicting runtime
+observation reopens the site. Execution alone, missing hits, references and
+potentially unused Python symbols provide no positive or negative credit.
+
+A useful site needs an exact runtime hit and a reviewed behavioral contrast
+from that same fixture. The two storage controls run a passing isolated copy,
+then change one effect at a time. Only the specified assertion failure counts.
+The review pins include the source, smoke and selected dependencies. A changed
+input invalidates the association. Recheck the specific behavior before updating
+a control. No historical score or assertion transfers to a new snapshot.
+
+Exact bands are FULLY_FRESH at 100%, MAINTAINABLE from 55% to below 100%,
+NEEDS_ACTION from 50% to below 55%, RISK above 20% to below 50%, and
+PRACTICALLY_DEAD at or below 20%. `--worst N` sorts by lowest upper bound,
+omitting inconclusive 0–100% intervals and empty populations. Counts cover the
+whole selection before limiting output. Inspect `--json` for source revisions,
+fixture pins, statement ordinals, witnesses and conflicts. All results are
+advisory. No score, retirement decision or registry write is issued.

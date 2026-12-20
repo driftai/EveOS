@@ -1,0 +1,195 @@
+"""Advisory Dead Code freshness over DEX's direct-suite statement population."""
+from collections import Counter, defaultdict
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from analyzer_evidence import Snapshot, local_receipts, python_symbols, replay_capture, token_index
+from awareness import LIMIT, read_reason
+from cell_review import canonical, require, sha, unique_fields
+from flow_evidence import python_sites
+from freshness_effects import verified_effects
+from js_measurement import EXTENSIONS, verified_flow_parser
+from qualification_capture import CATALOG
+from review_pack_measurement import StatementUnits
+from snapshot import batch_blobs, git
+
+BANDS = ('FULLY_FRESH', 'MAINTAINABLE', 'NEEDS_ACTION', 'RISK', 'PRACTICALLY_DEAD', 'UNKNOWN')
+OUTSIDE = {'excluded-scope', 'generated-candidate', 'symlink', 'gitlink'}
+
+
+def reading(sites, useful, dead):
+    require(all(type(n) is int and n >= 0 for n in (sites, useful, dead)) and useful + dead <= sites,
+            'Invalid statement population')
+    unknown = sites - useful - dead
+    result = dict(sites=sites, useful=useful, dead=dead, unknown=unknown, bounds=None,
+                  evidenceCoverage=None, exact=None, band='UNKNOWN')
+    if not sites:
+        return result
+    # Round lower and upper endpoints outwards. Integer counts determine the band.
+    result.update(bounds=[(useful * 1_000_000 // sites) / 10000,
+                          (1_000_000 - dead * 1_000_000 // sites) / 10000],
+                  evidenceCoverage=(useful + dead) * 100 / sites)
+    if not unknown:
+        n = useful * 100
+        result.update(exact=n / sites, band=(
+            'FULLY_FRESH' if useful == sites else
+            'MAINTAINABLE' if n >= 55 * sites else
+            'NEEDS_ACTION' if n >= 50 * sites else
+            'RISK' if n > 20 * sites else 'PRACTICALLY_DEAD'))
+    return result
+
+
+def combine(measured, runtime):
+    dead = {unit['ordinal'] for unit in measured['units'] if unit['observation'] == 'DIRECTLY_UNREACHABLE'}
+    hits = runtime.get('hits', set())
+    require(all(1 <= n <= measured['sites'] for n in hits), 'Observation outside measured population')
+    conflicts = hits & dead
+    useful = (hits & runtime.get('effects', {}).keys()) - conflicts
+    return dict(reading(measured['sites'], len(useful), len(dead - conflicts)),
+                observed=len(hits), conflicts=sorted(conflicts))
+
+
+def observations(snap, paths, parser):
+    results = defaultdict(lambda: dict(hits=set(), receipts=[], effects={}, controls=[]))
+    policies = json.loads(snap.text[CATALOG], object_pairs_hook=unique_fields)['fixtures'] if CATALOG in snap.text else {}
+    rejected = []
+    if parser:
+        for raw, digest in local_receipts(snap, policies, paths):
+            try:
+                data = replay_capture(snap, raw, digest, policies, parser)
+            except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
+                rejected.append(digest)
+                continue
+            for cell in data['cells']:
+                row = results[cell['path']]
+                hits = {int(key.removeprefix('statement-')) for key in cell['observed']}
+                row['receipts'].append(dict(fixture=data['fixture'], sha256=digest, sites=sorted(hits)))
+                row['hits'].update(hits)
+                if data.get('contrasts'):
+                    row['controls'].append((data, policies[data['fixture']], cell, hits))
+    return results, rejected
+
+
+def measurements(snap, paths, parser):
+    """Bound each parser request batch. The full tree never becomes one AST inventory."""
+    for start in range(0, len(paths), 64):
+        group = paths[start:start+64]
+        eligible = []
+        for path in group:
+            entry = snap.by_path[path]
+            reason = read_reason(entry, {'category': snap.classes[path][1]})
+            extension = Path(path).suffix.lower()
+            if extension not in EXTENSIONS | {'.py'}:
+                reason = 'unsupported-language'
+            elif extension != '.py' and not parser:
+                reason = 'parser-unavailable'
+            if reason:
+                yield path, dict(sites=0, units=[], state=reason)
+            else:
+                eligible.append(entry)
+        if not eligible:
+            continue
+        blobs = batch_blobs(snap.repo, eligible, LIMIT, lambda _, raw: raw)
+        if parser:
+            sensor = StatementUnits(parser)
+            for entry in eligible:
+                sensor.add(entry, blobs[entry.oid])
+            yield from sensor.finish().items()
+        else:
+            for entry in eligible:
+                try:
+                    source = blobs[entry.oid].decode('utf-8-sig')
+                    data = StatementUnits._report('python', python_sites(source, include_units=True))
+                except UnicodeError:
+                    data = dict(sites=0, units=[], state='nontext')
+                yield entry.path, data
+
+
+def scope(snap, args):
+    target = args.file or args.folder or args.path or '.'
+    target = Path(target).as_posix().rstrip('/')
+    require(target and not Path(target).is_absolute() and '..' not in Path(target).parts,
+            'Use a repository-relative path')
+    file = args.file or (not args.folder and target in snap.by_path)
+    def selected(path):
+        if file:
+            return path == target
+        return target == '.' or path.startswith(target + '/')
+    paths = sorted(path for path in snap.by_path if selected(path) and snap.classes[path][1] not in OUTSIDE)
+    require(paths, 'No first-party files in selection')
+    return paths
+
+
+def report(args):
+    snap = Snapshot(args.repo, args.ref)
+    paths = scope(snap, args)
+    configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or git(
+        snap.repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
+    parser = verified_flow_parser(configured) if configured else None
+    runtime, rejected = observations(snap, set(paths), parser)
+    symbols = python_symbols(snap, token_index(snap)) if any(p.endswith('.py') for p in paths) else {}
+    rows = []
+    for path, data in measurements(snap, paths, parser):
+        actual = runtime[path]
+        for capture, policy, cell, hits in actual['controls']:
+            proofs = verified_effects(snap, capture, policy, cell, data['units'])
+            actual['effects'].update({n: proof for n, proof in proofs.items() if n in hits})
+        scores = combine(data, actual)
+        symbol = symbols.get(path, {})
+        evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
+                        unreachable=data.get('witnesses', []), receipts=actual['receipts'],
+                        effects=actual['effects'], unusedCandidates=symbol.get('unreferenced', []),
+                        unusedCandidateCount=symbol.get('unreferencedCount'))
+        rows.append(dict(path=path, revision=snap.by_path[path].oid, draftIdentity=snap.identity(path)[0],
+                         category=snap.classes[path][1], state=data.get('limitation') or data['state'],
+                         evidence=evidence, **scores))
+    rows.sort(key=lambda row: row['path'])
+    counts = Counter(r['band'] for r in rows)
+    result = dict(schema='eveos.dex.freshness.v1', advisory='ADVISORY_ONLY', commit=snap.commit, tree=snap.tree,
+                  scope='direct-suite-statement-sites', files=len(rows), excludedFromTree=sum(
+                      c[1] in OUTSIDE for c in snap.classes.values()), rejectedReceipts=rejected,
+                  distribution={key: counts[key] for key in BANDS}, states=dict(Counter(r['state'] for r in rows)),
+                  totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
+                  cellsObserved=sum(bool(r['observed']) for r in rows),
+                  cellsWithBounds=sum(bool(r['sites']) for r in rows))
+    if args.worst is not None:
+        require(args.worst > 0, 'Use a positive worst count')
+        # Include partial readings only when a confirmed dead site narrows their upper bound.
+        rows = sorted((r for r in rows if r['dead'] or r['exact'] is not None),
+                      key=lambda r: (-r['dead']/r['sites'], r['path']))[:args.worst]
+        result['ranking'] = 'Lowest possible ceiling first, then path. Unbounded unknowns omitted.'
+    if not args.summary:
+        result['rows'] = rows
+    return result
+
+
+def arguments(sub):
+    cmd = sub.add_parser('freshness', help='Advisory Dead Code readings for committed statement sites')
+    cmd.add_argument('path', nargs='?', help='Repository-relative file or folder')
+    selection = cmd.add_mutually_exclusive_group()
+    selection.add_argument('--file')
+    selection.add_argument('--folder')
+    cmd.add_argument('--worst', type=int)
+    cmd.add_argument('--repo', type=Path, default=Path.cwd())
+    cmd.add_argument('--ref', default='HEAD')
+    cmd.add_argument('--flow-parser', type=Path)
+    cmd.add_argument('--summary', action='store_true', help='Omit file rows')
+    cmd.add_argument('--json', action='store_true')
+
+
+def cli(args):
+    require(not (args.path and (args.file or args.folder)), 'Select a single file or folder')
+    result = report(args)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+        return
+    print('DEX freshness', result['commit'], result['scope'], 'advisory', result['files'], 'files')
+    for row in result.get('rows', []):
+        value = f"{row['exact']:.4f}%" if row['exact'] is not None else 'UNKNOWN'
+        bounds = ' .. '.join(f'{n:g}%' for n in row['bounds']) if row['bounds'] else row['state']
+        print(row['path'], row['revision'], value, row['band'] if row['exact'] is not None else bounds,
+              'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'])
+    print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
+          'rejected receipts', len(result['rejectedReceipts']))
