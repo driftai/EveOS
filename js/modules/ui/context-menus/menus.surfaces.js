@@ -99,7 +99,7 @@ window.showCategoryContextMenu = function (e, name, workspaceId) {
         <div class="ctx-item" data-cat="${safeHtmlName}" data-ws="${safeHtmlWs}" onclick="openCategorySettings(this.dataset.cat, 'search', this.dataset.ws)">&#128269; Search & Settings</div>
         <div class="ctx-item" onclick="ctxCatOpenJsonState()">&#123; Open JSON State</div>
         <div class="ctx-item" onclick="ctxCatValidateJsonLink()">&#9989; Validate Entity Link</div>
-        <div class="ctx-item" data-cat="${safeHtmlName}" data-ws="${safeHtmlWs}" onclick="window.ctxWsId=this.dataset.ws; openRenameModal(this.dataset.cat)">&#9998; Rename</div>
+        <div class="ctx-item" data-cat="${safeHtmlName}" data-ws="${safeHtmlWs}" onclick="openRenameModal(this.dataset.cat, this.dataset.ws)">&#9998; Rename</div>
         <div class="ctx-item" data-cat="${safeHtmlName}" onclick="openBulkTitleModal(this.dataset.cat)">&#129668; Auto-Title Links</div>
         <div class="ctx-item" onclick="ctxCatFocus()">&#127919; Focus</div>
         <div class="ctx-item" onclick="ctxCatToggleTask()">${taskToggleLabel}</div>

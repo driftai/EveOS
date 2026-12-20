@@ -85,7 +85,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/ui/context-menus/actions.json-link.js?v=61582c889f15",
     "js/modules/ui/context-menus/actions.js?v=c7f8b4a4e244",
     "js/modules/ui/context-menus/menus.base.js?v=8c11cd281e3e",
-    "js/modules/ui/context-menus/menus.surfaces.js?v=4bc727c52d22",
+    "js/modules/ui/context-menus/menus.surfaces.js?v=5c9a71e07e57",
     "js/modules/ui/context-menus/menus.js?v=7dc5570e0a3d",
     "js/modules/ui/scratchpad.js?v=49cbb3b34230",
     "js/modules/ui/bulk-toolbar.shared.selection.js?v=13f835965254",

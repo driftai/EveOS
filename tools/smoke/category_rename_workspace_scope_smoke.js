@@ -166,6 +166,9 @@ async function runSmoke(page) {
 
   const snapshot = await page.evaluate(() => {
     window.showToast = function () {};
+    // Rename before a dashboard render has migrated legacy task-mode flags.
+    window.config.hideStats = ['Alpha'];
+    window.config.hideStatsScoped = [];
     window.ctxWsId = 'main';
     document.getElementById('oldCatName').value = 'Alpha';
     document.getElementById('renameInput').value = 'Beta';
@@ -250,9 +253,109 @@ async function runSmoke(page) {
   };
 }
 
+async function checkChildRename(page, settings) {
+  const seed = buildSeedPayload();
+  Object.assign(seed.config, {
+    cardDescriptions: { 'main::Alpha': 'Parent', 'child::Alpha': 'Child' },
+    smartCardWeights: ['child::Alpha', 'main::Alpha'],
+    customOrderEnabled: ['child::Alpha', 'main::Alpha'],
+    customOrderSort: { 'main::Alpha': 'desc', 'child::Alpha': 'asc' },
+    customOrder: { 'main::Alpha': { 'main-alpha-1': 7 }, 'child::Alpha': { 'child-alpha-1': 3 } }
+  });
+  await seedState(page, seed);
+  await page.evaluate(() => {
+    window.showCategoryContextMenu(new MouseEvent('contextmenu', { clientX: 90, clientY: 80 }), 'Alpha', 'child');
+  });
+  const menu = page.locator('#cat-context-menu');
+  if (settings) {
+    await menu.getByText('Search & Settings', { exact: false }).click({ timeout: 6000 });
+    await page.locator('#tab-btn-general').click({ timeout: 6000 });
+    await page.evaluate(() => { window.ctxWsId = 'main'; });
+    await page.locator('#categorySettingsModal').getByRole('button', { name: /Rename Category/ }).tap({ timeout: 6000 });
+  } else {
+    await menu.getByText(/Rename$/).click({ timeout: 6000 });
+  }
+  await page.locator('#renameInput').fill('Bravo', { timeout: 6000 });
+  await page.evaluate(() => { window.ctxWsId = 'main'; });
+  if (settings) await page.keyboard.press('Enter');
+  else await page.locator('#renameModal .btn-primary').click({ timeout: 6000 });
+  const result = await page.evaluate(() => {
+    const cfg = window.config;
+    const flags = [cfg.smartCardWeights, cfg.customOrderEnabled, cfg.hideStatsScoped];
+    return {
+      links: window.links.map(link => [link.workspace, link.category].join('=')).sort(),
+      folders: Object.keys(window.eveState.bookmarkFolders).sort(),
+      order: [cfg.categoryOrderByWorkspace.main, cfg.categoryOrderByWorkspace.child],
+      flags: flags.map(list => list.slice().sort()),
+      details: ['main::Alpha', 'child::Bravo', 'child::Alpha'].map(key => [
+        cfg.cardDescriptions[key], cfg.customOrderSort[key], cfg.customOrder[key]
+      ])
+    };
+  });
+  const scopes = ['child::Bravo', 'main::Alpha'];
+  const expected = {
+    links: ['child=Bravo', 'main=Alpha'], folders: scopes, order: [['Alpha'], ['Bravo']],
+    flags: [scopes, scopes, scopes],
+    details: [['Parent', 'desc', { 'main-alpha-1': 7 }], ['Child', 'asc', { 'child-alpha-1': 3 }], [null, null, null]]
+  };
+  if (JSON.stringify(result) !== JSON.stringify(expected)) {
+    throw new Error('Child rename via ' + (settings ? 'settings' : 'menu') + ' changed scope or lost settings: ' + JSON.stringify(result));
+  }
+}
+
+async function checkRenameMerge(page) {
+  const seed = buildSeedPayload();
+  seed.links.push({ ...seed.links[1], id: 'child-bravo', category: 'Bravo', title: 'Child Bravo' });
+  seed.config.categoryOrderByWorkspace.child.push('Bravo');
+  seed.config.customOrder = { 'child::Alpha': { 'child-alpha-1': 2 }, 'child::Bravo': { 'child-bravo': 8 } };
+  seed.config.customOrderEnabled = ['child::Alpha', 'child::Bravo'];
+  seed.config.cardDescriptions = { 'child::Alpha': 'Source', 'child::Bravo': 'Destination' };
+  await seedState(page, seed);
+  await page.evaluate(() => {
+    window.openRenameModal('Alpha', 'child');
+    document.getElementById('renameInput').value = 'Bravo';
+    window.ctxWsId = 'main';
+    window.confirmRename();
+    window.confirmRename();
+    const cfg = window.config;
+    const numbers = cfg.customOrder['child::Bravo'];
+    if (window.links.find(link => link.id === 'main-alpha-1')?.category !== 'Alpha'
+        || window.links.filter(link => link.workspace === 'child' && link.category === 'Bravo').length !== 2
+        || cfg.cardDescriptions['child::Bravo'] !== 'Destination' || cfg.customOrder['child::Alpha']
+        || cfg.customOrderEnabled.join() !== 'child::Bravo'
+        || numbers['child-alpha-1'] !== 2 || numbers['child-bravo'] !== 8) {
+      throw new Error('Rename merge lost settings or a repeated confirmation affected the parent');
+    }
+  });
+}
+
+async function checkMissingRenameTools(page) {
+  await seedState(page, buildSeedPayload());
+  await page.evaluate(() => {
+    const folders = window.EveBookmarkFolders;
+    const order = window.EveCategoryOrder;
+    const snapshot = () => JSON.stringify([window.links, window.eveState.bookmarkFolders,
+      window.config.categoryOrderByWorkspace, window.config.hideStatsScoped]);
+    const before = snapshot();
+    window.openRenameModal('Alpha', 'child');
+    document.getElementById('renameInput').value = 'Bravo';
+    for (const [owner, method] of [[folders, 'renameCategoryScope'], [folders, 'renameCardTaskScope'], [order, 'renameCategory']]) {
+      const original = owner[method];
+      try {
+        owner[method] = undefined;
+        window.confirmRename();
+        if (snapshot() !== before) throw new Error('Partial rename without ' + method);
+      } finally {
+        owner[method] = original;
+      }
+    }
+    window.closeModals();
+  });
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1600, height: 1000 } });
   const consoleErrors = [];
   const pageErrors = [];
 
@@ -266,6 +369,10 @@ async function main() {
   try {
     await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitForApp(page);
+    await checkMissingRenameTools(page);
+    await checkChildRename(page, false);
+    await checkChildRename(page, true);
+    await checkRenameMerge(page);
     await seedState(page, buildSeedPayload());
     const smoke = await runSmoke(page);
     console.log(JSON.stringify({

@@ -93,10 +93,17 @@
 
 
     // Modal templates can mount after a card is selected. Keep its target across DOM replacement.
-    let deleteTarget = null;
+    let settingsTarget = null;
     window.deleteCategoryFromSettings = function () {
-        if (!deleteTarget || deleteTarget.name !== window.currentCategoryCtx) return;
-        return window.deleteCategory(deleteTarget.name, deleteTarget.workspaceId);
+        if (!settingsTarget || settingsTarget.name !== window.currentCategoryCtx) return;
+        return window.deleteCategory(settingsTarget.name, settingsTarget.workspaceId);
+    };
+
+    window.renameCategoryFromSettings = function () {
+        if (!settingsTarget || settingsTarget.name !== window.currentCategoryCtx) return;
+        const { name, workspaceId } = settingsTarget;
+        closeModals();
+        window.openRenameModal(name, workspaceId);
     };
 
     window.openCategorySettings = function (categoryName, activeTab = 'general', workspaceId = null) {
@@ -104,7 +111,7 @@
         window.currentCategoryCtx = categoryName;
         const resolvedWsId = String(workspaceId || window.eveState?.config?.activeWorkspace || (typeof config !== 'undefined' ? config?.activeWorkspace : 'main')).trim() || 'main';
 
-        deleteTarget = { name: categoryName, workspaceId: resolvedWsId };
+        settingsTarget = { name: categoryName, workspaceId: resolvedWsId };
         if (!document.getElementById('categorySettingsModal') && typeof initModals === 'function') initModals();
 
         // Persist context for reload recovery

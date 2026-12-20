@@ -1,5 +1,11 @@
-window.openRenameModal = function (oldName) {
-    document.getElementById('oldCatName').value = oldName;
+window.openRenameModal = function (oldName, selectedWorkspace) {
+    const workspaceId = arguments.length > 1
+        ? String(selectedWorkspace || '').trim()
+        : String(window.ctxWsId || window.config?.activeWorkspace || 'main').trim();
+    if (!workspaceId || !String(oldName || '').trim()) return;
+    const source = document.getElementById('oldCatName');
+    source.value = oldName;
+    source.dataset.workspace = workspaceId;
     document.getElementById('renameInput').value = oldName;
     document.getElementById('renameModal').style.display = 'flex';
     document.getElementById('renameInput').focus();
@@ -21,31 +27,44 @@ function setRenameLiveLinks(nextLinks) {
     return nextLinks;
 }
 
-function categoryExistsOutsideWorkspace(categoryName, workspaceId) {
-    const normalizedCategory = String(categoryName || 'Unsorted').trim() || 'Unsorted';
-    const normalizedWorkspace = String(workspaceId || 'main').trim() || 'main';
-
-    const hasLinkOutsideWorkspace = getRenameLiveLinks().some(function (link) {
-        return String(link?.workspace || 'main').trim() !== normalizedWorkspace
-            && String(link?.category || 'Unsorted').trim() === normalizedCategory;
-    });
-    if (hasLinkOutsideWorkspace) return true;
-
-    const folderStore = window.eveState?.bookmarkFolders || window.bookmarkFolders || {};
-    return Object.keys(folderStore).some(function (scopedKey) {
-        const parts = String(scopedKey || '').split('::');
-        const storeWorkspace = String(parts.shift() || 'main').trim() || 'main';
-        const storeCategory = String(parts.join('::') || 'Unsorted').trim() || 'Unsorted';
-        return storeWorkspace !== normalizedWorkspace && storeCategory === normalizedCategory;
-    });
+function renameScopedCardSettings(workspaceId, oldName, name) {
+    const previous = workspaceId + '::' + oldName;
+    const next = workspaceId + '::' + name;
+    for (const key of ['smartCardWeights', 'customOrderEnabled']) {
+        const enabled = config[key];
+        if (!Array.isArray(enabled) || !enabled.includes(previous)) continue;
+        config[key] = enabled.filter(entry => entry !== previous);
+        if (!config[key].includes(next)) config[key].push(next);
+    }
+    for (const key of ['cardDescriptions', 'customOrderSort', 'customOrder']) {
+        const store = config[key];
+        if (!store || !Object.prototype.hasOwnProperty.call(store, previous)) continue;
+        if (!Object.prototype.hasOwnProperty.call(store, next)) {
+            store[next] = store[previous];
+        } else if (key === 'customOrder') {
+            // Renaming into an existing card merges links. Preserve its assigned numbers.
+            store[next] = { ...store[previous], ...store[next] };
+        }
+        delete store[previous];
+    }
 }
 
 window.confirmRename = function () {
-    const o = document.getElementById('oldCatName').value;
+    const source = document.getElementById('oldCatName');
+    const o = source.value.trim();
     const name = document.getElementById('renameInput').value.trim();
-    const workspaceId = String(window.ctxWsId || config?.activeWorkspace || 'main').trim() || 'main';
+    // Legacy callers can populate the fields directly without opening the dialog.
+    const workspaceId = source.dataset.workspace ?? String(window.ctxWsId || window.config?.activeWorkspace || 'main').trim();
+    if (!workspaceId || !o) return;
     if (!name) return showToast("Name required", "warning");
-    if (name && name !== o) {
+    if (name !== o) {
+        if (typeof window.EveBookmarkFolders?.renameCategoryScope !== 'function'
+            || typeof window.EveBookmarkFolders?.renameCardTaskScope !== 'function'
+            || typeof window.EveCategoryOrder?.renameCategory !== 'function') {
+            return showToast('Category tools are unavailable. Nothing was renamed.', 'error');
+        }
+        // Legacy task flags expand from the original link and folder scopes.
+        window.EveBookmarkFolders.renameCardTaskScope(workspaceId, o, name);
         const liveLinks = getRenameLiveLinks();
         liveLinks.forEach(l => {
             if (String(l?.workspace || 'main').trim() !== workspaceId) return;
@@ -54,35 +73,9 @@ window.confirmRename = function () {
             window.EveLibrary?.ConnectionsAPI?.syncFromLink?.(l.id);
         });
         setRenameLiveLinks(liveLinks);
-        if (window.EveBookmarkFolders?.renameCategoryScope) {
-            window.EveBookmarkFolders.renameCategoryScope(workspaceId, o, name);
-        } else {
-            window.EveBookmarkFolders?.renameCategoryEverywhere?.(o, name);
-        }
-        if (window.EveCategoryOrder?.renameCategory) {
-            window.EveCategoryOrder.renameCategory(workspaceId, o, name);
-        } else if (window.EveCategoryOrder?.renameCategoryEverywhere) {
-            window.EveCategoryOrder.renameCategoryEverywhere(o, name);
-        } else {
-            const idx = config.categoryOrder.indexOf(o);
-            if (idx > -1) config.categoryOrder[idx] = name;
-        }
-        if (window.EveBookmarkFolders?.renameCardTaskScope) {
-            window.EveBookmarkFolders.renameCardTaskScope(workspaceId, o, name);
-        } else if (config.hideStats.includes(o) && !categoryExistsOutsideWorkspace(o, workspaceId)) {
-            config.hideStats = config.hideStats.filter(c => c !== o);
-            config.hideStats.push(name);
-        }
-        if (config.cardDescriptions && typeof config.cardDescriptions === 'object') {
-            const oldDescriptionKey = workspaceId + '::' + (String(o || 'Unsorted').trim() || 'Unsorted');
-            const nextDescriptionKey = workspaceId + '::' + (String(name || 'Unsorted').trim() || 'Unsorted');
-            if (Object.prototype.hasOwnProperty.call(config.cardDescriptions, oldDescriptionKey)) {
-                if (!Object.prototype.hasOwnProperty.call(config.cardDescriptions, nextDescriptionKey)) {
-                    config.cardDescriptions[nextDescriptionKey] = config.cardDescriptions[oldDescriptionKey];
-                }
-                delete config.cardDescriptions[oldDescriptionKey];
-            }
-        }
+        window.EveBookmarkFolders.renameCategoryScope(workspaceId, o, name);
+        window.EveCategoryOrder.renameCategory(workspaceId, o, name);
+        renameScopedCardSettings(workspaceId, o, name);
         saveConfig({
             source: 'category-rename-config',
             meta: { workspaceId: workspaceId, oldCategoryName: o, categoryName: name }
@@ -92,6 +85,8 @@ window.confirmRename = function () {
             meta: { workspaceId: workspaceId, oldCategoryName: o, categoryName: name }
         });
     }
+    source.value = '';
+    delete source.dataset.workspace;
     closeModals();
 };
 

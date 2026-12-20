@@ -16,7 +16,7 @@ window.modalTemplate += `
 
         <div id="cat-tab-general" class="tab-content" style="display:block;">
             <div style="display:flex; flex-direction:column; gap:10px;">
-                <button onclick="closeModals(); openRenameModal(window.currentCategoryCtx)" style="width:100%;">&#9998; Rename Category</button>
+                <button onclick="renameCategoryFromSettings()" style="width:100%;">&#9998; Rename Category</button>
                 <details class="settings-disclosure" open>
                     <summary class="settings-disclosure-summary">&#128196; Card Description</summary>
                     <div class="settings-disclosure-body" style="display:flex; flex-direction:column; gap:8px;">
