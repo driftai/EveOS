@@ -194,6 +194,7 @@ def main():
             command.add_argument('--term',required=True)
             command.add_argument('--prefix')
             command.add_argument('--context')
+            command.add_argument('--analyzer-evidence',action='store_true',help='Add advisory analyzer observations')
         elif name=='compare-advisory':
             command.add_argument('--prior-scorecard',type=Path)
             command.add_argument('--prior-ref',required=True)
@@ -209,6 +210,7 @@ def main():
         else:
             command.add_argument('--key',required=True)
             if name=='advisory-cell':
+                command.add_argument('--analyzer-evidence',action='store_true',help='Add advisory analyzer observations')
                 command.add_argument('--flow-parser',type=Path)
                 command.add_argument('--qualification-run',nargs=2,metavar=('REPORT','SHA256'),
                                      help='Confirm retained named outcomes from one exact affected run')
@@ -234,6 +236,8 @@ def main():
     arguments(sub)
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
+    import analyzer_evidence
+    analyzer_evidence.arguments(sub)
     args=p.parse_args()
     if args.command in ('register-external-identity','register-inline-identity'):
         from identity_issuance import register_external, register_inline
@@ -247,6 +251,8 @@ def main():
         print(json.dumps(execute(args),sort_keys=True)); return
     if args.command.endswith('-cohort'):
         cli(args)
+    elif args.command=='analyzer-evidence':
+        analyzer_evidence.cli(args)
     elif args.command=='inventory':
         inventory(args.repo,args.ref,args.out)
     elif args.command=='build-cell-registry':
@@ -401,6 +407,8 @@ def main():
                 from markdown_reference_evidence import markdown_consumer_roles
                 path=view.locate(view.identify(args.key))['path']
                 result['markdownConsumerRoles']=markdown_consumer_roles(args.repo,view.commit,path,args.flow_parser,args.limit)
+        if getattr(args,'analyzer_evidence',False):
+            analyzer_evidence.attach(args,result,view.commit,None if args.command=='find-capability' else view.locate(view.identify(args.key))['path'])
         print(json.dumps(result,indent=2,ensure_ascii=True))
     elif args.command == 'query':
         if not 1<=args.limit<=1000: p.error('limit must be 1..1000')

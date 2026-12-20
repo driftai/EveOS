@@ -21,3 +21,23 @@ ownership, extension-generated assets, Python runtime resolution, packaging
 and explicit nested context declarations remain further evidence lanes.
 
 Run `python -B tools/dex/test_discovery.py` for the focused contract tests.
+
+## Analyzer evidence (advisory)
+
+`dex.py analyzer-evidence --repo <checkout> --ref <commit> --out <external-directory>`
+writes `observations.jsonl` (one row per cell and analyzer) and `summary.json`.
+Each row names its analyzer, the analyzer source digest, the measured commit
+and tree, the blob revision and the cell's draft identity (an existing inline
+`@dex-id` marker, otherwise the snapshot genesis proposal; `--ledger` uses an
+exact draft ledger instead). Analyzers: `references` (tracked files naming the
+cell by basename, stem or dotted component), `test-runner` (COVERED,
+MANUAL_ONLY, NO_RUNNER or UNKNOWN from package scripts, workflows, hooks,
+runner file lists, unittest discovery and Playwright `testDir`), `duplicates`
+(12 normalized-line windows, peers sharing at least 8), `python-symbols`
+(top-level definitions named nowhere else) and `statement-execution` (joins
+`capture-statement-execution` receipts given with `--execution-receipt FILE
+SHA256` on exact path and revision). Add `--analyzer-evidence` to
+`advisory-cell` or `find-capability` to show the same results for the cells
+returned. All of it is advisory: no scores, no gate, no retirement, and
+UNKNOWN is a legitimate result. Not proven alive is not proven dead.
+Run `python -B tools/dex/test_analyzer_evidence.py` for the fixture contracts.

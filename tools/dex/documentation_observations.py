@@ -314,7 +314,7 @@ def delegated_options(path, source, selectors, exact, read):
     helper='tools/dex/producer_batches.py'
     if (path!='tools/dex/dex.py' or selectors!=('produce-cell-assessments',)
             or exact.get(helper,{}).get('mode')!='100644'
-            or sha256(source.encode()).hexdigest()!='99f7991462d61c1e5a8e659ddb80c69d2dbd53533f7d7bf71c8632bc0f76ff82'):
+            or sha256(source.encode()).hexdigest()!='6fda747d014d4d8e2e9e8ec5d948595ae325070605b92d08716ecfc3c570b5df'):
         return None
     raw=read(helper)
     if sha256(raw.encode()).hexdigest()!='06f68f1051944c79d51a2a77c02eb9a6c98f05c4936c788b0c8bb63c7911e07a':

@@ -409,6 +409,9 @@ def lookup(args):
                                            args.limit, owner=owner)
         result = view.result(cell=view.locate(cid), recheck=view.recheck(cid, args.limit),
                              **view.describe(cid, args.limit), **bundle)
+    if args.command in ('find-capability', 'advisory-cell'):
+        from analyzer_evidence import attach
+        attach(args, result, view.commit, None if args.command == 'find-capability' else owner)
     head, _ = commit_coordinates(args.repo)
     changes = git(args.repo, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
     dirty = bool(changes)
