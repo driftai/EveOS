@@ -82,12 +82,12 @@ Do not rerun this whole lower/live stack merely because the later provider-proof
 
 The provider qualifier correctly selected the intended ChatGPT conversation:
 
-`https://chatgpt.com/c/6ac740be-c8f0-83ea-a511-a1f36e45b59c`
+`https://chatgpt.com/c/<conversation-id>`
 
 and the live Hark target. Two fresh disposable qualification rooms reached the same fail-closed boundary:
 
-- `room-00ae2dd8-1144-47aa-aaf9-39cc294b23d7`
-- `room-563a72d4-51b0-4fed-b329-315d63eb4615`
+- `<test-room-1>`
+- `<test-room-2>`
 
 Observed provider-control failure:
 
@@ -264,7 +264,7 @@ Exact `provider-control-*` request ID is a secondary confirmation anchor; stale/
 ### `MS-P0-03` — Explicit stop cleanup
 
 Landed/live-qualified: `52e8e72db`, `96f566d27`.
-Room `room-9b5c892d-4daf-4568-a669-6126d9e27305` reached `deferredSends: 0`, no recovery, no active relay, then deleted.
+Room `<test-room-3>` reached `deferredSends: 0`, no recovery, no active relay, then deleted.
 
 ### `MS-P0-04` — Provider-tab rehydration
 
@@ -298,7 +298,7 @@ Deterministic regressions cover early wait, exact final correlation, stale/wrong
 
 ### `MS-P0-07` — Managed ChatGPT worker spawn
 
-Historical setup room: `room-be09577d-69ac-4048-b4c2-fb8a8118be73`.
+Historical setup room: `<test-room-4>`.
 Bootstrap conversation: `6ac18ef7-5b68-83e9-bc6a-f7ad944096b3`.
 
 Acceptance:

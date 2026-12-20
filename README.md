@@ -2,7 +2,7 @@
 
 **A local-first personal workspace for bookmarks, media, research, worldbuilding, AI-agent collaboration, automation, and user-owned knowledge.**
 
-> **Current public milestone: EveOS 0.7.0 — Nexus Browser update (September 24, 2026)**
+> **Latest release: EveOS 0.7.0 — Nexus Browser update (September 24, 2026)**
 >
 > EveOS is built around one idea: the structure you spend time creating should stay under your control. Core workspace data can live locally, be exported, be inspected, and be moved without requiring a hosted EveOS account.
 
@@ -15,6 +15,16 @@ It is Windows-oriented, browser-first, and intentionally modular. Many core work
 ![EveOS dashboard with a synthetic demo datapack](docs/screenshots/eveos-dashboard.png)
 
 *The public screenshots use synthetic demo content. Personal datapacks, private World Book data, saved Piano libraries, credentials, and machine-local state are not included in the repository.*
+
+## December 2026 development update
+
+These changes are published on the Machine Spaces development branch, not in a new release:
+
+- **Workspace editing:** Category rename and deletion respect workspace boundaries, and Nebula folder renames preserve card settings.
+- **Local media and rooms:** Audioflix native-bridge detection no longer schedules saves during recovery, and WatchFusion has host-only room controls and clearer copy feedback.
+- **Developer tooling:** [DEX](tools/dex/README.md) adds draft identity planning, guarded inline and external registration, and ways to reuse still-valid evidence in advisory assessments.
+
+The DEX tooling is available for development. Permanent ID issuance, full registry assessment, mandatory enforcement, and production Store activation have not been enabled.
 
 ## Compounding foundations
 
