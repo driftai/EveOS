@@ -253,13 +253,18 @@ Missing optional detail supplies no claim, and unavailable exact owners leave th
 
 ## Cohort review and admission
 
-Use the native prepare-cohort command with a tracked snapshot, its exact ledger, a
-producer plan, the fresh release report and a new external directory. A plan uses
-schema eveos.dex.cohort-plan.v1, a cohort label, producer identity, and per-cell
-role, criticality and all ten clauses. The cohort policy lists required criteria.
-Each criterion has one result and rationale. Each clause binds its denominator
-rationale, counterevidence, tracked source objects, and any required release gates.
-A missing gate or unknown outcome keeps that clause unresolved.
+Use `prepare-cohort` with a tracked snapshot, its exact ledger, a producer
+plan and a new external directory. Start with the current role plan
+(`eveos.dex.cohort-plan.v2`); v1 remains supported for older plans. Every
+cell still needs a role, criticality and all ten clauses. Each clause binds
+its denominator rationale, counterevidence and exact tracked source objects.
+
+For a written-only packet, omit `--release`. Clauses that require missing
+release gates remain unresolved. An affected qualification receipt is not a
+release receipt and does not satisfy those gates. The separate
+[native batch workflow](README.md#native-producer-assessment-batches)
+requires the exact ledger, a pinned draft registry and scorecard, and a
+verified full-release receipt. Neither workflow admits cells or publishes a release.
 
 A bounded Test Vitality sensitivity observation requires a healthy reference,
 an independently established effect on the named contract, and attribution to
