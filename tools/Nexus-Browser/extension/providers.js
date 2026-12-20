@@ -33,6 +33,18 @@
     ]
   };
 
+  function sharedResponseGroup(id, provider) {
+    return {
+      pingType: 'bridge_ping',
+      expectedAdapter: id,
+      files: [`content/${id}-input.js`, `content/${id}-answer.js`,
+        'content/provider-response-watcher.js', `content/${id}.js`],
+      globals: [`__browserAiBridge${provider}InputLoaded`, `__browserAiBridge${provider}AnswerLoaded`,
+        `__browserAiBridge${provider}Loaded`, `BrowserAiBridge${provider}Input`,
+        `BrowserAiBridge${provider}Answer`, 'BrowserAiBridgeProviderResponseWatcher']
+    };
+  }
+
   const PROVIDERS = [
     {
       id: 'deepseek',
@@ -53,22 +65,7 @@
       }),
       qualification: { live: true, warmRecovery: true, exactOnce: true, urlPrefix: 'https://chat.deepseek.com/' },
       groups: [
-        {
-          pingType: 'bridge_ping',
-          expectedAdapter: 'deepseek',
-          files: [
-            'content/deepseek-input.js',
-            'content/deepseek-answer.js',
-            'content/deepseek.js'
-          ],
-          globals: [
-            '__browserAiBridgeDeepSeekInputLoaded',
-            '__browserAiBridgeDeepSeekAnswerLoaded',
-            '__browserAiBridgeDeepSeekLoaded',
-            'BrowserAiBridgeDeepSeekInput',
-            'BrowserAiBridgeDeepSeekAnswer'
-          ]
-        },
+        sharedResponseGroup('deepseek', 'DeepSeek'),
         {
           pingType: 'activity_bridge_ping',
           expectedAdapter: 'visible-activity',
@@ -115,22 +112,7 @@
       }),
       qualification: { live: true, warmRecovery: true, exactOnce: true, urlPrefix: 'https://grok.com/' },
       groups: [
-        {
-          pingType: 'bridge_ping',
-          expectedAdapter: 'grok',
-          files: [
-            'content/grok-input.js',
-            'content/grok-answer.js',
-            'content/grok.js'
-          ],
-          globals: [
-            '__browserAiBridgeGrokInputLoaded',
-            '__browserAiBridgeGrokAnswerLoaded',
-            '__browserAiBridgeGrokLoaded',
-            'BrowserAiBridgeGrokInput',
-            'BrowserAiBridgeGrokAnswer'
-          ]
-        },
+        sharedResponseGroup('grok', 'Grok'),
         {
           pingType: 'grok_activity_ping',
           expectedAdapter: 'grok-visible-activity',
@@ -161,22 +143,7 @@
       }),
       qualification: { live: true, warmRecovery: true, exactOnce: true, urlPrefix: 'https://claude.ai/' },
       groups: [
-        {
-          pingType: 'bridge_ping',
-          expectedAdapter: 'claude',
-          files: [
-            'content/claude-input.js',
-            'content/claude-answer.js',
-            'content/claude.js'
-          ],
-          globals: [
-            '__browserAiBridgeClaudeInputLoaded',
-            '__browserAiBridgeClaudeAnswerLoaded',
-            '__browserAiBridgeClaudeLoaded',
-            'BrowserAiBridgeClaudeInput',
-            'BrowserAiBridgeClaudeAnswer'
-          ]
-        },
+        sharedResponseGroup('claude', 'Claude'),
         {
           pingType: 'claude_activity_ping',
           expectedAdapter: 'claude-visible-activity',
