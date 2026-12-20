@@ -202,7 +202,8 @@ def clause_coverage(rows, groups):
 
 
 def attach(repo, entries, ledger, ledger_hash, rows, graph, contexts, roles, source, receipts, qualifications=()):
-    from qualification_evidence import acquisition, catalog, contract_observations, historical_fixture_references, qualification_generations, verify_origin
+    from qualification_evidence import acquisition, catalog, contract_observations, verify_origin
+    from historical_qualification_evidence import historical_fixture_references, qualification_generations
     from qualification_log_evidence import partition_fixture_contracts
     engineering={}
     qualifications,historical=qualification_generations(repo,ledger,qualifications)
