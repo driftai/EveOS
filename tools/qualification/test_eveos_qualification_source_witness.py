@@ -246,7 +246,7 @@ class SourceWitness(unittest.TestCase):
             for path in attempts:
                 path.mkdir(parents=True)
             spec = timed.affected_plan_for_files(['tools/dex/test_dex.py'], 'HEAD')[0][-1]
-            with patch.object(execution, 'ROOT', root), patch.dict(os.environ, {'DEX_TEST_PARSER': ''}):
+            with patch.object(execution, 'ROOT', root), patch.object(os, 'environ', {**os.environ, 'DEX_TEST_PARSER': ''}):
                 missing = timed.run_gate(spec, attempts[0], registry=timed.ProcessRegistry(), quiet=True)
                 self.assertEqual((missing['status'], missing['execution']), ('HELD', 'not-executed'))
                 self.assertNotIn('commandEvidence', missing)

@@ -117,10 +117,11 @@ class TimedExecutionEvidenceTests(unittest.TestCase):
             scripts['test:smoke'] = 'node tools/smoke/eveos_profile_runner.mjs --profile fast --reuse-pass'
             (fixture/'package.json').write_text(json.dumps({'scripts': scripts}), encoding='utf-8')
             evidence = fixture/runner.EVIDENCE.relative_to(runner.ROOT)
-            with patch.dict(os.environ, {'EVEOS_REQUIRE_FRESH_SMOKES': ''}):
+            # Clearing os.environ on Windows loses empty Git config values in later children.
+            with patch.object(os, 'environ', {**os.environ, 'EVEOS_REQUIRE_FRESH_SMOKES': ''}):
                 os.environ.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
-                first = subprocess.check_output(argv, cwd=fixture, text=True)
-                reused = subprocess.check_output(argv, cwd=fixture, text=True)
+                first = subprocess.check_output(argv, cwd=fixture, text=True, env=os.environ)
+                reused = subprocess.check_output(argv, cwd=fixture, text=True, env=os.environ)
                 self.assertIn('EVEOS SMOKE: PASS 8', first)
                 self.assertIn('EVEOS SMOKE: REUSED PASS 8', reused)
                 with patch.object(runner, 'ROOT', fixture), patch.object(runner, 'EVIDENCE', evidence), patch(
@@ -191,7 +192,7 @@ export const chromium = { async launch() {
                     ('abort', 9, None, [], None)):
                 owned = timed/mode
                 owned.mkdir(parents=True)
-                with patch.dict(os.environ, {'EVEOS_SYNTHETIC_EVENT_BUS':mode}), patch(
+                with patch.object(os, 'environ', {**os.environ, 'EVEOS_SYNTHETIC_EVENT_BUS':mode}), patch(
                         'eveos_timed_qualification_execution.ROOT', fixture), contextlib.redirect_stdout(io.StringIO()):
                     gate = run_gate(dict(label='fast', argv=['node',script]), owned, registry=ProcessRegistry(), quiet=True)
                 self.assertEqual(gate['exitCode'], code)
