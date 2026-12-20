@@ -1,0 +1,119 @@
+"""Exercise real signatures and atomic issuance only with disposable custody."""
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+from cell_review import canonical, sha
+from identity_issuance import inline_postimage, register_external
+from ledger import seed
+from snapshot import git, snapshot
+
+
+_ID = '11111111-1111-4111-8111-111111111111'
+
+
+class Issuance(unittest.TestCase):
+    def test_inline_exact_roundtrip_not_application(self):
+        original = b'def greet():\n    return "hi"\n'
+        post, evidence = inline_postimage(original, 'fixture.py', _ID, sha(original), maximum_lines=440)
+        self.assertEqual(post[evidence['recoveryPrefixBytes']:], original)
+        self.assertEqual(sha(post), evidence['postimageSha256'])
+        self.assertEqual(evidence['linesShifted'], 1)
+        self.assertFalse(evidence['applied'])
+        for bad in (b'#!/python\n'+original, b'# coding: ascii\n'+original, b'x=1\n', b'\xff\n'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                inline_postimage(bad, 'fixture.py', _ID, sha(bad), maximum_lines=440)
+        with self.assertRaises(ValueError):
+            inline_postimage(original, 'fixture.py', _ID, sha(original), maximum_lines=2)
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH required')
+    def test_disposable_signed_issue_rollback_retry(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[3]) as folder:
+            work = Path(folder).resolve()
+            repo = work/'repo'; repo.mkdir()
+            git(repo,'init','-q','--template=')
+            (repo/'fixture.py').write_bytes(b'def greet():\n    return "hi"\n')
+            git(repo,'add','fixture.py')
+            git(repo,'-c','user.name=Fixture','-c','user.email=fixture@invalid',
+                '-c','commit.gpgsign=false','commit','-qm','fixture')
+            commit, tree, entries = snapshot(repo)
+            ledger = work/'ledger.json'; ledger.write_bytes(canonical(seed(commit,tree,entries,{'fixture.py':_ID})))
+            sidecar = work/'sidecar.json'
+            sidecar.write_bytes(canonical(dict(schema='machine-spaces-draft-lineage-readback-v1',
+                authority='DRAFT_NOT_ISSUED', physicalPermanentIdsIssued=0, commit=commit, tree=tree,
+                currentLedgerSHA256=sha(ledger.read_bytes()), active=1, unknown=[], unknownAncestry=0,
+                preservedAuthenticatedDraftIds=1, reservedAuthenticTombstones=0)))
+            dbpath = work/'custody.sqlite3'
+            allowed = work/'allowed_signers'
+            anchor = work/'anchor.json'
+            plan = work/'plan.json'
+            roles = ('producer','reviewer','custodian')
+            def ssh(*args):
+                subprocess.run(['ssh-keygen',*args],capture_output=True,check=True,timeout=15)
+            for role in roles:
+                ssh('-q','-t','ed25519','-N','','-f',str(work/role))
+            allowed.write_text(''.join(role+' '+(work/(role+'.pub')).read_text().strip()+'\n'
+                                       for role in roles),encoding='ascii')
+            anchor.write_bytes(canonical(dict(schema='eveos.dex.issuance-custody-anchor.v1',
+                registryPath=str(dbpath),allowedSignersSha256=sha(allowed.read_bytes()),
+                principals={r:r for r in roles})))
+            pin = sha(anchor.read_bytes())
+            row = dict(path='fixture.py', id=_ID, oid=entries[0].oid, mode='100644',
+                       reason='LINE_SENSITIVE', justification='Synthetic fixture only; retain exact line offsets.')
+            approval = dict(schema='eveos.dex.external-identity-plan.v1',anchorSha256=pin,
+                            ledgerSha256=sha(ledger.read_bytes()),sidecarSha256=sha(sidecar.read_bytes()),commit=commit,tree=tree,
+                            expectedHead='EMPTY',rows=[row])
+            def sign():
+                plan.write_bytes(canonical(approval))
+                sigs = {}
+                for role in roles:
+                    signed = work/(role+'.json')
+                    signed.write_bytes(plan.read_bytes())
+                    sig = signed.with_suffix('.json.sig')
+                    sig.unlink(missing_ok=True)
+                    ssh('-Y','sign','-f',str(work/role),'-n','eveos-dex-identity-issuance-'+role+'-v1',str(signed))
+                    sigs[role] = sig
+                return sigs
+            sigs = sign()
+            def issue():
+                return register_external(repo,dbpath,anchor,pin,allowed,plan,
+                                         sha(plan.read_bytes()),ledger,sidecar,sigs)
+            with self.assertRaises(ValueError):
+                issue()
+            self.assertFalse(dbpath.exists())
+            with closing(sqlite3.connect(dbpath)) as db, db:
+                db.executescript("""
+                  CREATE TABLE custody(singleton INTEGER PRIMARY KEY, anchor BLOB, head TEXT);
+                  CREATE TABLE issuance_receipts(digest TEXT PRIMARY KEY, body BLOB);
+                  CREATE TABLE issued_identities(id TEXT PRIMARY KEY,path TEXT UNIQUE,oid TEXT,mode TEXT,
+                       receipt TEXT REFERENCES issuance_receipts(digest));
+                  CREATE TRIGGER simulate_failure BEFORE INSERT ON issued_identities BEGIN
+                    SELECT RAISE(ABORT,'fixture interruption');
+                  END;
+                """)
+                db.execute("INSERT INTO custody VALUES (1,?,'EMPTY')",(anchor.read_bytes(),))
+            with self.assertRaises(sqlite3.IntegrityError):
+                issue()
+            with closing(sqlite3.connect(dbpath)) as db, db:
+                self.assertEqual(db.execute('SELECT count(*) FROM issuance_receipts').fetchone()[0],0)
+                self.assertEqual(db.execute('SELECT head FROM custody').fetchone()[0],'EMPTY')
+                db.execute('DROP TRIGGER simulate_failure')
+            result = issue()
+            self.assertFalse(result['replay'])
+            self.assertTrue(issue()['replay'])
+            approval['expectedHead'] = result['head']
+            with self.assertRaisesRegex(ValueError,'distinct direct signing keys'):
+                register_external(repo,dbpath,anchor,pin,allowed,plan,
+                    sha(plan.read_bytes()),ledger,sidecar,{**sigs,'reviewer':sigs['producer']})
+            sigs = sign()
+            with self.assertRaisesRegex(ValueError,'already records'):
+                issue()
+            self.assertEqual((repo/'fixture.py').read_bytes(), b'def greet():\n    return "hi"\n')
+
+
+if __name__=='__main__':
+    unittest.main()
