@@ -52,7 +52,8 @@ _CONVERGED = {**_PREVIOUS,
     'tools/qualification/eveos_qualification_owned_reports.py': '3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518',
 }
 
-OWNERS = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
+_CELL_ADVISORY = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
+OWNERS = {**_CELL_ADVISORY, 'tools/qualification/eveos_affected_selection.py': 'bdcb435e497cdac24461d664a68fab9f17caee26'}
 
 
 def asset_owner_generation(objects):
@@ -60,7 +61,7 @@ def asset_owner_generation(objects):
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _CONVERGED, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'
