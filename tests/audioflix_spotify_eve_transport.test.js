@@ -61,12 +61,11 @@ function harness({ localPath = '', canonicalPatch = {} } = {}) {
 
 test('ordinary Spotify playback preserves the official URL and never invokes alternate matching', async () => {
     const { window, canonical, updates, requests } = harness();
-    let resolverCalls = 0;
     const base = await window.EveAudioflixLocalPlayback.prepare(canonical);
     const prepared = await window.EveAudioflixNativeSpotify.preparePlaybackSource(
         canonical,
         base,
-        async () => { resolverCalls += 1; }
+        { spotifyMethod: 'embed' }
     );
 
     assert.equal(prepared.item.url, canonical.url);
@@ -76,7 +75,24 @@ test('ordinary Spotify playback preserves the official URL and never invokes alt
     assert.equal(prepared.item.eveOwnedPlaybackSource, false);
     assert.equal(prepared.item.preferEveDirectAudio, false);
     assert.match(prepared.status, /Spotify through the official embed/i);
-    assert.equal(resolverCalls, 0);
+    assert.equal(requests.length, 0);
+    assert.equal(updates.length, 0);
+});
+
+test('managed Spotify policy preserves official identity and never invokes alternate matching', async () => {
+    const { window, canonical, updates, requests } = harness();
+    const policy = { spotifyMethod: 'managed' };
+    const prepared = await window.EveAudioflixNativeSpotify.preparePlaybackSource(
+        canonical, await window.EveAudioflixLocalPlayback.prepare(canonical), policy
+    );
+
+    assert.equal(prepared.item.url, canonical.url);
+    assert.equal(prepared.item.spotifyUrl, canonical.url);
+    assert.equal(prepared.item.sourceProvider, 'spotify');
+    assert.equal(prepared.item.spotifyPlaybackMode, 'managed-engine');
+    assert.equal(prepared.item._effectivePlaybackPolicy, policy);
+    assert.equal(prepared.item.eveOwnedPlaybackSource, false);
+    assert.equal(prepared.item.preferEveDirectAudio, false);
     assert.equal(requests.length, 0);
     assert.equal(updates.length, 0);
 });

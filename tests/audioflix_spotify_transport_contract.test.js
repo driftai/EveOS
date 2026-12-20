@@ -26,17 +26,17 @@ function ordered(source, first, second, message) {
 test('Audioflix prepares local media before restoring official Spotify playback ownership', () => {
     ordered(
         audio,
-        'EveAudioflixLocalPlayback?.prepare?.(item)',
-        'EveAudioflixNativeSpotify?.preparePlaybackSource?.(item, prepared)',
+        'EveAudioflixLocalPlayback?.prepare?.(decision.item)',
+        'EveAudioflixNativeSpotify?.preparePlaybackSource?.(decision.item, prepared, decision.policy)',
         'localized media must win before Spotify provider routing runs'
     );
     ordered(
         audio,
-        'EveAudioflixNativeSpotify?.preparePlaybackSource?.(item, prepared)',
+        'EveAudioflixNativeSpotify?.preparePlaybackSource?.(decision.item, prepared, decision.policy)',
         'EveAudioflixAudioSource?.needsResolution?.(requestedItem.url)',
         'official Spotify identity must be established before provider/direct resolution'
     );
-    assert.match(spotify, /spotifyPlaybackMode:\s*'official-embed'/);
+    assert.match(spotify, /spotifyPlaybackMode:\s*spotifyMethod === 'managed' \? 'managed-engine' : 'official-embed'/);
     assert.match(spotify, /eveOwnedPlaybackSource:\s*false/);
     assert.match(spotify, /preferEveDirectAudio:\s*false/);
     assert.doesNotMatch(spotify, /installPlaybackSourceDecorator\(resolveSpotifyPlaybackSource\)/);
