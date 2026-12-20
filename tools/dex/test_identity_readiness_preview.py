@@ -36,6 +36,22 @@ class Readiness(unittest.TestCase):
         self.assertIsNone(result['items'][0]['postimageGitBlob'])
         self.assertNotIn('draft-only', repr(result))
 
+    def test_synthetic_standalone_python_header_has_exact_inverse(self):
+        import ast
+        import hashlib
+        from identity import markers
+
+        original = b'def greet():\n    return "hello"\n'
+        synthetic_marker = b'# @dex-id: 11111111-1111-4111-8111-111111111111\n'
+        postimage = synthetic_marker + original
+        found, = markers('fixture.py', postimage.decode('ascii').splitlines())
+        self.assertEqual(found[2], '11111111-1111-4111-8111-111111111111')
+        self.assertEqual(ast.dump(ast.parse(original)), ast.dump(ast.parse(postimage)))
+        recovered = postimage.removeprefix(synthetic_marker)
+        self.assertEqual(recovered, original)
+        self.assertEqual(hashlib.sha256(recovered).digest(), hashlib.sha256(original).digest())
+        self.assertNotEqual(ast.parse(original).body[0].lineno, ast.parse(postimage).body[0].lineno)
+
     def test_refuses_foreign_or_duplicate_bindings(self):
         for bad in ('pin', 'ancestry', 'duplicate'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

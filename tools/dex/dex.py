@@ -59,6 +59,8 @@ def add_reviewed_read_arguments(sub):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
+    from identity_readiness_preview import arguments as readiness_arguments
+    readiness_arguments(sub.add_parser('identity-readiness'))
     i=sub.add_parser('inventory'); i.add_argument('--repo',type=Path,required=True); i.add_argument('--ref',default='HEAD'); i.add_argument('--out',type=Path,required=True)
     cell_registry = sub.add_parser('build-cell-registry')
     for name in ('repo','ledger','out'):
@@ -226,6 +228,9 @@ def main():
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
     args=p.parse_args()
+    if args.command == 'identity-readiness':
+        from identity_readiness_preview import execute
+        print(json.dumps(execute(args),sort_keys=True)); return
     if args.command.endswith('-cohort'):
         cli(args)
     elif args.command=='inventory':

@@ -1,5 +1,6 @@
 """Read-only identity placement readiness. Never issues or embeds identities."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from classification import classify
 from scorecard import exact_ledger
 
 
-def preview(repo, ref, ledger_path, ledger_pin, sidecar_path, sidecar_pin, paths):
+def preview(repo, ref, ledger_path, ledger_pin, sidecar_path, sidecar_pin, paths, *, summary_only=False):
     ledger, entries, digest = exact_ledger(repo, ref, ledger_path.resolve())
     require(digest == ledger_pin, 'Draft ledger digest differs')
     raw = read_bounded(sidecar_path.resolve())
@@ -30,6 +31,17 @@ def preview(repo, ref, ledger_path, ledger_pin, sidecar_path, sidecar_pin, paths
             len(records)-len(active) == proof['reservedAuthenticTombstones'] and
             all(p in active and active[p]['id'] == i for p, i in unknown.items()),
             'Continuity population differs from exact draft')
+    if summary_only:
+        require(not paths, 'Summary cannot select individual paths')
+        placement = dict(Counter(classify(e)[2] for e in entries))
+        require(placement == proof['placement'], 'Classification differs from pinned draft')
+        return dict(schema='eveos.dex.identity-readiness-summary.v1', commit=ledger['commit'],
+                    tree=ledger['tree'], ledgerSha256=digest, sidecarSha256=sidecar_pin,
+                    activePaths=len(active), retainedDraftAncestry=len(active)-len(unknown),
+                    unknownAncestry=len(unknown), historicalLineageReplayed=False,
+                    heuristicPlacement=placement, externalReviewPaths=len(active),
+                    inlineApprovedPaths=0, permanentIdsIssued=0,
+                    approvalState='NOT_APPROVABLE_NO_POSTIMAGE')
     require(1 <= len(paths) <= 64 and len(set(paths)) == len(paths) and
             all(p in active for p in paths), 'Select 1..64 distinct exact tracked paths')
     classifications = {entry.path: classify(entry)[2:] for entry in entries if entry.path in paths}
@@ -45,17 +57,27 @@ def preview(repo, ref, ledger_path, ledger_pin, sidecar_path, sidecar_pin, paths
                 approvalState='NOT_APPROVABLE_NO_POSTIMAGE', items=items)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
+def arguments(p):
     for name in ('repo', 'ledger', 'sidecar'):
         p.add_argument('--'+name, type=Path, required=True)
     for name in ('ref', 'ledger-sha256', 'sidecar-sha256'):
         p.add_argument('--'+name, required=True)
-    p.add_argument('--path', action='append', required=True)
+    shape = p.add_mutually_exclusive_group(required=True)
+    shape.add_argument('--path', action='append')
+    shape.add_argument('--summary', action='store_true')
+
+
+def execute(a):
+    return preview(a.repo, a.ref, a.ledger, a.ledger_sha256, a.sidecar,
+                   a.sidecar_sha256, a.path or (), summary_only=a.summary)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    arguments(p)
     a = p.parse_args()
     try:
-        result = preview(a.repo, a.ref, a.ledger, a.ledger_sha256,
-                         a.sidecar, a.sidecar_sha256, a.path)
+        result = execute(a)
     except (ValueError, OSError, KeyError, TypeError) as error:
         p.error(str(error))
     print(json.dumps(result, sort_keys=True))
