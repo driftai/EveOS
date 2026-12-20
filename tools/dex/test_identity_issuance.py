@@ -151,6 +151,12 @@ class Issuance(unittest.TestCase):
                 raw_receipt, = db.execute('SELECT body FROM issuance_receipts').fetchone()
                 envelope = json.loads(raw_receipt)
                 evidence = envelope['approvalEvidence']
+                if inline:
+                    post_oid = subprocess.check_output(['git','hash-object',str(target)],cwd=repo).decode().strip()
+                    self.assertEqual(result['postimageGitBlob'],post_oid)
+                    self.assertEqual(db.execute('SELECT oid FROM issued_identities').fetchone(),(post_oid,))
+                    with self.assertRaisesRegex(ValueError,'external placement'):
+                        inline_postimage(original,'dist/fixture.py',row['id'],sha(original),maximum_lines=440)
                 self.assertEqual(b64decode(evidence['plan']),plan.read_bytes())
                 self.assertEqual(b64decode(evidence['allowedSigners']),allowed.read_bytes())
                 self.assertEqual({r:b64decode(b) for r,b in evidence['signatures'].items()},

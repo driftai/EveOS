@@ -280,7 +280,7 @@ runner durably records the signed intent before source replacement. An
 outstanding intent blocks any different registration in the same custody.
 A retry with the exact signed plan recognizes only the original preimage or
 the exact postimage. It completes source replacement if needed and then
-commits the receipt, identity and head together while clearing the intent.
+commits the receipt, identity and head together while clearing the intent. The inline identity row records the exact postimage Git object.
 A foreign working image stops recovery without overwriting it. A process
 crash can leave an owned .dex-inline- temporary file; that file grants no
 authority and retry relies solely on the signed intent and actual source.

@@ -1,6 +1,7 @@
 """Signed identity registration for existing custody; never provisions custody."""
 from base64 import b64encode
 from contextlib import closing
+from hashlib import new as digest_for_format
 import json
 import os
 from stat import S_IMODE, S_ISREG
@@ -109,6 +110,8 @@ def _register(repo, registry, anchor_path, anchor_pin, allowed_path,
                 'Unknown ancestry or nonstandard mode requires external placement')
         require(int(git(repo,'cat-file','-s',row['oid'])) <= 64*1024,
                 'Oversized source requires external placement')
+        require(not git(repo,'diff','--cached','--name-only','-z','--',':(literal)'+row['path']),
+                'Staged target changes require a separate approved source')
         source = git(repo,'cat-file','blob',row['oid'])
         post, _ = inline_postimage(source,row['path'],row['id'],row['preimageSha256'],
                                    maximum_lines=row['maximumLines'])
@@ -126,8 +129,12 @@ def _register(repo, registry, anchor_path, anchor_pin, allowed_path,
                    unknownAncestry=sum(a=='UNKNOWN' for a in ancestry.values()),
                    approvalEvidenceSha256=sha(canonical(evidence)))
     if inline:
+        object_format = git(repo,'rev-parse','--show-object-format').decode('ascii').strip()
+        require(object_format in ('sha1','sha256'), 'Unsupported Git object format')
+        post_object = digest_for_format(object_format, b'blob '+str(len(post)).encode('ascii')+b'\0'+post).hexdigest()
         receipt.update(preimageSha256=row['preimageSha256'],postimageSha256=row['postimageSha256'],
-                       sourceState='WORKTREE_POSTIMAGE_NOT_COMMITTED')
+                       postimageGitBlob=post_object, sourceState='WORKTREE_POSTIMAGE_NOT_COMMITTED')
+    effective = [(r['id'],r['path'],post_object if inline else r['oid'],r['mode']) for r in rows]
     receipt_raw = canonical(dict(receipt=receipt, approvalEvidence=evidence))
     head = sha(receipt_raw)
     with closing(sqlite3.connect(registry.as_uri()+'?mode=rw', uri=True)) as db, db:
@@ -148,8 +155,7 @@ def _register(repo, registry, anchor_path, anchor_pin, allowed_path,
         if state[1] == head:
             require(existing == (receipt_raw,), 'Corrupt committed issuance receipt')
             actual = db.execute('SELECT id,path,oid,mode FROM issued_identities WHERE receipt=? ORDER BY path',(head,)).fetchall()
-            require(actual == sorted([(r['id'],r['path'],r['oid'],r['mode']) for r in rows],
-                                    key=lambda row: row[1]), 'Corrupt committed issuance population')
+            require(actual == sorted(effective,key=lambda row: row[1]), 'Corrupt committed issuance population')
             if inline:
                 _apply_exact(target,source,post)
             return dict(receipt, head=head, replay=True)
@@ -172,7 +178,7 @@ def _register(repo, registry, anchor_path, anchor_pin, allowed_path,
             _apply_exact(target,source,post)
         db.execute('INSERT INTO issuance_receipts(digest,body) VALUES (?,?)',(head,receipt_raw))
         db.executemany('INSERT INTO issued_identities(id,path,oid,mode,receipt) VALUES (?,?,?,?,?)',
-                       [(r['id'],r['path'],r['oid'],r['mode'],head) for r in rows])
+                       [(*row,head) for row in effective])
         require(commit_coordinates(repo,'HEAD') == (plan['commit'],plan['tree']),
                 'Checkout moved before custody commit')
         db.execute('UPDATE custody SET head=? WHERE singleton=1',(head,))
@@ -188,8 +194,12 @@ def inline_postimage(source, path, draft_id, reviewed_sha256, *, maximum_lines):
     """
     import ast
     import re
+    from classification import classify
     from identity import markers
+    from snapshot import Entry
 
+    require(classify(Entry(path,'100644','blob','',len(source)))[2]=='inline-candidate',
+            'Generated, vendor and unsupported source require external placement')
     require(type(maximum_lines) is int and 1 <= maximum_lines <= 440 and
             path.endswith(('.py','.sh')) and sha(source) == reviewed_sha256 and
             0 < len(source) <= 64*1024 and b'\r' not in source and source.endswith(b'\n'),
