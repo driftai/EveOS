@@ -39,6 +39,7 @@ _PREVIOUS = {
     'tools/dex/unittest_observations.py': 'b5bc1e973887c9fba30032abf6961175669b599c',
 }
 _CONVERGED = {**_PREVIOUS,
+    'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
     'package.json': 'deda38cb31962d13847ab2a2bf0d5f7307704c79',
     'tools/qualification/eveos_timed_qualification_execution.py': '346951aeadd40e6f66494013d38ce9f61e4c0985',
     'tools/qualification/eveos_timed_qualification.py': '04da0a01cf5bc631ea8b8789a2f774112ae0179c',
@@ -51,7 +52,7 @@ _CONVERGED = {**_PREVIOUS,
     'tools/qualification/eveos_qualification_owned_reports.py': '3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518',
 }
 
-OWNERS = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py':'1cebb1708ceeda966735f72fe83cc3d4e7764116'}
+OWNERS = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
 
 
 def asset_owner_generation(objects):

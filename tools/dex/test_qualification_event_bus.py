@@ -55,6 +55,12 @@ class CrossReaderGenerationTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[2]
         raw=(root/log).read_bytes().replace(b'\r\n',b'\n')
         self.assertEqual(a.OWNERS[log],sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest())
+        selector = 'tools/qualification/eveos_affected_selection.py'
+        selector_raw = (root/selector).read_bytes().replace(b'\r\n',b'\n')
+        selector_blob = sha1(b'blob '+str(len(selector_raw)).encode()+b'\0'+selector_raw).hexdigest()
+        self.assertEqual(a.OWNERS[selector], selector_blob)
+        self.assertNotEqual(a._CONVERGED[selector], selector_blob)
+        self.assertTrue(a.asset_owner_generation(a._CONVERGED))
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
         old_asset={**a._PREVIOUS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
         self.assertTrue(a.asset_owner_generation(old_asset))
