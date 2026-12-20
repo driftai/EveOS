@@ -1,0 +1,136 @@
+"""Find and refresh exact source pins that a change made stale.
+
+DEX and qualification code pin reviewed sources by Git blob id or SHA-256.
+Editing a pinned file silently degrades that evidence or fails a test until
+someone finds and updates the literal. This tool does that lookup:
+
+  python -B tools/dex/repin.py              # staged changes vs HEAD (report)
+  python -B tools/dex/repin.py --worktree   # unstaged edits vs HEAD
+  python -B tools/dex/repin.py --from A --to B
+  python -B tools/dex/repin.py --write      # replace stale literals in place
+
+Only a quoted literal equal to the previous blob id or SHA-256 of a file that
+changed is reported, and only when the pinning file does not already name the
+new value (a kept old value next to the new one is treated as history). Pins of
+unchanged files are left alone. --write edits the working tree only; review and stage the diff.
+"""
+import argparse, hashlib, re, subprocess, sys
+from pathlib import Path
+
+SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
+HEX = re.compile(r"(['\"])([0-9a-f]{64}|[0-9a-f]{40})\1")
+
+
+def git(root, *args, data=None):
+    return subprocess.run(['git', *args], cwd=root, input=data, capture_output=True, check=True).stdout
+
+
+def revision_bytes(root, rev, path):
+    """Bytes of path at rev; rev ':' is the index and None the working tree."""
+    try:
+        if rev is None:
+            return (Path(root) / path).read_bytes()
+        return git(root, 'show', f'{rev}:{path}' if rev != ':' else f':{path}')
+    except (subprocess.CalledProcessError, OSError):
+        return None
+
+
+def blob_id(data):
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
+def changed_paths(root, old, new):
+    if new == ':':
+        args = ['diff', '--cached', '--name-only', '--diff-filter=M', old]
+    elif new is None:
+        args = ['diff', '--name-only', '--diff-filter=M', old]
+    else:
+        args = ['diff', '--name-only', '--diff-filter=M', old, new]
+    return [p for p in git(root, *args).decode().splitlines() if p]
+
+
+def pin_changes(root, old, new):
+    """Map each previous blob/SHA-256 literal to (path, replacement)."""
+    mapping = {}
+    for path in changed_paths(root, old, new):
+        before, after = revision_bytes(root, old, path), revision_bytes(root, new, path)
+        if before is None or after is None or before == after:
+            continue
+        mapping[blob_id(before)] = (path, blob_id(after))
+        mapping[hashlib.sha256(before).hexdigest()] = (path, hashlib.sha256(after).hexdigest())
+    return mapping
+
+
+def candidates(root, mapping, new):
+    """Tracked code files that contain any previous pin, via one git grep."""
+    if not mapping:
+        return []
+    flags = ['--cached'] if new == ':' else []
+    tree = [] if new in (None, ':') else [new]
+    patterns = [arg for key in mapping for arg in ('-e', key)]
+    result = subprocess.run(['git', 'grep', '-l', '-F', *flags, *patterns, *tree, '--', *SCAN],
+                            cwd=root, capture_output=True)
+    names = result.stdout.decode().splitlines()
+    return [n.split(':', 1)[1] if new not in (None, ':') else n for n in names]
+
+
+def scan(root, mapping, new):
+    hits = []
+    for name in candidates(root, mapping, new):
+        data = revision_bytes(root, new, name)
+        if data is None:
+            continue
+        text = data.decode('utf8', 'replace')
+        for number, line in enumerate(text.split('\n'), 1):
+            for match in HEX.finditer(line):
+                if match.group(2) in mapping:
+                    path, replacement = mapping[match.group(2)]
+                    if replacement in text:
+                        continue  # Already re-pinned, or the old value is kept on purpose as history.
+                    hits.append((name, number, match.group(2), replacement, path))
+    return hits
+
+
+def rewrite(root, hits):
+    by_file = {}
+    for name, _, old, new, _ in hits:
+        by_file.setdefault(name, {})[old] = new
+    for name, swaps in by_file.items():
+        target = Path(root) / name
+        text = target.read_text(encoding='utf8')
+        for old, new in swaps.items():
+            text = text.replace(old, new)
+        target.write_text(text, encoding='utf8', newline='')
+    return sorted(by_file)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--repo', default='.')
+    parser.add_argument('--from', dest='old', default='HEAD')
+    parser.add_argument('--to', dest='new')
+    parser.add_argument('--worktree', action='store_true', help='compare unstaged edits instead of the index')
+    parser.add_argument('--write', action='store_true', help='replace stale literals in the working tree')
+    parser.add_argument('--check', action='store_true', help='exit 1 when stale pins remain')
+    parser.add_argument('--quiet', action='store_true', help='print nothing when no pin is stale')
+    args = parser.parse_args(argv)
+    root = git(args.repo, 'rev-parse', '--show-toplevel').decode().strip()
+    new = args.new if args.new else (None if args.worktree else ':')
+    hits = scan(root, pin_changes(root, args.old, new), new)
+    if not hits:
+        if not args.quiet:
+            print('DEX_REPIN no stale pins')
+        return 0
+    for name, number, old, replacement, path in hits:
+        print(f'DEX_REPIN {name}:{number} pins {path} {old[:12]} -> {replacement[:12]}')
+    if args.write:
+        for name in rewrite(root, hits):
+            print(f'DEX_REPIN updated {name}')
+        return 0
+    if not args.quiet:
+        print('Run python -B tools/dex/repin.py --write after reviewing that each pinned contract still holds.')
+    return 1 if args.check else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

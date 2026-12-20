@@ -1,0 +1,61 @@
+import hashlib, io, subprocess, tempfile, unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+import repin
+
+
+def git(root, *args):
+    subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+
+class Repin(unittest.TestCase):
+    def repo(self):
+        root = Path(tempfile.mkdtemp())
+        git(root, 'init', '-q')
+        git(root, 'config', 'user.name', 'Fixture')
+        git(root, 'config', 'user.email', 'fixture@example.invalid')
+        (root / 'owner.py').write_text('value = 1\n')
+        old = hashlib.sha256(b'value = 1\n').hexdigest()
+        (root / 'pins.py').write_text(f"PIN = '{old}'\n")
+        (root / 'history.py').write_text(f"OLD = '{old}'\nNEW = 'placeholder'\n")
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'base')
+        return root, old
+
+    def run_tool(self, root, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = repin.main(['--repo', str(root), *args])
+        return code, out.getvalue()
+
+    def test_staged_edit_reports_and_rewrites_only_live_pins(self):
+        root, old = self.repo()
+        (root / 'owner.py').write_text('value = 2\n')
+        new = hashlib.sha256(b'value = 2\n').hexdigest()
+        (root / 'history.py').write_text(f"OLD = '{old}'\nNEW = '{new}'\n")
+        git(root, 'add', 'owner.py', 'history.py')
+        code, text = self.run_tool(root, '--check')
+        self.assertEqual(code, 1)
+        self.assertIn('pins.py:1 pins owner.py', text)
+        self.assertNotIn('history.py', text)  # Old value kept beside the new one is history.
+        self.run_tool(root, '--write')
+        self.assertEqual((root / 'pins.py').read_text(), f"PIN = '{new}'\n")
+        self.assertIn(old, (root / 'history.py').read_text())
+
+    def test_unchanged_repository_reports_nothing(self):
+        root, _ = self.repo()
+        code, text = self.run_tool(root, '--check', '--quiet')
+        self.assertEqual((code, text), (0, ''))
+
+    def test_commit_range_reads_pins_at_the_target_revision(self):
+        root, old = self.repo()
+        (root / 'owner.py').write_text('value = 3\n')
+        git(root, 'commit', '-qam', 'edit owner')
+        code, text = self.run_tool(root, '--from', 'HEAD~1', '--to', 'HEAD', '--check')
+        self.assertEqual(code, 1)
+        self.assertIn(old[:12], text)
+
+
+if __name__ == '__main__':
+    unittest.main()
