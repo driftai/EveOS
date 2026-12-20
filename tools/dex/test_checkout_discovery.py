@@ -51,6 +51,25 @@ class CheckoutDiscovery(unittest.TestCase):
             dex.main()
         return json.loads(output.getvalue())
 
+    def test_imported_plural_python_suite_is_an_affected_test(self):
+        suite = 'tools/qualification/timing_tests.py'
+        self.write(suite, 'import unittest\nclass Timings(unittest.TestCase):\n'
+                          '    def test_clock(self): self.assertEqual(1, 1)\n')
+        self.write('tools/qualification/test_runner.py', 'from timing_tests import Timings\n')
+        self.write('tools/qualification/contests.py', 'def load(): pass\n')
+        self.write('tools/qualification/timing_tests_helper.py', 'def check(): pass\n')
+        self.write('tools/qualification/timing_tests.js', 'function check() {}\n')
+        self.commit()
+        cell = self.lookup('advisory-cell', '--key', suite)
+        self.assertEqual(cell['cell']['category'], 'test-candidate')
+        self.assertEqual(cell['registeredScripts'], [])
+        result = self.lookup('compare-advisory', '--prior-ref', self.first)
+        affected = {r['path']: r['relation'] for r in result['affectedTests']['items']}
+        self.assertEqual(affected, {suite: 'changed-input',
+                                    'tools/qualification/test_runner.py': 'changed-input'})
+        self.assertFalse(result['evidenceCarried'])
+        self.assertEqual(result['qualification'], 'NOT_ASSESSED')
+
     def test_ranked_reuse_and_redundancy(self):
         report = self.lookup('find-capability', '--term', 'restore playback queue')
         self.assertEqual(report['commit'], self.first)

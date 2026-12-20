@@ -27,6 +27,9 @@ def classify(entry):
     if suffix in CONFIG or p.name in ('Makefile', 'Dockerfile', '.gitignore', '.gitattributes'):
         return subsystem, 'configuration', 'external-proposal', 'extension/name heuristic'
     if suffix in CODE:
-        test = any(d in ('tests', 'test', 'smoke', 'fixtures') for d in lower[:-1]) or 'smoke' in p.stem or p.stem.startswith('test_') or p.stem.endswith(('_test', '.test', '.spec'))
+        test = (any(d in ('tests', 'test', 'smoke', 'fixtures') for d in lower[:-1])
+                or 'smoke' in p.stem or p.stem.startswith('test_')
+                or p.stem.endswith(('_test', '.test', '.spec'))
+                or (suffix == '.py' and p.stem.endswith('_tests')))
         return subsystem, 'test-candidate' if test else 'source-candidate', 'inline-candidate', 'extension/path heuristic; runtime safety unverified'
     return subsystem, 'unclassified', 'external-proposal', 'manual or adapter classification needed'
