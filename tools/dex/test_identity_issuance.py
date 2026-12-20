@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from cell_review import canonical, sha
-from identity_issuance import inline_postimage, register_external
+from identity_issuance import inline_postimage, register_external, register_inline
 from ledger import seed
 from snapshot import git, snapshot
 
@@ -27,6 +27,12 @@ class Issuance(unittest.TestCase):
         self.assertEqual(sha(post), evidence['postimageSha256'])
         self.assertEqual(evidence['linesShifted'], 1)
         self.assertFalse(evidence['applied'])
+        shell = b"PAYLOAD='constant'\n"
+        changed, shell_receipt = inline_postimage(shell, 'fixture.sh', _ID, sha(shell), maximum_lines=440)
+        self.assertEqual(changed[shell_receipt['recoveryPrefixBytes']:], shell)
+        with self.assertRaises(ValueError):
+            shell = b"echo 'not a supported assignment'\n"
+            inline_postimage(shell, 'fixture.sh', _ID, sha(shell), maximum_lines=440)
         for bad in (b'#!/python\n'+original, b'# coding: ascii\n'+original, b'x=1\n', b'\xff\n'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 inline_postimage(bad, 'fixture.py', _ID, sha(bad), maximum_lines=440)
@@ -35,6 +41,13 @@ class Issuance(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH required')
     def test_disposable_signed_issue_rollback_retry(self):
+        self.disposable_issue(inline=False)
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'),'OpenSSH required')
+    def test_disposable_inline_interruption_and_exact_recovery(self):
+        self.disposable_issue(inline=True)
+
+    def disposable_issue(self, *, inline):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[3]) as folder:
             work = Path(folder).resolve()
             repo = work/'repo'; repo.mkdir()
@@ -43,13 +56,19 @@ class Issuance(unittest.TestCase):
             git(repo,'add','fixture.py')
             git(repo,'-c','user.name=Fixture','-c','user.email=fixture@invalid',
                 '-c','commit.gpgsign=false','commit','-qm','fixture')
+            git(repo,'checkout','--detach','-q')
             commit, tree, entries = snapshot(repo)
+            original = (repo/'fixture.py').read_bytes()
+            target = repo/'fixture.py'
+            post, _ = inline_postimage(original,'fixture.py',_ID,sha(original),maximum_lines=440)
+            acknowledgment = 'RETAINED_DRAFT_SIDECAR' if inline else 'UNKNOWN'
+            register = register_inline if inline else register_external
             ledger = work/'ledger.json'; ledger.write_bytes(canonical(seed(commit,tree,entries,{'fixture.py':_ID})))
             sidecar = work/'sidecar.json'
             sidecar.write_bytes(canonical(dict(schema='machine-spaces-draft-lineage-readback-v1',
                 authority='DRAFT_NOT_ISSUED', physicalPermanentIdsIssued=0, commit=commit, tree=tree,
-                currentLedgerSHA256=sha(ledger.read_bytes()), active=1, unknown=[dict(path="fixture.py",id=_ID)], unknownAncestry=1,
-                preservedAuthenticatedDraftIds=0, reservedAuthenticTombstones=0)))
+                currentLedgerSHA256=sha(ledger.read_bytes()), active=1, unknown=[] if inline else [dict(path="fixture.py",id=_ID)], unknownAncestry=int(not inline),
+                preservedAuthenticatedDraftIds=int(inline), reservedAuthenticTombstones=0)))
             dbpath = work/'custody.sqlite3'
             allowed = work/'allowed_signers'
             anchor = work/'anchor.json'
@@ -63,13 +82,17 @@ class Issuance(unittest.TestCase):
                                        for role in roles),encoding='ascii')
             anchor.write_bytes(canonical(dict(schema='eveos.dex.issuance-custody-anchor.v1',
                 registryPath=str(dbpath),allowedSignersSha256=sha(allowed.read_bytes()),
-                principals={r:r for r in roles})))
+                principals={r:r for r in roles}, **({"inlineCheckoutPath":str(repo)} if inline else {}))))
             pin = sha(anchor.read_bytes())
             row = dict(path='fixture.py', id=_ID, oid=entries[0].oid, mode='100644',
-                       reason='LINE_SENSITIVE', ancestryAcknowledgment='UNKNOWN', justification='Synthetic fixture only; retain exact line offsets.')
+                       reason='LINE_SENSITIVE', ancestryAcknowledgment=acknowledgment, justification='Synthetic fixture only; retain exact line offsets.')
             approval = dict(schema='eveos.dex.external-identity-plan.v1',anchorSha256=pin,
                             ledgerSha256=sha(ledger.read_bytes()),sidecarSha256=sha(sidecar.read_bytes()),commit=commit,tree=tree,
                             expectedHead='EMPTY',rows=[row])
+            if inline:
+                row.update(reason='INLINE_STANDALONE_REVIEWED',preimageSha256=sha(original),
+                           postimageSha256=sha(post),maximumLines=440)
+                approval.update(schema='eveos.dex.inline-identity-plan.v1',checkoutPath=str(repo))
             def sign():
                 plan.write_bytes(canonical(approval))
                 sigs = {}
@@ -83,7 +106,7 @@ class Issuance(unittest.TestCase):
                 return sigs
             sigs = sign()
             def issue():
-                return register_external(repo,dbpath,anchor,pin,allowed,plan,
+                return register(repo,dbpath,anchor,pin,allowed,plan,
                                          sha(plan.read_bytes()),ledger,sidecar,sigs)
             with self.assertRaises(ValueError):
                 issue()
@@ -91,6 +114,7 @@ class Issuance(unittest.TestCase):
             with closing(sqlite3.connect(dbpath)) as db, db:
                 db.executescript("""
                   CREATE TABLE custody(singleton INTEGER PRIMARY KEY, anchor BLOB, head TEXT);
+                  CREATE TABLE inline_intent(singleton INTEGER PRIMARY KEY,digest TEXT,body BLOB);
                   CREATE TABLE issuance_receipts(digest TEXT PRIMARY KEY, body BLOB);
                   CREATE TABLE issued_identities(id TEXT PRIMARY KEY,path TEXT UNIQUE,oid TEXT,mode TEXT,
                        receipt TEXT REFERENCES issuance_receipts(digest));
@@ -104,9 +128,16 @@ class Issuance(unittest.TestCase):
             with closing(sqlite3.connect(dbpath)) as db, db:
                 self.assertEqual(db.execute('SELECT count(*) FROM issuance_receipts').fetchone()[0],0)
                 self.assertEqual(db.execute('SELECT head FROM custody').fetchone()[0],'EMPTY')
+                self.assertEqual(db.execute('SELECT count(*) FROM inline_intent').fetchone()[0],int(inline))
                 db.execute('DROP TRIGGER simulate_failure')
+            if inline:
+                self.assertEqual(target.read_bytes(),post)
+                target.write_bytes(b'foreign bytes\n')
+                with self.assertRaisesRegex(ValueError,'differs from both approved images'):
+                    issue()
+                target.write_bytes(post)
             cli = [sys.executable, '-B', str(Path(__file__).with_name('dex.py')),
-                   'register-external-identity', '--repo', str(repo), '--registry', str(dbpath),
+                   ('register-inline-identity' if inline else 'register-external-identity'), '--repo', str(repo), '--registry', str(dbpath),
                    '--anchor', str(anchor), '--anchor-sha256', pin, '--allowed-signers', str(allowed),
                    '--plan', str(plan), '--plan-sha256', sha(plan.read_bytes()), '--ledger', str(ledger),
                    '--sidecar', str(sidecar)]
@@ -114,7 +145,8 @@ class Issuance(unittest.TestCase):
                 cli += ['--'+role+'-signature', str(sigs[role])]
             result = json.loads(subprocess.check_output(cli, timeout=20))
             self.assertFalse(result['replay'])
-            self.assertEqual(result['unknownAncestry'],1)
+            self.assertEqual(result['unknownAncestry'],int(not inline))
+            self.assertEqual(target.read_bytes(),post if inline else original)
             with closing(sqlite3.connect(dbpath)) as db, db:
                 raw_receipt, = db.execute('SELECT body FROM issuance_receipts').fetchone()
                 envelope = json.loads(raw_receipt)
@@ -132,17 +164,17 @@ class Issuance(unittest.TestCase):
             self.assertTrue(issue()['replay'])
             approval['expectedHead'] = result['head']
             with self.assertRaisesRegex(ValueError,'distinct direct signing keys'):
-                register_external(repo,dbpath,anchor,pin,allowed,plan,
+                register(repo,dbpath,anchor,pin,allowed,plan,
                     sha(plan.read_bytes()),ledger,sidecar,{**sigs,'reviewer':sigs['producer']})
-            row['ancestryAcknowledgment'] = 'RETAINED_DRAFT_SIDECAR'
+            row['ancestryAcknowledgment'] = 'UNKNOWN' if inline else 'RETAINED_DRAFT_SIDECAR'
             sigs = sign()
             with self.assertRaisesRegex(ValueError,'ancestry acknowledgment differs'):
                 issue()
-            row['ancestryAcknowledgment'] = 'UNKNOWN'
+            row['ancestryAcknowledgment'] = acknowledgment
             sigs = sign()
             with self.assertRaisesRegex(ValueError,'already records'):
                 issue()
-            self.assertEqual((repo/'fixture.py').read_bytes(), b'def greet():\n    return "hi"\n')
+            self.assertEqual(target.read_bytes(),post if inline else original)
 
 
 if __name__=='__main__':

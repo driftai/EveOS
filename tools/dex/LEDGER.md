@@ -1,4 +1,4 @@
-# DEX-2 — draft identity ledger
+# DEX-2 â€” draft identity ledger
 
 The draft ledger preserves existing identities and explicit lineage. Its canonical JSON binds the active inventory to a committed Git tree. Profiles are JSONL evidence for future indexed import. The original DEX-2 checkpoint was based on the then-published tree. Untracked files at that checkpoint required staged-snapshot admission. Current inventories use the explicit Git revision passed to the command.
 
@@ -261,3 +261,33 @@ can read the envelope, recover the exact signed bytes, verify them against the
 operator anchor, and compare the identity rows. Exact head replay checks the
 stored envelope and rows instead of issuing again; a stale head is refused.
 The ordinary readiness preview still does not approve or apply a placement.
+
+### Inline placement recovery (separate hold)
+
+Inline registration requires an independently authorized anchor that also
+specifies the canonical detached checkout as its `inlineCheckoutPath`. The
+signed inline plan binds that checkout, exactly one tracked regular source,
+its exact pre/postimage hashes, line cap and the standalone-placement review.
+It cannot admit unknown ancestry, generated or hash/line-sensitive files,
+or unsupported encodings. Route such files through an independently approved
+external registration plan instead. Reviewed ASCII LF definition-only Python
+and literal-assignment shell are the only implemented inline classes; parser
+or grammar continuity does not prove that line or content hashes are unused.
+
+In addition to the external tables, authorized inline custody must provide
+`inline_intent(singleton INTEGER PRIMARY KEY, digest TEXT, body BLOB)`. The
+runner durably records the signed intent before source replacement. An
+outstanding intent blocks any different registration in the same custody.
+A retry with the exact signed plan recognizes only the original preimage or
+the exact postimage. It completes source replacement if needed and then
+commits the receipt, identity and head together while clearing the intent.
+A foreign working image stops recovery without overwriting it. A process
+crash can leave an owned .dex-inline- temporary file; that file grants no
+authority and retry relies solely on the signed intent and actual source.
+
+This is a recoverable source/registry protocol, not simultaneous filesystem
+and database visibility. Keep the detached checkout exclusive and do not
+promote or consume it while intent is pending. The source replacement is a
+worktree change, not a Git commit or authority to land. Do not provision real
+custody, invoke real registration, or activate enforcement under these
+implementation notes.
