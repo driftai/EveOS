@@ -50,7 +50,15 @@ function readDir(root){const m=new Map();let total=0;function walk(dir){for(cons
 const stages=new Set(['prepared','qualification-failed','qualified-deferred','applied-activation-blocked','activated-physical-pending','accepted','published','rolled-back','unknown']);
 const roles=new Set(['candidate','receipt','recovery']);
 const axes=['qualification','application','activation','physical','publication'];
+// Optional on legacy/live events; mandatory declaration for new held-source producers.
+function validateSourceAuthority(a){
+  check(a&&typeof a==='object'&&!Array.isArray(a),'invalid source authority');
+  check(Object.keys(a).sort().join(',')==='commit,dependencyManifestSha256,kind,tree'&&a.kind==='held','invalid held source authority');
+  check(/^[a-f0-9]{40}$/.test(a.commit)&&/^[a-f0-9]{40}$/.test(a.tree)&&/^[a-f0-9]{64}$/.test(a.dependencyManifestSha256),'invalid held source pins');
+  return a;
+}
 function validateEvent(e){
+  if(e.sourceAuthority!==undefined)validateSourceAuthority(e.sourceAuthority);
   for(const k of ['project','packageId','eventId','predecessorId','observedAt','recordedAt','base','branch','nextAction','authorization','resultPath','resultMarker'])check(typeof e[k]==='string'&&e[k].trim()&&!/[\r\n]/.test(e[k]),`missing/invalid ${k}`);
   check(e.schema===2&&roles.has(e.role)&&stages.has(e.stage),'bad schema/role/stage');
   check(/^[0-9a-f]{40}$/.test(e.base)&&Number.isFinite(Date.parse(e.observedAt))&&Number.isFinite(Date.parse(e.recordedAt)),'invalid base/time');
@@ -98,4 +106,4 @@ function render(root,e,sections){
   return verify(readDir(root));
 }
 if(require.main===module){try{const [cmd,target,input]=process.argv.slice(2);let r;if(cmd==='verify-zip'){check(fs.statSync(target).size<=128*1024*1024,'archive too large');const b=fs.readFileSync(target);r={...verify(readZip(b)),sha256:sha(b)};}else if(cmd==='verify-dir')r=verify(readDir(target));else if(cmd==='render'){const {event,sections}=JSON.parse(fs.readFileSync(input,'utf8').replace(/^\ufeff/,''));r=render(target,event,sections);}else throw Error('usage: verify-zip ZIP | verify-dir DIR | render DIR EVENT.json');const {nextAction,eventId,...publicResult}=r;console.log(JSON.stringify(process.argv.includes('--private-details')?r:publicResult));}catch(e){console.error(process.argv.includes('--private-details')?'CONTINUITY_BLOCKED: '+e.message:'CONTINUITY_BLOCKED');process.exitCode=1;}}
-module.exports={readZip,readDir,verify,render,crc};
+module.exports={validateSourceAuthority,readZip,readDir,verify,render,crc};

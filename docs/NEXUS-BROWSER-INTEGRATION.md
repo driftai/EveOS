@@ -233,3 +233,25 @@ The original POC is safe to delete only after all of these are true:
 7. any wanted private rooms have been migrated and verified locally, and personal notes/configuration in the old folder have been reviewed.
 
 Until then, keep the original POC as a rollback/comparison source. EveOS never mutates or deletes it.
+
+## Continuity checks for a separate source checkout
+
+Use Node 24 and Git to check the committed objects and dependency archives of a held candidate without applying it. Run from the repository root.
+
+~~~sh
+node tools/Nexus-Browser/scripts/chatgpt-continuity-state.cjs admit-held <live-repo> <separate-clone> <request.json> <dependency-directory>
+~~~
+
+The private request supplies the live HEAD as `liveBase`, an `authority` object with
+`kind` set to `held`, full Git `commit` and `tree` IDs, and `dependencyManifestSha256`.
+Compute that digest over the UTF-8 bytes of `JSON.stringify(dependencies)`.
+The ordered `dependencies` array contains ZIP file names and SHA-256 digests
+(`name`, `sha256`). The `pins` array contains repository-relative `path` and Git
+`blob` IDs. Keep the archives outside both checkouts. A linked worktree shares
+objects and cannot serve as the separate clone.
+
+PASS reports object IDs and counts. It covers the requested committed objects
+and archive hashes only. It grants no deployment authority. Carry the authority
+as `sourceAuthority` in the candidate and its receipt. Recovery exports for held
+sources omit live source bytes. Keep requests, archives and recovery state private.
+Run the synthetic checks with `node --test tools/Nexus-Browser/tests/chatgpt-continuity*.test.js`.
