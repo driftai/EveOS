@@ -94,7 +94,7 @@ def convert_ranges(ranges, executed, committed):
     offsets, start, offset = [],0,0
     while (index:=executed.find('\r\n',start))!=-1:
         offset += utf16_size(executed[start:index])
-        offsets.append(offset)
+        offsets.append(offset + 1)  # Only the boundary between CR and LF has no equivalent.
         offset += 2
         start = index+2
     return sorted({(kind,start-bisect_left(offsets,start),end-bisect_left(offsets,end))

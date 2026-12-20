@@ -412,6 +412,8 @@ const observations=helper.begin([first,second].map((absolute,index)=>({
 
     def test_utf16_checkout_offset_conversion(self):
         self.assertEqual(convert_ranges([['BLOCK',5,8]],'😀\r\nx();','😀\nx();'),[('BLOCK',4,7)])
+        edges = [['ENTRY',0,2], ['BLOCK',0,3], ['BLOCK',3,5], ['BLOCK',4,5]]
+        self.assertEqual(convert_ranges(edges,'ab\r\nx','ab\nx'),[('BLOCK',3,4),('ENTRY',0,2)])
         with self.assertRaisesRegex(ValueError,'text differs'):
             convert_ranges([['BLOCK',0,3]],'wrong','right')
 
