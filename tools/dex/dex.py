@@ -239,7 +239,7 @@ def main():
     arguments(sub)
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
-    analyzer_evidence.arguments(sub)
+    analyzer_evidence.arguments(sub); import cli_extensions; extensions=cli_extensions.register(sub)
     args=p.parse_args()
     if args.command in ('register-external-identity','register-inline-identity'):
         from identity_issuance import register_external, register_inline
@@ -253,8 +253,8 @@ def main():
         print(json.dumps(execute(args),sort_keys=True)); return
     if args.command.endswith('-cohort'):
         cli(args)
-    elif args.command=='analyzer-evidence':
-        analyzer_evidence.cli(args)
+    elif args.command=='analyzer-evidence' or args.command in extensions:
+        extensions.get(args.command,analyzer_evidence).cli(args)
     elif args.command=='inventory':
         inventory(args.repo,args.ref,args.out)
     elif args.command=='build-cell-registry':

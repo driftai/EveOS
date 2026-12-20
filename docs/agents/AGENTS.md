@@ -66,6 +66,7 @@ Every existing smoke, test and qualification run should become an opportunity fo
 
 ## Agent execution efficiency
 
+- Before substantial new code, run `python -B tools/dex/dex.py find "<what you need>"` to see what already exists, then record what you did with `--record reuse|extend|create`. It is advisory, never a gate; skip it for trivial fixes and documentation edits.
 - Discover the owning capability, registered tests, and reusable evidence before creating tooling. For repeated findings, establish the shared cause, qualify a common resolution, and keep the population and exceptions auditable. Preserve useful evidence in its existing owner so subsequent work can reuse it.
 
 - Distinguish requests to inspect or explain, requests to plan, and requests to execute. When the user authorizes a sufficiently specified action, carry it through and verify the outcome. Reuse the supplied plan and current evidence unless a new finding changes the work.
