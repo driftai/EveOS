@@ -64,6 +64,12 @@ test('pre-push retains the candidate SHA after reading stdin to EOF', () => {
     assert.doesNotMatch(hook, /\[ "\$\(git rev-parse HEAD\)" != "\$local_oid" \]/);
     assert.match(hook, /EVEOS_PUBLICATION_GUARD_OK \$candidate_oid/);
 });
+test('pre-push clears hook-exported Git selectors before qualification', () => {
+    const hook = read('tools/hooks/pre-push');
+    const unset = hook.indexOf('unset $(git rev-parse --local-env-vars)');
+    assert.ok(unset > 0, 'pre-push must unset Git local env vars');
+    assert.ok(unset < hook.indexOf('eveos_publication_scope.py'), 'unset must precede qualification');
+});
 test('structural suite always includes publication-contract regressions', () => {
     const scripts = JSON.parse(read('package.json')).scripts;
     assert.equal(scripts['test:publication-hooks'], 'node --test tests/publication_hooks.test.js');

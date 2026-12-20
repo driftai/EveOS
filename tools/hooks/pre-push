@@ -31,6 +31,10 @@ if [ "$seen" -ne 1 ] ||
     exit 1
 fi
 
+# Qualify as a plain shell would: hook-exported Git selectors (GIT_DIR, GIT_INDEX_FILE, ...)
+# override cwd and would point fixture repositories created by tests at this clone.
+unset $(git rev-parse --local-env-vars)
+
 # Fresh shared checks and any affected feature guardrails on the exact push range.
 if ! python -B tools/qualification/eveos_publication_scope.py --base "$base_oid"; then
     echo "PUSH BLOCKED: mandatory EveOS repository guardrails are RED." >&2
