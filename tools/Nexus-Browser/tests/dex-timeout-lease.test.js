@@ -124,9 +124,15 @@ test('transport activity mapping is provider-neutral', () => {
 
 test('online provider adapters report activity and do not own hard response timeout errors', () => {
   const providers = ['deepseek', 'grok', 'claude', 'chatgpt', 'gemini', 'muse'];
+  const contentDir = path.join(__dirname, '..', 'extension', 'content');
+  const sharedWatcher = fs.readFileSync(path.join(contentDir, 'provider-response-watcher.js'), 'utf8');
+  assert.doesNotMatch(sharedWatcher, /code:\s*['"]RESPONSE_TIMEOUT(?:_ACTIVE)?['"]/, 'provider-response-watcher');
   for (const provider of providers) {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'extension', 'content', provider + '.js'), 'utf8');
-    assert.match(source, /response_activity/, provider);
+    const own = fs.readFileSync(path.join(contentDir, provider + '.js'), 'utf8');
+    // Adapters may delegate activity reporting to the shared response watcher.
+    const delegates = /provider-response-watcher\.js/.test(own);
+    assert.match(delegates ? own + '\n' + sharedWatcher : own, /response_activity/, provider);
+    const source = own;
     assert.match(source, /capture_latest[\s\S]{0,700}generationState/, provider);
     assert.doesNotMatch(source, /code:\s*['"]RESPONSE_TIMEOUT(?:_ACTIVE)?['"]/, provider);
   }
