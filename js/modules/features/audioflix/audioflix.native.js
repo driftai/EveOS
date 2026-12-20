@@ -24,8 +24,7 @@ window.EveAudioflixNative = window.EveAudioflixNative || {};
     function update(patch, reason) {
         return window.EveAudioflixState?.update?.(patch, reason) || state();
     }
-    function candidateBases() {
-        let saved = state().nativeBridgeBase;
+    function candidateBases(saved) {
         // Always prefer 127.0.0.1: "localhost" resolves to ::1 first on Windows, so against an
         // IPv4-only server every request eats a ~1-2s IPv6 timeout — which made soundboard audio
         // start late and stream choppily. The bridge allows CORS *, so cross-origin is fine.
@@ -76,7 +75,10 @@ window.EveAudioflixNative = window.EveAudioflixNative || {};
         // ...but a bridge failing EVERY chunk must stop gating playback. See native.backoff.js.
         if (options.realtime === true && BACKOFF()?.shouldSkipRealtime?.()) return { ok: false, cachedDown: true };
         const attempts = [];
-        const bases = options.realtime === true ? candidateBases().slice(0, 1) : candidateBases();
+        const current = state();
+        const rememberBridge = captureBridgePreference(current);
+        const bases = candidateBases(current.nativeBridgeBase);
+        if (options.realtime === true) bases.length = 1;
         for (const base of bases) {
             // Only a base that proved it is EveOS may carry data; no module = fail closed.
             const I = window.EveAudioflixNativeIdentity;
@@ -95,9 +97,7 @@ window.EveAudioflixNative = window.EveAudioflixNative || {};
                         bridgeOfflineNoticeShown = false;
                         console.info('[Audioflix] Native bridge is back online — CABLE routing and global hotkeys available again.');
                     }
-                    if (state().nativeBridgeBase !== base) {
-                        update({ nativeBridgeBase: base }, 'audioflix-native-bridge-base');
-                    }
+                    rememberBridge?.(base);
                     return payload;
                 }
                 attempts.push({ base, status: payload.status, message: payload.message });
@@ -186,7 +186,7 @@ window.EveAudioflixNative = window.EveAudioflixNative || {};
         }
     }
 
-    const { selectNativeOutput, selectNativeInput, setNativeBridgeEnabled, shouldSuppressBrowserPlayback } =
+    const { captureBridgePreference, selectNativeOutput, selectNativeInput, setNativeBridgeEnabled, shouldSuppressBrowserPlayback } =
         window.EveAudioflixNativeRouteState.create({ state, update, maybeWarm, isBridgeOffline });
 
     async function sendGeminiChunk(audio, detail = {}) {

@@ -12,6 +12,25 @@ window.EveAudioflixNativeRouteState = window.EveAudioflixNativeRouteState || {};
     ns.create = function create(deps) {
         const { state, update, maybeWarm, isBridgeOffline } = deps;
 
+        function bridgePreferenceReady() {
+            return window.__eveCoreDataLoaded === true && !window.__eveCoreDataLoading
+                && !window.__eveCoreStartupHold && !window.EveCoreStorage?._wipeBusy;
+        }
+
+        // Startup status polling may use a verified bridge before the library is loaded.
+        // Only a fresh request from the current library can remember a discovered port.
+        function captureBridgePreference(current) {
+            const runtime = window.EveStorageRuntime;
+            if (!runtime || !bridgePreferenceReady()) return null;
+            const db = window.IDBStore;
+            const saved = current.nativeBridgeBase;
+            return function remember(base) {
+                if (base === saved || !bridgePreferenceReady() || runtime !== window.EveStorageRuntime
+                    || db !== window.IDBStore || state() !== current || current.nativeBridgeBase !== saved) return;
+                update({ nativeBridgeBase: base }, 'audioflix-native-bridge-base');
+            };
+        }
+
         function browserRouteMode(current) {
             return current.preferredSinkId ? 'browser-selective' : 'browser';
         }
@@ -60,7 +79,7 @@ window.EveAudioflixNativeRouteState = window.EveAudioflixNativeRouteState || {};
                 && !!current.nativeOutputId;
         }
 
-        return { selectNativeOutput, selectNativeInput, setNativeBridgeEnabled, shouldSuppressBrowserPlayback };
+        return { captureBridgePreference, selectNativeOutput, selectNativeInput, setNativeBridgeEnabled, shouldSuppressBrowserPlayback };
     };
 
     ns.ready = true;

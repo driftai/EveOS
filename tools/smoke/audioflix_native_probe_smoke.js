@@ -2,7 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const MODULE_DIR = path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix');
+const SOURCE = path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix/audioflix.native.js');
+const MODULE_DIR = path.dirname(SOURCE);
 const readModule = (file) => fs.readFileSync(path.join(MODULE_DIR, file), 'utf8');
 // audioflix.native.js delegates its localize/probe half to a sibling factory, so that has to be
 // in the context before it loads.
@@ -11,17 +12,22 @@ const spotifySource = readModule('audioflix.native.spotify.js');
 const instagramSource = readModule('audioflix.native.instagram.js');
 const identitySource = readModule('audioflix.native.identity.js');
 const routeStateSource = readModule('audioflix.native.route-state.js');
-const source = readModule('audioflix.native.js');
+const source = fs.readFileSync(SOURCE, 'utf8');
 
 let fetchCount = 0;
+let onStatus;
+const writes = [];
 const fetchUrls = [];
 let nativeState = { nativeBridgeBase: '' };
 const windowObject = {
     location: { protocol: 'file:', origin: 'null' },
     EveAudioflixNative: {},
+    __eveCoreDataLoaded: true,
+    EveStorageRuntime: {},
     EveAudioflixState: {
         ensure: () => nativeState,
-        update: (patch) => {
+        update: (patch, reason) => {
+            writes.push(reason);
             nativeState = Object.assign({}, nativeState, patch);
             return nativeState;
         }
@@ -32,6 +38,7 @@ async function fakeFetch(url) {
     fetchCount += 1;
     const address = String(url);
     fetchUrls.push(address);
+    if (address.endsWith('/api/audioflix/spotify-edge/status')) onStatus?.();
     await new Promise((resolve) => setTimeout(resolve, 20));
     if (address.endsWith('/api/status')) {
         return { ok: true, status: 200, json: async () => ({
@@ -118,6 +125,40 @@ vm.runInContext(source, context, { filename: 'audioflix.native.js' });
     }
     if (fetchCount !== 4 || !fetchUrls[3].startsWith('http://127.0.0.1:8766/api/audioflix/spotify-playlist?')) {
         throw new Error(`application-level bridge failure scanned other ports: ${JSON.stringify(fetchUrls)}`);
+    }
+
+    const probe = () => windowObject.EveAudioflixNative.request('/api/audioflix/spotify-edge/status');
+    const base = 'http://127.0.0.1:8766';
+    writes.length = 0;
+    nativeState = { nativeBridgeBase: '' };
+    windowObject.__eveCoreDataLoaded = false;
+    delete windowObject.EveStorageRuntime;
+    if (!(await probe()).bridgeReached || writes.length || nativeState.nativeBridgeBase) {
+        throw new Error('Boot probe must reach the verified bridge without scheduling a library save');
+    }
+    onStatus = () => {
+        windowObject.EveStorageRuntime = {};
+        windowObject.__eveCoreDataLoaded = true;
+    };
+    await probe();
+    onStatus = null;
+    if (writes.length) throw new Error('A pre-load request survived hydration');
+    windowObject.__eveCoreStartupHold = { reason: 'selection-pending' };
+    await probe();
+    windowObject.__eveCoreStartupHold = null;
+    onStatus = () => { windowObject.EveStorageRuntime = {}; };
+    await probe();
+    onStatus = () => { nativeState = { nativeBridgeBase: 'http://127.0.0.1:8767' }; };
+    await probe();
+    onStatus = null;
+    if (writes.length || nativeState.nativeBridgeBase !== 'http://127.0.0.1:8767') {
+        throw new Error('Stale discovery overwrote a newer route or scheduled a held write');
+    }
+    nativeState = { nativeBridgeBase: '' };
+    await probe();
+    await probe();
+    if (writes.join() !== 'audioflix-native-bridge-base' || nativeState.nativeBridgeBase !== base) {
+        throw new Error('A fresh ready probe should remember the verified port exactly once');
     }
 
     console.log('AUDIOFLIX_NATIVE_PROBE_SMOKE_OK');
