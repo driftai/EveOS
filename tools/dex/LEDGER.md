@@ -225,3 +225,39 @@ Bad bindings, missing pins and incompatible options fail the command.
 A clean preview cannot verify intermediate moves, retirements, restorations, the final
 tree or review authority. Preserve both histories, settle competing revisions explicitly
 and run normal reconciliation on the actual two-parent commit with the required witnesses.
+
+
+### External permanent identity registration (custody held)
+
+The isolated registration path uses a separate, already provisioned custody database.
+It cannot create custody, reuse admission authority, apply an inline postimage, or
+issue without the three distinct detached signatures. Do not provision real custody
+or invoke registration against real identities until explicitly authorized.
+
+If authorized, the operator independently pins the canonical database path,
+the exact bytes of an issuance-custody anchor and its signer file, and the
+expected custody head. The anchor schema is
+`eveos.dex.issuance-custody-anchor.v1` and binds `registryPath`,
+`allowedSignersSha256`, and three distinct `principals` (producer, reviewer,
+custodian). These roles sign the identical exact plan in their separate
+`eveos-dex-identity-issuance-<role>-v1` OpenSSH namespaces. The custody
+database contract is a singleton `custody(singleton, anchor, head)`, beginning
+at head `EMPTY` only for independently authorized new custody;
+`issuance_receipts(digest PRIMARY KEY, body)`; and
+`issued_identities(id PRIMARY KEY, path UNIQUE, oid, mode, receipt)`, with
+`receipt` a foreign key to the receipt table. The runner assumes the operator
+owns and protects the anchor and database; a digest supplied by the requester
+alone does not establish custody.
+
+Each row must explicitly sign its matching draft ancestry acknowledgment:
+`RETAINED_DRAFT_SIDECAR` or `UNKNOWN`. The latter does not infer or repair
+historical ancestry. The signed plan binds the sidecar digest, the exact
+committed snapshot, the ledger digest, the custody anchor and predecessor, and
+the bounded external placement reason and justification for every row.
+The same transaction retains the exact plan, distinct detached signatures and
+signer bytes in the receipt envelope (base64 is transport, not a new digest).
+The receipt row key is the SHA-256 of the canonical envelope. Revalidation
+can read the envelope, recover the exact signed bytes, verify them against the
+operator anchor, and compare the identity rows. Exact head replay checks the
+stored envelope and rows instead of issuing again; a stale head is refused.
+The ordinary readiness preview still does not approve or apply a placement.

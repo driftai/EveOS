@@ -1,4 +1,5 @@
 """Transactional external identity registration core; no CLI or custody initializer."""
+from base64 import b64encode
 from contextlib import closing
 import json
 from pathlib import Path
@@ -71,7 +72,7 @@ def register_external(repo, registry, anchor_path, anchor_pin, allowed_path,
     require(isinstance(rows,list) and 1 <= len(rows) <= _MAX and
             len({r['path'] for r in rows}) == len(rows), 'Invalid bounded issuance population')
     for row in rows:
-        require(set(row) == {'path','id','oid','mode','reason','justification'} and
+        require(set(row) == {'path','id','oid','mode','reason','justification','ancestryAcknowledgment'} and
                 row['reason'] in _REASONS and isinstance(row['justification'],str) and
                 1 <= len(row['justification'].strip()) <= 512 and
                 row['mode'] in ('100644','100755') and str(UUID(row['id'])) == row['id'] and
@@ -79,14 +80,21 @@ def register_external(repo, registry, anchor_path, anchor_pin, allowed_path,
                 'External registration differs from exact active draft or lacks justification')
     continuity = preview(repo,plan['commit'],ledger_path,digest,sidecar_path,
                          plan['sidecarSha256'],[r['path'] for r in rows])
-    require(all(item['ancestry'] == 'RETAINED_DRAFT_SIDECAR' for item in continuity['items']),
-            'Unknown draft ancestry requires independent resolution before issuance')
-    _verify_approval(raw, {r:read_bounded(p.absolute()) for r,p in signatures.items()},
-                     allowed, anchor['principals'])
+    ancestry = {item['path']:item['ancestry'] for item in continuity['items']}
+    require(all(r['ancestryAcknowledgment'] == ancestry[r['path']] for r in rows),
+            'Signed ancestry acknowledgment differs from accepted draft; no inference permitted')
+    signed = {r:read_bounded(p.absolute()) for r,p in signatures.items()}
+    _verify_approval(raw,signed,allowed,anchor['principals'])
+    def encoded(data):
+        return b64encode(data).decode('ascii')
+    evidence = dict(plan=encoded(raw), signatures={role:encoded(sig) for role,sig in signed.items()},
+                    allowedSigners=encoded(allowed), allowedSignersSha256=sha(allowed), anchorSha256=anchor_pin)
     receipt = dict(schema='eveos.dex.external-identity-receipt.v1', planSha256=plan_pin,
                    predecessor=plan['expectedHead'], commit=plan['commit'], tree=plan['tree'],
-                   registered=len(rows), placement='EXTERNAL_ONLY')
-    receipt_raw = canonical(receipt)
+                   registered=len(rows), placement='EXTERNAL_ONLY',
+                   unknownAncestry=sum(a=='UNKNOWN' for a in ancestry.values()),
+                   approvalEvidenceSha256=sha(canonical(evidence)))
+    receipt_raw = canonical(dict(receipt=receipt, approvalEvidence=evidence))
     head = sha(receipt_raw)
     with closing(sqlite3.connect(registry.as_uri()+'?mode=rw', uri=True)) as db, db:
         db.execute('PRAGMA foreign_keys=ON')

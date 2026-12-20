@@ -1,4 +1,5 @@
 """Exercise real signatures and atomic issuance only with disposable custody."""
+from base64 import b64decode
 from contextlib import closing
 from pathlib import Path
 import shutil
@@ -47,8 +48,8 @@ class Issuance(unittest.TestCase):
             sidecar = work/'sidecar.json'
             sidecar.write_bytes(canonical(dict(schema='machine-spaces-draft-lineage-readback-v1',
                 authority='DRAFT_NOT_ISSUED', physicalPermanentIdsIssued=0, commit=commit, tree=tree,
-                currentLedgerSHA256=sha(ledger.read_bytes()), active=1, unknown=[], unknownAncestry=0,
-                preservedAuthenticatedDraftIds=1, reservedAuthenticTombstones=0)))
+                currentLedgerSHA256=sha(ledger.read_bytes()), active=1, unknown=[dict(path="fixture.py",id=_ID)], unknownAncestry=1,
+                preservedAuthenticatedDraftIds=0, reservedAuthenticTombstones=0)))
             dbpath = work/'custody.sqlite3'
             allowed = work/'allowed_signers'
             anchor = work/'anchor.json'
@@ -65,7 +66,7 @@ class Issuance(unittest.TestCase):
                 principals={r:r for r in roles})))
             pin = sha(anchor.read_bytes())
             row = dict(path='fixture.py', id=_ID, oid=entries[0].oid, mode='100644',
-                       reason='LINE_SENSITIVE', justification='Synthetic fixture only; retain exact line offsets.')
+                       reason='LINE_SENSITIVE', ancestryAcknowledgment='UNKNOWN', justification='Synthetic fixture only; retain exact line offsets.')
             approval = dict(schema='eveos.dex.external-identity-plan.v1',anchorSha256=pin,
                             ledgerSha256=sha(ledger.read_bytes()),sidecarSha256=sha(sidecar.read_bytes()),commit=commit,tree=tree,
                             expectedHead='EMPTY',rows=[row])
@@ -113,11 +114,31 @@ class Issuance(unittest.TestCase):
                 cli += ['--'+role+'-signature', str(sigs[role])]
             result = json.loads(subprocess.check_output(cli, timeout=20))
             self.assertFalse(result['replay'])
+            self.assertEqual(result['unknownAncestry'],1)
+            with closing(sqlite3.connect(dbpath)) as db, db:
+                raw_receipt, = db.execute('SELECT body FROM issuance_receipts').fetchone()
+                envelope = json.loads(raw_receipt)
+                evidence = envelope['approvalEvidence']
+                self.assertEqual(b64decode(evidence['plan']),plan.read_bytes())
+                self.assertEqual(b64decode(evidence['allowedSigners']),allowed.read_bytes())
+                self.assertEqual({r:b64decode(b) for r,b in evidence['signatures'].items()},
+                                 {r:p.read_bytes() for r,p in sigs.items()})
+                self.assertEqual(envelope['receipt']['approvalEvidenceSha256'],sha(canonical(evidence)))
+                db.execute('UPDATE issuance_receipts SET body=?',(b'corrupt',))
+            with self.assertRaisesRegex(ValueError,'Corrupt committed issuance receipt'):
+                issue()
+            with closing(sqlite3.connect(dbpath)) as db, db:
+                db.execute('UPDATE issuance_receipts SET body=?',(raw_receipt,))
             self.assertTrue(issue()['replay'])
             approval['expectedHead'] = result['head']
             with self.assertRaisesRegex(ValueError,'distinct direct signing keys'):
                 register_external(repo,dbpath,anchor,pin,allowed,plan,
                     sha(plan.read_bytes()),ledger,sidecar,{**sigs,'reviewer':sigs['producer']})
+            row['ancestryAcknowledgment'] = 'RETAINED_DRAFT_SIDECAR'
+            sigs = sign()
+            with self.assertRaisesRegex(ValueError,'ancestry acknowledgment differs'):
+                issue()
+            row['ancestryAcknowledgment'] = 'UNKNOWN'
             sigs = sign()
             with self.assertRaisesRegex(ValueError,'already records'):
                 issue()
