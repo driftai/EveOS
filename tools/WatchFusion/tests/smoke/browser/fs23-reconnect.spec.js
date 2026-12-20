@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { canonicalRoomRuntime } from './watchparty-test-helpers.js';
 async function create(page,code){
   await page.goto('/?eveos=1');
   await page.click('#headerToggleBtn'); await page.click('#startPartyBtn');
@@ -33,4 +34,63 @@ test('FS23 room tools and settings persist across media and solo transitions',as
   await expect(tools.locator('#leaveRoomBtn')).toBeVisible(); await expect(settings).toBeVisible();
   await expect(page.locator('.media-status-row')).toBeVisible();
   await tools.locator('#leaveRoomBtn').click(); await expect(page.locator('#partyPanel')).toBeHidden(); await expect(tools).toBeHidden(); await expect(settings).toBeHidden();
+});
+
+test('FS23 room tools keep accessible copy feedback and host-only deletion',async({page,browser})=>{
+  await page.addInitScript(()=>{
+    // Record writes at the browser clipboard boundary without touching the desktop clipboard.
+    window.fs23Copies=[];
+    window.fs23CopyDenied=false;
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async(value)=>{
+        if(window.fs23CopyDenied)throw new Error('fixture clipboard denied');
+        window.fs23Copies.push(value);
+      }
+    }});
+    const exec=document.execCommand.bind(document);
+    document.execCommand=(name,...args)=>name==='copy'?false:exec(name,...args);
+  });
+  await create(page,'906');
+  await page.locator('#roomIdleOptions > summary').click();
+  const copy=page.locator('#copyBtn');
+  const expected=new URL('/watch/906',page.url());
+  expected.hostname='127-0-0-1.sslip.io';
+  await expect(copy).toHaveAccessibleName('Copy room link');
+  await copy.click();
+  await expect(copy).toHaveAccessibleName('Copied to clipboard');
+  expect(await page.evaluate(()=>window.fs23Copies)).toEqual([expected.href]);
+  await expect(copy).toHaveText('Copy room link');
+  await expect(copy).toHaveAccessibleName('Copy room link',{timeout:1000});
+  await page.evaluate(()=>{window.fs23CopyDenied=true;});
+  await copy.click();
+  await expect(copy).toHaveAccessibleName('Copy failed');
+  await expect(copy).toHaveText('Copy room link');
+  await expect(copy).toHaveAccessibleName('Copy room link',{timeout:1000});
+  expect(await page.evaluate(()=>window.fs23Copies)).toEqual([expected.href]);
+  // A viewer opens the same public room route, with a separate session.
+  const viewerContext=await browser.newContext();
+  try {
+    await viewerContext.addInitScript(()=>localStorage.setItem('wp-name','FS23Viewer'));
+    const viewer=await viewerContext.newPage();
+    await viewer.goto('/watch/906');
+    const room=await canonicalRoomRuntime(viewer);
+    const checkRoles=async()=>{
+      for(const runtime of [page,room]){
+        const tools=runtime.locator('#roomIdleOptions');
+        await expect(tools).toBeVisible();
+        if(!(await tools.evaluate(element=>element.open)))await tools.locator('summary').click();
+      }
+      await expect(page.locator('#deleteRoomBtn')).toBeVisible();
+      await expect(room.locator('#deleteRoomBtn')).toBeHidden();
+      await expect(room.locator('#leaveRoomBtn')).toBeVisible();
+    };
+    await expect(room.locator('#members')).toContainText('FS23Viewer');
+    await checkRoles();
+    await page.evaluate(async()=>{await command('source',{source:{kind:'live',type:'live',streamId:'00000000-0000-4000-8000-000000002306',viewerToken:'synthetic-test-token',title:'Synthetic live source',mode:'tab'}});});
+    await expect(page.locator('#sourceModeLabel')).toHaveText('Live media');
+    await expect(room.locator('#sourceModeLabel')).toHaveText('Live media');
+    await checkRoles();
+  } finally {
+    await viewerContext.close();
+  }
 });
