@@ -29,12 +29,10 @@ window.AudioContextInitializer.AudioWorkletHelper = {
         console.log("AudioWorkletHelper: Initializing...");
 
         try {
-            // Get processor code from window.AudioWorkletCode (defined in audioWorkletProcessor.js)
-            if (!window.AudioWorkletCode || !window.AudioWorkletCode.getProcessorCode) {
-                throw new Error("AudioWorkletProcessor code not found.");
-            }
-
-            const processorCode = window.AudioWorkletCode.getProcessorCode();
+            // A missing inline source must not block the standalone HTTP fallback.
+            const processorCode = typeof window.AudioWorkletCode?.getProcessorCode === "function"
+                ? window.AudioWorkletCode.getProcessorCode()
+                : "";
 
             // On file:// neither obvious route works, which is why this kept falling back to the
             // legacy player: addModule(<PCM processor asset>) is a fetch from an opaque origin

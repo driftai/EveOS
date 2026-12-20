@@ -85,6 +85,18 @@ async function main() {
             }
             out.pathModeFirstTry = pathOnly.tried[0] || '';
 
+            // A failed or omitted inline source script leaves the global absent.
+            delete window.AudioWorkletCode;
+            const missingSource = rig(() => Promise.resolve());
+            try {
+                await window.AudioContextInitializer.AudioWorkletHelper.initialize(missingSource.state, {});
+                out.missingSourceLoaded = true;
+            } catch (error) {
+                out.missingSourceLoaded = false;
+                out.missingSourceError = String(error && error.message);
+            }
+            out.missingSourceAttempts = missingSource.tried;
+
             // Every route failing must still surface as a throw, not a silent success.
             window.AudioWorkletCode = {
                 getProcessorCode: () => "registerProcessor('simple-audio-processor', class {});"
@@ -115,6 +127,11 @@ async function main() {
         assert(result.pathModeLoaded, 'without inline source the file path still loads');
         assert(result.pathModeFirstTry.includes('pcm-processor.js'),
             `the path is the fallback, keeping http:// working (got ${result.pathModeFirstTry})`);
+
+        assert(result.missingSourceLoaded,
+            `the absent inline source still loads by path (got ${result.missingSourceError})`);
+        assert(result.missingSourceAttempts.length === 1 && result.missingSourceAttempts[0].includes('pcm-processor.js'),
+            'the absent inline global attempts only the standalone worklet path');
 
         assert(result.allFailThrew, 'every route failing throws rather than reporting success');
         assert(result.allFailTried === 2, `both routes are attempted before giving up (tried ${result.allFailTried})`);
