@@ -68,6 +68,14 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
     summary = load_json(pinned(directory/'summary.json',pin))
     require(summary.get('advisory',{}).get('schema')=='eveos.dex.advisory.v1',
             'Bulk assessment requires a native advisory scorecard')
+    advisory = summary['advisory']
+    runtime = advisory.get('runtimeReceiptDigests', [])
+    reports = advisory.get('nativeQualification', {}).get('reports', [])
+    report_pins = {b['sha256']:b['profile'] for b in reports}
+    require(len(runtime)==len(set(runtime)) and len(reports)==len(report_pins)
+            and all(isinstance(pin,str) and HEX.fullmatch(pin) for pin in [*runtime,*report_pins]),
+            'Bulk scorecard execution input digests differ')
+    execution_inputs = (set(runtime), report_pins)
     hashes = summary['artifactHashes']
     raw = pinned(directory/'cell-scorecard.jsonl',hashes['cell-scorecard.jsonl'])
     require(sha(raw)==summary['cellRowsSha256'],'Scorecard cell artifact identities differ')
@@ -93,7 +101,8 @@ def scorecard_profiles(repo, commit, entries, directory, pin, inventory):
         require(cell not in results and inventory.get(cell)==actual,
                 'Bulk scorecard cell differs from the pinned draft inventory')
         uses=(*declarations.get(row['path'],()),*operator.get(row['path'],()))
-        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins,pending=pending)
+        results[cell] = project(row,groups.get(cell,{}),backlinks.get(cell,()),uses,commit=summary['commit'],review_pins=review_pins,pending=pending,
+                                execution_inputs=execution_inputs)
     require(results.keys()==inventory.keys() and len(results)==summary['activeCells'],
             'Bulk scorecard and registry cell populations differ')
     return summary,results

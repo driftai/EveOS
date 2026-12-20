@@ -183,6 +183,7 @@ class BulkAssessmentTest(unittest.TestCase):
             cells.append((identity,path,revision,'100644',12,'test',category,'source','draft-ledger','fixture',1,'not-assessed'))
             score_rows.append(dict(id=identity,path=path,revision=revision,mode='100644',subsystem='test',category=category,
                 functionalMemberships=1,advisory=dict(populations=population)))
+        score_rows[1]['advisory']['executionReceipts']=['f'*64]
         build(self.source,commit,tree,cells)
         with closing(sqlite3.connect(self.source)) as db, db:
             db.executescript(SCHEMA)
@@ -193,7 +194,7 @@ class BulkAssessmentTest(unittest.TestCase):
         candidates = canonical(dict(groups=[dict(kind='shared-api-literal',id='known',members=['a','b'])]))
         (self.scorecard/'cell-scorecard.jsonl').write_bytes(raw)
         (self.scorecard/'advisory-candidates.json').write_bytes(candidates)
-        summary=canonical(dict(advisory=dict(schema='eveos.dex.advisory.v1'),commit=commit,tree=tree,ledgerSha256=ledger,
+        summary=canonical(dict(advisory=dict(schema='eveos.dex.advisory.v1',runtimeReceiptDigests=['f'*64]),commit=commit,tree=tree,ledgerSha256=ledger,
             activeCells=3,cellRowsSha256=sha(raw),artifactHashes={'cell-scorecard.jsonl':sha(raw),
                                                                 'advisory-candidates.json':sha(candidates)}))
         (self.scorecard/'summary.json').write_bytes(summary)
@@ -220,7 +221,7 @@ class BulkAssessmentTest(unittest.TestCase):
                          dict(obligations=2,candidateSightings=2))
         self.assertEqual(finished['methodCoverage']['dead-file']['population:registered-functional-use'],
                          dict(obligations=1,measuredUnits=0,unknownUnits=1))
-        self.assertEqual(finished['inputEvidence'],dict(runtimeReceipts=0,qualificationReports=0,
+        self.assertEqual(finished['inputEvidence'],dict(runtimeReceipts=1,qualificationReports=0,
                           producerPacketObligations=1,historicalEvidenceImported=False))
         with closing(connect_readonly(self.output)) as db:
             states={(r[0],r[1]):(r[2],r[3]) for r in db.execute(
@@ -236,6 +237,50 @@ class BulkAssessmentTest(unittest.TestCase):
         self.assertEqual(repeated['run']['cellsProcessed'],0)
         self.assertEqual(repeated['clauses'],finished['clauses'])
         self.assertEqual(sha(self.source.read_bytes()),self.registry_pin)
+
+    def test_bulk_projects_exact_retained_execution_inputs(self):
+        self.prepare_bulk_fixture()
+        rowsfile = self.scorecard/'cell-scorecard.jsonl'
+        rows = [json.loads(line) for line in rowsfile.read_bytes().splitlines()]
+        item = rows[1]['advisory']
+        item['populations']['native-qualification-contract'] = {'beneficial':1}
+        binding = dict(sha256='1'*64, profile='affected',
+                       fixtureLogEvidence=dict(state='MATCHED_SEALED_GATE_LOG'))
+        contract = dict(fixture='smoke', revision=rows[1]['revision'],
+                        dependenciesSha256='2'*64, evidenceKind='VALIDATED_FIXTURE_CONTRACT',
+                        qualificationReports=[binding])
+        item['nativeContracts']=[contract]
+        summaryfile = self.scorecard/'summary.json'
+        summary = json.loads(summaryfile.read_bytes())
+        summary['advisory']['nativeQualification']=dict(reports=[dict(sha256='1'*64,profile='affected')])
+
+        def repin():
+            raw = b''.join(canonical(row) for row in rows)
+            rowsfile.write_bytes(raw)
+            summary['artifactHashes']['cell-scorecard.jsonl']=summary['cellRowsSha256']=sha(raw)
+            raw = canonical(summary)
+            summaryfile.write_bytes(raw)
+            self.score_pin = sha(raw)
+
+        for source,key,wrong in ((binding,'sha256','3'*64),(binding,'profile','release'),
+                                 (contract,'revision','4'*40),(item,'executionReceipts',['5'*64])):
+            old = source[key]
+            source[key]=wrong
+            repin()
+            with self.assertRaisesRegex(ValueError,'differs from its scorecard evidence'):
+                self.run_bulk(batch_size=3)
+            self.assertFalse(self.output.exists())
+            source[key]=old
+        repin()
+        report=self.run_bulk(batch_size=3)
+        self.assertEqual(report['wholeClauseDecisionsAdded'],0)
+        with closing(connect_readonly(self.output)) as db:
+            retained = {kind:json.loads(body)['retainedExecutionReference'] for kind,body in db.execute(
+                "SELECT clause,body FROM bulk_clause_evidence JOIN bulk_witnesses ON digest=witness_sha256 "
+                "WHERE cell='b' AND clause IN ('dead-code','test-vitality')")}
+        self.assertEqual(retained['dead-code']['runtimeReceiptSha256'],['f'*64])
+        self.assertEqual(retained['test-vitality']['nativeFixtureContracts'][0]['qualificationReports'],[binding])
+        self.assertTrue(all(ref['wholeClauseCarried'] is False for ref in retained.values()))
 
     def test_parsed_without_a_peer_is_not_a_dup_code_candidate(self):
         from advisory import clause_coverage

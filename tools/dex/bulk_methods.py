@@ -199,9 +199,49 @@ def scoped_next_evidence(row, pending):
     return advice
 
 
-def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=(), pending=None):
+def exact_execution_references(advisory, revision, inputs):
+    """Keep the scorecard's validated witnesses addressable; do not infer new outcomes."""
+    if inputs is None:
+        return {}
+    populations = advisory['populations']
+    runtime, reports = inputs
+    references = {}
+    receipts = advisory.get('executionReceipts', [])
+    positive = populations.get('direct-suite-reachability', {}).get('beneficial', 0)
+    if receipts or positive:
+        require(bool(receipts) and len(receipts)==len(set(receipts))
+                and all(pin in runtime for pin in receipts),
+                'Bulk runtime receipt differs from its scorecard evidence')
+        references['dead-code'] = dict(runtimeReceiptSha256=sorted(receipts))
+    contracts = advisory.get('nativeContracts', [])
+    count = populations.get('native-qualification-contract', {}).get('beneficial', 0)
+    require(count==len(contracts), 'Bulk native contract population differs')
+    if contracts:
+        from qualification_log_evidence import fixture_contract_kind
+        witnesses = []
+        seen = set()
+        for contract in contracts:
+            fixture = contract['fixture']
+            dependencies = contract['dependenciesSha256']
+            bindings = contract['qualificationReports']
+            require(fixture not in seen and contract['revision']==revision
+                    and contract['evidenceKind']=='VALIDATED_FIXTURE_CONTRACT'
+                    and isinstance(dependencies,str) and HEX.fullmatch(dependencies)
+                    and bool(bindings) and len({b['sha256'] for b in bindings})==len(bindings)
+                    and all(reports.get(b['sha256'])==b['profile'] for b in bindings)
+                    and fixture_contract_kind(bindings)=='VALIDATED_FIXTURE_CONTRACT',
+                    'Bulk native contract differs from its scorecard evidence')
+            seen.add(fixture)
+            witnesses.append(dict(fixture=fixture,dependenciesSha256=dependencies,
+                                  qualificationReports=sorted(bindings,key=lambda b:b['sha256'])))
+        references['test-vitality'] = dict(nativeFixtureContracts=sorted(witnesses,key=lambda b:b['fixture']))
+    return references
+
+
+def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins=(), pending=None, execution_inputs=None):
     """Return one shared witness per evidenced clause. Whole-clause state stays separate."""
     advisory = row['advisory']
+    retained = exact_execution_references(advisory, row.get('revision'), execution_inputs)
     populations = defaultdict(dict)
     for method, outcomes in advisory['populations'].items():
         definition = MEASURES.get(method)
@@ -229,7 +269,7 @@ def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins
     references = independent_references(row, commit, review_pins)
     advice = scoped_next_evidence(row, pending or {})
     records = []
-    for clause in sorted(populations.keys() | candidates.keys() | references.keys() | advice.keys()):
+    for clause in sorted(populations.keys() | candidates.keys() | references.keys() | advice.keys() | retained.keys()):
         measures = populations.get(clause,{})
         observations = sorted(candidates.get(clause,()),key=canonical)
         measured = sum(counts['beneficial']+counts['adverse'] for counts in measures.values())
@@ -237,6 +277,9 @@ def project(row, groups, backlinks=(), file_uses=(), *, commit=None, review_pins
         status = ('BOUNDED_FINDING' if adverse else 'BOUNDED_MEASURED' if measured else
                   'CANDIDATE' if observations else 'UNRESOLVED')
         evidence = dict(clause=clause,populations=measures,candidates=observations)
+        if clause in retained:
+            evidence['retainedExecutionReference'] = dict(sourceRevision=row['revision'],
+                wholeClauseCarried=False, **retained[clause])
         if clause in references:
             evidence['independentReviewReference'] = references[clause]
         if clause in advice:
