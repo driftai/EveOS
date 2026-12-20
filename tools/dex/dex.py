@@ -182,6 +182,7 @@ def main():
                            metavar=('REGISTRY','ANCHOR','ANCHOR_PIN','ALLOWED_SIGNERS','SIGNERS_PIN','EXPECTED_HEAD'))
     advisory_commands=('find-capability','advisory-cell','advisory-context','advisory-impact','compare-advisory',
                        'benchmark-advisory','review-advisory')
+    import analyzer_evidence
     for name in advisory_commands:
         command=sub.add_parser(name)
         command.add_argument('--repo',type=Path,required=True)
@@ -190,6 +191,8 @@ def main():
         command.add_argument('--ref',default='HEAD')
         command.add_argument('--scorecard-sha256')
         command.add_argument('--limit',type=int,default=12)
+        if name in ('find-capability','advisory-cell'):
+            analyzer_evidence.receipt_argument(command)
         if name=='find-capability':
             command.add_argument('--term',required=True)
             command.add_argument('--prefix')
@@ -236,7 +239,6 @@ def main():
     arguments(sub)
     from cohort_admission import add_arguments, cli
     add_arguments(sub)
-    import analyzer_evidence
     analyzer_evidence.arguments(sub)
     args=p.parse_args()
     if args.command in ('register-external-identity','register-inline-identity'):
@@ -407,7 +409,7 @@ def main():
                 from markdown_reference_evidence import markdown_consumer_roles
                 path=view.locate(view.identify(args.key))['path']
                 result['markdownConsumerRoles']=markdown_consumer_roles(args.repo,view.commit,path,args.flow_parser,args.limit)
-        if getattr(args,'analyzer_evidence',False):
+        if getattr(args,'analyzer_evidence',False) or getattr(args,'execution_receipt',None):
             analyzer_evidence.attach(args,result,view.commit,None if args.command=='find-capability' else view.locate(view.identify(args.key))['path'])
         print(json.dumps(result,indent=2,ensure_ascii=True))
     elif args.command == 'query':

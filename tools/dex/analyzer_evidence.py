@@ -9,15 +9,20 @@ from pathlib import Path, PurePosixPath
 import ast
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import re
 
 from analyzer_lanes import lane_coverage, test_runner
 from classification import classify
 from identity import MARKER_PREFIX_LINES, identity
-from snapshot import batch_blobs, snapshot
+from snapshot import batch_blobs, git, snapshot
 
 SCHEMA = 'eveos.dex.analyzer-observation.v1'
-SOURCE = ('tools/dex/analyzer_evidence.py', 'tools/dex/analyzer_lanes.py')
+SOURCE = ('tools/dex/analyzer_evidence.py', 'tools/dex/analyzer_lanes.py', 'tools/dex/qualification_capture.py',
+          'tools/dex/qualification_evidence.py', 'tools/dex/runtime_statement_evidence.py',
+          'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs')
 ANALYZERS = ('references', 'test-runner', 'duplicates', 'python-symbols', 'statement-execution')
 TEXT_LIMIT = 3_000_000
 TOKEN = re.compile(r'[A-Za-z0-9_.\-]+')
@@ -158,26 +163,105 @@ def python_symbols(snap, occurrences):
     return rows
 
 
-def statement_execution(snap, receipts):
-    """Join existing capture-statement-execution receipts on exact path and blob revision."""
-    from cell_review import read_bounded
+def local_receipts(snap, policies, paths):
+    """Only read registered names under the ignored checkout-local results directory."""
+    from cell_review import read_bounded, require, unique_fields
+    from qualification_capture import LOCAL, SCHEMA as CAPTURE_SCHEMA
+    root = snap.repo.resolve()/LOCAL
+    for name, policy in policies.items():
+        if policy.get('collector') != 'node' or paths is not None and not paths.intersection(policy['sources']):
+            continue
+        file = root/(name+'.json')
+        if not re.fullmatch('[a-z0-9-]+', name) or not file.exists():
+            continue
+        try:
+            raw = read_bounded(file)
+            data = json.loads(raw, object_pairs_hook=unique_fields)
+            require(isinstance(data, dict) and data.get('schema') == CAPTURE_SCHEMA, 'Unsupported local capture')
+            if data['commit'] == snap.commit and data['fixture'] == name:
+                yield raw, hashlib.sha256(raw).hexdigest()
+        except (OSError, ValueError, KeyError, TypeError):
+            print('DEX_CAPTURE_WARNING', name, 'unreadable local capture', file=sys.stderr)
+
+
+def replay_capture(snap, raw, pin, policies, parser):
+    """Recompute exact sites. This never creates a qualification or ledger receipt."""
+    from cell_review import canonical, require, sha, unique_fields
+    from js_measurement import verified_flow_parser
+    from qualification_evidence import capture_rows, replay_events
+    from review_pack_measurement import StatementUnits
+    from runtime_statement_evidence import mapped
+
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    digest = data.pop('captureSha256', None)
+    name = data['fixture']
+    require(digest == sha(canonical(data)) and data.get('advisory') == 'ADVISORY_ONLY'
+            and (data['commit'], data['tree']) == (snap.commit, snap.tree)
+            and name in policies and policies[name].get('collector') == 'node',
+            'Smoke capture does not match the exact checkout')
+    _, cells = capture_rows(raw, name, policies[name], pin)
+    sensor = StatementUnits(verified_flow_parser(parser))
+    events = {}
+    for path, cell in cells.items():
+        entry = snap.by_path[path]
+        require(entry.oid == cell['revision'] and snap.identity(path) ==
+                (cell['draftIdentity'], cell['identityState']), 'Smoke capture cell identity mismatch')
+        source = git(snap.repo, 'cat-file', 'blob', entry.oid)
+        sensor.add(entry, source)
+        events[path] = replay_events(cell, source, 'node')
+    for path, measurement in sensor.finish().items():
+        cells[path]['observed'] = mapped(measurement, events[path])
+        cells[path]['sites'] = measurement['sites']
+    data['cells'] = list(cells.values())
+    return data
+
+
+def statement_execution(snap, receipts, paths=None, parser=None):
+    """Explicit pins select only their receipts. Otherwise use exact local observations."""
+    from cell_review import read_bounded, require, unique_fields
+    from qualification_capture import CATALOG, SCHEMA as CAPTURE_SCHEMA
     from runtime_statement_evidence import SCHEMA as RECEIPT_SCHEMA
-    rows = {}
-    for path, pin in receipts:
-        raw = read_bounded(Path(path).absolute())
-        if hashlib.sha256(raw).hexdigest() != pin:
-            raise ValueError('Statement execution receipt does not match its pin')
-        data = json.loads(raw)
-        if data.get('schema') != RECEIPT_SCHEMA or data.get('status') != 'PASS':
+
+    policies = json.loads(snap.text[CATALOG], object_pairs_hook=unique_fields)['fixtures'] if CATALOG in snap.text else {}
+    inputs = ((read_bounded(Path(path).absolute()), pin) for path, pin in receipts) if receipts else local_receipts(snap, policies, paths)
+    rows, seen, ordinals = {}, set(), defaultdict(set)
+    for raw, pin in inputs:
+        require(hashlib.sha256(raw).hexdigest() == pin, 'Statement execution receipt does not match its pin')
+        if pin in seen:
+            continue
+        seen.add(pin)
+        data = json.loads(raw, object_pairs_hook=unique_fields)
+        if data.get('schema') == CAPTURE_SCHEMA:
+            try:
+                parser = parser or os.environ.get('DEX_TEST_PARSER') or git(
+                    snap.repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
+                require(parser, 'Set DEX_TEST_PARSER to the pinned Acorn file')
+                data = replay_capture(snap, raw, pin, policies, parser)
+            except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
+                if receipts:
+                    raise ValueError('Cannot verify pinned smoke capture') from exc
+                if not parser:
+                    print('DEX_CAPTURE_WARNING Set DEX_TEST_PARSER to the pinned Acorn file', file=sys.stderr)
+                    break
+                print('DEX_CAPTURE_WARNING', pin[:12], 'check parser and capture inputs', file=sys.stderr)
+                continue
+        elif data.get('schema') != RECEIPT_SCHEMA or data.get('status') != 'PASS':
             raise ValueError('Unsupported statement execution receipt')
         for cell in data['cells']:
-            entry = snap.by_path.get(cell['path'])
+            path = cell['path']
+            entry = snap.by_path.get(path)
             if entry is None or entry.oid != cell['revision']:
                 continue
-            row = rows.setdefault(cell['path'], dict(observedStatements=0, fixtures=[], receiptCommits=[]))
-            row['observedStatements'] += len(cell['observed'])
+            if snap.ledger and data['schema'] == CAPTURE_SCHEMA and snap.ledger[0].get(path) != cell['draftIdentity']:
+                continue
+            row = rows.setdefault(path, dict(observedStatements=0, fixtures=[], receiptCommits=[], receiptSha256=[]))
+            ordinals[path].update(cell['observed'])
+            row['observedStatements'] = len(ordinals[path])
+            if data['schema'] == CAPTURE_SCHEMA:
+                row['statementSites'] = cell['sites']
             row['fixtures'].append(data['fixture'])
             row['receiptCommits'].append(data['commit'])
+            row['receiptSha256'].append(pin)
     for row in rows.values():
         row['state'] = 'OBSERVED' if row['observedStatements'] else 'NO_OBSERVED_STATEMENTS'
     return rows
@@ -189,19 +273,19 @@ def ledger_identities(repo, ref, ledger):
     return {r['path']: r['id'] for r in data['records'] if r['state'] == 'active'}, digest
 
 
-def measure(repo, ref='HEAD', *, paths=None, ledger=None, receipts=()):
+def measure(repo, ref='HEAD', *, paths=None, ledger=None, receipts=(), parser=None):
     """Return (snapshot, {path: {analyzer: result}}) for all cells or only the listed paths."""
     snap = Snapshot(repo, ref)
+    snap.ledger = ledger_identities(repo, snap.commit, ledger) if ledger else None
     occurrences = token_index(snap)
     refs = references(snap, occurrences)
     results = defaultdict(dict)
     for name, rows in (('references', refs), ('test-runner', test_runner(snap, refs, lane_coverage(snap))),
                        ('duplicates', duplicates(snap)), ('python-symbols', python_symbols(snap, occurrences)),
-                       ('statement-execution', statement_execution(snap, receipts) if receipts else {})):
+                       ('statement-execution', statement_execution(snap, receipts, paths, parser))):
         for path, row in rows.items():
             if paths is None or path in paths:
                 results[path][name] = row
-    snap.ledger = ledger_identities(repo, ref, ledger) if ledger else None
     return snap, results
 
 
@@ -237,11 +321,14 @@ def summarize(snap, results):
                             'duplicates are exact normalized windows; no cell is modified or retired.')
 
 
-def cell_evidence(repo, commit, paths):
+def cell_evidence(repo, commit, paths, receipts=(), parser=None):
     """Advisory lookup hook: per-path analyzer results at the exact looked-up commit."""
-    snap, results = measure(repo, commit, paths=set(paths))
-    return {path: dict(commit=snap.commit, analyzerSha256=analyzer_digest(), advisory='ADVISORY_ONLY',
-                       **{name: results[path].get(name, 'NOT_APPLICABLE') for name in ANALYZERS[:4]})
+    snap, results = measure(repo, commit, paths=set(paths), receipts=receipts, parser=parser)
+    digest = analyzer_digest()
+    return {path: dict(commit=snap.commit, analyzerSha256=digest, advisory='ADVISORY_ONLY',
+                       draftIdentity=snap.identity(path)[0], revision=snap.by_path[path].oid,
+                       **{name: results[path].get(name, 'UNKNOWN' if name == 'statement-execution'
+                                                  else 'NOT_APPLICABLE') for name in ANALYZERS})
             for path in paths}
 
 
@@ -251,6 +338,11 @@ def arguments(sub):
     command.add_argument('--ref', default='HEAD')
     command.add_argument('--out', type=Path, required=True)
     command.add_argument('--ledger', type=Path, help='Exact draft ledger supplying identities instead of proposals')
+    command.add_argument('--flow-parser', type=Path)
+    receipt_argument(command)
+
+
+def receipt_argument(command):
     command.add_argument('--execution-receipt', nargs=2, action='append', default=[], metavar=('FILE', 'SHA256'))
 
 
@@ -258,7 +350,7 @@ def cli(args):
     from cohort_packet import external
     target = external(args.out, args.repo)
     target.mkdir(parents=True, exist_ok=False)
-    snap, results = measure(args.repo, args.ref, ledger=args.ledger, receipts=args.execution_receipt)
+    snap, results = measure(args.repo, args.ref, ledger=args.ledger, receipts=args.execution_receipt, parser=args.flow_parser)
     with (target / 'observations.jsonl').open('x', encoding='utf-8') as stream:
         for row in observations(snap, results):
             stream.write(json.dumps(row, sort_keys=True) + '\n')
@@ -270,11 +362,12 @@ def cli(args):
 
 def attach(args, result, commit, path=None):
     """Opt-in advisory-cell/find-capability surface; the lookup itself is unchanged."""
-    if not getattr(args, 'analyzer_evidence', False):
+    if not (getattr(args, 'analyzer_evidence', False) or getattr(args, 'execution_receipt', None)):
         return result
     items = result.get('results') if args.command == 'find-capability' else None
     paths = [item['path'] for item in items] if items is not None else [path]
-    evidence = cell_evidence(args.repo, commit, paths)
+    evidence = cell_evidence(args.repo, commit, paths, getattr(args, 'execution_receipt', ()),
+                             getattr(args, 'flow_parser', None))
     for item in items if items is not None else ():
         item['analyzerEvidence'] = evidence[item['path']]
     if items is None:

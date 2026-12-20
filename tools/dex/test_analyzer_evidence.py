@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from unittest.mock import patch
 
 import analyzer_evidence as analyzers
 import dex
+import qualification_capture as capture
+from qualification_evidence import registered_dependencies
 from identity import identity
 from runtime_statement_evidence import SCHEMA as RECEIPT_SCHEMA
 from snapshot import git
@@ -125,6 +128,69 @@ class AnalyzerEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyzers.measure(self.repo, receipts=[(str(path), '0'*64)])
 
+    def smoke_fixture(self, script="require('../../marked.js').run();\n"):
+        policy = dict(collector='node', entry='tools/smoke/run.js', sources=['marked.js'], dependencies=[])
+        files = {path: b'' for path in registered_dependencies(policy, {}) if not (self.repo/path).exists()}
+        files[capture.CATALOG] = json.dumps(dict(fixtures={'example': policy})).encode()
+        files[capture.NODE_TOOL] = (capture.ROOT/capture.NODE_TOOL).read_bytes()
+        files[policy['entry']] = script.encode()
+        files['marked.js'] = (MARKED.splitlines()[0] + '\nfunction run() { return 1; }\n'
+                              'function unused() { return 2; }\nmodule.exports = {run};\n').encode()
+        for name, content in files.items():
+            path = self.repo/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        git(self.repo, 'add', '.')
+        git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+            '-c', 'commit.gpgsign=false', 'commit', '-qm', 'smoke')
+        return policy, self.repo/capture.LOCAL/'example.json'
+
+    def test_ordinary_node_smoke_reaches_profile_and_export_without_granting_health(self):
+        policy, path = self.smoke_fixture()
+        with patch.object(capture, 'ROOT', self.repo), patch.object(
+                sys, 'argv', [capture.SCRIPT, 'example', policy['entry']]), patch.object(
+                os, 'environ', {**os.environ, 'EVEOS_DEX_CAPTURE_DIR': ''}):
+            capture.main()
+        pin = hashlib.sha256(path.read_bytes()).hexdigest()
+        profile = ['advisory-cell', '--repo', str(self.repo), '--key', 'marked.js', '--analyzer-evidence']
+        evidence = json.loads(self.run_dex(*profile))['analyzerEvidence']
+        result = evidence['statement-execution']
+        self.assertEqual(result['observedStatements'], 1)
+        self.assertGreater(result['statementSites'], 1)
+        self.assertEqual(result['receiptSha256'], [pin])
+        out = self.root/'out'
+        self.run_dex('analyzer-evidence', '--repo', str(self.repo), '--out', str(out),
+                     '--execution-receipt', str(path), pin, '--execution-receipt', str(path), pin)
+        row, = [r for r in map(json.loads, (out/'observations.jsonl').read_text().splitlines())
+                if r['analyzer'] == 'statement-execution']
+        self.assertEqual(row['result'], result)
+        self.assertEqual(row['revision'], evidence['revision'])
+        self.assertEqual(row['draftIdentity'], evidence['draftIdentity'])
+        self.assertEqual(json.loads((out/'summary.json').read_text())['clauseScoresIssued'], 0)
+        original = path.read_bytes()
+        altered = json.loads(original)
+        altered['cells'][0]['revision'] = '0'*40
+        altered.pop('captureSha256')
+        altered['captureSha256'] = capture.sha(capture.canonical(altered))
+        path.write_bytes(capture.canonical(altered))
+        with self.assertRaisesRegex(ValueError, 'pinned smoke capture'):
+            analyzers.measure(self.repo, receipts=[(path, capture.sha(path.read_bytes()))])
+        path.write_bytes(original)
+        git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+            '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'advance')
+        self.assertEqual(json.loads(self.run_dex(*profile))['analyzerEvidence']['statement-execution'], 'UNKNOWN')
+        with self.assertRaises(ValueError):
+            self.run_dex(*profile, '--execution-receipt', str(path), pin)
+
+    def test_changed_inputs_and_failure_cannot_create_observations(self):
+        policy, path = self.smoke_fixture("process.exit(7);\n")
+        with self.assertRaises(SystemExit) as caught:
+            capture.observe_local(self.repo, 'example', policy)
+        self.assertEqual(caught.exception.code, 7)
+        (self.repo/'marked.js').write_text('changed')
+        self.assertFalse(capture.observe_local(self.repo, 'example', policy))
+        self.assertFalse(path.exists())
+
     def test_advisory_cell_surfaces_evidence_only_when_asked(self):
         plain = json.loads(self.run_dex('advisory-cell', '--repo', str(self.repo), '--key', 'lib/mod.py'))
         self.assertNotIn('analyzerEvidence', plain)
@@ -134,6 +200,7 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(evidence['commit'], self.commit)
         self.assertEqual(evidence['python-symbols']['unreferenced'], ['orphan_fn'])
         self.assertEqual(evidence['test-runner'], 'NOT_APPLICABLE')
+        self.assertEqual(evidence['statement-execution'], 'UNKNOWN')
 
 
 if __name__ == '__main__':
