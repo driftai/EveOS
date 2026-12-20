@@ -18,11 +18,13 @@ test('Notes prompts stack above the high-z Notes and World Books overlay', () =>
 });
 
 test('Spatial new note and folder actions use the visible shared prompt', () => {
-    assert.match(workspace, /const requested = await promptValue\(label\)/);
+    assert.match(workspace, /await promptValue\(kind === 'folder' \? 'Folder name' : 'Note name/);
+    assert.match(workspace, /return window\.showPrompt\(message, defaultValue\)/);
     assert.match(workspace, /ns\.notesClient\.create\(currentRoot, currentPath, name, kind\)/);
     assert.match(workspace, /data-eve-notes-create/);
 });
 
-test('dialog cache key changes with the Notes stacking fix', () => {
-    assert.match(manifest, /notifications\/dialogs\.js\?v=cdbac54c46d5/);
+test('Notes loads the shared dialog asset through the versioned UI manifest', () => {
+    // The canonical asset audit owns validation of dependency-derived version values.
+    assert.match(manifest, /"js\/modules\/ui\/notifications\/dialogs\.js\?v=[a-f0-9]{12}"/);
 });

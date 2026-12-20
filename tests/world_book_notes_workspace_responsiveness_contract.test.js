@@ -19,22 +19,23 @@ test('Notes API health checks are single-flight and reused across nearby workspa
     assert.match(client, /if \(!force && healthIsFresh\(\)\)/);
     assert.match(client, /if \(healthPromise\) return healthPromise/);
     assert.match(client, /lastHealthyAt = Date\.now\(\)/);
-    assert.match(client, /A successful Notes API response itself proves the service is healthy/);
+    assert.match(client, /const payload = await fetchJson\(`\$\{service\}\$\{path\}`[\s\S]*?lastHealthyAt = Date\.now\(\);\s*if \(!state\.running\) \{\s*markHealthy\(payload\)/);
 });
 
 test('Notepad files and Spatial Notes keep visible feedback and directly bind critical controls', () => {
     assert.match(workspace, /data-eve-notes-status-toast/);
-    assert.match(workspace, /input\.reportValidity\?\.\(\)/);
-    assert.match(workspace, /data-eve-notes-track-path.*keydown/);
+    assert.match(workspace, /if \(!path\) \{ status\('Enter a \.txt, \.md, or folder path first\.', 'error'\); input\?\.focus\?\.\(\); return; \}/);
+    assert.match(workspace, /data-eve-notes-track-path.*keydown.*event\.key === 'Enter'.*trackPath\(\)/);
     assert.match(workspace, /function bindCriticalControls\(\)/);
-    assert.match(workspace, /trackButton\.addEventListener\('click'/);
+    assert.match(workspace, /direct\('\[data-eve-notes-track\]', trackPath\)/);
+    assert.match(workspace, /button\.addEventListener\('click', event => \{[^\n]*void handler\(event\)/);
     assert.match(workspace, /querySelectorAll\('\[data-eve-notes-create\]'\)/);
     assert.match(workspace, /button\.addEventListener\('click'/);
     assert.match(workspace, /event\.stopPropagation\(\)/);
 });
 
 test('Tracking preserves the newly returned root instead of racing a stale workspace selection', () => {
-    assert.match(workspace, /const rootId = String\(payload\.root\?\.id \|\| ''\)/);
+    assert.match(workspace, /rootId = String\(payload\.root\?\.id \|\| ''\)/);
     assert.match(workspace, /write\(ROOT_KEYS\.files, rootId\)/);
     assert.match(workspace, /refreshWorkspace\(\{ force: true, preferredRootId: rootId, preserve: true \}\)/);
     assert.match(workspace, /function normalizeTrackedPath\(value\)/);
