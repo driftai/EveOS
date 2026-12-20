@@ -31,12 +31,13 @@ def run_python(entry, sources, policy):
                                                   for path,events in trace.events.items()}
 
 
-def run_node(entry, sources, *, repo=ROOT):
+def run_node(entry, sources, *, repo=ROOT, points=None):
     with TemporaryDirectory(prefix='dex-qualification-inspector-') as temp:
         request=Path(temp)/'request.json'
         result=Path(temp)/'result.json'
-        request.write_bytes(canonical(dict(fixture=str(entry),out=str(result),sources=[
-            dict(path=name,absolute=str(repo/name),virtualName=name,sha256=sha(raw.decode('utf-8-sig').encode('utf-8')))
+        request.write_bytes(canonical(dict(fixture=str(entry),out=str(result),statementPoints=bool(points),sources=[
+            dict(path=name,absolute=str(repo/name),virtualName=name,pointLocations=(points or {}).get(name, []),
+                 sha256=sha(raw.decode('utf-8-sig').encode('utf-8')))
             for name,raw in sources.items()])))
         subprocess.run(['node',str(repo/NODE_TOOL),str(request)],cwd=repo,check=True)
         data=json.loads(result.read_bytes())
@@ -46,7 +47,7 @@ def run_node(entry, sources, *, repo=ROOT):
     return dict(node=data['node'],v8=data['v8']),{name:[list(event) for event in sorted(ranges)] for name,ranges in events.items()}
 
 
-def local_inputs(repo, policy):
+def local_inputs(repo, policy, *, points=False):
     """Allow unrelated edits. Never attribute modified fixture inputs to HEAD."""
     from classification import classify
     from identity import identity, MARKER_PREFIX_LINES
@@ -55,6 +56,8 @@ def local_inputs(repo, policy):
     commit, tree, entries = snapshot(repo)
     exact = {entry.path: entry for entry in entries}
     paths = registered_dependencies(policy, exact)
+    if points:
+        paths.add('tools/fixtures/storage/statement_points.cjs')
     require(paths <= exact.keys(), 'Untracked capture inputs')
     blobs = batch_blobs(repo, (exact[p] for p in paths), 3_000_000, lambda _, raw: raw)
     inputs, bindings = {}, {}
@@ -80,18 +83,64 @@ def capture_document(name, policy, sources, environment, events):
                        for path, raw in sources.items()])
 
 
-def observe_local(repo, name, policy):
+def point_locations(repo, sources):
+    from review_pack_measurement import StatementUnits
+    from runtime_statement_evidence import statement_locations
+    from js_measurement import verified_flow_parser
+    parser = os.environ.get('DEX_TEST_PARSER') or git(
+        repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
+    require(parser, 'Statement point capture requires the pinned Acorn file')
+    sensor = StatementUnits(verified_flow_parser(parser))
+    for entry in snapshot(repo)[2]:
+        if entry.path in sources:
+            sensor.add(entry, sources[entry.path])
+    return {path: statement_locations(row['units']) for path, row in sensor.finish().items()}
+
+
+def run_browser(repo, name, policy, sources):
+    """Use the browser fixture's existing isolated capture, without starting a server."""
+    from qualification_evidence import capture_rows
+    from cell_review import read_bounded
+    with TemporaryDirectory(prefix='dex-browser-capture-') as temp:
+        run = subprocess.run(['node', str(repo/policy['entry'])], cwd=repo,
+                             env=dict(os.environ, EVEOS_DEX_CAPTURE_DIR=temp),
+                             stdout=subprocess.PIPE, encoding='utf-8', errors='replace')
+        if run.returncode:
+            print(run.stdout[-2000:], file=sys.stderr)
+            raise SystemExit(run.returncode)
+        raw = read_bounded(Path(temp)/f'{name}.json')
+        lines = run.stdout.splitlines()
+        pin = sha(raw)
+        require(f'DEX_QUALIFICATION_CAPTURE {name} {pin}' in lines and
+                any(line.split()[:1] == [policy['marker']] for line in lines), 'Missing browser capture marker')
+        environment, cells = capture_rows(raw, name, policy, pin)
+        require(all(sha(sources[path]) == row['sha256'] for path, row in cells.items()),
+                'Browser source bytes changed')
+        print(policy['marker'])
+        return environment, {path: cell['events'] for path, cell in cells.items()}
+
+
+def observe_local(repo, name, policy, *, points=False, required=False):
     """One ordinary run. Never retry a fixture or turn missing observations into a pass."""
     from qualification_evidence import CAPTURE_LIMIT
     target = repo/LOCAL/(name+'.json')
     try:
         require(target.resolve() == target and target.parent == repo/LOCAL, 'Invalid capture path')
-        commit, tree, inputs, bindings = local_inputs(repo, policy)
+        commit, tree, inputs, bindings = local_inputs(repo, policy, points=points)
     except (OSError, ValueError, subprocess.SubprocessError):
+        if required:
+            raise
         return False
     sources = {path: inputs[path] for path in policy['sources']}
     try:
-        environment, events = run_node(repo/policy['entry'], sources, repo=repo)
+        if policy['collector'] == 'browser':
+            environment, events = run_browser(repo, name, policy, sources)
+        elif policy['collector'] == 'python':
+            environment, events = run_python(repo/policy['entry'], sources, policy)
+        else:
+            locations = point_locations(repo, sources) if points else None
+            environment, events = run_node(repo/policy['entry'], sources, repo=repo, points=locations)
+            environment['statementPoints'] = points
     except subprocess.CalledProcessError as exc:
         raise SystemExit(exc.returncode) from None
     try:
@@ -112,6 +161,8 @@ def observe_local(repo, name, policy):
             staging.write_bytes(raw)
             os.replace(staging, target)
     except (OSError, ValueError, subprocess.SubprocessError):
+        if required:
+            raise
         print('DEX_CAPTURE_WARNING', name, 'local observation unavailable', file=sys.stderr)
     return True
 
@@ -119,9 +170,15 @@ def observe_local(repo, name, policy):
 def main():
     name,relative,*flags=sys.argv[1:]
     policy=json.loads((ROOT/CATALOG).read_bytes(),object_pairs_hook=unique_fields)['fixtures'][name]
-    require(policy['entry']==relative and policy['collector'] in {'python','node'},'Unexpected qualification fixture entry')
+    require(policy['entry']==relative and policy.get('collector') in {'python','node','browser'},'Unexpected qualification fixture entry')
     entry=ROOT/relative
     directory=os.environ.get('EVEOS_DEX_CAPTURE_DIR')
+    if flags in (['--observe'], ['--statement-points']):
+        points = flags == ['--statement-points']
+        require(not directory and (not points or policy['collector'] == 'node'), 'Unexpected capture mode')
+        observe_local(ROOT, name, policy, points=points, required=True)
+        return
+    require(policy['collector'] != 'browser', 'Use --observe for registered browser fixtures')
     if flags and policy['collector'] == 'node':
         # Extra arguments select a different invocation, outside the registered observation.
         raise SystemExit(subprocess.run(['node', str(entry), *flags], cwd=ROOT, check=False).returncode)

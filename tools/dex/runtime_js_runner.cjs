@@ -22,20 +22,23 @@ async function pointWorker() {
     const session=new inspector.Session();
     session.connectToMainThread();
     const expected=exactFiles(workerData);
+    const virtual=new Map(workerData.filter(row=>row.virtualName).map(row=>[row.virtualName,row]));
     const scripts=new Map();
     session.on('Debugger.scriptParsed',({params})=>{
         if (params.sourceMapURL || params.hasSourceURL || params.isLiveEdit || params.startLine ||
-            params.startColumn || !params.url.startsWith('file:')) return;
-        const row=expected.get(fileURLToPath(params.url));
+            params.startColumn) return;
+        const row=params.url.startsWith('file:') ? expected.get(fileURLToPath(params.url)) : virtual.get(params.url);
         if (row) scripts.set(params.scriptId,row);
     });
     const send=transport(session);
     await send('Debugger.enable');
     const collect=await exactStatementPoints({
         send,on:(event,handler)=>session.on(event,({params})=>handler(params))
-    },id=>scripts.get(id),workerData.map(row=>({
-        path:row.path,url:pathToFileURL(row.absolute).href,points:row.pointLocations || []
-    })));
+    },id=>scripts.get(id),workerData.flatMap(row=>{
+        const urls=[pathToFileURL(row.absolute).href];
+        if (row.virtualName) urls.push(row.virtualName);
+        return urls.map(url=>({path:row.path,url,points:row.pointLocations || []}));
+    }));
     parentPort.once('message',async ()=>{
         try {
             const rows=await Promise.all([...scripts].map(async ([id,source])=>({

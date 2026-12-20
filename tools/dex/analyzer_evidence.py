@@ -169,7 +169,7 @@ def local_receipts(snap, policies, paths):
     from qualification_capture import LOCAL, SCHEMA as CAPTURE_SCHEMA
     root = snap.repo.resolve()/LOCAL
     for name, policy in policies.items():
-        if policy.get('collector') != 'node' or paths is not None and not paths.intersection(policy['sources']):
+        if policy.get('collector') not in {'node','browser','python'} or paths is not None and not paths.intersection(policy['sources']):
             continue
         file = root/(name+'.json')
         if not re.fullmatch('[a-z0-9-]+', name) or not file.exists():
@@ -197,7 +197,7 @@ def replay_capture(snap, raw, pin, policies, parser):
     name = data['fixture']
     require(digest == sha(canonical(data)) and data.get('advisory') == 'ADVISORY_ONLY'
             and (data['commit'], data['tree']) == (snap.commit, snap.tree)
-            and name in policies and policies[name].get('collector') == 'node',
+            and name in policies and policies[name].get('collector') in {'node','browser','python'},
             'Smoke capture does not match the exact checkout')
     _, cells = capture_rows(raw, name, policies[name], pin)
     sensor = StatementUnits(verified_flow_parser(parser))
@@ -208,7 +208,7 @@ def replay_capture(snap, raw, pin, policies, parser):
                 (cell['draftIdentity'], cell['identityState']), 'Smoke capture cell identity mismatch')
         source = git(snap.repo, 'cat-file', 'blob', entry.oid)
         sensor.add(entry, source)
-        events[path] = replay_events(cell, source, 'node')
+        events[path] = replay_events(cell, source, data['collector'])
     for path, measurement in sensor.finish().items():
         cells[path]['observed'] = mapped(measurement, events[path])
         cells[path]['sites'] = measurement['sites']

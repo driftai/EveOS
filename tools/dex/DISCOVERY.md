@@ -109,3 +109,25 @@ omitting inconclusive 0–100% intervals and empty populations. Counts cover the
 whole selection before limiting output. Inspect `--json` for source revisions,
 fixture pins, statement ordinals, witnesses and conflicts. All results are
 advisory. No score, retirement decision or registry write is issued.
+
+### Focused execution capture
+
+Use the exact names and entry paths from `qualification_observations.json`.
+Keep `EVEOS_DEX_CAPTURE_DIR` unset for local observations. `--observe` uses
+the registered collector, including CPython tracing or the fixture's Playwright
+Chromium capture. Browser cases need the project's installed Playwright and
+Chromium. `--statement-points` adds exact debugger positions for a Node case
+using the pinned parser. This slower mode is for targeted follow-up when V8
+ranges miss sites. It accepts only exact source bytes and locations.
+
+```sh
+python -B tools/dex/qualification_capture.py emergency-storage-fallback tools/smoke/emergency_storage_fallback_smoke.js --statement-points
+python -B tools/dex/qualification_capture.py reader-recovery tools/smoke/world_book_reader_recovery_checks.py --observe
+python -B tools/dex/qualification_capture.py dashboard-card-links tools/smoke/dashboard_datapack_card_link_resolver_smoke.js --observe
+```
+
+These modes require unchanged registered inputs. They replace only the named
+fixture's local capture. The external qualification receipt path remains separate.
+Use `freshness` or `advisory-cell --analyzer-evidence` against that checkout
+and commit. Recollect after changing HEAD. A normal range-only run may observe
+fewer sites than a focused point capture. Neither proves a negative.
