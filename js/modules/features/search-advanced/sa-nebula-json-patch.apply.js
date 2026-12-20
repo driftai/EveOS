@@ -45,6 +45,10 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
         const oldCategoryName = normalizeCategoryName(parsed.categoryName);
         const nextCategoryName = normalizeCategoryName(validation.patch.changes.name || validation.patch.changes.categoryName);
         const workspaceId = normalizeWorkspaceId(parsed.workspaceId);
+        if (oldCategoryName === nextCategoryName) return { dataChanged: false, configChanged: false, libraryChanged: false, changed: 0 };
+
+        // Migrate legacy task flags while both links and folders still have their source keys.
+        window.EveBookmarkFolders?.renameCardTaskScope?.(workspaceId, oldCategoryName, nextCategoryName);
         const liveLinks = getLiveLinks();
         let changedLinks = 0;
 
@@ -60,19 +64,7 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
         window.EveBookmarkFolders?.renameCategoryScope?.(workspaceId, oldCategoryName, nextCategoryName);
         renameFolderScopeFallback(workspaceId, oldCategoryName, nextCategoryName);
         window.EveCategoryOrder?.renameCategory?.(workspaceId, oldCategoryName, nextCategoryName);
-        window.EveBookmarkFolders?.renameCardTaskScope?.(workspaceId, oldCategoryName, nextCategoryName);
-
-        const cfg = getConfig();
-        if (cfg.cardDescriptions && typeof cfg.cardDescriptions === 'object') {
-            const oldKey = getScopedKey(workspaceId, oldCategoryName);
-            const nextKey = getScopedKey(workspaceId, nextCategoryName);
-            if (Object.prototype.hasOwnProperty.call(cfg.cardDescriptions, oldKey)) {
-                if (!Object.prototype.hasOwnProperty.call(cfg.cardDescriptions, nextKey)) {
-                    cfg.cardDescriptions[nextKey] = cfg.cardDescriptions[oldKey];
-                }
-                delete cfg.cardDescriptions[oldKey];
-            }
-        }
+        transferCategoryScopedConfig(workspaceId, oldCategoryName, workspaceId, nextCategoryName);
 
         return { dataChanged: changedLinks > 0, configChanged: true, changed: changedLinks };
     }
@@ -266,6 +258,10 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
                 errors: validation.errors,
                 warnings: validation.warnings
             };
+        }
+
+        if (validation.op === 'rename-card' && typeof transferCategoryScopedConfig !== 'function') {
+            return { ok: false, applied: false, validation, errors: ['category_settings_unavailable'], warnings: validation.warnings };
         }
 
         const preview = previewPatch(patch);

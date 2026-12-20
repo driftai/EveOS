@@ -200,7 +200,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/ui/tab-nav-history.popover.js?v=a8e5ab04a61f",
     "js/modules/ui/tab-nav-history.routepeek.js?v=57530b643e5b",
     "js/modules/ui/tab-nav-history.js?v=f1c7f16f94e3",
-    "js/modules/core/categories.shared.js?v=3f20e27ee797",
+    "js/modules/core/categories.shared.js?v=d6800ad76b8f",
     "js/modules/core/categories.move.js?v=6b8d0a9e2478",
     "js/modules/core/card-launch-scope.js?v=7dd1f25fcdfb",
     "js/modules/core/categories.ui.js?v=7b888bba852e",

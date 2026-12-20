@@ -27,28 +27,6 @@ function setRenameLiveLinks(nextLinks) {
     return nextLinks;
 }
 
-function renameScopedCardSettings(workspaceId, oldName, name) {
-    const previous = workspaceId + '::' + oldName;
-    const next = workspaceId + '::' + name;
-    for (const key of ['smartCardWeights', 'customOrderEnabled']) {
-        const enabled = config[key];
-        if (!Array.isArray(enabled) || !enabled.includes(previous)) continue;
-        config[key] = enabled.filter(entry => entry !== previous);
-        if (!config[key].includes(next)) config[key].push(next);
-    }
-    for (const key of ['cardDescriptions', 'customOrderSort', 'customOrder']) {
-        const store = config[key];
-        if (!store || !Object.prototype.hasOwnProperty.call(store, previous)) continue;
-        if (!Object.prototype.hasOwnProperty.call(store, next)) {
-            store[next] = store[previous];
-        } else if (key === 'customOrder') {
-            // Renaming into an existing card merges links. Preserve its assigned numbers.
-            store[next] = { ...store[previous], ...store[next] };
-        }
-        delete store[previous];
-    }
-}
-
 window.confirmRename = function () {
     const source = document.getElementById('oldCatName');
     const o = source.value.trim();
@@ -58,7 +36,8 @@ window.confirmRename = function () {
     if (!workspaceId || !o) return;
     if (!name) return showToast("Name required", "warning");
     if (name !== o) {
-        if (typeof window.EveBookmarkFolders?.renameCategoryScope !== 'function'
+        if (typeof transferCategoryScopedConfig !== 'function'
+            || typeof window.EveBookmarkFolders?.renameCategoryScope !== 'function'
             || typeof window.EveBookmarkFolders?.renameCardTaskScope !== 'function'
             || typeof window.EveCategoryOrder?.renameCategory !== 'function') {
             return showToast('Category tools are unavailable. Nothing was renamed.', 'error');
@@ -75,7 +54,7 @@ window.confirmRename = function () {
         setRenameLiveLinks(liveLinks);
         window.EveBookmarkFolders.renameCategoryScope(workspaceId, o, name);
         window.EveCategoryOrder.renameCategory(workspaceId, o, name);
-        renameScopedCardSettings(workspaceId, o, name);
+        transferCategoryScopedConfig(workspaceId, o, workspaceId, name);
         saveConfig({
             source: 'category-rename-config',
             meta: { workspaceId: workspaceId, oldCategoryName: o, categoryName: name }

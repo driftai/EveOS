@@ -9,6 +9,7 @@ const LINK_MODULE_PATHS = [
     'js/modules/features/search-advanced/sa-nebula-json-link.js'
 ].map((relativePath) => path.join(REPO_ROOT, relativePath));
 const PATCH_MODULE_PATHS = [
+    'js/modules/core/categories.shared.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.shared.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.validate.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.apply.js',
@@ -155,12 +156,43 @@ function main() {
     const renamePreview = patchApi.previewPatch(renameCard);
     assert(renamePreview.summary.includes('Reading List -> Currently Reading'), `Unexpected preview: ${renamePreview.summary}`);
 
+    const cfg = context.window.config;
+    const oldKey = 'main::Reading List', newKey = 'main::Currently Reading', sibling = 'child::Reading List';
+    Object.assign(cfg, {
+        smartCardWeights: [oldKey, sibling], hideStatsScoped: [oldKey, sibling],
+        customOrder: { [oldKey]: { 'b-root': 17 }, [sibling]: { other: 4 } },
+        cardHeaderButtonsVisible: { [oldKey]: false }, trueValueEnabled: [oldKey],
+        folderBookmarkProgressiveReveal: { [oldKey + '::f_123']: 7 }
+    });
+    const snapshot = () => JSON.stringify([cfg, context.window.bookmarkFolders, context.window.links]);
+    const before = snapshot();
+    const same = patchApi.buildPatch('rename-card', cardLink, { name: 'Reading List' }, { source: 'smoke' });
+    const noChange = patchApi.applyPatch(same, { skipRender: true });
+    assert(noChange.ok && noChange.applied === false && noChange.changed === 0 && snapshot() === before,
+        'An unchanged card name must preserve folders, links and settings');
+    assert(!context.window.saveConfigCalls.length && !context.window.saveDataCalls.length, 'Unchanged name must not save');
+    const transfer = context.transferCategoryScopedConfig;
+    try {
+        context.transferCategoryScopedConfig = undefined;
+        assert(!patchApi.applyPatch(renameCard, { persist: false, skipRender: true }).ok && snapshot() === before,
+            'Unavailable settings transfer must not leave a partial rename');
+    } finally {
+        context.transferCategoryScopedConfig = transfer;
+    }
+
     const renameResult = patchApi.applyPatch(renameCard, { persist: false, skipRender: true });
     assert(renameResult.ok && renameResult.applied, `Card rename should apply: ${JSON.stringify(renameResult)}`);
     assert(renameResult.preview.summary.includes('Reading List -> Currently Reading'), 'Apply result should keep pre-mutation preview');
     assert(context.window.links.every((link) => link.category === 'Currently Reading'), 'Links should move to renamed card');
     assert(context.window.bookmarkFolders['main::Currently Reading'], 'Folder scope should move to renamed card');
     assert(!context.window.bookmarkFolders['main::Reading List'], 'Old folder scope should be removed');
+    for (const list of [cfg.smartCardWeights, cfg.hideStatsScoped]) {
+        assert(list.includes(newKey) && list.includes(sibling) && !list.includes(oldKey), 'Only source flags should move');
+    }
+    assert(cfg.customOrder[newKey]?.['b-root'] === 17 && !cfg.customOrder[oldKey] && cfg.customOrder[sibling].other === 4,
+        'Card numbering should follow its workspace');
+    assert(cfg.cardHeaderButtonsVisible[newKey] === false && cfg.trueValueEnabled.includes(newKey)
+        && cfg.folderBookmarkProgressiveReveal[newKey + '::f_123'] === 7, 'Nested and false-valued settings should move');
     assert(context.window.config.cardDescriptions['main::Currently Reading'] === 'Old card description.', 'Card description should move');
     assert(context.window.config.categoryOrderByWorkspace.main.includes('Currently Reading'), 'Category order should move');
 

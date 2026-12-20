@@ -26,6 +26,6 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/logic/link-form.related-urls.js?v=e8f679b2ed9e",
     "js/modules/modals/logic/link-form.modal.js?v=d6ed9af45929",
     "js/modules/modals/logic/link-form.js?v=51763a0da131",
-    "js/modules/modals/logic/category-rename.js?v=69373512f363",
+    "js/modules/modals/logic/category-rename.js?v=51374beedc36",
     "js/modules/modals/logic/workspace.js?v=11efdf6f3a59"
 ]);

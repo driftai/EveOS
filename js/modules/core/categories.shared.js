@@ -117,7 +117,7 @@ function transferCategoryScopedConfig(sourceWorkspaceId, sourceCategoryName, tar
         changed = moveScopedObjectConfig(cfg, storeName, sourceKey, targetKey, { preserveTargetPrimitive: true }) || changed;
     });
 
-    ['customOrderEnabled', 'trueValueEnabled', 'smartCardWeights'].forEach(function (storeName) {
+    ['customOrderEnabled', 'trueValueEnabled', 'smartCardWeights', 'hideStatsScoped'].forEach(function (storeName) {
         changed = moveScopedArrayConfig(cfg, storeName, sourceKey, targetKey) || changed;
     });
 

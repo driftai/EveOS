@@ -9,6 +9,7 @@ const LINK_MODULE_PATHS = [
     'js/modules/features/search-advanced/sa-nebula-json-link.js'
 ].map((relativePath) => path.join(REPO_ROOT, relativePath));
 const PATCH_MODULE_PATHS = [
+    'js/modules/core/categories.shared.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.shared.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.validate.js',
     'js/modules/features/search-advanced/sa-nebula-json-patch.apply.js',
@@ -174,6 +175,16 @@ function main() {
     assert(context.window.links[0].folderId === 'f_123', 'Bookmark folder should update');
 
     const movedLink = linkApi.createLink({ type: 'bookmark', workspaceId: 'main', categoryName: 'Reading', folderId: 'f_123', bookmarkId: 'b-root' });
+    context.window.config.smartCardWeights = ['main::Reading'];
+    const beforeRename = JSON.stringify([context.window.config, context.window.links, context.window.bookmarkFolders]);
+    const renameTx = patchApi.buildTransaction([
+        patchApi.buildPatch('rename-card', cardLink, { name: 'Renamed Reading' }, { source: 'smoke' }),
+        patchApi.buildPatch('set-bookmark-url', movedLink, { url: 'https://example.test/stale-card' }, { source: 'smoke' })
+    ]);
+    const reverted = patchApi.applyTransaction(renameTx, { persist: false, skipRender: true });
+    assert(!reverted.ok && reverted.rolledBack && JSON.stringify([context.window.config, context.window.links,
+        context.window.bookmarkFolders]) === beforeRename, 'Rollback must restore renamed card settings, links and folders');
+
     const rollbackTx = patchApi.buildTransaction([
         patchApi.buildPatch('set-bookmark-folder', movedLink, { folderId: '' }, { source: 'smoke' }),
         patchApi.buildPatch('set-bookmark-url', movedLink, { url: 'https://example.test/should-rollback' }, { source: 'smoke' })
