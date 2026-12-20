@@ -39,14 +39,15 @@ class SpotifyFallbackContractTests(unittest.TestCase):
         adapter = (ROOT / "js/modules/features/audioflix/audioflix.playlists.spotify.js").read_text(encoding="utf-8")
         import_ui = (ROOT / "js/modules/features/audioflix/audioflix.ui.playlist-import.js").read_text(encoding="utf-8")
 
-        self.assertIn("spotifyTrackId: text(source.spotifyTrackId, '')", schema)
-        self.assertIn("spotifyUri: text(source.spotifyUri, '')", schema)
+        self.assertIn("spotifyTrackId: identity.sourceMediaType === 'track' ? identity.sourceMediaId", schema)
+        self.assertIn("spotifyUri: identity.sourceMediaType === 'track' ? identity.sourceUri", schema)
         self.assertIn("isrc: text(source.isrc, '')", schema)
-        self.assertIn("const spotifyTrackId = text(entry.spotifyTrackId || entry.id)", adapter)
-        self.assertIn("spotifyUri: text(entry.spotifyUri || entry.uri", adapter)
+        self.assertIn("spotifyTrackId: mediaType === 'track' ? mediaId : ''", adapter)
+        self.assertIn("spotifyUri: mediaType === 'track' && mediaId ? `spotify:track:${mediaId}` : ''", adapter)
         self.assertIn("isrc: text(entry.isrc || entry.external_ids?.isrc || entry.externalIds?.isrc)", adapter)
-        self.assertIn('name="group" value="${folderValue}"', import_ui)
-        self.assertIn("if (group) group.value = target.value", import_ui)
+        self.assertIn('name="folder" value="${folderValue}"', import_ui)
+        self.assertIn('name="group" value="${groupValue}"', import_ui)
+        self.assertIn("Group is independent and defaults to the upstream playlist title", import_ui)
 
     def test_client_stays_under_first_party_line_cap(self):
         client_path = ROOT / "js/modules/features/audioflix/audioflix.spotify.fallback.js"

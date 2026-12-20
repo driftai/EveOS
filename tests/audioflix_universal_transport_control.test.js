@@ -134,19 +134,26 @@ test('universal volume routes through Audioflix and mirrors to provider host whe
     assert.equal(h.commands.at(-1).message.value, 25);
 });
 
-test('common Ended event advances a stuck queue across serialized id types', () => {
+test('common Ended advances a stuck queue across serialized id types after settlement', async () => {
     const h = harness({ browserOnly: false, provider: 'direct' });
-    h.windowListeners.get('eve:audioflix-playback')({ detail: { status: 'Ended', item: { id: 101 } } });
+    let settle;
+    const pending = new Promise(resolve => { settle = resolve; });
+    h.windowListeners.get('eve:audioflix-playback')({ detail: { status: 'Ended', item: { id: 101 }, settle: pending } });
 
-    assert.equal(h.calls.step, 0, 'normal Audioflix handler gets the first turn');
+    await new Promise(setImmediate);
+    h.runTimers();
+    assert.equal(h.calls.step, 0, 'recovery must wait for provider and normal-handler settlement');
+    settle();
+    await new Promise(setImmediate);
     h.runTimers();
     assert.equal(h.calls.step, 1);
     assert.equal(h.queue.currentIndex, 1);
 });
 
-test('repeat-one recovery restarts instead of advancing', () => {
+test('repeat-one recovery restarts instead of advancing', async () => {
     const h = harness({ repeatOne: true });
     h.windowListeners.get('eve:audioflix-playback')({ detail: { status: 'Ended', item: { id: '101' } } });
+    await new Promise(setImmediate);
     h.runTimers();
 
     assert.equal(h.calls.step, 0);
