@@ -1,6 +1,6 @@
 # Terrain Tuning Session — Findings
 
-## Current Best: v7 (`config-combined-v7.js`)
+## Best result in this tuning session: v7
 
 ### All Changes from Original Baseline
 
@@ -65,9 +65,16 @@ VALLEY_DEEPEN_FACTOR:    0.4 → 0.5     # deeper valley carving
 5. **Coastlines** slightly more complex
 6. **Peaks** more prominent and frequent
 
-## Saved Config Snapshots
+## Historical Config Snapshots
 
-All in `tuning/results/`:
+The runtime and terrain tuning harness use `js/terrain-config.js`. These
+experiments were full copies of the config, not runtime presets. Their exact
+source is retained at EveOS commit `f452070a47f1608e8af376e7add9bc2c24424c7c`
+in `tools/World-Book/tools/World-Portal/outer/orogen/tuning/results/`.
+Use `git show <commit>:<repo-relative-path>` to recover a snapshot for
+comparison or an isolated tuning run. The live configuration did not change.
+
+Archived snapshots:
 - `config-sharper-mountains.js` — fold freq + ridge + dissection only
 - `config-sharper-mtn-interior-contrast.js` — + interior contrast
 - `config-combined-v2.js` — + peak compress + less craton suppress
@@ -75,7 +82,8 @@ All in `tuning/results/`:
 - `config-combined-v4-ocean.js` — + deeper trenches/back-arcs
 - `config-combined-v5-warp.js` — + subtle warp boost
 - `config-combined-v6-full.js` — + edge preserve + ridge sharpen
-- `config-combined-v7.js` — + basin suppress + chaotic folds (**BEST**)
+- `config-combined-v7.js` — + basin suppress + chaotic folds (best in this session)
+- `config-combined-v8-glacial.js` — glacial erosion follow-up
 
 ## Key Learnings
 
