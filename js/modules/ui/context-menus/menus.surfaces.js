@@ -107,7 +107,7 @@ window.showCategoryContextMenu = function (e, name, workspaceId) {
         <div class="ctx-item" onclick="ctxCatCycleSortOrder()">${coSortLabel}</div>
         <div class="ctx-item" onclick="ctxCatToggleTrueValue()">${tvToggleLabel}</div>
         <div class="ctx-item" onclick="ctxCatSubScan()">&#128269; Sub-Scan (Duplicates)</div>
-        <div class="ctx-item" data-cat="${safeHtmlName}" onclick="deleteCategory(this.dataset.cat)" style="color:var(--danger)">&#128465; Delete</div>
+        <div class="ctx-item" data-cat="${safeHtmlName}" data-ws="${safeHtmlWs}" onclick="deleteCategory(this.dataset.cat, this.dataset.ws)" style="color:var(--danger)">&#128465; Delete</div>
     `;
 
     placeContextMenu(m, e);

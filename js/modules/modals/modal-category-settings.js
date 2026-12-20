@@ -92,10 +92,20 @@
 
 
 
+    // Modal templates can mount after a card is selected. Keep its target across DOM replacement.
+    let deleteTarget = null;
+    window.deleteCategoryFromSettings = function () {
+        if (!deleteTarget || deleteTarget.name !== window.currentCategoryCtx) return;
+        return window.deleteCategory(deleteTarget.name, deleteTarget.workspaceId);
+    };
+
     window.openCategorySettings = function (categoryName, activeTab = 'general', workspaceId = null) {
 
         window.currentCategoryCtx = categoryName;
         const resolvedWsId = String(workspaceId || window.eveState?.config?.activeWorkspace || (typeof config !== 'undefined' ? config?.activeWorkspace : 'main')).trim() || 'main';
+
+        deleteTarget = { name: categoryName, workspaceId: resolvedWsId };
+        if (!document.getElementById('categorySettingsModal') && typeof initModals === 'function') initModals();
 
         // Persist context for reload recovery
         try {
@@ -121,7 +131,6 @@
         const modal = document.getElementById('categorySettingsModal');
 
         if (modal) {
-
             modal.style.display = 'flex';
 
             const mapOverlay = document.getElementById('constellation-map-overlay');

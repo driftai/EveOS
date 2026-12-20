@@ -222,9 +222,66 @@ async function runSmoke(page) {
   };
 }
 
+async function checkMissingScopeGuard(page) {
+  await seedState(page, buildSeedPayload());
+  await page.evaluate(async () => {
+    const api = window.EveBookmarkFolders;
+    const order = window.EveCategoryOrder;
+    const original = [api.deleteCategoryScope, order.removeCategory, window.showConfirm];
+    const snapshot = () => JSON.stringify([window.links, window.eveState.bookmarkFolders,
+      window.config.categoryOrderByWorkspace]);
+    const before = snapshot();
+    try {
+      window.showConfirm = async () => true;
+      for (const [owner, method] of [[api, 'deleteCategoryScope'], [order, 'removeCategory']]) {
+        const saved = owner[method];
+        owner[method] = undefined;
+        if (owner[method] !== undefined) throw new Error('Scoped fixture was not disabled');
+        await window.deleteCategory('Alpha', 'child');
+        owner[method] = saved;
+        if (snapshot() !== before) throw new Error('Partial deletion without ' + method);
+      }
+    } finally {
+      [api.deleteCategoryScope, order.removeCategory, window.showConfirm] = original;
+    }
+  });
+}
+
+async function checkChildDelete(page, settings) {
+  await seedState(page, buildSeedPayload());
+  await page.evaluate(() => {
+    window.showCategoryContextMenu(new MouseEvent('contextmenu', { clientX: 90, clientY: 80 }), 'Alpha', 'child');
+  });
+  const menu = page.locator('#cat-context-menu');
+  if (settings) {
+    await menu.getByText('Search & Settings', { exact: false }).click({ timeout: 6000 });
+    await page.locator('#tab-btn-general').click({ timeout: 6000 });
+    // A later menu context must not retarget the already open dialog.
+    await page.evaluate(() => { window.ctxWsId = 'main'; });
+    await page.locator('#categorySettingsModal').getByRole('button', { name: /Delete Category/ }).tap({ timeout: 6000 });
+  } else {
+    await menu.locator('.ctx-item').filter({ hasText: /Delete$/ }).click({ timeout: 6000 });
+  }
+  await page.locator('#custom-modal-confirm').waitFor({ state: 'visible', timeout: 5000 });
+  if (settings) await page.keyboard.press('Enter');
+  else await page.locator('#custom-modal-confirm').click();
+  const state = await page.evaluate(() => ({
+    active: window.config.activeWorkspace,
+    ids: window.links.map(link => link.id),
+    folders: Object.keys(window.eveState.bookmarkFolders).sort(),
+    main: window.config.categoryOrderByWorkspace.main,
+    child: window.config.categoryOrderByWorkspace.child
+  }));
+  if (state.active !== 'main' || state.ids.join() !== 'main-alpha-1' ||
+      state.folders.join() !== 'main::Alpha' || !state.main.includes('Alpha') || state.child.includes('Alpha')) {
+    throw new Error('Child delete via ' + (settings ? 'settings' : 'menu') +
+      ' must preserve the active parent: ' + JSON.stringify(state));
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1600, height: 1000 } });
   const consoleErrors = [];
   const pageErrors = [];
 
@@ -238,6 +295,9 @@ async function main() {
   try {
     await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitForApp(page);
+    await checkMissingScopeGuard(page);
+    await checkChildDelete(page, false);
+    await checkChildDelete(page, true);
     await seedState(page, buildSeedPayload());
     const smoke = await runSmoke(page);
     console.log(JSON.stringify({

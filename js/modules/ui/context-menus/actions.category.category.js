@@ -94,9 +94,13 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
         });
     }
 
-    window.deleteCategory = async function (name) {
+    window.deleteCategory = async function (name, selectedWorkspace) {
         try {
-            const workspaceId = String(window.config?.activeWorkspace || window.ctxWsId || 'main').trim() || 'main';
+            // A parent dashboard can expose a child card with the same category name.
+            const workspaceId = arguments.length > 1
+                ? String(selectedWorkspace || '').trim()
+                : String(window.config?.activeWorkspace || window.ctxWsId || 'main').trim() || 'main';
+            if (!workspaceId || !String(name || '').trim()) return;
             if (window.EveDetachedDashboardCard?.isDetachedParkingCategory?.(name, workspaceId)) {
                 if (typeof showToast === 'function') {
                     showToast('Detached parking is managed from the map and cannot be deleted as a normal card.', 'info');
@@ -106,7 +110,13 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
                 return;
             }
 
-            if (!(await showConfirm('Delete Category?'))) return;
+            if (!(await showConfirm('Delete category "' + name + '" in workspace "' + workspaceId + '"?'))) return;
+
+            if (typeof window.EveBookmarkFolders?.deleteCategoryScope !== 'function'
+                || typeof window.EveCategoryOrder?.removeCategory !== 'function') {
+                showToast('Category tools are unavailable. Nothing was deleted.', 'error');
+                return;
+            }
 
             const removedIds = getScopedCategoryLinkIds(workspaceId, name);
             const nextLinks = getLiveLinks()
@@ -116,23 +126,13 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
                 ));
             setLiveLinks(nextLinks);
 
-            if (window.EveBookmarkFolders?.deleteCategoryScope) {
-                window.EveBookmarkFolders.deleteCategoryScope(workspaceId, name);
-            } else if (window.EveBookmarkFolders?.deleteCategoryEverywhere) {
-                window.EveBookmarkFolders.deleteCategoryEverywhere(name);
-            }
+            window.EveBookmarkFolders.deleteCategoryScope(workspaceId, name);
             if (window.EveLibrary?.ConnectionsAPI?.removeByLinkIds) {
                 window.EveLibrary.ConnectionsAPI.removeByLinkIds(removedIds, { immediate: true });
             } else if (window.EveLibrary?.ConnectionsAPI?.removeByLinkId) {
                 removedIds.forEach((id) => window.EveLibrary.ConnectionsAPI.removeByLinkId(id));
             }
-            if (window.EveCategoryOrder?.removeCategory) {
-                window.EveCategoryOrder.removeCategory(workspaceId, name);
-            } else if (window.EveCategoryOrder?.removeCategoryEverywhere) {
-                window.EveCategoryOrder.removeCategoryEverywhere(name);
-            } else if (window.config?.categoryOrder) {
-                window.config.categoryOrder = window.config.categoryOrder.filter((category) => category !== name);
-            }
+            window.EveCategoryOrder.removeCategory(workspaceId, name);
             if (typeof saveConfig === 'function') {
                 saveConfig({
                     source: 'category-delete-config',
