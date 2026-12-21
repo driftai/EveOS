@@ -1,48 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const http = require('http');
-const net = require('net');
 const { spawn } = require('child_process');
-const { chromium } = require('playwright');
+const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const LOG_FILE = path.join(os.tmpdir(), 'eve-folder-layer-browser-smoke.log');
 
 function logStep(message) {
     fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`);
-}
-
-function findFreePort() {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.on('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const address = server.address();
-            const port = Number(address && address.port);
-            server.close((error) => error ? reject(error) : resolve(port));
-        });
-    });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-        const ok = await new Promise((resolve) => {
-            const req = http.get(url, (res) => {
-                res.resume();
-                resolve(res.statusCode === 200);
-            });
-            req.on('error', () => resolve(false));
-            req.setTimeout(1000, () => {
-                req.destroy();
-                resolve(false);
-            });
-        });
-        if (ok) return;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    throw new Error(`Timed out waiting for ${url}`);
 }
 
 function buildSeedPayload() {
@@ -256,7 +222,7 @@ async function runBrowserSmoke(page, backupParent) {
 }
 
 async function main() {
-    const port = await findFreePort();
+    const port = await getFreePort();
     fs.writeFileSync(LOG_FILE, '');
     const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-folder-layer-store-'));
     const backupParent = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-folder-layer-backups-'));
