@@ -15,6 +15,7 @@ SOURCE_READ = re.compile(r'(?m)^\s*(?://[^\n]*\n|\*[^\n]*\n)|\bwindow\.([A-Za-z_
 
 
 NAMESPACE_EDGE = 'browser-namespace-value-candidate'
+TEST_ASSET_EDGE = 'test-node-path-candidate'
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
@@ -82,21 +83,23 @@ class RelationshipInputs:
         self.owners = defaultdict(set)
         self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
-        self.test_assets = {}
+        self.test_assets = defaultdict(set)
 
-    def observe(self, _cell, entry, profile, text, _roles):
+    def observe(self, _cell, entry, profile, text, _roles, *, runtime=True):
         path = entry.path
         suffix = PurePosixPath(path).suffix.lower()
+        if suffix in JS and profile['category'] == 'test-candidate':
+            for asset in written_test_assets(path, text):
+                if asset != path:
+                    self.test_assets[asset].add(path)
+        if not runtime:
+            return
         if suffix == '.html':
             self.pages[path] = (ScriptSources(text.splitlines()) if path == ENTRY_PAGE
                                 else PageScriptSources(path, text)).sources
         if path.startswith(CHUNK_LOADER.removesuffix('.js') + '.') or path in (
                 CHUNK_LOADER, ASSET_OWNER):
             self.manifest[path] = text.splitlines()
-        if suffix in JS and profile['category'] == 'test-candidate':
-            assets = written_test_assets(path, text)
-            if assets:
-                self.test_assets[path] = assets
         if suffix in JS and profile['category'] == 'source-candidate':
             writes = set(SOURCE_OWNER.findall(text))
             namespaces = set(NAMESPACE_OWNER.findall(text))
@@ -164,6 +167,9 @@ class RelationshipInputs:
                 additions.append(dict(source=nodes[source]['id'],target=nodes[target]['id'],kind=kind))
         return dict(graph, edges=graph['edges']+additions), {edge['kind'] for edge in additions}
 
+    def asset_tests(self, paths):
+        return {path: sorted(tests) for path, tests in self.test_assets.items() if path in paths}
+
     def project(self, graph, requested):
         nodes = {row['path']: row for row in graph['nodes']}
         declared = list(self.load_edges(nodes, requested))
@@ -182,8 +188,6 @@ class RelationshipInputs:
                      for source, target, kind in declared
                      if source in nodes and target in nodes
                      and (kind in DECLARATION_EDGES or nodes[target]['id'] not in boundaries))
-        test_assets = {path: sorted(assets & nodes.keys() & requested)
-                       for path, assets in self.test_assets.items() if assets & requested}
-        return dict(graph, testAssetCandidates=test_assets,
+        return dict(graph, testAssetCandidates=self.asset_tests(requested & nodes.keys()),
                     edges=[dict(source=source, target=target, kind=kind)
                            for source, target, kind in sorted(edges)])

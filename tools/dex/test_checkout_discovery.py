@@ -84,6 +84,23 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertEqual(self.lookup('find-capability', '--term', 'music manifest')['results'][0]['path'], 'codec.py')
         self.assertFalse(self.lookup('find-capability', '--term', 'uniquePrivateImplementation')['results'])
 
+    def test_advisory_cell_shares_static_test_asset_links_without_propagation(self):
+        consumer = 'tools/smoke/player_asset_smoke.js'
+        self.write(consumer, """const path = require('node:path');
+const ROOT = path.resolve(__dirname, '..', '..');
+const files = [
+    path.join(ROOT, 'player.js'),
+];
+""")
+        self.write('package.json', json.dumps({'scripts': {'smoke:player': f'node {consumer}'}}))
+        self.commit()
+        report = self.lookup('advisory-cell', '--key', 'player.js')
+        candidates = {row['path']: row for row in report['candidateTests']}
+        self.assertEqual(candidates[consumer]['relationships'], ['test-node-path-candidate'])
+        self.assertEqual(candidates[consumer]['registeredScripts'], ['smoke:player'])
+        self.assertNotIn(consumer, {row['path'] for row in report['consumers']})
+        self.assertEqual(report['qualification'], 'NOT_ASSESSED')
+
     def test_browser_smoke_reads_unique_runtime_global_without_owning_it(self):
         owner = 'category-actions.js'
         smoke = 'smoke/category-delete.js'

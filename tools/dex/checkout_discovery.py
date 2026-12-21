@@ -16,7 +16,7 @@ from awareness import build_graph
 from asset_discovery import watchfusion_bundle_advice
 from cell_review import require
 from interconnectivity import build, context_index, KINDS
-from impact_relationships import RelationshipInputs
+from impact_relationships import RelationshipInputs, TEST_ASSET_EDGE
 from ledger import seed
 from relationships import JS_EXPORT
 from role_obligations import SCRIPT, command_roles, explicit_targets
@@ -153,12 +153,11 @@ class CheckoutView:
         self.outgoing = defaultdict(list)
         self.group_membership = defaultdict(list)
         facts = {}
-        loads = RelationshipInputs() if operations else None
+        loads = RelationshipInputs()
         self.dependency_kinds = KINDS
 
         def observe(cid, entry, profile, text, roles):
-            if loads:
-                loads.observe(cid, entry, profile, text, roles)
+            loads.observe(cid, entry, profile, text, roles, runtime=bool(operations))
             suffix = PurePosixPath(entry.path).suffix.lower()
             python = python_shape(text) if suffix == '.py' and (queries or operations) else None
             if operations and profile['category'] in ('source-candidate','script-candidate','test-candidate'):
@@ -181,10 +180,10 @@ class CheckoutView:
                               truncated=bool(omitted), commands=[])
 
         graph = build_graph(repo, self.commit, draft, None, observe=observe)
-        if loads:
+        if operations:
             graph, extra_kinds = loads.include_loads(graph)
             self.dependency_kinds = KINDS | extra_kinds
-        self.graph = graph
+        self.graph, self.test_assets = graph, loads.asset_tests(ids)
         self.contexts, self.memberships, self.context_cells, _ = context_index(build(graph, edge_kinds=self.dependency_kinds))
         for node in graph['nodes']:
             cid = node['id']
@@ -256,7 +255,7 @@ class CheckoutView:
 
     def describe(self, cid, limit):
         row = self.rows[cid]
-        tests = defaultdict(set)
+        tests = defaultdict(set, ((test, {TEST_ASSET_EDGE}) for test in self.test_assets.get(row['path'], ())))
         for edge in self.incoming[cid]:
             source = self.rows[edge['source']]
             if source['category'] == 'test-candidate':
