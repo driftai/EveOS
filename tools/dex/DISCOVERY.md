@@ -159,8 +159,10 @@ Smoke receipts stay in each checkout's ignored data folder. `--export-observatio
 writes a revision-bound bundle of verified hits and effects; `--observations FILE` adds
 one on another machine. Files whose blob changed are skipped and stay UNKNOWN.
 
-## Retired cells (short tombstones)
-DEX tracks what is alive now. Git keeps the history. A retired cell leaves one entry in
-`retired_cells.json` (id, path, retiring commit, date, expiry, 90 days by default) so a
-recent removal can be traced or restored with `git show <retiredIn>^:<path>`. Delete
-entries once they expire; nothing should rely on them after that.
+## Living identity
+`python -B tools/dex/dex.py identity` derives every cell's ID from Git, so nothing is stored or
+reserved: the ID is uuid5 of the birth commit and path, edits and exact renames keep it, and a
+deleted cell leaves a tombstone for 90 days. Renames with edits are listed as suggestions; a
+person confirms one by adding it to `lineage_decisions.json`, the only identity file kept in the
+repository. `--out FILE` writes a draft ledger (never issued) that awareness and
+interconnectivity read, so relationships keep their IDs when files move. Git keeps the history.

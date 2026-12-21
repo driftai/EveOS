@@ -1,10 +1,11 @@
 """Subcommands that live outside dex.py, so adding one never edits the pinned CLI entry.
 
-Each module named here provides arguments(sub) to register its parser and cli(args) to run.
+Each module named here provides arguments(sub) to register its parser and cli(args) to run;
+COMMAND names its subcommand when that differs from the module name.
 """
 import importlib
 
-MODULES = ('find', 'freshness')
+MODULES = ('find', 'freshness', 'living_identity')
 
 
 def register(sub):
@@ -12,5 +13,5 @@ def register(sub):
     for name in MODULES:
         module = importlib.import_module(name)
         module.arguments(sub)
-        extensions[name] = module
+        extensions[getattr(module, 'COMMAND', name)] = module
     return extensions
