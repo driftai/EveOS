@@ -6,6 +6,65 @@ window.UnidexViewModules = window.UnidexViewModules || {};
         return value;
     }
 
+    function getIdentifierIds(link) {
+        if (typeof window.EveBookmarkIdentifiers?.getIdentifiersForLink === 'function') {
+            return window.EveBookmarkIdentifiers.getIdentifiersForLink(link);
+        }
+        return Array.isArray(link?.identifiers)
+            ? link.identifiers.map(function (id) { return String(id || '').trim(); }).filter(Boolean)
+            : [];
+    }
+
+    function buildIdentifierGroups(entries) {
+        const identifierApi = window.EveBookmarkIdentifiers || {};
+        const definitions = typeof identifierApi.getDefinitions === 'function'
+            ? identifierApi.getDefinitions()
+            : [];
+        const definitionGroups = (Array.isArray(definitions) ? definitions : []).map(function (definition) {
+            return {
+                id: String(definition?.id || '').trim(),
+                label: String(definition?.label || definition?.id || 'Identifier').trim(),
+                links: []
+            };
+        }).filter(function (group) {
+            return !!group.id;
+        });
+        const groupById = new Map(definitionGroups.map(function (group) {
+            return [group.id, group];
+        }));
+        const unidentifiedLinks = [];
+
+        (Array.isArray(entries) ? entries : []).forEach(function (link) {
+            const ids = getIdentifierIds(link);
+            if (!ids.length) {
+                unidentifiedLinks.push(link);
+                return;
+            }
+            ids.forEach(function (id) {
+                if (!groupById.has(id)) {
+                    const fallbackGroup = { id, label: id, links: [] };
+                    groupById.set(id, fallbackGroup);
+                    definitionGroups.push(fallbackGroup);
+                }
+                groupById.get(id).links.push(link);
+            });
+        });
+
+        const populatedGroups = definitionGroups.filter(function (group) {
+            return group.links.length > 0;
+        });
+        if (unidentifiedLinks.length) {
+            populatedGroups.push({
+                id: '__unidentified__',
+                label: 'No Identifier',
+                links: unidentifiedLinks
+            });
+        }
+        return populatedGroups;
+    }
+
+    window.UnidexViewModules.buildIdentifierGroups = buildIdentifierGroups;
+
     window.UnidexViewModules.createEntryBuilders = function createEntryBuilders(deps) {
         const encodeParam = deps?.encodeParam || identity;
         const escapeHtml = deps?.escapeHtml || identity;
@@ -48,61 +107,9 @@ window.UnidexViewModules = window.UnidexViewModules || {};
                 : (normalizedDensity === 'compact' ? 176 : 218);
             const gridCoverHeight = Math.max(128, Math.round(gridCoverBaseHeight * (isCompactViewport ? 0.86 : 1)));
 
-            function getIdentifierIds(link) {
-                if (typeof window.EveBookmarkIdentifiers?.getIdentifiersForLink === 'function') {
-                    return window.EveBookmarkIdentifiers.getIdentifiersForLink(link);
-                }
-                return Array.isArray(link?.identifiers)
-                    ? link.identifiers.map(function (id) { return String(id || '').trim(); }).filter(Boolean)
-                    : [];
-            }
-
             function buildIdentifierGroupedEntriesHtml(links) {
                 const identifierApi = window.EveBookmarkIdentifiers || {};
-                const definitions = typeof identifierApi.getDefinitions === 'function'
-                    ? identifierApi.getDefinitions()
-                    : [];
-                const definitionGroups = (Array.isArray(definitions) ? definitions : []).map(function (definition) {
-                    return {
-                        id: String(definition?.id || '').trim(),
-                        label: String(definition?.label || definition?.id || 'Identifier').trim(),
-                        links: []
-                    };
-                }).filter(function (group) {
-                    return !!group.id;
-                });
-                const groupById = new Map(definitionGroups.map(function (group) {
-                    return [group.id, group];
-                }));
-                const unidentifiedLinks = [];
-
-                (Array.isArray(links) ? links : []).forEach(function (link) {
-                    const ids = getIdentifierIds(link);
-                    if (!ids.length) {
-                        unidentifiedLinks.push(link);
-                        return;
-                    }
-                    ids.forEach(function (id) {
-                        if (!groupById.has(id)) {
-                            const fallbackGroup = { id, label: id, links: [] };
-                            groupById.set(id, fallbackGroup);
-                            definitionGroups.push(fallbackGroup);
-                        }
-                        groupById.get(id).links.push(link);
-                    });
-                });
-
-                const populatedGroups = definitionGroups.filter(function (group) {
-                    return group.links.length > 0;
-                });
-                if (unidentifiedLinks.length) {
-                    populatedGroups.push({
-                        id: '__unidentified__',
-                        label: 'No Identifier',
-                        links: unidentifiedLinks
-                    });
-                }
-
+                const populatedGroups = buildIdentifierGroups(links);
                 if (!populatedGroups.length) return renderEntryItems(links);
 
                 return populatedGroups.map(function (group) {

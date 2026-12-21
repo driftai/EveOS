@@ -177,6 +177,29 @@ assert(groupedHtml.includes('data-entity-link="eve://workspace/main/card/Alpha/f
 assert(groupedHtml.includes('openEntryJsonState'), 'Unidex entries should expose JSON State actions');
 assert(groupedHtml.includes('validateEntryJsonLink'), 'Unidex entries should expose entity-link validation actions');
 
+loadScript('js/modules/ui/dashboard/unidex-view.stages.renderers.progressive.js');
+const progressive = window.UnidexViewModules.createStageProgressiveEntryHelpers({
+  buildEntriesHtml: entryBuilders.buildEntriesHtml,
+  escapeHtml: (value) => String(value)
+});
+const mixed = Array.from({ length: 501 }, (_, idx) => ({
+  id: `mixed-${idx}`, title: `Mixed ${idx}`, url: 'https://example.com',
+  workspace: 'main', category: 'Alpha',
+  identifiers: idx === 0 ? ['reading', 'unknown-fixture'] : idx % 2 ? ['reading'] : []
+}));
+const options = { groupMode: 'identifiers' };
+const eager = entryBuilders.buildEntriesHtml(mixed, false, 'rows', options);
+const incremental = progressive.buildEntriesPayload(mixed, false, 'rows', options);
+const summarizeGroups = (html) => Array.from(html.matchAll(/data-identifier-id="([^"]+)"[\s\S]*?class="unidex-identifier-group-count">(\d+) bookmark/g),
+  ([, id, count]) => [id, Number(count)]);
+const expected = JSON.stringify([['reading', 251], ['unknown-fixture', 1], ['__unidentified__', 250]]);
+assert(incremental.progressive && incremental.totalCount === 502,
+  'Progressive groups should count both memberships for a multiply identified bookmark');
+assert(JSON.stringify(summarizeGroups(eager)) === expected && JSON.stringify(summarizeGroups(incremental.html)) === expected,
+  'Ordinary and progressive Unidex should keep the same known, unknown, and unmarked groups');
+assert(incremental.rows.filter((row) => row.link.id === 'mixed-0').map((row) => row.groupId).join(',') === 'reading,unknown-fixture',
+  'Progressive hydration must retain both placements of a multiply identified bookmark');
+
 console.log(JSON.stringify({
   ok: true,
   saveConfigCalls: global.saveConfigCalls,
