@@ -178,7 +178,7 @@ class WrittenEffectBindingTests(unittest.TestCase):
         a1 = dict(historical, **{ENTRY:'07f7468f73947be82e1819862d098dfdbe8cf641',
                                  RESOLVERS[0]:'384b9f574e155fd3424d7ee8e00e9b8eff01bad2'})
         a5 = dict(a1, **{MECHANISM:'5c98f6410ab0a7fb696dfef211424bb19ba7d0de'})
-        a6 = dict(a5, **{RESOLVERS[0]:'565fb34de45b84b5f22b5b6226ea094b362add81'})
+        a6 = dict(a5, **{RESOLVERS[0]:'8e44726118a73d39a5a30c91eb3c4585725a6ddc'})
         testcase = dict(a6, **{RESOLVERS[2]:'9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'})
         qualified = dict(a6, **{RESOLVERS[2]:'982ad2cc3bee77b9936de90f7cec8c4a9c222bcf'})
         reviewed = (historical,a1,a5,a6,testcase,qualified)

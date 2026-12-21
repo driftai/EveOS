@@ -6,6 +6,7 @@ each recorded outcome is appended to an ignored runtime log for reuse and cost m
 """
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -27,7 +28,10 @@ DEX = Path(__file__).resolve().with_name('dex.py')
 
 def arguments(sub):
     p = sub.add_parser('find', help='Advisory: what already exists for this need? Reuse, extend or create.')
-    p.add_argument('query', help='Plain description, such as "debounce a resize handler"')
+    p.add_argument('--semantic', action='store_true', help='Include parsed JavaScript operations')
+    p.add_argument('--like', metavar='PATH', help='Compare operations of a committed JavaScript file')
+    p.add_argument('--flow-parser', type=Path, help='Pinned Acorn file for operation search')
+    p.add_argument('query', nargs='?', help='Plain description, such as "debounce a resize handler"')
     p.add_argument('--repo', type=Path, help='Repository root (default: the current checkout)')
     p.add_argument('--limit', type=int, default=5)
     p.add_argument('--json', action='store_true', help='Print the summary as JSON')
@@ -117,9 +121,19 @@ def log(repo, record):
 
 def render(query, summary):
     lines = [f'dex find: "{query}" at {str(summary["commit"])[:8]} (advisory, never a gate)']
+    if 'operationCoverage' in summary:
+        lines.append('Static leads only. Behavioral equivalence remains unverified.')
+    if 'anchor' in summary:
+        for row in summary['rows']:
+            for match in row['overlap']:
+                lines.append(f"   {row['path']}  {operation_label(match['peer'])} (origin line {match['origin']['line']})")
+        lines.append(f"{summary['verdict']} | {summary['matches']} candidate files")
+        return '\n'.join(lines)
     for number, row in enumerate(summary['rows'], 1):
         detail = f'{row["role"]}, {row["consumers"]} consumers, {row["tests"]} tests'
         lines.append(f'{number}. {row["hint"]:<7} {row["path"]}  ({detail})')
+        for site in row.get('operations', []):
+            lines.append('           ' + operation_label(site))
         if row['missing']:
             lines.append(f'           missing: {", ".join(row["missing"])}')
     if summary['definitions']:
@@ -132,19 +146,90 @@ def render(query, summary):
     return '\n'.join(lines)
 
 
+def operation_search(repo, args):
+    from advisory_candidates import operation_peers
+    from advisory_source import SourceInventory
+    from checkout_discovery import CheckoutView
+    from js_measurement import verified_flow_parser
+    from snapshot import commit_coordinates, git
+
+    configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or git(
+        repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
+    if not configured:
+        raise ValueError('Operation search requires pinned Acorn via --flow-parser or eveos.dexFlowParser')
+    parser = verified_flow_parser(configured)
+    coverage = dict(parsed=0, unavailable=0, omittedSites=0)
+    with SourceInventory(parser) as sensor:
+        def observe(text, suffix, path):
+            report = sensor.javascript(text, suffix, path, operations=True)
+            if report['state'] != 'PARSED':
+                coverage['unavailable'] += 1
+                return {}
+            coverage['parsed'] += 1
+            coverage['omittedSites'] += report['omitted']
+            sites = report['sites']
+            tokens = []
+            for site in sites:
+                # Keep arbitrary identifiers and source strings out of the public evidence.
+                operand = site.pop('operand', '')
+                family = site.get('family', '')
+                tokens.append(words(' '.join([site['operation'], family, family.lower(), operand])))
+            return dict(operations=sites, operationTerms=tokens)
+        view = CheckoutView(repo, 'HEAD', queries=[args.query] if args.query else [], operations=observe)
+    if args.like:
+        path = Path(args.like).as_posix()
+        if path not in view.paths:
+            raise ValueError('Expected a tracked repository-relative path')
+        origin = view.paths[path]
+        rows, total = operation_peers(view, origin, args.limit)
+        summary = dict(commit=view.commit, anchor=view.locate(origin), rows=rows, matches=total,
+                       verdict='INVESTIGATE' if rows else 'UNKNOWN', definitions=[], terms=[])
+    else:
+        result = view.search(args.query, limit=max(10, args.limit * 3))
+        for row in result['results']:
+            row.update(view.describe(view.paths[row['path']], 1))
+        summary = summarize(result, [], args.limit)
+        for row in summary['rows']:
+            facts = view.rows[view.paths[row['path']]]['advisory']
+            matches = sorted(zip(facts.get('operations', ()), facts.get('operationTerms', ())),
+                             key=lambda pair:-len(pair[1].intersection(result['capabilityTerms'])))
+            row['operations'] = [site for site,terms in matches if terms.intersection(result['capabilityTerms'])][:args.limit]
+    if commit_coordinates(repo) != (view.commit, view.tree):
+        raise ValueError('HEAD changed during operation search')
+    summary.update(tree=view.tree, operationCoverage=coverage, semanticEquivalenceEstablished=False,
+                   evidence='STATIC_OPERATION_CANDIDATES', measurementCredit=False)
+    return summary
+
+
+def operation_label(site):
+    label = site['operation']
+    if 'bounds' in site:
+        label += ' ' + str(site['bounds'])
+    if 'family' in site:
+        label += ' ' + site['family']
+    return f"{label} at line {site['line']}"
+
+
 def cli(args):
     repo = repo_root(args.repo)
+    if bool(args.like) == bool(args.query) or args.like and args.record:
+        raise ValueError('Supply either a query or --like PATH')
+    if not 1 <= args.limit <= 100:
+        raise ValueError('Supply a limit between 1 and 100')
     if args.record:
         if not args.no_log:
             log(repo, dict(kind='outcome', query=args.query, outcome=args.record, path=args.path))
         print(f'DEX_FIND_RECORDED {args.record} {args.path or ""}'.rstrip())
         return
     started = time.monotonic()
-    result = search(repo, args.query, args.limit)
-    defs = definitions(repo, result.get('capabilityTerms') or result.get('terms', []),
-                       commit=result['commit'], preferred=[row['path'] for row in result['results']])
-    summary = summarize(result, defs, args.limit)
+    if args.semantic or args.like or args.flow_parser:
+        summary = operation_search(repo, args)
+    else:
+        result = search(repo, args.query, args.limit)
+        defs = definitions(repo, result.get('capabilityTerms') or result.get('terms', []),
+                           commit=result['commit'], preferred=[row['path'] for row in result['results']])
+        summary = summarize(result, defs, args.limit)
     if not args.no_log:
-        log(repo, dict(kind='query', query=args.query, head=summary['commit'], verdict=summary['verdict'],
+        log(repo, dict(kind='query', query=args.query or args.like, head=summary['commit'], verdict=summary['verdict'],
                        seconds=round(time.monotonic() - started, 2), top=[row['path'] for row in summary['rows']]))
-    print(json.dumps(summary, sort_keys=True) if args.json else render(args.query, summary))
+    print(json.dumps(summary, sort_keys=True) if args.json else render(args.query or args.like, summary))

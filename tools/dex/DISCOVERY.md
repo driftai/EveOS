@@ -195,3 +195,33 @@ reads the same commit as the graph, searches up to 16 matching lines per file an
 declarations without their bodies. Tests, documentation and incidental context are supporting
 leads for implementation queries. A reuse suggestion still needs a contract check.
 Record the decision with `find "WatchFusion runtime URL" --record extend --path FILE`.
+
+### Compare written operations
+
+Set `eveos.dexFlowParser` in local Git config or pass `--flow-parser PATH` for these modes.
+They require Node and the same verified Acorn 8.15.0 as the JS sensor. Tests use `DEX_TEST_PARSER`.
+Run from the repository root with Python 3.12.
+
+~~~sh
+python -B tools/dex/dex.py find "AudioFlix read JSON localStorage" --semantic --json
+python -B tools/dex/dex.py find --like js/modules/features/audioflix/audioflix.audio.url.js --limit 5
+~~~
+
+The first query adds parsed operations to normal capability ranking. The second compares a
+committed file to other files in its population, isolating test candidates. Look at both
+source positions and revisions. Each pair shows one representative per operation, preferring
+matching literal key hashes. `--limit` bounds files and the examples per file. A missing peer
+yields UNKNOWN. Discovery uses the existing source budget and at most 128 sites per parsed
+script. `operationCoverage` distinguishes parsed inputs, unavailable parses and omitted sites.
+
+- Single-expression returns preserve parameter positions, member names, operand order, literals
+  and free names. The comparison accepts 1–8 simple parameters and expressions of 6–96 nodes.
+- Nested Math.min and Math.max calls with ordered constant bounds show common numeric ranges.
+  At `762b06cc`, AudioFlix `audioflix.audio.js` line 401 and `audioflix.audio.url.js` line 326
+  both clamp volume to [0, 1]. The input `"bad"` gives zero in the former and NaN in the latter.
+- Direct browser storage calls distinguish local and session scope, JSON reads and JSON writes.
+  A shared operation can serve entirely different state. Dynamic keys cannot prove common state.
+
+These are static candidates. Receivers may be shadowed, fallback and side effects may differ,
+and the search cannot verify behavioral equivalence, ownership, extraction safety or freshness.
+For focused checks use `python -B -m unittest discover -s tools/dex -p test_find*.py -q`.

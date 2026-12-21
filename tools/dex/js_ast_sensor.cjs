@@ -5,7 +5,7 @@ const readline = require('node:readline');
 const fs = require('node:fs');
 const path = require('node:path');
 const flow = require('./flow_sensor.cjs');
-const {createCallableCollector} = require('./js_callable_analysis.cjs');
+const {createCallableCollector,operationSites} = require('./js_callable_analysis.cjs');
 const MIN = 30, MAX = 100000;
 const PROTOCOL_TAG = /^(?:[a-z]+(?:_[a-z]+){2,}|[A-Z]+(?:_[A-Z]+){2,})$/;
 const DEPRECATION = /^\s*\*?\s*(?:@deprecated\b|deprecated:\s+moved to [a-z_$][\w$]*(?:\.[a-z_$][\w$]*)+\s*\.?\s*$)/i;
@@ -316,7 +316,7 @@ function browserMutation(node, sourceUsesObjectStore) {
 // Advisory-only callable leads. This deliberately small lexical subset is not
 // a scope resolver, purity proof, or safe-extraction contract. Explicit local
 // receivers are retained in the shape; ambient built-ins remain unverified.
-function analyze(parser, source, extension, inventory = false) {
+function analyze(parser, source, extension, inventory = false, operations = false) {
     if (!source.trim()) return { state: 'EMPTY_NOT_MEASURED', units: [] };
     try {
         const deprecationLines = new Set();
@@ -332,6 +332,7 @@ function analyze(parser, source, extension, inventory = false) {
         } : undefined);
         if (!tree) throw new Error('parse');
         size(tree);
+        if (operations) return operationSites(tree,{children,nameOf,digest,stable,browserMutation});
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false, enclosingUnit: null }];
         const callable = inventory ? createCallableCollector({children,digest,stable,minimum:MIN},source) : null;
         const protocolTags = new Map(), storageWrites = [], globalBooleanSignals = [];
@@ -430,7 +431,7 @@ function main() {
     rl.on('line', line => {
         try {
             const row = JSON.parse(line);
-            const result = analyze(parser, row.source, row.extension, row.inventory === true);
+            const result = analyze(parser, row.source, row.extension, row.inventory === true, row.operations === true);
             process.stdout.write(JSON.stringify(flow.bindResponse(row,line,result)) + '\n');
         } catch (_) { process.exitCode = 1; rl.close(); }
     });

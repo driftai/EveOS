@@ -349,10 +349,11 @@ class SourceInventory:
                 self.worker.stdin.close()
                 self.worker.stdout.close()
 
-    def javascript(self,text,suffix,path):
+    def javascript(self,text,suffix,path, *, operations=False):
         if self.worker is None:
             return dict(state='PARSE_NOT_REQUESTED',units=[])
-        request=canonical(dict(source=text,extension=suffix,inventory=True,boundSourcePath=path))
+        request=canonical(dict(source=text,extension=suffix,boundSourcePath=path,
+                               **({'operations':True} if operations else {'inventory':True})))
         self.worker.stdin.write(request);self.worker.stdin.flush()
         raw = self.worker.stdout.readline()
         require(bool(raw),'Missing advisory JavaScript parser response')

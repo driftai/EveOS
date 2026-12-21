@@ -165,3 +165,35 @@ CANDIDATE_GROUP_CLAUSES = {
     'multiple-state-writers':'fragmentation', 'competing-global-owners':'fragmentation',
     'shared-api-literal':'contract-divergence', 'boolean-signal-contract':'contract-divergence',
 }
+
+
+# Operation peers are bounded suggestions, independent of measured scorecard clauses.
+def operation_key(site):
+    return (site['operation'], site.get('family'), tuple(site.get('bounds', ())), site.get('signature'))
+
+
+def operation_peers(view, origin, limit):
+    """Match named parameter flow, fixed intervals and codec/storage direction."""
+    row = view.rows[origin]
+    anchors = defaultdict(list)
+    for site in row['advisory'].get('operations', ()):
+        anchors[operation_key(site)].append(site)
+    peers = []
+    for cid, other in view.rows.items():
+        if cid == origin or (row['category']=='test-candidate') != (other['category']=='test-candidate'):
+            continue
+        matches = {}
+        for site in other['advisory'].get('operations', ()):
+            key = operation_key(site)
+            if key not in anchors:
+                continue
+            anchor = next((a for a in anchors[key] if a.get('keySha256') == site.get('keySha256')), anchors[key][0])
+            same_key = bool(site.get('keySha256') and anchor.get('keySha256') == site['keySha256'])
+            if key not in matches or same_key and not matches[key]['sameLiteralKey']:
+                matches[key] = dict(operation=site['operation'],origin=anchor,peer=site,sameLiteralKey=same_key)
+        if matches:
+            ordered = sorted(matches.values(),key=lambda m:(not m['sameLiteralKey'],m['peer']['line']))
+            peers.append(dict(**view.locate(cid),overlap=ordered[:limit],matchCount=len(matches),
+                              sharedKeys=sum(m['sameLiteralKey'] for m in ordered)))
+    peers.sort(key=lambda p:(-p['sharedKeys'],-p['matchCount'],p['path']))
+    return peers[:limit], len(peers)

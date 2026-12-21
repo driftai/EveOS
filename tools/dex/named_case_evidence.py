@@ -350,7 +350,7 @@ _WRITTEN_EFFECT_A5_PINS = dict(_WRITTEN_EFFECT_A1_PINS, **{
     _WRITTEN_EFFECT_MECHANISM: '5c98f6410ab0a7fb696dfef211424bb19ba7d0de'})
 # A6 binds JavaScript responses; the exact Python assertion resolver is unchanged.
 _WRITTEN_EFFECT_A6_PINS = dict(_WRITTEN_EFFECT_A5_PINS, **{
-    'tools/dex/advisory_source.py': '565fb34de45b84b5f22b5b6226ea094b362add81'})
+    'tools/dex/advisory_source.py': '8e44726118a73d39a5a30c91eb3c4585725a6ddc'})
 # Direct TestCase recognition preserves the two exact A6 written effects only.
 _WRITTEN_EFFECT_TESTCASE_PINS = dict(_WRITTEN_EFFECT_A6_PINS, **{'tools/dex/relationships.py':'9b83c1b12be90bae08fcc0b306afe75e4e9d73d2'})
 _QUALIFIED_BASE_PINS = dict(_WRITTEN_EFFECT_A6_PINS, **{'tools/dex/relationships.py':'982ad2cc3bee77b9936de90f7cec8c4a9c222bcf'})

@@ -167,4 +167,116 @@ function createCallableCollector({children,digest,stable,minimum:MIN}, source) {
     }
     return {note,collect,finish};
 }
-module.exports = {createCallableCollector};
+
+// A named, single-result calculation can be written as an arrow or a return.
+// Preserve operand order, arity, property names, ambient bindings and literals.
+// Never substitute through a nested scope or treat a property name as a parameter.
+function returnPattern(node, parent, digest, stable) {
+    if (node.async || node.generator || !node.params.length || node.params.length > 8 ||
+        (!node.id && !['VariableDeclarator','AssignmentExpression','Property'].includes(parent?.type))) return null;
+    const params = node.params.map(p => p.type === 'Identifier' ? p.name : null);
+    if (params.includes(null) || new Set(params).size !== params.length) return null;
+    let expression = node.body;
+    if (expression.type === 'BlockStatement') {
+        if (expression.body.length !== 1 || expression.body[0].type !== 'ReturnStatement') return null;
+        expression = expression.body[0].argument;
+    }
+    let count = 0, referenced = false;
+    function encode(n) {
+        if (!n || ++count > 96 || n.optional) throw new RangeError();
+        switch (n.type) {
+        case 'Identifier': {
+            const index = params.indexOf(n.name);
+            if (index === -1) return ['ambient', n.name];
+            referenced = true;
+            return ['arg', index];
+        }
+        case 'Literal': return ['literal', n];
+        case 'MemberExpression':
+            if (n.computed) return ['index', encode(n.object), encode(n.property)];
+            if (n.property.type === 'Identifier') return ['member', encode(n.object), n.property.name];
+            break;
+        case 'CallExpression': return ['call', encode(n.callee), n.arguments.map(encode)];
+        case 'UnaryExpression':
+            if (n.operator !== 'delete') return ['unary', n.operator, encode(n.argument)];
+            break;
+        case 'BinaryExpression': case 'LogicalExpression': return [n.operator, encode(n.left), encode(n.right)];
+        case 'ConditionalExpression': return ['conditional', encode(n.test), encode(n.consequent), encode(n.alternate)];
+        }
+        throw new RangeError();
+    }
+    try {
+        const result = encode(expression);
+        return referenced && count >= 6 ? digest(stable([params.length, result])) : null;
+    } catch (err) {
+        if (err instanceof RangeError) return null;
+        throw err;
+    }
+}
+
+function clampShape(call, nameOf) {
+    const outer = nameOf(call.callee);
+    if (!['Math.max','Math.min'].includes(outer) || call.arguments.length !== 2) return null;
+    const split = args => {
+        const index = args.findIndex(a => a.type === 'Literal' && Number.isFinite(a.value));
+        return index < 0 ? [] : [args[index].value, args[1-index]];
+    };
+    const [first, inner] = split(call.arguments);
+    const lowerFirst = outer === 'Math.max';
+    if (inner?.type !== 'CallExpression' || inner.arguments.length !== 2 ||
+        nameOf(inner.callee) !== (lowerFirst ? 'Math.min' : 'Math.max')) return null;
+    const [second, value] = split(inner.arguments);
+    const bounds = lowerFirst ? [first, second] : [second, first];
+    if (!value || ['Literal','SpreadElement'].includes(value.type) || bounds[0] >= bounds[1]) return null;
+    const input = [];
+    let term = value;
+    for (let i=0; i<4; i++) {
+        if (term.type === 'LogicalExpression') {
+            input.push(term.operator);
+            term = term.left;
+        } else if (term.type === 'CallExpression' && nameOf(term.callee) === 'Number' && term.arguments.length === 1) {
+            input.push('Number');
+            term = term.arguments[0];
+        } else break;
+    }
+    return {operation:'numeric-clamp', bounds, input, operand:nameOf(term)};
+}
+
+function operationSites(tree, {children,nameOf,digest,stable,browserMutation}) {
+    const sites = [], stack = [[tree,null]];
+    let omitted = 0;
+    function add(node, facts) {
+        if (sites.length >= 128) { omitted++; return; }
+        sites.push({...facts,line:node.loc.start.line,column:node.loc.start.column});
+    }
+    while (stack.length) {
+        const [node,parent] = stack.pop();
+        for (const [, child] of children(node).reverse()) stack.push([child,node]);
+        if (['FunctionDeclaration','ArrowFunctionExpression','FunctionExpression'].includes(node.type)) {
+            const signature = returnPattern(node, parent, digest, stable);
+            if (signature) add(node,{operation:'parameterized-return',signature});
+        }
+        if (node.type !== 'CallExpression') continue;
+        const clamp = clampShape(node,nameOf);
+        if (clamp) add(node,clamp);
+        const mutation = browserMutation(node,false);
+        if (mutation && ['localStorage','sessionStorage'].includes(mutation.family) && mutation.operation !== 'computed-call') {
+            const data = node.arguments[1];
+            const json = mutation.operation === 'setItem' && data?.type === 'CallExpression' &&
+                nameOf(data.callee) === 'JSON.stringify';
+            add(node,{...mutation,operation:json ? 'write-json' : mutation.operation});
+        }
+        if (nameOf(node.callee) !== 'JSON.parse') continue;
+        const arg = node.arguments[0];
+        const read = arg?.type === 'LogicalExpression' && ['||','??'].includes(arg.operator) ? arg.left : arg;
+        if (read?.type !== 'CallExpression') continue;
+        const family = nameOf(read.callee).replace(/^(window|globalThis)\./,'');
+        if (!['localStorage.getItem','sessionStorage.getItem'].includes(family)) continue;
+        const key = read.arguments[0];
+        add(node,{operation:'read-json',family:family.split('.')[0],fallback:read===arg ? null : arg.operator,
+            keySha256:key?.type==='Literal' && typeof key.value==='string' ? digest(key.value) : null});
+    }
+    return {state:'PARSED', sites, omitted};
+}
+
+module.exports = {createCallableCollector,operationSites};

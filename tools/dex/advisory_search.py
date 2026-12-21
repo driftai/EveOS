@@ -17,8 +17,8 @@ VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','
             'documents':'document','queues':'queue','tests':'test','routes':'route','loop':'repeat',
             'bridge':'route','retention':'retain','recursive':'nested',
             'replacement':'replace','replaced':'replace','replaces':'replace','replacing':'replace'}
-WEIGHTS = {'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal':5,'context':1,'location':1}
-PRIMARY = frozenset({'symbol','command','api','documentation','file','signal'})
+WEIGHTS = {'operation':14,'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal':5,'context':1,'location':1}
+PRIMARY = frozenset({'operation','symbol','command','api','documentation','file','signal'})
 
 
 # Exact named readers of maintained repository path lists. These owners test
@@ -181,6 +181,8 @@ def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
         return 'owner-candidate', [*hints,'declared-state-write-and-matching-capability']
     if ('symbol' in primary or 'command' in primary) and incoming:
         return 'owner-candidate', [*hints,'matching-definition-or-command-with-candidate-consumers']
+    if 'operation' in primary:
+        return 'implementation-candidate', [*hints,'parsed-operation-candidate']
     if primary & {'symbol','command','api'}:
         return 'implementation-candidate', [*hints,'matching-definition-command-or-api']
     if outgoing:
@@ -248,6 +250,8 @@ def rank(view, query, subset, prefix, limit, *, mentions=None):
                  'signal':set().union(*tags[cid].values()),
                  'context':terms(' '.join(view.contexts[key]['label'] for key in view.memberships[cid])),
                  'file':terms(path.rsplit('/',1)[-1].rsplit('.',1)[0]), 'location':terms(path)}
+        if facts.get('operationTerms'):
+            lexical['operation'] = set().union(*facts['operationTerms'])
         matched={key:found for key,words in lexical.items() if (found:=words&query_terms)}
         contracts = [(contract, terms(contract['fixture']) & capability_words)
                      for contract in facts.get('nativeContracts', ())]
@@ -282,6 +286,10 @@ def rank(view, query, subset, prefix, limit, *, mentions=None):
             elif query_terms <= set(matched.get('symbol',())) and any(
                     query_terms<=terms(symbol['name']) for symbol in facts.get('symbols',())):
                 points+=28
+        if intent=='capability' and 'operation' in content:
+            sites = view.rows[cid]['advisory']['operationTerms']
+            if any(capability_words <= observed for observed in sites):
+                points += 35
         role_bonus={'owner-candidate':4,'implementation-candidate':2,'delegating-candidate':1,
                     'consumer-candidate':0,'test':-24,'documentation':-16}.get(relation,0)
         if relation==intent:

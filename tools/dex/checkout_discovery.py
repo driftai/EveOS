@@ -140,7 +140,7 @@ class CheckoutView:
         self.mentions.select(query)
         return rank(self, query, subset, prefix, limit, mentions=self.mentions)
 
-    def __init__(self, repo, ref, *, queries=()):
+    def __init__(self, repo, ref, *, queries=(), operations=None):
         self.mentions = SourceMentions(queries)
         self.commit, self.tree, entries = snapshot(repo, ref)
         # Internal graph keys only. Never mint, persist or expose ledger identities.
@@ -154,9 +154,12 @@ class CheckoutView:
         facts = {}
 
         def observe(cid, entry, profile, text, roles):
+            suffix = PurePosixPath(entry.path).suffix.lower()
+            if operations and profile['category'] in ('source-candidate','script-candidate','test-candidate'):
+                if suffix in ('.js','.mjs','.cjs'):
+                    facts[cid] = operations(text, suffix, entry.path)
             if not queries:
                 return
-            suffix = PurePosixPath(entry.path).suffix.lower()
             self.mentions.observe(cid, profile['category'], suffix, text)
             routes, headings, omitted = textual_facets(text, suffix)
             symbols = []
@@ -166,7 +169,7 @@ class CheckoutView:
             elif suffix in ('.js', '.mjs', '.cjs'):
                 symbols, extra = script_symbols(text)
                 omitted += extra
-            facts[cid] = dict(apiLiterals=routes, headings=headings, symbols=symbols,
+            facts.setdefault(cid, {}).update(apiLiterals=routes, headings=headings, symbols=symbols,
                               truncated=bool(omitted), commands=[])
 
         graph = build_graph(repo, self.commit, draft, None, observe=observe)
