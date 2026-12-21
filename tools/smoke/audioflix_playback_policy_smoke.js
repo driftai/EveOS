@@ -202,4 +202,42 @@ policyUi.handleAction({ dataset: {
 } }, 'reset-playback-policy', { rerenderModal() { rerenders += 1; } });
 equal(configuredState.music[0].playbackPolicy, undefined, 'song UI reset removes stored override');
 
-console.log(`audioflix playback policy: ${checks}/${checks} checks passed`);
+async function checkVoiceMonitorGain() {
+    const gains = [];
+    const state = {
+        geminiVoicePortEnabled: true,
+        preferredSinkId: 'virtual-cable-fixture',
+        geminiVoiceMonitorSinkId: 'speaker-fixture'
+    };
+    window.EveAudioflixState.ensure = () => state;
+    window.AudioContext = class {
+        currentTime = 0;
+        destination = {};
+        createBufferSource() { return { connect() {}, start() {} }; }
+        createGain() {
+            const node = { gain: { value: -1 }, connect() {} };
+            gains.push(node.gain);
+            return node;
+        }
+    };
+    window.dispatchEvent = () => {};
+    window.addEventListener = () => {};
+    window.base64ToArrayBuffer = () => new ArrayBuffer(4);
+    window.createAudioBufferFromPCM = () => ({ duration: 0.25 });
+    context.CustomEvent = class {};
+    const file = 'js/modules/features/audioflix/audioflix.gemini.js';
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
+    const gemini = window.EveAudioflixGemini;
+    equal(await gemini.applyVoiceSink({ setSinkId: async () => {} }), true, 'voice routing armed in fixture');
+    for (const [volume, expected] of [[0, 0], ['0', 0], [0.25, 0.25], [undefined, 0.75], ['invalid', 0.75], [-1, 0], [2, 1]]) {
+        state.geminiVoiceMonitorVolume = volume;
+        equal(await gemini.mirrorAudioChunk('AQIDBA=='), true, 'monitor buffer scheduled');
+        equal(gains.at(-1).value, expected, 'voice monitor gain for ' + String(volume));
+    }
+}
+checkVoiceMonitorGain().then(() => {
+    console.log(`audioflix playback policy: ${checks}/${checks} checks passed`);
+}).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

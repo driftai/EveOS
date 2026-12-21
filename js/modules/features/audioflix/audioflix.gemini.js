@@ -69,7 +69,7 @@ window.EveAudioflixGemini = window.EveAudioflixGemini || {};
 
         const source = context.createBufferSource();
         const gain = context.createGain();
-        gain.gain.value = Math.max(0, Math.min(1, Number(state.geminiVoiceMonitorVolume ?? 0.75) || 0.75));
+        gain.gain.value = window.EveAudioflixStateSchema.normalizeVolume(state.geminiVoiceMonitorVolume, 0.75);
         source.buffer = buffer;
         source.connect(gain);
         gain.connect(context.destination);
