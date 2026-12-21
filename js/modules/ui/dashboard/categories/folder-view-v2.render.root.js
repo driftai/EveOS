@@ -2,7 +2,7 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
 
 (function () {
     const shared = window.EveFolderViewV2._shared || {};
-    const { escapeCardHtml, escapeCardJs, getBookmarkPreviewVisual } = shared;
+    const { escapeCardHtml, escapeCardJs } = shared;
 
     window.EveFolderViewV2.toggleFolderHatch = window.EveFolderViewV2.toggleFolderHatch || function (event, workspaceId, categoryName, folderId) {
         if (event) {
@@ -56,25 +56,7 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
         let html = toolbarHtml + `<div class="v2-folder-root-container card-folder-view-content" style="padding: 0 10px 10px;" ${dropTargetAttr}>`;
 
         if (topLevelFolders.length > 0) {
-            const { getTotalNestedCount, getFolderPreviewLinks } = window.EveFolderViewV2._navigation;
-            function buildHatchBookmarkSlides(sourceLinks, options = {}) {
-                const links = (Array.isArray(sourceLinks) ? sourceLinks : []).slice(0, Number(options.limit || 3) || 3);
-                if (!links.length) return '';
-                const totalSlides = links.length;
-                const nestedClass = options.nested ? ' hatch-bookmark-slide-nested' : '';
-                return '<div class="hatch-bookmarks' + (options.nested ? ' hatch-bookmarks-nested' : '') + '">' + links.map((link, idx) => {
-                    const title = link.title || 'Untitled';
-                    const animationClass = (totalSlides === 1) ? 'slide-single' : (totalSlides === 2 ? `slide-2-total-${idx + 1}` : `slide-3-total-${idx + 1}`);
-                    const jsLinkIdLiteral = `'${String(link.id || '').replace(/'/g, "\\'")}'`;
-                    const hoverHandlers = `onmouseenter="if(typeof showBookmarkCoverHover==='function') showBookmarkCoverHover(event, ${jsLinkIdLiteral})" onmousemove="if(typeof moveBookmarkCoverHover==='function') moveBookmarkCoverHover(event)" onmouseleave="if(typeof hideBookmarkCoverHover==='function') hideBookmarkCoverHover()"`;
-                    const clickHandlers = `onclick="event.stopPropagation(); return (typeof openBookmarkFromDashboard==='function') ? openBookmarkFromDashboard(event, ${jsLinkIdLiteral}) : true;" oncontextmenu="event.stopPropagation(); if(typeof showLinkContextMenu==='function') showLinkContextMenu(event, ${jsLinkIdLiteral})"`;
-                    return `<a href="${escapeCardHtml(link.url)}" class="hatch-bookmark-slide${nestedClass} ${animationClass}" ${hoverHandlers} ${clickHandlers} style="cursor: pointer; display: block; text-decoration: none;">
-                        ${getBookmarkPreviewVisual(link)}
-                        <div class="hatch-bookmark-title">${escapeCardHtml(title)}</div>
-                    </a>`;
-                }).join('') + '</div>';
-            }
-
+            const { getTotalNestedCount, getFolderPreviewLinks, buildHatchBookmarkSlides } = window.EveFolderViewV2._navigation;
             function buildNestedSubfolderPreview(folder, depth) {
                 if (!folder || depth > 3) return '';
                 const folderId = folder.id;
