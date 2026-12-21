@@ -132,6 +132,28 @@
         };
     }
 
+    function buildSectionTaskStats(sectionLinks, workspaceId, categoryName) {
+        const folderApi = window.EveBookmarkFolders;
+        const taskMode = typeof folderApi?.isCardTaskEnabled === 'function'
+            ? !!folderApi.isCardTaskEnabled(workspaceId, categoryName)
+            : !(window.eveState?.config?.hideStats || []).includes(categoryName);
+        if (!taskMode || !sectionLinks.length) return '';
+
+        let pending = 0;
+        let done = 0;
+        for (const link of sectionLinks) {
+            if (typeof folderApi?.isTaskEnabledForLink === 'function' && !folderApi.isTaskEnabledForLink(link)) continue;
+            if (link.done) done++;
+            else pending++;
+        }
+        if (!pending && !done) return '';
+
+        return '<div class="bookmark-folder-section-stats">'
+            + '<span class="section-stat-pending">Pending: ' + pending + '</span>'
+            + '<span class="section-stat-done">Done: ' + done + '</span>'
+            + '</div>';
+    }
+
     function buildFreshRootContentHtml(workspaceId, categoryName) {
         const folderApi = window.EveBookmarkFolders;
         if (!folderApi?.buildFolderView || typeof window.EveFolderViewV2.renderRootGrid !== 'function') return '';
@@ -159,6 +181,7 @@
         findCategoryCard,
         getCategoryLinks,
         buildRootLinkRenderer,
+        buildSectionTaskStats,
         buildFreshRootContentHtml
     });
 })();

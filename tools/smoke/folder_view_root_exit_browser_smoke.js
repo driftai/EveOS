@@ -54,6 +54,14 @@ async function main() {
                 return !!document.querySelector(`.v2-folder-root-container li[data-link-id="${CSS.escape(String(linkId))}"]`);
             }
 
+            function checkSectionStats(scope, pending, done) {
+                const stats = document.querySelector(scope + ' .bookmark-folder-section-stats');
+                if (stats?.querySelector('.section-stat-pending')?.textContent !== 'Pending: ' + pending
+                    || stats?.querySelector('.section-stat-done')?.textContent !== 'Done: ' + done) {
+                    throw new Error('Unexpected task totals in ' + scope + ': ' + stats?.textContent);
+                }
+            }
+
             const seededLinks = [
                 {
                     id: 'root-1',
@@ -68,7 +76,8 @@ async function main() {
                     url: 'https://example.com/folder',
                     workspace: 'main',
                     category: 'Reading',
-                    folderId: 'f-parent'
+                    folderId: 'f-parent',
+                    done: true
                 }
             ];
             const seededConfig = Object.assign({}, window.config || {}, {
@@ -77,6 +86,8 @@ async function main() {
                 viewMode: 'grid',
                 categoryOrder: ['Reading'],
                 hiddenCategories: [],
+                hideStats: [],
+                hideStatsScoped: [],
                 collapsedCategories: [],
                 cardFolderViewModes: { 'main::Reading': true },
                 activeManhwaFolders: {},
@@ -115,12 +126,14 @@ async function main() {
                 && hasText('.folder-tile-title', 'Folder A')
                 && hasText('.folder-tile-title', '[ System Views ]')
             ), 6000, 'root bookmark and folder tile');
+            checkSectionStats('.v2-folder-root-container', 1, 0);
 
             window.EveFolderViewV2.enterFolder(null, 'Reading', 'f-parent', 'main');
             await waitFor(() => (
                 hasText('.v2-folder-container', 'Folder Bookmark')
                 && hasText('.folder-breadcrumbs', 'READING')
             ), 6000, 'folder contents');
+            checkSectionStats('.v2-folder-container', 0, 1);
 
             const card = document.querySelector('.category-card[data-card-category="Reading"][data-card-workspace="main"]');
             if (!card || !card.dataset.mode1Html) {
@@ -145,6 +158,7 @@ async function main() {
                 && hasText('.folder-tile-title', '[ System Views ]')
                 && !document.querySelector('.v2-folder-container')
             ), 6000, 'fresh root content after exit');
+            checkSectionStats('.v2-folder-root-container', 1, 0);
 
             const activeKey = 'main::Reading';
             return {

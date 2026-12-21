@@ -4,7 +4,7 @@
     const shared = window.EveFolderViewV2._shared || {};
     const { escapeCardHtml, escapeCardJs, cloneGhostFilterChain, getBookmarkPreviewVisual } = shared;
     const nav = window.EveFolderViewV2._navigation || {};
-    const { findCategoryCard, getCategoryLinks, buildFreshRootContentHtml } = nav;
+    const { findCategoryCard, getCategoryLinks, buildFreshRootContentHtml, buildSectionTaskStats } = nav;
     let pendingFolderEntryRetryKey = '';
 
     window.EveFolderViewV2.enterFolder = function (event, categoryName, folderId, workspaceId, enterOptions) {
@@ -95,25 +95,6 @@
             folderItems = viewModel.rootLinks;
         }
         const headerActionsExpanded = folderId ? window.EveFolderViewV2.isHeaderActionsExpanded(resolvedWorkspaceId, resolvedCategoryName, folderId) : false;
-
-        // Section stats helper for Manhwa view
-        const isCardTaskMode = typeof folderApi?.isCardTaskEnabled === 'function'
-            ? !!folderApi.isCardTaskEnabled(resolvedWorkspaceId, resolvedCategoryName)
-            : !(window.eveState?.config?.hideStats || []).includes(resolvedCategoryName);
-        function buildSectionStats(sectionLinks) {
-            if (!isCardTaskMode || !sectionLinks.length) return '';
-            var taskLinks = sectionLinks.filter(function (l) {
-                if (typeof folderApi?.isTaskEnabledForLink === 'function') return !!folderApi.isTaskEnabledForLink(l);
-                return isCardTaskMode;
-            });
-            if (!taskLinks.length) return '';
-            var done = taskLinks.filter(function (l) { return !!l.done; }).length;
-            var pending = taskLinks.length - done;
-            return '<div class="bookmark-folder-section-stats">'
-                + '<span class="section-stat-pending">Pending: ' + pending + '</span>'
-                + '<span class="section-stat-done">Done: ' + done + '</span>'
-                + '</div>';
-        }
 
         const isCardFoldersCollapsed = !!(window.eveState?.config?.foldersCollapsed || []).includes(resolvedCategoryName);
         const isCardLinksCollapsed = !!(window.eveState?.config?.linksCollapsed || []).includes(resolvedCategoryName);
@@ -348,7 +329,7 @@
                     + '\u25be Show ' + Math.min(remaining, 50) + ' more (' + remaining + ' remaining)'
                     + '</button></li>';
             }
-            itemsHtml += `<div style="padding: 4px 0;"><ul class="category-scrollable" style="max-height: none; overflow: visible;">${flatHtml}${showMoreHtml}</ul>${buildSectionStats(folderItems)}</div>`;
+            itemsHtml += `<div style="padding: 4px 0;"><ul class="category-scrollable" style="max-height: none; overflow: visible;">${flatHtml}${showMoreHtml}</ul>${buildSectionTaskStats(folderItems, resolvedWorkspaceId, resolvedCategoryName)}</div>`;
         }
         if (subFolders.length === 0 && folderItems.length === 0) {
             itemsHtml = `<div style="padding: 20px; text-align: center; color: rgba(128,128,128,0.5); font-family: 'Share Tech Mono', monospace; font-size: 11px;">DATA NODE EMPTY</div>`;
