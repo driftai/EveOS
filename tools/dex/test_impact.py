@@ -177,11 +177,17 @@ class ImpactTests(unittest.TestCase):
             helper: "exports.page = 'EveOS.html';",
             nearby_test: "open('EveOS.html');",
             capture: "open('EveOS.html');",
-            'package.json': json.dumps({'scripts': {'smoke:ui': f'node {review_test} && node {nearby_test}'}}),
+            'tools/dex/qualification_capture.py': '# simulated registered wrapper',
+            'package.json': json.dumps({'scripts': {
+                'smoke:ui': f'node {review_test} && node {nearby_test}',
+                'smoke:capture': f'python -B tools/dex/qualification_capture.py a-capture {capture}',
+                'smoke:mismatch': f'python -B tools/dex/qualification_capture.py another-capture {capture}',
+            }}),
             'tools/dex/qualification_observations.json': json.dumps({
                 'schema': 'eveos.dex.qualification-observations.v1',
                 'fixtures': {'a-capture': {'entry': capture, 'sources': ['js/helper.js'],
-                                            'dependencies': ['js/app.js'], 'scope': 'sample execution'}}}),
+                                            'dependencies': ['js/app.js'], 'scope': 'sample execution',
+                                            'collector': 'node'}}}),
         }
         for name, body in files.items():
             path = self.repo / name
@@ -210,6 +216,7 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(rows[review_test]['evidence'][0]['reviewState'], 'REVIEWED_DISTINCT_CONTRACT')
         self.assertEqual(rows[helper]['registeredScripts'], [])
         self.assertEqual(rows[capture]['evidence'][0]['basis'], 'REGISTERED_FIXTURE_SCOPE')
+        self.assertEqual(rows[capture]['registeredScripts'], ['smoke:capture'])
         self.assertNotIn(capture, discovered('js/app.js'))  # A dependency is not an observed source.
         self.assertEqual(impact.report(self.repo, paths=['new.js'])['testDiscovery']['state'], 'UNKNOWN')
 

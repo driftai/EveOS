@@ -221,7 +221,8 @@ uses the changed paths plus candidate dependents. The listed gates are a plan,
 not a test run. Separately, `testDiscovery` suggests exact test paths for the requested
 sources at the current endpoint. It distinguishes retained behavioral reviews (including their
 input continuity), registered fixture scopes and static candidates. An explicit npm registration
-makes a test runnable through that lane, not verified for the requested behavior. A browser smoke
+makes a test runnable through that lane, not verified for the requested behavior. Literal
+capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke
 may load the entire application; tests are not linked just because they use the same page. With
 no specific relationship the result stays UNKNOWN. Test leads do not change the selected gates.
 Impact follows written script loads and candidate code references,

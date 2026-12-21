@@ -1,10 +1,11 @@
 """Join scoped test leads to existing review, fixture and npm evidence for impact."""
 from collections import defaultdict
+import json
 
 from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
 from impact_relationships import DECLARATION_EDGES
 from qualification_evidence import CATALOG, catalog
-from role_obligations import registrations
+from role_obligations import CAPTURE, SCRIPT, fixture_gate_command, registrations
 from snapshot import git
 
 TEXT_LIMIT = 1024 * 1024
@@ -24,6 +25,7 @@ def test_discovery(repo, commit, graph, paths):
     by_path = {node['path']: dict(node, revision=node['oid']) for node in nodes.values()}
     subjects = paths & by_path.keys()
     matches = defaultdict(list)
+    capture_fixtures = []
     for edge in graph['edges']:
         subject, target = nodes[edge['target']], nodes[edge['source']]
         if (subject['path'] in subjects and target['category'] == 'test-candidate'
@@ -43,6 +45,11 @@ def test_discovery(repo, commit, graph, paths):
             for name, policy in catalog(repo, commit).items():
                 scope = sorted(subjects.intersection(policy['sources']))
                 if scope:
+                    wrapper = by_path.get(CAPTURE)
+                    if (policy.get('collector') in ('node', 'python') and wrapper
+                            and wrapper['mode'] in ('100644', '100755')
+                            and by_path.get(policy['entry'], {}).get('mode') in ('100644', '100755')):
+                        capture_fixtures.append((name, policy['entry']))
                     matches[policy['entry']].append(dict(basis='REGISTERED_FIXTURE_SCOPE', subjects=scope,
                                                           fixture=name, contract=policy.get('scope')))
 
@@ -54,6 +61,11 @@ def test_discovery(repo, commit, graph, paths):
             records, _ = registrations(raw, manifest, by_path)
             for record in records:
                 scripts[nodes[record['targetId']]['path']].add(record['script'])
+            if capture_fixtures:
+                commands = json.loads(raw.decode('utf-8-sig')).get('scripts', {})
+                for name, entry in capture_fixtures:
+                    scripts[entry].update(script for script, command in commands.items() if SCRIPT.fullmatch(script)
+                                          and fixture_gate_command(command, entry, name, True) == 'literal-capture-entry')
 
     rows = [dict(path=path, tracked=path in by_path, registeredScripts=sorted(scripts[path]),
                  evidence=sorted(evidence, key=lambda item: (item['basis'], item['subjects'])))
