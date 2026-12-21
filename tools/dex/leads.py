@@ -82,18 +82,26 @@ def rank(row, view):
 
 
 def details(row, view):
-    sources, tests = [], set(row.get('review', {}).get('tests', ()))
+    sources = []
+    test_reasons = {}
+    for path in row.get('review', {}).get('tests', ()):
+        test_reasons.setdefault(path, set()).add('retained-review-reference')
     for path in row['paths']:
         desc = view.describe(view.paths[path], DETAIL_LIMIT)
-        tests.update(test['path'] for test in desc['candidateTests'])
+        for test in desc['candidateTests']:
+            test_reasons.setdefault(test['path'], set()).add('static-reference')
         if view.rows[view.paths[path]]['category'] == TEST:
-            tests.add(path)
+            test_reasons.setdefault(path, set()).add('candidate-test-file')
         sources.append(dict(path=path, consumers=desc['consumers'],
                             registeredScripts=desc['registeredScripts'],
                             consumerCandidateCount=desc['counts']['consumers'],
                             candidateTests=desc['candidateTests'],
                             testCandidateCount=desc['counts']['tests']))
-    return dict(row, sources=sources, investigationTests=sorted(tests))
+    ordered = sorted(test_reasons, key=lambda path: ('retained-review-reference' not in test_reasons[path], path))
+    test_evidence = [dict(path=path, basis=sorted(test_reasons[path]), tracked=path in view.paths,
+                          registeredScripts=view.scripts(path, DETAIL_LIMIT) if path in view.paths else [])
+                     for path in ordered]
+    return dict(row, sources=sources, investigationTests=ordered, testEvidence=test_evidence)
 
 
 def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
@@ -120,8 +128,15 @@ def render(report):
         if 'symbols' in row:
             signal += ', '.join(row['symbols'][:DETAIL_LIMIT]) + '. '
         lines.append('  ' + signal + row['signal'] + ' ' + row['nextStep'])
-        if row['investigationTests']:
-            lines.append('  Test leads: ' + ', '.join(row['investigationTests'][:DETAIL_LIMIT]))
+        review_tests = [test['path'] for test in row['testEvidence']
+                        if 'retained-review-reference' in test['basis']]
+        if review_tests:
+            lines.append('  Prior review fixtures (not rerun): ' + ', '.join(review_tests[:DETAIL_LIMIT]))
+        other_tests = [path for path in row['investigationTests'] if path not in review_tests]
+        if other_tests:
+            lines.append('  Test leads: ' + ', '.join(other_tests[:DETAIL_LIMIT]))
+        if not review_tests and not other_tests:
+            lines.append('  No direct test lead found; use dex.py impact --paths to check affected lanes.')
     if not report['leads']:
         lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
     if report['omitted'] or report['reviewedCount']:

@@ -200,11 +200,43 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(report['reviewedCount'], 0)
         self.assertEqual(report['leads'][0]['status'], 'REASSESS')
         self.assertIn('tests/a.test.js', report['leads'][0]['investigationTests'])
+        fixture = report['leads'][0]['testEvidence'][0]
+        self.assertEqual(fixture['path'], 'tests/a.test.js')
+        self.assertIn('retained-review-reference', fixture['basis'])
+        self.assertTrue(fixture['tracked'])
 
         self.record_duplicate_review(dict(review, reviewedAt='f'*40))
         unknown = read()['leads'][0]
         self.assertEqual(unknown['status'], 'HISTORY_UNKNOWN')
         self.assertIn('not known changed', unknown['nextStep'])
+
+    def test_leads_keep_review_through_long_linear_history_without_changing_native_bound(self):
+        from historical_qualification_evidence import linear_changes
+
+        review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
+                      disposition='intentional-redundancy', reviewedAt=self.commit,
+                      contract='Keep the scoped result when the primary is unavailable.')
+        self.record_duplicate_review(review)
+        current = git(self.repo, 'rev-parse', 'HEAD').decode().strip()
+        tree = git(self.repo, 'rev-parse', 'HEAD^{tree}').decode().strip()
+
+        def empty_with_parents(*parents):
+            args = [arg for parent in parents for arg in ('-p', parent)]
+            return git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+                       '-c', 'commit.gpgsign=false', 'commit-tree', tree, *args, '-m', 'unchanged').decode().strip()
+
+        for _ in range(65):
+            current = empty_with_parents(current)
+
+        def report(ref):
+            return json.loads(self.run_dex('leads', '--repo', str(self.repo), '--ref', ref,
+                                           '--kind', 'duplicate-overlap', '--json'))
+
+        self.assertIsNone(linear_changes(self.repo, self.commit, current))
+        self.assertEqual(report(current)['reviewed'][0]['status'], 'PREVIOUSLY_REVIEWED')
+        merged = empty_with_parents(current, self.commit)
+        self.assertIsNone(linear_changes(self.repo, self.commit, merged, limit=512))
+        self.assertEqual(report(merged)['leads'][0]['status'], 'HISTORY_UNKNOWN')
 
     def test_cli_writes_observations_keyed_by_draft_identity_outside_checkout(self):
         with self.assertRaises(ValueError):

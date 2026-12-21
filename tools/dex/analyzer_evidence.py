@@ -22,7 +22,7 @@ from snapshot import batch_blobs, git, snapshot
 SCHEMA = 'eveos.dex.analyzer-observation.v1'
 SOURCE = ('tools/dex/analyzer_evidence.py', 'tools/dex/analyzer_lanes.py', 'tools/dex/qualification_capture.py',
           'tools/dex/qualification_evidence.py', 'tools/dex/runtime_statement_evidence.py',
-          'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs')
+          'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs', 'tools/dex/historical_qualification_evidence.py')
 ANALYZERS = ('references', 'test-runner', 'duplicates', 'python-symbols', 'statement-execution', 'duplicate-remediation')
 TEXT_LIMIT = 3_000_000
 TOKEN = re.compile(r'[A-Za-z0-9_.\-]+')
@@ -145,7 +145,7 @@ def duplicate_review_evidence(snap, rows):
             continue
         if origin not in histories:
             try:
-                histories[origin] = linear_changes(snap.repo, origin, snap.commit)
+                histories[origin] = linear_changes(snap.repo, origin, snap.commit, limit=512)
             except subprocess.CalledProcessError:
                 histories[origin] = None
         changed = histories[origin]

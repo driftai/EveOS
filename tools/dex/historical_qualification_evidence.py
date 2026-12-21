@@ -33,21 +33,28 @@ def qualification_generations(repo, ledger, bindings):
     return current,historical
 
 
-def linear_changes(repo, original, head):
-    """Bounded no-merge history; return every changed path, not just endpoint drift."""
-    from snapshot import commit_coordinates
-
-    changes = set()
-    for _ in range(65):
-        if head == original:
-            return changes
-        _,_,parents = commit_coordinates(repo,head,with_parents=True)
+def linear_changes(repo, original, head, *, limit=64):
+    """Return every changed path along a bounded, complete no-merge ancestry."""
+    if head == original:
+        return set()
+    # Read parent links in one batch. The bound and merge checks happen before reading
+    # path changes; matching endpoint trees alone would miss an edit later reverted.
+    history = git(repo, 'rev-list', '--first-parent', '--parents', f'--max-count={limit + 1}',
+                  head, '--').decode('ascii').splitlines()
+    expected = head
+    for line in history:
+        commit, *parents = line.split()
+        if commit != expected:
+            break
+        if commit == original:
+            raw = git(repo, 'log', '--format=', '--no-show-signature', '--no-notes',
+                      '--full-history', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+                      '--name-only', '-z',
+                      f'{original}..{head}', '--')
+            return {path.decode('utf-8') for path in raw.split(b'\0') if path}
         if len(parents) != 1:
             break
-        parent, = parents
-        changed = git(repo,'diff','--no-ext-diff','--no-renames','--name-only','-z',parent,head,'--')
-        changes.update(path.decode('utf-8') for path in changed.split(b'\0') if path)
-        head = parent
+        expected = parents[0]
     return None
 
 
