@@ -73,6 +73,21 @@
       "beforeCommit": "687b2c1c5df250c798415138df62bde20b4a7931",
       "reviewedAt": "c1bbd8df1b44858cc8777fda31aed636de4d60c3",
       "contract": "Ordinary and progressive Unidex preserve the same ordered known, unknown and unmarked identifier groups, including multiple memberships, while keeping distinct rendering and hydration paths."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "server_modules/eve_state_store_gemini_bookmarks.py",
+        "server_modules/eve_state_store_gemini_summary.py"
+      ],
+      "replacement": "server_modules/eve_state_store_gemini_compact.py",
+      "tests": [
+        "tools/smoke/gemini_context_scope_smoke.py",
+        "tools/smoke/gemini_deep_nesting_payload_smoke.py"
+      ],
+      "beforeCommit": "6229fa6453387a1a09b6c0f50d1e749a7ffdab21",
+      "reviewedAt": "5e530bc7cbccf19b7dca13522a95482210098b48",
+      "contract": "Both Gemini context paths share list, first-value, timestamp, progress and text primitives. Related URL, alias and cover policies remain distinct."
     }
   ]
 }
