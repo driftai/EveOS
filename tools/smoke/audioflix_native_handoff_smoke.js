@@ -10,12 +10,13 @@ const COMPLETION = path.join(ROOT, 'js', 'modules', 'features', 'audioflix', 'au
 const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT FAILED: ${message}`); };
 
 let frameTap = null;
+let speakerMuted = false;
 const sent = [];
 const stopped = [];
 const waveform = {
     ensureGraph() {},
     setFrameTap(value) { frameTap = value; return Promise.resolve(value ? 1000 : 0); },
-    setSpeakerMuted() {}
+    setSpeakerMuted(value) { speakerMuted = value; }
 };
 const window = {
     EveAudioflixAudioCapture: {},
@@ -104,6 +105,38 @@ function frames(count = 450) {
     assert(stopped.length === 2 && stopped[1].itemId === gammaStream,
         'successor cleanup targets only its exact native stream');
     assert(frameTap === null && !controller.isActive(), 'final native capture and tap are released');
+
+    let finishWarm;
+    let signalWarm;
+    const warming = new Promise(resolve => { signalWarm = resolve; });
+    window.EveAudioflixNative.warm = () => new Promise(resolve => {
+        finishWarm = resolve;
+        signalWarm();
+    });
+    const pendingStart = controller.start(player, 'cancelled');
+    await warming;
+    await controller.stop();
+    window.EveAudioflixNative.warm = async () => true;
+    assert(await controller.start(player, 'replacement'), 'replacement starts while old warm request is pending');
+    const replacementStream = controller.getStats().streamId;
+    const replacementTap = frameTap;
+    finishWarm(false);
+    assert(await pendingStart === false, 'a retired warm request cannot claim ownership');
+    assert(frameTap === replacementTap && speakerMuted && controller.getStats().streamId === replacementStream,
+        'a late warm failure cannot erase the replacement stream or frame tap');
+    await controller.stop();
+
+    const noReplacement = new Promise(resolve => { signalWarm = resolve; });
+    window.EveAudioflixNative.warm = () => new Promise(resolve => {
+        finishWarm = resolve;
+        signalWarm();
+    });
+    const stoppedStart = controller.start(player, 'stopped');
+    await noReplacement;
+    await controller.stop();
+    finishWarm(true);
+    assert(await stoppedStart === false && !controller.isActive() && !speakerMuted && !frameTap,
+        'stop during a successful warm must not reactivate capture or mute speakers');
 
     console.log('AUDIOFLIX_NATIVE_HANDOFF_SMOKE_OK');
 })().catch((error) => { console.error(error); process.exit(1); });

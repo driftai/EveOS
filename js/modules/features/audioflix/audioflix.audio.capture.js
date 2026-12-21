@@ -43,6 +43,7 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
         let activeDeviceId = '';
         let pumpPromise = Promise.resolve();
         let stopPromise = null;
+        let startRequest = null;
 
         function reset() {
             pending = [];
@@ -120,7 +121,12 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
         // chop the tail off (heard as a freeze/cut right at the end). So on a natural end we flush
         // whatever is still pending and leave the device to play its queue out. A user-initiated
         // stop still clears immediately — silence should be instant when you press stop.
-        async function stop(options) {
+        function stop(options) {
+            startRequest = null;
+            return stopCapture(options);
+        }
+
+        async function stopCapture(options) {
             if (stopPromise) return stopPromise;
             if (!active && !streamId && !pending.length && !pumping) return false;
             const drain = options?.drain === true;
@@ -165,8 +171,11 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
         // Async: the preferred tap is an AudioWorklet, whose module must be fetched once. Awaiting
         // it here means even the FIRST track gets the jank-immune audio-thread tap.
         async function start(player, itemId, policy = null) {
+            const request = startRequest = {};
             if (stopPromise) await stopPromise.catch(() => {});
-            if (active || streamId) await stop().catch(() => {});
+            if (startRequest !== request) return false;
+            if (active || streamId) await stopCapture().catch(() => {});
+            if (startRequest !== request) return false;
             const waveform = getWaveform();
             if (!waveform?.setFrameTap) return false;
             reset();
@@ -180,7 +189,9 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
                 waveform.ensureGraph(player);
             }
             const tapRate = await waveform.setFrameTap(onFrames);
+            if (startRequest !== request) return false;
             if (!tapRate) {
+                activePlayer = null;
                 streamId = '';
                 activeItemId = '';
                 activeDeviceId = '';
@@ -194,24 +205,24 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
             //
             // It doubles as the liveness check. shouldSuppressBrowserPlayback() only reads saved
             // state flags, so an armed route whose server has since died still gets here — and
-            // committing anyway muted the speakers and streamed PCM nowhere, i.e. a track that
-            // "plays" in total silence. A DEFINITE failure now declines the route so the caller
-            // falls back to browser playback on the selected output. A timeout does not: a slow
-            // but live bridge is still the route the user asked for.
-            const TIMED_OUT = Symbol('warm-timeout');
-            let warmed = TIMED_OUT;
+            // committing anyway muted the speakers and streamed PCM nowhere. Only an explicit
+            // success takes ownership; failure or a timeout lets the caller use browser playback.
+            let warmTimer;
+            let warmed = false;
             try {
                 warmed = await Promise.race([
                     Promise.resolve(window.EveAudioflixNative?.warm?.(rate, activeDeviceId)),
-                    new Promise((resolve) => setTimeout(() => resolve(TIMED_OUT), WARM_TIMEOUT_MS))
+                    new Promise((resolve) => { warmTimer = setTimeout(() => resolve(false), WARM_TIMEOUT_MS); })
                 ]);
             } catch { warmed = false; }
+            finally { clearTimeout(warmTimer); }
+            if (startRequest !== request) return false;
             if (warmed !== true) {
-                await waveform.setFrameTap(null);
                 activePlayer = null;
                 streamId = '';
                 activeItemId = '';
                 activeDeviceId = '';
+                await waveform.setFrameTap(null);
                 return false;
             }
             active = true;
