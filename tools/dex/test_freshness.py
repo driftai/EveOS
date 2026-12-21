@@ -28,6 +28,47 @@ class Freshness(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.owner.reading(3, 2, 2)
 
+    def test_overlapping_fixtures_keep_stronger_proof_and_export_no_conflicting_credit(self):
+        from unittest.mock import patch
+        from freshness_share import export
+
+        units = [dict(ordinal=1, observation='UNRESOLVED'), dict(ordinal=2, observation='DIRECTLY_UNREACHABLE')]
+        measured = dict(sites=2, units=units)
+
+        def collect(kinds):
+            receipts = []
+            controls = []
+            for index, kind in kinds:
+                receipt = dict(fixture=str(index), sha256=str(index)*64, sites=[1, 2],
+                               captureCommit='test', continuity='CURRENT_CAPTURE')
+                receipts.append(receipt)
+                controls.append((dict(kind=kind, fixture=str(index)), {}, {}, {1, 2}, receipt))
+            runtime = dict(hits={1, 2}, receipts=receipts, effects={}, controls=controls)
+            with patch.object(self.owner, 'verified_effects', side_effect=lambda _, capture, *args: {
+                    n: dict(kind=capture['kind'], fixture=capture['fixture']) for n in (1, 2)}):
+                witnesses = self.owner.collect_effects(None, measured, runtime)
+            return runtime, witnesses
+
+        kinds = [(1, 'NECESSARY_FOR_TESTED_BEHAVIOR'), (2, 'VERIFIED_BEHAVIORAL_CONTRIBUTION')]
+        runtime, witnesses = collect(kinds)
+        flipped, other_witnesses = collect(kinds[::-1])
+        self.assertEqual(witnesses, other_witnesses)
+        self.assertEqual(runtime['effects'], flipped['effects'])
+        self.assertEqual(runtime['effects'][1]['kind'], kinds[0][1])
+        self.assertEqual([row['fixture'] for row in witnesses[1]], ['1', '2'])
+        self.assertEqual(len(witnesses[2]), 2)
+        self.assertNotIn(2, runtime['effects'])
+        assessment = self.owner.combine(measured, runtime)
+        self.assertEqual((assessment['useful'], assessment['dead'], assessment['unknown']), (1, 0, 1))
+        self.assertEqual(assessment['conflicts'], [2])
+        self.assertEqual([r['verifiedEffects'] for r in runtime['receipts']], [[1], [1]])
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'observations.json'
+            export(output, 'test', {'source.py': runtime}, {'source.py': 'rev'})
+            cell = json.loads(output.read_bytes())['cells']['source.py']
+            self.assertEqual(cell['hits'], [1, 2])
+            self.assertEqual(cell['effects'], [1])
+
     def test_exact_thresholds_do_not_round_into_better_bands(self):
         cases = {100:'FULLY_FRESH', 99:'MAINTAINABLE', 55:'MAINTAINABLE', 54:'NEEDS_ACTION',
                  50:'NEEDS_ACTION', 49:'RISK', 21:'RISK', 20:'PRACTICALLY_DEAD', 0:'PRACTICALLY_DEAD'}

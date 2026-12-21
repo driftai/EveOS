@@ -134,6 +134,11 @@ A shared observations bundle is a same-commit lead, not the original receipt:
 its alleged hits and effects do not count as measured execution or usefulness.
 Export does not relabel carried evidence as a current capture.
 
+When fixtures overlap, JSON keeps their individual receipts in effectWitnesses. A
+stronger necessity proof remains the primary effect when another fixture only
+proves contribution. A directly unreachable site with a runtime hit is listed as a
+conflict; its witnesses remain inspectable but neither the report nor an exported
+summary counts it as a verified effect.
 The effects report distinguishes a verified behavioral contribution from a
 statement whose omission breaks the tested behavior. The latter is necessity
 for that bounded contract, not proof that all callers need the implementation.

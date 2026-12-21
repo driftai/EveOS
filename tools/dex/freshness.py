@@ -46,14 +46,37 @@ def reading(sites, useful, dead):
     return result
 
 
+def unreachable_ordinals(measured):
+    return {unit['ordinal'] for unit in measured['units'] if unit['observation'] == 'DIRECTLY_UNREACHABLE'}
+
+
 def combine(measured, runtime):
-    dead = {unit['ordinal'] for unit in measured['units'] if unit['observation'] == 'DIRECTLY_UNREACHABLE'}
+    dead = unreachable_ordinals(measured)
     hits = runtime.get('hits', set())
     require(all(1 <= n <= measured['sites'] for n in hits), 'Observation outside measured population')
     conflicts = hits & dead
     useful = (hits & runtime.get('effects', {}).keys()) - conflicts
     return dict(reading(measured['sites'], len(useful), len(dead - conflicts)),
                 observed=len(hits), conflicts=sorted(conflicts))
+
+
+def collect_effects(snap, measured, runtime):
+    """Keep independent fixture witnesses; a contradictory hit earns no credit."""
+    unreachable = unreachable_ordinals(measured)
+    witnesses = defaultdict(list)
+    for capture, policy, cell, hits, receipt in runtime['controls']:
+        proofs = verified_effects(snap, capture, policy, cell, measured['units'])
+        matching = proofs.keys() & hits
+        receipt['verifiedEffects'] = sorted(matching - unreachable)
+        for n in matching:
+            witnesses[n].append(dict(proofs[n], receiptSha256=receipt['sha256']))
+
+    def order(witness):
+        return (witness['kind'] != 'NECESSARY_FOR_TESTED_BEHAVIOR', canonical(witness))
+
+    evidence = {n: sorted(rows, key=order) for n, rows in sorted(witnesses.items())}
+    runtime['effects'] = {n: rows[0] for n, rows in evidence.items() if n not in unreachable}
+    return evidence
 
 
 def unchanged_capture_origin(snap, data, policy, histories):
@@ -230,15 +253,13 @@ def report(args):
     rows = []
     for path, data in measurements(snap, paths, parser):
         actual = runtime[path]
-        for capture, policy, cell, hits, receipt in actual['controls']:
-            proofs = verified_effects(snap, capture, policy, cell, data['units'])
-            receipt['verifiedEffects'] = sorted(proofs.keys() & hits)
-            actual['effects'].update({n: proofs[n] for n in receipt['verifiedEffects']})
+        effect_witnesses = collect_effects(snap, data, actual)
         scores = combine(data, actual)
         symbol = symbols.get(path, {})
         evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
                         unreachable=data.get('witnesses', []), receipts=actual['receipts'],
-                        effects=actual['effects'], unusedCandidates=symbol.get('unreferenced', []),
+                        effects=actual['effects'], effectWitnesses=effect_witnesses,
+                        unusedCandidates=symbol.get('unreferenced', []),
                         unusedCandidateCount=symbol.get('unreferencedCount'),
                         topLevelDefinitions=symbol.get('topLevelDefinitions'))
         rows.append(dict(path=path, revision=snap.by_path[path].oid, draftIdentity=snap.identity(path)[0],
