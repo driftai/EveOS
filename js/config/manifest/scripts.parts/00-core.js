@@ -114,7 +114,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/constellation-map/constellation-map.render.blobs.js?v=40a2beb71e7f",
     "js/modules/features/constellation-map/constellation-map.render.canvas.js?v=eedb7c6924e8",
     "js/modules/features/constellation-map/constellation-map.render.toolbar.helpers.js?v=42efc8995e69",
-    "js/modules/features/constellation-map/constellation-map.render.toolbar.wheel.js?v=8580123b19b4",
+    "js/modules/features/constellation-map/constellation-map.render.toolbar.wheel.js?v=cc1c00d17ce6",
     "js/modules/features/constellation-map/constellation-map.render.toolbar.blobs.js?v=16912d71ee18",
     "js/modules/features/constellation-map/constellation-map.render.toolbar.state.js?v=0f82a75ed1e4",
     "js/modules/features/constellation-map/constellation-map.render.toolbar.js?v=8bc0536439fe",

@@ -167,13 +167,23 @@ async function main() {
 
         const gammaCard = await getNodeScreenPoint(page, { kind: 'category', categoryName: 'Gamma' });
         if (!gammaCard) throw new Error('Missing Gamma card node');
+        const wheel = page.locator('[data-map-action-wheel]');
+        await page.mouse.click(gammaCard.clientX, gammaCard.clientY, { button: 'right' });
+        await wheel.locator('[data-map-wheel-action="open-category"]').waitFor({ state: 'visible', timeout: 3000 });
+        if ((await wheel.locator('.map-action-wheel-center').textContent()) !== 'Gamma') {
+            throw new Error('The action wheel did not display the clicked card');
+        }
+        await wheel.locator('[data-map-wheel-action="center"]').click();
+        await wheel.locator('[data-map-wheel-action="center"]').waitFor({ state: 'detached', timeout: 3000 });
+        const centeredGamma = await getNodeScreenPoint(page, { kind: 'category', categoryName: 'Gamma' });
+        if (!centeredGamma) throw new Error('Missing Gamma card after centering');
         await page.evaluate(() => {
             const map = window.EveConstellationMap;
             const state = map?._shared?.state;
             const linkNode = state?.nodes?.find((node) => node.kind === 'link' && String(node.data?.linkId || '') === 'alpha-folder-1');
             map?._armConstellationRewireNode?.(linkNode, { keepEnabled: true });
         });
-        await clickNode(page, gammaCard);
+        await clickNode(page, centeredGamma);
 
         let state = await readState(page);
         const movedLink = state.links.find((link) => link.id === 'alpha-folder-1');

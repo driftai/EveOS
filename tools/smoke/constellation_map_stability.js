@@ -267,3 +267,28 @@ function assert(condition, message) {
   console.error(error);
   process.exit(1);
 });
+
+// Render the action wheel with only Constellation loaded, not modal globals.
+{
+  const { _shared: { state }, _renderToolbarWheel } = window.EveConstellationMap;
+  const previousNodes = state.nodes;
+  const previousWheel = state.actionWheel;
+  const wheel = createElement('div');
+  try {
+    state.nodes = [{ id: 'probe', label: 'Card <A> & B' }];
+    state.actionWheel = {
+      visible: true, nodeId: 'probe', clientX: 300, clientY: 300,
+      items: [{ action: 'open-category', label: 'Open <A>' }]
+    };
+    _renderToolbarWheel.renderActionWheel(wheel);
+    assert(wheel.classList.contains('is-visible'), 'Action wheel should render');
+    assert(wheel.innerHTML.includes('Card &lt;A&gt; &amp; B'), 'Wheel must escape the node label');
+    assert(wheel.innerHTML.includes('Open &lt;A&gt;'), 'Wheel must escape action labels');
+    state.actionWheel.visible = false;
+    _renderToolbarWheel.renderActionWheel(wheel);
+    assert(!wheel.innerHTML && !wheel.classList.contains('is-visible'), 'Closed wheel should clear markup');
+  } finally {
+    state.nodes = previousNodes;
+    state.actionWheel = previousWheel;
+  }
+}

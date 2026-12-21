@@ -3,42 +3,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 (function (ns) {
 
 
-    const shared = ns._shared || {};
-    const {
-        state,
-        KIND_ORDER,
-        LABEL_CURSOR_RADIUS,
-        LABEL_FOCUS_LIMIT,
-        getScopeText,
-        getLabelModeText,
-        getMotionModeText,
-        FX_TUNING_FIELDS,
-        MOTION_TUNING_FIELDS,
-        AURA_TUNING_FIELDS,
-        AURA_PRESETS,
-        AURA_DEPTH_ORDER,
-        MAP_THEME_COLOR_FIELDS,
-        MAP_THEME_TUNING_FIELDS,
-        getKindDisplayName,
-        ensureAuraControls,
-        getNodePolarityState,
-        getPolaritySummary,
-        getPolarityStrengthText,
-        getMotionTuningText,
-        ensureFxControls,
-        getFxTuningText,
-        getAuraTuningText,
-        getAuraPresetText,
-        ensureMapThemeControls,
-        getMapThemeTuningText,
-        getMapThemeColorValue,
-        getMapThemeSummaryText,
-        applyMapTheme,
-        text,
-        getStaticStateForNode,
-        isStaticBranchRoot,
-        getStaticSummary
-    } = shared;
+    const { state, text, escapeHtml, getScopeText } = ns._shared || {};
 
     const AURA_EMITTER_LABELS = {
         workspace: 'Tab Auras',
@@ -55,7 +20,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
 
     const base = ns._renderToolbarBase || {};
-    const { getKindLockButtonLabel, setButtonActive, setButtonEnabled, queryAll, clampNumber } = base;
+    const { clampNumber } = base;
     const runtime = ns._renderToolbarRuntime || {};
 
 function renderActionWheel(wheelEl) {
