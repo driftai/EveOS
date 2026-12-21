@@ -23,6 +23,7 @@ def test_last_moment_interlock_rechecks_foreground_even_with_focus_guard() -> No
     controller = PlaybackController(RuntimeState())
     controller._target_hwnd = 0x1000
     controller._focus_guard = Mock()
+    controller._focus_guard.pause_now.side_effect = controller._on_target_lost
     controller._focus_paused.clear()
 
     with patch("app.playback.is_foreground", return_value=False):

@@ -25,23 +25,38 @@
     for (const [key,value] of Object.entries(fields)) node.dataset[key]=String(value);
     return node;
   }
+  const listRenders = new WeakMap();
+  const emptyList = [];
+  function shouldRenderList(target, source, visible) {
+    const previous = listRenders.get(target);
+    if (previous?.source === source) return false;
+    const signature = JSON.stringify([source.length, visible.map(({id,label}) => [id,label])]);
+    listRenders.set(target, { source, signature });
+    return previous?.signature !== signature;
+  }
   function renderHistory() {
     const target=$('[data-pxm-history-list]'); if(!target)return;
+    const items=state.media?.workspace?.history || emptyList;
+    if(listRenders.get(target)?.source === items)return;
+    const visible=items.slice(-6).reverse();
+    if(!shouldRenderList(target,items,visible))return;
     target.replaceChildren();
-    const items=state.media?.workspace?.history || [];
     if(!items.length){const empty=document.createElement('span');empty.className='piano-pxm-empty';empty.textContent='Nothing played recently.';target.append(empty);return;}
-    for(const item of items.slice(-6).reverse()){
+    for(const item of visible){
       const replay=button(item.label,'piano-frontend-media-history',{entryId:item.id});
       replay.title=`Replay ${item.label}`; target.append(replay);
     }
   }
   function renderInbox() {
     const target=$('[data-pxm-inbox-list]'); if(!target)return;
+    const items=state.media?.workspace?.staging || emptyList;
+    if(listRenders.get(target)?.source === items)return;
+    const visible=items.slice(0,20);
+    if(!shouldRenderList(target,items,visible))return;
     target.replaceChildren();
-    const items=state.media?.workspace?.staging || [];
     text('[data-pxm-inbox-count]',`${items.length} incoming`);
     if(!items.length){const empty=document.createElement('span');empty.className='piano-pxm-empty';empty.textContent='No incoming songs.';target.append(empty);return;}
-    for(const item of items.slice(0,20)){
+    for(const item of visible){
       const row=document.createElement('div');row.className='piano-pxm-inbox-row';
       const copy=document.createElement('span');copy.textContent=item.label;
       row.append(copy,button('Accept','piano-frontend-media-inbox-load',{entryId:item.id}),button('Discard','piano-frontend-media-inbox-discard',{entryId:item.id}));target.append(row);

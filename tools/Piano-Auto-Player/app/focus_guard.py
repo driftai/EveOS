@@ -65,30 +65,41 @@ class TargetFocusGuard:
             thread.join(timeout=0.5)
         self.log("[FOCUS_GUARD] DISARMED")
 
+    def pause_now(self) -> None:
+        """Synchronize an immediate pre-note focus miss with the polling guard."""
+        with self._lock:
+            if self.state is not TargetFocusState.DISARMED:
+                self._mark_lost()
+
+    def _mark_lost(self) -> None:
+        if not self._paused:
+            self._paused = True
+            self.state = TargetFocusState.PAUSED_FOR_FOCUS
+            self.on_lost()
+
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
-            target = self.target_hwnd
-            if not target:
-                continue
-            active = foreground_window()
-            now = time.monotonic()
-            if active == 0:
-                if not self._lost_since:
-                    self._lost_since = now
-                continue
-            if active != target:
-                if not self._lost_since:
-                    self._lost_since = now
-                if not self._paused and now - self._lost_since >= self.transient:
-                    self._paused = True
-                    self.state = TargetFocusState.PAUSED_FOR_FOCUS
-                    self.log(f"[FOCUS_GUARD] TARGET_LOST active=0x{active:08X} -> PAUSE + RELEASE HOLDS")
-                    self.on_lost()
-                continue
+            with self._lock:
+                target = self.target_hwnd
+                if not target or self._stop.is_set():
+                    continue
+                active = foreground_window()
+                now = time.perf_counter()
+                if active == 0:
+                    if not self._lost_since:
+                        self._lost_since = now
+                    continue
+                if active != target:
+                    if not self._lost_since:
+                        self._lost_since = now
+                    if not self._paused and now - self._lost_since >= self.transient:
+                        self.log(f"[FOCUS_GUARD] TARGET_LOST active=0x{active:08X} -> PAUSE + RELEASE HOLDS")
+                        self._mark_lost()
+                    continue
 
-            self._lost_since = 0.0
-            if self._paused:
-                self._paused = False
-                self.state = TargetFocusState.ARMED
-                self.log(f"[FOCUS_GUARD] TARGET_REGAINED active=0x{target:08X} -> RESUME")
-                self.on_regained()
+                self._lost_since = 0.0
+                if self._paused:
+                    self._paused = False
+                    self.state = TargetFocusState.ARMED
+                    self.log(f"[FOCUS_GUARD] TARGET_REGAINED active=0x{active:08X} -> RESUME")
+                    self.on_regained()

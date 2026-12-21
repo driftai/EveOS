@@ -6,6 +6,8 @@
     let seq = 0;
     let frameSource = '';
     let songs = [];
+    let liveLibraryKey = null, authoritativeEmpty = false;
+    let indexedSongs = null, songsById = null;
     let filter = '';
     let sortMode = 'recent';
     let bridgeReady = false;
@@ -117,16 +119,24 @@
     }
     function applyLibrary(items, source = 'bridge', options = {}) {
         offlineReadGeneration += 1;
-        songs = normalizeSongs(items);
+        const next = normalizeSongs(items);
+        const key = JSON.stringify(next);
+        const changed = !libraryReady || offlineSnapshot || key !== liveLibraryKey;
+        if (changed) songs = next;
+        liveLibraryKey = key;
+        const explicitEmpty = !songs.length && options.authoritative === true;
         offlineSnapshot = false;
         libraryReady = true;
-        saveOfflinePreview(songs, { authoritative: options.authoritative === true });
+        if (changed || (explicitEmpty && !authoritativeEmpty)) {
+            saveOfflinePreview(songs, { authoritative: options.authoritative === true });
+        }
+        authoritativeEmpty = explicitEmpty;
         if (!bridgeReady && source === 'direct') message = songs.length
             ? 'Library loaded. Connecting playback controls…'
             : 'Library is empty. Add songs from Backend tools.';
         else message = songs.length ? 'Your saved Piano songs.' : 'No saved songs yet. Add songs from Backend tools.';
+        if (changed) displaySongs();
         displayStatus();
-        displaySongs();
     }
     function send(action, songId = '') {
         const target = frame()?.contentWindow;
@@ -197,9 +207,14 @@
         };
     }
     function updateSongTransportButtons() {
+        if (indexedSongs !== songs) {
+            indexedSongs = songs;
+            songsById = new Map();
+            for (const song of songs) if (!songsById.has(song.id)) songsById.set(song.id, song);
+        }
         const playback = activeSongPlayback();
         canvas()?.querySelectorAll('.piano-frontend-song-play[data-song-id]').forEach(button => {
-            const song = songs.find(item => item.id === button.dataset.songId);
+            const song = songsById.get(button.dataset.songId);
             if (!song) return;
             const stopping = playback.active && playback.songId === song.id;
             button.dataset.afAction = stopping ? 'piano-frontend-stop-song' : 'piano-frontend-play';
@@ -215,6 +230,7 @@
         const identifiers = song.identifiers && typeof song.identifiers === 'object' ? song.identifiers : {};
         const custom = identifiers.custom && typeof identifiers.custom === 'object' ? identifiers.custom : {};
         song.identifiers = { ...identifiers, custom: { ...custom, favorite: value ? 'true' : 'false' } };
+        liveLibraryKey = null;
         displaySongs();
         return true;
     }
@@ -256,7 +272,7 @@
     }
     async function loadLibraryDirect(requestId = latestListId, force = false) {
         try {
-            const data = await directJson('/api/songs');
+            const data = await directJson('/api/songs?view=frontend');
             if (requestId === latestListId && (force || pending.get(requestId) === 'list' || !bridgeReady)) {
                 pending.delete(requestId);
                 applyLibrary(data.songs, 'direct', { authoritative: data.authoritative === true });
@@ -373,8 +389,10 @@
             message = String(data.error).slice(0, 180);
             if (action === 'list' && data.id === latestListId) void loadLibraryDirect(data.id, true);
         }
-        else if (action === 'list' && data.id === latestListId && Array.isArray(data.songs))
+        else if (action === 'list' && data.id === latestListId && Array.isArray(data.songs)) {
             applyLibrary(data.songs, 'bridge', { authoritative: data.authoritative === true });
+            return;
+        }
         else if (action === 'status') state = String(data.status || 'idle');
         else if (busy === action) { busy = ''; message = action === 'play' ? 'Song sent to Piano player.' : 'Playback command completed.'; lastStatus = 0; }
         displayStatus();

@@ -150,7 +150,10 @@ class PlaybackController:
         # asynchronous watcher race window.
         if is_foreground(self._target_hwnd):
             return True
-        self._on_target_lost()
+        if self._focus_guard is not None:
+            self._focus_guard.pause_now()
+        else:
+            self._on_target_lost()
         return False
 
     def _prepare(self, song_name: str, total: int, options: PlaybackOptions, initial_index: int = 0):
@@ -189,7 +192,6 @@ class PlaybackController:
                 target_hwnd=self._target_hwnd,
                 on_lost=self._on_target_lost,
                 on_regained=self._on_target_regained,
-                log=lambda msg: self.state.update(message=msg, focus_state=self._focus_guard.state.name if self._focus_guard else "DISARMED"),
             )
             self._focus_guard.arm()
             self.state.update(focus_state=self._focus_guard.state.name, focus_guard_armed=True)
@@ -211,15 +213,14 @@ class PlaybackController:
                 return
             speed = playback_speed(options)
             interval_seconds = max(options.interval_ms, 1.0) / 1000.0 / speed
-            clock = time.monotonic()
+            clock = time.perf_counter()
             timeline_units = 0.0
             paused_total = 0.0
-
             while zero_index < total:
                 requested = self._consume_seek(total)
                 if requested is not None:
                     zero_index = requested
-                    clock, timeline_units, paused_total = time.monotonic(), 0.0, 0.0
+                    clock, timeline_units, paused_total = time.perf_counter(), 0.0, 0.0
                     self.state.update(current_index=zero_index + 1, current_token="", message=f"Seeked to event {zero_index + 1}")
 
                 if self._should_stop():
@@ -234,7 +235,7 @@ class PlaybackController:
                 requested = self._consume_seek(total)
                 if requested is not None:
                     zero_index = requested
-                    clock, timeline_units, paused_total = time.monotonic(), 0.0, 0.0
+                    clock, timeline_units, paused_total = time.perf_counter(), 0.0, 0.0
                     self.state.update(current_index=zero_index + 1, current_token="", message=f"Seeked to event {zero_index + 1}")
                     continue
                 if self._should_stop():
@@ -289,7 +290,7 @@ class PlaybackController:
                 return
             speed = playback_speed(options)
             base_at_ms = float(events[zero_index]["at_ms"])
-            clock = time.monotonic()
+            clock = time.perf_counter()
             paused_total = 0.0
 
             while zero_index < total:
@@ -297,7 +298,7 @@ class PlaybackController:
                 if requested is not None:
                     zero_index = requested
                     base_at_ms = float(events[zero_index]["at_ms"])
-                    clock, paused_total = time.monotonic(), 0.0
+                    clock, paused_total = time.perf_counter(), 0.0
                     self.state.update(current_index=zero_index + 1, current_token="", message=f"Seeked to event {zero_index + 1}")
 
                 if self._should_stop():
@@ -313,7 +314,7 @@ class PlaybackController:
                 if requested is not None:
                     zero_index = requested
                     base_at_ms = float(events[zero_index]["at_ms"])
-                    clock, paused_total = time.monotonic(), 0.0
+                    clock, paused_total = time.perf_counter(), 0.0
                     self.state.update(current_index=zero_index + 1, current_token="", message=f"Seeked to event {zero_index + 1}")
                     continue
                 if self._should_stop():
@@ -351,14 +352,14 @@ class PlaybackController:
             self._reset_flags()
 
     def _countdown(self, seconds: float) -> None:
-        deadline = time.monotonic() + max(seconds, 0.0)
-        while time.monotonic() < deadline:
+        deadline = time.perf_counter() + max(seconds, 0.0)
+        while time.perf_counter() < deadline:
             if self._should_stop():
                 return
             if self._focus_paused.is_set():
                 self._wait_if_paused()
                 continue
-            self.state.update(message=f"Starting in {max(0.0, deadline - time.monotonic()):0.1f}s…")
+            self.state.update(message=f"Starting in {max(0.0, deadline - time.perf_counter()):0.1f}s…")
             time.sleep(0.05)
 
     def _wait_until(self, base_target: float, paused_total: float, options: PlaybackOptions | None = None) -> float:
@@ -371,7 +372,7 @@ class PlaybackController:
             if self._pause.is_set():
                 paused_total += self._wait_if_paused()
                 continue
-            remaining = base_target + paused_total - time.monotonic()
+            remaining = base_target + paused_total - time.perf_counter()
             if remaining <= 0:
                 return paused_total
             time.sleep(min(0.004, remaining))
@@ -379,10 +380,10 @@ class PlaybackController:
     def _wait_if_paused(self) -> float:
         if not self._pause.is_set():
             return 0.0
-        started = time.monotonic()
+        started = time.perf_counter()
         while self._pause.is_set() and not self._should_stop() and not self._has_seek_request():
             time.sleep(0.03)
-        return time.monotonic() - started
+        return time.perf_counter() - started
 
     def _should_stop(self) -> bool:
         if self._stop.is_set():
@@ -409,6 +410,7 @@ class PlaybackController:
         if self._focus_guard is not None:
             self._focus_guard.disarm()
             self._focus_guard = None
+            self.state.update(focus_state="DISARMED", focus_guard_armed=False)
         self._stop.clear()
         self._pause.clear()
         self._manual_pause.clear()

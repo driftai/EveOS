@@ -143,7 +143,7 @@
         .finally(() => { workspaceLoad = null; });
     }
     if (!sheetProgressReady && !sheetProgressLoad) {
-      sheetProgressLoad = importWithRetry(() => import('./sheet_progress.js?v=bc691cc2'), './sheet_progress.js?v=bc691cc2')
+      sheetProgressLoad = importWithRetry(() => import('./sheet_progress.js?v=adcc2725'), './sheet_progress.js?v=adcc2725')
         .then(() => { sheetProgressReady = true; reportModuleRecovery('Sheet Progress'); })
         .catch(error => reportModuleFailure('Sheet Progress', error))
         .finally(() => { sheetProgressLoad = null; });

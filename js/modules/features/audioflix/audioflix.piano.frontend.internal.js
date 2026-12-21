@@ -167,7 +167,7 @@
     if (target?.dataset?.afAction === 'piano-frontend-internal-open') return window.EveAudioflixPianoFrontendSettings?.open?.(target.dataset.songId, 'internal') === true;
     return oldHandle(target);
   };
-  ports.subscribe?.(next => { snapshot = next || snapshot; render(); });
+  ports.subscribe?.(next => { snapshot = next || snapshot; render(); }, { progress: false });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && view() && !view().hidden) close();
   });

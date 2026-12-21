@@ -122,3 +122,43 @@ class V048NoteLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_external_retrigger_releases_before_the_next_note_without_moving_onsets():
+    def event(at_ms, *notes):
+        return {"at_ms": at_ms, "note_spans": [
+            {"midi": note, "offset_ms": 0, "duration_ms": duration, "velocity": 90}
+            for note, duration in notes
+        ]}
+    events = [
+        event(0, (60, 500), (64, 600), (67, 50)),
+        event(80, (60, 500), (67, 100)),
+        event(90, (60, 120)),
+    ]
+    baseline = build_lifecycle_actions(events, "61")
+    external = build_lifecycle_actions(events, "61", retrigger_gap_ms=18)
+    assert [a for a in external if a.kind == "down"] == [a for a in baseline if a.kind == "down"]
+    assert [(a.at_ms, a.stroke.midi) for a in external if a.kind == "up"] == [
+        (50, 67), (62, 60), (85, 60), (180, 67), (210, 60), (600, 64),
+    ]
+    assert next(a for a in baseline if a.owner == "0:0:60" and a.kind == "up").at_ms == 500
+
+def test_external_chord_batch_combines_only_close_compatible_notes():
+    def event(at, midi, duration=100):
+        return {"at_ms": at, "note_spans": [
+            {"midi": midi, "offset_ms": 0, "duration_ms": duration, "velocity": 90}
+        ]}
+    events = [event(0, 36), event(20, 37), event(23, 39), event(24, 48),
+              event(30, 37), event(31, 37), event(40, 60)]
+    regular = build_lifecycle_actions(events, "61")
+    batched = build_lifecycle_actions(events, "61", chord_window_ms=4)
+    assert [a.at_ms for a in batched if a.kind == "down"] == [0, 20, 20, 24, 30, 31, 40]
+    assert [a for a in regular if a.kind == "up"] == [a for a in batched if a.kind == "up"]
+
+def test_external_batching_never_shortens_repeat_release_gap():
+    events = [{"at_ms": at, "note_spans": [
+        {"midi": midi, "offset_ms": 0, "duration_ms": 400, "velocity": 90}
+    ]} for at, midi in [(0, 37), (78, 39), (80, 37)]]
+    actions = build_lifecycle_actions(events, "61", retrigger_gap_ms=18, chord_window_ms=4)
+    assert [(a.kind, a.at_ms, a.stroke.midi) for a in actions[:4]] == [
+        ("down", 0, 37), ("up", 62, 37), ("down", 78, 39), ("down", 80, 37),
+    ]

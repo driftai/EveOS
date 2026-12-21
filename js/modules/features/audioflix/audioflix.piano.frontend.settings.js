@@ -136,7 +136,7 @@
   }
   const oldMount=front.mount,oldHandle=front.handleAction,oldDecorate=ports.decorateSongs;
   front.mount=h=>{oldMount(h);host=h||host;ensureModal();};front.handleAction=target=>handleOpen(target)||oldHandle(target);ports.decorateSongs=(target,visible,all)=>{oldDecorate(target,visible,all);decorate(target,visible);};
-  ports.subscribe?.(next=>{snapshot=next||snapshot;if(mode==='internal'&&!$('.piano-pfs-overlay')?.hidden)renderQueue();});
+  ports.subscribe?.(next=>{snapshot=next||snapshot;if(mode==='internal'&&!$('.piano-pfs-overlay')?.hidden)renderQueue();}, { progress: false });
   // Capture Details before the legacy Nexus/scroll editor interceptors; no second persistence path.
     document.addEventListener('click',event=>{
       const target=event.target.closest?.('[data-af-action="piano-frontend-media-details"]');

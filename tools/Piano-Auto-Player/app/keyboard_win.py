@@ -177,12 +177,14 @@ class WindowsKeyboard:
         ctrl = list(dict.fromkeys(scan for scan, is_ctrl, _shifted in descriptors if is_ctrl))
         shifted = list(dict.fromkeys(scan for scan, is_ctrl, is_shifted in descriptors if not is_ctrl and is_shifted))
         plain = list(dict.fromkeys(scan for scan, is_ctrl, is_shifted in descriptors if not is_ctrl and not is_shifted))
+        # Keep each modifier down through its tail, but release it before plain notes.
         ctrl_down = shift_down = False
         try:
             if ctrl:
                 _send_scans([self.ctrl_scan]); ctrl_down = True
                 self._sleep_ms(modifier_lead_ms)
                 _send_scans(ctrl)
+                self._sleep_ms(modifier_tail_ms)
                 _send_scans([self.ctrl_scan], True); ctrl_down = False
             if ctrl and (shifted or plain):
                 self._sleep_ms(chord_spread_ms)
@@ -190,13 +192,12 @@ class WindowsKeyboard:
                 _send_scans([self.shift_scan]); shift_down = True
                 self._sleep_ms(modifier_lead_ms)
                 _send_scans(shifted)
+                self._sleep_ms(modifier_tail_ms)
                 _send_scans([self.shift_scan], True); shift_down = False
             if shifted and plain:
                 self._sleep_ms(chord_spread_ms)
             if plain:
                 _send_scans(plain)
-            if (ctrl or shifted) and modifier_tail_ms > 0:
-                self._sleep_ms(modifier_tail_ms)
         finally:
             if shift_down: _send_scans([self.shift_scan], True)
             if ctrl_down: _send_scans([self.ctrl_scan], True)
@@ -221,18 +222,21 @@ class WindowsKeyboard:
         shifted = [scan for scan, is_ctrl, is_shifted in descriptors if not is_ctrl and is_shifted]
         plain = [scan for scan, is_ctrl, is_shifted in descriptors if not is_ctrl and not is_shifted]
         down: list[int] = []
+        # Keep each modifier down through its tail, but release it before plain notes.
         ctrl_down = shift_down = False
         try:
             if ctrl:
                 _send_scans([self.ctrl_scan]); ctrl_down = True
                 if not self._sleep_ms(modifier_lead_ms, cancel_check): return
                 _send_scans(ctrl); down.extend(ctrl)
+                if not self._sleep_ms(modifier_tail_ms, cancel_check): return
                 _send_scans([self.ctrl_scan], True); ctrl_down = False
             if ctrl and (shifted or plain) and not self._sleep_ms(chord_spread_ms, cancel_check): return
             if shifted:
                 _send_scans([self.shift_scan]); shift_down = True
                 if not self._sleep_ms(modifier_lead_ms, cancel_check): return
                 _send_scans(shifted); down.extend(shifted)
+                if not self._sleep_ms(modifier_tail_ms, cancel_check): return
                 _send_scans([self.shift_scan], True); shift_down = False
             if shifted and plain and not self._sleep_ms(chord_spread_ms, cancel_check): return
             if plain:
@@ -242,7 +246,6 @@ class WindowsKeyboard:
             if down: _send_scans(list(reversed(down)), True)
             if shift_down: _send_scans([self.shift_scan], True)
             if ctrl_down: _send_scans([self.ctrl_scan], True)
-            if (ctrl or shifted) and modifier_tail_ms > 0: self._sleep_ms(modifier_tail_ms)
 
     def _plain_chord(self, scans: list[int], hold_ms: float, cancel_check=None) -> None:
         _send_scans(scans)
@@ -261,10 +264,10 @@ class WindowsKeyboard:
 
     @staticmethod
     def _sleep_ms(milliseconds: float, cancel_check=None) -> bool:
-        deadline = time.monotonic() + max(milliseconds, 0.0) / 1000.0
-        while time.monotonic() < deadline:
+        deadline = time.perf_counter() + max(milliseconds, 0.0) / 1000.0
+        while time.perf_counter() < deadline:
             if cancel_check and cancel_check(): return False
-            time.sleep(min(0.002, max(0.0, deadline - time.monotonic())))
+            time.sleep(min(0.002, max(0.0, deadline - time.perf_counter())))
         return not (cancel_check and cancel_check())
 
 

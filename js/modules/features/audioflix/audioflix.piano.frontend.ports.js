@@ -5,15 +5,13 @@
   let host = null, remote = '', seq = 1000000, controls = null, queue = null, progress = null, media = null;
   let lastRead = 0, updating = false, scope = 'all', genre = '', author = '', source = '', tag = '', rating = '', duration = '', events = '';
   let membershipSignature = '', queueRenderSignature = '', draggedQueueId = '';
-  const pending = new Map(); const subscribers = new Set();
+  const pending = new Map(); const subscribers = new Map();
   const canvas = () => host?.querySelector('[data-piano-frontend]'); const frame = () => host?.querySelector('[data-piano-frame]');
   const $ = selector => canvas()?.querySelector(selector); const active = () => { const panel = host?.querySelector('[data-audioflix-piano]'); return panel?.dataset.pianoView === 'frontend' && panel.dataset.running === 'true'; };
   const list = value => (Array.isArray(value) ? value : String(value || '').split(',')).map(x => String(x).trim()).filter(Boolean); const norm = value => String(value || '').toLowerCase().trim();
   const favorite = song => song.identifiers?.custom?.favorite === 'true' ||
-    (song.identifiers?.custom?.favorite !== 'false' && (list(song.identifiers?.tags).some(x => norm(x) === 'favorite') || Number(song.identifiers?.personal_rating) >= 4.5));
-  const queued = song => queue?.items?.some(item => String(item.songId) === String(song.id)) || false;
-  const kind = song => song.kind === 'recording' || song.automatic_identifiers?.kind === 'performance' ? 'recording' : 'sheet';
-  const durationMs = song => Number(song.automatic_identifiers?.duration_ms || song.duration_ms || 0); const eventCount = song => Number(song.automatic_identifiers?.event_count || 0);
+    (song.identifiers?.custom?.favorite !== 'false' && (list(song.identifiers?.tags).some(x => norm(x) === 'favorite') || Number(song.identifiers?.personal_rating) >= 4.5)); const queued = song => queue?.items?.some(item => String(item.songId) === String(song.id)) || false;
+  const kind = song => song.kind === 'recording' || song.automatic_identifiers?.kind === 'performance' ? 'recording' : 'sheet'; const durationMs = song => Number(song.automatic_identifiers?.duration_ms || song.duration_ms || 0); const eventCount = song => Number(song.automatic_identifiers?.event_count || 0);
   const sourceLabel = song => {
     const raw = String(song.automatic_identifiers?.source_host || song.source || '').trim();
     if (!raw) return '';
@@ -146,8 +144,7 @@
     const dest = front.serviceOrigin?.(), receiver = frame()?.contentWindow;
     if (!active() || !receiver || !dest) return false;
     const id = ++seq;
-    pending.set(id, { action, sent: Date.now() });
-    try { receiver.postMessage({ type: 'eveos:piano-frontend-port-command', action, id, ...fields }, dest); }
+    pending.set(id, { action, sent: Date.now() }); try { receiver.postMessage({ type: 'eveos:piano-frontend-port-command', action, id, ...fields }, dest); }
     catch (_) { pending.delete(id); return false; }
     setTimeout(() => { const entry = pending.get(id); if (entry) { pending.delete(id); entry.resolve?.({ ok: false, error: 'Piano controls did not respond. Try Refresh.' }); note('Piano controls did not respond. Try Refresh.'); } }, 7000);
     return id;
@@ -155,9 +152,11 @@
   const request = (action, fields = {}) => new Promise(resolve => { const id = send(action, fields); if (id === false) resolve({ ok: false, error: 'Backend is not ready.' }); else pending.get(id).resolve = resolve; });
   function settlePending(reason = 'Piano controls reloaded before the Backend acknowledged this request.') { for (const entry of pending.values()) entry.resolve?.({ ok: false, stale: true, error: reason }); pending.clear(); }
   function note(message) { const node = $('[data-pxp-notice]'); if (node) node.textContent = message; }
-  function publish() {
-    front.syncControls?.(); front.syncPlayback?.();
-    for (const listener of subscribers) { try { listener({ controls, queue, progress, media }); } catch (_) {} }
+  function publish(progressTick = false) {
+    if (!progressTick) { front.syncControls?.(); front.syncPlayback?.(); }
+    const snapshot = { controls, queue, progress, media }; for (const [listener, liveProgress] of subscribers) {
+      if (!progressTick || liveProgress) { try { listener(snapshot, progressTick); } catch (_) {} }
+    }
   }
   function updateControls() {
     const internal = $('[data-pxp-internal]'), target = $('[data-pxp-target]'); const engine = window.EveAudioflixPianoUi?.engineChoice?.() || { selected:'server', available:false, attached:false, message:'Checking native Piano…' }; canvas()?.querySelectorAll('[data-pxp-engine-option]').forEach(input => { input.checked = input.value === engine.selected; input.disabled = !active() || (input.value === 'server' && !engine.available) || (input.value === 'browser' && engine.attached); }); const engineNote = $('[data-pxp-engine-note]'); if (engineNote) engineNote.textContent = engine.message;
@@ -399,11 +398,14 @@
     if (!host || event.source !== frame()?.contentWindow || event.origin !== front.serviceOrigin?.()) return;
     const data = event.data;
     if (data?.type === 'piano:eveos-port-update') {
+      // Routine positions update the timeline, not every queue or library control.
+      const progressTick = data.progress && !data.controls && !data.queue && !data.media
+        && data.progress.status === progress?.status && data.progress.total === progress?.total;
       if (data.controls) { controls=data.controls; updateControls(); }
       if (data.queue) { queue=data.queue; updateQueue(); }
       if (data.progress) { progress=data.progress; updateEventProgress(); }
       if (data.media) media=data.media;
-      publish();
+      publish(Boolean(progressTick));
       return;
     }
     if (data?.type !== 'piano:eveos-frontend-port-response' || !pending.has(data.id)) return;
@@ -414,8 +416,7 @@
       if (action === 'song:update') { front.requestLibrary?.(); send('media:get'); }
     }
     else {
-      if (data.controls) { controls=data.controls; updateControls(); }
-      if (data.queue) { queue=data.queue; updateQueue(); }
+      if (data.controls) { controls=data.controls; updateControls(); } if (data.queue) { queue=data.queue; updateQueue(); }
       if (data.progress) { progress=data.progress; updateEventProgress(); }
       if (data.media) media=data.media;
       if (!data.queue && action === 'queue:get') note('Player Queue is starting…');
@@ -428,13 +429,12 @@
   const oldMount = front.mount, oldSync = front.sync, oldHandle = front.handleAction, oldRefresh = front.refresh;
   front.mount = h => { host = h; oldMount(h); mount(); };
   front.sync = h => { if (h) host=h; oldSync(h); refresh(); };
-  front.handleAction = button => handleAction(button) || oldHandle(button);
-  front.refresh = force => { oldRefresh(force); refresh(force); };
+  front.handleAction = button => handleAction(button) || oldHandle(button); front.refresh = force => { oldRefresh(force); refresh(force); };
   Object.assign(ports,{
     ready:true,ensureFilters,matches,sortSongs,
     decorateSongs(target, visible, all) { decorateSongs(target, visible, all); window.EveAudioflixPianoFrontendMedia?.decorateSongs?.(target, visible, all); },
     command: (action, fields) => send(action, fields) !== false, request, invalidate, settlePending,
     snapshot: () => ({ controls, queue, progress, media }), syncEngine: updateControls,
-    subscribe(listener) { if (typeof listener !== 'function') return () => {}; subscribers.add(listener); listener({ controls, queue, progress, media }); return () => subscribers.delete(listener); }
+    subscribe(listener, { progress: liveProgress = true } = {}) { if (typeof listener !== 'function') return () => {}; subscribers.set(listener, liveProgress); listener({ controls, queue, progress, media }, false); return () => subscribers.delete(listener); }
   });
 })(window.EveAudioflixPianoFrontendPorts = window.EveAudioflixPianoFrontendPorts || {}, window.EveAudioflixPianoFrontend);

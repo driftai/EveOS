@@ -1,6 +1,6 @@
 // Minimal message port for the EveOS song-first surface. The existing Piano app owns playback.
 import { setupExtendedPianoFrontendPort, summarizeFrontendSong } from "./piano_frontend_extended_port.js";
-export function setupPianoFrontendPort({ api, play, pause, stop, status, workspace, media, seek, preset, importSongs, loadSong }) {
+export function setupPianoFrontendPort({ api, play, pause, stop, status, workspace, media, notation, seek, preset, importSongs, loadSong }) {
   if (window.parent === window) return;
   const parent = window.parent;
   let parentOrigin = '';
@@ -39,7 +39,7 @@ export function setupPianoFrontendPort({ api, play, pause, stop, status, workspa
     const result = { type: 'piano:eveos-frontend-response', id: data.id };
     try {
       if (data.action === 'list') {
-        const body = await api.songs({ fresh: true });
+        const body = await (api.catalog ? api.catalog() : api.songs({ fresh: true }));
         result.songs = (Array.isArray(body.songs) ? body.songs : []).map(summarizeFrontendSong);
         result.authoritative = true;
       } else if (data.action === 'status') result.status = String(status()?.status || 'idle');
@@ -49,8 +49,8 @@ export function setupPianoFrontendPort({ api, play, pause, stop, status, workspa
         try {
           if (data.action === 'play') {
             if (typeof data.songId !== 'string' || !data.songId || data.songId.length > 180) throw new Error('Invalid song selection.');
-            const body = await api.songs({ fresh: true });
-            const song = (body.songs || []).find(item => item.id === data.songId);
+            const song = api.song ? await api.song(data.songId) :
+              ((await api.songs({ fresh: true })).songs || []).find(item => item.id === data.songId);
             if (!song) throw new Error('This song is no longer in your Piano library. Refresh the list.');
             await play(song);
           } else if (data.action === 'pause') await pause();
@@ -61,6 +61,6 @@ export function setupPianoFrontendPort({ api, play, pause, stop, status, workspa
     reply(result);
   });
   window.addEventListener('piano:unified-refresh-requested', () => reply({ type: 'piano:eveos-library-changed' }));
-  setupExtendedPianoFrontendPort({ api, parent, parentOrigin, reply, workspace, media, seek, preset, importSongs, loadSong });
+  setupExtendedPianoFrontendPort({ api, parent, parentOrigin, reply, workspace, media, notation, seek, preset, importSongs, loadSong });
   pulseReady();
 }

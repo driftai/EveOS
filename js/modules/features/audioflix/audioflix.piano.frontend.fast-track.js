@@ -155,7 +155,7 @@
     pane.addEventListener('click', event => { const control = event.target.closest?.('[data-pft-action]'); if (control) act(control.dataset.pftAction, control.dataset.songId); });
     toolbar.addEventListener('click', event => { const control = event.target.closest?.('[data-pft-action]'); if (control) { act(control.dataset.pftAction, control.dataset.songId); return; } if (event.target.closest?.('[data-pfo-action]')) close(false); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && !pane.hidden) { event.preventDefault(); close(); } });
-    unsubscribe?.(); unsubscribe = ports.subscribe?.(() => render()) || null;
+    unsubscribe?.(); unsubscribe = ports.subscribe?.(() => render(), { progress: false }) || null;
     const decorate = ports.decorateSongs;
     ports.decorateSongs = (...args) => { const result = decorate?.(...args); render(); return result; };
   }

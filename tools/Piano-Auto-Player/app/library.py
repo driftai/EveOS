@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import ast
+from copy import deepcopy
 import threading
 import time
 from pathlib import Path
@@ -16,13 +17,15 @@ class SongLibrary:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.RLock()
+        self._catalog_key: tuple[int, int, int, int] | None = None
+        self._catalog: list[dict[str, Any]] = []
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.path.exists():
             self._write({"songs": []})
 
-    def list(self) -> list[dict[str, Any]]:
+    def list(self, *, strict: bool = False) -> list[dict[str, Any]]:
         with self._lock:
-            data = self._read()
+            data = self._read(strict=strict)
             changed = False
             songs: list[dict[str, Any]] = []
             for song in data.get("songs", []):
@@ -33,6 +36,31 @@ class SongLibrary:
                 data["songs"] = songs
                 self._write(data)
             return sorted(songs, key=lambda song: song.get("updated_at", 0), reverse=True)
+
+    def _file_key(self) -> tuple[int, int, int, int] | None:
+        try:
+            stat = self.path.stat()
+            return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+        except OSError:
+            return None
+
+    def catalog(self) -> list[dict[str, Any]]:
+        """Library cards never need the sheet or performance data for every song."""
+        with self._lock:
+            key = self._file_key()
+            if key is not None and self._catalog_key == key:
+                return deepcopy(self._catalog)
+            fields = ("id", "title", "artist", "source", "source_url", "updated_at",
+                      "duration_ms", "identifiers", "automatic_identifiers")
+            items = [
+                {**{name: song[name] for name in fields if name in song},
+                 "kind": "recording" if song.get("performance") else "song"}
+                for song in self.list(strict=True)
+            ]
+            # Avoid binding a stale read to a concurrently replaced file.
+            if key is not None and self._file_key() == key:
+                self._catalog_key, self._catalog = key, items
+            return deepcopy(items)
 
     def get(self, song_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -294,16 +322,19 @@ class SongLibrary:
             "tags": auto_tags,
         }
 
-    def _read(self) -> dict[str, Any]:
+    def _read(self, *, strict: bool = False) -> dict[str, Any]:
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
+            if strict:
+                raise
             return {"songs": []}
 
     def _write(self, data: dict[str, Any]) -> None:
         temp = self.path.with_suffix(".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(self.path)
+        self._catalog_key = None
 
 
 def identifiers_author(record: dict[str, Any]) -> str:

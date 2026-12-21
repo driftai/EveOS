@@ -50,9 +50,12 @@
       index: Number(progress.index || media.index || 0), total: Number(progress.total || media.total || 0),
       position: Number(media.positionMs || 0), duration: Number(media.durationMs || 0) };
   }
-  function updateCards() {
+  function updateCards(progressTick = false) {
     const active = current(), live = ['countdown','playing','paused'].includes(active.status);
-    canvas()?.querySelectorAll('.piano-frontend-song').forEach(row => {
+    const selector = progressTick
+      ? `.piano-frontend-song[data-song-id="${CSS.escape(active.id)}"]`
+      : '.piano-frontend-song';
+    canvas()?.querySelectorAll(selector).forEach(row => {
       const songId = String(row.dataset.songId || ''), mine = songId === active.id;
       const progress = row.querySelector('[data-pfv3-progress]'), fill = row.querySelector('[data-pfv3-fill]'), text = row.querySelector('[data-pfv3-progress-text]');
       const value = mine ? (active.total ? active.index / active.total : active.duration ? active.position / active.duration : 0) : 0;
@@ -83,6 +86,6 @@
   front.mount = nextHost => { oldMount(nextHost); host = nextHost || host; mountSmart(); };
   ports.matches = (song, searchText) => oldMatches(song, searchText) && smartMatches(song);
   ports.decorateSongs = (target, visible, all) => { oldDecorate(target, visible, all); decorate(target); };
-  ports.subscribe?.(next => { snapshot = next || snapshot; updateCards(); });
+  ports.subscribe?.((next, progressTick) => { snapshot = next || snapshot; updateCards(progressTick); });
   Object.assign(ns, { ready: true, smartMatches, updateCards });
 })(window.EveAudioflixPianoFrontendV3Cards = window.EveAudioflixPianoFrontendV3Cards || {}, window.EveAudioflixPianoFrontend, window.EveAudioflixPianoFrontendPorts);

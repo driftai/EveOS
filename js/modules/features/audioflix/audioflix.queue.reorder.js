@@ -92,7 +92,30 @@ window.EveAudioflixQueueReorder = window.EveAudioflixQueueReorder || {};
 
     document.addEventListener('dragend', clearDrag);
 
-    const observer = new MutationObserver(() => enhance());
+    // Piano's live counters (and other unrelated UI) update child text often.
+    // Enhance only affected queue lists, not every queue for every body mutation.
+    const selector = '.audioflix-provider-queue-list';
+    const observer = new MutationObserver(records => {
+        const affected = new Set();
+        for (const { target, addedNodes, removedNodes } of records) {
+            if (target.matches?.(selector)) { affected.add(target); continue; }
+            let elementsChanged = false;
+            for (const nodes of [addedNodes, removedNodes]) {
+                for (const node of nodes) {
+                    if (node.nodeType !== 1) continue;
+                    elementsChanged = true;
+                    if (nodes !== addedNodes) continue;
+                    if (node.matches(selector)) affected.add(node);
+                    if (node.childElementCount) node.querySelectorAll(selector).forEach(list => affected.add(list));
+                }
+            }
+            if (elementsChanged) {
+                const owner = target.closest?.(selector);
+                if (owner) affected.add(owner);
+            }
+        }
+        affected.forEach(list => { if (list.isConnected) enhanceList(list); });
+    });
     const start = () => { observer.observe(document.body, { childList: true, subtree: true }); enhance(); };
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
     window.addEventListener('eve:audioflix-queue-changed', () => requestAnimationFrame(enhance));

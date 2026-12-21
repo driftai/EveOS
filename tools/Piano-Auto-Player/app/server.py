@@ -74,7 +74,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/windows":
             return self._json({"windows": list_windows()})
         if path == "/api/songs":
-            return self._json({"songs": LIBRARY.list(), "authoritative": True})
+            params = parse_qs(parsed.query)
+            song_id = params.get("id", [""])[0]
+            if song_id:
+                song = LIBRARY.get(song_id)
+                if song is None:
+                    return self._json({"error": "Song not found."}, HTTPStatus.NOT_FOUND)
+                return self._json({"song": song})
+            try:
+                songs = LIBRARY.catalog() if params.get("view") == ["frontend"] else LIBRARY.list()
+            except (json.JSONDecodeError, OSError):
+                return self._json({"error": "Song library is temporarily unavailable."}, HTTPStatus.SERVICE_UNAVAILABLE)
+            return self._json({"songs": songs, "authoritative": True})
         if path == "/api/library/export":
             params = parse_qs(parsed.query)
             ids = [item for raw in params.get("ids", []) for item in raw.split(",") if item]
@@ -271,13 +282,27 @@ class Handler(BaseHTTPRequestHandler):
             piano_layout="88" if str(payload.get("piano_layout") or "61") == "88" else "61",
         )
 
+    @staticmethod
+    def _log_playback_start(options: PlaybackOptions, kind: str) -> None:
+        # Log effective timing only. Do not log song contents or window names.
+        print("[PianoAutoPlayer] playback " + json.dumps({
+            "kind": kind, "speed": options.speed, "layout": options.piano_layout,
+            "route": options.input_mode, "dry_run": options.dry_run,
+            "start_event": options.start_event, "auto_focus": options.auto_focus,
+            "modifier_lead_ms": options.modifier_lead_ms,
+            "modifier_tail_ms": options.modifier_tail_ms,
+            "chord_spread_ms": options.chord_spread_ms,
+        }), flush=True)
+
     def _play_sheet(self, payload: dict) -> None:
         sheet = str(payload.get("sheet") or "")
         if not sheet.strip():
             return self._json({"error": "Paste or load a sheet first."}, HTTPStatus.BAD_REQUEST)
         try:
             validate_sheet_text(sheet)
-            CONTROLLER.start(sheet, str(payload.get("title") or "Untitled sheet"), self._options(payload))
+            options = self._options(payload)
+            CONTROLLER.start(sheet, str(payload.get("title") or "Untitled sheet"), options)
+            self._log_playback_start(options, "sheet")
             return self._json({"ok": True, "summary": summarize_sheet(sheet, str(payload.get("timing_profile") or "expressive"))})
         except ValueError as exc:
             return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -287,7 +312,9 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(events, list) or not events:
             return self._json({"error": "Record or load a performance first."}, HTTPStatus.BAD_REQUEST)
         try:
-            CONTROLLER.start_performance(events, str(payload.get("title") or "Recorded performance"), self._options(payload))
+            options = self._options(payload)
+            CONTROLLER.start_performance(events, str(payload.get("title") or "Recorded performance"), options)
+            self._log_playback_start(options, "performance")
             return self._json({"ok": True, "events": len(events)})
         except ValueError as exc:
             return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)

@@ -136,7 +136,16 @@ export function buildSheetEventRanges(text, profile = "expressive") {
     : parseExpressiveRanges(value);
 }
 
+let lastRuntimeMapping;
 function buildRuntimeRanges(text, requestedProfile, runtimeTotal) {
+  const key = lastRuntimeMapping;
+  if (key?.text === text && key.profile === requestedProfile && key.total === runtimeTotal) return key.mapping;
+  const mapping = computeRuntimeRanges(text, requestedProfile, runtimeTotal);
+  lastRuntimeMapping = { text, profile: requestedProfile, total: runtimeTotal, mapping };
+  return mapping;
+}
+
+function computeRuntimeRanges(text, requestedProfile, runtimeTotal) {
   const normalized = String(requestedProfile || "").toLowerCase();
   const ordered = [normalized, ...PROFILE_ORDER].filter((profile, index, list) => profile && list.indexOf(profile) === index);
   if (runtimeTotal > 0) {
@@ -155,16 +164,32 @@ export function buildSheetProgressPreview(text, requestedProfile, currentIndex, 
   const { ranges, profile } = buildRuntimeRanges(value, requestedProfile, runtimeTotal);
   const index = Math.max(0, Math.min(ranges.length, Number(currentIndex) || 0));
   const current = index > 0 ? ranges[index - 1] : null;
-  let start = 0;
-  if (current && value.length > boundedLimit) {
-    start = Math.max(0, Math.min(value.length - boundedLimit, current.start - Math.floor(boundedLimit * 0.38)));
-  }
+  // Keep nearby playback positions on one page so the host can reuse the
+  // interactive DOM. Bound the page in both characters and events (dense sheets).
+  const stride = Math.max(1, Math.floor(boundedLimit / 4));
+  const eventPage = current ? ranges[Math.floor((index - 1) / 64) * 64] : null;
+  const charPage = current ? Math.floor(current.start / stride) * stride : 0;
+  const start = value.length <= boundedLimit && ranges.length <= 160 ? 0 :
+    Math.max(eventPage?.start || 0, Math.max(0, charPage - stride));
   const end = Math.min(value.length, start + boundedLimit);
   // These are the Backend parser's event indices, never an EveOS reparse.
-  // A mismatched runtime count cannot be used as a seek target.
   const mapped = Number(runtimeTotal) > 0 && ranges.length === Number(runtimeTotal);
-  const events = mapped ? ranges.filter(event => event.kind !== "pause" && event.start >= start && event.end <= end)
-    .slice(0, 160).map(event => ({ index: event.index, start: event.start - start, end: event.end - start, kind: event.kind })) : [];
+  const events = [];
+  if (mapped) {
+    let first = 0, high = ranges.length;
+    while (first < high) {
+      const mid = Math.floor((first + high) / 2);
+      if (ranges[mid].start < start) first = mid + 1;
+      else high = mid;
+    }
+    for (let i = first; i < ranges.length && events.length < 160; i += 1) {
+      const event = ranges[i];
+      if (event.start >= end) break;
+      if (event.kind !== "pause" && event.end <= end) {
+        events.push({ index: event.index, start: event.start - start, end: event.end - start, kind: event.kind });
+      }
+    }
+  }
   return {
     text: value.slice(start, end), events, mapped,
     currentStart: current && current.start < end ? Math.max(0, current.start - start) : -1,
@@ -196,14 +221,26 @@ function createSpan(text, event, currentIndex) {
 
 function renderLayer(layer, text, ranges, currentIndex, placeholder) {
   layer.replaceChildren(); layer.classList.toggle("empty", !text);
-  if (!text) { layer.textContent = placeholder || ""; return; }
+  const spans = [];
+  if (!text) { layer.textContent = placeholder || ""; return spans; }
   let cursor = 0;
   for (const event of ranges) {
     if (event.start > cursor) layer.append(document.createTextNode(text.slice(cursor, event.start)));
-    layer.append(createSpan(text, event, currentIndex));
+    const span = createSpan(text, event, currentIndex);
+    spans[event.index] = span; layer.append(span);
     cursor = event.end;
   }
   if (cursor < text.length) layer.append(document.createTextNode(text.slice(cursor)));
+  return spans;
+}
+
+function updateHighlight(spans, previous, current) {
+  if (previous === current) return;
+  for (let index = Math.max(1, Math.min(previous, current)); index <= Math.min(spans.length - 1, Math.max(previous, current)); index += 1) {
+    const span = spans[index]; if (!span) continue;
+    span.classList.toggle("played", index < current);
+    span.classList.toggle("current", index === current);
+  }
 }
 
 function followCurrentEvent(layer, textarea, currentIndex, force = false) {
@@ -243,7 +280,8 @@ function setup(textarea) {
   wrapper.insertBefore(layer, textarea);
 
   let ranges = [];
-  let mappedProfile = "";
+  let requestedProfile = "", requestedTotal = -1;
+  let drawnText, drawnRanges, drawnPlaceholder, drawnIndex = 0, spans = [];
   let runtimeTotal = 0;
   let currentIndex = 0;
   let lastIndex = 0;
@@ -254,7 +292,7 @@ function setup(textarea) {
   const rebuild = (profile = textarea.dataset.timingProfile || "expressive", total = runtimeTotal, force = false) => {
     const mapping = buildRuntimeRanges(readText(), profile, total);
     ranges = mapping.ranges;
-    mappedProfile = mapping.profile;
+    requestedProfile = profile; requestedTotal = total;
     queueRender(force);
   };
   const queueRender = (force = false) => {
@@ -263,7 +301,12 @@ function setup(textarea) {
     renderQueued = true;
     requestAnimationFrame(() => {
       renderQueued = false;
-      renderLayer(layer, readText(), ranges, currentIndex, textarea.getAttribute("placeholder"));
+      const text = readText(), placeholder = textarea.getAttribute("placeholder");
+      if (text !== drawnText || ranges !== drawnRanges || placeholder !== drawnPlaceholder) {
+        spans = renderLayer(layer, text, ranges, currentIndex, placeholder);
+        drawnText = text; drawnRanges = ranges; drawnPlaceholder = placeholder;
+      } else updateHighlight(spans, drawnIndex, currentIndex);
+      drawnIndex = currentIndex;
       if (forceFollow || currentIndex !== lastIndex) {
         followCurrentEvent(layer, textarea, currentIndex, forceFollow);
         lastIndex = currentIndex;
@@ -274,8 +317,8 @@ function setup(textarea) {
   const applyStatus = status => {
     const statusProfile = status?.timing_profile || textarea.dataset.timingProfile || "expressive";
     const nextTotal = Number(status?.total_events || status?.sheet_total || 0);
-    const profileChanged = statusProfile !== mappedProfile;
-    const totalChanged = nextTotal > 0 && nextTotal !== ranges.length;
+    const profileChanged = statusProfile !== requestedProfile;
+    const totalChanged = nextTotal !== requestedTotal;
     if (profileChanged || totalChanged) rebuild(statusProfile, nextTotal, true);
     runtimeTotal = nextTotal || runtimeTotal;
     currentIndex = currentIndexFromStatus(status, currentIndex || Number(textarea.dataset.seekFallback || 0));

@@ -41,6 +41,11 @@ async function mutateSongs(path, options) {
 
 export const api = {
   status: () => request("/api/status"),
+  catalog: () => request("/api/songs?view=frontend"),
+  song: async id => {
+    const body = await request("/api/songs?" + new URLSearchParams({id}));
+    return body.song || body.songs?.find(song => song.id === id) || null;
+  },
   windows: () => request("/api/windows"),
   providers: () => request("/api/providers"),
   parse: (sheet, timingProfile = "expressive") => request("/api/parse", { method: "POST", body: JSON.stringify({ sheet, timing_profile: timingProfile }) }),

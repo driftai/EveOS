@@ -243,10 +243,10 @@ class VirtualTargetWindowsKeyboard:
 
     @staticmethod
     def _sleep_ms(milliseconds: float, cancel_check=None) -> bool:
-        deadline = time.monotonic() + max(milliseconds, 0.0) / 1000.0
-        while time.monotonic() < deadline:
+        deadline = time.perf_counter() + max(milliseconds, 0.0) / 1000.0
+        while time.perf_counter() < deadline:
             if cancel_check and cancel_check(): return False
-            time.sleep(min(0.002, max(0.0, deadline - time.monotonic())))
+            time.sleep(min(0.002, max(0.0, deadline - time.perf_counter())))
         return not (cancel_check and cancel_check())
 
     def __del__(self) -> None:

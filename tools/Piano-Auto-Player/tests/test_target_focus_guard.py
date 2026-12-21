@@ -103,3 +103,50 @@ def test_focus_loss_pauses_and_refocus_resumes_exact_event() -> None:
         controller.stop()
         time.sleep(0.08)
         assert state.snapshot()["status"] == "idle"
+
+def test_single_foreground_miss_resumes_on_next_guard_observation() -> None:
+    from threading import Event
+
+    state = RuntimeState()
+    controller = PlaybackController(state)
+    target = 0x1000
+    options = PlaybackOptions(target_window="Fixture", auto_focus=False, countdown_seconds=0)
+    recovered = Event()
+    original = controller._on_target_regained
+
+    def on_regained():
+        original()
+        recovered.set()
+
+    with patch.object(controller, "_on_target_regained", on_regained), \
+         patch("app.playback.IS_WINDOWS", True), \
+         patch("app.playback.WindowsKeyboard"), \
+         patch("app.playback.resolve_window", return_value=(target, "Fixture")), \
+         patch("app.playback.is_foreground", side_effect=[True, False, True]), \
+         patch("app.focus_guard.foreground_window", return_value=target):
+        controller._prepare("Fixture", 1, options)
+        try:
+            assert not controller._target_is_ready(options)
+            assert recovered.wait(0.5), "The guard must observe recovery even when it missed the brief loss"
+            assert controller._target_is_ready(options)
+            assert state.snapshot()["status"] == "playing"
+        finally:
+            controller._reset_flags()
+
+
+def test_disarming_focus_preserves_playback_error() -> None:
+    state = RuntimeState()
+    controller = PlaybackController(state)
+    options = PlaybackOptions(target_window="Fixture", auto_focus=False, countdown_seconds=0)
+    with patch("app.playback.IS_WINDOWS", True), \
+         patch("app.playback.WindowsKeyboard"), \
+         patch("app.playback.resolve_window", return_value=(0x1000, "Fixture")), \
+         patch("app.playback.is_foreground", return_value=True), \
+         patch("app.focus_guard.foreground_window", return_value=0x1000):
+        controller._prepare("Fixture", 1, options)
+        state.update(status="error", message="Windows rejected the note")
+        controller._reset_flags()
+    snapshot = state.snapshot()
+    assert snapshot["message"] == "Windows rejected the note"
+    assert snapshot["focus_state"] == "DISARMED"
+    assert not snapshot["focus_guard_armed"]

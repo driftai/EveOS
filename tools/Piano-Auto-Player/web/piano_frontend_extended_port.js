@@ -118,7 +118,7 @@ function sheetProgressPreview(context, index, total) {
 
 async function mediaSnapshot(api, workspace, media) {
   const context = typeof media === 'function' ? media() || {} : {};
-  const songs = (await api.songs()).songs || [];
+  const songs = (await (api.catalog ? api.catalog() : api.songs())).songs || [];
   const activeId = cleanText(context.activeSongId || context._activeSongId);
   const active = songs.find(song => String(song.id) === activeId);
   const durationMs = Math.max(0, Number(active?.duration_ms || context.duration_ms || 0));
@@ -142,7 +142,7 @@ async function mediaSnapshot(api, workspace, media) {
     sheetEvents: preview.events || [],
     preset: presetForSpeed(Number(context.speed || 1)),
     workspace: workspace?.snapshot?.() || { cursor: -1, history: [], staging: [] },
-    recordings: songs.filter(song => Array.isArray(song.performance) && song.performance.length).length
+    recordings: songs.filter(song => song.kind === 'recording' || (Array.isArray(song.performance) && song.performance.length)).length
   };
 }
 
@@ -203,14 +203,14 @@ async function performMedia(data, api, deps) {
   } else throw new Error('Unknown Piano media command.');
 }
 
-export function setupExtendedPianoFrontendPort({ api, parent, parentOrigin, reply, workspace, media, seek, preset, importSongs, loadSong }) {
+export function setupExtendedPianoFrontendPort({ api, parent, parentOrigin, reply, workspace, media, notation, seek, preset, importSongs, loadSong }) {
   let latestProgress = null;
   const progressSnapshot = () => {
     const p = latestProgress || {};
     const bar = byId('eventSeekRange');
     const total = Math.max(0, firstFinite(p.total_events, p.sheet_total, Number(bar?.max) > 1 ? bar.max : 0));
     const index = firstFinite(p.current_index, Number(bar?.value) > 0 ? bar.value : 0);
-    const preview = sheetProgressPreview(typeof media === 'function' ? media() || {} : {}, index, total);
+    const preview = sheetProgressPreview(notation?.() || {}, index, total);
     return { status: String(p.status || byId('statusChip')?.dataset.state || 'idle').slice(0, 30),
       index: total ? Math.max(0, Math.min(total, index)) : 0, total,
       token: String(p.current_token || byId('currentToken')?.textContent || '').slice(0, 120),
@@ -270,7 +270,7 @@ export function summarizeFrontendSong(song) {
   const identifiers = song?.identifiers || {}, auto = song?.automatic_identifiers || {};
   return {
     id: String(song.id || ''), title: String(song.title || 'Untitled'), artist: String(song.artist || ''),
-    kind: song.performance?.length ? 'recording' : 'song', source: String(song.source || ''), source_url: String(song.source_url || ''),
+    kind: song.kind === 'recording' || song.performance?.length ? 'recording' : 'song', source: String(song.source || ''), source_url: String(song.source_url || ''),
     updated_at: Number(song.updated_at || 0), duration_ms: Number(auto.duration_ms || song.duration_ms || 0),
     identifiers: { author: String(identifiers.author || ''), genre: identifiers.genre || [], tags: identifiers.tags || [],
       personal_rating: identifiers.personal_rating ?? null, custom: {
