@@ -324,7 +324,7 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation,sym
         sites.push({...facts,line:node.loc.start.line,column:node.loc.start.column});
     }
     while (stack.length) {
-        const [node,parent,context] = stack.pop();
+        const [node,parent,context,params] = stack.pop();
         if (node.type === 'BlockStatement') blockHints(node, nameOf, hints);
         const use = namespaceUse(node,parent,nameOf);
         if (use) {
@@ -335,7 +335,8 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation,sym
         let local = hints.has(node) ? {...context,...hints.get(node)} : context;
         if (/Function/.test(node.type))
             local = parent?.type === 'AssignmentExpression' && local?.delegate ? {delegate:local.delegate} : undefined;
-        for (const [, child] of children(node).reverse()) stack.push([child,node,local]);
+        const slots = /Function/.test(node.type) ? node.params.map(p=>p.type==='Identifier' ? p.name : null) : params;
+        for (const [, child] of children(node).reverse()) stack.push([child,node,local,slots]);
         if (['FunctionDeclaration','ArrowFunctionExpression','FunctionExpression'].includes(node.type)) {
             const symbol = routes.get(node.loc.start.line);
             if (symbol && parent?.type === 'AssignmentExpression' && symbol.name === nameOf(parent.left))
@@ -345,7 +346,14 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation,sym
         }
         if (node.type !== 'CallExpression') continue;
         const clamp = clampShape(node,nameOf);
-        if (clamp) add(node,clamp);
+        if (clamp) {
+            const slot = params?.indexOf(clamp.operand.split('.')[0]) ?? -1;
+            const effect = parent?.type === 'AssignmentExpression' && parent.left.type === 'MemberExpression'
+                ? 'member-write' : parent?.type === 'ReturnStatement' || parent?.type === 'ArrowFunctionExpression'
+                ? 'return' : parent?.type === 'VariableDeclarator' ? 'binding' :
+                    parent?.type === 'CallExpression' ? 'call-argument' : 'nested';
+            add(node,{...clamp, parameterSlots:slot < 0 ? [] : [slot],effect});
+        }
         const mutation = browserMutation(node,false);
         if (mutation && ['localStorage','sessionStorage'].includes(mutation.family) && mutation.operation !== 'computed-call') {
             const data = node.arguments[1];

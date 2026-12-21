@@ -175,3 +175,38 @@ localStorage.setItem('other', flag ? 'true' : 'false');"""})
         group, = self.query('--like','boot.js')['sharedWriters']
         self.assertEqual(group['coordination'], 'PROPAGATION_GUARD_OBSERVED')
         self.assertFalse(group['ownershipEstablished'])
+
+    def test_cross_language_bounds_keep_parameter_slots_and_side_effects(self):
+        self.write(**{'spotify.py':"""def volume(value, fallback):
+    try:
+        n = float(value)
+    except ValueError:
+        n = float(fallback)
+    return max(0.0, min(1.0, n))
+""",
+                      'sink.js':'function apply(media,v){media.volume=Math.min(1,Math.max(0,Number(v)||0))}',
+                      'different.py':'def cap(x): return max(0, min(100, x))',
+                      'invalid.py':'def cap(x): return max(False, min(True, x))',
+                      'one.html':'<script src="sink.js?v=123"></script>',
+                      'two.html':'<script src="sink.js?v=123"></script>'})
+        doc = self.query('--like', 'spotify.py','--unlinked')
+        row, = doc['rows']
+        self.assertEqual(row['path'],'sink.js')
+        self.assertEqual(row['directEdges'],[])
+        self.assertEqual(row['entryContexts'],['one.html','two.html'])
+        pair = row['overlap'][0]
+        self.assertEqual(pair['origin']['parameterSlots'],[0,1])
+        self.assertEqual(pair['peer']['parameterSlots'],[1])
+        self.assertEqual(pair['origin']['effect'],'return')
+        self.assertEqual(pair['peer']['effect'],'member-write')
+        self.assertFalse(doc['semanticEquivalenceEstablished'])
+
+    def test_unlinked_filters_both_directions_before_limiting(self):
+        self.write(**{'base.js':"require('./a.js'); const f=x=>Math.min(1,Math.max(0,x))",
+                      'a.js':'const f=y=>Math.max(0,Math.min(1,y))',
+                      'b.js':"require('./base.js'); const f=x=>Math.min(1,Math.max(0,x))",
+                      'z.js':'const f=x=>Math.min(1,Math.max(0,x))'})
+        self.assertEqual({r['path'] for r in self.query('--like','base.js')['rows'] if r['directEdges']}, {'a.js','b.js'})
+        doc = self.query('--like','base.js','--limit','1','--unlinked')
+        self.assertEqual([r['path'] for r in doc['rows']],['z.js'])
+        self.assertEqual(doc['matches'],1)

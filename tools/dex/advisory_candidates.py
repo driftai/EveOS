@@ -1,6 +1,8 @@
 """Bounded advisory candidate grouping, without assessment credit."""
 from collections import Counter, defaultdict
 import re
+import ast
+import math
 from cell_review import canonical, sha
 from relationships import GENERIC
 
@@ -173,8 +175,77 @@ def operation_key(site):
     return (site['operation'], site.get('family'), tuple(site.get('bounds', ())), site.get('signature'))
 
 
-def operation_peers(view, origin, limit):
+def python_operations(parsed):
+    """Reuse python_shape's tree. Restrict slot leads to simple assignments in this function."""
+    tree, count, _, _ = parsed
+    if not tree or count > 100000:
+        return dict(state='UNAVAILABLE')
+    sites, omitted = [], 0
+
+    def bound(node):
+        if (isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and
+                node.func.id in ('min','max') and not node.keywords and len(node.args)==2):
+            for index, arg in enumerate(node.args):
+                if (isinstance(arg,ast.Constant) and type(arg.value) in (float,int) and
+                        -2**53 < arg.value < 2**53 and math.isfinite(arg.value)):
+                    return node.func.id,arg.value,node.args[1-index]
+        return None,None,None
+
+    def visit(node, parent, params, leads):
+        nonlocal omitted
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):
+            params = [p.arg for p in node.args.posonlyargs + node.args.args]
+            leads = {}
+        elif isinstance(node,(ast.ClassDef,ast.Lambda,ast.ListComp,ast.DictComp,ast.SetComp,ast.GeneratorExp)):
+            params, leads = [], {}
+        if isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name):
+            val = node.value
+            if (isinstance(val,ast.Call) and isinstance(val.func,ast.Name) and val.func.id in ('float','int')
+                    and len(val.args)==1 and not val.keywords):
+                val = val.args[0]
+            if isinstance(val,ast.Name) and val.id in params:
+                leads.setdefault(node.targets[0].id,set()).add(params.index(val.id))
+        outer, x, child = bound(node)
+        if outer:
+            inner, y, value = bound(child)
+            if inner and outer!=inner and not isinstance(value,(ast.Constant,ast.Starred)):
+                lo, hi = (x,y) if outer=='max' else (y,x)
+                if lo < hi:
+                    name = value.id if isinstance(value,ast.Name) else ''
+                    slots = set(leads.get(name, ()))
+                    if name in params:
+                        slots.add(params.index(name))
+                    effect = ('return' if isinstance(parent,ast.Return) else
+                              'binding' if isinstance(parent,ast.Assign) else 'nested')
+                    if len(sites)<128:
+                        sites.append(dict(operation='numeric-clamp',bounds=[lo,hi],line=node.lineno,
+                                          column=node.col_offset,parameterSlots=sorted(slots),operand=name,
+                                          effect=effect,input=[]))
+                    else:
+                        omitted += 1
+        for child in ast.iter_child_nodes(node):
+            visit(child,node,params,leads)
+
+    try:
+        visit(tree,None,[],{})
+    except RecursionError:
+        return dict(state='UNAVAILABLE')
+    return dict(state='PARSED',sites=sites,omitted=omitted)
+
+
+def entry_contexts(view, cid, limit):
+    labels = sorted(view.contexts[key]['label'] for key in view.memberships[cid]
+                    if view.contexts[key]['kind'] in ('entry-candidate','declared-context'))
+    return dict(entryContexts=labels[:limit],entryContextCount=len(labels))
+
+
+def operation_peers(view, origin, limit, *, unlinked=False):
     """Match named parameter flow, fixed intervals and codec/storage direction."""
+    edges = defaultdict(set)
+    for direction, adjacent, endpoint in [('outgoing',view.outgoing,'target'),('incoming',view.incoming,'source')]:
+        for edge in adjacent[origin]:
+            if edge['kind'] in view.dependency_kinds:
+                edges[edge[endpoint]].add((direction,edge['kind']))
     row = view.rows[origin]
     anchors = defaultdict(list)
     for site in row['advisory'].get('operations', ()):
@@ -182,6 +253,8 @@ def operation_peers(view, origin, limit):
     peers = []
     for cid, other in view.rows.items():
         if cid == origin or (row['category']=='test-candidate') != (other['category']=='test-candidate'):
+            continue
+        if unlinked and cid in edges:
             continue
         matches, shared = {}, set()
         for site in other['advisory'].get('operations', ()):
@@ -197,7 +270,8 @@ def operation_peers(view, origin, limit):
         if matches:
             ordered = sorted(matches.values(),key=lambda m:(not m['sameLiteralKey'],m['peer']['line']))
             peers.append(dict(**view.locate(cid),overlap=ordered[:limit],matchCount=len(matches),
-                              sharedKeys=len(shared)))
+                              sharedKeys=len(shared),**entry_contexts(view,cid,limit),
+                              directEdges=[dict(direction=d,kind=k) for d,k in sorted(edges.get(cid,()))]))
     peers.sort(key=lambda p:(-p['sharedKeys'],-p['matchCount'],p['path']))
     return peers[:limit], len(peers)
 

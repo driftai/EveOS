@@ -274,3 +274,22 @@ one click produced one write, from boot for width and from the loading indicator
 These observations are scoped to those controller combinations. The parser reports guards
 and different flag encodings as review leads. Event registration order and authority
 require runtime evidence.
+
+### Overlap outside a dependency chain
+
+~~~sh
+python -B tools/dex/dex.py find --like server_modules/audioflix_spotify_browser_utils.py --unlinked --limit 100 --json
+~~~
+
+The filter applies to operation peers before ranking limits. It checks direct candidate
+edges in both directions, including DEX impact's written HTML and manifest loads.
+Ownership review remains separate. Entry contexts follow the existing interconnectivity
+graph. A missing edge does not establish isolation. Computed loads, unsupported paths
+and external callers can be invisible, and shared entry points do not prove co-execution.
+
+The existing Python AST and JavaScript parser recognize ordered, finite numeric clamp bounds.
+Zero-based parameter slots include direct operands and possible preceding simple Python
+conversions. They are lexical leads, not full control-flow analysis. The effect field
+describes the immediate use of the result. For example, Spotify's helper at line 18 returns
+a value while the Instagram adapter at line 185 writes to a media property. For the input
+`"bad"` their expressions yield a fallback of one and NaN respectively, before the setter.

@@ -71,6 +71,15 @@ class RelationshipInputs:
                         if order[owner] <= order[reader]:
                             yield reader, owner, 'browser-source-value-candidate'
 
+    def include_loads(self, graph):
+        """Retain both directions for comparison, without change-propagation pruning."""
+        nodes = {row['path']:row for row in graph['nodes']}
+        additions = []
+        for source,target,kind in sorted(set(self.load_edges(nodes))):
+            if source in nodes and target in nodes:
+                additions.append(dict(source=nodes[source]['id'],target=nodes[target]['id'],kind=kind))
+        return dict(graph, edges=graph['edges']+additions), {edge['kind'] for edge in additions}
+
     def project(self, graph, requested):
         nodes = {row['path']: row for row in graph['nodes']}
         declared = list(self.load_edges(nodes))

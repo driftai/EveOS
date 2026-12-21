@@ -29,7 +29,8 @@ DEX = Path(__file__).resolve().with_name('dex.py')
 def arguments(sub):
     p = sub.add_parser('find', help='Advisory: what already exists for this need? Reuse, extend or create.')
     p.add_argument('--semantic', action='store_true', help='Include parsed JavaScript operations')
-    p.add_argument('--like', metavar='PATH', help='Compare operations of a committed JavaScript file')
+    p.add_argument('--unlinked', action='store_true', help='Only operation peers without a direct DEX dependency edge')
+    p.add_argument('--like', metavar='PATH', help='Compare operations of a committed JS or Python file')
     p.add_argument('--flow-parser', type=Path, help='Pinned Acorn file for operation search')
     p.add_argument('query', nargs='?', help='Plain description, such as "debounce a resize handler"')
     p.add_argument('--repo', type=Path, help='Repository root (default: the current checkout)')
@@ -125,8 +126,10 @@ def render(query, summary):
         lines.append('Static leads only. Behavioral equivalence remains unverified.')
     if 'anchor' in summary:
         for row in summary['rows']:
+            edge = 'direct edge' if row['directEdges'] else 'no direct edge found'
+            lines.append(f"   {row['path']} | {edge} | {row['entryContextCount']} entry contexts")
             for match in row['overlap']:
-                lines.append(f"   {row['path']}  {operation_label(match['peer'])} (origin line {match['origin']['line']})")
+                lines.append(f"      {operation_label(match['peer'])} (origin line {match['origin']['line']})")
         for route in summary['supersession']:
             destination = route['successor']['path']
             lines.append(f"   Deprecated {route['predecessor']} delegates conditionally to "
@@ -155,7 +158,7 @@ def render(query, summary):
 
 
 def operation_search(repo, args):
-    from advisory_candidates import annotated_routes, operation_peers, ownership_review
+    from advisory_candidates import annotated_routes, entry_contexts, operation_peers, ownership_review, python_operations
     from advisory_source import SourceInventory
     from checkout_discovery import CheckoutView
     from js_measurement import verified_flow_parser
@@ -168,8 +171,8 @@ def operation_search(repo, args):
     parser = verified_flow_parser(configured)
     coverage = dict(parsed=0, unavailable=0, omittedSites=0, omittedSymbols=0, omittedUses=0)
     with SourceInventory(parser) as sensor:
-        def observe(text, suffix, path):
-            report = sensor.javascript(text, suffix, path, operations=True)
+        def observe(text, suffix, path, *, python=None):
+            report = python_operations(python) if python else sensor.javascript(text, suffix, path, operations=True)
             if report['state'] != 'PARSED':
                 coverage['unavailable'] += 1
                 return {}
@@ -182,10 +185,10 @@ def operation_search(repo, args):
                 operand = site.pop('operand', '')
                 family = site.get('family', '')
                 tokens.append(words(' '.join([site['operation'], family, family.lower(), operand])))
-            coverage['omittedSymbols'] += report['symbolsOmitted']
-            coverage['omittedUses'] += report['omittedUses']
+            coverage['omittedSymbols'] += report.get('symbolsOmitted',0)
+            coverage['omittedUses'] += report.get('omittedUses',0)
             return dict(operations=sites, operationTerms=tokens,
-                        uses=report['uses'] if args.like else [], published=report['published'],
+                        uses=report.get('uses',[]) if args.like else [], published=report.get('published',[]),
                         symbols=annotated_routes(report,text) if args.like else [])
         view = CheckoutView(repo, 'HEAD', queries=[args.query] if args.query else [], operations=observe)
     if args.like:
@@ -193,10 +196,11 @@ def operation_search(repo, args):
         if path not in view.paths:
             raise ValueError('Expected a tracked repository-relative path')
         origin = view.paths[path]
-        rows, total = operation_peers(view, origin, args.limit)
+        rows, total = operation_peers(view, origin, args.limit, unlinked=args.unlinked)
         review = ownership_review(view, origin, args.limit)
         leads = rows or review['supersession'] or review['sharedWriters']
-        summary = dict(commit=view.commit, **review, anchor=view.locate(origin), rows=rows, matches=total,
+        summary = dict(commit=view.commit, **review, anchor=dict(**view.locate(origin),**entry_contexts(view,origin,args.limit)),
+                       rows=rows, matches=total, unlinkedOnly=args.unlinked,
                        verdict='INVESTIGATE' if leads else 'UNKNOWN', definitions=[], terms=[])
     else:
         result = view.search(args.query, limit=max(10, args.limit * 3))
@@ -226,6 +230,8 @@ def operation_label(site):
 
 def cli(args):
     repo = repo_root(args.repo)
+    if args.unlinked and not args.like:
+        raise ValueError('--unlinked requires --like PATH')
     if bool(args.like) == bool(args.query) or args.like and args.record:
         raise ValueError('Supply either a query or --like PATH')
     if not 1 <= args.limit <= 100:

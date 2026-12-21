@@ -15,7 +15,8 @@ from invalidation import plan
 from awareness import build_graph
 from asset_discovery import watchfusion_bundle_advice
 from cell_review import require
-from interconnectivity import build, context_index
+from interconnectivity import build, context_index, KINDS
+from impact_relationships import RelationshipInputs
 from ledger import seed
 from relationships import JS_EXPORT
 from role_obligations import SCRIPT, command_roles, explicit_targets
@@ -152,19 +153,26 @@ class CheckoutView:
         self.outgoing = defaultdict(list)
         self.group_membership = defaultdict(list)
         facts = {}
+        loads = RelationshipInputs() if operations else None
+        self.dependency_kinds = KINDS
 
         def observe(cid, entry, profile, text, roles):
+            if loads:
+                loads.observe(cid, entry, profile, text, roles)
             suffix = PurePosixPath(entry.path).suffix.lower()
+            python = python_shape(text) if suffix == '.py' and (queries or operations) else None
             if operations and profile['category'] in ('source-candidate','script-candidate','test-candidate'):
                 if suffix in ('.js','.mjs','.cjs'):
                     facts[cid] = operations(text, suffix, entry.path)
+                elif python:
+                    facts[cid] = operations(text, suffix, entry.path, python=python)
             if not queries:
                 return
             self.mentions.observe(cid, profile['category'], suffix, text)
             routes, headings, omitted = textual_facets(text, suffix)
             symbols = []
             if suffix == '.py':
-                _, _, symbols, extra = python_shape(text)
+                _, _, symbols, extra = python
                 omitted += extra
             elif suffix in ('.js', '.mjs', '.cjs'):
                 symbols, extra = script_symbols(text)
@@ -173,8 +181,11 @@ class CheckoutView:
                               truncated=bool(omitted), commands=[])
 
         graph = build_graph(repo, self.commit, draft, None, observe=observe)
+        if loads:
+            graph, extra_kinds = loads.include_loads(graph)
+            self.dependency_kinds = KINDS | extra_kinds
         self.graph = graph
-        self.contexts, self.memberships, self.context_cells, _ = context_index(build(graph))
+        self.contexts, self.memberships, self.context_cells, _ = context_index(build(graph, edge_kinds=self.dependency_kinds))
         for node in graph['nodes']:
             cid = node['id']
             self.rows[cid] = dict(node, revision=node['oid'], advisory=facts.get(cid, {}))

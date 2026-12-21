@@ -16,7 +16,7 @@ def entry_candidate(node):
         path.suffix.lower() == '.html' or path.name.lower() == 'dashboard.js')
 
 
-def build(graph, *, declarations=(), parent_links=()):
+def build(graph, *, declarations=(), parent_links=(), edge_kinds=KINDS):
     """Separate physical location, functional candidates and explicit declarations.
 
     Declarations: (context ID, iterable of root cell IDs). Parent links: (parent, child).
@@ -26,7 +26,7 @@ def build(graph, *, declarations=(), parent_links=()):
     contexts, memberships, links = {}, {}, set()
     forward = defaultdict(set)
     for e in graph['edges']:
-        if e['kind'] in KINDS and nodes[e['source']]['category'] not in {'test-candidate','documentation'}:
+        if e['kind'] in edge_kinds and nodes[e['source']]['category'] not in {'test-candidate','documentation'}:
             forward[e['source']].add((e['target'], e['kind']))
 
     def context(cid, kind, label):
