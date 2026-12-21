@@ -147,7 +147,9 @@ proven-dead 0, sites executed by a passing smoke 0.9, and the rest take a file p
 documentation does, 0.2 when nothing does; an unreferenced copy-out template such as
 `*.example.*` takes 0.6, and a runnable test no registered lane names takes 0.5, which flags
 it as alive but orphaned rather than dead; an unreferenced standalone entry point or documented
-script under tools/ or scripts/, outside legacy/, is a manual tool at 0.55; Python files lose part of it for top-level
+script under tools/ or scripts/, outside legacy/, is a manual tool at 0.55, as is any file in a
+scripts/ folder and a test-folder runner such as run-all.mjs; a helper under helpers/, fixtures/ or
+support/ is scored as code, not as a test; Python files lose part of it for top-level
 definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
 of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
 proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the

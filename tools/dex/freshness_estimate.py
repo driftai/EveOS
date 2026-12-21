@@ -13,6 +13,7 @@ not a calibrated confidence):
 The weights are calibratable priors, not measurements. Whenever a file also has a proven
 reading, the estimate's error against it is reported so the priors can be tuned.
 """
+import re
 
 WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
 PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
@@ -23,6 +24,11 @@ TEMPLATE_MARKERS = ('.example.', '.template.', '.sample.')
 # recovery checks) were scored dead. A standalone entry point or a documented script under
 # tools/ or scripts/ outside a legacy/ folder is a manual tool: maintainable, review by hand.
 TOOL_ROOTS = ('tools/', 'scripts/')
+# Round 3 (Dots Nova wiring the 80 lane-less tests): a helper inside a test folder is not a
+# test, and a runner (run-all.mjs) or anything kept in a scripts/ folder is run by hand.
+HELPER_DIRS = ('/helpers/', '/fixtures/', '/support/')
+TEST_NAME = re.compile(r'(^test_|[._-](test|spec|smoke)[._-]|_test\.py$|[._-](test|spec|smoke)$)', re.I)
+RUNNER_NAME = re.compile(r'^(run[-_]|.*runner)', re.I)
 # A file a registered test lane names, globs or discovers counts as referenced: it is run.
 UNUSED_PENALTY = 0.5
 # Evidence coverage, not confidence: how much of the estimate rests on direct site evidence.
@@ -40,10 +46,18 @@ def prior(reference, evidence, path='', category=''):
     if not reference.get('laneCovered') and reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0) <= 0:
         if any(marker in path.rsplit('/', 1)[-1] for marker in TEMPLATE_MARKERS):
             return PRIORS['template'], 'template'
-        if category == 'test-candidate':
+        name = path.rsplit('/', 1)[-1]
+        stem = name.rsplit('.', 1)[0]
+        legacy = '/legacy/' in '/' + path
+        helper = any(d in '/' + path for d in HELPER_DIRS) and not TEST_NAME.search(stem)
+        if category == 'test-candidate' and RUNNER_NAME.match(stem) and not legacy:
+            return PRIORS['manual_tool'], 'manual-runner'
+        if category == 'test-candidate' and not helper:
             return PRIORS['unwired_test'], 'test-without-registered-lane'
         in_tools = path.startswith(TOOL_ROOTS) or '/scripts/' in path or '/tools/' in path
-        if in_tools and '/legacy/' not in '/' + path and (reference.get('entryPoint') or reference.get('documentationFiles', 0)):
+        script_dir = path.startswith('scripts/') or '/scripts/' in path
+        if in_tools and not legacy and not helper and (script_dir or reference.get('entryPoint')
+                                                       or reference.get('documentationFiles', 0)):
             return PRIORS['manual_tool'], 'manual-tool'
     code_refs = reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0)
     if reference.get('laneCovered'):

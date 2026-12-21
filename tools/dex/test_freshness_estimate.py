@@ -52,6 +52,16 @@ class Estimate(unittest.TestCase):
         self.assertEqual(got, [('manual-tool', 'MAINTAINABLE'), ('manual-tool', 'MAINTAINABLE'),
                                ('unreferenced', 'PRACTICALLY_DEAD'), ('unreferenced', 'PRACTICALLY_DEAD')])
 
+    def test_helpers_runners_and_script_folders_are_classified_by_role(self):
+        none = dict(referencingFiles=0, documentationFiles=0)
+        rows = [dict(row('tools/w/tests/smoke/helpers/git-scope.js', 10), category='test-candidate'),
+                dict(row('tools/w/tests/helpers/fixture_smoke.js', 10), category='test-candidate'),
+                dict(row('tools/w/tests/sync-lab/run-all.mjs', 10), category='test-candidate'),
+                row('tools/w/scripts/diagnose-thing.cjs', 10)]
+        estimate.annotate(rows, {r['path']: none for r in rows})
+        got = [r['estimate']['priorBasis'] for r in rows]
+        self.assertEqual(got, ['unreferenced', 'test-without-registered-lane', 'manual-runner', 'manual-tool'])
+
     def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]
