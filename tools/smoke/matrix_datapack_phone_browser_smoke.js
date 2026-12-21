@@ -2,11 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { launchChromiumOrConnect } = require('./playwright-browser');
+const { getFreePort, waitForStatus, launchChromiumOrConnect } = require('./playwright-browser');
 const {
     REPO_ROOT,
-    getFreePort,
-    waitForStatus,
     seedDatapack,
     seedLargeDatapack
 } = require('./matrix_datapack_phone_browser_smoke.fixtures');

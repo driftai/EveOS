@@ -1,46 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const http = require('http');
-const net = require('net');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('node:url');
-const { launchChromiumOrConnect } = require('./playwright-browser');
+const { launchChromiumOrConnect, getFreePort, waitForStatus } = require('./playwright-browser');
 
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-async function getFreePort() {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.unref();
-        server.on('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const { port } = server.address();
-            server.close((error) => error ? reject(error) : resolve(port));
-        });
-    });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-        const ok = await new Promise((resolve) => {
-            const request = http.get(url, (response) => {
-                response.resume();
-                resolve(response.statusCode === 200);
-            });
-            request.on('error', () => resolve(false));
-            request.setTimeout(1000, () => {
-                request.destroy();
-                resolve(false);
-            });
-        });
-        if (ok) return;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    throw new Error(`Timed out waiting for ${url}`);
-}
 
 async function observeCanvasFixture(browser) {
     const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5 });

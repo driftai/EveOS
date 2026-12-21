@@ -1,5 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const http = require('node:http');
+const net = require('node:net');
 const { fileURLToPath } = require('node:url');
 const { chromium, firefox, webkit } = require('playwright');
 const { instrumentBrowser } = require('./renderer_watchdog');
@@ -155,7 +157,41 @@ async function waitForEveCoreHydrated(page, timeoutMs) {
     }));
 }
 
+async function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const server = net.createServer();
+        server.unref();
+        server.on('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            server.close((error) => error ? reject(error) : resolve(port));
+        });
+    });
+}
+
+async function waitForStatus(url, timeoutMs = 30000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+        const ok = await new Promise((resolve) => {
+            const request = http.get(url, (response) => {
+                response.resume();
+                resolve(response.statusCode === 200);
+            });
+            request.on('error', () => resolve(false));
+            request.setTimeout(1000, () => {
+                request.destroy();
+                resolve(false);
+            });
+        });
+        if (ok) return;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error(`Timed out waiting for ${url}`);
+}
+
 module.exports = {
+    getFreePort,
+    waitForStatus,
     chromium,
     firefox,
     webkit,

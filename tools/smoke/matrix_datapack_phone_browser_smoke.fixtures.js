@@ -1,43 +1,9 @@
 const path = require('path');
-const http = require('http');
-const net = require('net');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const COVER_A = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="80" height="120"%3E%3Crect width="80" height="120" fill="%2300aa44"/%3E%3C/svg%3E';
 const COVER_B = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="80" height="120"%3E%3Crect width="80" height="120" fill="%23007733"/%3E%3C/svg%3E';
 const COVER_C = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="80" height="120"%3E%3Crect width="80" height="120" fill="%23004422"/%3E%3C/svg%3E';
-
-async function getFreePort() {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.unref();
-        server.on('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const { port } = server.address();
-            server.close((error) => error ? reject(error) : resolve(port));
-        });
-    });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-        const ok = await new Promise((resolve) => {
-            const request = http.get(url, (response) => {
-                response.resume();
-                resolve(response.statusCode === 200);
-            });
-            request.on('error', () => resolve(false));
-            request.setTimeout(1000, () => {
-                request.destroy();
-                resolve(false);
-            });
-        });
-        if (ok) return;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    throw new Error(`Timed out waiting for ${url}`);
-}
 
 async function seedDatapack(page, resetPrefs = true) {
     await page.evaluate(({ coverA, coverB, coverC, shouldResetPrefs }) => {
@@ -235,8 +201,6 @@ async function seedLargeDatapack(page, count = 10000) {
 
 module.exports = {
     REPO_ROOT,
-    getFreePort,
-    waitForStatus,
     seedDatapack,
     seedLargeDatapack
 };

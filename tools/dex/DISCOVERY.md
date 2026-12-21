@@ -178,8 +178,9 @@ proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` r
 lowest estimates. An estimate is a lead for review, never a retirement decision.
 
 Smoke receipts stay in each checkout's ignored data folder. `--export-observations FILE`
-writes a revision-bound bundle of verified hits and effects; `--observations FILE` adds
-one on another machine. Files whose blob changed are skipped and stay UNKNOWN.
+writes a summary of current captures; `--observations FILE` displays it as
+reported evidence on another machine at the same commit and blob revision.
+Only the original capture can contribute measured hits or verified effects.
 
 ## Living identity
 `python -B tools/dex/dex.py identity` derives every cell's ID from Git, so nothing is stored or
