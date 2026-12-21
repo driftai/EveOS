@@ -332,6 +332,22 @@ a value while the Instagram adapter at line 185 writes to a media property. For 
    emitted-block checks. Keep source references, runtime observations, and
    assertion-proven effects separate. Missing observations are unknown.
 
+### Verify a duplicate candidate against its consumers
+
+An exact normalized-window match is a review lead, not evidence that a cell is
+redundant. Compare the matching helper separately from each caller's contract.
+For folder hatches, the [existing browser smoke](../smoke/nested_folder_hatch_browser_smoke.js)
+checks the same bookmark preview at the root and after entering a folder, including
+a valid cover, a rejected cover with a favicon fallback, and literal title text.
+That supports sharing the visual helper, not merging navigation.
+
+A failure-path consumer can make similar implementations legitimately distinct.
+The [Constellation projection smoke](../smoke/constellation_nexus_projection_smoke.js)
+forces the projection loader to reject. The raw graph must still render the selected
+folder and its nested bookmark without admitting the outside root bookmark.
+Retain the fallback for that verified contract; do not count the remaining duplicate
+candidate as confirmed dead, or this targeted test as a whole-cell score.
+
 ### Reuse bounded browser observations
 
 The normal fixtures can use the existing local observation receipt path without

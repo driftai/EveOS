@@ -249,10 +249,39 @@ async function runSmoke(page) {
     throw new Error('Derived scope projection should only include the selected bookmark set: ' + JSON.stringify(derivedScope));
   }
 
+  const fallback = await page.evaluate(async () => {
+    const map = window.EveConstellationMap;
+    const original = map.getNexusGraphProjection;
+    let requests = 0;
+    map.getNexusGraphProjection = async () => {
+      requests += 1;
+      throw new Error('Intentional projection outage for fallback contract');
+    };
+    try {
+      await map.openMap({ scope: 'folder', workspaceId: 'main', categoryName: 'Alpha', folderId: 'alpha-folder', folderLabel: 'Research' });
+      const { nodes, scope } = map._shared.state;
+      return {
+        requests,
+        scope: scope?.scope,
+        projectedNodes: nodes.filter((node) => node.data?.nexusId).length,
+        hasSelectedFolder: nodes.some((node) => node.kind === 'folder' && node.data?.folderId === 'alpha-folder'),
+        hasNestedBookmark: nodes.some((node) => node.label === 'Alpha Nested Bookmark'),
+        hasOutsideBookmark: nodes.some((node) => node.label === 'Alpha Root Bookmark')
+      };
+    } finally {
+      map.getNexusGraphProjection = original;
+    }
+  });
+  if (fallback.requests !== 1 || fallback.scope !== 'folder' || fallback.projectedNodes
+      || !fallback.hasSelectedFolder || !fallback.hasNestedBookmark || fallback.hasOutsideBookmark) {
+    throw new Error('Raw graph did not preserve the selected folder after projection failure: ' + JSON.stringify(fallback));
+  }
+
   return {
     allScope: result,
     folderScope,
-    derivedScope
+    derivedScope,
+    rawFallback: fallback
   };
 }
 
@@ -281,6 +310,7 @@ async function main() {
           allProjection: smoke.allScope?.projectionStats?.projection,
           folderProjection: smoke.folderScope?.projectionStats?.projection,
           derivedProjection: smoke.derivedScope?.projectionStats?.projection,
+          rawFallback: smoke.rawFallback,
           consoleErrorCount: consoleErrors.length,
           pageErrorCount: pageErrors.length
         };
