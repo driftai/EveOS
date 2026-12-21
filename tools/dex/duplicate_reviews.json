@@ -172,6 +172,36 @@
       ],
       "reviewedAt": "292a9fa25d67fd7dadfd972c1d7d748e7b963515",
       "contract": "The head script applies the saved theme at first paint before the Settings renderer is available. The live renderer removes startup CSS and applies later Settings changes without reload. The browser fixture checks both responsibilities and saved-theme agreement with and without the local boot mirror."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/features/search-advanced/sa-datapack-view.micro.js",
+        "js/modules/features/search-advanced/sa-nebula-json-patch.shared.js"
+      ],
+      "replacement": "js/modules/features/search-advanced/sa-nebula-json-patch.shared.js",
+      "tests": [
+        "tools/smoke/nexus_datapack_view_state_browser_smoke.js",
+        "tools/smoke/nebula_json_patch_smoke.js",
+        "tools/smoke/nebula_json_transaction_smoke.js"
+      ],
+      "beforeCommit": "baabd6d57430e07e833a50420ce4d20b17d7122d",
+      "reviewedAt": "1735e4834a4516deb93b72cd058ab2cf832ef31d",
+      "contract": "The Datapack editor and Nebula patch path share the same identifier and text normalizers. Exact code comparison preserved case-sensitive identifier and case-insensitive text rules; the browser smoke covers duplicate identifiers, blanks, whitespace and saved order."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/features/scraper/discovery/styles/empty-states.css",
+        "js/modules/features/scraper/discovery/styles/google-style-interface.css"
+      ],
+      "replacement": "js/modules/features/scraper/discovery/styles/empty-states.css",
+      "tests": [
+        "tools/smoke/scraper_visual_shell_smoke.js"
+      ],
+      "beforeCommit": "1735e4834a4516deb93b72cd058ab2cf832ef31d",
+      "reviewedAt": "f691a27c5ad650b693857b0c6c8ae3d968dd7e50",
+      "contract": "The empty-state stylesheet owns the shared Google no-results colors. Duplicated light rules had overridden dark colors through the search stylesheet alone; the browser test checks both light and dark results with and without the full app."
     }
   ]
 }
