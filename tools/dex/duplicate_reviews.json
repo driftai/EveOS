@@ -42,7 +42,7 @@
         "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js"
       ],
       "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
-      "reviewedAt": "ef5663e46f9456f636cbe23c6c41ae2183ff8d80",
+      "reviewedAt": "6c892d628b15b254de5d80ac87dea5cc5757d22d",
       "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
     },
     {
@@ -143,6 +143,22 @@
       "beforeCommit": "f10544579b7228c3fdd6b027195534a3754e00ab",
       "reviewedAt": "2eb7035aa8c905486ff8dc16d83e1755dde9ca84",
       "contract": "Both saved-history entry points use the same payload and failure handling, including when the legacy entry point script arrives first. The offline test checks unavailable history, matching payloads and a failed socket send without retry."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/core/favicon-utils.js",
+        "js/modules/features/favicon-cache.core.js"
+      ],
+      "replacement": "js/modules/core/favicon-utils.js",
+      "tests": [
+        "tools/smoke/favicon_bookmark_smoke.js",
+        "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js",
+        "tools/smoke/dashboard_startup_deferred_favicon_smoke.js"
+      ],
+      "beforeCommit": "45feac3286998fcb407d0bd1d4feb7d521804f7c",
+      "reviewedAt": "6c892d628b15b254de5d80ac87dea5cc5757d22d",
+      "contract": "Startup and cached favicon paths share placeholder rendering and hostname rules while retaining their separate cache, failure and provider policies. Browser checks cover placeholder parity, reserved-domain exclusion, first paint and late cache updates."
     }
   ]
 }
