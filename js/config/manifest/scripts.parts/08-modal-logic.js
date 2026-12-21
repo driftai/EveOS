@@ -21,7 +21,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/modal-bookmark-focus.metadata.js?v=e8d4b93da4ff",
     "js/modules/modals/modal-bookmark-focus.helpers.js?v=bf5285ab1fbe",
     "js/modules/modals/modal-bookmark-focus.audioflix.js?v=02157a73f882",
-    "js/modules/modals/modal-bookmark-focus.js?v=94182bb4f448",
+    "js/modules/modals/modal-bookmark-focus.js?v=7cc0d2155606",
     "js/modules/modals/logic/link-form.cover-images.js?v=ec7048e808a1",
     "js/modules/modals/logic/link-form.related-urls.js?v=e8f679b2ed9e",
     "js/modules/modals/logic/link-form.modal.js?v=d6ed9af45929",

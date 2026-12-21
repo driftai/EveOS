@@ -100,6 +100,33 @@ async function main() {
             window.PopupManager.openPopup = originalPopupOpen;
             window.open = originalWindowOpen;
 
+            const otherId = linkId + '_second';
+            links.push({ id: otherId, title: 'Second bookmark', url: 'https://example.test/second',
+                category: 'Unsorted', workspace: 'main' });
+            const originalDelete = window.deleteLink;
+            const visible = id => getComputedStyle(modal).display !== 'none'
+                && document.getElementById('bookmarkFocusId').value === id;
+            try {
+                window.deleteLink = async () => {}; // Cancellation leaves the original bookmark in place.
+                await window.bookmarkFocusDelete();
+                if (!visible(linkId)) throw new Error('Cancelling delete closed Bookmark Focus');
+                let finishDelete;
+                window.deleteLink = id => new Promise(resolve => {
+                    finishDelete = () => { links.splice(links.findIndex(entry => entry.id === id), 1); resolve(); };
+                });
+                const deleting = window.bookmarkFocusDelete();
+                window.openBookmarkFocusModal(otherId);
+                finishDelete();
+                await deleting;
+                if (!visible(otherId)) throw new Error('A completed deletion closed a different bookmark');
+                const deletingCurrent = window.bookmarkFocusDelete();
+                finishDelete();
+                await deletingCurrent;
+                if (getComputedStyle(modal).display !== 'none') throw new Error('Deleting the current bookmark left an empty Focus view');
+            } finally {
+                window.deleteLink = originalDelete;
+            }
+
             return {
                 beforeSave,
                 afterSave,

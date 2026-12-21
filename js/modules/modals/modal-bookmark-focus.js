@@ -238,8 +238,8 @@
         const linkId = getCurrentLinkId();
         if (!linkId) return;
         await deleteLink(linkId);
-        const stillExists = !!findLinkById(linkId);
-        if (!stillExists) {
+        const modal = document.getElementById(MODAL_ID);
+        if (modal?.style.display === 'flex' && getCurrentLinkId() === linkId && !findLinkById(linkId)) {
             window.closeBookmarkFocusModal();
         }
     };
