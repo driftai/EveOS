@@ -55,14 +55,14 @@ async function main() {
     assert.equal(stable.ConversationMemory, memory);
     assert.equal(sandbox.window.AgenticFunctions, stable);
 
-    run('conv_mem/chat_history_sending_operations/chatHistorySender.js');
+    run('conv_mem/loaded_history_context_sending/loadedHistoryContextSender.js');
     const sent = [];
     const notices = [];
     sandbox.WebSocket = { OPEN: 1 };
     sandbox.webSocket = { readyState: 1, send(payload) { sent.push(JSON.parse(payload)); } };
     sandbox.displayMessage = (text) => notices.push(text);
     sandbox.document.getElementById = () => null;
-    assert.doesNotThrow(() => memory.sendChatHistory(), 'missing saved-history panel must not throw');
+    assert.doesNotThrow(() => memory.sendLoadedHistoryAsContext(), 'missing saved-history panel must not throw');
     assert.equal(sent.length, 0, 'missing panel must not send context');
 
     sandbox.document.getElementById = () => ({
@@ -72,8 +72,14 @@ async function main() {
             classList: { contains: (kind) => kind === 'previous-user-message' }
         }]
     });
+    memory.sendLoadedHistoryAsContext();
+    assert.equal(sent.length, 1, 'legacy entry point works before the primary script loads');
+    run('conv_mem/chat_history_sending_operations/chatHistorySender.js');
     memory.sendChatHistory();
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[0], sent[1], 'both entry points produce the same payload');
+    assert.equal(sandbox.window.sendLoadedHistoryAsContext, memory.sendChatHistory);
+    assert.equal(sandbox.window.sendChatHistory, memory.sendChatHistory);
     assert.equal(sent[0].is_history_metadata, true);
     assert.match(sent[0].realtime_input.media_chunks[0].data, /USER: fixture history/);
 

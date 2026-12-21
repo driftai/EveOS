@@ -5,7 +5,7 @@ function loadMainScriptAggregator() {
     const script = document.createElement('script');
     // The server now serves from the project root (Workshop/)
     // So we point to the migrated script loader in js/modules/gemini/
-    script.src = (window.GEMINI_APP_ROOT || '') + "js/modules/gemini/Script_Loader/Script_Loader.js?v=854312b3e329";
+    script.src = (window.GEMINI_APP_ROOT || '') + "js/modules/gemini/Script_Loader/Script_Loader.js?v=ea22e6ec6f78";
     script.defer = true;
     document.head.appendChild(script);
 }

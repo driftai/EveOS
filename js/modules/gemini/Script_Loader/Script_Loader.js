@@ -57,7 +57,7 @@ const masterScriptList = [
     `${BASE_PATHS.AGENTIC}/self_talk/self_talk.js?v=85125891eeec`,
     `${BASE_PATHS.AGENTIC}/scr_cap/scr_cap.js?v=cd2003932bc1`,
     `${BASE_PATHS.AGENTIC}/sess_ctrl/sess_ctrl.js?v=cc5ee042f918`,
-    `${BASE_PATHS.AGENTIC}/conv_mem/conv_mem.js?v=78d19313fe30`,
+    `${BASE_PATHS.AGENTIC}/conv_mem/conv_mem.js?v=6ec70bd59192`,
     `${BASE_PATHS.AGENTIC}/time_perc/time_perc.js?v=05fcdfc258d9`,
 
     // 3. Log Interface Display
