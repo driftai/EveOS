@@ -132,6 +132,37 @@
         };
     }
 
+    function* walkFolderLinkGroups(viewModel, folderId) {
+        const seen = new Set();
+        const stack = [folderId];
+        while (stack.length) {
+            const id = stack.pop();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            yield viewModel.folderLinks.get(id) || [];
+            const children = viewModel.childrenMap.get(id) || [];
+            for (let i = children.length - 1; i >= 0; i--) stack.push(children[i].id);
+        }
+    }
+
+    function getTotalNestedCount(viewModel, folderId) {
+        let count = 0;
+        for (const links of walkFolderLinkGroups(viewModel, folderId)) count += links.length;
+        return count;
+    }
+
+    function getFolderPreviewLinks(viewModel, folderId, limit) {
+        const output = [];
+        if (limit <= 0) return output;
+        for (const links of walkFolderLinkGroups(viewModel, folderId)) {
+            for (const link of links) {
+                output.push(link);
+                if (output.length >= limit) return output;
+            }
+        }
+        return output;
+    }
+
     function buildSectionTaskStats(sectionLinks, workspaceId, categoryName) {
         const folderApi = window.EveBookmarkFolders;
         const taskMode = typeof folderApi?.isCardTaskEnabled === 'function'
@@ -182,6 +213,8 @@
         getCategoryLinks,
         buildRootLinkRenderer,
         buildSectionTaskStats,
+        getTotalNestedCount,
+        getFolderPreviewLinks,
         buildFreshRootContentHtml
     });
 })();

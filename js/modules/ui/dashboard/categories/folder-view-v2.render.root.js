@@ -56,31 +56,7 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
         let html = toolbarHtml + `<div class="v2-folder-root-container card-folder-view-content" style="padding: 0 10px 10px;" ${dropTargetAttr}>`;
 
         if (topLevelFolders.length > 0) {
-            // Helper: recursively count all bookmarks nested inside a folder tree
-            function getTotalNestedCount(folderId) {
-                var directCount = (viewModel.folderLinks.get(folderId) || []).length;
-                var children = viewModel.childrenMap.get(folderId) || [];
-                var childTotal = children.reduce(function (sum, child) {
-                    return sum + getTotalNestedCount(child.id);
-                }, 0);
-                return directCount + childTotal;
-            }
-
-            function getFolderPreviewLinks(folderId, limit) {
-                const output = [];
-                const seenFolders = new Set();
-                function visit(id) {
-                    if (!id || seenFolders.has(id) || output.length >= limit) return;
-                    seenFolders.add(id);
-                    (viewModel.folderLinks.get(id) || []).forEach((link) => {
-                        if (output.length < limit) output.push(link);
-                    });
-                    (viewModel.childrenMap.get(id) || []).forEach((child) => visit(child.id));
-                }
-                visit(folderId);
-                return output;
-            }
-
+            const { getTotalNestedCount, getFolderPreviewLinks } = window.EveFolderViewV2._navigation;
             function buildHatchBookmarkSlides(sourceLinks, options = {}) {
                 const links = (Array.isArray(sourceLinks) ? sourceLinks : []).slice(0, Number(options.limit || 3) || 3);
                 if (!links.length) return '';
@@ -104,9 +80,9 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
                 const folderId = folder.id;
                 const directLinks = viewModel.folderLinks.get(folderId) || [];
                 const children = viewModel.childrenMap.get(folderId) || [];
-                const previewLinks = getFolderPreviewLinks(folderId, 3);
+                const previewLinks = getFolderPreviewLinks(viewModel, folderId, 3);
                 const nestedHtml = children.slice(0, 6).map((child) => buildNestedSubfolderPreview(child, depth + 1)).join('');
-                const meta = `${directLinks.length} direct | ${getTotalNestedCount(folderId)} branch | ${children.length} folders`;
+                const meta = `${directLinks.length} direct | ${getTotalNestedCount(viewModel, folderId)} branch | ${children.length} folders`;
                 return `<details class="hatch-subfolder-node hatch-subfolder-depth-${Math.min(depth, 3)}" onclick="event.stopPropagation();">
                     <summary class="hatch-subfolder-summary" data-folder-hover-kind="Subfolder" data-folder-hover-label="${escapeCardHtml(folder.name)}" data-folder-hover-meta="${escapeCardHtml(meta)}" title="${escapeCardHtml(folder.name)}">
                         <span class="hatch-subfolder-glyph"><svg width="10" height="10" viewBox="0 0 14 14" style="overflow: visible;"><rect x="0" y="3" width="14" height="10" rx="0" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M0,3 L4,3 L5.5,1 L9,1 L9,3" fill="none" stroke="currentColor" stroke-width="1.5" /></svg></span>
@@ -127,7 +103,7 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
                 return '<div class="hatch-subfolders hatch-subfolders-inline" onwheel="event.stopPropagation();">'
                     + list.map((sf) => {
                         const folderId = sf.id;
-                        const meta = `${viewModel.folderLinks.get(folderId)?.length || 0} direct | ${getTotalNestedCount(folderId)} branch`;
+                        const meta = `${viewModel.folderLinks.get(folderId)?.length || 0} direct | ${getTotalNestedCount(viewModel, folderId)} branch`;
                         return `<button type="button" class="hatch-subfolder-icon" data-folder-hover-kind="Subfolder" data-folder-hover-label="${escapeCardHtml(sf.name)}" data-folder-hover-meta="${escapeCardHtml(meta)}" title="${escapeCardHtml(sf.name)}" onclick="event.preventDefault(); event.stopPropagation(); window.EveFolderViewV2.enterFolder(event, '${escapeCardJs(categoryName)}', '${escapeCardJs(folderId)}', '${escapeCardJs(workspaceId)}')"><svg width="10" height="10" viewBox="0 0 14 14" style="overflow: visible;"><rect x="0" y="3" width="14" height="10" rx="0" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M0,3 L4,3 L5.5,1 L9,1 L9,3" fill="none" stroke="currentColor" stroke-width="1.5" /></svg></button>`;
                     }).join('')
                     + '</div>';

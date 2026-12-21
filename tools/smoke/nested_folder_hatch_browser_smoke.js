@@ -158,6 +158,21 @@ async function main() {
     ), cardSelector, { timeout: 180000 });
     await page.waitForTimeout(1500);
 
+    const malformedBranch = await page.evaluate(() => {
+      const { getTotalNestedCount, getFolderPreviewLinks } = window.EveFolderViewV2._navigation;
+      const child = (id) => ({ id });
+      const model = {
+        childrenMap: new Map([['a', [child('b'), child('c')]], ['b', [child('a')]]]),
+        folderLinks: new Map([['a', [{ id: 'first' }]], ['b', [{ id: 'second' }]], ['c', [{ id: 'third' }]]])
+      };
+      return {
+        count: getTotalNestedCount(model, 'a'),
+        previewIds: getFolderPreviewLinks(model, 'a', 2).map((link) => link.id)
+      };
+    });
+    assert(malformedBranch.count === 3 && malformedBranch.previewIds.join(',') === 'first,second',
+      'Branch traversal should count each folder once and cap previews in visit order');
+
     const parentInitial = await getTileState(page, cardSelector, 'Parent Hatch');
     assert(parentInitial, 'Parent folder tile missing');
     assert(parentInitial.hasToggle, `Parent hatch toggle missing: ${JSON.stringify(parentInitial)}`);
