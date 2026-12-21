@@ -78,7 +78,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
         }
         const playDirect = window.EveAudioflixUrlDirect.create({
             playback, ensureStage, setStageStatus, emitPlayback, emitProgress,
-            internalView: () => requestedInternalView, rate: () => playbackRate,
+            internalView: () => requestedInternalView, rate: () => playbackRate, outputVolume,
             activate: session => { active = session; },
             retire: session => { if (active === session) active = null; },
             active: () => active, onPlayer: options.onPlayer

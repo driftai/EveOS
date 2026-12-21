@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..', '..');
 
-function playbackFixture() {
+function playbackFixture(masterGain = 1) {
   const instances = [];
   class Audio {
     constructor() {
@@ -21,6 +21,7 @@ function playbackFixture() {
     emit(type) { for (const handler of this.listeners.get(type) || []) handler(); }
     async play() {
       if (!this.src) throw new Error('Attempted to resume an ended, released media source');
+      this.volumeAtPlay = this.volume;
       this.paused = false; this.emit('play');
     }
     pause() { this.paused = true; this.emit('pause'); }
@@ -34,7 +35,7 @@ function playbackFixture() {
     EveAudioflixUrlWidgets: { create: () => ({playSoundCloud: async () => {}, playVimeo: async () => {}}) },
     EveAudioflixSpotifyPlayback: { create: () => ({}) },
     EveAudioflixInstagramPlayback: { create: () => ({}) },
-    EveAudioflixOutputPort: { effective: value => value },
+    EveAudioflixOutputPort: { effective: value => Number(value ?? 1) * masterGain },
     EveAudioflixState: { ensure: () => ({}) },
     EveAudioflixNative: { shouldSuppressBrowserPlayback: () => false },
     EveAudioflixVolumeTarget: { allows: () => true },
@@ -85,4 +86,15 @@ test('stale ended from a replaced direct session cannot retire a newer playback 
   assert.equal(controller.isActive(), true);
   assert.equal(instances[1].src, 'blob:two');
   assert.equal(events.filter(e => e.status === 'Ended').length, 0);
+});
+
+test('direct media starts at the effective master gain, including mute', async () => {
+  for (const master of [0, 0.25, 1]) {
+    const {controller, instances} = playbackFixture(master);
+    const item = {id:'linked-track', title:'Link', url:'https://media.example.test/link.mp3', volume:0.4};
+    assert.equal(await controller.play(item), true);
+    assert.equal(instances[0].volumeAtPlay, 0.4 * master, 'first playback respects master gain');
+    assert.equal(instances[0].volume, 0.4 * master);
+    assert.equal(controller.getPlaybackState().item.volume, 0.4, 'stored item gain remains independent');
+  }
 });

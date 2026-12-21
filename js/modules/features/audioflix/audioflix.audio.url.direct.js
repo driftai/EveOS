@@ -24,7 +24,6 @@ window.EveAudioflixUrlDirect = window.EveAudioflixUrlDirect || {};
             if (waveformSafe && /^https?:\/\//i.test(item.url)) player.crossOrigin = 'anonymous';
             player._eveAudioflixWaveformSafe = waveformSafe;
             player.preload = 'auto';
-            player.volume = Math.max(0, Math.min(1, Number(item.volume ?? 1)));
             player.playbackRate = deps.rate();   // carry the chosen speed across queue tracks
             window.EveAudioflixLocalPlayback?.setMediaSource?.(player, item.url) || (player.src = item.url);
             let routedLabel = '';
@@ -98,6 +97,8 @@ window.EveAudioflixUrlDirect = window.EveAudioflixUrlDirect || {};
                 update();
                 emitPlayback('Linked audio failed to load', true, { terminal: true, item });
             });
+            // Apply the latest master gain before the first frame, not after play resolves.
+            player.volume = deps.outputVolume(item.volume);
             await player.play();
         };
     }
