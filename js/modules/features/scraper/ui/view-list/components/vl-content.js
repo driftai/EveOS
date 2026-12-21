@@ -163,65 +163,7 @@
         },
 
         _addCategories: function (container, result) {
-            if (result.categories && result.categories.length > 0) {
-                const categoriesDiv = document.createElement('div');
-                categoriesDiv.className = 'result-categories';
-
-                const renderTags = (expanded) => {
-                    categoriesDiv.innerHTML = '';
-                    const limit = 5;
-                    const tagsToShow = expanded ? result.categories : result.categories.slice(0, limit);
-
-                    tagsToShow.forEach(cat => {
-                        let catUrl = '#';
-                        const safeCat = encodeURIComponent(cat.replace(/ /g, '_'));
-
-                        if (result.source === 'wikipedia') {
-                            catUrl = `https://en.wikipedia.org/wiki/Category:${safeCat}`;
-                        } else if (result.domain) {
-                            const cleanDomain = result.domain.replace(/^https?:\/\//, '');
-                            catUrl = `https://${cleanDomain}/wiki/Category:${safeCat}`;
-                        }
-
-                        const tag = document.createElement('a');
-                        tag.className = 'category-tag';
-                        tag.textContent = cat;
-                        tag.href = catUrl;
-                        tag.target = '_blank';
-                        tag.style.textDecoration = 'none';
-                        tag.style.color = 'inherit';
-
-                        tag.onclick = (e) => {
-                            e.stopPropagation();
-                            if (window.PopupManager && typeof PopupManager.openPopup === 'function') {
-                                e.preventDefault();
-                                PopupManager.openPopup(catUrl, `Category: ${cat}`);
-                            }
-                        };
-
-                        categoriesDiv.appendChild(tag);
-                    });
-
-                    if (result.categories.length > limit) {
-                        const toggleTag = document.createElement('span');
-                        toggleTag.className = 'category-tag toggle-tag';
-                        toggleTag.style.cursor = 'pointer';
-                        toggleTag.style.fontStyle = 'italic';
-                        toggleTag.style.backgroundColor = 'rgba(0,0,0,0.05)';
-                        toggleTag.textContent = expanded ? 'Show less' : `+${result.categories.length - limit} more`;
-
-                        toggleTag.onclick = (e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            renderTags(!expanded);
-                        };
-                        categoriesDiv.appendChild(toggleTag);
-                    }
-                };
-
-                renderTags(false);
-                container.appendChild(categoriesDiv);
-            }
+            window.DOMUtils.renderResultCategories(container, result);
         }
     };
 

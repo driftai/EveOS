@@ -77,6 +77,33 @@ async function main() {
 
         await waitForScraperShell(page, 180000);
 
+        await page.evaluate(() => {
+            const result = {
+                source: 'wikipedia',
+                categories: ['One & Two', 'Three', 'Four', 'Five', 'Six', 'Seven']
+            };
+            const renderers = [
+                (host) => window.VGCDetails.renderCategories(host, result),
+                (host) => window.VLContent._addCategories(host, result)
+            ];
+            for (const render of renderers) {
+                const host = document.createElement('div');
+                render(host);
+                const first = host.querySelector('a.category-tag');
+                if (first?.textContent !== 'One & Two'
+                    || first.getAttribute('href') !== 'https://en.wikipedia.org/wiki/Category:One_%26_Two') {
+                    throw new Error('Result category label or link was not preserved');
+                }
+                for (const [count, label] of [[5, '+1 more'], [6, 'Show less'], [5, '+1 more']]) {
+                    const toggle = host.querySelector('.toggle-tag');
+                    if (host.querySelectorAll('a.category-tag').length !== count || toggle?.textContent !== label) {
+                        throw new Error('Result category expansion count or label changed');
+                    }
+                    toggle.click();
+                }
+            }
+        });
+
         const initialResult = await page.evaluate(() => {
             function style(selector) {
                 const el = document.querySelector(selector);

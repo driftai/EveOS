@@ -12,70 +12,7 @@
          * @param {object} result - The search result
          */
         renderCategories: function (container, result) {
-            const categoriesDiv = document.createElement('div');
-            categoriesDiv.className = 'result-categories';
-
-            // Helper to render tags with expand/collapse logic
-            const renderTags = (expanded) => {
-                categoriesDiv.innerHTML = '';
-                const limit = 5;
-                const tagsToShow = expanded ? result.categories : result.categories.slice(0, limit);
-
-                tagsToShow.forEach(cat => {
-                    // Determine Category URL
-                    let catUrl = '#'; // Default
-                    const safeCat = encodeURIComponent(cat.replace(/ /g, '_'));
-
-                    if (result.source === 'wikipedia') {
-                        catUrl = `https://en.wikipedia.org/wiki/Category:${safeCat}`;
-                    } else if (result.domain) {
-                        // For Fandom, try to construct the URL
-                        // Ensure domain doesn't have protocol
-                        const cleanDomain = result.domain.replace(/^https?:\/\//, '');
-                        catUrl = `https://${cleanDomain}/wiki/Category:${safeCat}`;
-                    }
-
-                    const tag = document.createElement('a');
-                    tag.className = 'category-tag';
-                    tag.textContent = cat;
-                    tag.href = catUrl;
-                    tag.target = '_blank';
-                    tag.style.textDecoration = 'none'; // Keep look of a tag
-                    tag.style.color = 'inherit';
-
-                    // Prevent click propagation to card and open in popup
-                    tag.onclick = (e) => {
-                        e.stopPropagation();
-                        if (window.PopupManager && typeof PopupManager.openPopup === 'function') {
-                            e.preventDefault();
-                            console.log('Opening category via PopupManager:', catUrl);
-                            PopupManager.openPopup(catUrl, `Category: ${cat}`);
-                        }
-                    };
-
-                    categoriesDiv.appendChild(tag);
-                });
-
-                if (result.categories.length > limit) {
-                    const toggleTag = document.createElement('span');
-                    toggleTag.className = 'category-tag toggle-tag';
-                    toggleTag.style.cursor = 'pointer';
-                    toggleTag.style.fontStyle = 'italic';
-                    toggleTag.style.backgroundColor = 'rgba(0,0,0,0.05)';
-                    toggleTag.textContent = expanded ? 'Show less' : `+${result.categories.length - limit} more`;
-
-                    toggleTag.onclick = (e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        renderTags(!expanded);
-                    };
-                    categoriesDiv.appendChild(toggleTag);
-                }
-            };
-
-            // Initial render (collapsed)
-            renderTags(false);
-            container.appendChild(categoriesDiv);
+            window.DOMUtils.renderResultCategories(container, result);
         },
 
         /**
