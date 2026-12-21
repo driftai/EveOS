@@ -104,6 +104,39 @@ async function main() {
             }
         });
 
+        await page.evaluate(() => {
+            const result = { description: 'Long result text. '.repeat(18) };
+            for (const mode of ['grid', 'list']) {
+                const host = document.createElement('div');
+                host.id = 'snippet-probe-' + mode;
+                host.style.width = '150px';
+                host.style.position = 'absolute';
+                document.body.append(host);
+                if (mode === 'grid') window.VGCDetails.renderSnippet(host, result, {}, null);
+                else window.VLContent._addSnippet(host, result, {}, null);
+                Object.assign(host.querySelector('.result-snippet').style, { maxHeight: '24px', overflow: 'hidden' });
+            }
+        });
+        for (const mode of ['grid', 'list']) {
+            const host = page.locator('#snippet-probe-' + mode);
+            const button = host.getByRole('button', { name: 'View More' });
+            const snippet = host.locator('.result-snippet');
+            await button.waitFor({ state: 'visible', timeout: 3000 });
+            await button.focus();
+            await page.keyboard.press('Enter');
+            const expanded = host.getByRole('button', { name: 'Show Less' });
+            if (await expanded.getAttribute('aria-expanded') !== 'true'
+                || !(await snippet.evaluate((node) => node.classList.contains('expanded')))) {
+                throw new Error('Enter did not expand the ' + mode + ' result');
+            }
+            await page.keyboard.press('Space');
+            if (await button.getAttribute('aria-expanded') !== 'false'
+                || await snippet.evaluate((node) => node.classList.contains('expanded'))) {
+                throw new Error('Space did not collapse the ' + mode + ' result');
+            }
+            await host.evaluate((node) => node.remove());
+        }
+
         const initialResult = await page.evaluate(() => {
             function style(selector) {
                 const el = document.querySelector(selector);

@@ -44,43 +44,7 @@
 
             container.appendChild(snippet);
 
-            // Add "View More" button for overflow handling
-            // Only add if text is reasonably long
-            if (snippetText && snippetText.length > 80) {
-                const viewMoreBtn = document.createElement('span');
-                viewMoreBtn.className = 'view-more-btn';
-                viewMoreBtn.textContent = 'View More';
-
-                viewMoreBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    const isExpanded = snippet.classList.toggle('expanded');
-                    viewMoreBtn.textContent = isExpanded ? 'Show Less' : 'View More';
-
-                    // Direct style override to ensure it works
-                    if (isExpanded) {
-                        snippet.style.display = 'block';
-                        snippet.style.webkitLineClamp = 'unset';
-                        snippet.style.maxHeight = 'none';
-                    } else {
-                        snippet.style.display = '';
-                        snippet.style.webkitLineClamp = '';
-                        snippet.style.maxHeight = '';
-                    }
-                };
-
-                container.appendChild(viewMoreBtn);
-
-                // Check overflow after rendering
-                setTimeout(() => {
-                    // Check if scrollHeight is strictly greater than clientHeight
-                    // We add a small buffer (2px) to account for sub-pixel rendering differences
-                    if (snippet.scrollHeight > snippet.clientHeight + 2) {
-                        viewMoreBtn.classList.add('visible');
-                        viewMoreBtn.style.display = 'inline-block';
-                    }
-                }, 100);
-            }
+            window.DOMUtils.addResultSnippetToggle(container, snippet, snippetText);
         }
     };
 

@@ -330,6 +330,17 @@
     border-radius: 4px;
 }
 
+button.view-more-btn {
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+}
+
+.view-more-btn:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 .view-more-btn:hover {
     background-color: rgba(128, 128, 128, 0.1);
     transform: translateX(2px);

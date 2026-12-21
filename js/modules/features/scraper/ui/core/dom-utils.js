@@ -53,6 +53,34 @@ const DOMUtils = {
         }
     },
 
+    addResultSnippetToggle: function (container, snippet, snippetText) {
+        if (!snippetText || snippetText.length <= 80) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'view-more-btn';
+        button.textContent = 'View More';
+        button.setAttribute('aria-expanded', 'false');
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            const expanded = snippet.classList.toggle('expanded');
+            button.textContent = expanded ? 'Show Less' : 'View More';
+            button.setAttribute('aria-expanded', String(expanded));
+            snippet.style.display = expanded ? 'block' : '';
+            snippet.style.webkitLineClamp = expanded ? 'unset' : '';
+            snippet.style.maxHeight = expanded ? 'none' : '';
+        });
+        container.appendChild(button);
+
+        // Allow layout to settle and tolerate subpixel rounding.
+        setTimeout(() => {
+            if (snippet.scrollHeight > snippet.clientHeight + 2) {
+                button.classList.add('visible');
+                button.style.display = 'inline-block';
+            }
+        }, 100);
+    },
+
     renderResultCategories: function (container, result) {
         if (!result.categories?.length) return;
         const categoriesDiv = document.createElement('div');
