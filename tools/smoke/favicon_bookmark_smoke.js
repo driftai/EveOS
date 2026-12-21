@@ -19,6 +19,15 @@ function assert(condition, message) {
 
   const results = await page.evaluate(async () => {
     const faviconUtils = window.EveFaviconUtils || null;
+    const cacheCore = window.EveFaviconCacheCore;
+    const placeholderCases = [['', undefined], ['WWW.Example.com', 16], ['example.invalid', 64],
+      ['-?42', 32], ['bookmark', 24], ['other.test', 0]];
+    const mismatchedPlaceholders = placeholderCases.filter(([domain, size]) => {
+      const startup = faviconUtils.getFallbackSrc(domain, size);
+      return !startup.startsWith('data:image/svg+xml') || cacheCore?.getFallbackSrc(domain, size) !== startup
+        || cacheCore?.getPlaceholderFavicon(domain, size) !== startup;
+    });
+
     const helperFactory = window.UnidexViewModules?.createCoreHelperFormat;
     const unidexHelpers = typeof helperFactory === 'function' ? helperFactory() : null;
     const focusedHelpers = window.DashboardCategoriesModules?.focusedLinkHelpers || null;
@@ -106,6 +115,7 @@ function assert(condition, message) {
     const dataImg = dataHost.querySelector('img');
 
     return {
+      mismatchedPlaceholders,
       hasDomainHelper: !!(faviconUtils && typeof faviconUtils.getDomainFromUrl === 'function'),
       extractedDomain: faviconUtils?.getDomainFromUrl?.('example.com/articles/test') || '',
       fallbackSrcPrefix: String(faviconUtils?.getFallbackSrc?.('example.com', 32) || '').slice(0, 18),
@@ -126,6 +136,8 @@ function assert(condition, message) {
 
   console.log(JSON.stringify(results, null, 2));
 
+  assert(!results.mismatchedPlaceholders.length,
+    'Startup and cache placeholders diverged: ' + JSON.stringify(results.mismatchedPlaceholders));
   assert(results.hasDomainHelper, 'Missing favicon domain helper');
   assert(results.extractedDomain === 'example.com', `Unexpected extracted domain: ${results.extractedDomain}`);
   assert(results.fallbackSrcPrefix.startsWith('data:image/svg+xml'), 'Fallback src is not an inline SVG data URI');
