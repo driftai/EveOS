@@ -1,7 +1,8 @@
 """Probabilistic Dead Code freshness: an ESTIMATE beside the proven reading, never a verdict.
 
 The proven reading in freshness.py stays exact and rare. This estimate weights every statement
-site by the best evidence it has, and says how much of the file rests on direct evidence:
+site by the best evidence it has, and says how much of the file rests on direct evidence (evidenceLevel, which is coverage,
+not a calibrated confidence):
 
 - proven useful (ran, and a smoke fails when its effect is removed): WEIGHTS['useful']
 - proven dead (directly unreachable): WEIGHTS['dead']
@@ -17,7 +18,9 @@ WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
 PRIORS = dict(referenced=0.75, documentation_only=0.4, unreferenced=0.2)
 # A file a registered test lane names, globs or discovers counts as referenced: it is run.
 UNUSED_PENALTY = 0.5
-CONFIDENCE = ((50.0, 'HIGH'), (10.0, 'MEDIUM'), (0.0, 'LOW'))
+# Evidence coverage, not confidence: how much of the estimate rests on direct site evidence.
+# A calibrated confidence needs proven readings to compare against; see calibration.
+EVIDENCE = ((50.0, 'STRONG'), (10.0, 'PARTIAL'), (0.0, 'THIN'))
 
 
 def band(percent):
@@ -51,7 +54,7 @@ def estimate(row, reference):
     percent = round(alive * 100 / sites, 2)
     direct = round((useful + dead + observed) * 100 / sites, 2)
     result = dict(kind='ESTIMATE', percent=percent, band=band(percent), directShare=direct,
-                  confidence=next(label for floor, label in CONFIDENCE if direct >= floor), prior=round(base, 4),
+                  evidenceLevel=next(label for floor, label in EVIDENCE if direct >= floor), prior=round(base, 4),
                   priorBasis=basis)
     if row.get('exact') is not None:
         result['errorVsExact'] = round(percent - row['exact'], 2)
@@ -60,15 +63,15 @@ def estimate(row, reference):
 
 def annotate(rows, references):
     """Add an estimate to every row with statement sites; return the summary for the report."""
-    distribution, confidence, errors = {}, {}, []
+    distribution, levels, errors = {}, {}, []
     for row in rows:
         if not row['sites']:
             continue
         row['estimate'] = estimate(row, references.get(row['path']))
         distribution[row['estimate']['band']] = distribution.get(row['estimate']['band'], 0) + 1
-        confidence[row['estimate']['confidence']] = confidence.get(row['estimate']['confidence'], 0) + 1
+        levels[row['estimate']['evidenceLevel']] = levels.get(row['estimate']['evidenceLevel'], 0) + 1
         if 'errorVsExact' in row['estimate']:
             errors.append(abs(row['estimate']['errorVsExact']))
-    return dict(kind='ESTIMATE', weights=WEIGHTS, priors=PRIORS, distribution=distribution, confidence=confidence,
+    return dict(kind='ESTIMATE', weights=WEIGHTS, priors=PRIORS, distribution=distribution, evidenceLevel=levels,
                 calibration=dict(provenReadings=len(errors),
                                  meanAbsoluteError=round(sum(errors) / len(errors), 2) if errors else None))

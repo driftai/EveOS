@@ -174,7 +174,7 @@ def report(args):
     if args.lowest is not None:
         require(args.lowest > 0, 'Use a positive lowest count')
         rows = sorted((r for r in rows if 'estimate' in r), key=lambda r: (r['estimate']['percent'], r['path']))[:args.lowest]
-        result['ranking'] = 'Lowest ESTIMATE first. Advisory; check the confidence before acting.'
+        result['ranking'] = 'Lowest ESTIMATE first. Advisory; check the evidence level before acting.'
     if args.worst is not None:
         require(args.worst > 0, 'Use a positive worst count')
         # Include partial readings only when a confirmed dead site narrows their upper bound.
@@ -216,10 +216,10 @@ def cli(args):
         bounds = ' .. '.join(f'{n:g}%' for n in row['bounds']) if row['bounds'] else row['state']
         print(row['path'], row['revision'], value, row['band'] if row['exact'] is not None else bounds,
               'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'],
-              *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['confidence'])
+              *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['evidenceLevel'])
                 if 'estimate' in row else ()))
     print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
           'rejected receipts', len(result['rejectedReceipts']))
     est = result['estimate']
     print('ESTIMATE', ' '.join(f'{k}={n}' for k, n in sorted(est['distribution'].items())),
-          'confidence', ' '.join(f'{k}={n}' for k, n in sorted(est['confidence'].items())), 'calibration', est['calibration'])
+          'evidence', ' '.join(f'{k}={n}' for k, n in sorted(est['evidenceLevel'].items())), 'calibration', est['calibration'])

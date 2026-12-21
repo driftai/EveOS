@@ -145,8 +145,8 @@ needs every statement site proven useful or dead and stays UNKNOWN otherwise. Th
 proven-dead 0, sites executed by a passing smoke 0.9, and the rest take a file prior
 (0.75 when tracked code or a registered test lane names the file, 0.4 when only
 documentation does, 0.2 when nothing does; Python files lose part of it for top-level
-definitions nothing names). `confidence` is HIGH, MEDIUM or LOW by the share of sites
-resting on direct evidence. Weights live in `freshness_estimate.py` and are tuned against
+definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
+of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
 proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the
 lowest estimates. An estimate is a lead for review, never a retirement decision.
 

@@ -14,7 +14,7 @@ def row(path, sites, useful=0, dead=0, observed=0, exact=None, unused=0, defs=0)
 
 
 class Estimate(unittest.TestCase):
-    def test_prior_follows_references_and_is_labelled_low_confidence(self):
+    def test_prior_follows_references_and_is_labelled_thin_evidence(self):
         refs = {'used.js': dict(referencingFiles=3, documentationFiles=0),
                 'docs-only.js': dict(referencingFiles=1, documentationFiles=1),
                 'orphan.js': dict(referencingFiles=0, documentationFiles=0)}
@@ -25,21 +25,21 @@ class Estimate(unittest.TestCase):
         self.assertEqual(got['used.js']['band'], 'MAINTAINABLE')
         self.assertEqual(got['docs-only.js']['band'], 'RISK')
         self.assertEqual(got['orphan.js']['band'], 'PRACTICALLY_DEAD')
-        self.assertTrue(all(e['confidence'] == 'LOW' and e['kind'] == 'ESTIMATE' for e in got.values()))
+        self.assertTrue(all(e['evidenceLevel'] == 'THIN' and e['kind'] == 'ESTIMATE' for e in got.values()))
 
     def test_files_run_by_a_test_lane_count_as_referenced(self):
         rows = [row('tests/x.test.js', 10)]
         estimate.annotate(rows, {'tests/x.test.js': dict(referencingFiles=0, documentationFiles=0, laneCovered=True)})
         self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'run-by-test-lane'))
 
-    def test_direct_evidence_moves_the_estimate_and_raises_confidence(self):
+    def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]
         estimate.annotate(rows, refs)
         e = rows[0]['estimate']
         # 2 useful at 1.0, 4 other observed at 0.9, 1 dead at 0, 3 unknown at the orphan prior 0.2.
         self.assertEqual(e['percent'], round((2 + 4 * 0.9 + 3 * 0.2) * 10, 2))
-        self.assertEqual(e['confidence'], 'HIGH')
+        self.assertEqual(e['evidenceLevel'], 'STRONG')
         self.assertEqual(e['directShare'], 70.0)
 
     def test_unused_python_definitions_lower_the_prior(self):
