@@ -18,20 +18,14 @@ window.EveDataStore = window.EveDataStore || {};
     const parseLibraryKey = ns.parseLibraryKey;
     const findCategoryLibraryData = ns.findCategoryLibraryData;
     const stripLegacyPinnedFlag = ns.stripLegacyPinnedFlag;
-    const mergeLibraryEntries = ns.mergeLibraryEntries;
     const deriveLegacyPinsFromLinks = ns.deriveLegacyPinsFromLinks;
     const replaceQuickPinsForWorkspace = ns.replaceQuickPinsForWorkspace;
     const replaceQuickPinsForCard = ns.replaceQuickPinsForCard;
     const replaceQuickPinsForBookmark = ns.replaceQuickPinsForBookmark;
-    const replaceQuickPinsForFolder = ns.replaceQuickPinsForFolder;
     const getFolderTreesObject = ns.getFolderTreesObject;
     const buildScopedCategoryKey = ns.buildScopedCategoryKey;
     const filterFolderTreesByWorkspace = ns.filterFolderTreesByWorkspace;
     const getFolderNodes = ns.getFolderNodes;
-    const normalizeFolderTreeSettings = ns.normalizeFolderTreeSettings;
-    const buildFolderMaps = ns.buildFolderMaps;
-    const collectFolderSubtreeIds = ns.collectFolderSubtreeIds;
-    const mergeFolderSubtree = ns.mergeFolderSubtree;
     const setLinks = ns.setLinks;
     const setConfig = ns.setConfig;
     const setBookmarkFolders = ns.setBookmarkFolders;
@@ -388,28 +382,7 @@ window.EveDataStore = window.EveDataStore || {};
         return true;
     }
 
-    const applyFolderState = ns.createApplyFolderState({
-        getLinks,
-        getBookmarkFolders,
-        cloneConnections,
-        findCategoryLibraryData,
-        stripLegacyPinnedFlag,
-        mergeLibraryEntries,
-        deriveLegacyPinsFromLinks,
-        replaceQuickPinsForFolder,
-        getFolderTreesObject,
-        buildScopedCategoryKey,
-        getFolderNodes,
-        normalizeFolderTreeSettings,
-        buildFolderMaps,
-        collectFolderSubtreeIds,
-        mergeFolderSubtree,
-        setLinks,
-        setConfig,
-        setBookmarkFolders,
-        applyLibraryCategories,
-        applyKnowledgeState
-    });
+    const applyFolderState = ns.createApplyFolderState(ns);
 
     Object.assign(ns, {
         acceptsStoreV1,

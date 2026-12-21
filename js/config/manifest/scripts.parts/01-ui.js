@@ -18,7 +18,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/data-state/data-state.apply.shared.js?v=6d4045a366e3",
     "js/modules/features/data-state/data-state.apply.scoped.helpers.js?v=bbb58778cbc5",
     "js/modules/features/data-state/data-state.apply.scoped.folder.js?v=b87a3cdfe5fa",
-    "js/modules/features/data-state/data-state.apply.scoped.variants.js?v=1fd909f5341f",
+    "js/modules/features/data-state/data-state.apply.scoped.variants.js?v=2f8c29b9bacf",
     "js/modules/features/data-state/data-state.apply.scoped.js?v=4915b0d4e5f2",
     "js/modules/features/data-state/data-state.apply.js?v=42c2329caf41",
     "js/modules/features/data-state/data-state.native-reservation.js?v=c265f06906d1",
