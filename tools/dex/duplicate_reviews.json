@@ -159,6 +159,19 @@
       "beforeCommit": "45feac3286998fcb407d0bd1d4feb7d521804f7c",
       "reviewedAt": "6c892d628b15b254de5d80ac87dea5cc5757d22d",
       "contract": "Startup and cached favicon paths share placeholder rendering and hostname rules while retaining their separate cache, failure and provider policies. Browser checks cover placeholder parity, reserved-domain exclusion, first paint and late cache updates."
+    },
+    {
+      "disposition": "intentional-redundancy",
+      "sources": [
+        "js/modules/core/theme-boot.js",
+        "js/modules/ui/visuals.js"
+      ],
+      "tests": [
+        "tools/smoke/core_storage_backend_smoke.js",
+        "tools/smoke/helpers/theme_boot_contract.js"
+      ],
+      "reviewedAt": "292a9fa25d67fd7dadfd972c1d7d748e7b963515",
+      "contract": "The head script applies the saved theme at first paint before the Settings renderer is available. The live renderer removes startup CSS and applies later Settings changes without reload. The browser fixture checks both responsibilities and saved-theme agreement with and without the local boot mirror."
     }
   ]
 }
