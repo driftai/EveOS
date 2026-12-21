@@ -16,7 +16,9 @@ unchanged files are left alone. --write edits the working tree only; review and 
 Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
 the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
 those files are listed in HELD: their stale pins are summarised on one line and never
-rewritten, so the report only shows pins someone can actually refresh.
+rewritten. Frozen historical tuples are also never rewritten: they describe a
+reviewed old snapshot, not the current source. Ordinary reports identify them;
+quiet and check modes do not treat them as pending updates.
 """
 import argparse, hashlib, re, subprocess, sys
 from pathlib import Path
@@ -24,6 +26,8 @@ from pathlib import Path
 SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
 # Generation-chained pins: refreshing them needs a new reviewed generation from DEX's owner.
 HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py')
+# Exact reviewed loader tuples must survive later manifest changes verbatim.
+FROZEN = ('tools/dex/advisory_loader_routes.py',)
 HEX = re.compile(r"(['\"])([0-9a-f]{64}|[0-9a-f]{40})\1")
 
 
@@ -123,8 +127,11 @@ def main(argv=None):
     root = git(args.repo, 'rev-parse', '--show-toplevel').decode().strip()
     new = args.new if args.new else (None if args.worktree else ':')
     found = scan(root, pin_changes(root, args.old, new), new)
-    hits = [hit for hit in found if hit[0] not in HELD]
-    held = len(found) - len(hits)
+    frozen = [hit for hit in found if hit[0] in FROZEN]
+    if frozen and not args.quiet:
+        print(f'DEX_REPIN preserved {len(frozen)} historical pin(s) in {", ".join(sorted({h[0] for h in frozen}))}')
+    hits = [hit for hit in found if hit[0] not in (*HELD, *FROZEN)]
+    held = len(found) - len(hits) - len(frozen)
     if held:
         print(f'DEX_REPIN held {held} generation pin(s) in {", ".join(sorted({h[0] for h in found if h[0] in HELD}))}'
               ' (needs a new generation, not a swap)')

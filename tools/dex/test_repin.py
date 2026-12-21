@@ -71,6 +71,29 @@ class Repin(unittest.TestCase):
         self.assertEqual(held.read_text(), f"GEN = '{old}'\n")
         self.assertNotIn(old, (root / 'pins.py').read_text())
 
+    def test_frozen_loader_tuple_is_not_actionable_or_rewritten(self):
+        root, old = self.repo()
+        frozen = root / repin.FROZEN[0]
+        frozen.parent.mkdir(parents=True)
+        original = f"REVIEWED = {{'owner.py': '{old}'}}\n"
+        frozen.write_text(original)
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'reviewed tuple')
+        (root / 'owner.py').write_text('value = 5\n')
+        git(root, 'add', 'owner.py')
+        code, text = self.run_tool(root, '--check')
+        self.assertEqual(code, 1)
+        self.assertIn('preserved 1 historical pin', text)
+        self.assertIn('pins.py:1 pins owner.py', text)
+        self.assertNotIn(repin.FROZEN[0] + ':', text)
+        self.run_tool(root, '--write')
+        self.assertEqual(frozen.read_text(), original)
+        self.assertNotIn(old, (root / 'pins.py').read_text())
+        # Stage the refreshed live pin and remove the separate synthetic history lead.
+        (root / 'history.py').write_text("NO_PINS = True\n")
+        git(root, 'add', 'pins.py', 'history.py')
+        self.assertEqual(self.run_tool(root, '--check', '--quiet'), (0, ''))
+
 
 if __name__ == '__main__':
     unittest.main()
