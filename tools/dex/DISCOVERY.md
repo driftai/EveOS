@@ -246,6 +246,8 @@ Graph coverage is unproven; absent links do not prove isolation.
 ## Find an existing capability
 
 From a Git checkout with Python 3.12, run `python -B tools/dex/dex.py find "WatchFusion runtime URL" --json`.
+Use `--ref COMMIT` to follow a historical `leads` result without switching branches or reading uncommitted source.
+The same snapshot feeds text, parsed operation and `--like` searches; `--record` is for current work.
 Check the commit, file roles and declaration lines before reusing code. The direct name lookup
 reads the same commit as the graph, searches up to 16 matching lines per file and returns
 declarations without their bodies. Tests, documentation and incidental context are supporting

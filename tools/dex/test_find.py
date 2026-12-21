@@ -1,4 +1,6 @@
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import subprocess
 import tempfile
@@ -57,6 +59,45 @@ class Find(unittest.TestCase):
         self.assertEqual([(row['path'], row['line']) for row in found], [('b.js', 2), ('a.js', 1)])
         self.assertIn('readJson', found[0]['text'])
         self.assertNotIn('return', found[1]['text'])
+
+    def test_historical_find_reads_only_the_requested_commit(self):
+        from snapshot import git
+
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            git(repo, 'init', '-q')
+            git(repo, 'config', 'core.autocrlf', 'false')
+
+            def commit():
+                git(repo, 'add', '.')
+                git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.org',
+                    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+                return git(repo, 'rev-parse', 'HEAD').decode().strip()
+
+            (repo/'original.js').write_text('function debounceOriginal() {}\n', encoding='utf-8')
+            old = commit()
+            git(repo, 'mv', 'original.js', 'current.js')
+            (repo/'current.js').write_text('function debounceCurrent() {}\n', encoding='utf-8')
+            head = commit()
+            (repo/'current.js').write_text('function debounceDirty() {}\n', encoding='utf-8')
+            parser = argparse.ArgumentParser()
+            find.arguments(parser.add_subparsers(dest='command'))
+
+            def query(*flags):
+                out = StringIO()
+                args = parser.parse_args(['find', '--repo', str(repo), '--json', '--no-log', 'debounce', *flags])
+                with redirect_stdout(out):
+                    find.cli(args)
+                return json.loads(out.getvalue())
+
+            past = query('--ref', old)
+            current = query()
+            self.assertEqual(past['commit'], old)
+            self.assertEqual(current['commit'], head)
+            self.assertIn('debounceOriginal', past['definitions'][0]['text'])
+            self.assertIn('debounceCurrent', current['definitions'][0]['text'])
+            self.assertNotIn('current.js', [row['path'] for row in past['rows']])
+            self.assertEqual(past['tree'], git(repo, 'rev-parse', f'{old}^{{tree}}').decode().strip())
 
     def test_context_hits_and_tests_do_not_outrank_real_implementation(self):
         data = result(('mention.js', 'related-candidate', [], 0, 0),

@@ -81,6 +81,21 @@ class OperationSearch(unittest.TestCase):
         self.assertEqual(search['rows'][0]['operations'][0]['line'], 1)
         self.assertNotIn('private-key', json.dumps(search))
 
+    def test_operation_anchor_and_semantic_query_follow_the_selected_commit(self):
+        self.write(**{'old.js': 'const clampLevel = n => Math.min(1, Math.max(0,n));',
+                      'peer.js': 'const adjustLevel = n => Math.min(1, Math.max(0,n));'})
+        old = git(self.repo, 'rev-parse', 'HEAD').decode().strip()
+        git(self.repo, 'rm', 'old.js')
+        self.write(**{'replacement.js': 'const clampLevel = n => n;'})
+        with self.assertRaisesRegex(ValueError, 'tracked repository-relative'):
+            self.query('--like', 'old.js')
+        past = self.query('--ref', old, '--like', 'old.js')
+        self.assertEqual((past['commit'], past['anchor']['path']), (old, 'old.js'))
+        self.assertEqual([row['path'] for row in past['rows']], ['peer.js'])
+        semantic = self.query('--ref', old, '--semantic', 'clamp level')
+        self.assertEqual(semantic['commit'], old)
+        self.assertNotIn('replacement.js', [row['path'] for row in semantic['rows']])
+
     def test_missing_or_unsupported_anchor_does_not_suggest_creation(self):
         self.write(**{'nothing.js':'void 0'})
         self.assertEqual(self.query('--like','nothing.js')['verdict'], 'UNKNOWN')

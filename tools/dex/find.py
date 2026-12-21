@@ -34,6 +34,7 @@ def arguments(sub):
     p.add_argument('--flow-parser', type=Path, help='Pinned Acorn file for operation search')
     p.add_argument('query', nargs='?', help='Plain description, such as "debounce a resize handler"')
     p.add_argument('--repo', type=Path, help='Repository root (default: the current checkout)')
+    p.add_argument('--ref', default='HEAD', help='Committed snapshot (default: HEAD)')
     p.add_argument('--limit', type=int, default=5)
     p.add_argument('--json', action='store_true', help='Print the summary as JSON')
     p.add_argument('--record', choices=('reuse', 'extend', 'create'), help='Log what you did after looking')
@@ -47,9 +48,12 @@ def repo_root(repo):
     return Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
 
 
-def search(repo, query, limit):
-    out = subprocess.check_output([sys.executable, '-B', str(DEX), 'find-capability', '--repo', str(repo),
-                                   '--term', query, '--limit', str(max(limit * 3, 10))], cwd=repo)
+def search(repo, query, limit, *, ref='HEAD'):
+    try:
+        out = subprocess.check_output([sys.executable, '-B', str(DEX), 'find-capability', '--repo', str(repo),
+                                       '--ref', ref, '--term', query, '--limit', str(max(limit * 3, 10))], cwd=repo)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('Capability search could not read the requested committed snapshot') from exc
     return json.loads(out)
 
 
@@ -106,7 +110,7 @@ def summarize(result, defs, limit):
                          consumers=counts.get('consumers', 0), tests=counts.get('tests', 0)))
     hints = {row['hint'] for row in rows}
     verdict = 'REUSE' if 'reuse' in hints else 'EXTEND' if 'extend' in hints or defs else 'CREATE'
-    return dict(commit=result.get('commit'), terms=terms, verdict=verdict, rows=rows, definitions=defs)
+    return dict(commit=result.get('commit'), tree=result.get('tree'), terms=terms, verdict=verdict, rows=rows, definitions=defs)
 
 
 def log(repo, record):
@@ -190,7 +194,7 @@ def operation_search(repo, args):
             return dict(operations=sites, operationTerms=tokens,
                         uses=report.get('uses',[]) if args.like else [], published=report.get('published',[]),
                         symbols=annotated_routes(report,text) if args.like else [])
-        view = CheckoutView(repo, 'HEAD', queries=[args.query] if args.query else [], operations=observe)
+        view = CheckoutView(repo, args.ref, queries=[args.query] if args.query else [], operations=observe)
     if args.like:
         path = Path(args.like).as_posix()
         if path not in view.paths:
@@ -212,8 +216,8 @@ def operation_search(repo, args):
             matches = sorted(zip(facts.get('operations', ()), facts.get('operationTerms', ())),
                              key=lambda pair:-len(pair[1].intersection(result['capabilityTerms'])))
             row['operations'] = [site for site,terms in matches if terms.intersection(result['capabilityTerms'])][:args.limit]
-    if commit_coordinates(repo) != (view.commit, view.tree):
-        raise ValueError('HEAD changed during operation search')
+    if commit_coordinates(repo, args.ref) != (view.commit, view.tree):
+        raise ValueError('Requested ref changed during operation search')
     summary.update(tree=view.tree, operationCoverage=coverage, semanticEquivalenceEstablished=False,
                    evidence='STATIC_OPERATION_CANDIDATES', measurementCredit=False)
     return summary
@@ -237,6 +241,8 @@ def cli(args):
     if not 1 <= args.limit <= 100:
         raise ValueError('Supply a limit between 1 and 100')
     if args.record:
+        if args.ref != 'HEAD':
+            raise ValueError('--record tracks the current checkout; use historical --ref for lookup only')
         if not args.no_log:
             log(repo, dict(kind='outcome', query=args.query, outcome=args.record, path=args.path))
         print(f'DEX_FIND_RECORDED {args.record} {args.path or ""}'.rstrip())
@@ -245,7 +251,7 @@ def cli(args):
     if args.semantic or args.like or args.flow_parser:
         summary = operation_search(repo, args)
     else:
-        result = search(repo, args.query, args.limit)
+        result = search(repo, args.query, args.limit, ref=args.ref)
         defs = definitions(repo, result.get('capabilityTerms') or result.get('terms', []),
                            commit=result['commit'], preferred=[row['path'] for row in result['results']])
         summary = summarize(result, defs, args.limit)
