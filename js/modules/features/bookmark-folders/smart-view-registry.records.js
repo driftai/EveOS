@@ -6,7 +6,7 @@
         text,
         normalizeList,
         normalizeKey,
-        normalizeReusableCriteria
+        normalizeReusableCriteria, getLiveLinks
     } = h;
     const evaluateView = (...args) => api.evaluateView(...args);
     const evaluateViewFromIndex = (...args) => api.evaluateViewFromIndex(...args);
@@ -14,85 +14,6 @@
     const describeCriteria = (...args) => api.describeCriteria(...args);
     const parseCriteriaPrompt = (...args) => api.parseCriteriaPrompt(...args);
     const openSmartViewRecord = (...args) => api.openSmartViewRecord(...args);
-
-    function getLiveLinks() {
-        if (typeof window.getLiveLinks === 'function') return window.getLiveLinks();
-        if (Array.isArray(window.eveState?.links)) return window.eveState.links;
-        if (Array.isArray(window.links)) return window.links;
-        if (typeof links !== 'undefined' && Array.isArray(links)) return links;
-        return [];
-    }
-
-    function buildLiveLinkMap(links) {
-        const map = new Map();
-        (Array.isArray(links) ? links : []).forEach((link) => {
-            const id = text(link?.id, '');
-            if (id && !map.has(id)) map.set(id, link);
-        });
-        return map;
-    }
-
-    function getDatapackIndex() {
-        return window.EveOS?.DatapackIndex || window.EveOS?.SearchAdvanced?.Index || null;
-    }
-
-    function buildIndexedLinkFallback(record, linkId) {
-        const relatedUrls = normalizeList(record?.provenance?.relatedUrls)
-            .map((url) => ({ url, label: '' }));
-        return {
-            id: text(linkId || record?.path?.linkId || record?.provenance?.linkId || record?.sourceIdentity?.linkId, ''),
-            title: text(record?.title, 'Untitled'),
-            url: text(record?.url, ''),
-            workspace: text(record?.workspaceId || record?.path?.workspaceId, 'main'),
-            category: text(record?.categoryName || record?.path?.categoryName, 'Unsorted'),
-            folderId: text(record?.path?.folderId, ''),
-            notes: text(record?.description, ''),
-            tags: normalizeList(record?.provenance?.tags),
-            identifiers: normalizeList(record?.provenance?.identifiers),
-            icon: text(record?.provenance?.icon, ''),
-            coverImage: text(record?.provenance?.coverImage, ''),
-            relatedUrls,
-            done: !!record?.provenance?.done
-        };
-    }
-
-    function buildIndexedEntryFallback(record) {
-        const library = record?.library || {};
-        return {
-            id: text(library.entryId, ''),
-            title: text(library.title || record?.title, ''),
-            summary: text(library.summary || record?.description, ''),
-            notes: text(library.summary, ''),
-            author: text(library.author, ''),
-            genre: text(library.genre, ''),
-            status: text(library.status, ''),
-            mediaType: text(library.mediaType, ''),
-            altTitles: normalizeList(library.aliases),
-            titleAltNames: normalizeList(library.aliases)
-        };
-    }
-
-    function getIndexedBookmarkRecords(scope) {
-        const indexApi = getDatapackIndex();
-        if (!indexApi || typeof indexApi.getExactBookmarkLinkIds !== 'function' || typeof indexApi.getIndexedBookmarkRecordByLinkId !== 'function') {
-            return null;
-        }
-        if (typeof indexApi.hasReadableLinkSnapshot === 'function' && !indexApi.hasReadableLinkSnapshot()) {
-            return null;
-        }
-        const linkIds = indexApi.getExactBookmarkLinkIds({
-            workspaceId: text(scope?.workspaceId, ''),
-            categoryName: text(scope?.categoryName, ''),
-            folderId: text(scope?.folderId, '')
-        });
-        if (!Array.isArray(linkIds)) return null;
-        const records = [];
-        linkIds.forEach((linkId) => {
-            const record = indexApi.getIndexedBookmarkRecordByLinkId(linkId);
-            if (record) records.push({ linkId: text(linkId, ''), record });
-        });
-        return records;
-    }
 
     function getScopedNodes(workspaceId, categoryName) {
         const folderApi = window.EveBookmarkFolders;

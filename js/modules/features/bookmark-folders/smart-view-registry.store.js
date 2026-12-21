@@ -20,16 +20,8 @@
         getMergeStateValues,
         getCoverStateValues,
         normalizeReusableCriteria,
-        buildDuplicateUrlCounts
+        buildDuplicateUrlCounts, getLiveLinks
     } = h;
-
-    function getLiveLinks() {
-        if (typeof window.getLiveLinks === 'function') return window.getLiveLinks();
-        if (Array.isArray(window.eveState?.links)) return window.eveState.links;
-        if (Array.isArray(window.links)) return window.links;
-        if (typeof links !== 'undefined' && Array.isArray(links)) return links;
-        return [];
-    }
 
     function buildLiveLinkMap(links) {
         const map = new Map();
