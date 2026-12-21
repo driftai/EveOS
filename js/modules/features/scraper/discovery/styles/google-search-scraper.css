@@ -15,7 +15,7 @@
 @import 'empty-states.css?v=ed609dc57d29';
 @import 'google-search-errors.css?v=370a648ca465';
 @import 'google-result-items.css?v=651618014060';
-@import 'google-style-interface.css?v=a30e9960d9be';
+@import 'google-style-interface.css?v=9a6462c57b1f';
 @import 'wiki-search-results.css?v=1b6aef4053bb';
 
 /* Google Search Scraper CSS */
@@ -272,8 +272,8 @@
 
 /* Note: Google-style interface styles (.google-style-results, .google-search-info,
    .google-search-results-list, .google-result-url, .google-result-favicon, .google-result-domain,
-   .google-result-title, .google-result-description, .google-no-results, .google-error-icon,
-   .google-error-content) are now imported from google-style-interface.css */
+   .google-result-title, .google-result-description) are imported from google-style-interface.css.
+   No-results and error-content styles are imported from empty-states.css. */
 
 /* Note: Loading indicator (.google-loading, .google-spinner, .google-spinner-dot, 
    @keyframes google-spinner-animation) are now imported from loading-indicators.css */

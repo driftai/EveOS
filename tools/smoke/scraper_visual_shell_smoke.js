@@ -42,6 +42,50 @@ async function waitForScraperShell(page, timeoutMs) {
     throw new Error('Timed out waiting for scraper shell to render');
 }
 
+async function assertGoogleEmptyStateColors(page) {
+    for (const [colorScheme, background, heading] of [
+        ['light', 'rgb(248, 249, 250)', 'rgb(32, 33, 36)'],
+        ['dark', 'rgb(45, 45, 45)', 'rgb(232, 234, 237)']
+    ]) {
+        await page.emulateMedia({ colorScheme });
+        await page.evaluate(async ({ colorScheme, background, heading }) => {
+            const frame = document.createElement('iframe');
+            document.body.append(frame);
+            try {
+                const link = frame.contentDocument.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = Array.from(document.styleSheets)
+                    .find(sheet => sheet.href?.includes('/google-search-scraper.css?'))?.href;
+                const loaded = new Promise((resolve, reject) => {
+                    link.onload = resolve;
+                    link.onerror = () => reject(new Error('Could not load Google search stylesheet'));
+                });
+                frame.contentDocument.head.append(link);
+                await loaded;
+                for (const hostDocument of [document, frame.contentDocument]) {
+                    const host = hostDocument.createElement('div');
+                    hostDocument.body.append(host);
+                    try {
+                        window.GSURendering.renderGoogleStyleResults([], 'smoke probe', host);
+                        const card = host.querySelector('.google-no-results');
+                        const css = node => hostDocument.defaultView.getComputedStyle(node);
+                        const actual = [css(card).backgroundColor, css(card.querySelector('h3')).color];
+                        if (actual[0] !== background || actual[1] !== heading) {
+                            const scope = hostDocument === document ? 'app' : 'stylesheet import';
+                            throw new Error(`Google empty state ${scope} ${colorScheme}: ${actual.join(' / ')}`);
+                        }
+                    } finally {
+                        host.remove();
+                    }
+                }
+            } finally {
+                frame.remove();
+            }
+        }, { colorScheme, background, heading });
+    }
+    await page.emulateMedia({ colorScheme: null });
+}
+
 async function main() {
     const { browser } = await launchChromiumOrConnect({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1680, height: 1280 } });
@@ -76,6 +120,7 @@ async function main() {
         });
 
         await waitForScraperShell(page, 180000);
+        await assertGoogleEmptyStateColors(page);
 
         await page.evaluate(() => {
             const result = {

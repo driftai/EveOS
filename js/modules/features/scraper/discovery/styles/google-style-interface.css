@@ -72,32 +72,3 @@
     color: #4d5156;
     line-height: 1.57;
 }
-
-.google-no-results {
-    background-color: #f8f9fa;
-    border-radius: 8px;
-    padding: 20px;
-    margin-top: 20px;
-}
-
-.google-error-icon {
-    font-size: 24px;
-    margin-bottom: 10px;
-}
-
-.google-error-content h3 {
-    font-size: 18px;
-    margin: 0 0 10px 0;
-    color: #202124;
-}
-
-.google-error-content p,
-.google-error-content ul {
-    color: #4d5156;
-    line-height: 1.5;
-    margin: 8px 0;
-}
-
-.google-error-content ul {
-    padding-left: 22px;
-}
