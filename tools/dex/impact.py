@@ -150,6 +150,9 @@ def render_test_discovery(discovery, title):
                         for item in row['evidence']})
         scripts = ', '.join(row['registeredScripts']) or 'no direct npm registration found'
         print(f"  Test lead: {row['path']} | {scripts} | {', '.join(basis)}")
+        for reference in row['registeredTestReferences'][:2]:
+            lanes = ', '.join(reference['registeredScripts'])
+            print(f"    Mentioned by registered test: {reference['path']} | {lanes} (invocation unverified)")
     if len(tests) > 5:
         print(f"  {len(tests) - 5} more test links (see --json)")
 

@@ -73,7 +73,19 @@ def test_discovery(repo, commit, graph, paths):
                     scripts[entry].update(script for script, command in commands.items() if SCRIPT.fullmatch(script)
                                           and fixture_gate_command(command, entry, name, True) == 'literal-capture-entry')
 
+    registered_references = defaultdict(set)
+    for edge in graph['edges']:
+        if edge['kind'] != 'test-reference-candidate':
+            continue
+        referer, target = nodes[edge['source']], nodes[edge['target']]['path']
+        if (target in matches and referer['category'] == 'test-candidate'
+                and scripts.get(referer['path'])):
+            registered_references[target].add(referer['path'])
+
     rows = [dict(path=path, tracked=path in by_path, registeredScripts=sorted(scripts[path]),
+                 registeredTestReferences=[
+                     dict(path=referer, registeredScripts=sorted(scripts[referer]))
+                     for referer in sorted(registered_references[path])],
                  evidence=sorted(evidence, key=lambda item: (item['basis'], item['subjects'])))
             for path, evidence in matches.items()]
     rows.sort(key=lambda row: (not row['tracked'], not bool(row['registeredScripts']),

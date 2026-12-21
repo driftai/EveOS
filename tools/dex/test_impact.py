@@ -256,6 +256,31 @@ const files = [
                                              'relationship': 'test-node-path-candidate'}])
         self.assertNotIn(smoke, result['gateInputPaths'])
 
+    def test_registered_runner_reference_is_not_direct_test_registration(self):
+        fixture = 'tools/smoke/subject_smoke.js'
+        runner = 'tools/smoke/group_runner.js'
+        targets = {
+            fixture: "require('../../js/helper.js');",
+            runner: "const profile = ['tools/smoke/subject_smoke.js'];",
+            'docs/runners.md': 'Run tools/smoke/subject_smoke.js.',
+            'js/notes.js': "const note = 'tools/smoke/subject_smoke.js';",
+            'package.json': json.dumps({'scripts': {'smoke:group': f'node {runner}',
+                                                   'audit:notes': 'node js/notes.js'}}),
+        }
+        for name, content in targets.items():
+            file = self.repo / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=['js/helper.js'])['testDiscovery']
+        row, = result['tests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredScripts'], [])
+        self.assertEqual(row['registeredTestReferences'], [
+            {'path': runner, 'registeredScripts': ['smoke:group']}
+        ])
+        self.assertEqual(result['currentCoverage'], 'NOT_VERIFIED')
+
     def test_impact_joins_scoped_review_and_registration_without_fanning_out(self):
         review_test = 'tools/smoke/contract_smoke.js'
         nearby_test = 'tools/smoke/nearby_smoke.js'

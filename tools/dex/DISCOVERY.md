@@ -235,7 +235,9 @@ not a test run. Gate selection uses the running tool's qualification rules, not
 historical executable code. Separately, `testDiscovery` suggests exact test paths for the requested
 sources at the current endpoint. It distinguishes retained behavioral reviews (including their
 input continuity), registered fixture scopes and static candidates. An explicit npm registration
-makes a test runnable through that lane, not verified for the requested behavior. Literal
+makes a test runnable through that lane, not verified for the requested behavior.
+`registeredTestReferences` lists other registered tests that mention a test lead;
+the reference neither registers that lead directly nor proves a runner invokes it. Literal
 capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke
 may load the entire application; tests are not linked just because they use the same page. With
 no specific relationship the result stays UNKNOWN. For removed source paths (including old
