@@ -1,5 +1,7 @@
 """Dead Code readings separate exact outcomes from one-sided evidence."""
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -81,6 +83,13 @@ class Freshness(unittest.TestCase):
             new = report('src/a.py')['rows'][0]
             self.assertNotEqual(new['revision'], rows[0]['revision'])
             self.assertEqual((new['dead'], new['useful'], new['unknown']), (0, 0, 1))
+            out = StringIO()
+            with redirect_stdout(out):
+                self.owner.cli(self.parse('--repo', str(repo), '--file', 'src/a.py', '--summary'))
+            self.assertIn('sites=1 useful=0 dead=0 unknown=1 observed=0', out.getvalue())
+            self.assertIn('No statement usefulness or dead-code verdict established', out.getvalue())
+            self.assertNotIn(new['revision'], out.getvalue())
+
 
     def test_assertion_controls_accept_only_the_named_failure(self):
         from freshness_effects import detected

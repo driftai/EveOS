@@ -279,6 +279,12 @@ def cli(args):
               'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'],
               *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['evidenceLevel'])
                 if 'estimate' in row else ()))
+    totals = result['totals']
+    print('Statement sites:', ' '.join(f'{key}={totals[key]}'
+                                      for key in ('sites', 'useful', 'dead', 'unknown', 'observed')))
+    print(f"Files measured: {result['cellsWithBounds']}/{result['files']}; observed execution is not a usefulness verdict.")
+    if totals['sites'] and totals['unknown'] == totals['sites']:
+        print('No statement usefulness or dead-code verdict established in this scope.')
     print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
           'rejected receipts', len(result['rejectedReceipts']))
     est = result['estimate']
