@@ -43,18 +43,31 @@ async function waitForStatus(url, timeoutMs = 30000) {
 }
 
 async function observeCanvasFixture(browser) {
-    if (!process.env.EVEOS_DEX_CAPTURE_DIR && !process.argv.includes('--canvas-only')) return;
     const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5 });
     try {
         await context.route(/^https?:\/\//, route => route.abort());
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
+        await page.addInitScript(() => {
+            const requestFrame = window.requestAnimationFrame;
+            window.requestAnimationFrame = function (callback) {
+                if (callback.name === 'frame') {
+                    window.matrixRainFrameRequested = true;
+                    if (document.readyState === 'loading') window.matrixRainStartedBeforeBoot = true;
+                }
+                return requestFrame.call(this, callback);
+            };
+        });
         const observe = process.env.EVEOS_DEX_CAPTURE_DIR
             ? await require('../dex/qualification_browser_capture.cjs').attachFileFixture(page, REPO_ROOT, 'matrix-workshop-canvas')
             : async () => {};
         const workshop = pathToFileURL(path.join(REPO_ROOT, 'tools/workshop/MatrixBackground-V2-Upgrading.html'));
         await page.goto(workshop.href, { waitUntil: 'load' });
+        await page.waitForFunction(() => window.matrixRainFrameRequested, null, { timeout: 10000 });
+        if (await page.evaluate(() => window.matrixRainStartedBeforeBoot === true)) {
+            throw new Error('Matrix rain scheduled a frame before its runtime scripts finished loading');
+        }
         for (const [width, height] of [[800, 600], [962, 704]]) {
             await page.setViewportSize({ width, height });
             await page.waitForFunction(({ width, height }) => {

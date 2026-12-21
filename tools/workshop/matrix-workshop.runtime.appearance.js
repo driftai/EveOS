@@ -76,8 +76,10 @@
             }
         }
 
-        // Start animation
-        startAnimation();
+        // Rain draws through helpers loaded by later Workshop scripts.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', startAnimation, { once: true });
+        } else startAnimation();
 
         function togglePause() {
             paused = !paused;

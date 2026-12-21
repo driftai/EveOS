@@ -12,8 +12,8 @@ from qualification_evidence import sensitivity_observation
 # Re-review the effect and exact assertion together if any input changes.
 CONTROLS = {
     'matrix-workshop-canvas': (
-        'b006bcdc56519217605a70b41e79036c1a72af3462eba2a01ff31a701de1f2f9', (
-            (119, 'ctx.drawImage(previousRain,', 'void (previousRain,', 90,
+        '1e068f0d506440868fc83dd2c2b48247c48afddb85dd1d9f8f8fa16bce3e52fd', (
+            (119, 'ctx.drawImage(previousRain,', 'void (previousRain,', 103,
              'Matrix resize lost overlapping rain pixels'),)),
 
     'audioflix-persistence': (
