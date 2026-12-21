@@ -240,7 +240,7 @@ def self_test():
         'id': 'future-contract', 'legacyScript': 'smoke:future-contract', 'script': 'smoke:future-contract',
         'category': 'pure', 'dependsOn': ['build-asset-versions'], 'resources': [],
         'contracts': ['intentional future invariant'], 'sourcePatterns': ['tools/qualification/']})
-    qualification_entry(upgraded_registry)['requiredObligations'] = 42
+    qualification_entry(upgraded_registry)['requiredObligations'] = qualification_entry(registry)['requiredObligations'] + 1
     if current_errors(upgraded_registry, upgraded_package, upgraded_manifest, check_git=False):
         raise AssertionError('coherent intentional upgrade was rejected')
     print('EVEOS_ENGINEERING_SAFEGUARDS_OK cases=19 current=true intentionalUpgrade=true releaseSamples=true')
