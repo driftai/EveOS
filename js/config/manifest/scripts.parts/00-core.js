@@ -91,7 +91,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/constellation-map/constellation-map.fx.effects.webgl.quantum.network.js?v=eefb94606474",
     "js/modules/features/constellation-map/constellation-map.fx.effects.webgl.quantum.meshes.js?v=cf06b6fd5f09",
     "js/modules/features/constellation-map/constellation-map.fx.effects.webgl.quantum.js?v=e4ca350f34c4",
-    "js/modules/features/constellation-map/constellation-map.fx.effects.webgl.shaders.js?v=282910685e45",
+    "js/modules/features/constellation-map/constellation-map.fx.effects.webgl.shaders.js?v=6b5fc085acd0",
     "js/modules/features/constellation-map/constellation-map.fx.effects.canvas.ambient.js?v=b41758afeba6",
     "js/modules/features/constellation-map/constellation-map.fx.effects.canvas.interactive.js?v=e4fb6b62579c",
     "js/modules/features/constellation-map/constellation-map.fx.effects.canvas.waveforms.js?v=d1a0508ca040",

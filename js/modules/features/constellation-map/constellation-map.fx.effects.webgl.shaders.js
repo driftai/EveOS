@@ -162,8 +162,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.canvas = document.createElement('canvas');
             this.canvas.className = 'map-fx-layer map-engine-layer';
             container.prepend(this.canvas);
-            this.gl = this.canvas.getContext('webgl');
-            if (!this.gl) return;
+            const gl = this.gl = this.canvas.getContext('webgl');
+            if (!gl) return this.dispose();
             this.bindPointer(this.canvas);
             this.resize = () => {
                 const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -200,20 +200,33 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 }
             `;
             const compile = (src, type) => {
-                const shader = this.gl.createShader(type);
-                this.gl.shaderSource(shader, src);
-                this.gl.compileShader(shader);
-                return shader;
+                const shader = gl.createShader(type);
+                if (!shader) return null;
+                this.addCleanup(() => gl.deleteShader(shader));
+                gl.shaderSource(shader, src);
+                gl.compileShader(shader);
+                return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
             };
-            const vs = compile(vert, this.gl.VERTEX_SHADER);
-            const fs = compile(frag, this.gl.FRAGMENT_SHADER);
-            this.program = this.gl.createProgram();
-            this.gl.attachShader(this.program, vs);
-            this.gl.attachShader(this.program, fs);
-            this.gl.linkProgram(this.program);
-            this.gl.useProgram(this.program);
-            this.buffer = this.gl.createBuffer();
-            this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.buffer);
+            const vs = compile(vert, gl.VERTEX_SHADER);
+            const fs = compile(frag, gl.FRAGMENT_SHADER);
+            if (!vs || !fs) return this.dispose();
+
+            const program = this.program = gl.createProgram();
+            if (!program) return this.dispose();
+            this.addCleanup(() => {
+                gl.useProgram(null);
+                gl.deleteProgram(program);
+            });
+            gl.attachShader(program, vs);
+            gl.attachShader(program, fs);
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return this.dispose();
+
+            const buffer = this.buffer = gl.createBuffer();
+            if (!buffer) return this.dispose();
+            this.addCleanup(() => gl.deleteBuffer(buffer));
+            gl.useProgram(program);
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
             this.gl.bufferData(this.gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), this.gl.STATIC_DRAW);
             const positionLoc = this.gl.getAttribLocation(this.program, 'pos');
             this.gl.enableVertexAttribArray(positionLoc);

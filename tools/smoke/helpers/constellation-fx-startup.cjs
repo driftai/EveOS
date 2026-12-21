@@ -74,6 +74,55 @@ async function assertFxStartupSwitching(browser) {
             failure: 'fixture: renderer unavailable', failedStopped: true, activeAllocations: 1, sync: 2
         });
         console.log('CONSTELLATION_FX_STARTUP_SWITCHING_OK 7/7');
+        const cosmic = await page.evaluate(() => {
+            if (!document.createElement('canvas').getContext('webgl')) return null;
+            const Type = window.EveConstellationMap._fxWebGlShaders.CosmicSunEffect;
+            const host = document.querySelector('main');
+            const live = new Type();
+            live.init(host);
+            const { gl, program, buffer } = live;
+            const shaders = gl.getAttachedShaders(program);
+            const didDraw = live.animationFrame !== null && gl.getError() === gl.NO_ERROR;
+            live.dispose();
+            live.dispose();
+            const teardown = {
+                stopped: !live.running && !live.canvas.isConnected,
+                programDeleted: !gl.isProgram(program),
+                bufferDeleted: !gl.isBuffer(buffer),
+                shadersDeleted: shaders.length === 2 && shaders.every(shader => !gl.isShader(shader))
+            };
+
+            const prototype = WebGLRenderingContext.prototype;
+            const originalShaderSource = prototype.shaderSource;
+            const deleted = [];
+            const originalDelete = prototype.deleteShader;
+            prototype.shaderSource = function (shader, source) {
+                return originalShaderSource.call(this, shader,
+                    this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER ? '#' : source);
+            };
+            prototype.deleteShader = function (shader) {
+                deleted.push(shader);
+                return originalDelete.call(this, shader);
+            };
+            try {
+                const failed = new Type();
+                failed.init(host);
+                return { didDraw, ...teardown, failureStopped: !failed.running && !failed.canvas.isConnected,
+                    noFailedFrame: failed.animationFrame === null, failedShadersDeleted: deleted.length === 2 };
+            } finally {
+                prototype.shaderSource = originalShaderSource;
+                prototype.deleteShader = originalDelete;
+            }
+        });
+        if (cosmic === null) {
+            console.log('CONSTELLATION_COSMIC_WEBGL_SKIP no WebGL context');
+        } else {
+            assert.deepEqual(cosmic, {
+                didDraw: true, stopped: true, programDeleted: true, bufferDeleted: true,
+                shadersDeleted: true, failureStopped: true, noFailedFrame: true, failedShadersDeleted: true
+            });
+            console.log('CONSTELLATION_COSMIC_WEBGL_OK draw, disposal, compile failure');
+        }
     } finally {
         await page.close();
     }
