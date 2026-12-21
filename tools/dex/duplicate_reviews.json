@@ -44,6 +44,20 @@
       "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
       "reviewedAt": "ef5663e46f9456f636cbe23c6c41ae2183ff8d80",
       "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/features/library/library-bulk-auto-components/lba-utils.text.js",
+        "js/modules/modals/logic/link-form.shared.data.js"
+      ],
+      "replacement": "js/modules/features/library/library-ui.shared.js",
+      "tests": [
+        "tools/smoke/link_form_modal_browser_smoke.js"
+      ],
+      "beforeCommit": "d3fa7cc2bbfb51ca44575ee642f4a75fb75b4e87",
+      "reviewedAt": "3eca0e822d9dbe128cd0177d61ab142a3bf8e250",
+      "contract": "Link Form and Library Bulk Auto produce the same labels and fallbacks from missing, known and unknown country metadata."
     }
   ]
 }
