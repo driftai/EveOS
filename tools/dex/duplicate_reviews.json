@@ -115,6 +115,20 @@
       "beforeCommit": "50a242a3bf721c8b939ea2896193dee433038be1",
       "reviewedAt": "dab2895962aff735452455d46d293f446b339376",
       "contract": "Root and nested folder views share task totals, branch counts and bookmark slide rendering. Browser checks preserve task counts through navigation, cover and favicon fallback, bounded preview order and hatch state."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/features/scraper/ui/view-grid/components/vgc-details.js",
+        "js/modules/features/scraper/ui/view-list/components/vl-content.js"
+      ],
+      "replacement": "js/modules/features/scraper/ui/core/dom-utils.js",
+      "tests": [
+        "tools/smoke/scraper_visual_shell_smoke.js"
+      ],
+      "beforeCommit": "fda6e79b8e5ab4a7d9a2a78aae9193b72761220b",
+      "reviewedAt": "a4dd4a686a313745e1d8d22a90f7bb11c321d95b",
+      "contract": "Grid and list share category tags and the snippet disclosure control. Browser verification covers labels, category links and counts, Enter and Space activation, and focus retention for category expansion. Each layout still owns its own snippet content."
     }
   ]
 }
