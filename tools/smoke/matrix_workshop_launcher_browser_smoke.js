@@ -6,7 +6,7 @@ const net = require('net');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('node:url');
 const { launchChromiumOrConnect } = require('./playwright-browser');
-const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
+
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -43,12 +43,16 @@ async function waitForStatus(url, timeoutMs = 30000) {
 }
 
 async function observeCanvasFixture(browser) {
-    if (!process.env.EVEOS_DEX_CAPTURE_DIR) return;
+    if (!process.env.EVEOS_DEX_CAPTURE_DIR && !process.argv.includes('--canvas-only')) return;
     const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5 });
     try {
         await context.route(/^https?:\/\//, route => route.abort());
         const page = await context.newPage();
-        const observe = await attachFileFixture(page, REPO_ROOT, 'matrix-workshop-canvas');
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const observe = process.env.EVEOS_DEX_CAPTURE_DIR
+            ? await require('../dex/qualification_browser_capture.cjs').attachFileFixture(page, REPO_ROOT, 'matrix-workshop-canvas')
+            : async () => {};
         const workshop = pathToFileURL(path.join(REPO_ROOT, 'tools/workshop/MatrixBackground-V2-Upgrading.html'));
         await page.goto(workshop.href, { waitUntil: 'load' });
         for (const [width, height] of [[800, 600], [962, 704]]) {
@@ -81,6 +85,7 @@ async function observeCanvasFixture(browser) {
                 chars: rainDropsChars.slice(0, 3)
             };
         });
+        if (errors.length) throw new Error('Matrix canvas page error: ' + errors[0]);
         if (after.pixel.join(',') !== '206,41,219,255') {
             throw new Error('Matrix resize lost overlapping rain pixels');
         }
@@ -93,7 +98,17 @@ async function observeCanvasFixture(browser) {
     }
 }
 
-(async () => {
+async function main() {
+    if (process.argv.includes('--canvas-only')) {
+        const browser = await require('playwright').chromium.launch({ headless: true });
+        try {
+            await observeCanvasFixture(browser);
+            console.log('MATRIX_WORKSHOP_LAUNCHER_BROWSER_SMOKE_OK');
+        } finally {
+            await browser.close();
+        }
+        return;
+    }
     const port = await getFreePort();
     const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-matrix-store-'));
     const server = spawn('python', [
@@ -361,4 +376,9 @@ async function observeCanvasFixture(browser) {
         if (!server.killed) server.kill('SIGKILL');
         fs.rmSync(modularRoot, { recursive: true, force: true });
     }
-})();
+}
+
+main().catch(error => {
+    console.error(error.stack || String(error));
+    process.exitCode = 1;
+});

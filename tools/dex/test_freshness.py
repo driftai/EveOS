@@ -89,11 +89,39 @@ class Freshness(unittest.TestCase):
         self.assertIn('audioflix-state-recovery', CONTROLS)
         for name, (_, controls) in CONTROLS.items():
             policy = policies[name]
+            if policy['collector'] == 'browser':
+                continue  # exercised by the explicit browser capture, not native unit tests
             files = {p:(ROOT/p).read_bytes() for p in [policy['entry'], *policy['sources'], *policy['dependencies']]}
             with self.subTest(name=name):
                 self.assertEqual([r['assertion'] for r in contrasts(name, policy, files)], [r[3] for r in controls])
                 files[policy['entry']] += b'// changed'
                 self.assertEqual(contrasts(name, policy, files), [])
+
+    def test_matrix_control_targets_only_the_exact_observed_source(self):
+        from types import SimpleNamespace
+        from freshness_effects import CONTROLS, detected, verified_effects
+        from qualification_capture import CATALOG, ROOT
+
+        name = 'matrix-workshop-canvas'
+        policy = json.loads((ROOT/CATALOG).read_bytes())['fixtures'][name]
+        source, fixture = policy['effectSource'], policy['entry']
+        files = {p:(ROOT/p).read_text(encoding='utf-8') for p in [fixture, *policy['sources'], *policy['dependencies']]}
+        pin, ((line, _, _, assertion, message),) = CONTROLS[name]
+        result = dict(line=line, assertion=assertion, inputsSha256=pin)
+        capture = dict(fixture=name, contrasts=[result], environment=dict(statementPoints=True))
+        measured = [dict(ordinal=5, line=line)]
+        snap = SimpleNamespace(text=files)
+        self.assertEqual(verified_effects(snap, capture, policy, {'path':source}, measured)[5]['kind'],
+                         'NECESSARY_FOR_TESTED_BEHAVIOR')
+        self.assertEqual(verified_effects(snap, capture, policy, {'path':policy['sources'][0]}, measured), {})
+        self.assertEqual(verified_effects(snap, dict(capture, environment={}), policy, {'path':source}, measured), {})
+        self.assertEqual(verified_effects(snap, capture, policy, {'path':source}, measured + [dict(ordinal=6, line=line)]), {})
+        files[fixture] += '\n// fixture changed'
+        self.assertEqual(verified_effects(snap, capture, policy, {'path':source}, measured), {})
+        self.assertTrue(detected(1, f'Error: {message}\n at observeCanvasFixture (C:/space/{fixture}:{assertion}:15)',
+                                 Path(fixture).name, assertion, message, browser=True))
+        self.assertFalse(detected(1, f'Error: {message}\n at wrong (C:/space/{fixture}:{assertion+1}:15)',
+                                  Path(fixture).name, assertion, message, browser=True))
 
     def test_observed_statements_require_a_matched_effect(self):
         measured = dict(sites=3, units=[dict(ordinal=i, observation='UNRESOLVED') for i in range(1, 4)])

@@ -115,7 +115,7 @@ def run_browser(repo, name, policy, sources):
     from qualification_evidence import capture_rows
     from cell_review import read_bounded
     with TemporaryDirectory(prefix='dex-browser-capture-') as temp:
-        run = subprocess.run(['node', str(repo/policy['entry'])], cwd=repo,
+        run = subprocess.run(['node', str(repo/policy['entry']), *policy.get('browserArgs', ())], cwd=repo,
                              env=dict(os.environ, EVEOS_DEX_CAPTURE_DIR=temp),
                              stdout=subprocess.PIPE, encoding='utf-8', errors='replace')
         if run.returncode:

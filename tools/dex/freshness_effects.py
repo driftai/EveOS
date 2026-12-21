@@ -1,5 +1,6 @@
 """Reviewed negative controls for pure, self-contained DEX smoke fixtures."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import tempfile
@@ -10,6 +11,11 @@ from qualification_evidence import sensitivity_observation
 # A pin covers paths and LF bytes of the fixture, module and all its dependencies.
 # Re-review the effect and exact assertion together if any input changes.
 CONTROLS = {
+    'matrix-workshop-canvas': (
+        '0ddcde452e979bf4f68155c8d57ece6855fe19772ed461f8ccdb16134d9cc009', (
+            (119, 'ctx.drawImage(previousRain,', 'void (previousRain,', 90,
+             'Matrix resize lost overlapping rain pixels'),)),
+
     'audioflix-state-recovery': (
         '60be95eb57ae79ea038297f38cfcf7913ab1bc73d197d85ab5aa6fc3e74a279d', (
             (45, 'localStorage.setItem(slot, raw);', ';', 63,
@@ -33,9 +39,9 @@ CONTROLS = {
 }
 
 
-def detected(code, stderr, fixture, assertion, message):
+def detected(code, stderr, fixture, assertion, message, *, browser=False):
     # The logging fixture catches its exception and prints only the message.
-    failure = 'ASSERT FAILED: ' + message
+    failure = message if browser else 'ASSERT FAILED: ' + message
     if fixture == 'storage_context_logging_smoke.js':
         exact = stderr.strip() == failure
     else:
@@ -44,13 +50,25 @@ def detected(code, stderr, fixture, assertion, message):
     return code == 1 and exact
 
 
+def effect_source(policy):
+    source = policy.get('effectSource')
+    if source in policy['sources']:
+        return source
+    return policy['sources'][0] if len(policy['sources']) == 1 else None
+
+
+def fingerprint(policy, files):
+    bindings = {path: sha(raw) for path, raw in files.items()}
+    return sha(canonical(dict(policy=policy, files=bindings) if policy['collector'] == 'browser' else bindings))
+
+
 def reviewed(name, policy, read):
     if name not in CONTROLS:
         return None
     pin, controls = CONTROLS[name]
     paths = [policy['entry'], *policy['sources'], *policy['dependencies']]
     files = {path: read(path).replace(b'\r\n', b'\n') for path in paths}
-    if sha(canonical({path: sha(raw) for path, raw in files.items()})) != pin:
+    if fingerprint(policy, files) != pin:
         return None
     return files, pin, controls
 
@@ -60,7 +78,12 @@ def contrasts(name, policy, inputs):
     if not review:
         return []
     files, pin, controls = review
-    entry, source = policy['entry'], policy['sources'][0]
+    entry, source = policy['entry'], effect_source(policy)
+    browser = policy['collector'] == 'browser'
+    if not source:
+        return []
+    env = dict(os.environ)
+    env.pop('EVEOS_DEX_CAPTURE_DIR', None)
     results = []
     # No live worktree edits. The exact same isolated copy must pass before any contrast.
     with tempfile.TemporaryDirectory(prefix='dex-effect-') as folder:
@@ -70,11 +93,14 @@ def contrasts(name, policy, inputs):
             (root/path).write_bytes(raw)
 
         def run():
-            return subprocess.run(['node', entry], cwd=root, capture_output=True, timeout=15,
+            return subprocess.run(['node', entry, *policy.get('browserArgs', ())], cwd=root, env=env,
+                                  capture_output=True, timeout=45 if browser else 15,
                                   encoding='utf-8', errors='replace')
 
         baseline = run()
-        if baseline.returncode or policy['marker'] not in baseline.stdout.splitlines():
+        lines = baseline.stdout.splitlines()
+        markers = {line.split()[0] for line in lines if line.split()} if browser else set(lines)
+        if baseline.returncode or policy['marker'] not in markers:
             return []
         for line, before, after, assertion, message in controls:
             lines = files[source].decode().split('\n')
@@ -83,7 +109,7 @@ def contrasts(name, policy, inputs):
             lines[line-1] = lines[line-1].replace(before, after)
             (root/source).write_bytes('\n'.join(lines).encode())
             trial = run()
-            failed = detected(trial.returncode, trial.stderr, Path(entry).name, assertion, message)
+            failed = detected(trial.returncode, trial.stderr, Path(entry).name, assertion, message, browser=browser)
             result = sensitivity_observation(reference='PASS', changed='EXACT_ASSERTION_FAILURE' if failed else 'OTHER',
                                              contract_effect='VIOLATED')
             if result == 'DETECTED':
@@ -93,7 +119,9 @@ def contrasts(name, policy, inputs):
 
 def verified_effects(snap, data, policy, cell, units):
     """Only link one uniquely identified, witnessed site to the reviewed failed assertion."""
-    if not data.get('contrasts') or policy['sources'] != [cell['path']]:
+    if not data.get('contrasts') or effect_source(policy) != cell['path']:
+        return {}
+    if policy.get('statementPoints') and data.get('environment', {}).get('statementPoints') is not True:
         return {}
     name = data['fixture']
     review = reviewed(name, policy, lambda path: snap.text[path].encode())
@@ -106,4 +134,6 @@ def verified_effects(snap, data, policy, cell, units):
         proof = dict(line=line, assertion=assertion, inputsSha256=pin)
         if len(candidates) == 1 and proof in data['contrasts']:
             results[candidates[0]] = dict(proof, fixture=name, test=policy['entry'], expectedFailure=message)
+            if policy['collector'] == 'browser':
+                results[candidates[0]]['kind'] = 'NECESSARY_FOR_TESTED_BEHAVIOR'
     return results

@@ -133,7 +133,10 @@
       "entry": "tools/smoke/matrix_workshop_launcher_browser_smoke.js",
       "marker": "MATRIX_WORKSHOP_LAUNCHER_BROWSER_SMOKE_OK",
       "collector": "browser",
-      "scope": "Standalone file-origin canvas initialization at 1.5x and resize, with backing stores and transforms checked; no pixel-history, native-window or non-observed branch claims",
+      "scope": "Standalone file-origin canvas initialization and resize at 1.5x; backing stores, transforms, overlapping pixels and sampled rain heads and characters",
+      "browserArgs": ["--canvas-only"],
+      "statementPoints": true,
+      "effectSource": "tools/workshop/matrix-workshop.runtime.resize.js",
       "sources": ["tools/workshop/matrix-workshop.runtime.core.js", "tools/workshop/matrix-workshop.runtime.rain.js", "tools/workshop/matrix-workshop.runtime.resize.js"],
       "dependencies": [
         "tools/workshop/MatrixBackground-V2-Upgrading.html",
@@ -150,6 +153,12 @@
         "tools/smoke/renderer_watchdog.js",
         "tools/dex/qualification_browser_capture.cjs",
         "tools/fixtures/storage/statement_coverage.cjs",
+        "tools/fixtures/storage/statement_points.cjs",
+        "tools/workshop/matrix-datapack-phone.bridge.js",
+        "tools/workshop/matrix-datapack-phone.slideshow.js",
+        "tools/workshop/matrix-datapack-phone.render.matrix.js",
+        "tools/workshop/matrix-datapack-phone.render.js",
+        "tools/workshop/matrix-datapack-phone.js",
         "package-lock.json"
       ]
     },
