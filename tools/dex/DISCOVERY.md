@@ -414,6 +414,16 @@ folder and its nested bookmark without admitting the outside root bookmark.
 Retain the fallback for that verified contract; do not count the remaining duplicate
 candidate as confirmed dead, or this targeted test as a whole-cell score.
 
+For a contrasting retirement, the old Piano focus-pulse route was removed in
+`11af334e`. Its [archived rationale](https://github.com/driftai/EveOS/commit/11af334e4ce75b3fa944f83e11e59fc12365f670)
+points to the playback router's foreground and virtual-target implementations.
+The test named `test_virtual_target_replaces_focus_pulse_option` checks the
+replacement option, not the old keyboard implementation. `impact --ref 0627ba5b
+--paths tools/Piano-Auto-Player/app/focus_pulse.py` leaves test discovery unknown:
+the name alone is not a link. Use `identity --path` to find the draft tombstone
+and its last blob; the tombstone establishes removal, not why it was safe.
+Keep that decision in Git history instead of re-creating an active registry.
+
 ### Check that a smoke detects its intended failure
 
 In the [bookmark icon smoke](../smoke/favicon_bookmark_smoke.js), fallback metadata
