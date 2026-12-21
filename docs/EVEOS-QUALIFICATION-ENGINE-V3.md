@@ -31,7 +31,7 @@ Missing, skipped, interrupted, stale, or partial evidence cannot produce release
 
 | Command | Scope | Release eligible |
 | --- | --- | --- |
-| `npm run verify` / `npm run verify:timed` | Fresh manifest-complete release graph | Yes, only when all 41 gates pass |
+| `npm run verify` / `npm run verify:timed` | Fresh manifest-complete release graph | Yes, only when all 42 gates pass |
 | `npm run verify:legacy` | Sequential rollback/parity oracle | Comparison only |
 | `npm run --silent qualify:affected:timed` | Affected checks for local changes | No |
 | `npm run --silent test:handoff` | Affected checks with a chat handoff receipt | No |

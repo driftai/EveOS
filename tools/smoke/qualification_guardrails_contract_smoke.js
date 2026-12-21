@@ -152,7 +152,7 @@ requireTrue(
 );
 requireTrue(
     qualificationManifest.schema === 'eveos.qualification-manifest.v3' &&
-        qualificationManifest.gates.length === 41 &&
+        qualificationManifest.gates.length === 42 &&
         qualificationManifest.legacyScript === 'verify:legacy',
     'Qualification Engine v3 manifest identity or release inventory drifted'
 );

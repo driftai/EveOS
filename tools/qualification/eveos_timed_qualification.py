@@ -334,7 +334,7 @@ createQuietChildSuite({root,name:'standalone',artifactDirectory:fallback}).finis
         except ValueError: pass
         else: raise AssertionError('invalid dependency graph was accepted')
     validated = validate_manifest()
-    assert validated['legacyObligations'] == validated['optimizedObligations'] == 41
+    assert validated['legacyObligations'] == validated['optimizedObligations'] == 42
     assert validated['optimizedDuplicates'] == [] and validated['deduplications']
     validate_affected_selection(gate, npm)
     from unittest.mock import patch
