@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { renderer, scene, camera, ctrl, waterMesh, atmosMesh, starsMesh,
-         mapCamera, updateMapCameraFrustum, mapCtrl, canvas,
+         mapCamera, updateMapCameraFrustum, wireViewportResize, mapCtrl, canvas,
          tickZoom, tickMapZoom } from './scene.js';
 import { state } from './state.js';
 import { createBuildControls, wireExport } from './build-controls.js';
@@ -504,14 +504,7 @@ if (state.isTouchDevice) {
 
 // ─── Orientation change ───────────────────────────────────────────
 
-window.addEventListener('orientationchange', () => {
-    setTimeout(() => {
-        camera.aspect = innerWidth / innerHeight;
-        camera.updateProjectionMatrix();
-        updateMapCameraFrustum();
-        renderer.setSize(innerWidth, innerHeight);
-    }, 100);
-});
+wireViewportResize();
 
 // ─── Animation loop ───────────────────────────────────────────────
 
@@ -530,14 +523,6 @@ function animate() {
     renderer.render(scene, state.mapMode ? mapCamera : camera);
 }
 
-// ─── Resize handler ───────────────────────────────────────────────
-
-window.addEventListener('resize', () => {
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    updateMapCameraFrustum();
-    renderer.setSize(innerWidth, innerHeight);
-});
 
 // ─── Hover info (analytical ray-sphere, no mesh raycasting) ───────
 

@@ -118,6 +118,29 @@ export function updateMapCameraFrustum() {
 }
 updateMapCameraFrustum();
 
+export function wireViewportResize() {
+    const rendererSize = new THREE.Vector2();
+    const resize = () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        updateMapCameraFrustum();
+        renderer.setSize(innerWidth, innerHeight);
+    };
+    window.addEventListener('resize', resize);
+
+    // Some devices settle their viewport dimensions after the orientation event.
+    // Recheck after the delay, but don't resize a second time if resize did it.
+    let orientationTimer;
+    window.addEventListener('orientationchange', () => {
+        clearTimeout(orientationTimer);
+        orientationTimer = setTimeout(() => {
+            renderer.getSize(rendererSize);
+            if (rendererSize.x !== innerWidth || rendererSize.y !== innerHeight
+                || camera.aspect !== innerWidth / innerHeight) resize();
+        }, 100);
+    });
+}
+
 export const mapCtrl = new OrbitControls(mapCamera, canvas);
 mapCtrl.enableRotate = false;
 mapCtrl.enableDamping = true;
