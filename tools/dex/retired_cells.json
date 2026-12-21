@@ -1,0 +1,112 @@
+{
+ "approvedBy": "Drift",
+ "approvedOn": "2026-12-20",
+ "cells": [
+  {
+   "draftIdentity": "9e91ecc1-df47-5dcb-8720-2587b34dc51f",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "02f1d21ef02966d505aec2438e0752104046d170",
+   "mode": "100644",
+   "path": "tools/Piano-Auto-Player/app/focus_pulse.py",
+   "reason": "The tracked playback router now selects WindowsKeyboard or VirtualTargetWindowsKeyboard; no imports of FocusPulseWindowsKeyboard. The old focus-pulse test name checks the replacement option, not this module.",
+   "replacedBy": "tools/Piano-Auto-Player app playback router (WindowsKeyboard, VirtualTargetWindowsKeyboard)",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "f871fb207331266f4b8e2c3dbb04c84eecb7799c",
+   "sha256": "92449c9df84a8e29a9fa4fd86cda7d80c31b8792fb787e3a358d19164dbca7f3"
+  },
+  {
+   "draftIdentity": "b441c701-bc1c-5b35-b65b-18a1cdccde0f",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "267eb99230364b24ccd571e76285a4c94e6d20f2",
+   "mode": "100644",
+   "path": "server/gemini-backend/environment_setup/server_launcher.py",
+   "reason": "The Windows server menu and gemini_control both launch interactions/main.py directly. No tracked caller, service launcher, or runbook uses the separate /start-main launcher; this verdict is for Machine Spaces, not unknown private launchers.",
+   "replacedBy": "gemini_control launching interactions/main.py directly",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "7e17188040515555df3f773bfa9d6bb164c3e5f3",
+   "sha256": "1b169900c310a2542a04ff3a2721baa6f4eb0c19cb435d195095789bc4cddd21"
+  },
+  {
+   "draftIdentity": "379247f6-2820-5cdd-8a54-ebae152d49d8",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "02f1d21ef02966d505aec2438e0752104046d170",
+   "mode": "100644",
+   "path": "tools/World-Book/tools/World-Portal/assets/js/ui/continent-labels.js",
+   "reason": "No importer or script entry. The live geography controller calls geography-labels.js, which implements the continent toggle and rendering; the old standalone overlay is superseded.",
+   "replacedBy": "tools/World-Book/tools/World-Portal/assets/js/ui/geography-labels.js",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "bc06188262e1fa663d2dfae8a31f13b660c011f4",
+   "sha256": "f2fbffed04cb0cfd6c1f1a2092b7eb4fed8e0d83b5f2ca057642a691a1e40844"
+  },
+  {
+   "draftIdentity": "f6015bf9-8205-58ec-88ee-113240237628",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "mode": "100644",
+   "path": "tools/legacy/fixes/fix-edges-batch.js",
+   "reason": "Retired one-shot source rewrite. The maintained constellation renderer already batches tag and default edges into Path2D groups; no caller or recovery role.",
+   "replacedBy": "maintained constellation-map renderer (Path2D edge batching)",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "f8a71f4e82b927d9e7a647742c7b1b0e9cdbf535",
+   "sha256": "b27e011f4e15773d1e63efeff4b951b6f60af2707d49098505cac4b5746d8b76"
+  },
+  {
+   "draftIdentity": "637e15e0-c132-5b2f-a58e-0996ede736f4",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "mode": "100644",
+   "path": "tools/legacy/fixes/fix-labels.js",
+   "reason": "Retired one-shot edit against the old combined renderer. Label rendering now lives in constellation-map.render.labels.js; the old patch no longer targets the owner and its shadow policy is not necessarily identical.",
+   "replacedBy": "js/modules/features/constellation-map/constellation-map.render.labels.js",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "ffb1fc953f20c226ba5fcfb2a9fa7b487377ea5e",
+   "sha256": "3f94d33e4afd3b07611bf407436f119007826d8009331d3e3dffd629dcf9b672"
+  },
+  {
+   "draftIdentity": "ccfbb287-f675-5e4d-af14-386852ad80dd",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "mode": "100644",
+   "path": "tools/legacy/fixes/fix-nodes-batch.js",
+   "reason": "Retired one-shot regex rewrite. The maintained constellation renderer already groups node fills and strokes by color; no caller or safe recurring use.",
+   "replacedBy": "maintained constellation-map renderer (node fills grouped by color)",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "1b9bda954a431f48beb6877afa6819f8dc5ea541",
+   "sha256": "2706d6ffe7e0ad99925e034d0201be67bd0704bdc64cd59501c212053bdc6e2c"
+  },
+  {
+   "draftIdentity": "2339ea2e-e316-5c35-9c2b-943a582108ba",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "mode": "100644",
+   "path": "tools/legacy/fixes/fix-pool.js",
+   "reason": "Retired one-shot rewrite. The maintained pairwise pass already owns getQuadNode and nodePool; applying the old transformation again is not a workflow.",
+   "replacedBy": "maintained constellation-map pairwise pass (getQuadNode, nodePool)",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "cedc303cdaee534627caeae0af8f24c3b2a6a7f2",
+   "sha256": "d4c27a4db58784a030da18b2393d68bf2175ae3d2c6ffa724739746b7356f402"
+  },
+  {
+   "draftIdentity": "ed6c6a76-65c0-5044-bca0-88595f90973a",
+   "evidence": "DEX freshness ESTIMATE PRACTICALLY_DEAD at a5fcab3e, hand-verified DEAD by Dots Nova",
+   "identityState": "genesis-proposed",
+   "lastChangedIn": "fe23054ed861d0ccf76f173d37fe154d8ee22ae1",
+   "mode": "100644",
+   "path": "tools/legacy/migration/update_manifest.py",
+   "reason": "Retired migration targets the superseded literal Gemini script/style arrays. Current manifest.js consumes split parts and the Gemini entries already exist in 13-gemini.js. No tracked current caller or migration role.",
+   "replacedBy": "split manifest parts (js/config/manifest, 13-gemini.js)",
+   "retiredFrom": "0627ba5b177184788ea1157c92f93e436792fa61",
+   "revision": "81c359137752c500f5da1661040be30ea6d71e68",
+   "sha256": "b460f19c9365b427e5424edacebdd275abfda6b562694142e02d2e342031e782"
+  }
+ ],
+ "note": "Retired cells keep their identity and exact last content here. Restore with git show <retiredFrom>:<path>; the revision blob must match. Identity, not certification: these are not health verdicts on other cells.",
+ "schema": "eveos.dex.retired-cells.v1"
+}
