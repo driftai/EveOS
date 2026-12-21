@@ -7,6 +7,7 @@ from subprocess import CalledProcessError
 import awareness
 import interconnectivity
 import invalidation
+from impact_relationships import DECLARATION_EDGES, RelationshipInputs
 import living_identity
 from snapshot import commit_coordinates, git
 
@@ -32,9 +33,11 @@ def normalize_paths(paths):
     return sorted(result)
 
 
-def load_graph(repo, commit):
+def load_graph(repo, commit, requested):
     ledger, _ = living_identity.derive(repo, commit)
-    return awareness.build_graph(repo, commit, ledger, None)
+    relationships = RelationshipInputs()
+    graph = awareness.build_graph(repo, commit, ledger, None, observe=relationships.observe)
+    return relationships.project(graph, requested)
 
 
 def select_gates(paths, base):
@@ -63,10 +66,10 @@ def report(repo, *, paths=None, revision_range=None):
     else:
         base = head = commit_coordinates(repo)[0]
         inputs = normalize_paths(paths)
-    new = load_graph(repo, head)
-    old = new if base == head else load_graph(repo, base)
-    old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
     requested = set(inputs)
+    new = load_graph(repo, head, requested)
+    old = new if base == head else load_graph(repo, base, requested)
+    old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
     changed = {i for nodes in (old_nodes, new_nodes) for i, row in nodes.items() if row['path'] in requested}
     proposal = revision_range is None
     plan = invalidation.plan(old, new, responsibility_rechecks=changed if proposal else ())
@@ -97,7 +100,8 @@ def report(repo, *, paths=None, revision_range=None):
                      for (target, source, kind), sides in sorted(direct_edges.items())]
     # Qualification remains advisory: the selector receives both Git path endpoints
     # and what the existing invalidation planner identifies as a potential dependent.
-    gate_inputs = sorted(requested | {row['path'] for row in candidates if row['relationshipKinds']})
+    gate_inputs = sorted(requested | {row['path'] for row in candidates
+                                     if set(row['relationshipKinds']) - DECLARATION_EDGES})
     return dict(schema='eveos.dex.impact.v1', base=base, head=head, draftIdentity='DRAFT_NOT_ISSUED',
                 mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,

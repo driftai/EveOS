@@ -69,6 +69,43 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['affectedCells'][0]['path'], 'js/app.js')
         self.assertEqual(result['directRelationships'][0]['endpoints'], ['before'])
 
+    def test_audioflix_source_value_and_manifest_ignore_notes(self):
+        from manifest_observations import ASSET_ASSEMBLY, CHUNK_ASSEMBLY, CHUNK_START
+
+        feature = 'js/modules/features/audioflix/'
+        processor = feature + 'audioflix.capture.processor.src.js'
+        loader = feature + 'audioflix.provider.capture.js'
+        part = 'js/config/manifest/scripts.parts/03-feature-modules.js'
+        notes = 'tools/dex/lineage_decisions.json'
+        files = {
+            processor: 'window.EveAudioflixCaptureProcessorSrc = String.raw' + chr(96) + 'source' + chr(96) + ';\n',
+            loader: 'const source = window.EveAudioflixCaptureProcessorSrc;\n',
+            part: CHUNK_START + '[\n"' + loader + '?v=0123456789ab",\n]);\n',
+            'js/config/manifest/scripts.js': '\n'.join(CHUNK_ASSEMBLY) + '\n',
+            'js/config/manifest.js': '\n'.join(ASSET_ASSEMBLY) + '\n',
+            notes: json.dumps({'schema': 'eveos.dex.lineage-decisions.v1', 'note': processor}),
+            'tools/dex/noise.py': 'NOTES = "' + notes + '"\nPAGE = "./../../EveOS.html"\n',
+            'docs/processor.md': '[Processor](../' + processor + ')\n',
+            feature + 'not-loaded.js': 'const source = window.EveAudioflixCaptureProcessorSrc;\n',
+        }
+        files['EveOS.html'] = '\n'.join(f'<script src="{path}?v=0123456789ab"></script>'
+                                         for path in (processor, part, 'js/config/manifest/scripts.js',
+                                                      'js/config/manifest.js'))
+        for name, body in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=[processor])
+        by_path = {row['path']: row for row in result['affectedCells']}
+        self.assertIn('browser-source-value-candidate', by_path[loader]['relationshipKinds'])
+        self.assertIn('script-manifest-candidate', by_path[part]['relationshipKinds'])
+        self.assertIn('html-script-candidate', by_path['EveOS.html']['relationshipKinds'])
+        self.assertFalse({p for p in by_path if p.startswith(('tools/dex/', 'docs/'))})
+        self.assertNotIn(feature + 'not-loaded.js', by_path)
+        self.assertEqual(result['gateInputPaths'], [processor, loader])
+        self.assertIn('audioflix-playback', [g['label'] for g in result['gates']])
+
     def test_rejects_invalid_path_and_range(self):
         with self.assertRaisesRegex(ValueError, 'repository-relative'):
             impact.report(self.repo, paths=['../elsewhere'])

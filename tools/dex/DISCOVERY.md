@@ -182,4 +182,7 @@ rules, including reviewed continuity decisions.
 The result separates changed cells, observed direct relationships, broader
 reassessment candidates, and context review. The existing affected-test selector
 uses the changed paths plus candidate dependents. The listed gates are a plan,
-not a test run. Graph coverage is unproven; absent links do not prove isolation.
+not a test run. Impact follows written script loads and candidate code references,
+but not path mentions in documentation or DEX bookkeeping. Reaching a shared
+page or manifest through one script does not make every page consumer affected.
+Graph coverage is unproven; absent links do not prove isolation.
