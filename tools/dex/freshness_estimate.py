@@ -15,7 +15,10 @@ reading, the estimate's error against it is reported so the priors can be tuned.
 """
 
 WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
-PRIORS = dict(referenced=0.75, documentation_only=0.4, unreferenced=0.2)
+PRIORS = dict(referenced=0.75, template=0.6, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
+# Calibrated 2026-12-20 on 20 hand-labelled files: runnable tests no lane names and copy-out
+# templates were scored dead. An unwired test is alive but orphaned (Test Vitality, NEEDS_ACTION).
+TEMPLATE_MARKERS = ('.example.', '.template.', '.sample.')
 # A file a registered test lane names, globs or discovers counts as referenced: it is run.
 UNUSED_PENALTY = 0.5
 # Evidence coverage, not confidence: how much of the estimate rests on direct site evidence.
@@ -28,8 +31,13 @@ def band(percent):
             'NEEDS_ACTION' if percent >= 50 else 'RISK' if percent > 20 else 'PRACTICALLY_DEAD')
 
 
-def prior(reference, evidence):
+def prior(reference, evidence, path='', category=''):
     reference = reference or {}
+    if not reference.get('laneCovered') and reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0) <= 0:
+        if any(marker in path.rsplit('/', 1)[-1] for marker in TEMPLATE_MARKERS):
+            return PRIORS['template'], 'template'
+        if category == 'test-candidate':
+            return PRIORS['unwired_test'], 'test-without-registered-lane'
     code_refs = reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0)
     if reference.get('laneCovered'):
         code_refs = max(code_refs, 1)
@@ -49,7 +57,7 @@ def estimate(row, reference):
     useful, dead = row['useful'], row['dead']
     observed = max(row['observed'] - useful, 0)
     unknown = max(sites - useful - dead - observed, 0)
-    base, basis = prior(reference, row.get('evidence', {}))
+    base, basis = prior(reference, row.get('evidence', {}), row.get('path', ''), row.get('category', ''))
     alive = useful * WEIGHTS['useful'] + dead * WEIGHTS['dead'] + observed * WEIGHTS['observed'] + unknown * base
     percent = round(alive * 100 / sites, 2)
     direct = round((useful + dead + observed) * 100 / sites, 2)

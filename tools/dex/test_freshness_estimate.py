@@ -32,6 +32,15 @@ class Estimate(unittest.TestCase):
         estimate.annotate(rows, {'tests/x.test.js': dict(referencingFiles=0, documentationFiles=0, laneCovered=True)})
         self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'run-by-test-lane'))
 
+    def test_unwired_tests_and_templates_are_not_scored_dead(self):
+        none = dict(referencingFiles=0, documentationFiles=0)
+        rows = [dict(row('tests/orphan.test.mjs', 10), category='test-candidate'),
+                row('server/x.example.py', 10), row('src/orphan.js', 10)]
+        estimate.annotate(rows, {r['path']: none for r in rows})
+        got = [(r['estimate']['priorBasis'], r['estimate']['band']) for r in rows]
+        self.assertEqual(got, [('test-without-registered-lane', 'NEEDS_ACTION'), ('template', 'MAINTAINABLE'),
+                               ('unreferenced', 'PRACTICALLY_DEAD')])
+
     def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]

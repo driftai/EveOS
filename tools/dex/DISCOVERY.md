@@ -144,7 +144,9 @@ needs every statement site proven useful or dead and stays UNKNOWN otherwise. Th
 `estimate` is a probabilistic percentage labelled ESTIMATE: proven-useful sites weigh 1,
 proven-dead 0, sites executed by a passing smoke 0.9, and the rest take a file prior
 (0.75 when tracked code or a registered test lane names the file, 0.4 when only
-documentation does, 0.2 when nothing does; Python files lose part of it for top-level
+documentation does, 0.2 when nothing does; an unreferenced copy-out template such as
+`*.example.*` takes 0.6, and a runnable test no registered lane names takes 0.5, which flags
+it as alive but orphaned rather than dead; Python files lose part of it for top-level
 definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
 of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
 proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the
