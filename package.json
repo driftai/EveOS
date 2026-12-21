@@ -67,6 +67,7 @@
     "audit:asset-versions": "node tools/audit/sync-runtime-asset-versions.js",
     "audit:runtime-assets": "node tools/audit/runtime-asset-reachability-audit.js",
     "audit:smoke-registry": "node tools/audit/smoke-registry-audit.js",
+    "test:piano-auto-player": "npm --prefix tools/Piano-Auto-Player test",
     "test:local-hygiene": "node --test tests/eveos_local_hygiene.test.mjs",
     "audit:repo-hygiene": "node tools/audit/eveos_repo_hygiene_guard.mjs",
     "audit:github-actions-security": "node tools/audit/github_actions_security_guard.mjs",

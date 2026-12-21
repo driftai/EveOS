@@ -15,6 +15,11 @@ LANE_SUFFIXES = ('.js', '.cjs', '.mjs', '.py', '.json', '.ps1', '.sh', '.bat', '
 LITERAL = re.compile(r'''['"`]([^'"`\s]{1,200})['"`]''')
 DISCOVER = re.compile(r'''discover['"]?\s*,?\s*['"]?\s*(?:-t['"]?\s*,?\s*['"]?[\w./-]+['"]?\s*,?\s*['"]?\s*)?'''
                       r'''-s['"]?\s*,?\s*['"]?([\w./-]+)['"]?(?:\s*,?\s*['"]?-p['"]?\s*,?\s*['"]?([\w.*?\[\]-]+))?''')
+# Recognize packages that opt into an unfiltered pytest directory invocation.
+# Do not infer coverage for selections, ignores, or custom collection options.
+PYTEST_DIR = re.compile(
+    r"(?:python(?:3(?:\.\d+)?)?(?: -B)? -m )?pytest"
+    r"(?: (?:-q|-v|-p no:cacheprovider))* ['\"]?([\w./-]+)/?['\"]?\Z")
 DYNAMIC_RUNNER = re.compile(r'readdir|globSync|glob\(|os\.listdir|\.iterdir\(|\.glob\(')
 PLAYWRIGHT_DIR = re.compile(r'''testDir\s*:\s*['"]([^'"]+)['"]''')
 LIMIT = 8
@@ -89,6 +94,16 @@ def lane_coverage(snap):
                     covered[target].add('script:' + owner)
                     if target.endswith(LANE_SUFFIXES):
                         runners.setdefault(target, base)
+            pytest_dir = PYTEST_DIR.fullmatch(part.strip())
+            if pytest_dir:
+                root = posixpath.normpath(posixpath.join(base, pytest_dir.group(1)))
+                if root not in {'.', '..'} and not root.startswith(('../', '/')):
+                    # Direct children only: keep this heuristic conservative.
+                    for path in tracked:
+                        name = PurePosixPath(path)
+                        if (posixpath.dirname(path) == root and name.suffix == '.py'
+                                and (name.name.startswith('test_') or name.name.endswith('_test.py'))):
+                            covered[path].add('pytest-directory:' + owner)
             for directory, pattern in DISCOVER.findall(part):
                 for path in discover_targets(base, directory, pattern, snap):
                     covered[path].add('unittest-discover:' + owner)

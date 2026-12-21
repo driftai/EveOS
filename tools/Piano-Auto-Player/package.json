@@ -1,0 +1,7 @@
+{
+  "name": "eveos-piano-auto-player",
+  "private": true,
+  "scripts": {
+    "test": "python -B -m pytest -q -p no:cacheprovider tests && node --test tests/test_sheet_progress.mjs"
+  }
+}
