@@ -68,5 +68,5 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/bookmark-identifiers.quick-panel.actions.js?v=60dfb6075a74",
     "js/modules/features/bookmark-identifiers.quick-panel.js?v=0c4916db720a",
     "js/modules/features/bookmark-identifiers.js?v=fbdb3e39d419",
-    "js/modules/core/events.js?v=93c778e1baf7"
+    "js/modules/core/events.js?v=804792bb53cb"
 ]);

@@ -311,9 +311,11 @@ function isEditableKeyboardTarget(target) {
 }
 
 document.addEventListener('keydown', (e) => {
+    // Leave text composition and browser/system shortcuts to their owners.
+    if (e.isComposing || e.ctrlKey || e.metaKey) return;
     const keyboardTarget = e.target instanceof HTMLElement ? e.target : document.activeElement;
 
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.altKey) {
         if (typeof closeModals === 'function') closeModals();
         if (typeof closeAllMenus === 'function') closeAllMenus();
         if (typeof clearFocus === 'function') clearFocus();
@@ -328,12 +330,12 @@ document.addEventListener('keydown', (e) => {
         if (typeof bulkMode !== 'undefined' && bulkMode && typeof toggleBulkMode === 'function') toggleBulkMode();
         return;
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'b') {
+    if (e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         if (typeof toggleBulkMode === 'function') toggleBulkMode();
         return;
     }
-    if (isEditableKeyboardTarget(keyboardTarget)) return;
+    if (e.altKey || isEditableKeyboardTarget(keyboardTarget)) return;
     if (e.key === '/') {
         e.preventDefault();
         const search = document.getElementById('search');

@@ -53,6 +53,43 @@ async function main() {
                 throw new Error('Alt+B did not toggle bulk mode while a field was focused');
             }
 
+            function keyboard(target, options) {
+                const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options });
+                target.dispatchEvent(event);
+                return event.defaultPrevented;
+            }
+
+            const realOpenAdd = window.openAddModal;
+            let addOpens = 0;
+            window.openAddModal = () => { addOpens += 1; };
+            try {
+                for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+                    if (keyboard(body, { key: 'n', ...modifier }) || addOpens) {
+                        throw new Error('The site consumed a modified N keystroke');
+                    }
+                    search.blur();
+                    if (keyboard(body, { key: '/', ...modifier }) || document.activeElement === search) {
+                        throw new Error('The site consumed a modified slash keystroke');
+                    }
+                }
+                keyboard(body, { key: 'n' });
+                if (addOpens !== 1) throw new Error('Plain N did not open Add Link');
+            } finally {
+                window.openAddModal = realOpenAdd;
+            }
+
+            search.focus();
+            search.value = 'composing text';
+            keyboard(search, { key: 'Escape', isComposing: true });
+            if (search.value !== 'composing text' || document.activeElement !== search) {
+                throw new Error('Escape interrupted text composition in search');
+            }
+            keyboard(search, { key: 'Escape' });
+            if (search.value !== '' || document.activeElement === search) throw new Error('Plain Escape did not clear search');
+            keyboard(body, { key: '/' });
+            if (document.activeElement !== search) throw new Error('Plain slash did not focus search');
+            search.blur();
+
             window.openSettings();
             const shortcutRows = Array.from(document.querySelectorAll('#settingsShortcutList > div')).map((row) => row.textContent.replace(/\s+/g, ' ').trim());
 
