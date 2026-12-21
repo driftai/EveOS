@@ -11,13 +11,15 @@ const source = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/au
 let syncs = 0;
 let renders = 0;
 let ownedRestarts = 0;
+const buttonClasses = new Set(['audioflix-play-group-btn', 'is-active']);
 const button = {
     dataset: { afAction: 'stop-music-group' },
-    classList: { remove: () => {} },
+    classList: { remove: (name) => buttonClasses.delete(name) },
     textContent: '■ Stop Group'
 };
 const overlay = {
-    querySelectorAll: (selector) => selector === '[data-af-action="stop-music-group"]' ? [button] : []
+    querySelectorAll: (selector) =>
+        selector === '[data-af-action="stop-music-group"]' && button.dataset.afAction === 'stop-music-group' ? [button] : []
 };
 const document = {
     querySelector: (selector) => selector === '#audioflix-overlay' ? overlay : null
@@ -62,12 +64,15 @@ assert.equal(syncs, 1, 'terminal queue view is synchronized');
 assert.equal(renders, 0, 'terminal transport must not structurally rerender the AudioFlix library');
 assert.equal(button.dataset.afAction, 'play-music-group', 'terminal transport becomes Play Group in place');
 assert.match(button.textContent, /Play Group/, 'terminal transport label is patched in place');
+assert.deepEqual([...buttonClasses], ['audioflix-play-group-btn'], 'terminal transport must clear the stale active class');
 
 const terminalButton = button;
 completion.syncTerminalView(() => ({ isPlaying: false }));
 assert.equal(button, terminalButton, 'terminal patch must preserve the existing button DOM object');
 assert.equal(renders, 0, 'explicit terminal sync must remain non-structural');
 
+button.dataset.afAction = 'stop-music-group';
+buttonClasses.add('is-active');
 const repeating = {
     entries: [{ id: 'track-r', title: 'Repeat' }],
     currentIndex: 0,
@@ -86,7 +91,9 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(restarts, 1, 'repeat-one still restarts');
 assert.equal(renders, 0, 'non-terminal repeat must not force a structural rerender');
 
-button.dataset.afAction = 'stop-music-group';
+assert.equal(button.dataset.afAction, 'stop-music-group', 'repeat-one keeps the Stop Group action');
+assert.equal(buttonClasses.has('is-active'), true, 'repeat-one keeps the active class while playing');
+
 const owned = { items: ['owned'], currentIndex: 0, isPlaying: true };
 let run = 23;
 const runtime = completion.createRuntime({
@@ -103,6 +110,7 @@ assert.equal(run, 23, 'Exhaustion must not create a fresh playback run');
 assert.equal(syncs, priorSyncs + 1);
 assert.equal(button.dataset.afAction, 'play-music-group');
 assert.equal(button, terminalButton);
+assert.deepEqual([...buttonClasses], ['audioflix-play-group-btn'], 'owner-side exhaustion also clears the active class');
 assert.equal(renders, 0, 'Owner-side exhaustion must remain a transport-only patch');
 
 owned.isPlaying = true;
