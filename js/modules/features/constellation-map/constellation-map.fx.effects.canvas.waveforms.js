@@ -8,6 +8,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         async init(container) {
             super.init(container);
             const THREE = await import('three');
+            if (!this.running) return; // The selection may have changed during import.
             this.THREE = THREE;
             this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
             this.renderer.setClearColor(0x000000, 0);
@@ -87,6 +88,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         async init(container) {
             super.init(container);
             const THREE = await import('three');
+            if (!this.running) return; // The selection may have changed during import.
             this.THREE = THREE;
             this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

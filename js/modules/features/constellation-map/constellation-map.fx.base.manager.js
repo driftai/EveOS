@@ -75,9 +75,14 @@ class FXManager {
 
                     const instance = new EngineClass();
 
-                    instance.init(this.container);
-
-                    this.activeEngine = { name: targetFx, instance };
+                    const selection = { name: targetFx, instance };
+                    this.activeEngine = selection;
+                    const startup = instance.init(this.container);
+                    startup?.catch?.(error => {
+                        if (this.activeEngine !== selection) return;
+                        instance.dispose();
+                        console.warn('Could not start Constellation effect:', targetFx, error);
+                    });
 
                 }
 

@@ -6,6 +6,7 @@ const {
 const { runConstellationSetup } = require('./constellation_scope_browser_smoke.setup');
 const { runConstellationControls } = require('./constellation_scope_browser_smoke.controls');
 const { runConstellationUnidex } = require('./constellation_scope_browser_smoke.unidex');
+const { assertFxStartupSwitching } = require('./helpers/constellation-fx-startup.cjs');
 
 async function main() {
     const payload = buildSeedPayload();
@@ -15,6 +16,7 @@ async function main() {
 
     try {
         browser = await chromium.launch({ headless: true });
+        await assertFxStartupSwitching(browser);
         const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
 
         page.on('pageerror', (error) => {

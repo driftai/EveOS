@@ -12,6 +12,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
             const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
             const { AfterimagePass } = await import('three/addons/postprocessing/AfterimagePass.js');
+            if (!this.running) return; // The selection may have changed during import.
             this.THREE = THREE;
             this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -60,7 +61,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 if (!this.running) return;
                 this.animationFrame = requestAnimationFrame(animate);
                 const t = this.clock.getElapsedTime();
-                this.syncSettings(t);
+                this.updateFrame(t);
                 this.composer.render();
             };
             animate();
@@ -78,7 +79,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             if (this.bloomPass?.resolution) this.bloomPass.resolution.set(this.width, this.height);
         }
 
-        syncSettings(timeSeconds) {
+        updateFrame(timeSeconds) {
             const glow = this.getFxValue('glow');
             const speed = this.getFxValue('speed');
             const parallax = this.getFxValue('parallax');
@@ -103,6 +104,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
             const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
             const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
+            if (!this.running) return; // The selection may have changed during import.
             this.THREE = THREE;
             this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -137,7 +139,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 if (!this.running) return;
                 this.animationFrame = requestAnimationFrame(animate);
                 const time = this.clock.getElapsedTime();
-                this.syncSettings(time);
+                this.updateFrame(time);
                 this.composer.render();
             };
             animate();
@@ -154,7 +156,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             if (this.composer) this.composer.setSize(this.width, this.height);
         }
 
-        syncSettings(timeSeconds) {
+        updateFrame(timeSeconds) {
             const speed = this.getFxValue('speed');
             const glow = this.getFxValue('glow');
             const parallax = this.getFxValue('parallax');
