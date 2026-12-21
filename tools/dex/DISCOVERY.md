@@ -475,3 +475,15 @@ The persistence scheduler uses the same pattern: disabling cancellation of the
 old core timer breaks the idle-deadline assertion. Capture the existing smoke
 with `--statement-points` and read freshness for `audioflix.state.persistence.js`.
 Neither this test nor the Matrix test gives credit to neighboring statements.
+
+### Diagnose a Node smoke before registering observation
+
+The AudioFlix group-terminal smoke at `903e200d` already fails if a retired
+restart seeks newer playback. Its direct Node entry uses top-level `await`,
+which the current recorder's CommonJS loader cannot start. A disposable
+async import let the smoke finish, but the VM's basename-only script name
+produced no mapped sites. Using the repository-relative VM name in the
+diagnostic mapped 46 of 71 sites, including the new guard. Removing the guard
+failed the expected assertion under observation and produced no observation
+file. These are diagnostic results, not a registered receipt, a freshness
+score, or a reason to invalidate unrelated receipts.
