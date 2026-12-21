@@ -40,6 +40,15 @@ SHA256` on exact path and revision). Add `--analyzer-evidence` to
 `advisory-cell` or `find-capability` to show the same results for the cells
 returned. All of it is advisory: no scores, no gate, no retirement, and
 UNKNOWN is a legitimate result. Not proven alive is not proven dead.
+
+A duplicate peer can include a `review` when a retained fixture established a
+distinct contract. Constellation's result links the primary, fallback, historical
+review commit, and browser smoke. Both peers still appear in the raw duplicate
+counts. An unrelated commit does not erase the review; an edit to either source or
+the fixture reopens it, including a change then revert. Missing or non-continuous
+history leaves it unresolved. This annotation checks only the three reviewed
+inputs, not the whole runtime dependency closure. It is historical review context,
+not a fresh test result or a whole-cell score. Peers without a review remain leads.
 ### Statement observations from ordinary smokes
 
 The registered Node cases in `qualification_observations.json` use the existing

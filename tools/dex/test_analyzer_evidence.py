@@ -13,7 +13,6 @@ from unittest.mock import patch
 import analyzer_evidence as analyzers
 import dex
 import qualification_capture as capture
-from qualification_evidence import registered_dependencies
 from identity import identity
 from runtime_statement_evidence import SCHEMA as RECEIPT_SCHEMA
 from snapshot import git
@@ -94,6 +93,43 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertNotIn('duplicates', results['lib/caller.py'])
         self.assertEqual(results['lib/mod.py']['python-symbols']['unreferenced'], ['orphan_fn'])
 
+    def test_duplicate_review_is_symmetric_advisory_and_reopens_after_changes(self):
+        review = dict(primary='dup_a.js', fallback='dup_b.js', fixture='tests/a.test.js',
+                      reviewedAt=self.commit, contract='Keep the scoped result when the primary is unavailable.')
+
+        def commit():
+            git(self.repo, 'add', '.')
+            git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'change')
+
+        def read(ref='HEAD'):
+            with patch.object(analyzers, 'DUPLICATE_REVIEWS', (review,)):
+                return analyzers.duplicates(analyzers.Snapshot(self.repo, ref))
+
+        baseline = analyzers.duplicates(analyzers.Snapshot(self.repo))
+        self.assertNotIn('review', baseline['dup_a.js']['peers'][0])
+        initial = read()
+        for path in ('dup_a.js', 'dup_b.js'):
+            self.assertEqual(initial[path]['duplicatedLines'], baseline[path]['duplicatedLines'])
+            self.assertEqual(initial[path]['peers'][0]['review']['disposition'], 'intentional-redundancy')
+
+        (self.repo/'README.md').write_text('Unrelated documentation.')
+        commit()
+        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['state'], 'REVIEWED_DISTINCT_CONTRACT')
+
+        fixture = self.repo/review['fixture']
+        original = fixture.read_bytes()
+        fixture.write_text('throw new Error("changed contract");')
+        commit()
+        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['state'], 'REASSESS_CHANGED_INPUTS')
+        fixture.write_bytes(original)
+        commit()
+        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['disposition'], 'unresolved')
+
+        self.assertEqual(read(self.commit)['dup_a.js']['peers'][0]['review']['state'], 'REVIEWED_DISTINCT_CONTRACT')
+        with patch.dict(review, reviewedAt='f'*40):
+            self.assertEqual(read()['dup_b.js']['peers'][0]['review']['state'], 'REVIEW_HISTORY_UNAVAILABLE')
+
     def test_cli_writes_observations_keyed_by_draft_identity_outside_checkout(self):
         with self.assertRaises(ValueError):
             self.run_dex('analyzer-evidence', '--repo', str(self.repo), '--out', str(self.repo/'out'))
@@ -130,7 +166,7 @@ class AnalyzerEvidence(unittest.TestCase):
 
     def smoke_fixture(self, script="require('../../marked.js').run();\n"):
         policy = dict(collector='node', entry='tools/smoke/run.js', sources=['marked.js'], dependencies=[])
-        files = {path: b'' for path in registered_dependencies(policy, {}) if not (self.repo/path).exists()}
+        files = {path: b'' for path in capture.observation_paths(policy, {}) if not (self.repo/path).exists()}
         files[capture.CATALOG] = json.dumps(dict(fixtures={'example': policy})).encode()
         files[capture.NODE_TOOL] = (capture.ROOT/capture.NODE_TOOL).read_bytes()
         files[policy['entry']] = script.encode()

@@ -103,6 +103,42 @@ def references(snap, occurrences):
     return rows
 
 
+# Reviewed overlap context, not an allowlist. The matcher and totals remain raw.
+DUPLICATE_REVIEWS = ({
+    'primary': 'js/modules/features/constellation-map/constellation-map.graph.projection.js',
+    'fallback': 'js/modules/features/constellation-map/constellation-map.graph.js',
+    'fixture': 'tools/smoke/constellation_nexus_projection_smoke.js',
+    'reviewedAt': '2a7fb7f28d5adb5a110c8a896d3ce3081cec14a1',
+    'contract': 'On Nexus projection rejection, render the selected folder and its nested bookmarks without including the outside root bookmark.',
+},)
+
+
+def attach_duplicate_reviews(snap, rows):
+    from historical_qualification_evidence import linear_changes
+
+    for review in DUPLICATE_REVIEWS:
+        primary, fallback, fixture, origin = (review[k] for k in ('primary', 'fallback', 'fixture', 'reviewedAt'))
+        matches = [peer for path, other in ((primary, fallback), (fallback, primary))
+                   for peer in rows.get(path, {}).get('peers', []) if peer['path'] == other]
+        if not matches:
+            continue
+        try:
+            changed = linear_changes(snap.repo, origin, snap.commit)
+        except subprocess.CalledProcessError:
+            changed = None
+        bound = {primary, fallback, fixture}
+        if changed is None or not bound <= snap.by_path.keys():
+            state = 'REVIEW_HISTORY_UNAVAILABLE'
+        elif bound & changed:
+            state = 'REASSESS_CHANGED_INPUTS'
+        else:
+            state = 'REVIEWED_DISTINCT_CONTRACT'
+        for peer in matches:
+            peer['review'] = dict(review, state=state, disposition=(
+                'intentional-redundancy' if state == 'REVIEWED_DISTINCT_CONTRACT' else 'unresolved'),
+                basis='RETAINED_FIXTURE_REVIEW; only reviewed sources and fixture checked for continuity, not a new runtime result')
+
+
 def duplicates(snap):
     """Twelve normalized-line window hashing; peers share at least eight windows."""
     windows = defaultdict(set)
@@ -137,6 +173,7 @@ def duplicates(snap):
         rows[path] = dict(duplicatedLines=len(lines), peerCount=len(found),
                           peers=[dict(path=p, sharedWindows=found[p]) for p in ordered[:LIMIT]],
                           basis='EXACT_NORMALIZED_WINDOWS; not semantic redundancy')
+    attach_duplicate_reviews(snap, rows)
     return rows
 
 
