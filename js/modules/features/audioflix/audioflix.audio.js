@@ -271,7 +271,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             ?? window.EveAudioflixState.normalizeVolume(safeItem.volume, 1));
         window.EveAudioflixLocalPlayback?.setMediaSource?.(player, safeItem.url) || (player.src = safeItem.url);
         currentItem = safeItem;
-        const directRoute = await routeBrowserStream(safeItem) || '';
+        const directRoute = await routeBrowserStream(safeItem, () => request === playbackRequest) || '';
         if (request !== playbackRequest) return false;
         const nativeMusic = safeItem.type === 'music' && !directRoute && (window.EveAudioflixNative?.shouldSuppressBrowserPlayback?.()
                 || (window.EveAudioflixPlaybackPolicy?.policyOf?.(safeItem)?.outputMode === 'custom' && window.EveAudioflixPlaybackPolicy.policyOf(safeItem).outputKind === 'native'))

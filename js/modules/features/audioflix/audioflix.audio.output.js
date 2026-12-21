@@ -4,7 +4,8 @@ window.EveAudioflixAudioOutput = window.EveAudioflixAudioOutput || {};
     const ns = window.EveAudioflixAudioOutput;
     ns.createController = function createController(deps) {
         const { ensureAudio, getAudioContext, state, dispatch, runtime } = deps;
-    async function applySink(deviceId) {
+    async function applySink(deviceId, isCurrent = () => true) {
+        if (!isCurrent()) return false;
         const player = ensureAudio();
         const sinkId = String(deviceId || '');
         let applied = false;
@@ -12,6 +13,7 @@ window.EveAudioflixAudioOutput = window.EveAudioflixAudioOutput || {};
             await player.setSinkId(sinkId);
             applied = true;
         }
+        if (!isCurrent()) return false;
         const context = getAudioContext?.();
         if (typeof context?.setSinkId === 'function') {
             try {
@@ -204,12 +206,14 @@ window.EveAudioflixAudioOutput = window.EveAudioflixAudioOutput || {};
     // return the human label; when a native endpoint is armed but has no browser twin here, say
     // so once instead of silently playing on the default device. Returns '' when unrouted.
     let nativeSinkNoticeShown = false;
-    async function routeBrowserStream(item) {
+    async function routeBrowserStream(item, isCurrent = () => true) {
         let routed = null;
         try { routed = await resolvePlaybackSink(false, item); } catch { routed = null; }
+        if (!isCurrent()) return '';
         if (routed?.deviceId) {
             try {
-                await applySink(routed.deviceId);
+                await applySink(routed.deviceId, isCurrent);
+                if (!isCurrent()) return '';
                 nativeSinkNoticeShown = false;
                 return routed.label || 'selected browser output';
             }

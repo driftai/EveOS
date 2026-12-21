@@ -123,4 +123,58 @@ assert(spotifyVolume.includes("status: state.status")
     && spotifyVolume.includes("'provider-owned'"),
     'Spotify reports provider-owned volume instead of pretending EveOS controls iframe audio');
 
-console.log('AUDIOFLIX_OUTPUT_PORT_SMOKE_OK');
+async function assertRouteOwnership() {
+    let finishDiscovery;
+    let finishPlayer;
+    let deviceList = new Promise(resolve => { finishDiscovery = resolve; });
+    const changes = [];
+    const messages = [];
+    const runtime = {};
+    const sandbox = vm.createContext({
+        console,
+        navigator: { mediaDevices: { enumerateDevices: () => deviceList } },
+        window: { EveAudioflixPlaybackPolicy: { policyOf: item => item.policy } }
+    });
+    vm.runInContext(read('audioflix.audio.output.js'), sandbox);
+    const output = sandbox.window.EveAudioflixAudioOutput.createController({
+        ensureAudio: () => ({ setSinkId(id) {
+            changes.push('player:' + id);
+            return id === 'waiting' ? new Promise(resolve => { finishPlayer = resolve; }) : Promise.resolve();
+        } }),
+        getAudioContext: () => ({ setSinkId: async id => { changes.push('context:' + id); } }),
+        state: () => ({}), dispatch: (_event, payload) => messages.push(payload), runtime
+    });
+    const request = (outputKind, outputId, outputLabel) => ({
+        policy: { outputMode: 'custom', outputKind, outputId, outputLabel }
+    });
+
+    let current = true;
+    const waitingForDevices = output.routeBrowserStream(request('native', 'old', 'Old speakers'), () => current);
+    current = false;
+    assert(await output.routeBrowserStream(request('browser', 'new', 'New speakers')) === 'New speakers',
+        'the new track routes to its explicit device');
+    finishDiscovery([{ kind: 'audiooutput', deviceId: 'old', label: 'Old speakers' }]);
+    assert(await waitingForDevices === '' && changes.join(',') === 'player:new,context:new',
+        'a late device list must not route the replacement to the previous track output');
+
+    current = true;
+    const inFlight = output.routeBrowserStream(request('browser', 'waiting', 'Waiting'), () => current);
+    await Promise.resolve();
+    current = false;
+    finishPlayer();
+    assert(await inFlight === '' && !changes.includes('context:waiting'),
+        'a superseded media-element switch cannot also write the Web Audio sink');
+
+    current = true;
+    deviceList = new Promise(resolve => { finishDiscovery = resolve; });
+    const noMatch = output.routeBrowserStream(request('native', 'none', 'Missing speakers'), () => current);
+    current = false;
+    finishDiscovery([]);
+    assert(await noMatch === '' && messages.length === 0 && !runtime.lastStatus,
+        'a stopped request cannot publish an unmatched-device warning');
+}
+
+assertRouteOwnership().then(() => console.log('AUDIOFLIX_OUTPUT_PORT_SMOKE_OK')).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
