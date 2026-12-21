@@ -28,7 +28,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/data-transfer/data-transfer.shared.core.js?v=8c8dbdbd29ea",
     "js/modules/features/data-transfer/data-transfer.shared.restore.js?v=e5ee6860fd47",
     "js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js?v=574af2e7b78b",
-    "js/modules/features/data-transfer/data-transfer.shared.remap.js?v=7884b0ad2032",
+    "js/modules/features/data-transfer/data-transfer.shared.remap.js?v=c38973303514",
     "js/modules/features/data-transfer/data-transfer.shared.js?v=fba1e2f7d280",
     "js/modules/features/data-transfer/data-transfer.export.naming.js?v=48eccf940ce3",
     "js/modules/features/data-transfer/data-transfer.export.library.js?v=0eca6cfcf60b",

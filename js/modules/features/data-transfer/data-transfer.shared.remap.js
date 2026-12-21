@@ -140,6 +140,18 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         return nextState;
     }
 
+    function remapCardKnowledge(state, sourceCategory, targetCategory) {
+        const normalize = window.EveDataStore?.normalizeKnowledgeContextKey;
+        const scoped = state.knowledge?.scopedStorage;
+        if (typeof normalize !== 'function' || !scoped || typeof scoped !== 'object' || Array.isArray(scoped)) return;
+        const source = normalize(sourceCategory);
+        const target = normalize(targetCategory);
+        if (source === target || source === '__global__' || target === '__global__'
+            || !Object.prototype.hasOwnProperty.call(scoped, source)) return;
+        const { [source]: bucket, ...others } = scoped;
+        state.knowledge = { ...state.knowledge, scopedStorage: { ...others, [target]: bucket } };
+    }
+
     function remapCardStateForRestore(state, options = {}) {
         const nextState = cloneStructuredData(state, null);
         if (!nextState || typeof nextState !== 'object') return null;
@@ -199,6 +211,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 categoryName: nextCategoryName
             }))
         };
+        remapCardKnowledge(nextState, sourceCategoryName, nextCategoryName);
         return nextState;
     }
 

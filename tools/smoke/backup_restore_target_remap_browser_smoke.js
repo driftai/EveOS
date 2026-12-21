@@ -110,6 +110,11 @@ async function runBrowserSmoke(page) {
             throw new Error('Required store or transfer helpers are unavailable');
         }
 
+        const sourceKnowledge = { liveResults: false, hybridResults: true, ttlMs: 86400000 };
+        const targetKnowledge = { liveResults: true, hybridResults: false, ttlMs: 3600000 };
+        localStorage.setItem('reading_apiSearchPrefs', JSON.stringify(sourceKnowledge));
+        localStorage.setItem('imported_reading_apiSearchPrefs', JSON.stringify(targetKnowledge));
+        localStorage.setItem('target_apiSearchPrefs', JSON.stringify(targetKnowledge));
         const initialState = normalize(Store.captureState());
         const resetState = () => {
             const resetOk = Store.applyState(normalize(initialState));
@@ -199,6 +204,15 @@ async function runBrowserSmoke(page) {
             throw new Error(`Card folder tree remap failed: ${cardTreeNodes.join('|')}`);
         }
 
+        const assertRestoredKnowledge = (targetContext, label) => {
+            const { scopedStorage } = Store.captureState().knowledge;
+            const expected = JSON.stringify(sourceKnowledge);
+            if (JSON.stringify(scopedStorage.reading?.apiSearchPrefs) !== expected
+                || JSON.stringify(scopedStorage[targetContext]?.apiSearchPrefs) !== expected) {
+                throw new Error(label + ' restore must copy the source Knowledge preferences to the target category without changing the source');
+            }
+        };
+        assertRestoredKnowledge('imported_reading', 'Card');
         resetState();
 
         const folderBackup = normalize(Store.captureFolder('main', 'Reading', 'f-a'));
@@ -211,6 +225,7 @@ async function runBrowserSmoke(page) {
         if (!Store.applyFolderState(folderBackup) || !Store.applyFolderState(externalBackup(remappedFolder))) {
             throw new Error('Folder restore must allow same-scope or disjoint IDs');
         }
+        assertRestoredKnowledge('target', 'Folder');
         const sourceFolderIds = window.eveState.links.filter((link) => link.workspace === 'main' && link.category === 'Reading')
             .map((link) => String(link.id)).sort();
         if (sourceFolderIds.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].join('|')) {
