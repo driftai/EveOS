@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -114,7 +115,9 @@ def lane_aware_references(snap, occurrences):
     refs = references(snap, occurrences)
     covered, runners, manual = lane_coverage(snap)
     test_runner(snap, refs, (covered, runners, manual))  # extends covered to modules covered tests name
-    return {path: dict(row, laneCovered=path in covered or path in runners) for path, row in refs.items()}
+    entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
+    return {path: dict(row, laneCovered=path in covered or path in runners,
+                       entryPoint=bool(entry.search(snap.text.get(path, '')))) for path, row in refs.items()}
 
 
 def scope(snap, args):

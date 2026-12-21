@@ -41,6 +41,17 @@ class Estimate(unittest.TestCase):
         self.assertEqual(got, [('test-without-registered-lane', 'NEEDS_ACTION'), ('template', 'MAINTAINABLE'),
                                ('unreferenced', 'PRACTICALLY_DEAD')])
 
+    def test_documented_or_runnable_tools_are_manual_but_legacy_stays_dead(self):
+        refs = {'tools/a/verify_backup.py': dict(referencingFiles=1, documentationFiles=1),
+                'tools/a/build.py': dict(referencingFiles=0, documentationFiles=0, entryPoint=True),
+                'tools/legacy/fix.py': dict(referencingFiles=0, documentationFiles=0, entryPoint=True),
+                'server/launcher.py': dict(referencingFiles=0, documentationFiles=0, entryPoint=True)}
+        rows = [row(path, 10) for path in refs]
+        estimate.annotate(rows, refs)
+        got = [(r['estimate']['priorBasis'], r['estimate']['band']) for r in rows]
+        self.assertEqual(got, [('manual-tool', 'MAINTAINABLE'), ('manual-tool', 'MAINTAINABLE'),
+                               ('unreferenced', 'PRACTICALLY_DEAD'), ('unreferenced', 'PRACTICALLY_DEAD')])
+
     def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]

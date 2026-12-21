@@ -15,10 +15,14 @@ reading, the estimate's error against it is reported so the priors can be tuned.
 """
 
 WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
-PRIORS = dict(referenced=0.75, template=0.6, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
+PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
 # Calibrated 2026-12-20 on 20 hand-labelled files: runnable tests no lane names and copy-out
 # templates were scored dead. An unwired test is alive but orphaned (Test Vitality, NEEDS_ACTION).
 TEMPLATE_MARKERS = ('.example.', '.template.', '.sample.')
+# Calibration round 2 (15 low estimates): operator tools run by hand (diagnostics, generators,
+# recovery checks) were scored dead. A standalone entry point or a documented script under
+# tools/ or scripts/ outside a legacy/ folder is a manual tool: maintainable, review by hand.
+TOOL_ROOTS = ('tools/', 'scripts/')
 # A file a registered test lane names, globs or discovers counts as referenced: it is run.
 UNUSED_PENALTY = 0.5
 # Evidence coverage, not confidence: how much of the estimate rests on direct site evidence.
@@ -38,6 +42,9 @@ def prior(reference, evidence, path='', category=''):
             return PRIORS['template'], 'template'
         if category == 'test-candidate':
             return PRIORS['unwired_test'], 'test-without-registered-lane'
+        in_tools = path.startswith(TOOL_ROOTS) or '/scripts/' in path or '/tools/' in path
+        if in_tools and '/legacy/' not in '/' + path and (reference.get('entryPoint') or reference.get('documentationFiles', 0)):
+            return PRIORS['manual_tool'], 'manual-tool'
     code_refs = reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0)
     if reference.get('laneCovered'):
         code_refs = max(code_refs, 1)
