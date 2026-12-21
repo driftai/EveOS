@@ -55,6 +55,20 @@
    "path": "tools/legacy/migration/update_manifest.py",
    "retiredIn": "11af334e4ce75b3fa944f83e11e59fc12365f670",
    "retiredOn": "2026-12-20"
+  },
+  {
+   "expires": "2027-03-20",
+   "id": "238183f6-1fdd-5be8-8aaa-9f9f23925701",
+   "path": "tools/Piano-Auto-Player/app/input_guard.py",
+   "retiredIn": "b972b45314e0bc847b13d6a6bc0518b64ca0fb30",
+   "retiredOn": "2026-12-20"
+  },
+  {
+   "expires": "2027-03-20",
+   "id": "c0151187-cfa3-5df2-a1f7-3ebbe4979886",
+   "path": "tools/WatchFusion/tests/smoke/helpers/git-scope.js",
+   "retiredIn": "b972b45314e0bc847b13d6a6bc0518b64ca0fb30",
+   "retiredOn": "2026-12-20"
   }
  ],
  "note": "Short tombstones, not an archive. Git keeps the history: restore with git show <retiredIn>^:<path>. Delete an entry once it expires; nothing should rely on it after that.",
