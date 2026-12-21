@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-from dataclasses import dataclass
 
 _SD_ID = re.compile(r"^sd:(\d+)$")
 
@@ -124,14 +123,6 @@ class NativeWindowsBackend:
                 session.SimpleAudioVolume.SetMasterVolume(gain, None)
                 count += 1
         return count
-
-
-@dataclass
-class RouteReceipt:
-    ok: bool
-    status: str
-    device_id: str = ""
-    reason: str = ""
 
 
 class OwnedWindowsRoute:

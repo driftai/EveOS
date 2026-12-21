@@ -206,29 +206,8 @@ def hide_when_playing(self, generation):
     return
 
 
-def resume_card(self, generation):
-    """Restore only this app window and try native card Play, never SDK resume."""
-    from server_modules import audioflix_spotify_edge_window as window
-    with self._lock:
-        if generation != self._generation or not self._running:
-            return
-        if self._state.get("paused") is False:
-            return
-        pids = self._process_finder(self._profile_path)
-        track = self._window_id or self._track_id
-    if self._hidden:
-        if not window.show_exact_window(pids, track):
-            with self._lock:
-                self._message = "Cannot show Spotify card; resume manually when available."
-            return
-        with self._lock:
-            self._hidden = False
-    attempt_card_play(self, generation)
-
-
 def resume_if_stalled(self, generation, revision):
-    """Try official SDK Resume in the hidden card; reveal for UIA only on real failure."""
-    from server_modules import audioflix_spotify_edge_window as window
+    """Report a stalled resume without revealing the hidden player."""
     time.sleep(4)
     with self._lock:
         if generation != self._generation or revision != self._media_revision or not self._running:
