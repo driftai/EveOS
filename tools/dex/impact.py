@@ -19,8 +19,9 @@ def arguments(sub):
     cmd = sub.add_parser(COMMAND, help='Preview affected draft cells and existing test gates')
     cmd.add_argument('--repo', type=Path, default=Path.cwd())
     inputs = cmd.add_mutually_exclusive_group(required=True)
-    inputs.add_argument('--paths', nargs='+', metavar='PATH', help='Proposed changes relative to the Git root at HEAD')
+    inputs.add_argument('--paths', nargs='+', metavar='PATH', help='Proposed changes relative to the Git root')
     inputs.add_argument('--range', metavar='A..B', help='Compare two committed endpoints')
+    cmd.add_argument('--ref', help='Committed snapshot for --paths (default: HEAD)')
     cmd.add_argument('--json', action='store_true')
 
 
@@ -53,19 +54,22 @@ def select_gates(paths, base):
     return gates
 
 
-def report(repo, *, paths=None, revision_range=None):
+def report(repo, *, paths=None, revision_range=None, ref=None):
     if (paths is None) == (revision_range is None):
         raise ValueError('Choose either --paths or --range')
     if revision_range is not None:
+        if ref is not None:
+            raise ValueError('--ref requires --paths; --range already selects both endpoints')
         pieces = revision_range.split('..')
         if len(pieces) != 2 or not all(pieces) or pieces[1].startswith('.'):
             raise ValueError('Expected a two-endpoint Git range A..B')
-        base, head = (commit_coordinates(repo, ref)[0] for ref in pieces)
+        (base, base_tree), (head, head_tree) = (commit_coordinates(repo, endpoint) for endpoint in pieces)
         # With rename detection off, both endpoints of a move are selected for gates.
         raw = git(repo, 'diff', '--name-only', '--no-renames', '-z', base, head, '--')
         inputs = sorted(path.decode('utf-8') for path in raw.split(b'\0') if path)
     else:
-        base = head = commit_coordinates(repo)[0]
+        head, head_tree = commit_coordinates(repo, 'HEAD' if ref is None else ref)
+        base, base_tree = head, head_tree
         inputs = normalize_paths(paths)
     requested = set(inputs)
     new = load_graph(repo, head, requested)
@@ -122,18 +126,18 @@ def report(repo, *, paths=None, revision_range=None):
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
                                      if set(row['relationshipKinds']) - DECLARATION_EDGES})
-    return dict(schema='eveos.dex.impact.v1', base=base, head=head, draftIdentity='DRAFT_NOT_ISSUED',
+    return dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
                 mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
                 directRelationships=relationships, contextReview=contexts,
-                gateInputPaths=gate_inputs, gates=select_gates(gate_inputs, base),
+                gateInputPaths=gate_inputs, gateRules='CURRENT_TOOLING', gates=select_gates(gate_inputs, base),
                 testDiscovery=test_discovery(repo, head, new, requested),
                 qualification='NOT_QUALIFIED', completeness='UNPROVEN')
 
 
 def cli(args):
     try:
-        result = report(args.repo, paths=args.paths, revision_range=args.range)
+        result = report(args.repo, paths=args.paths, revision_range=args.range, ref=args.ref)
     except CalledProcessError as error:
         raise ValueError('Could not read Git endpoints or plan the existing test gates') from error
     if args.json:

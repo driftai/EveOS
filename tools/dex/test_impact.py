@@ -58,6 +58,29 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['affectedCells'][0]['path'], 'js/app.js')
         self.assertEqual(result['directRelationships'][0]['endpoints'], ['before'])
 
+    def test_path_preview_at_historical_ref_does_not_use_current_source(self):
+        git(self.repo, 'mv', 'js/helper.js', 'js/current.js')
+        (self.repo / 'js/app.js').write_text("import { helper } from './current.js'; helper();", encoding='utf-8')
+        current = self.commit()
+        (self.repo / 'js/app.js').write_text('void 0;', encoding='utf-8')
+        parser = argparse.ArgumentParser()
+        impact.arguments(parser.add_subparsers(dest='command'))
+        args = parser.parse_args(['impact', '--repo', str(self.repo), '--ref', self.base,
+                                  '--paths', 'js/helper.js', '--json'])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            impact.cli(args)
+        past = json.loads(out.getvalue())
+        self.assertEqual((past['base'], past['head']), (self.base, self.base))
+        self.assertEqual((past['baseTree'], past['headTree']), (git(
+            self.repo, 'rev-parse', f'{self.base}^{{tree}}').decode().strip(),) * 2)
+        self.assertEqual([row['path'] for row in past['affectedCells']], ['js/app.js'])
+        self.assertEqual(past['gateRules'], 'CURRENT_TOOLING')
+        now = impact.report(self.repo, paths=['js/helper.js'])
+        self.assertEqual(now['head'], current)
+        self.assertEqual(now['unresolvedPaths'], ['js/helper.js'])
+        with self.assertRaisesRegex(ValueError, 'range already selects'):
+            impact.report(self.repo, ref=self.base, revision_range=f'{self.base}..{current}')
+
     def test_delete_keeps_old_id_and_relationship(self):
         before = impact.report(self.repo, paths=['js/helper.js'])
         git(self.repo, 'rm', 'js/helper.js')

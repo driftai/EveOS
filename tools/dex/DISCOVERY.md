@@ -221,15 +221,18 @@ file born on a branch takes the merge commit as its birth.
 
 Run `python -B tools/dex/dex.py impact --paths js/example.js` before editing, or
 `python -B tools/dex/dex.py impact --range HEAD~1..HEAD --json` to compare
-committed endpoints. Paths are Git-root-relative; prospective queries use the
-committed HEAD graph, not unstaged content. Range queries retain previous paths
+committed endpoints. Paths are Git-root-relative. Use `--ref COMMIT --paths PATH`
+to preview the snapshot selected by historical `leads` or `find`. Path previews default
+to committed HEAD and ignore unstaged content. A range already selects both endpoints;
+do not combine it with `--ref`. Range queries retain previous paths
 and dependencies for deletions and moves. Renames follow the existing identity
 rules, including reviewed continuity decisions.
 
 The result separates changed cells, observed direct relationships, broader
 reassessment candidates, and context review. The existing affected-test selector
 uses the changed paths plus candidate dependents. The listed gates are a plan,
-not a test run. Separately, `testDiscovery` suggests exact test paths for the requested
+not a test run. Gate selection uses the running tool's qualification rules, not
+historical executable code. Separately, `testDiscovery` suggests exact test paths for the requested
 sources at the current endpoint. It distinguishes retained behavioral reviews (including their
 input continuity), registered fixture scopes and static candidates. An explicit npm registration
 makes a test runnable through that lane, not verified for the requested behavior. Literal
