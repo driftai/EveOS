@@ -332,6 +332,7 @@
     }
 
     window.EveFaviconUtils = {
+        normalizeDomain,
         getDomainFromUrl,
         getSrc,
         getBestEffortSrc,

@@ -28,6 +28,18 @@ function assert(condition, message) {
         || cacheCore?.getPlaceholderFavicon(domain, size) !== startup;
     });
 
+    const domainCases = [
+      ['', ''], ['https://WWW.Mixed.test:9443/path', 'mixed.test'],
+      ['example.com/section', 'example.com'], ['file:///example.html', ''],
+      ['mailto:fixture@example.test', '']
+    ];
+    const hostPolicyMatches = domainCases.every(([url, expected]) =>
+      faviconUtils.getDomainFromUrl(url) === expected && cacheCore.getDomainFromUrl(url) === expected)
+      && ['example', 'x.example', 'x.test', 'x.invalid'].every((domain) =>
+        faviconUtils.isReservedTestDomain(domain) && cacheCore.buildRemoteUrls(domain).length === 0)
+      && cacheCore.buildRemoteUrls('example.com').length === 2
+      && faviconUtils.isLocalContext() === cacheCore.isLocalContext();
+
     const helperFactory = window.UnidexViewModules?.createCoreHelperFormat;
     const unidexHelpers = typeof helperFactory === 'function' ? helperFactory() : null;
     const focusedHelpers = window.DashboardCategoriesModules?.focusedLinkHelpers || null;
@@ -116,6 +128,7 @@ function assert(condition, message) {
 
     return {
       mismatchedPlaceholders,
+      hostPolicyMatches,
       hasDomainHelper: !!(faviconUtils && typeof faviconUtils.getDomainFromUrl === 'function'),
       extractedDomain: faviconUtils?.getDomainFromUrl?.('example.com/articles/test') || '',
       fallbackSrcPrefix: String(faviconUtils?.getFallbackSrc?.('example.com', 32) || '').slice(0, 18),
@@ -136,6 +149,7 @@ function assert(condition, message) {
 
   console.log(JSON.stringify(results, null, 2));
 
+  assert(results.hostPolicyMatches, 'Favicon hostname or provider policy changed');
   assert(!results.mismatchedPlaceholders.length,
     'Startup and cache placeholders diverged: ' + JSON.stringify(results.mismatchedPlaceholders));
   assert(results.hasDomainHelper, 'Missing favicon domain helper');

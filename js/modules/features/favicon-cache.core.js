@@ -13,7 +13,10 @@
     const DEFAULT_WARMUP_MAX_UNCACHED = 120;
     const MAX_DOM_ICON_UPDATES_PER_FLUSH = 160;
     // The core manifest loads the shared placeholder renderer before this cache.
-    const { buildPlaceholderSrc: getPlaceholderFavicon, getFallbackSrc } = window.EveFaviconUtils;
+    const {
+        normalizeDomain, isReservedTestDomain, getDomainFromUrl, isLocalContext,
+        buildPlaceholderSrc: getPlaceholderFavicon, getFallbackSrc
+    } = window.EveFaviconUtils;
 
     // In-memory fast-path cache.
     // Populated from IDB on boot, used synchronously during render
@@ -106,20 +109,6 @@
     }
 
     // Fetch a favicon and convert it to a data URI.
-    function normalizeDomain(domain) {
-        return String(domain || '').toLowerCase().replace(/^www\./, '');
-    }
-
-    function isReservedTestDomain(domain) {
-        const key = normalizeDomain(domain);
-        return key === 'example'
-            || key.endsWith('.example')
-            || key === 'test'
-            || key.endsWith('.test')
-            || key === 'invalid'
-            || key.endsWith('.invalid');
-    }
-
     function isReservedIconUrl(value) {
         const text = String(value || '').trim();
         if (!text) return false;
@@ -127,42 +116,6 @@
             return isReservedTestDomain(new URL(text, window.location?.href || undefined).hostname || '');
         } catch (error) {
             return isReservedTestDomain(getDomainFromUrl(text));
-        }
-    }
-
-    function getDomainFromUrl(rawUrl) {
-        const text = String(rawUrl || '').trim();
-        if (!text) return '';
-
-        try {
-            return normalizeDomain(new URL(text).hostname || '');
-        } catch (error) {
-            // Fall through to scheme-less / malformed URL recovery.
-        }
-
-        try {
-            if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) {
-                return normalizeDomain(new URL(`https://${text}`).hostname || '');
-            }
-        } catch (error) {
-            // Fall through to plain-text extraction.
-        }
-
-        const candidate = text
-            .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-            .split(/[/?#]/)[0]
-            .split('@')
-            .pop()
-            .replace(/:\d+$/, '');
-
-        return normalizeDomain(candidate);
-    }
-
-    function isLocalContext() {
-        try {
-            return window.location && window.location.protocol === 'file:';
-        } catch (e) {
-            return false;
         }
     }
 
