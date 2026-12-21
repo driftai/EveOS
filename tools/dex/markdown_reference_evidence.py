@@ -314,7 +314,7 @@ _QUALIFICATION_PINS = {
     'tools/Nexus-Browser/package.json':'40e42cd3bb01bc4accc1fa4a7eae2971c5e4e450',
     'tools/qualification/eveos_timed_qualification.py':'76ec7375fd523ec8cab2cb5060a501b59a389416',
     'tools/qualification/eveos_qualification_manifest.py':'7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
-    _QUALIFICATION_MANIFEST:'24a8e53d5d029cb4a65776f19b34668a447b96e2',
+    _QUALIFICATION_MANIFEST:'bb58a297a87bdcbaf0cf457e764a61adcddbaec8',
 }
 _QUALIFICATION_HANDOFF = (
     '> Superseded for release execution by [Qualification Engine v3](EVEOS-QUALIFICATION-ENGINE-V3.md).',

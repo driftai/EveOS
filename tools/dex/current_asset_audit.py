@@ -25,7 +25,7 @@ _PREVIOUS = {
     'tools/qualification/eveos_affected_selection.py': 'e8766ad210e29ec284ef216a8052372f3affdfcd',
     'tools/qualification/eveos_affected_passes.py': '281c9d35ee1e5cb626826cc7f629b52a38c82215',
     'tools/qualification/eveos_qualification_manifest.py': '771423c35a7ee1ef6c4f329f63afb447f0e0f3dd',
-    'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
+    'tools/qualification/eveos_qualification_manifest.v3.json': 'bb58a297a87bdcbaf0cf457e764a61adcddbaec8',
     'tools/dex/qualification_observations.json': '44a1281c2dc74a338730a3c160d416d6c803ff3e',
     'tools/dex/role_obligations.py': 'e4b75b8ffd6b312950cff04ed3731a149d4eae45',
     'tools/dex/qualification_log_evidence.py': '9864f1152b6070f9c5809c3d0c9354cc8e206cb8',
@@ -40,7 +40,7 @@ _PREVIOUS = {
 }
 _CONVERGED = {**_PREVIOUS,
     'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
-    'package.json': '92ceaefe6958a7fbf18b7b58254282404ea7ca8a',
+    'package.json': '3f745288888561eab64f13b37bdb062c886f2a44',
     'tools/qualification/eveos_timed_qualification_execution.py': '346951aeadd40e6f66494013d38ce9f61e4c0985',
     'tools/qualification/eveos_timed_qualification.py': '04da0a01cf5bc631ea8b8789a2f774112ae0179c',
     'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',

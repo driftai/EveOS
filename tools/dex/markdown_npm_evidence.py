@@ -115,7 +115,7 @@ PINS = {
     GUIDE: '9a4340d013950d2cf829755752b83522ac70442d',
     PROFILE_OWNER: '76ec7375fd523ec8cab2cb5060a501b59a389416',
     'package.json': '4cc799efa0417f397c0f2de78fdb6560e09a9ce5',
-    'tools/qualification/eveos_qualification_manifest.v3.json': '24a8e53d5d029cb4a65776f19b34668a447b96e2',
+    'tools/qualification/eveos_qualification_manifest.v3.json': 'bb58a297a87bdcbaf0cf457e764a61adcddbaec8',
     MANIFEST_OWNER: '7cfad8d09fac469b646b359cfc13f0c9ce8e9960',
 }
 SCOPE = (
