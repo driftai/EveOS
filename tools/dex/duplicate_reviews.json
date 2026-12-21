@@ -10,8 +10,8 @@
       "tests": [
         "tools/smoke/constellation_nexus_projection_smoke.js"
       ],
-      "reviewedAt": "2a7fb7f28d5adb5a110c8a896d3ce3081cec14a1",
-      "contract": "On projection rejection, render the selected folder and its nested bookmarks without including the outside root bookmark."
+      "reviewedAt": "c8f306476fc321703828901140af8ed377345973",
+      "contract": "On Nexus projection rejection or a synchronous failure after partial rendering, rebuild the selected folder and its nested bookmarks from raw data, without projected nodes or the outside root bookmark."
     },
     {
       "disposition": "avoidable-duplication",
