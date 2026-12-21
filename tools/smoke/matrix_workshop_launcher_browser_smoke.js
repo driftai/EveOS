@@ -61,6 +61,32 @@ async function observeCanvasFixture(browser) {
                     && canvas.getContext('2d').getTransform().a === ratio);
             }, { width, height }, { timeout: 10000 });
         }
+        // Freeze drawing so the resize itself must keep the overlapping rain history
+        // and existing heads. Correct backing sizes alone cannot prove either behavior.
+        const before = await page.evaluate(() => {
+            stopAnimation();
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = '#ce29db';
+            ctx.fillRect(8, 8, 4, 4);
+            ctx.restore();
+            return { heads: rainDrops.slice(0, 3), chars: rainDropsChars.slice(0, 3) };
+        });
+        await page.setViewportSize({ width: 800, height: 600 });
+        const after = await page.evaluate(() => {
+            resizeCanvases();
+            return {
+                pixel: Array.from(ctx.getImageData(9, 9, 1, 1).data),
+                heads: rainDrops.slice(0, 3),
+                chars: rainDropsChars.slice(0, 3)
+            };
+        });
+        if (after.pixel.join(',') !== '206,41,219,255') {
+            throw new Error('Matrix resize lost overlapping rain pixels');
+        }
+        if (JSON.stringify([after.heads, after.chars]) !== JSON.stringify([before.heads, before.chars])) {
+            throw new Error('Matrix resize moved existing rain heads or changed their characters');
+        }
         await observe('file-canvas-init-resize');
     } finally {
         await context.close();

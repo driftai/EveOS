@@ -321,7 +321,10 @@ python -B tools/dex/dex.py freshness --file tools/workshop/matrix-workshop.runti
 ~~~
 
 Matrix records which registered scripts executed during standalone canvas setup
-and resize at 1.5x. The existing browser collector sees no statement ranges
+and resize at 1.5x. The resize fixture checks backing scale, a known pixel in
+the overlapping rain buffer, and the first three existing rain heads and their
+characters. A passing fixture establishes these bounded contracts, not a
+whole-cell freshness score. The existing browser collector sees no statement ranges
 inside AudioFlix's embedded worklet, so that fixture stays a real downmix
 assertion, not a statement receipt. Assertion sensitivity, observed statement
 execution, and evidence of necessity are separate. Do not count execution
