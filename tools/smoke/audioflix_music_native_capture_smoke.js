@@ -14,6 +14,74 @@ const path = require('path');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'EveOS.html').replace(/\\/g, '/');
 
+async function measureEncodedGain() {
+    const rate = 48000, count = rate;
+    const wav = new DataView(new ArrayBuffer(44 + 2 * count));
+    const label = (offset, text) => Array.from(text, (ch, i) => wav.setUint8(offset + i, ch.charCodeAt(0)));
+    label(0, 'RIFF'); wav.setUint32(4, wav.byteLength - 8, true);
+    label(8, 'WAVE'); label(12, 'fmt '); wav.setUint32(16, 16, true);
+    wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+    wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true);
+    wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+    label(36, 'data'); wav.setUint32(40, count * 2, true);
+    for (let i = 0; i < count; i++) wav.setInt16(44 + 2 * i, Math.round(8192 * Math.sin(2 * Math.PI * 440 * i / rate)), true);
+
+    const url = URL.createObjectURL(new Blob([wav.buffer], { type: 'audio/wav' }));
+    const player = new Audio(url);
+    const context = new AudioContext();
+    let onFrames, payload;
+    window.EveAudioflixNative.warm = async () => true;
+    window.EveAudioflixNative.sendGeminiChunk = async encoded => { payload = encoded; return true; };
+    const capture = window.EveAudioflixAudioCapture.createController({
+        getWaveform: () => ({
+            setFrameTap: callback => { onFrames = callback; return callback ? context.sampleRate : 0; },
+            setSpeakerMuted() {}
+        }),
+        getPlayer: () => player,
+        // Intentionally catches a regression to applying the legacy gain again.
+        getVolume: () => player.volume
+    });
+    try {
+        const analyser = context.createAnalyser();
+        const silence = context.createGain();
+        silence.gain.value = 0; // Maintain an active graph without playing any sound.
+        context.createMediaElementSource(player).connect(analyser);
+        analyser.connect(silence);
+        silence.connect(context.destination);
+        player.loop = true;
+        await context.resume();
+        await player.play();
+
+        const levels = [];
+        for (const volume of [1, 0.25, 0]) {
+            player.volume = volume;
+            const target = context.currentTime + 0.15;
+            const deadline = performance.now() + 3000;
+            while (context.currentTime < target && performance.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            if (context.currentTime < target) throw new Error('Web Audio fixture clock did not advance');
+            const samples = new Float32Array(analyser.fftSize);
+            analyser.getFloatTimeDomainData(samples);
+            payload = null;
+            if (!await capture.start(player, 'gain-fixture')) throw new Error('Gain fixture did not start capture');
+            const frame = { numberOfChannels: 1, getChannelData: () => samples };
+            for (let ms = 0; ms < 500; ms += samples.length * 1000 / context.sampleRate) onFrames(frame, context.sampleRate);
+            if (!payload) throw new Error('No encoded PCM was delivered for the gain fixture');
+            const bytes = Uint8Array.from(atob(payload), byte => byte.charCodeAt(0));
+            const pcm = new Int16Array(bytes.buffer);
+            levels.push(Math.sqrt(pcm.reduce((sum, value) => sum + value * value, 0) / pcm.length));
+            await capture.stop();
+        }
+        return levels;
+    } finally {
+        player.pause();
+        await capture.stop();
+        await context.close();
+        URL.revokeObjectURL(url);
+    }
+}
+
 (async () => {
     const { browser } = await launchChromiumOrConnect({ headless: true });
     const page = await browser.newPage();
@@ -115,8 +183,11 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
         return out;
     });
 
-    await browser.close();
+    const [full, quarter, mutedPcm] = await page.evaluate(measureEncodedGain).finally(() => browser.close());
     const fails = [];
+    if (full < 1000 || Math.abs(quarter / full - 0.25) > 0.025 || mutedPcm !== 0) {
+        fails.push('expected encoded PCM gain 1, 0.25, 0; fixture levels were ' + [full, quarter, mutedPcm].join(', '));
+    }
     if (!result.started) fails.push('native music capture did not start');
     if (result.decodesAfterStart !== 0) fails.push(`native music route pre-decoded the track (${result.decodesAfterStart} decodes) — that is the play->sound lag`);
     if (result.muted !== true) fails.push('local speakers were not silenced while the native route owns the audio');
