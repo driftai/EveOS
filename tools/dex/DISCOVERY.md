@@ -348,6 +348,12 @@ a value while the Instagram adapter at line 185 writes to a media property. For 
    emitted-block checks. Keep source references, runtime observations, and
    assertion-proven effects separate. Missing observations are unknown.
 
+### Find the next investigation
+
+Run `python -B tools/dex/dex.py leads` for a short list drawn from the existing duplicate, test-runner and Python-symbol analyzers. Narrow it with `--prefix <path>` or `--kind duplicate-overlap|test-lane-gap|python-symbol`. Use `--json` for candidate consumers, test references, bound review context and omitted counts. This reads the exact committed snapshot (use `--ref` to change it), never uncommitted files.
+
+Changed review inputs come first, then unverified review continuity, overlap candidates, and unresolved test-lane and symbol leads. Unverified continuity does not establish that a review input changed. Within each group the number of distinct direct source consumer candidates is an impact hint, not a severity or confidence score. A compatible, previously reviewed fallback appears separately, not as work to redo. Overlap is not equivalence; a missing recognized lane does not prove a test is unused; missing symbol references do not rule out dynamic or external use. The shortlist does not run tests, assign health scores, or change source.
+
 ### Verify a duplicate candidate against its consumers
 
 An exact normalized-window match is a review lead, not evidence that a cell is

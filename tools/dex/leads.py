@@ -1,0 +1,142 @@
+"""A bounded investigation shortlist over existing committed-source DEX evidence."""
+from collections import Counter
+import json
+from pathlib import Path, PurePosixPath
+
+from analyzer_evidence import measure
+from checkout_discovery import CheckoutView
+from find import repo_root
+
+COMMAND = 'leads'
+DETAIL_LIMIT = 3
+TEST = 'test-candidate'
+KINDS = ('duplicate-overlap', 'test-lane-gap', 'python-symbol')
+
+
+def arguments(sub):
+    p = sub.add_parser(COMMAND, help='Advisory: prioritize engineering leads for investigation')
+    p.add_argument('--repo', type=Path, help='Repository root (default: the current checkout)')
+    p.add_argument('--ref', default='HEAD')
+    p.add_argument('--prefix', help='Only leads involving this repository path or directory')
+    p.add_argument('--kind', choices=KINDS)
+    p.add_argument('--limit', type=int, default=5)
+    p.add_argument('--json', action='store_true')
+
+
+def candidates(snap, evidence):
+    pairs = {}
+    for path, facts in evidence.items():
+        category = snap.classes[path][1]
+        if category not in ('source-candidate', TEST):
+            continue
+        runner = facts.get('test-runner', {})
+        if runner.get('state') == 'NO_RUNNER' and path in snap.text:
+            yield dict(kind='test-lane-gap', paths=[path], status='UNRESOLVED',
+                       signal=runner['reason'],
+                       nextStep='Verify the test contract and manual/dynamic entry points before wiring it.')
+        symbols = facts.get('python-symbols', {})
+        if category != TEST and symbols.get('unreferenced'):
+            yield dict(kind='python-symbol', paths=[path], status='UNRESOLVED',
+                       signal=symbols['basis'], symbols=symbols['unreferenced'],
+                       candidateSymbols=symbols['unreferencedCount'],
+                       nextStep='Check imports, dynamic use and external entry points before removing anything.')
+        for peer in facts.get('duplicates', {}).get('peers', ()):
+            other = peer['path']
+            if snap.classes[other][1] != category:
+                continue
+            key = tuple(sorted((path, other)))
+            old = pairs.get(key)
+            if old is None or ('review' not in old and 'review' in peer):
+                pairs[key] = peer
+    for paths, peer in pairs.items():
+        review = peer.get('review')
+        if review and review['state'].startswith('REVIEWED_'):
+            status = 'PREVIOUSLY_REVIEWED'
+        elif review and review['state'] == 'REVIEW_HISTORY_UNAVAILABLE':
+            status = 'HISTORY_UNKNOWN'
+        elif review:
+            status = 'REASSESS'
+        else:
+            status = 'CANDIDATE'
+        yield dict(kind='duplicate-overlap', paths=list(paths), status=status,
+                   signal='Exact normalized windows overlap; contract equivalence not established.',
+                   sharedWindows=peer['sharedWindows'], **({'review': review} if review else {}),
+                   nextStep={
+                       'PREVIOUSLY_REVIEWED': 'Consult the retained contract; no retest implied.',
+                       'HISTORY_UNKNOWN': 'Review continuity is unverified, not known changed; check the bound contract.',
+                       'REASSESS': 'Recheck the retained contract against the changed inputs.',
+                       'CANDIDATE': 'Compare behavior, consumers, boundary cases and independent fallback contracts.',
+                   }[status])
+
+
+def rank(row, view):
+    # Direct graph references prioritize potentially wider impact, not severity or runtime use.
+    paths = row['paths']
+    impact = len({edge['source'] for path in paths for edge in view.incoming[view.paths[path]]
+                  if view.rows[edge['source']]['category'] == 'source-candidate'
+                  and view.rows[edge['source']]['path'] not in paths})
+    row['sourceConsumerCandidates'] = impact
+    evidence_order = {'REASSESS': 0, 'HISTORY_UNKNOWN': 1, 'CANDIDATE': 2, 'UNRESOLVED': 3,
+                      'PREVIOUSLY_REVIEWED': 4}
+    return (evidence_order[row['status']], -impact, -row.get('sharedWindows', 0), paths)
+
+
+def details(row, view):
+    sources, tests = [], set(row.get('review', {}).get('tests', ()))
+    for path in row['paths']:
+        desc = view.describe(view.paths[path], DETAIL_LIMIT)
+        tests.update(test['path'] for test in desc['candidateTests'])
+        if view.rows[view.paths[path]]['category'] == TEST:
+            tests.add(path)
+        sources.append(dict(path=path, consumers=desc['consumers'],
+                            registeredScripts=desc['registeredScripts'],
+                            consumerCandidateCount=desc['counts']['consumers'],
+                            candidateTests=desc['candidateTests'],
+                            testCandidateCount=desc['counts']['tests']))
+    return dict(row, sources=sources, investigationTests=sorted(tests))
+
+
+def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
+    if (snap.commit, snap.tree) != (view.commit, view.tree):
+        raise ValueError('Lead sources must describe the same commit and tree')
+    rows = [row for row in candidates(snap, evidence) if (not kind or kind == row['kind'])
+            and (not prefix or any(p == prefix or p.startswith(prefix + '/') for p in row['paths']))]
+    rows.sort(key=lambda row: rank(row, view))
+    reviewed = [row for row in rows if row['status'] == 'PREVIOUSLY_REVIEWED']
+    active = [row for row in rows if row['status'] != 'PREVIOUSLY_REVIEWED']
+    return dict(commit=snap.commit, tree=snap.tree, mode='ADVISORY_ONLY', qualification='NOT_ASSESSED',
+                leadCounts=dict(Counter(row['kind'] for row in active)), omitted=max(0, len(active) - limit),
+                leads=[details(row, view) for row in active[:limit]],
+                reviewedCount=len(reviewed), reviewed=[details(row, view) for row in reviewed[:limit]],
+                limitations='Bounded static candidates, not defect verdicts or an audit. '
+                            'Consumer and test links are hints; no test was run.')
+
+
+def render(report):
+    lines = [f"DEX leads {report['commit'][:12]} (advisory, no tests run)"]
+    for row in report['leads']:
+        lines.append(f"{row['status']} | {row['kind']} | {' + '.join(row['paths'])}")
+        signal = (f"{row['sharedWindows']} shared windows. " if 'sharedWindows' in row else '')
+        if 'symbols' in row:
+            signal += ', '.join(row['symbols'][:DETAIL_LIMIT]) + '. '
+        lines.append('  ' + signal + row['signal'] + ' ' + row['nextStep'])
+        if row['investigationTests']:
+            lines.append('  Test leads: ' + ', '.join(row['investigationTests'][:DETAIL_LIMIT]))
+    if not report['leads']:
+        lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
+    if report['omitted'] or report['reviewedCount']:
+        lines.append(f"{report['omitted']} more leads | {report['reviewedCount']} previously reviewed pairs (see --json)")
+    return '\n'.join(lines)
+
+
+def cli(args):
+    if not 1 <= args.limit <= 100:
+        raise ValueError('Supply a limit between 1 and 100')
+    prefix = PurePosixPath(args.prefix.replace('\\', '/')).as_posix() if args.prefix else None
+    if prefix and (PurePosixPath(prefix).is_absolute() or ':' in prefix or '..' in PurePosixPath(prefix).parts):
+        raise ValueError('Expected a repository-relative prefix')
+    repo = repo_root(args.repo)
+    snap, evidence = measure(repo, args.ref)
+    result = shortlist(snap, evidence, CheckoutView(repo, snap.commit),
+                       prefix=None if prefix == '.' else prefix, kind=args.kind, limit=args.limit)
+    print(json.dumps(result, sort_keys=True) if args.json else render(result))

@@ -159,6 +159,53 @@ class AnalyzerEvidence(unittest.TestCase):
         _, results = analyzers.measure(self.repo)
         self.assertEqual(results['dup_b.js']['duplicate-remediation']['reviews'][0]['disposition'], 'unresolved')
 
+    def test_leads_rank_candidates_without_turning_them_into_verdicts(self):
+        def read(*args):
+            return json.loads(self.run_dex('leads', '--repo', str(self.repo), '--json', *args))
+
+        # Working changes are not evidence for a committed snapshot.
+        (self.repo/'dup_b.js').write_text('uncommitted')
+        report = read('--limit', '1')
+        self.assertEqual(report['commit'], self.commit)
+        self.assertEqual(report['qualification'], 'NOT_ASSESSED')
+        self.assertEqual(report['leadCounts']['duplicate-overlap'], 1)
+        self.assertEqual(len(report['leads']), 1)
+        self.assertGreater(report['omitted'], 0)
+        by_path = read('--prefix', 'dup_b.js')['leads']
+        self.assertEqual([(row['paths'], row['status']) for row in by_path],
+                         [(['dup_a.js', 'dup_b.js'], 'CANDIDATE')])
+        self.assertEqual(len(by_path[0]['sources']), 2)
+        missing_lane = read('--kind', 'test-lane-gap')['leads']
+        self.assertEqual([row['paths'] for row in missing_lane], [['orphan/test_lost.py']])
+        self.assertEqual(missing_lane[0]['investigationTests'], ['orphan/test_lost.py'])
+        self.assertEqual(read('--prefix', 'orph')['leads'], [])
+
+    def test_leads_preserve_retained_fallback_and_reopen_changed_review(self):
+        review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
+                      disposition='intentional-redundancy', reviewedAt=self.commit,
+                      contract='Keep the scoped result when the primary is unavailable.')
+        self.record_duplicate_review(review)
+
+        def read():
+            return json.loads(self.run_dex('leads', '--repo', str(self.repo), '--json',
+                                           '--kind', 'duplicate-overlap'))
+
+        report = read()
+        self.assertEqual(report['leads'], [])
+        self.assertEqual(report['reviewedCount'], 1)
+        self.assertEqual(report['reviewed'][0]['review']['disposition'], 'intentional-redundancy')
+        (self.repo/'tests/a.test.js').write_text('throw new Error("changed contract");')
+        self.commit_review_fixture()
+        report = read()
+        self.assertEqual(report['reviewedCount'], 0)
+        self.assertEqual(report['leads'][0]['status'], 'REASSESS')
+        self.assertIn('tests/a.test.js', report['leads'][0]['investigationTests'])
+
+        self.record_duplicate_review(dict(review, reviewedAt='f'*40))
+        unknown = read()['leads'][0]
+        self.assertEqual(unknown['status'], 'HISTORY_UNKNOWN')
+        self.assertIn('not known changed', unknown['nextStep'])
+
     def test_cli_writes_observations_keyed_by_draft_identity_outside_checkout(self):
         with self.assertRaises(ValueError):
             self.run_dex('analyzer-evidence', '--repo', str(self.repo), '--out', str(self.repo/'out'))
