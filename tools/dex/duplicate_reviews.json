@@ -1,0 +1,34 @@
+{
+  "schema": "eveos.dex.duplicate-review-context.v1",
+  "reviews": [
+    {
+      "disposition": "intentional-redundancy",
+      "sources": [
+        "js/modules/features/constellation-map/constellation-map.graph.projection.js",
+        "js/modules/features/constellation-map/constellation-map.graph.js"
+      ],
+      "tests": [
+        "tools/smoke/constellation_nexus_projection_smoke.js"
+      ],
+      "reviewedAt": "2a7fb7f28d5adb5a110c8a896d3ce3081cec14a1",
+      "contract": "On projection rejection, render the selected folder and its nested bookmarks without including the outside root bookmark."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/ui/bulk-toolbar.modals.category.js",
+        "js/modules/ui/bulk-toolbar.modals.workspace.js"
+      ],
+      "replacement": "js/modules/ui/bulk-toolbar.templates.js",
+      "tests": [
+        "tools/smoke/bulk_select_folder_move_and_merge_smoke.js",
+        "tools/smoke/bulk_select_folder_move_and_merge_smoke.fixture.js",
+        "tools/smoke/bulk_select_folder_move_and_merge_smoke.move-phases.js",
+        "tools/smoke/bulk_select_folder_move_and_merge_smoke.ui-phases.js"
+      ],
+      "beforeCommit": "25706aaca598d63ec547d1af5e18df297ab8ed9f",
+      "reviewedAt": "fb9dff31dd80f952479537aa36625893367b129e",
+      "contract": "Card and Tab bulk move render the same nested destination folders, including literal special characters; selecting a nested destination still moves the item."
+    }
+  ]
+}

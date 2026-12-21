@@ -93,42 +93,69 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertNotIn('duplicates', results['lib/caller.py'])
         self.assertEqual(results['lib/mod.py']['python-symbols']['unreferenced'], ['orphan_fn'])
 
+    def commit_review_fixture(self):
+        git(self.repo, 'add', '.')
+        git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+            '-c', 'commit.gpgsign=false', 'commit', '-qm', 'change')
+        return git(self.repo, 'rev-parse', 'HEAD').decode().strip()
+
+    def record_duplicate_review(self, review):
+        path = self.repo/analyzers.DUPLICATE_REVIEW_DATA
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(
+            dict(schema='eveos.dex.duplicate-review-context.v1', reviews=[review])))
+        self.commit_review_fixture()
+
     def test_duplicate_review_is_symmetric_advisory_and_reopens_after_changes(self):
-        review = dict(primary='dup_a.js', fallback='dup_b.js', fixture='tests/a.test.js',
-                      reviewedAt=self.commit, contract='Keep the scoped result when the primary is unavailable.')
+        review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
+                      disposition='intentional-redundancy', reviewedAt=self.commit,
+                      contract='Keep the scoped result when the primary is unavailable.')
 
-        def commit():
-            git(self.repo, 'add', '.')
-            git(self.repo, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
-                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'change')
+        def read(path='dup_a.js', ref='HEAD'):
+            _, rows = analyzers.measure(self.repo, ref, paths={path})
+            return rows[path]['duplicates']
 
-        def read(ref='HEAD'):
-            with patch.object(analyzers, 'DUPLICATE_REVIEWS', (review,)):
-                return analyzers.duplicates(analyzers.Snapshot(self.repo, ref))
-
-        baseline = analyzers.duplicates(analyzers.Snapshot(self.repo))
-        self.assertNotIn('review', baseline['dup_a.js']['peers'][0])
-        initial = read()
+        baseline = read()
+        self.assertNotIn('review', baseline['peers'][0])
+        self.record_duplicate_review(review)
         for path in ('dup_a.js', 'dup_b.js'):
-            self.assertEqual(initial[path]['duplicatedLines'], baseline[path]['duplicatedLines'])
-            self.assertEqual(initial[path]['peers'][0]['review']['disposition'], 'intentional-redundancy')
+            data = read(path)
+            self.assertEqual(data['duplicatedLines'], baseline['duplicatedLines'])
+            self.assertEqual(data['peers'][0]['review']['disposition'], 'intentional-redundancy')
 
         (self.repo/'README.md').write_text('Unrelated documentation.')
-        commit()
-        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['state'], 'REVIEWED_DISTINCT_CONTRACT')
+        self.commit_review_fixture()
+        self.assertEqual(read()['peers'][0]['review']['state'], 'REVIEWED_DISTINCT_CONTRACT')
 
-        fixture = self.repo/review['fixture']
+        fixture = self.repo/review['tests'][0]
         original = fixture.read_bytes()
         fixture.write_text('throw new Error("changed contract");')
-        commit()
-        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['state'], 'REASSESS_CHANGED_INPUTS')
+        self.commit_review_fixture()
+        self.assertEqual(read()['peers'][0]['review']['state'], 'REASSESS_CHANGED_INPUTS')
         fixture.write_bytes(original)
-        commit()
-        self.assertEqual(read()['dup_a.js']['peers'][0]['review']['disposition'], 'unresolved')
+        self.commit_review_fixture()
+        self.assertEqual(read()['peers'][0]['review']['disposition'], 'unresolved')
 
-        self.assertEqual(read(self.commit)['dup_a.js']['peers'][0]['review']['state'], 'REVIEWED_DISTINCT_CONTRACT')
-        with patch.dict(review, reviewedAt='f'*40):
-            self.assertEqual(read()['dup_b.js']['peers'][0]['review']['state'], 'REVIEW_HISTORY_UNAVAILABLE')
+        self.assertNotIn('review', read(ref=self.commit)['peers'][0])
+        self.record_duplicate_review(dict(review, reviewedAt='f'*40))
+        self.assertEqual(read('dup_b.js')['peers'][0]['review']['state'], 'REVIEW_HISTORY_UNAVAILABLE')
+
+    def test_completed_consolidation_remains_visible_but_is_not_a_duplicate(self):
+        (self.repo/'dup_b.js').write_text("require('./dup_a.js');")
+        after = self.commit_review_fixture()
+        review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
+                      replacement='dup_a.js', beforeCommit=self.commit, reviewedAt=after,
+                      disposition='avoidable-duplication', contract='One shared renderer keeps both calling paths.')
+        self.record_duplicate_review(review)
+        snap, results = analyzers.measure(self.repo)
+        for path in review['sources']:
+            self.assertNotIn('duplicates', results[path])
+            self.assertEqual(results[path]['duplicate-remediation']['reviews'][0]['state'], 'REVIEWED_CONSOLIDATION')
+        self.assertEqual(analyzers.summarize(snap, results)['duplicateCells'], 0)
+        (self.repo/'dup_a.js').write_text('const replacement = true;')
+        self.commit_review_fixture()
+        _, results = analyzers.measure(self.repo)
+        self.assertEqual(results['dup_b.js']['duplicate-remediation']['reviews'][0]['disposition'], 'unresolved')
 
     def test_cli_writes_observations_keyed_by_draft_identity_outside_checkout(self):
         with self.assertRaises(ValueError):

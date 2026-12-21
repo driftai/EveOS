@@ -23,7 +23,7 @@ SCHEMA = 'eveos.dex.analyzer-observation.v1'
 SOURCE = ('tools/dex/analyzer_evidence.py', 'tools/dex/analyzer_lanes.py', 'tools/dex/qualification_capture.py',
           'tools/dex/qualification_evidence.py', 'tools/dex/runtime_statement_evidence.py',
           'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs')
-ANALYZERS = ('references', 'test-runner', 'duplicates', 'python-symbols', 'statement-execution')
+ANALYZERS = ('references', 'test-runner', 'duplicates', 'python-symbols', 'statement-execution', 'duplicate-remediation')
 TEXT_LIMIT = 3_000_000
 TOKEN = re.compile(r'[A-Za-z0-9_.\-]+')
 STEM_SUFFIXES = {'.py', '.js', '.mjs', '.cjs', '.ts'}
@@ -103,40 +103,66 @@ def references(snap, occurrences):
     return rows
 
 
-# Reviewed overlap context, not an allowlist. The matcher and totals remain raw.
-DUPLICATE_REVIEWS = ({
-    'primary': 'js/modules/features/constellation-map/constellation-map.graph.projection.js',
-    'fallback': 'js/modules/features/constellation-map/constellation-map.graph.js',
-    'fixture': 'tools/smoke/constellation_nexus_projection_smoke.js',
-    'reviewedAt': '2a7fb7f28d5adb5a110c8a896d3ce3081cec14a1',
-    'contract': 'On Nexus projection rejection, render the selected folder and its nested bookmarks without including the outside root bookmark.',
-},)
+DUPLICATE_REVIEW_DATA = 'tools/dex/duplicate_reviews.json'
 
 
-def attach_duplicate_reviews(snap, rows):
+def duplicate_review_evidence(snap, rows):
+    from advisory_reviews import DISPOSITIONS
+    from cell_review import require, unique_fields
     from historical_qualification_evidence import linear_changes
 
-    for review in DUPLICATE_REVIEWS:
-        primary, fallback, fixture, origin = (review[k] for k in ('primary', 'fallback', 'fixture', 'reviewedAt'))
-        matches = [peer for path, other in ((primary, fallback), (fallback, primary))
+    raw = snap.text.get(DUPLICATE_REVIEW_DATA)
+    if raw is None:
+        return {}
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    require(data['schema'] == 'eveos.dex.duplicate-review-context.v1'
+            and isinstance(data['reviews'], list) and len(data['reviews']) <= 48,
+            'Invalid retained duplicate review data')
+    repairs, histories, seen = defaultdict(list), {}, set()
+    for review in data['reviews']:
+        disposition, sources, tests, origin = (review[key] for key in ('disposition', 'sources', 'tests', 'reviewedAt'))
+        repair = disposition == 'avoidable-duplication'
+        require(disposition in DISPOSITIONS & {'intentional-redundancy', 'avoidable-duplication'}
+                and isinstance(sources, list) and len(sources) == 2
+                and isinstance(tests, list) and 1 <= len(tests) <= 8
+                and isinstance(origin, str) and re.fullmatch(r'[a-f0-9]{40}', origin)
+                and isinstance(review['contract'], str) and 8 <= len(review['contract']) <= 500,
+                'Invalid duplicate review scope')
+        extra = [review['replacement']] if repair else []
+        if repair:
+            require(isinstance(review['beforeCommit'], str)
+                    and re.fullmatch(r'[a-f0-9]{40}', review['beforeCommit']) and review['beforeCommit'] != origin,
+                    'A consolidation must name its exact before snapshot')
+        bound = set(sources + tests + extra)
+        pair = frozenset(sources)
+        require(all(isinstance(path, str) for path in bound) and len(pair) == 2 and pair not in seen,
+                'Repeated or invalid duplicate review pair')
+        seen.add(pair)
+        a, b = sources
+        matches = [peer for path, other in ((a, b), (b, a))
                    for peer in rows.get(path, {}).get('peers', []) if peer['path'] == other]
-        if not matches:
+        if not repair and not matches:
             continue
-        try:
-            changed = linear_changes(snap.repo, origin, snap.commit)
-        except subprocess.CalledProcessError:
-            changed = None
-        bound = {primary, fallback, fixture}
-        if changed is None or not bound <= snap.by_path.keys():
+        if origin not in histories:
+            try:
+                histories[origin] = linear_changes(snap.repo, origin, snap.commit)
+            except subprocess.CalledProcessError:
+                histories[origin] = None
+        changed = histories[origin]
+        if changed is None:
             state = 'REVIEW_HISTORY_UNAVAILABLE'
-        elif bound & changed:
+        elif bound & changed or not bound <= snap.by_path.keys() or (repair and matches):
             state = 'REASSESS_CHANGED_INPUTS'
         else:
-            state = 'REVIEWED_DISTINCT_CONTRACT'
+            state = 'REVIEWED_CONSOLIDATION' if repair else 'REVIEWED_DISTINCT_CONTRACT'
+        context = dict(review, state=state, disposition=disposition if state.startswith('REVIEWED_') else 'unresolved',
+                       basis='RETAINED_FIXTURE_REVIEW; reviewed sources and tests only, not a fresh test or full dependency proof')
         for peer in matches:
-            peer['review'] = dict(review, state=state, disposition=(
-                'intentional-redundancy' if state == 'REVIEWED_DISTINCT_CONTRACT' else 'unresolved'),
-                basis='RETAINED_FIXTURE_REVIEW; only reviewed sources and fixture checked for continuity, not a new runtime result')
+            peer['review'] = context
+        if repair:
+            for path in set(sources + extra) & snap.by_path.keys():
+                repairs[path].append(context)
+    return {path: dict(reviews=reviews) for path, reviews in repairs.items()}
 
 
 def duplicates(snap):
@@ -173,7 +199,6 @@ def duplicates(snap):
         rows[path] = dict(duplicatedLines=len(lines), peerCount=len(found),
                           peers=[dict(path=p, sharedWindows=found[p]) for p in ordered[:LIMIT]],
                           basis='EXACT_NORMALIZED_WINDOWS; not semantic redundancy')
-    attach_duplicate_reviews(snap, rows)
     return rows
 
 
@@ -317,8 +342,10 @@ def measure(repo, ref='HEAD', *, paths=None, ledger=None, receipts=(), parser=No
     occurrences = token_index(snap)
     refs = references(snap, occurrences)
     results = defaultdict(dict)
+    duplicate_rows = duplicates(snap)
+    repairs = duplicate_review_evidence(snap, duplicate_rows)
     for name, rows in (('references', refs), ('test-runner', test_runner(snap, refs, lane_coverage(snap))),
-                       ('duplicates', duplicates(snap)), ('python-symbols', python_symbols(snap, occurrences)),
+                       ('duplicates', duplicate_rows), ('duplicate-remediation', repairs), ('python-symbols', python_symbols(snap, occurrences)),
                        ('statement-execution', statement_execution(snap, receipts, paths, parser))):
         for path, row in rows.items():
             if paths is None or path in paths:

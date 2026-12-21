@@ -41,14 +41,17 @@ SHA256` on exact path and revision). Add `--analyzer-evidence` to
 returned. All of it is advisory: no scores, no gate, no retirement, and
 UNKNOWN is a legitimate result. Not proven alive is not proven dead.
 
-A duplicate peer can include a `review` when a retained fixture established a
-distinct contract. Constellation's result links the primary, fallback, historical
-review commit, and browser smoke. Both peers still appear in the raw duplicate
-counts. An unrelated commit does not erase the review; an edit to either source or
-the fixture reopens it, including a change then revert. Missing or non-continuous
-history leaves it unresolved. This annotation checks only the three reviewed
-inputs, not the whole runtime dependency closure. It is historical review context,
-not a fresh test result or a whole-cell score. Peers without a review remain leads.
+Retained duplicate decisions live in committed `duplicate_reviews.json`, not
+analyzer code. Constellation's retained fallback appears on both raw peers. Bulk
+Move's completed consolidation appears as separate `duplicate-remediation` evidence
+on the callers and shared renderer, without reintroducing a duplicate or changing
+raw counts. Both point to the reviewed revision and maintained browser tests.
+An edit to a reviewed source, replacement, or test reopens the decision, including
+a change then revert. Missing or non-continuous history leaves it unresolved.
+These notes bind only the named review inputs, not the full runtime dependency
+closure. They are not fresh test results, whole-cell scores, or removal authority.
+Unreviewed peers remain leads.
+
 ### Statement observations from ordinary smokes
 
 The registered Node cases in `qualification_observations.json` use the existing
