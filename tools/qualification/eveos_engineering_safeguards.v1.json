@@ -11,7 +11,7 @@
         "smoke:timed-qualification-contract"
       ],
       "originalProblem": "The full release was one 581.67-second exclusive command and could silently lose coverage when manually decomposed.",
-      "validatedBehavior": "The manifest accounts for 42 legacy obligations, schedules safe work with bounded resource ownership, rejects incomplete evidence, and keeps the sequential oracle available without running it twice.",
+      "validatedBehavior": "The manifest accounts for every legacy obligation (requiredObligations), schedules safe work with bounded resource ownership, rejects incomplete evidence, and keeps the sequential oracle available without running it twice.",
       "recoveryRef": "dcde98d0640267374d686138856c386916543121",
       "requiredObligations": 42,
       "performance": {

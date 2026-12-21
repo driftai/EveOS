@@ -63,6 +63,10 @@ function main() {
 const packageSource = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
 const pkg = JSON.parse(packageSource);
 const scripts = pkg.scripts || {};
+// The safeguards registry is the one deliberate place the release obligation count lives.
+const requiredObligations = JSON.parse(fs.readFileSync(
+    path.join(ROOT, 'tools', 'qualification', 'eveos_engineering_safeguards.v1.json'), 'utf8'
+)).invariants.find(item => item.id === 'qualification-engine-v3-release-authority').requiredObligations;
 const qualificationManifest = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'tools', 'qualification', 'eveos_qualification_manifest.v3.json'),
     'utf8'
@@ -152,7 +156,7 @@ requireTrue(
 );
 requireTrue(
     qualificationManifest.schema === 'eveos.qualification-manifest.v3' &&
-        qualificationManifest.gates.length === 42 &&
+        qualificationManifest.gates.length === requiredObligations &&
         qualificationManifest.legacyScript === 'verify:legacy',
     'Qualification Engine v3 manifest identity or release inventory drifted'
 );

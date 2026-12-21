@@ -255,6 +255,12 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     return report
 
 
+def required_obligations():
+    """The release obligation count, declared once in the safeguards registry."""
+    registry = json.loads(Path(__file__).with_name('eveos_engineering_safeguards.v1.json').read_text(encoding='utf-8'))
+    return next(i['requiredObligations'] for i in registry['invariants'] if i['id'] == 'qualification-engine-v3-release-authority')
+
+
 def self_test():
     # Synthetic control logs need repo-relative paths during the check,
     # but are not durable qualification evidence.
@@ -334,7 +340,7 @@ createQuietChildSuite({root,name:'standalone',artifactDirectory:fallback}).finis
         except ValueError: pass
         else: raise AssertionError('invalid dependency graph was accepted')
     validated = validate_manifest()
-    assert validated['legacyObligations'] == validated['optimizedObligations'] == 42
+    assert validated['legacyObligations'] == validated['optimizedObligations'] == required_obligations()
     assert validated['optimizedDuplicates'] == [] and validated['deduplications']
     validate_affected_selection(gate, npm)
     from unittest.mock import patch

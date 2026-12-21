@@ -31,7 +31,7 @@ Missing, skipped, interrupted, stale, or partial evidence cannot produce release
 
 | Command | Scope | Release eligible |
 | --- | --- | --- |
-| `npm run verify` / `npm run verify:timed` | Fresh manifest-complete release graph | Yes, only when all 42 gates pass |
+| `npm run verify` / `npm run verify:timed` | Fresh manifest-complete release graph | Yes, only when every manifest gate passes |
 | `npm run verify:legacy` | Sequential rollback/parity oracle | Comparison only |
 | `npm run --silent qualify:affected:timed` | Affected checks for local changes | No |
 | `npm run --silent test:handoff` | Affected checks with a chat handoff receipt | No |
@@ -121,7 +121,7 @@ script, it runs only `verify`.
 
 ## Coverage and deduplication
 
-The optimized graph preserves all 42 legacy top-level obligations. Recursive npm-script
+The optimized graph preserves every legacy top-level obligation (the count lives in `requiredObligations` in the safeguards registry). Recursive npm-script
 inventory found one exact duplicate: `smoke:coverage-map` ran in both `test:guardrails` and
 `smoke:capability-surfaces`. The release-only capability script removes precisely that one
 invocation; standalone `smoke:capability-surfaces` remains unchanged. Manifest validation proves
