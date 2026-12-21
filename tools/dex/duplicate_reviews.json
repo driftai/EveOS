@@ -100,6 +100,21 @@
       ],
       "reviewedAt": "0402b10e5f4fde82612a1b65c4deeb7ebb4fd5aa",
       "contract": "Web startup avoids the full planner inventory. The restricted reader must produce the same web fingerprint as the planner in both Git checkouts and source archives."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.enter.js",
+        "js/modules/ui/dashboard/categories/folder-view-v2.render.root.js"
+      ],
+      "replacement": "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.shared.js",
+      "tests": [
+        "tools/smoke/folder_view_root_exit_browser_smoke.js",
+        "tools/smoke/nested_folder_hatch_browser_smoke.js"
+      ],
+      "beforeCommit": "50a242a3bf721c8b939ea2896193dee433038be1",
+      "reviewedAt": "dab2895962aff735452455d46d293f446b339376",
+      "contract": "Root and nested folder views share task totals, branch counts and bookmark slide rendering. Browser checks preserve task counts through navigation, cover and favicon fallback, bounded preview order and hatch state."
     }
   ]
 }
