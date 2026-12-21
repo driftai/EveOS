@@ -40,7 +40,7 @@ _PREVIOUS = {
 }
 _CONVERGED = {**_PREVIOUS,
     'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
-    'package.json': '3f745288888561eab64f13b37bdb062c886f2a44',
+    'package.json': '3308d071c4513c3e9665894a250862a5e737fe88',
     'tools/qualification/eveos_timed_qualification_execution.py': '346951aeadd40e6f66494013d38ce9f61e4c0985',
     'tools/qualification/eveos_timed_qualification.py': 'ed5708d8e5c60e4eaf78befc3c9420c66ed74072',
     'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
