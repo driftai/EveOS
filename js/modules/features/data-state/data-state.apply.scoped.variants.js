@@ -219,6 +219,17 @@ window.EveDataStore = window.EveDataStore || {};
 
         if (Array.isArray(state.bookmarks?.links)) {
             const remaining = getLinks().filter((entry) => !(entry.workspace === workspaceId && (entry.category || 'Unsorted') === categoryName));
+            // IDs are global in Library lookup. Do not apply a card if it would
+            // create duplicate IDs or disturb a bookmark outside this card.
+            const usedIds = new Set(remaining.map((entry) => String(entry?.id ?? '').trim()).filter(Boolean));
+            for (const entry of state.bookmarks.links) {
+                const id = String(entry?.id ?? '').trim();
+                if (!id) continue;
+                if (usedIds.has(id)) {
+                    throw new Error('Card restore would duplicate a bookmark ID. No data was applied.');
+                }
+                usedIds.add(id);
+            }
             const incoming = state.bookmarks.links.map((entry) => {
                 const normalized = {
                     ...stripLegacyPinnedFlag(entry),

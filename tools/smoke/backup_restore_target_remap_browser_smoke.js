@@ -141,8 +141,41 @@ async function runBrowserSmoke(page) {
             categoryName: 'Imported Reading',
             createUniqueCategory: false
         });
-        if (!Store.applyCardState(remappedCard)) {
-            throw new Error('applyCardState returned false for remapped card backup');
+        const readRestoreState = () => {
+            const state = Store.captureState();
+            return JSON.stringify({ bookmarks: state.bookmarks, library: state.library });
+        };
+        const beforeCollision = readRestoreState();
+        let collisionError;
+        try {
+            Store.applyCardState(remappedCard);
+        } catch (error) {
+            collisionError = error;
+        }
+        if (!collisionError?.message.includes('duplicate a bookmark ID') || readRestoreState() !== beforeCollision) {
+            throw new Error('Card restore must reject a bookmark ID collision without changing existing data');
+        }
+
+        if (!Store.applyCardState(cardBackup)) {
+            throw new Error('Restoring back to the original card must keep its bookmark IDs');
+        }
+        const sameScopeIds = window.eveState.links.filter((link) => link.workspace === 'main' && link.category === 'Reading')
+            .map((link) => String(link.id)).sort();
+        if (sameScopeIds.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].join('|')) {
+            throw new Error('Same-card restore changed original bookmark IDs: ' + sameScopeIds.join('|'));
+        }
+        const importedState = normalize(remappedCard);
+        for (const link of importedState.bookmarks.links) link.id = 'external-' + link.id;
+        for (const bucket of Object.values(importedState.library.categories)) {
+            for (const entry of bucket.entries || []) entry.id = 'external-' + entry.id;
+        }
+        for (const conn of importedState.library.connections) {
+            conn.id = 'external-' + conn.id;
+            conn.linkId = 'external-' + conn.linkId;
+            conn.libraryEntryId = 'external-' + conn.libraryEntryId;
+        }
+        if (!Store.applyCardState(importedState)) {
+            throw new Error('A card backup with disjoint IDs should still restore to another card');
         }
         const cardLinks = (window.eveState?.links || [])
             .filter((link) => link.workspace === 'targetspace' && link.category === 'Imported Reading')
@@ -151,7 +184,7 @@ async function runBrowserSmoke(page) {
         const cardTreeNodes = (((window.eveState?.bookmarkFolders || {})['targetspace::Imported Reading'] || {}).nodes || [])
             .map((node) => String(node.id))
             .sort();
-        if (cardLinks.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].sort().join('|')) {
+        if (cardLinks.join('|') !== ['external-main-folder-child', 'external-main-folder-root', 'external-main-root'].join('|')) {
             throw new Error(`Card remap failed: ${cardLinks.join('|')}`);
         }
         if (cardTreeNodes.join('|') !== ['f-a', 'f-b'].join('|')) {
