@@ -186,3 +186,12 @@ not a test run. Impact follows written script loads and candidate code reference
 but not path mentions in documentation or DEX bookkeeping. Reaching a shared
 page or manifest through one script does not make every page consumer affected.
 Graph coverage is unproven; absent links do not prove isolation.
+
+## Find an existing capability
+
+From a Git checkout with Python 3.12, run `python -B tools/dex/dex.py find "WatchFusion runtime URL" --json`.
+Check the commit, file roles and declaration lines before reusing code. The direct name lookup
+reads the same commit as the graph, searches up to 16 matching lines per file and returns
+declarations without their bodies. Tests, documentation and incidental context are supporting
+leads for implementation queries. A reuse suggestion still needs a contract check.
+Record the decision with `find "WatchFusion runtime URL" --record extend --path FILE`.

@@ -12,7 +12,7 @@ from snapshot import git
 STOP = frozenset('a an and are before can code do does find for function functions how i in is it manage me module modules of or own owns should the there this to what where which who with would'.split())
 VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','synchronizing':'sync',
             'persisted':'persistence','persist':'persistence','narrate':'narration','queued':'queue',
-            'dependencies':'dependency','consumers':'consumer','superseded':'supersession',
+            'dependencies':'dependency','consumers':'consumer','peers':'peer','superseded':'supersession',
             'restored':'restore','recover':'recovery','recovers':'recovery','workspaces':'workspace',
             'documents':'document','queues':'queue','tests':'test','routes':'route','loop':'repeat',
             'bridge':'route','retention':'retain','recursive':'nested',

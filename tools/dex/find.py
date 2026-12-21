@@ -12,12 +12,16 @@ import subprocess
 import sys
 import time
 
+from advisory_search import terms as words
+from advisory_source import SECRET_PATTERN
+
 LOG = 'data/runtime/dex-find/uses.jsonl'
 SCHEMA = 'eveos.dex.find-use.v1'
-SHORT = 4
+SHORT = 3
 GENERIC = frozenset('handler handlers manager helper helpers util utils data value list item items state config module index main core service'.split())
 LONG = 300
-DEFINITION = r'(function|def|class|const|let|var)[[:space:]]+[A-Za-z0-9_$]*{term}[A-Za-z0-9_$]*'
+DECLARATION = r'^[[:space:]]*((export|default|async)[[:space:]]+)*(function|def|class|const|let|var)[[:space:]]+'
+NAMED = re.compile(DECLARATION.replace('[[:space:]]', r'[ \t]') + r'([\w$]+)', re.ASCII)
 DEX = Path(__file__).resolve().with_name('dex.py')
 
 
@@ -44,29 +48,54 @@ def search(repo, query, limit):
     return json.loads(out)
 
 
-def definitions(repo, terms, limit=8):
-    found, seen = [], set()
-    for term in terms:
-        if len(term) < SHORT or term.lower() in GENERIC or not re.fullmatch(r'[A-Za-z0-9_]+', term):
+def definitions(repo, terms, limit=8, *, commit=None, preferred=()):
+    """One Git pass for direct declarations, including non-callable constants."""
+    wanted = {t for t in terms if len(t) >= SHORT and t not in GENERIC and re.fullmatch('[a-z0-9_]+', t)}
+    if not wanted:
+        return []
+    # Git -z separates the path and line number with NULs. Only LF ends a source
+    # record. Unicode separators in a JS string must not create fake records.
+    pattern = DECLARATION + r'[a-z0-9_$]*(' + '|'.join(sorted(wanted)) + ')'
+    run = subprocess.run(['git', '-C', str(repo), 'grep', '--no-color', '-znIiE', '--max-count=16',
+                          '-e', pattern, *([commit] if commit else []), '--', '.', ':!*.min.js'],
+                         capture_output=True)
+    if run.returncode != 1:
+        run.check_returncode()
+    ranks = {path:i for i,path in enumerate(preferred)}
+    best = {}
+    for raw in run.stdout.split(b'\n'):
+        if not raw or len(raw) > LONG + 1024:
             continue
-        run = subprocess.run(['git', '-C', str(repo), 'grep', '-nIiE', '--max-count=1',
-                              DEFINITION.format(term=term), '--', '.', ':!*.min.js'],
-                             capture_output=True, text=True)
-        for line in run.stdout.splitlines():
-            path, number, text = line.split(':', 2)
-            if path not in seen and len(text) <= LONG:
-                seen.add(path)
-                found.append(dict(path=path, line=int(number), text=text.strip()[:100]))
-    return found[:limit]
+        parts = raw.split(b'\0', 2)
+        if len(parts) != 3 or not parts[1].isdigit():
+            continue
+        path, number, text = (p.decode('utf-8', 'replace') for p in parts)
+        path = path.removeprefix(commit + ':') if commit else path
+        match = NAMED.match(text)
+        if not match or len(text) > LONG or SECRET_PATTERN.search(match.groups()[-1]):
+            continue
+        score = (-len(words(match.groups()[-1]) & wanted), ranks.get(path, len(ranks)), path, int(number))
+        if path not in best or score < best[path][0]:
+            best[path] = (score, dict(path=path, line=int(number), text=match[0].strip()[:100]))
+    return [row for _, row in sorted(best.values())[:limit]]
 
 
 def summarize(result, defs, limit):
     terms = result.get('terms') or []
-    ordered = sorted(enumerate(result.get('results', [])), key=lambda pair: (len(pair[1].get('missingTerms', terms)), pair[0]))
+    intent = result.get('intent', 'capability')
+
+    def supporting(item):
+        role = item.get('responsibility')
+        return (role in ('test', 'documentation') and role != intent or
+                role in ('related-candidate', 'consumer-candidate') and not item.get('directCapabilityTerms'))
+
+    ordered = sorted(result.get('results', []),
+                     key=lambda item: (supporting(item), len(item.get('missingTerms', terms))))
     rows = []
-    for _, item in ordered[:limit]:
+    for item in ordered[:limit]:
         missing = item.get('missingTerms', terms)
-        hint = 'reuse' if not missing else 'extend' if len(missing) < max(len(terms), 1) else 'related'
+        hint = ('related' if supporting(item) else 'reuse' if not missing else
+                'extend' if len(missing) < max(len(terms), 1) else 'related')
         counts = item.get('counts', {})
         rows.append(dict(path=item['path'], hint=hint, role=item.get('responsibility'), missing=missing,
                          consumers=counts.get('consumers', 0), tests=counts.get('tests', 0)))
@@ -112,7 +141,9 @@ def cli(args):
         return
     started = time.monotonic()
     result = search(repo, args.query, args.limit)
-    summary = summarize(result, definitions(repo, result.get('terms') or []), args.limit)
+    defs = definitions(repo, result.get('capabilityTerms') or result.get('terms', []),
+                       commit=result['commit'], preferred=[row['path'] for row in result['results']])
+    summary = summarize(result, defs, args.limit)
     if not args.no_log:
         log(repo, dict(kind='query', query=args.query, head=summary['commit'], verdict=summary['verdict'],
                        seconds=round(time.monotonic() - started, 2), top=[row['path'] for row in summary['rows']]))

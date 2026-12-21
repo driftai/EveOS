@@ -41,6 +41,32 @@ class Find(unittest.TestCase):
             found = find.definitions(repo, ['debounce', 'handler', 'of'])
         self.assertEqual([(row['path'], row['line']) for row in found], [('a.js', 2)])
 
+    def test_committed_definitions_use_names_and_survive_unicode_line_separators(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo).decode().strip()
+            git('init', '-q')
+            (repo / 'a.js').write_text('function read() { return "a\u2028b"; }\n', encoding='utf-8')
+            (repo / 'b.js').write_text('function readOther() {}\nfunction readJson() {}\nfunction runtimeUrl() {}\n')
+            git('add', '.')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base')
+            (repo / 'b.js').write_text('function readDirty() {}\n')
+            self.assertEqual(find.definitions(repo, ['url'], commit=git('rev-parse', 'HEAD'))[0]['line'], 3)
+            found = find.definitions(repo, ['read', 'json'], commit=git('rev-parse', 'HEAD'))
+        self.assertEqual([(row['path'], row['line']) for row in found], [('b.js', 2), ('a.js', 1)])
+        self.assertIn('readJson', found[0]['text'])
+        self.assertNotIn('return', found[1]['text'])
+
+    def test_context_hits_and_tests_do_not_outrank_real_implementation(self):
+        data = result(('mention.js', 'related-candidate', [], 0, 0),
+                      ('fixture.js', 'test', [], 0, 0),
+                      ('actor.js', 'implementation-candidate', [], 0, 0))
+        data['results'][0].update(matched={'context':['debounce', 'resize']})
+        summary = find.summarize(data, [], 3)
+        self.assertEqual(summary['rows'][0]['path'], 'actor.js')
+        self.assertEqual([r['hint'] for r in summary['rows']], ['reuse', 'related', 'related'])
+
     def test_uses_and_outcomes_append_to_the_ignored_runtime_log(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
