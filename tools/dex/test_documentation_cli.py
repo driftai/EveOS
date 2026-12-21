@@ -3,6 +3,30 @@ import unittest
 
 
 class DocumentationCLI(unittest.TestCase):
+    def test_discovery_walkthrough_matches_registered_cli_without_running_commands(self):
+        import argparse
+        from pathlib import Path
+        import shlex
+        from cli_extensions import register
+        from markdown_fragments import document_lines
+
+        guide = Path(__file__).with_name('DISCOVERY.md').read_text(encoding='utf-8')
+        _, heading, section = guide.partition('### Follow a historical lead end to end\n')
+        self.assertTrue(heading)
+        lines = section.split('\n### ', 1)[0].splitlines()
+        parser = argparse.ArgumentParser()
+        register(parser.add_subparsers(dest='command', required=True))
+        steps = []
+        for _, line in document_lines(lines, command_examples=True, only_fences={'sh'}):
+            tokens = shlex.split(line)
+            self.assertEqual(tokens[:3], ['python', '-B', 'tools/dex/dex.py'])
+            steps.append(parser.parse_args(tokens[3:]))
+        self.assertEqual([step.command for step in steps], ['leads', 'find', 'impact'])
+        self.assertEqual(len({step.ref for step in steps}), 1)
+        self.assertNotEqual(steps[0].ref, 'HEAD')
+        self.assertIn(steps[0].prefix, steps[2].paths)
+        self.assertTrue(steps[1].no_log)
+
     def test_mismatched_html_close_does_not_expose_link_evidence(self):
         from documentation_observations import link_destinations
 
