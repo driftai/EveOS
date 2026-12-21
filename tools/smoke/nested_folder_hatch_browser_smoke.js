@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const CHILD_COVER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQmQAAAAASUVORK5CYII=';
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -49,7 +50,8 @@ function buildSeedPayload() {
   return {
     links: [
       { id: 'parent-link', title: 'Parent Cover', url: 'https://covers.example.com/ParentZ', workspace: 'main', category: 'Nested', folderId: 'folder-parent', coverImage: 'https://img.example.com/parent.jpg', updatedAt: now },
-      { id: 'child-link', title: 'Child Cover', url: 'https://covers.example.com/ChildZ', workspace: 'main', category: 'Nested', folderId: 'folder-child', coverImage: 'https://img.example.com/child.jpg', updatedAt: now },
+      { id: 'child-link', title: 'Child Cover', url: 'https://covers.example.com/ChildZ', workspace: 'main', category: 'Nested', folderId: 'folder-child', coverImage: CHILD_COVER, updatedAt: now },
+      { id: 'child-fallback', title: 'Fallback & <Preview>', url: 'https://example.com/ChildFallback', workspace: 'main', category: 'Nested', folderId: 'folder-child', coverImage: 'https://img.example.com/rejected.jpg', updatedAt: now },
       { id: 'grand-link', title: 'Grand Cover', url: 'https://covers.example.com/GrandZ', workspace: 'main', category: 'Nested', folderId: 'folder-grand', coverImage: 'https://img.example.com/grand.jpg', updatedAt: now }
     ],
     bookmarkFolders: {
@@ -91,6 +93,24 @@ async function getTileState(page, cardSelector, title) {
       panelPointerEvents: panel ? getComputedStyle(panel).pointerEvents : ''
     };
   }, { cardSelector, title });
+}
+
+async function readChildPreviews(page, cardSelector, tileId) {
+  const tile = page.locator(`${cardSelector} .folder-tile[data-folder-id="${tileId}"]`);
+  return tile.evaluate((node) => {
+    const cover = node.querySelector('.hatch-bookmark-slide[href="https://covers.example.com/ChildZ"] img');
+    const fallbackSlide = node.querySelector('.hatch-bookmark-slide[href="https://example.com/ChildFallback"]');
+    const icon = fallbackSlide?.querySelector('img');
+    return {
+      cover: cover?.getAttribute('src') || '',
+      coverIsImage: !!cover?.classList.contains('hatch-bookmark-image'),
+      referrerPolicy: cover?.getAttribute('referrerpolicy') || '',
+      fallbackTitle: fallbackSlide?.querySelector('.hatch-bookmark-title')?.textContent || '',
+      faviconDomain: icon?.dataset.faviconDomain || '',
+      fallbackSrc: icon?.dataset.fallbackSrc || '',
+      fallbackIsIcon: !!icon?.classList.contains('hatch-favicon')
+    };
+  });
 }
 
 async function clickTile(page, cardSelector, title) {
@@ -165,6 +185,13 @@ async function main() {
     assert(parentExpanded.inlineCount === 1, `Parent inline child folder icon missing: ${JSON.stringify(parentExpanded)}`);
     assert(parentExpanded.inlineDisplay !== 'none', `Parent inline subfolders should show after toggle: ${JSON.stringify(parentExpanded)}`);
 
+    const rootPreviews = await readChildPreviews(page, cardSelector, 'folder-parent');
+    assert(rootPreviews.coverIsImage && rootPreviews.cover === CHILD_COVER
+      && rootPreviews.referrerPolicy === 'no-referrer', `Root cover preview mismatch: ${JSON.stringify(rootPreviews)}`);
+    assert(rootPreviews.fallbackIsIcon && rootPreviews.faviconDomain === 'example.com'
+      && rootPreviews.fallbackSrc && rootPreviews.fallbackTitle === 'Fallback & <Preview>',
+    `Root favicon preview mismatch: ${JSON.stringify(rootPreviews)}`);
+
     await page.evaluate(() => {
       const link = window.eveState?.links?.find((item) => item?.id === 'parent-link');
       if (link) link.title = 'Parent Cover Updated';
@@ -207,6 +234,10 @@ async function main() {
     const childExpanded = await getTileState(page, cardSelector, 'Child Hatch');
     assert(childExpanded.inlineCount === 1, `Nested child inline grandchild missing: ${JSON.stringify(childExpanded)}`);
     assert(childExpanded.inlineDisplay !== 'none', `Nested child inline should show after toggle: ${JSON.stringify(childExpanded)}`);
+
+    const nestedPreviews = await readChildPreviews(page, cardSelector, 'folder-child');
+    assert(JSON.stringify(nestedPreviews) === JSON.stringify(rootPreviews),
+      `Cover or fallback changed after navigation: ${JSON.stringify({ rootPreviews, nestedPreviews })}`);
 
     await page.evaluate(() => {
       window.EveFolderViewV2.enterFolder(null, 'Nested', 'folder-parent', 'main');

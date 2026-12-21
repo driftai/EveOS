@@ -2,7 +2,7 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
 
 (function () {
     const shared = window.EveFolderViewV2._shared || {};
-    const { escapeCardHtml, escapeCardJs } = shared;
+    const { escapeCardHtml, escapeCardJs, getBookmarkPreviewVisual } = shared;
 
     window.EveFolderViewV2.toggleFolderHatch = window.EveFolderViewV2.toggleFolderHatch || function (event, workspaceId, categoryName, folderId) {
         if (event) {
@@ -98,36 +98,6 @@ window.EveFolderViewV2 = window.EveFolderViewV2 || {};
                 }
                 visit(folderId);
                 return output;
-            }
-
-            function getBookmarkPreviewVisual(link) {
-                const libraryEntry = window.EveLibrary?.ConnectionsAPI?.getLinkedEntry?.(link.id)?.entry || null;
-                const rawCoverUrl = String(
-                    window.EveBookmarkCovers?.getDisplayCover?.(link, libraryEntry?.image || libraryEntry?.imageUrl)
-                    || link?.coverImage
-                    || libraryEntry?.image
-                    || libraryEntry?.imageUrl
-                    || ''
-                ).trim();
-                const coverUrl = (typeof window.EveBookmarkCovers?.isDisplayableCoverUrl === 'function')
-                    ? (window.EveBookmarkCovers.isDisplayableCoverUrl(rawCoverUrl) ? rawCoverUrl : '')
-                    : ((typeof window.EveBookmarkCovers?.isRenderableCoverUrl === 'function' && !window.EveBookmarkCovers.isRenderableCoverUrl(rawCoverUrl)) ? '' : rawCoverUrl);
-                if (coverUrl) return `<img class="hatch-bookmark-image" src="${escapeCardHtml(coverUrl)}" alt="" loading="lazy" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" onerror="if(window.EveBookmarkCovers&&typeof window.EveBookmarkCovers.handleCoverImageError==='function'){window.EveBookmarkCovers.handleCoverImageError(this);return;}this.removeAttribute('src');this.style.display='none';">`;
-                const faviconUtils = window.EveFaviconUtils || null;
-                const faviconDomain = faviconUtils && typeof faviconUtils.getDomainFromUrl === 'function'
-                    ? faviconUtils.getDomainFromUrl(link.url)
-                    : '';
-                const faviconSrc = faviconDomain && faviconUtils && typeof faviconUtils.getBestEffortSrc === 'function'
-                    ? faviconUtils.getBestEffortSrc(faviconDomain, 32)
-                    : '';
-                const faviconFallbackSrc = faviconDomain && faviconUtils && typeof faviconUtils.getFallbackSrc === 'function'
-                    ? faviconUtils.getFallbackSrc(faviconDomain, 32)
-                    : '';
-                const faviconAttrs = faviconDomain
-                    ? ` data-favicon-domain="${escapeCardHtml(faviconDomain)}" data-favicon-size="32"${faviconFallbackSrc ? ` data-fallback-src="${escapeCardHtml(faviconFallbackSrc)}"` : ''}`
-                    : '';
-                const faviconOnError = "if(window.EveFaviconUtils&&typeof window.EveFaviconUtils.handleImageError==='function'){window.EveFaviconUtils.handleImageError(this);return;}this.style.display='';";
-                return `<div class="hatch-bookmark-icon-fallback"><img src="${escapeCardHtml(faviconSrc || faviconFallbackSrc)}" alt="" class="hatch-favicon"${faviconAttrs} loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="${faviconOnError}"></div>`;
             }
 
             function buildHatchBookmarkSlides(sourceLinks, options = {}) {

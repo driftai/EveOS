@@ -4,15 +4,15 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 
 window.EveModuleManifestScriptChunks.push([
     // Dashboard Categories Modules
-    "js/modules/ui/dashboard/categories/folder-view-v2.scope.shared.js?v=b1698c114e31",
+    "js/modules/ui/dashboard/categories/folder-view-v2.scope.shared.js?v=1df73f2a889d",
     "js/modules/ui/dashboard/categories/folder-view-v2.scope.links.js?v=fa7fd6d9e852",
     "js/modules/ui/dashboard/categories/folder-view-v2.scope.actions.js?v=bc834b2c9adf",
     "js/modules/ui/dashboard/categories/folder-view-v2.scope.js?v=c572c716b15a",
     "js/modules/ui/dashboard/categories/folder-view-v2.mode.js?v=9cdc85adecda",
     "js/modules/ui/dashboard/categories/folder-view-v2.drag.js?v=e6f3a6febf25",
-    "js/modules/ui/dashboard/categories/folder-view-v2.render.root.js?v=e2aedcbb628c",
+    "js/modules/ui/dashboard/categories/folder-view-v2.render.root.js?v=ea78ddd408b0",
     "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.shared.js?v=7b3552212a48",
-    "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.enter.js?v=b2f21ba83be0",
+    "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.enter.js?v=38f701a55fac",
     "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.exit.js?v=7df40449c556",
     "js/modules/ui/dashboard/categories/folder-view-v2.render.navigation.js?v=bcf9b94eaad4",
     "js/modules/ui/dashboard/categories/folder-view-v2.render.js?v=5f737c97e714",
