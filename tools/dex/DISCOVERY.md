@@ -188,7 +188,9 @@ it as alive but orphaned rather than dead; an unreferenced standalone entry poin
 script under tools/ or scripts/, outside legacy/, is a manual tool at 0.55, as is any file in a
 scripts/ folder and a test-folder runner such as run-all.mjs; a helper under helpers/, fixtures/ or
 support/ is scored as code, not as a test; a file that only imports and re-exports (a
-compatibility shim) is a compatibility alias at 0.6; Python files lose part of it for top-level
+compatibility shim) is a compatibility alias at 0.6. Python classification uses the AST,
+so multiline imports and literal export lists work without treating initialization calls
+as aliases. This is a maintenance hint, not proof of side-effect-free imports; Python files lose part of it for top-level
 definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
 of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
 proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the

@@ -1,5 +1,6 @@
 """Advisory Dead Code freshness over DEX's direct-suite statement population."""
 from collections import Counter, defaultdict
+import ast
 import json
 import os
 import re
@@ -150,22 +151,46 @@ REEXPORT_LINE = re.compile(r"(from\s+\S+\s+import\s+.+|import\s+\S+.*|__all__\s*
 COMMENT_STARTS = ('#', '//', '/*', '*', chr(34) * 3, chr(39) * 3)
 
 
+def python_reexport_only(text):
+    if 'import' not in text:
+        return False
+    try:
+        nodes = ast.parse(text).body
+    except (ValueError, SyntaxError):
+        return False
+    if (nodes and isinstance(nodes[0], ast.Expr) and isinstance(nodes[0].value, ast.Constant)
+            and isinstance(nodes[0].value.value, str)):
+        nodes = nodes[1:]
+    has_import = False
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            has_import |= getattr(node, 'module', None) != '__future__'
+        elif not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                  and isinstance(node.targets[0], ast.Name) and node.targets[0].id == '__all__'
+                  and isinstance(node.value, (ast.List, ast.Tuple))
+                  and all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in node.value.elts)):
+            return False
+    return has_import
+
+
 def reexport_only(path, text):
     """A compatibility shim: nothing but imports or re-exports, plus comments."""
     if not text or not path.endswith(('.py', '.js', '.mjs', '.cjs')):
         return False
+    if path.endswith('.py'):
+        return python_reexport_only(text)
     code = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(COMMENT_STARTS)]
     return bool(code) and all(REEXPORT_LINE.fullmatch(line) for line in code)
 
 
-def lane_aware_references(snap, occurrences):
+def lane_aware_references(snap, occurrences, paths):
     refs = references(snap, occurrences)
     covered, runners, manual = lane_coverage(snap)
     test_runner(snap, refs, (covered, runners, manual))  # extends covered to modules covered tests name
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
-    return {path: dict(row, laneCovered=path in covered or path in runners,
+    return {path: dict(refs[path], laneCovered=path in covered or path in runners,
                        entryPoint=bool(entry.search(snap.text.get(path, ''))),
-                       reexportOnly=reexport_only(path, snap.text.get(path))) for path, row in refs.items()}
+                       reexportOnly=reexport_only(path, snap.text.get(path))) for path in paths}
 
 
 def scope(snap, args):
@@ -228,7 +253,7 @@ def report(args):
                   totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
                   cellsObserved=sum(bool(r['observed']) for r in rows),
                   cellsWithBounds=sum(bool(r['sites']) for r in rows),
-                  estimate=freshness_estimate.annotate(rows, lane_aware_references(snap, occurrences)), sharedObservations=shared)
+                  estimate=freshness_estimate.annotate(rows, lane_aware_references(snap, occurrences, paths)), sharedObservations=shared)
     if args.export_observations:
         result['exported'] = freshness_share.export(args.export_observations, snap.commit, runtime,
                                                     {p: snap.by_path[p].oid for p in paths})

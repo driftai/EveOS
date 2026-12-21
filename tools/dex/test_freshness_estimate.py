@@ -73,6 +73,23 @@ class Estimate(unittest.TestCase):
         self.assertEqual((rows[0]['estimate']['priorBasis'], rows[0]['estimate']['band']),
                          ('compatibility-alias', 'MAINTAINABLE'))
 
+    def test_python_shims_allow_multiline_exports_but_not_initialization(self):
+        from freshness import reexport_only
+
+        shim = ('"""Backward compatibility for readers.\nKeep the old import path."""\n'
+                'from .session import (\n    start as begin,\n    stop,\n)\n'
+                '__all__ = [\n    "begin",\n    "stop",\n]\n')
+        self.assertTrue(reexport_only('pkg/old.py', shim))
+        for source in (
+            shim + 'begin()\n',
+            'from .session import start; start()\n',
+            'from .session import start\n__all__ = build_exports()\n',
+            'from __future__ import annotations\n',
+            'from .session import (\n',
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(reexport_only('pkg/active.py', source))
+
     def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]
