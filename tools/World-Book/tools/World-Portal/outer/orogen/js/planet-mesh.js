@@ -6,6 +6,7 @@ import { state } from './state.js';
 import { elevationToColor, elevToHeightKm, biomeColor } from './color-map.js';
 import { makeRng } from './rng.js';
 import { KOPPEN_CLASSES } from './koppen.js';
+import { downloadCanvasPng, downloadPng } from './map-png.js';
 
 // Clipping planes for map wrap — keep everything within x ∈ [-2, 2]
 renderer.localClippingEnabled = true;
@@ -2164,30 +2165,9 @@ export async function exportMap(type, width, onProgress) {
     const filename = exportFilename(type, code);
 
     if (is16Bit) {
-        const blob = await encode16BitGrayscalePNG(width, height, img16);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        downloadPng(await encode16BitGrayscalePNG(width, height, img16), filename);
     } else {
-        await new Promise(resolve => {
-            cvs.toBlob(blob => {
-                if (blob) {
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    a.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 5000);
-                }
-                // Release canvas bitmap memory so sequential exports don't accumulate
-                cvs.width = 0;
-                cvs.height = 0;
-                resolve();
-            }, 'image/png');
-        });
+        await downloadCanvasPng(cvs, filename);
     }
 }
 
@@ -2444,27 +2424,9 @@ export async function exportMapBatch(types, width, onProgress) {
 
         const filename = exportFilename(type, code);
         if (is16Bit) {
-            const blob = await encode16BitGrayscalePNG(width, height, img16);
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            downloadPng(await encode16BitGrayscalePNG(width, height, img16), filename);
         } else {
-            await new Promise(resolve => {
-                cvs.toBlob(blob => {
-                    if (blob) {
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = filename;
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(url), 5000);
-                    }
-                    resolve();
-                }, 'image/png');
-            });
+            await downloadCanvasPng(cvs, filename, { reuseCanvas: true });
         }
 
         // Pause between exports to let the browser reclaim memory
