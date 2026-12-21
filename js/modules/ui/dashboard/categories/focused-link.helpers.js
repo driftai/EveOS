@@ -49,26 +49,6 @@ window.DashboardCategoriesModules = window.DashboardCategoriesModules || {};
         }
     }
 
-    function isReservedIconUrl(value) {
-        const text = String(value || '').trim();
-        if (!text) return false;
-        const faviconUtils = window.EveFaviconUtils || null;
-        if (faviconUtils && typeof faviconUtils.isReservedIconUrl === 'function') {
-            return !!faviconUtils.isReservedIconUrl(text);
-        }
-        try {
-            const host = new URL(text).hostname.toLowerCase();
-            return host === 'example'
-                || host.endsWith('.example')
-                || host === 'test'
-                || host.endsWith('.test')
-                || host === 'invalid'
-                || host.endsWith('.invalid');
-        } catch (error) {
-            return false;
-        }
-    }
-
     function getLinkById(linkId) {
         const normalized = normalizeId(linkId);
         if (!normalized) return null;
@@ -114,46 +94,7 @@ window.DashboardCategoriesModules = window.DashboardCategoriesModules || {};
     }
 
     function buildBookmarkIconHtml(link, safeTitle) {
-        const linkIcon = '\u{1F517}';
-        const globeIcon = '\u{1F310}';
-        const faviconUtils = window.EveFaviconUtils || null;
-        const iconRaw = String(link?.icon || '').trim();
-        const iconNormalized = iconRaw.replace(/\uFE0F/g, '');
-        const isLegacyLinkIcon = iconNormalized === linkIcon;
-        const customIconIsImage = /^(?:https?:\/\/|data:)/i.test(iconRaw) || iconRaw.startsWith('/');
-        const hasCustomIcon = !!iconNormalized && !isLegacyLinkIcon && !(customIconIsImage && isReservedIconUrl(iconRaw));
-        const fallbackDomain = faviconUtils && typeof faviconUtils.getDomainFromUrl === 'function'
-            ? faviconUtils.getDomainFromUrl(link?.url)
-            : getDomain(link?.url);
-        const fallbackSrc = faviconUtils && typeof faviconUtils.getFallbackSrc === 'function'
-            ? faviconUtils.getFallbackSrc(fallbackDomain, 64)
-            : '';
-        const safeFallbackSrc = escapeHtml(fallbackSrc);
-        const fallbackAttr = safeFallbackSrc ? ' data-fallback-src="' + safeFallbackSrc + '"' : '';
-        const faviconDomainAttr = fallbackDomain ? ' data-favicon-domain="' + escapeHtml(fallbackDomain) + '"' : '';
-        const faviconSizeAttr = ' data-favicon-size="64"';
-        const fallbackOnError = "if(window.EveFaviconUtils&&typeof window.EveFaviconUtils.handleImageError==='function'){window.EveFaviconUtils.handleImageError(this);return;}this.onerror=null;this.replaceWith(document.createTextNode(String.fromCodePoint(0x1F310)));";
-
-        if (hasCustomIcon) {
-            if (customIconIsImage) {
-                const safeIconUrl = escapeHtml(iconRaw);
-                return '<img class="unidex-entry-bookmark-icon-img" src="' + safeIconUrl + '" alt="' + safeTitle + ' icon"' + fallbackAttr + faviconDomainAttr + faviconSizeAttr + ' loading="lazy" referrerpolicy="no-referrer" onerror="' + fallbackOnError + '">';
-            }
-            return '<span class="unidex-entry-bookmark-icon-emoji">' + escapeHtml(iconRaw) + '</span>';
-        }
-
-        const sourceUrl = String(link?.url || '').trim();
-        const isLocal = sourceUrl.startsWith('file://');
-        const domain = fallbackDomain;
-        const hasDomain = !isLocal && !!domain;
-        if (hasDomain) {
-            const cachedSrc = faviconUtils && typeof faviconUtils.getBestEffortSrc === 'function'
-                ? faviconUtils.getBestEffortSrc(domain, 64)
-                : '';
-            return '<img class="unidex-entry-bookmark-icon-img" src="' + escapeHtml(cachedSrc) + '" alt="' + safeTitle + ' icon"' + fallbackAttr + faviconDomainAttr + faviconSizeAttr + ' loading="lazy" referrerpolicy="no-referrer" onerror="' + fallbackOnError + '">';
-        }
-
-        return '<span class="unidex-entry-bookmark-icon-fallback">' + globeIcon + '</span>';
+        return window.EveFaviconUtils.buildBookmarkIconHtml(link, safeTitle, escapeHtml, getDomain, '&#127760;');
     }
 
     modules.focusedLinkHelpers = {

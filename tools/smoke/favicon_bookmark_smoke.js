@@ -73,6 +73,22 @@ function assert(condition, message) {
     const unidexFallback = exerciseIconFallback(unidexHelpers);
     const focusedFallback = exerciseIconFallback(focusedHelpers);
 
+    function readBookmarkIconCases(helpers) {
+      const parse = (icon, url = syntheticLink.url) => {
+        const host = document.createElement('div');
+        host.innerHTML = helpers.buildBookmarkIconHtml({ ...syntheticLink, icon, url }, 'Favicon Probe');
+        return { html: host.innerHTML, text: host.textContent };
+      };
+      const local = parse('', 'file:///fake/local-bookmark.html');
+      return {
+        local: local.text,
+        emoji: parse(String.fromCodePoint(0x2728)).text,
+        remote: [parse(''), parse('https://example.invalid/icon.png'), parse(brokenIcon)].map((item) => item.html)
+      };
+    }
+    const unidexIcons = readBookmarkIconCases(unidexHelpers);
+    const focusedIcons = readBookmarkIconCases(focusedHelpers);
+
     const dataIconLink = {
       ...syntheticLink,
       id: '__favicon_probe_data__',
@@ -101,6 +117,8 @@ function assert(condition, message) {
       } : null,
       unidexFallback,
       focusedFallback,
+      unidexIcons,
+      focusedIcons,
       dataIconCurrentSrc: dataImg?.currentSrc || '',
       dataIconSrcAttr: dataImg?.getAttribute('src') || ''
     };
@@ -120,6 +138,12 @@ function assert(condition, message) {
       `${surface} bookmark icon did not recover to the domain fallback on image error`);
   }
   assert(String(results.dataIconSrcAttr || '').startsWith('data:image/svg+xml'), 'Data URI bookmark icons did not route into an image element');
+
+  assert(results.unidexIcons.local === String.fromCodePoint(0x1F517), 'Unidex lost its local link marker');
+  assert(results.focusedIcons.local === String.fromCodePoint(0x1F310), 'Focused view lost its local globe marker');
+  assert(results.unidexIcons.emoji === String.fromCodePoint(0x2728) && results.focusedIcons.emoji === results.unidexIcons.emoji, 'Custom bookmark emoji did not render');
+  assert(JSON.stringify(results.unidexIcons.remote) === JSON.stringify(results.focusedIcons.remote),
+    'Bookmark favicon markup diverged between views for no icon, a reserved host, or a custom image');
 
   await page.screenshot({ path: path.resolve(repoRoot, 'output/playwright/favicon_bookmark_smoke.png'), fullPage: false });
   await browser.close();

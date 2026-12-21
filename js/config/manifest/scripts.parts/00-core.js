@@ -8,7 +8,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/workspace-helpers.js?v=a0698d600c61",
     "js/modules/core/category-order.js?v=92f24bf18b24",
     "js/modules/core/utils.js?v=6eb7c8117089",
-    "js/modules/core/favicon-utils.js?v=92f839fe284e",
+    "js/modules/core/favicon-utils.js?v=05cce3c56d79",
     "js/modules/core/search-monitor-boot.trace.js?v=967fda766c78",
     "js/modules/core/search-monitor-boot.js?v=58b0f3b41338",
     "js/modules/core/search-monitor-scroll-preserve.js?v=3641b9c8249a",
