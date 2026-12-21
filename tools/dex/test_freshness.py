@@ -99,6 +99,59 @@ class Freshness(unittest.TestCase):
                            (1, 'Error: ASSERT FAILED: missing warning\n    at f (run.js:62:2)')]:
             self.assertFalse(detected(code, text, 'run.js', 61, 'missing warning'))
 
+    def test_python_contrast_proves_only_the_matching_statement_and_assertion(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from freshness_effects import CONTROLS, contrasts, detected_python, fingerprint, verified_effects
+        from flow_evidence import python_sites
+        from review_pack_measurement import StatementUnits
+        from runtime_python_trace import Trace, match
+
+        source = 'tools/dex/freshness_estimate.py'
+        entry = 'fixture/check.py'
+        message = 'a compatibility alias must not be treated like an unreferenced file'
+        raw = (Path(__file__).resolve().parent / 'freshness_estimate.py').read_bytes().replace(b'\r\n', b'\n')
+        inputs = {source: raw, entry: (
+            'import sys\n'
+            'sys.path.insert(0, "tools/dex")\n'
+            'from freshness_estimate import prior\n'
+            'assert prior({"reexportOnly": True}, {}, "shim.py") == (0.6, "compatibility-alias"), ' + repr(message)
+            + '\nprint("DEX_ALIAS_FIXTURE_OK")\n').encode()}
+        policy = dict(entry=entry, sources=[source], dependencies=[], collector='python',
+                      marker='DEX_ALIAS_FIXTURE_OK', effectKind='NECESSARY_FOR_TESTED_BEHAVIOR')
+        anchor = "return PRIORS['compat_alias'], 'compatibility-alias'"
+        pin = fingerprint(policy, inputs)
+        with patch.dict(CONTROLS, {'python-alias-fixture': (pin, ((None, anchor, 'pass', None, message),))}):
+            effects = contrasts('python-alias-fixture', policy, inputs)
+            self.assertEqual(len(effects), 1)
+            scope = StatementUnits._report('python', python_sites(raw.decode(), include_units=True))
+            data = dict(fixture='python-alias-fixture', contrasts=effects)
+            snap = SimpleNamespace(text={path: body.decode() for path, body in inputs.items()})
+            effects_by_site = verified_effects(snap, data, policy, {'path': source}, scope['units'])
+            ordinal, = effects_by_site
+            proof = effects_by_site[ordinal]
+            self.assertEqual(self.owner.combine(scope, {'effects': effects_by_site})['useful'], 0)
+            with tempfile.TemporaryDirectory() as folder:
+                exact = Path(folder) / 'freshness_estimate.py'
+                exact.write_bytes(raw)
+                namespace = {}
+                exec(compile(raw, str(exact), 'exec', dont_inherit=True), namespace)
+                trace = Trace([(source, exact, raw)])
+                result = trace.run(lambda: namespace['prior']({'reexportOnly': True}, {}, 'shim.py'))
+                self.assertEqual(result, (0.6, 'compatibility-alias'))
+            hits = set(match(scope['units'], [list(event) for event in trace.events[source]]))
+            self.assertIn(ordinal, hits)
+            self.assertEqual(self.owner.combine(scope, {'effects': effects_by_site, 'hits': hits})['useful'], 1)
+            self.assertEqual(proof['kind'], 'NECESSARY_FOR_TESTED_BEHAVIOR')
+            self.assertEqual(proof['expectedFailure'], message)
+            plain = '  File "fixture/check.py", line 4, in <module>\nAssertionError: ' + message
+            self.assertTrue(detected_python(1, plain, Path(entry), 4, message))
+            self.assertFalse(detected_python(1, plain, Path('other/check.py'), 4, message))
+            self.assertFalse(detected_python(1, plain, Path(entry), 5, message))
+            self.assertFalse(detected_python(1, plain.replace('AssertionError:', 'ValueError:'), Path(entry), 4, message))
+            self.assertFalse(detected_python(0, plain, Path(entry), 4, message))
+            self.assertEqual(contrasts('python-alias-fixture', policy, dict(inputs, **{entry: inputs[entry] + b'# edit'})), [])
+
     def test_reviewed_contrasts_fail_at_expected_assertions_and_invalidate_on_edit(self):
         from freshness_effects import CONTROLS, contrasts, reviewed
         from qualification_capture import CATALOG, ROOT

@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 from cell_review import canonical, sha
@@ -59,6 +60,15 @@ def detected(code, stderr, fixture, assertion, message, *, browser=False):
     return code == 1 and exact
 
 
+def detected_python(code, stderr, fixture, assertion, message):
+    # Reject a matching message from another frame or a different fixture.
+    lines = stderr.rstrip().splitlines()
+    if code != 1 or not lines or lines[-1] != 'AssertionError: ' + message:
+        return False
+    frames = re.findall(r'^  File "([^"]+)", line (\d+), in .+$', stderr, re.M)
+    return bool(frames and Path(frames[-1][0]) == fixture and int(frames[-1][1]) == assertion)
+
+
 def effect_source(policy):
     source = policy.get('effectSource')
     if source in policy['sources']:
@@ -101,8 +111,9 @@ def contrasts(name, policy, inputs):
         return []
     files, pin, controls = review
     entry, source = policy['entry'], effect_source(policy)
-    browser = policy['collector'] == 'browser'
-    if not source:
+    collector = policy['collector']
+    browser = collector == 'browser'
+    if not source or collector not in {'browser', 'node', 'python'}:
         return []
     env = dict(os.environ)
     env.pop('EVEOS_DEX_CAPTURE_DIR', None)
@@ -115,7 +126,9 @@ def contrasts(name, policy, inputs):
             (root/path).write_bytes(raw)
 
         def run():
-            return subprocess.run(['node', entry, *policy.get('browserArgs', ())], cwd=root, env=env,
+            command = ([sys.executable, '-E', '-B', entry] if collector == 'python'
+                       else ['node', entry, *policy.get('browserArgs', ())])
+            return subprocess.run(command, cwd=root, env=env,
                                   capture_output=True, timeout=45 if browser else 15,
                                   encoding='utf-8', errors='replace')
 
@@ -131,7 +144,10 @@ def contrasts(name, policy, inputs):
             lines[line-1] = lines[line-1].replace(before, after)
             (root/source).write_bytes('\n'.join(lines).encode())
             trial = run()
-            failed = detected(trial.returncode, trial.stderr, Path(entry).name, assertion, message, browser=browser)
+            if collector == 'python':
+                failed = detected_python(trial.returncode, trial.stderr, root / entry, assertion, message)
+            else:
+                failed = detected(trial.returncode, trial.stderr, Path(entry).name, assertion, message, browser=browser)
             result = sensitivity_observation(reference='PASS', changed='EXACT_ASSERTION_FAILURE' if failed else 'OTHER',
                                              contract_effect='VIOLATED')
             if result == 'DETECTED':

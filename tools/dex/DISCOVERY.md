@@ -117,6 +117,7 @@ potentially unused Python symbols provide no positive or negative credit.
 
 A useful site needs an exact runtime hit and a reviewed behavioral contrast
 from that same fixture. The reviewed controls run a passing isolated copy,
+including Python when the exact fixture path and failed assertion are known,
 then change one effect at a time. Only the specified assertion failure counts.
 The review pins include the source, smoke and selected dependencies. A changed
 input invalidates the association. Recheck the specific behavior before updating
