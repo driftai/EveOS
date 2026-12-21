@@ -1,10 +1,12 @@
 """A bounded investigation shortlist over existing committed-source DEX evidence."""
-from collections import Counter
+from collections import Counter, defaultdict
 import ast
 import json
 from pathlib import Path, PurePosixPath
 
-from analyzer_evidence import measure
+from analyzer_evidence import Snapshot, duplicates, python_symbols, references, token_index
+from analyzer_lanes import lane_coverage, test_runner
+from duplicate_reviews import duplicate_review_evidence
 from checkout_discovery import CheckoutView
 from find import repo_root
 
@@ -22,6 +24,27 @@ def arguments(sub):
     p.add_argument('--kind', choices=KINDS)
     p.add_argument('--limit', type=int, default=5)
     p.add_argument('--json', action='store_true')
+
+
+def lead_evidence(repo, ref, kind):
+    """Read only the analyzer evidence used by the selected lead families."""
+    snap = Snapshot(repo, ref)
+    findings = defaultdict(dict)
+    if kind in (None, 'duplicate-overlap'):
+        peers = duplicates(snap)
+        duplicate_review_evidence(snap, peers)
+        for path, row in peers.items():
+            findings[path]['duplicates'] = row
+    if kind in (None, 'test-lane-gap', 'python-symbol'):
+        occurrences = token_index(snap)
+        if kind in (None, 'test-lane-gap'):
+            refs = references(snap, occurrences)
+            for path, row in test_runner(snap, refs, lane_coverage(snap)).items():
+                findings[path]['test-runner'] = row
+        if kind in (None, 'python-symbol'):
+            for path, row in python_symbols(snap, occurrences).items():
+                findings[path]['python-symbols'] = row
+    return snap, findings
 
 
 def python_delegate_hints(snap, path, names):
@@ -186,7 +209,7 @@ def cli(args):
     if prefix and (PurePosixPath(prefix).is_absolute() or ':' in prefix or '..' in PurePosixPath(prefix).parts):
         raise ValueError('Expected a repository-relative prefix')
     repo = repo_root(args.repo)
-    snap, evidence = measure(repo, args.ref)
+    snap, evidence = lead_evidence(repo, args.ref, args.kind)
     result = shortlist(snap, evidence, CheckoutView(repo, snap.commit),
                        prefix=None if prefix == '.' else prefix, kind=args.kind, limit=args.limit)
     print(json.dumps(result, sort_keys=True) if args.json else render(result))

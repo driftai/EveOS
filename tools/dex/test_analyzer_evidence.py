@@ -180,6 +180,31 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(missing_lane[0]['investigationTests'], ['orphan/test_lost.py'])
         self.assertEqual(read('--prefix', 'orph')['leads'], [])
 
+    def test_filtered_leads_use_only_their_own_analyzer_with_identical_results(self):
+        import leads
+        from checkout_discovery import CheckoutView
+
+        snapshot, evidence = analyzers.measure(self.repo)
+        view = CheckoutView(self.repo, snapshot.commit)
+        calls_by_kind = {
+            None: ('duplicates', 'token_index', 'references', 'lane_coverage', 'test_runner', 'python_symbols'),
+            'duplicate-overlap': ('duplicates',),
+            'python-symbol': ('token_index', 'python_symbols'),
+            'test-lane-gap': ('token_index', 'references', 'lane_coverage', 'test_runner'),
+        }
+        analyzers_used = {name for calls in calls_by_kind.values() for name in calls}
+        for kind, expected_calls in calls_by_kind.items():
+            with self.subTest(kind=kind):
+                from contextlib import ExitStack
+                with ExitStack() as stack:
+                    spies = {name: stack.enter_context(patch.object(leads, name, wraps=getattr(leads, name)))
+                             for name in analyzers_used}
+                    actual, selected = leads.lead_evidence(self.repo, 'HEAD', kind)
+                    self.assertEqual({name for name, spy in spies.items() if spy.called}, set(expected_calls))
+                old = leads.shortlist(snapshot, evidence, view, kind=kind)
+                new = leads.shortlist(actual, selected, view, kind=kind)
+                self.assertEqual(new, old)
+
     def test_symbol_lead_names_declared_owner_but_keeps_retirement_unresolved(self):
         (self.repo/'lib/route_owner.py').write_text(
             'def construct(*args, **kwargs):\n    return args, kwargs\n')
