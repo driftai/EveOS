@@ -82,27 +82,35 @@ async function main() {
                 source: 'wikipedia',
                 categories: ['One & Two', 'Three', 'Four', 'Five', 'Six', 'Seven']
             };
-            const renderers = [
-                (host) => window.VGCDetails.renderCategories(host, result),
-                (host) => window.VLContent._addCategories(host, result)
-            ];
-            for (const render of renderers) {
+            for (const mode of ['grid', 'list']) {
                 const host = document.createElement('div');
-                render(host);
+                host.id = 'category-probe-' + mode;
+                document.body.append(host);
+                if (mode === 'grid') window.VGCDetails.renderCategories(host, result);
+                else window.VLContent._addCategories(host, result);
                 const first = host.querySelector('a.category-tag');
                 if (first?.textContent !== 'One & Two'
                     || first.getAttribute('href') !== 'https://en.wikipedia.org/wiki/Category:One_%26_Two') {
                     throw new Error('Result category label or link was not preserved');
                 }
-                for (const [count, label] of [[5, '+1 more'], [6, 'Show less'], [5, '+1 more']]) {
-                    const toggle = host.querySelector('.toggle-tag');
-                    if (host.querySelectorAll('a.category-tag').length !== count || toggle?.textContent !== label) {
-                        throw new Error('Result category expansion count or label changed');
-                    }
-                    toggle.click();
-                }
             }
         });
+        for (const mode of ['grid', 'list']) {
+            const host = page.locator('#category-probe-' + mode);
+            const toggle = host.getByRole('button');
+            await toggle.waitFor({ state: 'visible', timeout: 3000 });
+            await toggle.focus();
+            for (const [count, label, expanded, key] of [[5, '+1 more', 'false', 'Enter'],
+                [6, 'Show less', 'true', 'Space'], [5, '+1 more', 'false', null]]) {
+                if (await host.locator('a.category-tag').count() !== count
+                    || await toggle.textContent() !== label || await toggle.getAttribute('aria-expanded') !== expanded
+                    || !(await toggle.evaluate((node) => node === document.activeElement))) {
+                    throw new Error('Category toggle count, label, state or focus changed in ' + mode);
+                }
+                if (key) await page.keyboard.press(key);
+            }
+            await host.evaluate((node) => node.remove());
+        }
 
         await page.evaluate(() => {
             const result = { description: 'Long result text. '.repeat(18) };

@@ -336,7 +336,12 @@ button.view-more-btn {
     font-family: inherit;
 }
 
-.view-more-btn:focus-visible {
+button.category-tag.toggle-tag {
+    font-family: inherit;
+}
+
+.view-more-btn:focus-visible,
+button.category-tag.toggle-tag:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
 }

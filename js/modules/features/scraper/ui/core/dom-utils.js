@@ -86,10 +86,28 @@ const DOMUtils = {
         const categoriesDiv = document.createElement('div');
         categoriesDiv.className = 'result-categories';
 
-        // Helper to render tags with expand/collapse logic
-        const renderTags = (expanded) => {
-            categoriesDiv.innerHTML = '';
-            const limit = 5;
+        const limit = 5;
+        const hasOverflow = result.categories.length > limit;
+        const toggleTag = hasOverflow ? document.createElement('button') : null;
+        let expanded = false;
+        if (toggleTag) {
+            toggleTag.type = 'button';
+            toggleTag.className = 'category-tag toggle-tag';
+            toggleTag.style.cursor = 'pointer';
+            toggleTag.style.fontStyle = 'italic';
+            toggleTag.style.backgroundColor = 'rgba(0,0,0,0.05)';
+            toggleTag.addEventListener('click', (event) => {
+                event.stopPropagation();
+                event.preventDefault();
+                expanded = !expanded;
+                renderTags();
+            });
+            categoriesDiv.appendChild(toggleTag);
+        }
+
+        function renderTags() {
+            // Keep the button mounted so keyboard focus survives expansion.
+            categoriesDiv.querySelectorAll('a.category-tag').forEach((tag) => tag.remove());
             const tagsToShow = expanded ? result.categories : result.categories.slice(0, limit);
 
             tagsToShow.forEach(cat => {
@@ -123,28 +141,16 @@ const DOMUtils = {
                     }
                 };
 
-                categoriesDiv.appendChild(tag);
+                categoriesDiv.insertBefore(tag, toggleTag);
             });
 
-            if (result.categories.length > limit) {
-                const toggleTag = document.createElement('span');
-                toggleTag.className = 'category-tag toggle-tag';
-                toggleTag.style.cursor = 'pointer';
-                toggleTag.style.fontStyle = 'italic';
-                toggleTag.style.backgroundColor = 'rgba(0,0,0,0.05)';
+            if (toggleTag) {
                 toggleTag.textContent = expanded ? 'Show less' : `+${result.categories.length - limit} more`;
-
-                toggleTag.onclick = (e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    renderTags(!expanded);
-                };
-                categoriesDiv.appendChild(toggleTag);
+                toggleTag.setAttribute('aria-expanded', String(expanded));
             }
-        };
+        }
 
-        // Initial render (collapsed)
-        renderTags(false);
+        renderTags();
         container.appendChild(categoriesDiv);
     },
 

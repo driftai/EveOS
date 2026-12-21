@@ -5,7 +5,7 @@
 
 /* Import modular component styles - these contain extracted duplicate code */
 @import '../styles/article-cards.css?v=fe8d62990254';
-@import 'result-card.css?v=cc33f14d5f53';
+@import 'result-card.css?v=fd65761ef6d7';
 /* Extracted Result Card Styles */
 @import 'result-grid.css?v=33a731240cb7';
 /* Extracted Grid Layout Styles */
