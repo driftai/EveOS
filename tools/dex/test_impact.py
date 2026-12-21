@@ -106,6 +106,42 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['gateInputPaths'], [processor, loader])
         self.assertIn('audioflix-playback', [g['label'] for g in result['gates']])
 
+    def test_browser_namespace_requires_a_unique_owner_and_shared_page(self):
+        owner = 'js/favicon-utils.js'
+        reader = 'js/favicon-cache.js'
+        early = 'js/before.js'
+        unused = 'js/not-loaded.js'
+        source = 'const { getFallbackSrc } = window.EveFaviconUtils;\n'
+        page = self.repo / 'EveOS.html'
+        for path in (reader, early, unused):
+            (self.repo / path).write_text(source, encoding='utf-8')
+        (self.repo / owner).write_text(
+            '(function () {\n    window.EveFaviconUtils = {\n        getFallbackSrc\n    };\n})();\n',
+            encoding='utf-8')
+        def register(paths):
+            page.write_text('\n'.join(f'<script src="{path}?v=0123456789ab"></script>' for path in paths),
+                            encoding='utf-8')
+            self.commit()
+
+        register((early, owner, reader))
+        result = impact.report(self.repo, paths=[owner])
+        affected = {row['path']: row for row in result['affectedCells']}
+        self.assertIn('browser-namespace-value-candidate', affected[reader]['relationshipKinds'])
+        self.assertNotIn(early, affected)
+        self.assertNotIn(unused, affected)
+
+        # A candidate global edge must not fan out through unrelated text mentions.
+        (self.repo / 'js/unrelated.js').write_text("const note = './favicon-cache.js';\n", encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=[owner])
+        self.assertNotIn('js/unrelated.js', result['gateInputPaths'])
+
+        second = 'js/second-owner.js'
+        (self.repo / second).write_text('window.EveFaviconUtils = {\n    otherFallback\n};\n', encoding='utf-8')
+        register((owner, second, reader))
+        result = impact.report(self.repo, paths=[owner])
+        self.assertNotIn(reader, {row['path'] for row in result['affectedCells']})
+
     def test_standalone_audioflix_page_relative_script_load(self):
         from impact_relationships import PageScriptSources
 

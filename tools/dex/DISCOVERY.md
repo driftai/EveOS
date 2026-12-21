@@ -219,6 +219,8 @@ uses the changed paths plus candidate dependents. The listed gates are a plan,
 not a test run. Impact follows written script loads and candidate code references,
 but not path mentions in documentation or DEX bookkeeping. Reaching a shared
 page or manifest through one script does not make every page consumer affected.
+Direct reads of a uniquely declared EveOS browser namespace on the same page
+are candidate dependents of its edited owner, not transitive invalidations.
 Graph coverage is unproven; absent links do not prove isolation.
 
 ## Find an existing capability

@@ -9,9 +9,12 @@ from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptS
 from relationships import JS
 
 SOURCE_OWNER = re.compile(r'(?m)^window\.([A-Za-z_$][\w$]*)\s*=\s*String\.raw\u0060')
+# Direct EveOS browser namespace object exports, not arbitrary global assignments.
+NAMESPACE_OWNER = re.compile(r'(?m)^[ \t]*window\.(Eve[A-Z][\w$]*)[ \t]*=[ \t]*\{[ \t]*\r?$')
 SOURCE_READ = re.compile(r'(?m)^\s*(?://[^\n]*\n|\*[^\n]*\n)|\bwindow\.([A-Za-z_$][\w$]*)')
 
 
+NAMESPACE_EDGE = 'browser-namespace-value-candidate'
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
@@ -46,6 +49,7 @@ class RelationshipInputs:
         self.pages = {}
         self.manifest = {}
         self.owners = defaultdict(set)
+        self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
 
     def observe(self, _cell, entry, profile, text, _roles):
@@ -59,13 +63,16 @@ class RelationshipInputs:
             self.manifest[path] = text.splitlines()
         if suffix in JS and profile['category'] == 'source-candidate':
             writes = set(SOURCE_OWNER.findall(text))
-            reads = set(SOURCE_READ.findall(text)) - writes - {''}
+            namespaces = set(NAMESPACE_OWNER.findall(text))
+            reads = set(SOURCE_READ.findall(text)) - writes - namespaces - {''}
             for name in writes:
                 self.owners[name].add(path)
+            for name in namespaces:
+                self.namespace_owners[name].add(path)
             for name in reads:
                 self.readers[name].add(path)
 
-    def load_edges(self, nodes):
+    def load_edges(self, nodes, requested_namespace_owners=()):
         scripts = self.pages.get(ENTRY_PAGE, ())
         known = declarations(nodes, self.manifest, scripts=scripts)
         boot = boot_population(nodes, self.manifest, known, registered=scripts) if known else {}
@@ -99,6 +106,19 @@ class RelationshipInputs:
                         if order[owner] <= order[reader]:
                             yield reader, owner, 'browser-source-value-candidate'
 
+            # Namespace references are direct leads for the edited owner only.
+            # Do not turn every globally named subsystem into a transitive web.
+            for name, owners in self.namespace_owners.items():
+                registered = (owners | self.owners.get(name, set())) & order.keys()
+                if len(registered) != 1:
+                    continue
+                owner, = registered
+                if owner not in owners or owner not in requested_namespace_owners:
+                    continue
+                for reader in self.readers[name] & order.keys():
+                    if order[owner] <= order[reader]:
+                        yield reader, owner, NAMESPACE_EDGE
+
     def include_loads(self, graph):
         """Retain both directions for comparison, without change-propagation pruning."""
         nodes = {row['path']:row for row in graph['nodes']}
@@ -110,7 +130,7 @@ class RelationshipInputs:
 
     def project(self, graph, requested):
         nodes = {row['path']: row for row in graph['nodes']}
-        declared = list(self.load_edges(nodes))
+        declared = list(self.load_edges(nodes, requested))
         # Reaching a shared page or manifest through one registered script is
         # not equivalent to editing the whole page or manifest itself.
         boundaries = {nodes[source]['id'] for source, _, kind in declared

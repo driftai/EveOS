@@ -7,7 +7,7 @@ from subprocess import CalledProcessError
 import awareness
 import interconnectivity
 import invalidation
-from impact_relationships import DECLARATION_EDGES, RelationshipInputs
+from impact_relationships import DECLARATION_EDGES, NAMESPACE_EDGE, RelationshipInputs
 import living_identity
 from snapshot import commit_coordinates, git
 
@@ -72,9 +72,14 @@ def report(repo, *, paths=None, revision_range=None):
     old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
     changed = {i for nodes in (old_nodes, new_nodes) for i, row in nodes.items() if row['path'] in requested}
     proposal = revision_range is None
-    plan = invalidation.plan(old, new, responsibility_rechecks=changed if proposal else ())
-    old_context = interconnectivity.build(old)
-    new_context = old_context if old is new else interconnectivity.build(new)
+    def transitive_inputs(graph):
+        return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE])
+
+    old_inputs = transitive_inputs(old)
+    new_inputs = old_inputs if old is new else transitive_inputs(new)
+    plan = invalidation.plan(old_inputs, new_inputs, responsibility_rechecks=changed if proposal else ())
+    old_context = interconnectivity.build(old_inputs)
+    new_context = old_context if old is new else interconnectivity.build(new_inputs)
     contexts = interconnectivity.context_review(old_context, new_context, changed | set(plan['changedIds']))
 
     def cell(i):
@@ -98,6 +103,20 @@ def report(repo, *, paths=None, revision_range=None):
                 direct_edges.setdefault(key, []).append(side)
     relationships = [dict(changedId=target, consumerId=source, kind=kind, endpoints=sides)
                      for (target, source, kind), sides in sorted(direct_edges.items())]
+    # Namespace reads are advisory direct candidates, not transitive invalidators.
+    by_consumer = {row['id']: row for row in candidates}
+    for edge in relationships:
+        consumer = edge['consumerId']
+        if edge['kind'] != NAMESPACE_EDGE or consumer in changed:
+            continue
+        if consumer not in by_consumer:
+            by_consumer[consumer] = dict(cell(consumer), relationshipKinds=[], reasons=[])
+            candidates.append(by_consumer[consumer])
+        row = by_consumer[consumer]
+        if NAMESPACE_EDGE not in row['relationshipKinds']:
+            row['relationshipKinds'].append(NAMESPACE_EDGE)
+            row['reasons'].append('dependent:' + NAMESPACE_EDGE)
+
     # Qualification remains advisory: the selector receives both Git path endpoints
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
