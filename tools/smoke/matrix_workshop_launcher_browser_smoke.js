@@ -4,7 +4,9 @@ const os = require('os');
 const http = require('http');
 const net = require('net');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('node:url');
 const { launchChromiumOrConnect } = require('./playwright-browser');
+const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -38,6 +40,31 @@ async function waitForStatus(url, timeoutMs = 30000) {
         await new Promise((resolve) => setTimeout(resolve, 250));
     }
     throw new Error(`Timed out waiting for ${url}`);
+}
+
+async function observeCanvasFixture(browser) {
+    if (!process.env.EVEOS_DEX_CAPTURE_DIR) return;
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5 });
+    try {
+        await context.route(/^https?:\/\//, route => route.abort());
+        const page = await context.newPage();
+        const observe = await attachFileFixture(page, REPO_ROOT, 'matrix-workshop-canvas');
+        const workshop = pathToFileURL(path.join(REPO_ROOT, 'tools/workshop/MatrixBackground-V2-Upgrading.html'));
+        await page.goto(workshop.href, { waitUntil: 'load' });
+        for (const [width, height] of [[800, 600], [962, 704]]) {
+            await page.setViewportSize({ width, height });
+            await page.waitForFunction(({ width, height }) => {
+                const canvases = [...document.querySelectorAll('#matrix,#gridCanvas,#interactiveParticleCanvas,#bouncyDotsCanvas')];
+                const ratio = window.devicePixelRatio;
+                return ratio === 1.5 && canvases.length === 4 && canvases.every(canvas =>
+                    canvas.width === Math.round(width * ratio) && canvas.height === Math.round(height * ratio)
+                    && canvas.getContext('2d').getTransform().a === ratio);
+            }, { width, height }, { timeout: 10000 });
+        }
+        await observe('file-canvas-init-resize');
+    } finally {
+        await context.close();
+    }
 }
 
 (async () => {
@@ -277,6 +304,7 @@ async function waitForStatus(url, timeoutMs = 30000) {
         }
         await page.keyboard.press('Escape');
 
+        await observeCanvasFixture(browser);
         console.log('MATRIX_WORKSHOP_LAUNCHER_BROWSER_SMOKE_OK', JSON.stringify({
             placement,
             matrixState,

@@ -310,6 +310,23 @@ a value while the Instagram adapter at line 185 writes to a media property. For 
    emitted-block checks. Keep source references, runtime observations, and
    assertion-proven effects separate. Missing observations are unknown.
 
+### Reuse bounded browser observations
+
+The normal fixtures can use the existing local observation receipt path without
+adding a required gate. Run from a clean committed snapshot:
+
+~~~sh
+python -B tools/dex/qualification_capture.py matrix-workshop-canvas tools/smoke/matrix_workshop_launcher_browser_smoke.js --observe
+python -B tools/dex/dex.py freshness --file tools/workshop/matrix-workshop.runtime.resize.js --json
+~~~
+
+Matrix records which registered scripts executed during standalone canvas setup
+and resize at 1.5x. The existing browser collector sees no statement ranges
+inside AudioFlix's embedded worklet, so that fixture stays a real downmix
+assertion, not a statement receipt. Assertion sensitivity, observed statement
+execution, and evidence of necessity are separate. Do not count execution
+hits as useful or untested statements as dead. Receipts stay outside commits.
+
 ### Calibrate recovery statements
 
 ~~~sh

@@ -128,6 +128,31 @@
       "sources": ["js/modules/features/audioflix/audioflix.state.persistence.js"],
       "dependencies": []
     },
+    "matrix-workshop-canvas": {
+      "gate": "matrix",
+      "entry": "tools/smoke/matrix_workshop_launcher_browser_smoke.js",
+      "marker": "MATRIX_WORKSHOP_LAUNCHER_BROWSER_SMOKE_OK",
+      "collector": "browser",
+      "scope": "Standalone file-origin canvas initialization at 1.5x and resize, with backing stores and transforms checked; no pixel-history, native-window or non-observed branch claims",
+      "sources": ["tools/workshop/matrix-workshop.runtime.core.js", "tools/workshop/matrix-workshop.runtime.rain.js", "tools/workshop/matrix-workshop.runtime.resize.js"],
+      "dependencies": [
+        "tools/workshop/MatrixBackground-V2-Upgrading.html",
+        "tools/workshop/matrix-workshop.runtime.bouncy.js",
+        "tools/workshop/matrix-workshop.runtime.slideshow.js",
+        "tools/workshop/matrix-workshop.runtime.effects.js",
+        "tools/workshop/matrix-workshop.runtime.appearance.js",
+        "tools/workshop/matrix-workshop.runtime.window.js",
+        "tools/workshop/matrix-workshop.runtime.controls.js",
+        "tools/workshop/matrix-workshop.runtime.settings.js",
+        "tools/workshop/matrix-workshop.runtime.movement.js",
+        "js/modules/core/eveos-port-registry.js",
+        "tools/smoke/playwright-browser.js",
+        "tools/smoke/renderer_watchdog.js",
+        "tools/dex/qualification_browser_capture.cjs",
+        "tools/fixtures/storage/statement_coverage.cjs",
+        "package-lock.json"
+      ]
+    },
     "audioflix-state-recovery": {
       "gate": "audioflix-state",
       "entry": "tools/smoke/audioflix_state_recovery_smoke.js",
