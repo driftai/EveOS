@@ -422,6 +422,16 @@
       "resources": [],
       "contracts": ["Gemini selective, chunked and live context handoff"],
       "sourcePatterns": ["js/modules/gemini/", "tools/smoke/gemini_context_"]
+    },
+    {
+      "id": "optional-suites",
+      "legacyScript": "test:optional-suites",
+      "script": "test:optional-suites",
+      "category": "pure",
+      "dependsOn": [],
+      "resources": [],
+      "contracts": ["Local hygiene, World Portal and Piano Auto Player regression suites"],
+      "sourcePatterns": ["tests/eveos_local_hygiene.test.mjs", "tools/World-Book/tools/World-Portal/", "tools/Piano-Auto-Player/"]
     }
   ]
 }

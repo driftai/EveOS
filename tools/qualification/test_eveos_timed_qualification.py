@@ -27,10 +27,10 @@ class TimedQualificationTests(unittest.TestCase):
 
     def test_full_release_is_manifest_driven(self):
         gates, metadata = runner.gate_plan('verify')
-        self.assertEqual(len(gates), 41)
+        self.assertEqual(len(gates), 42)
         self.assertEqual(gates[0]['label'], 'guardrails')
         self.assertEqual(metadata['coverage']['optimizedDuplicates'], [])
-        self.assertEqual(metadata['coverage']['legacyObligations'], 41)
+        self.assertEqual(metadata['coverage']['legacyObligations'], 42)
 
     def test_nexus_is_partial_and_does_not_reinvoke_full_release(self):
         gates, _ = runner.gate_plan('nexus')
