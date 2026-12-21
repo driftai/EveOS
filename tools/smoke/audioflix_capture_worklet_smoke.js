@@ -71,14 +71,23 @@ function waitForStatus(url, timeoutMs = 30000) {
                 numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
                 processorOptions: { blockSize: BLOCK }
             });
+            const LEFT = 0.8;
+            const RIGHT = 0.4;
+            const EXPECTED_MONO = (LEFT + RIGHT) / 2;
             const blocks = [];
-            node.port.onmessage = (event) => { if (event.data?.length) blocks.push(event.data.length); };
+            node.port.onmessage = ({ data }) => {
+                if (!data?.length) return;
+                blocks.push({
+                    size: data.length,
+                    correctMix: data.every((sample) => Math.abs(sample - EXPECTED_MONO) < 1e-6)
+                });
+            };
 
-            // Constant-amplitude stereo in, so a correct (L+R)/2 downmix is verifiable.
+            // Distinct constant channels distinguish averaging from selecting either channel.
             const source = ctx.createBufferSource();
             const buffer = ctx.createBuffer(2, RATE, RATE);
-            buffer.getChannelData(0).fill(0.8);
-            buffer.getChannelData(1).fill(0.4);
+            buffer.getChannelData(0).fill(LEFT);
+            buffer.getChannelData(1).fill(RIGHT);
             source.buffer = buffer;
             source.connect(node);
             node.connect(ctx.destination);
@@ -86,12 +95,17 @@ function waitForStatus(url, timeoutMs = 30000) {
 
             await ctx.startRendering();
             await new Promise((resolve) => setTimeout(resolve, 300)); // let port messages drain
-            return { blocks: blocks.length, allFullSize: blocks.length > 0 && blocks.every((n) => n === BLOCK) };
+            return {
+                blocks: blocks.length,
+                allFullSize: blocks.length > 0 && blocks.every(({ size }) => size === BLOCK),
+                correctMix: blocks.every(({ correctMix }) => correctMix)
+            };
         });
 
         const fails = [];
         if (!result.blocks) fails.push('capture worklet emitted no PCM blocks');
         if (!result.allFullSize) fails.push('capture worklet emitted ragged blocks (expected fixed-size)');
+        if (!result.correctMix) fails.push('capture worklet did not average left and right PCM channels');
         if (fails.length) { console.error('FAIL: ' + fails.join('; ')); process.exitCode = 1; return; }
         // The file:// leg. This is the case that regressed into the main-thread ScriptProcessor:
         // the worklet must load here too, or every UI interaction is audible in the playing track.
