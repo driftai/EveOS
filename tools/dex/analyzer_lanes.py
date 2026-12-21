@@ -3,7 +3,8 @@
 COVERED: named, globbed or discovered by a package script, workflow, hook or a runner file those reach.
 MANUAL_ONLY: only documentation names it or a documented glob/discovery matches it.
 NO_RUNNER: no recognized lane and no tracked file names it. UNKNOWN: anything else.
-Text and glob matching only; nothing is executed. Not run is not proof of absent value.
+Text and glob matching only; nothing is executed. A general reference from a covered
+file is not evidence of a runner. Not run is not proof of absent value.
 """
 from collections import defaultdict
 from pathlib import PurePosixPath
@@ -173,15 +174,6 @@ def documented_lanes(snap, tracked):
 def test_runner(snap, refs, coverage):
     covered, runners, manual = coverage
     dynamic = {posixpath.dirname(path) for path in runners if DYNAMIC_RUNNER.search(snap.text.get(path, ''))}
-    pending = {p for p in snap.by_path if snap.classes[p][1] == 'test-candidate' and p not in covered}
-    while True:  # support modules named by an already covered test or runner
-        found = {p: {'referenced-by-covered:' + r for r in snap.referrers.get(p, ()) if r in covered}
-                 for p in pending}
-        found = {p: v for p, v in found.items() if v}
-        if not found:
-            break
-        covered.update(found)
-        pending -= found.keys()
     rows = {}
     for path in snap.by_path:
         if snap.classes[path][1] != 'test-candidate':

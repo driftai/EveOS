@@ -38,7 +38,7 @@ class AnalyzerEvidence(unittest.TestCase):
             'tests/a.test.js': "require('assert');\n",
             'pytests/test_x.py': 'import unittest\n',
             'tools/smoke/run.js': "const list = ['one_smoke.js'];\n",
-            'tools/smoke/one_smoke.js': "require('./one_smoke.helpers.js');\nuse(one_smoke_support);\n",
+            'tools/smoke/one_smoke.js': "require('./one_smoke.helpers.js');\n// See one_smoke_support for a separate diagnostic.\n",
             'tools/smoke/one_smoke_support.js': 'module.exports = {};\n',
             'tools/smoke/one_smoke.helpers.js': 'module.exports = {};\n',
             'orphan/test_lost.py': 'import unittest\n',
@@ -74,8 +74,10 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(state['tools/smoke/one_smoke.js'], 'COVERED')
         self.assertEqual(results['tools/smoke/one_smoke.helpers.js']['test-runner']['lanes'],
                          ['runner-list:tools/smoke/one_smoke.js'])
-        self.assertEqual(results['tools/smoke/one_smoke_support.js']['test-runner']['lanes'],
-                         ['referenced-by-covered:tools/smoke/one_smoke.js'])
+        self.assertEqual(state['tools/smoke/one_smoke_support.js'], 'UNKNOWN')
+        self.assertEqual(results['tools/smoke/one_smoke_support.js']['test-runner']['lanes'], [])
+        self.assertEqual(results['tools/smoke/one_smoke_support.js']['references']['sample'],
+                         ['tools/smoke/one_smoke.js'])
         self.assertEqual(state['orphan/test_lost.py'], 'NO_RUNNER')
         self.assertEqual(state['manual/test_doc.py'], 'MANUAL_ONLY')
         self.assertEqual(state['other/x.test.js'], 'UNKNOWN')

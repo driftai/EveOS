@@ -40,6 +40,8 @@ SHA256` on exact path and revision). Add `--analyzer-evidence` to
 `advisory-cell` or `find-capability` to show the same results for the cells
 returned. All of it is advisory: no scores, no gate, no retirement, and
 UNKNOWN is a legitimate result. Not proven alive is not proven dead.
+A generic reference from a covered file remains reference evidence; it does
+not establish that a registered lane runs the referenced file.
 
 Retained duplicate decisions live in committed `duplicate_reviews.json`, not
 analyzer code. Constellation's retained fallback appears on both raw peers. Bulk
