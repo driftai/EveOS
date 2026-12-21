@@ -22,11 +22,6 @@ _window_pid_cache = 0
 _window_profile_cache = ""
 
 
-def _normalize_mode(value) -> str:
-    mode = str(value or "").strip().lower()
-    return mode if mode in _ALLOWED else _DEFAULT
-
-
 def _normalize_engine_url(page_url: str) -> str:
     parsed = urlsplit(str(page_url or _DEFAULT_ENGINE_URL))
     path = _ENGINE_PATH if parsed.path == _LEGACY_ENGINE_PATH else parsed.path

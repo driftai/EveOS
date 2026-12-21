@@ -69,21 +69,6 @@ def _build_folder_maps(tree):
     return nodes, by_id, children
 
 
-def _folder_paths(tree):
-    _nodes, by_id, _children = _build_folder_maps(tree)
-    paths = {}
-    for folder_id, node in by_id.items():
-        parts = []
-        cursor = node
-        guard = 0
-        while cursor and guard < 64:
-            parts.insert(0, _summary_text(cursor.get("name"), "Folder"))
-            cursor = by_id.get(_summary_text(cursor.get("parentId")))
-            guard += 1
-        paths[folder_id] = " / ".join(parts)
-    return paths
-
-
 def _card_order_index(config, workspace, category):
     order = ((config or {}).get("categoryOrderByWorkspace") or {}).get(_summary_text(workspace, "main"))
     if not isinstance(order, list):
