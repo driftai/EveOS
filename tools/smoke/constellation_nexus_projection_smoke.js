@@ -249,33 +249,60 @@ async function runSmoke(page) {
     throw new Error('Derived scope projection should only include the selected bookmark set: ' + JSON.stringify(derivedScope));
   }
 
-  const fallback = await page.evaluate(async () => {
-    const map = window.EveConstellationMap;
-    const original = map.getNexusGraphProjection;
-    let requests = 0;
-    map.getNexusGraphProjection = async () => {
-      requests += 1;
-      throw new Error('Intentional projection outage for fallback contract');
-    };
-    try {
-      await map.openMap({ scope: 'folder', workspaceId: 'main', categoryName: 'Alpha', folderId: 'alpha-folder', folderLabel: 'Research' });
-      const { nodes, scope } = map._shared.state;
-      return {
-        requests,
-        scope: scope?.scope,
-        projectedNodes: nodes.filter((node) => node.data?.nexusId).length,
-        hasSelectedFolder: nodes.some((node) => node.kind === 'folder' && node.data?.folderId === 'alpha-folder'),
-        hasNestedBookmark: nodes.some((node) => node.label === 'Alpha Nested Bookmark'),
-        hasOutsideBookmark: nodes.some((node) => node.label === 'Alpha Root Bookmark')
+  async function checkRawFallback(kind) {
+    const fallback = await page.evaluate(async (kind) => {
+      const map = window.EveConstellationMap;
+      const original = map.getNexusGraphProjection;
+      const folder = { scope: 'folder', workspaceId: 'main', categoryName: 'Alpha', folderId: 'alpha-folder', folderLabel: 'Research' };
+      let requests = 0;
+      let renderFailures = 0;
+      const projection = kind === 'sync-render-failure' ? { ...await original(folder) } : null;
+      if (projection) {
+        const rootId = projection.preferredRootIds?.[0];
+        const root = projection.nodes.find((node) => node.id === rootId);
+        if (!root) throw new Error('Missing fixture projection root');
+        const edges = projection.edges;
+        const childId = edges.find((edge) => edge.source === rootId)?.target;
+        if (!childId) throw new Error('Missing fixture projection child');
+        projection.nodes = projection.nodes.map((node) => node.id === childId
+          ? { ...node, get library() {
+              if (!map._shared.state.nodes.some((entry) => entry.data?.nexusId === rootId)) {
+                throw new Error('Fixture did not reach a partially rendered projection');
+              }
+              renderFailures += 1;
+              throw new Error('Intentional synchronous projection rendering failure');
+            } }
+          : node);
+      }
+      map.getNexusGraphProjection = () => {
+        requests += 1;
+        return projection || Promise.reject(new Error('Intentional projection outage for fallback contract'));
       };
-    } finally {
-      map.getNexusGraphProjection = original;
+      try {
+        await map.openMap(folder);
+        const { nodes, scope } = map._shared.state;
+        return {
+          requests, renderFailures, scope: scope?.scope,
+          projectedNodes: nodes.filter((node) => node.data?.nexusId).length,
+          hasSelectedFolder: nodes.some((node) => node.kind === 'folder' && node.data?.folderId === 'alpha-folder'),
+          hasNestedBookmark: nodes.some((node) => node.label === 'Alpha Nested Bookmark'),
+          hasOutsideBookmark: nodes.some((node) => node.label === 'Alpha Root Bookmark')
+        };
+      } finally {
+        map.getNexusGraphProjection = original;
+      }
+    }, kind);
+    if (fallback.requests !== 1 || fallback.renderFailures !== Number(kind === 'sync-render-failure')
+        || fallback.scope !== 'folder' || fallback.projectedNodes || !fallback.hasSelectedFolder
+        || !fallback.hasNestedBookmark || fallback.hasOutsideBookmark) {
+      throw new Error('Raw graph did not preserve the selected folder after ' + kind + ': ' + JSON.stringify(fallback));
     }
-  });
-  if (fallback.requests !== 1 || fallback.scope !== 'folder' || fallback.projectedNodes
-      || !fallback.hasSelectedFolder || !fallback.hasNestedBookmark || fallback.hasOutsideBookmark) {
-    throw new Error('Raw graph did not preserve the selected folder after projection failure: ' + JSON.stringify(fallback));
+    return fallback;
   }
+  const fallback = {
+    rejectedLoad: await checkRawFallback('rejected-load'),
+    syncRenderFailure: await checkRawFallback('sync-render-failure')
+  };
 
   return {
     allScope: result,

@@ -357,24 +357,24 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                     : null));
         if (!projectionLoader) return false;
 
-        let projection = null;
-        try {
-            projection = projectionLoader(scope);
-        } catch (error) {
-            console.warn('[ConstellationMap] Nexus projection load failed, falling back to raw graph:', error);
+        function fallback(error) {
+            console.warn('[ConstellationMap] Nexus projection failed, falling back to raw graph:', error);
             return false;
         }
-        if (projection && typeof projection.then === 'function') {
-            return projection
-                .then(function (resolvedProjection) {
-                    return buildGraphDataFromProjection(resolvedProjection, scope, scopedLinks, context, centerX, centerY, width, height);
-                })
-                .catch(function (error) {
-                    console.warn('[ConstellationMap] Nexus projection load failed, falling back to raw graph:', error);
-                    return false;
-                });
+        function render(projection) {
+            return buildGraphDataFromProjection(projection, scope, scopedLinks, context, centerX, centerY, width, height);
         }
-        return buildGraphDataFromProjection(projection, scope, scopedLinks, context, centerX, centerY, width, height);
+
+        try {
+            const projection = projectionLoader(scope);
+            if (projection && typeof projection.then === 'function') {
+                return Promise.resolve(projection).then(render).catch(fallback);
+            }
+            return render(projection);
+        } catch (error) {
+            // Let the caller restart the graph build, clearing partial nodes and edges.
+            return Promise.resolve(fallback(error));
+        }
     }
 
     const graphProjection = ns._graphProjection = ns._graphProjection || {};
