@@ -1,43 +1,24 @@
-import json
 import time
 from server_modules.eve_state_store_detached import FIELD as DETACHED, validate_detached
 
 from server_modules.eve_state_store_layers_folders import (
-    _build_folder_tree_maps,
-    _collect_descendant_folder_ids,
-    _extract_folder_subtree,
     _normalize_bookmark_folders,
-    _replace_folder_subtree,
 )
 from server_modules.eve_state_store_layers_knowledge import (
-    _filter_knowledge_state,
     _normalize_knowledge_state,
-    _replace_knowledge_contexts,
 )
 from server_modules.eve_state_store_layers_pins import (
     _normalize_quick_pins,
-    _pin_matches_card_scope,
-    _pin_matches_folder_subtree,
-    _pin_target_context,
 )
 from server_modules.eve_state_store_layers_shared import (
     FORMAT_VERSION,
-    VALID_LAYER_SCOPES,
     _build_workspaces,
-    _categories_scope_workspace,
     _clone_workspace_node,
-    _connection_category_name,
-    _connection_entry_id,
     _dedupe_links,
     _find_workspace_node,
-    _merge_entries,
     _normalize_categories,
     _normalize_connections,
     _normalize_link_record,
-    _parse_scoped_category_key,
-    _scoped_key,
-    _to_number,
-    _workspace_config_entries,
 )
 
 def _normalize_state_payload(state):
