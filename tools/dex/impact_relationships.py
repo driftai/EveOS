@@ -1,6 +1,7 @@
 """Written load and source-value leads for impact, not shared assessment evidence."""
 from collections import defaultdict
 from pathlib import PurePosixPath
+import posixpath
 import re
 
 from asset_discovery import resolve_asset
@@ -14,6 +15,32 @@ SOURCE_READ = re.compile(r'(?m)^\s*(?://[^\n]*\n|\*[^\n]*\n)|\bwindow\.([A-Za-z_
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
+class PageScriptSources(ScriptSources):
+    """Resolve ordinary relative src paths without relaxing manifest authority."""
+
+    def __init__(self, page, text):
+        self.page = page
+        super().__init__(text.splitlines())
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'script' and len(attrs) == 1 and attrs[0][0] == 'src':
+            value = attrs[0][1] or ''
+            raw = value.split('?', 1)[0]
+            if raw.startswith(('./', '../')) and re.fullmatch(r'[A-Za-z0-9_./-]+', raw):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(self.page), raw))
+                if target.startswith(('../', '/')) or target in ('..', '.'):
+                    self.unsupported = True
+                else:
+                    # Root-relative for resolve_asset, but represented as a
+                    # canonical repository path for the existing HTML parser.
+                    start = len(self.sources)
+                    super().handle_starttag(tag, [('src', target)])
+                    self.sources[start:] = [
+                        ('/' + p if p == target else p, valid) for p, valid in self.sources[start:]]
+                    return
+        super().handle_starttag(tag, attrs)
+
+
 class RelationshipInputs:
     def __init__(self):
         self.pages = {}
@@ -25,7 +52,8 @@ class RelationshipInputs:
         path = entry.path
         suffix = PurePosixPath(path).suffix.lower()
         if suffix == '.html':
-            self.pages[path] = ScriptSources(text.splitlines()).sources
+            self.pages[path] = (ScriptSources(text.splitlines()) if path == ENTRY_PAGE
+                                else PageScriptSources(path, text)).sources
         if path.startswith(CHUNK_LOADER.removesuffix('.js') + '.') or path in (
                 CHUNK_LOADER, ASSET_OWNER):
             self.manifest[path] = text.splitlines()

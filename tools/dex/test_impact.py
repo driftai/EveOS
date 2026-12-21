@@ -106,6 +106,30 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['gateInputPaths'], [processor, loader])
         self.assertIn('audioflix-playback', [g['label'] for g in result['gates']])
 
+    def test_standalone_audioflix_page_relative_script_load(self):
+        from impact_relationships import PageScriptSources
+
+        feature = 'js/modules/features/audioflix/'
+        processor = feature + 'audioflix.capture.processor.src.js'
+        page = 'tools/audioflix/spotify-engine.html'
+        doc = ('<script src="../../' + processor + '?v=0123456789ab"></script>'
+               '<template><script src="../../js/helper.js"></script></template>')
+        for name, source in ((page, doc), (processor, 'window.audioCaptureFixture = true;')):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=[processor, 'js/helper.js'])
+        pages = {row['path']:row for row in result['affectedCells']}
+        self.assertIn('html-script-candidate', pages[page]['relationshipKinds'])
+        changed = {row['path']:row['id'] for row in result['changedCells']}
+        self.assertNotIn(changed['js/helper.js'],
+                         {edge['changedId'] for edge in result['directRelationships']
+                          if edge['kind'] == 'html-script-candidate'})
+        self.assertFalse(any(valid for _, valid in PageScriptSources(page, '<base href="/other/">' + doc).sources))
+        self.assertFalse(any(valid for _, valid in PageScriptSources(
+            page, '<script src="../../../outside.js"></script>').sources))
+
     def test_rejects_invalid_path_and_range(self):
         with self.assertRaisesRegex(ValueError, 'repository-relative'):
             impact.report(self.repo, paths=['../elsewhere'])

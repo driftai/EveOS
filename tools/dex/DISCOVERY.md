@@ -294,6 +294,22 @@ describes the immediate use of the result. For example, Spotify's helper at line
 a value while the Instagram adapter at line 185 writes to a media property. For the input
 `"bad"` their expressions yield a fallback of one and NaN respectively, before the setter.
 
+### Assess a capture cohort
+
+1. Use the committed snapshot and run impact on the processor. Check the declared
+   HTML and manifest loads separately from code that actually reads the source.
+   For AudioFlix, both EveOS and the standalone Spotify engine load the processor;
+   the latter uses a relative path. A shared entry page does not prove co-execution.
+2. Compare the candidate list with exact source references. Keep a positive control
+   (the relative Spotify load) and negative controls (notes, inert tags, and paths
+   outside the checkout). Fix a missed relationship in the existing analyzer,
+   rather than manually registering a path.
+3. Run the smallest applicable existing behavior check. The provider capture
+   resilience smoke checks isolated capture-control behavior; it does not prove
+   audio-thread PCM correctness. The browser worklet smoke owns the protocol and
+   emitted-block checks. Keep source references, runtime observations, and
+   assertion-proven effects separate. Missing observations are unknown.
+
 ### Calibrate recovery statements
 
 ~~~sh
