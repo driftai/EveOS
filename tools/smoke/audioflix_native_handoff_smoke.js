@@ -98,6 +98,62 @@ async function assertWorkletStartup() {
     await retry.graph.setFrameTap(null);
 }
 
+async function assertPlaybackStartupOwnership() {
+    let playCalls = 0;
+    let captureStops = 0;
+    let captureStart = async () => true;
+    let routeStart = async () => '';
+    const plays = [];
+    class Audio {
+        addEventListener() {}
+        play() { playCalls++; this.paused = false; return Promise.resolve(); }
+        pause() { this.paused = true; }
+    }
+    const window = {
+        dispatchEvent() {},
+        EveAudioflixState: { normalizeVolume: () => 1, recordPlay: item => plays.push(item.title) },
+        EveAudioflixNative: { shouldSuppressBrowserPlayback: () => true },
+        EveAudioflixAudioNative: { createController: () => ({ stopNativePlayback: async () => {} }) },
+        EveAudioflixAudioOutput: { createController: () => ({ routeBrowserStream: () => routeStart() }) },
+        EveAudioflixAudioCapture: { createController: () => ({
+            start: () => captureStart(), stop: async () => { captureStops++; }
+        }) },
+        EveAudioflixAudioLayers: { createController: () => ({ stopAll: () => [], stopItemLayers: () => [] }) },
+        EveAudioflixLocalPlayback: { clearMediaSource: player => { player.src = ''; } }
+    };
+    vm.runInNewContext(fs.readFileSync(AUDIO, 'utf8'), { window, Audio, CustomEvent: class {}, console });
+    const playback = window.EveAudioflixAudio;
+    const item = title => ({ id: 'same-track', title, type: 'music', url: 'fixture.mp3' });
+    function delay() {
+        let ready, finish;
+        const started = new Promise(resolve => { ready = resolve; });
+        const pending = new Promise(resolve => { finish = resolve; });
+        return { started, finish, wait: () => { ready(); return pending; } };
+    }
+
+    const route = delay();
+    routeStart = route.wait;
+    const stopped = playback.playItem(item('stopped'));
+    await route.started;
+    await playback.stopAll();
+    route.finish('');
+    assert(await stopped === false && playCalls === 0 && plays.length === 0,
+        'Stop during output selection cannot let a retired request play');
+
+    routeStart = async () => '';
+    const warm = delay();
+    captureStart = warm.wait;
+    const superseded = playback.playItem(item('superseded'));
+    await warm.started;
+    captureStart = async () => true;
+    assert(await playback.playItem(item('replayed')) === true, 'replacement using the same track ID plays');
+    const stopsBeforeLateReply = captureStops;
+    warm.finish(false);
+    assert(await superseded === false && playCalls === 1 && plays.join(',') === 'replayed'
+        && captureStops === stopsBeforeLateReply && playback.getPlaybackState().item.title === 'replayed',
+        'a late device reply cannot stop or play the replacement track');
+}
+
 (async function main() {
     const player = { paused: false };
     const controller = window.EveAudioflixAudioCapture.createController({
@@ -201,5 +257,6 @@ async function assertWorkletStartup() {
         'stop during a successful warm must not reactivate capture or mute speakers');
 
     await assertWorkletStartup();
+    await assertPlaybackStartupOwnership();
     console.log('AUDIOFLIX_NATIVE_HANDOFF_SMOKE_OK');
 })().catch((error) => { console.error(error); process.exit(1); });

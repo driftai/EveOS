@@ -3,7 +3,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     'use strict';
     const ns = window.EveAudioflixAudio;
     if (ns.ready) return;
-
     let audio = null;
     let waveformController = null;
     let currentItem = null;
@@ -16,7 +15,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     let nativeFallbackNoticeShown = false;
     let activeStreamVolume = 1.0;
     let urlPlayback = null, resumeMusicCapture = false;
-
+    let playbackRequest = 0;
     async function getDecodedBuffer(url) { return window.EveAudioflixAudioCodec.getDecodedBuffer(url, () => waveformController?.getContext?.()); }
     function encodeBufferToBase64(audioBuffer, startAt = 0) { return window.EveAudioflixAudioCodec.encodeBufferToBase64(audioBuffer, startAt); }
     function state() { return window.EveAudioflixState?.ensure?.() || {}; }
@@ -68,7 +67,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             native: false
         };
     }
-
     function ensureAudio() {
         if (audio) return audio;
         audio = new Audio();
@@ -127,7 +125,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     let activeBrowserRouteLabel = '';
     const musicCapture = window.EveAudioflixAudioCapture?.createController?.(
         { getWaveform: () => waveformController, getPlayer: () => audio, getVolume: () => activeStreamVolume }) || null;
-
     async function playUrlItem(item, playOptions = {}) {
         if (!urlPlayback?.canHandle?.(item)) throw new Error('This linked track needs the EveOS resolver server.');
         await musicCapture?.stop?.().catch(() => false);
@@ -141,7 +138,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         window.EveAudioflixState?.recordPlay?.(item);
         return true;
     }
-
     async function preparePlaybackItem(item) {
         let prepared;
         try {
@@ -162,6 +158,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     }
 
     async function openInternalView(item) {
+        playbackRequest++;
         const prior = getPlaybackState();
         const sameItem = String(prior?.item?.id || '') === String(item?.id || '');
         resumeMusicCapture = false; const prepared = await preparePlaybackItem(item);
@@ -181,6 +178,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         return opened;
     }
     async function playItem(item) {
+        const request = ++playbackRequest;
         // Resume protected provider controllers before async work consumes the click gesture.
         if (urlPlayback?.isActive?.()
             && urlPlayback.matches(item)
@@ -193,14 +191,12 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         resumeMusicCapture = false; const prepared = await preparePlaybackItem(item);
         const requestedItem = prepared?.item || (item && typeof item === 'object' ? { ...item } : {});
         if (!requestedItem.url) throw new Error(requestedItem.sourceIsLocal ? 'This Spotify local file has no linked file in EveOS yet.' : 'Audioflix item is missing a URL.');
-
         const needsResolution = window.EveAudioflixAudioSource?.needsResolution?.(requestedItem.url);
         if (urlPlayback?.shouldPreferBrowser?.(requestedItem) && !needsResolution) {
             // Provider page URLs are not media streams. Never fall through to the generic
             // <audio> path just because the native bridge happens to be online.
             return await playUrlItem(requestedItem);
         }
-
         if (activeNativeMode && activeNativeBuffer && nativePausedAt > 0
             && currentItem?.id === requestedItem.id
             && window.EveAudioflixNative?.shouldSuppressBrowserPlayback?.()) {
@@ -210,7 +206,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             dispatch('eve:audioflix-playback', { status: lastStatus, item: currentItem, native: true });
             return true;
         }
-
         await stopNativePlayback(false);
         let safeItem = requestedItem;
         if (needsResolution) {
@@ -227,7 +222,6 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
                 }
             }
         }
-
         const resolvedProvider = window.EveAudioflixUrlProviders?.providerFor?.(safeItem.url);
         if (resolvedProvider && resolvedProvider !== 'direct'
             && urlPlayback?.shouldPreferBrowser?.(safeItem)) {
@@ -270,6 +264,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             }
         }
 
+        if (request !== playbackRequest) return false;
         const player = ensureAudio();
         waveformController?.attachPlayer?.(player);
         player.volume = activeStreamVolume = (window.EveAudioflixOutputPort?.effective?.(safeItem.volume)
@@ -277,19 +272,24 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         window.EveAudioflixLocalPlayback?.setMediaSource?.(player, safeItem.url) || (player.src = safeItem.url);
         currentItem = safeItem;
         const directRoute = await routeBrowserStream(safeItem) || '';
+        if (request !== playbackRequest) return false;
         const nativeMusic = safeItem.type === 'music' && !directRoute && (window.EveAudioflixNative?.shouldSuppressBrowserPlayback?.()
                 || (window.EveAudioflixPlaybackPolicy?.policyOf?.(safeItem)?.outputMode === 'custom' && window.EveAudioflixPlaybackPolicy.policyOf(safeItem).outputKind === 'native'))
             && await musicCapture?.start(player, safeItem.id, window.EveAudioflixPlaybackPolicy?.policyOf?.(safeItem));
+        if (request !== playbackRequest) return false;
         if (!nativeMusic) await musicCapture?.stop?.().catch(() => false);
+        if (request !== playbackRequest) return false;
         activeBrowserRouteLabel = nativeMusic ? (state().nativeOutputLabel || 'native route') : directRoute;
         try {
             await player.play();
         } catch (error) {
+            if (request !== playbackRequest) return false;
             if (!/^https?:\/\//i.test(safeItem.url || '')) throw error;
             player.pause();
             window.EveAudioflixLocalPlayback?.clearMediaSource?.(player);
             return await playUrlItem(safeItem);
         }
+        if (request !== playbackRequest) return false;
         window.EveAudioflixState?.recordPlay?.(safeItem);
         return true;
     }
@@ -326,6 +326,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         const pending = [...layerController.stopItemLayers(itemId), window.EveAudioflixNative?.stopStream?.({ allDevices: true, itemId: String(itemId || '') })];
         const currentId = String(currentItem?.id || currentItem?.url || '');
         if (currentId && currentId === String(itemId || '') && !(preserveProvider && urlPlayback?.isActive?.() && urlPlayback?.matches?.(itemId))) {
+            playbackRequest++;
             const stoppedItem = currentItem;
             await musicCapture?.stop?.().catch(() => false);
             await urlPlayback?.stop?.().catch?.(() => {});
@@ -344,6 +345,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         return true;
     }
     async function stopAll() {
+        playbackRequest++;
         const stoppedItem = currentItem;
         const pending = layerController.stopAll();
         waveformController?.stop?.();
@@ -416,13 +418,11 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
         layerController.updateVolume(itemId, safeVolume, options);
     }
     window.addEventListener?.('eve:audioflix-output-volume', () => currentItem && updateItemVolume(currentItem.id ?? currentItem.url, currentItem.volume ?? 1));
-
     function attachWaveform(targetCanvas) {
         waveformController?.attach?.(targetCanvas);
         const internalPlayer = urlPlayback?.getAudioElement?.();
         if (targetCanvas && internalPlayer?._eveAudioflixWaveformSafe) waveformController?.attachPlayer?.(internalPlayer);
     }
-
     Object.assign(ns, {
         ready: true, playItem, openInternalView, pause, resume, seek, selectOutput, listOutputs, setOutputById, unlockDeviceLabels,
         playTestSignal, applySink, attachWaveform, browserOutputStatus, resolvePlaybackSink, routeBrowserStream,
