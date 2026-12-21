@@ -89,6 +89,30 @@
    "from": "tools/windows/start-server.browse.bat",
    "path": "tools/batch/start-server.browse.bat",
    "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "b065a1c98a50915c14d89940d4bec6c4b89d01d9",
+   "from": "js/modules/features/audioflix/audioflix-capture-processor.js",
+   "path": "js/modules/features/audioflix/audioflix.capture.processor.src.js",
+   "reason": "same AudioWorklet processor (registers audioflix-capture-processor), now carried as source text so file:// pages can load it; the commit gives it one home"
+  },
+  {
+   "commit": "e4f5707474ad46d2dd36b39dff27d662996f92e2",
+   "from": "extension/sidepanel.css",
+   "path": "extension/hub.css",
+   "reason": "same Extension Hub UI moved from the side panel into the popup (e4f57074); only header padding changed"
+  },
+  {
+   "commit": "e4f5707474ad46d2dd36b39dff27d662996f92e2",
+   "from": "extension/sidepanel.html",
+   "path": "extension/hub.html",
+   "reason": "same Extension Hub page, retitled EveOS Bridge Tools and pointed at hub.css/hub.js; popup.js now loads it"
+  },
+  {
+   "commit": "e4f5707474ad46d2dd36b39dff27d662996f92e2",
+   "from": "extension/sidepanel.js",
+   "path": "extension/hub.js",
+   "reason": "same hub controller; error label renamed and one popup navigation line added"
   }
  ],
  "derivedFrom": [],
