@@ -251,9 +251,13 @@ async function runTabMovePartialCardPhase(page) {
     if (!targetAlpha || !targetAlpha.nodeIds.includes('folder-x')) {
         throw new Error('[tab-move] Destination card missing the transferred folder X. ' + JSON.stringify(after));
     }
-    const xLinks = after.links.filter((l) => l.folderId === 'folder-x');
-    if (xLinks.length !== 2 || xLinks.some((l) => l.workspace !== 'other' || l.category !== 'Alpha')) {
-        throw new Error('[tab-move] Folder X bookmarks did not follow to other/Alpha. ' + JSON.stringify(after));
+    const expectedIds = ['m-x-1', 'm-x-2'];
+    const xLinks = after.links.filter((link) => link.folderId === 'folder-x' || expectedIds.includes(link.id));
+    if (xLinks.length !== expectedIds.length || !expectedIds.every((id) => xLinks.some((link) => link.id === id))) {
+        throw new Error('[tab-move] Each selected bookmark must survive exactly once. ' + JSON.stringify(after));
+    }
+    if (xLinks.some((link) => link.workspace !== 'other' || link.category !== 'Alpha' || link.folderId !== 'folder-x')) {
+        throw new Error('[tab-move] Selected bookmarks must stay in the transferred folder in other/Alpha. ' + JSON.stringify(after));
     }
     const yLink = after.links.find((l) => l.id === 'm-y-1');
     if (!yLink || yLink.workspace !== 'main' || yLink.category !== 'Alpha' || yLink.folderId !== 'folder-y') {
