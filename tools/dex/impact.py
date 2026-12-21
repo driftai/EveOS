@@ -126,13 +126,32 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
                                      if set(row['relationshipKinds']) - DECLARATION_EDGES})
-    return dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
+    result = dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
                 mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
                 directRelationships=relationships, contextReview=contexts,
                 gateInputPaths=gate_inputs, gateRules='CURRENT_TOOLING', gates=select_gates(gate_inputs, base),
                 testDiscovery=test_discovery(repo, head, new, requested),
                 qualification='NOT_QUALIFIED', completeness='UNPROVEN')
+    if old is not new:
+        removed = {node['path'] for node in old_nodes.values()
+                   if node['category'] == 'source-candidate' and node['path'] in requested}
+        removed.difference_update(node['path'] for node in new_nodes.values())
+        if removed:
+            result['priorTestDiscovery'] = dict(test_discovery(repo, base, old, removed), revision=base)
+    return result
+
+
+def render_test_discovery(discovery, title):
+    tests = discovery['tests']
+    print(f"{title}: {discovery['state']} (current coverage not verified)")
+    for row in tests[:5]:
+        basis = sorted({item['basis'] + ('/' + item['reviewState'] if 'reviewState' in item else '')
+                        for item in row['evidence']})
+        scripts = ', '.join(row['registeredScripts']) or 'no direct npm registration found'
+        print(f"  Test lead: {row['path']} | {scripts} | {', '.join(basis)}")
+    if len(tests) > 5:
+        print(f"  {len(tests) - 5} more test links (see --json)")
 
 
 def cli(args):
@@ -153,15 +172,8 @@ def cli(args):
     for row in result['affectedCells']:
         print(f"  Review:  {row['id']}  {row['path']}  {', '.join(row['reasons'])}")
     print(f"Context review: {len(result['contextReview']['reviewContexts'])} candidate contexts")
-    discovery = result['testDiscovery']
-    tests = discovery['tests']
-    print(f"Test discovery: {discovery['state']} (current coverage not verified)")
-    for row in tests[:5]:
-        basis = sorted({item['basis'] + ('/' + item['reviewState'] if 'reviewState' in item else '')
-                        for item in row['evidence']})
-        scripts = ', '.join(row['registeredScripts']) or 'no direct npm registration found'
-        print(f"  Test lead: {row['path']} | {scripts} | {', '.join(basis)}")
-    if len(tests) > 5:
-        print(f"  {len(tests) - 5} more test links (see --json)")
+    render_test_discovery(result['testDiscovery'], 'Test discovery')
+    if prior := result.get('priorTestDiscovery'):
+        render_test_discovery(prior, f"Prior test discovery at {prior['revision'][:12]} (historical links only)")
     for gate in result['gates']:
         print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")

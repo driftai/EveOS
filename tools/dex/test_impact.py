@@ -92,6 +92,28 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['affectedCells'][0]['path'], 'js/app.js')
         self.assertEqual(result['directRelationships'][0]['endpoints'], ['before'])
 
+    def test_range_keeps_old_test_links_separate_when_a_source_disappears(self):
+        fixture = 'tools/smoke/helper_smoke.js'
+        test = self.repo / fixture
+        test.parent.mkdir(parents=True)
+        test.write_text("require('../../js/helper.js');\n", encoding='utf-8')
+        (self.repo / 'package.json').write_text(json.dumps({'scripts': {
+            'smoke:helper': f'node {fixture}'
+        }}), encoding='utf-8')
+        before = self.commit()
+        git(self.repo, 'rm', 'js/helper.js', fixture, 'package.json')
+        after = self.commit()
+        result = impact.report(self.repo, revision_range=f'{before}..{after}')
+        self.assertEqual(result['testDiscovery']['state'], 'UNKNOWN')
+        prior = result['priorTestDiscovery']
+        self.assertEqual(prior['revision'], before)
+        self.assertEqual(prior['currentCoverage'], 'NOT_VERIFIED')
+        row, = prior['tests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredScripts'], ['smoke:helper'])
+        self.assertEqual(row['evidence'][0]['subjects'], ['js/helper.js'])
+        self.assertNotIn('priorTestDiscovery', impact.report(self.repo, paths=['js/helper.js'], ref=before))
+
     def test_audioflix_source_value_and_manifest_ignore_notes(self):
         from manifest_observations import ASSET_ASSEMBLY, CHUNK_ASSEMBLY, CHUNK_START
 

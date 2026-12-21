@@ -238,7 +238,10 @@ input continuity), registered fixture scopes and static candidates. An explicit 
 makes a test runnable through that lane, not verified for the requested behavior. Literal
 capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke
 may load the entire application; tests are not linked just because they use the same page. With
-no specific relationship the result stays UNKNOWN. Test leads do not change the selected gates.
+no specific relationship the result stays UNKNOWN. For removed source paths (including old
+paths in a move), range queries also report `priorTestDiscovery` at the base revision. Its test
+paths and npm registrations describe that snapshot only, not what can run at the head.
+Neither set of test leads changes the selected gates.
 Impact follows written script loads and candidate code references,
 but not path mentions in documentation or DEX bookkeeping. Reaching a shared
 page or manifest through one script does not make every page consumer affected.
