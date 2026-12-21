@@ -243,7 +243,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             return children.slice().sort(function (left, right) {
                 const leftKind = getProjectionMapKind(left);
                 const rightKind = getProjectionMapKind(right);
-                return (order[leftKind] || 99) - (order[rightKind] || 99)
+                return (order[leftKind] ?? 99) - (order[rightKind] ?? 99)
                     || text(left?.label, '').localeCompare(text(right?.label, ''));
             });
         }

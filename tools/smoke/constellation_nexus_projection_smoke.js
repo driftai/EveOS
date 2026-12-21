@@ -132,6 +132,10 @@ async function runSmoke(page) {
     const graphStats = window.EveConstellationMap._coreDebugGraph.__debugGetGraphStats();
     const projectionStats = await window.EveConstellationMap._coreDebugGraph.__debugGetNexusProjectionStats({ scope: 'all' });
     const nestedFolderNode = state.nodes.find((node) => node.kind === 'folder' && String(node.data?.folderId || '') === 'alpha-sub');
+    const mainWorkspace = state.nodes.find((node) => node.kind === 'workspace' && node.data?.workspaceId === 'main');
+    const mainChildren = mainWorkspace ? state.nodes.filter((node) => node.data?.anchorNodeId === mainWorkspace.id) : [];
+    const childTabIndex = mainChildren.findIndex((node) => node.kind === 'workspace' && node.data?.workspaceId === 'child');
+    const alphaCardIndex = mainChildren.findIndex((node) => node.kind === 'category' && node.data?.categoryName === 'Alpha');
 
     return {
       graphStats,
@@ -140,6 +144,8 @@ async function runSmoke(page) {
       hasProjectedFolderNode: state.nodes.some((node) => node.kind === 'folder' && !!node.data?.nexusId),
       hasProjectedWorkspaceNode: state.nodes.some((node) => node.kind === 'workspace' && !!node.data?.nexusId),
       hasProjectedCategoryNode: state.nodes.some((node) => node.kind === 'category' && !!node.data?.nexusId),
+      childTabIndex,
+      alphaCardIndex,
       nestedFolderAnchor: nestedFolderNode?.data?.anchorNodeId || '',
       nestedFolderSourceType: nestedFolderNode?.data?.sourceType || ''
     };
@@ -150,6 +156,12 @@ async function runSmoke(page) {
   }
   if (!result.hasProjectedWorkspaceNode || !result.hasProjectedCategoryNode || !result.hasProjectedFolderNode) {
     throw new Error('Expected projected workspace/category/folder nodes are missing: ' + JSON.stringify(result));
+  }
+  if (result.childTabIndex < 0 || result.alphaCardIndex < 0 || result.childTabIndex >= result.alphaCardIndex) {
+    throw new Error('Mixed workspace children must place tabs before cards: ' + JSON.stringify({
+      childTabIndex: result.childTabIndex,
+      alphaCardIndex: result.alphaCardIndex
+    }));
   }
   if (String(result.nestedFolderAnchor || '') !== 'folder_main_Alpha_alpha-folder') {
     throw new Error('Nested folder did not attach to its parent folder: ' + JSON.stringify(result));
