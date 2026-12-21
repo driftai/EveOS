@@ -1,0 +1,97 @@
+{
+ "continues": [
+  {
+   "commit": "0152408ea5ba7ffdbe00e996cbfb36e7f85b0af6",
+   "from": "start-camofox-bridge.bat",
+   "path": "tools/batch/start-camofox-bridge.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "0152408ea5ba7ffdbe00e996cbfb36e7f85b0af6",
+   "from": "start-lightpanda-bridge.bat",
+   "path": "tools/batch/start-lightpanda-bridge.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "0152408ea5ba7ffdbe00e996cbfb36e7f85b0af6",
+   "from": "start-popup-bridge.bat",
+   "path": "tools/batch/start-popup-bridge.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "0152408ea5ba7ffdbe00e996cbfb36e7f85b0af6",
+   "from": "start-wikimedia-bridge.bat",
+   "path": "tools/batch/start-wikimedia-bridge.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "from": "camofox-bridge.py",
+   "path": "server/bridges/camofox-bridge.py",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "from": "lightpanda-bridge.py",
+   "path": "server/bridges/lightpanda-bridge.py",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "from": "popup-bridge.py",
+   "path": "server/bridges/popup-bridge.py",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "from": "wikimedia-bridge.py",
+   "path": "server/bridges/wikimedia-bridge.py",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "257bfc38d278c29668c03e2b81b21cc246bf60fd",
+   "from": "python-server.py",
+   "path": "server/python-server.py",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "tools/windows/eveos-ports.bat",
+   "path": "tools/batch/eveos-ports.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "server/server-menu.bat",
+   "path": "tools/batch/server-menu.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "server/start-eveos-port.bat",
+   "path": "tools/batch/start-eveos-port.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "server/start-gemini-control.bat",
+   "path": "tools/batch/start-gemini-control.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "server/start-gemini.bat",
+   "path": "tools/batch/start-gemini.bat",
+   "reason": "path reorganisation commit; same file name"
+  },
+  {
+   "commit": "09808f79fe5fae1bebbdec07cd245cc18f7a3218",
+   "from": "tools/windows/start-server.browse.bat",
+   "path": "tools/batch/start-server.browse.bat",
+   "reason": "path reorganisation commit; same file name"
+  }
+ ],
+ "derivedFrom": [],
+ "note": "Only human lineage decisions live here; everything else is derived from Git by living_identity.py. continues: the cell at path in commit is the same cell as from (a rename with edits). derivedFrom: a new cell built from these existing cells.",
+ "schema": "eveos.dex.lineage-decisions.v1"
+}
