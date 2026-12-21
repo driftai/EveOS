@@ -1,0 +1,74 @@
+"""Probabilistic Dead Code freshness: an ESTIMATE beside the proven reading, never a verdict.
+
+The proven reading in freshness.py stays exact and rare. This estimate weights every statement
+site by the best evidence it has, and says how much of the file rests on direct evidence:
+
+- proven useful (ran, and a smoke fails when its effect is removed): WEIGHTS['useful']
+- proven dead (directly unreachable): WEIGHTS['dead']
+- executed by a passing smoke but not proven useful: WEIGHTS['observed']
+- no direct evidence: the file prior, from how other tracked files reference it, lowered
+  for Python files by the share of top-level definitions nothing else names.
+
+The weights are calibratable priors, not measurements. Whenever a file also has a proven
+reading, the estimate's error against it is reported so the priors can be tuned.
+"""
+
+WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
+PRIORS = dict(referenced=0.75, documentation_only=0.4, unreferenced=0.2)
+# A file a registered test lane names, globs or discovers counts as referenced: it is run.
+UNUSED_PENALTY = 0.5
+CONFIDENCE = ((50.0, 'HIGH'), (10.0, 'MEDIUM'), (0.0, 'LOW'))
+
+
+def band(percent):
+    return ('FULLY_FRESH' if percent >= 100 else 'MAINTAINABLE' if percent >= 55 else
+            'NEEDS_ACTION' if percent >= 50 else 'RISK' if percent > 20 else 'PRACTICALLY_DEAD')
+
+
+def prior(reference, evidence):
+    reference = reference or {}
+    code_refs = reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0)
+    if reference.get('laneCovered'):
+        code_refs = max(code_refs, 1)
+    base = (PRIORS['referenced'] if code_refs > 0 else
+            PRIORS['documentation_only'] if reference.get('referencingFiles', 0) else PRIORS['unreferenced'])
+    defined, unused = evidence.get('topLevelDefinitions') or 0, evidence.get('unusedCandidateCount') or 0
+    if defined and unused:
+        base *= 1 - UNUSED_PENALTY * min(unused, defined) / defined
+    if reference.get('laneCovered'):
+        return base, 'run-by-test-lane'
+    return base, ('referenced' if code_refs > 0 else 'documentation-only' if reference.get('referencingFiles', 0)
+                  else 'unreferenced')
+
+
+def estimate(row, reference):
+    sites = row['sites']
+    useful, dead = row['useful'], row['dead']
+    observed = max(row['observed'] - useful, 0)
+    unknown = max(sites - useful - dead - observed, 0)
+    base, basis = prior(reference, row.get('evidence', {}))
+    alive = useful * WEIGHTS['useful'] + dead * WEIGHTS['dead'] + observed * WEIGHTS['observed'] + unknown * base
+    percent = round(alive * 100 / sites, 2)
+    direct = round((useful + dead + observed) * 100 / sites, 2)
+    result = dict(kind='ESTIMATE', percent=percent, band=band(percent), directShare=direct,
+                  confidence=next(label for floor, label in CONFIDENCE if direct >= floor), prior=round(base, 4),
+                  priorBasis=basis)
+    if row.get('exact') is not None:
+        result['errorVsExact'] = round(percent - row['exact'], 2)
+    return result
+
+
+def annotate(rows, references):
+    """Add an estimate to every row with statement sites; return the summary for the report."""
+    distribution, confidence, errors = {}, {}, []
+    for row in rows:
+        if not row['sites']:
+            continue
+        row['estimate'] = estimate(row, references.get(row['path']))
+        distribution[row['estimate']['band']] = distribution.get(row['estimate']['band'], 0) + 1
+        confidence[row['estimate']['confidence']] = confidence.get(row['estimate']['confidence'], 0) + 1
+        if 'errorVsExact' in row['estimate']:
+            errors.append(abs(row['estimate']['errorVsExact']))
+    return dict(kind='ESTIMATE', weights=WEIGHTS, priors=PRIORS, distribution=distribution, confidence=confidence,
+                calibration=dict(provenReadings=len(errors),
+                                 meanAbsoluteError=round(sum(errors) / len(errors), 2) if errors else None))

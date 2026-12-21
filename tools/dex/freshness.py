@@ -5,11 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 
-from analyzer_evidence import Snapshot, local_receipts, python_symbols, replay_capture, token_index
+from analyzer_evidence import Snapshot, local_receipts, python_symbols, references, replay_capture, token_index
 from awareness import LIMIT, read_reason
 from cell_review import canonical, require, sha, unique_fields
 from flow_evidence import python_sites
 from freshness_effects import verified_effects
+import freshness_estimate
+import freshness_share
+from analyzer_lanes import lane_coverage, test_runner
 from js_measurement import EXTENSIONS, verified_flow_parser
 from qualification_capture import CATALOG
 from review_pack_measurement import StatementUnits
@@ -107,6 +110,13 @@ def measurements(snap, paths, parser):
                 yield entry.path, data
 
 
+def lane_aware_references(snap, occurrences):
+    refs = references(snap, occurrences)
+    covered, runners, manual = lane_coverage(snap)
+    test_runner(snap, refs, (covered, runners, manual))  # extends covered to modules covered tests name
+    return {path: dict(row, laneCovered=path in covered or path in runners) for path, row in refs.items()}
+
+
 def scope(snap, args):
     target = args.file or args.folder or args.path or '.'
     target = Path(target).as_posix().rstrip('/')
@@ -129,7 +139,9 @@ def report(args):
         snap.repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
     parser = verified_flow_parser(configured) if configured else None
     runtime, rejected = observations(snap, set(paths), parser)
-    symbols = python_symbols(snap, token_index(snap)) if any(p.endswith('.py') for p in paths) else {}
+    shared = freshness_share.merge(runtime, snap, args.observations) if args.observations else None
+    occurrences = token_index(snap)
+    symbols = python_symbols(snap, occurrences) if any(p.endswith('.py') for p in paths) else {}
     rows = []
     for path, data in measurements(snap, paths, parser):
         actual = runtime[path]
@@ -141,7 +153,8 @@ def report(args):
         evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
                         unreachable=data.get('witnesses', []), receipts=actual['receipts'],
                         effects=actual['effects'], unusedCandidates=symbol.get('unreferenced', []),
-                        unusedCandidateCount=symbol.get('unreferencedCount'))
+                        unusedCandidateCount=symbol.get('unreferencedCount'),
+                        topLevelDefinitions=symbol.get('topLevelDefinitions'))
         rows.append(dict(path=path, revision=snap.by_path[path].oid, draftIdentity=snap.identity(path)[0],
                          category=snap.classes[path][1], state=data.get('limitation') or data['state'],
                          evidence=evidence, **scores))
@@ -153,7 +166,15 @@ def report(args):
                   distribution={key: counts[key] for key in BANDS}, states=dict(Counter(r['state'] for r in rows)),
                   totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
                   cellsObserved=sum(bool(r['observed']) for r in rows),
-                  cellsWithBounds=sum(bool(r['sites']) for r in rows))
+                  cellsWithBounds=sum(bool(r['sites']) for r in rows),
+                  estimate=freshness_estimate.annotate(rows, lane_aware_references(snap, occurrences)), sharedObservations=shared)
+    if args.export_observations:
+        result['exported'] = freshness_share.export(args.export_observations, snap.commit, runtime,
+                                                    {p: snap.by_path[p].oid for p in paths})
+    if args.lowest is not None:
+        require(args.lowest > 0, 'Use a positive lowest count')
+        rows = sorted((r for r in rows if 'estimate' in r), key=lambda r: (r['estimate']['percent'], r['path']))[:args.lowest]
+        result['ranking'] = 'Lowest ESTIMATE first. Advisory; check the confidence before acting.'
     if args.worst is not None:
         require(args.worst > 0, 'Use a positive worst count')
         # Include partial readings only when a confirmed dead site narrows their upper bound.
@@ -172,6 +193,9 @@ def arguments(sub):
     selection.add_argument('--file')
     selection.add_argument('--folder')
     cmd.add_argument('--worst', type=int)
+    cmd.add_argument('--lowest', type=int, help='Lowest estimated freshness first')
+    cmd.add_argument('--observations', type=Path, help='Shared observations bundle to add')
+    cmd.add_argument('--export-observations', type=Path, help='Write this checkout\'s observations bundle')
     cmd.add_argument('--repo', type=Path, default=Path.cwd())
     cmd.add_argument('--ref', default='HEAD')
     cmd.add_argument('--flow-parser', type=Path)
@@ -181,6 +205,7 @@ def arguments(sub):
 
 def cli(args):
     require(not (args.path and (args.file or args.folder)), 'Select a single file or folder')
+    require(args.worst is None or args.lowest is None, 'Use --worst or --lowest, not both')
     result = report(args)
     if args.json:
         print(json.dumps(result, sort_keys=True))
@@ -190,6 +215,11 @@ def cli(args):
         value = f"{row['exact']:.4f}%" if row['exact'] is not None else 'UNKNOWN'
         bounds = ' .. '.join(f'{n:g}%' for n in row['bounds']) if row['bounds'] else row['state']
         print(row['path'], row['revision'], value, row['band'] if row['exact'] is not None else bounds,
-              'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'])
+              'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'],
+              *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['confidence'])
+                if 'estimate' in row else ()))
     print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
           'rejected receipts', len(result['rejectedReceipts']))
+    est = result['estimate']
+    print('ESTIMATE', ' '.join(f'{k}={n}' for k, n in sorted(est['distribution'].items())),
+          'confidence', ' '.join(f'{k}={n}' for k, n in sorted(est['confidence'].items())), 'calibration', est['calibration'])

@@ -137,3 +137,19 @@ fixture's local capture. The external qualification receipt path remains separat
 Use `freshness` or `advisory-cell --analyzer-evidence` against that checkout
 and commit. Recollect after changing HEAD. A normal range-only run may observe
 fewer sites than a focused point capture. Neither proves a negative.
+
+## Freshness estimate and shared observations (advisory)
+`dex.py freshness` keeps two readings per file. The proven reading (`exact`, `band`)
+needs every statement site proven useful or dead and stays UNKNOWN otherwise. The
+`estimate` is a probabilistic percentage labelled ESTIMATE: proven-useful sites weigh 1,
+proven-dead 0, sites executed by a passing smoke 0.9, and the rest take a file prior
+(0.75 when tracked code or a registered test lane names the file, 0.4 when only
+documentation does, 0.2 when nothing does; Python files lose part of it for top-level
+definitions nothing names). `confidence` is HIGH, MEDIUM or LOW by the share of sites
+resting on direct evidence. Weights live in `freshness_estimate.py` and are tuned against
+proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the
+lowest estimates. An estimate is a lead for review, never a retirement decision.
+
+Smoke receipts stay in each checkout's ignored data folder. `--export-observations FILE`
+writes a revision-bound bundle of verified hits and effects; `--observations FILE` adds
+one on another machine. Files whose blob changed are skipped and stay UNKNOWN.

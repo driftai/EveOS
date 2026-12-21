@@ -1,0 +1,81 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import freshness_estimate as estimate
+import freshness_share as share
+
+
+def row(path, sites, useful=0, dead=0, observed=0, exact=None, unused=0, defs=0):
+    return dict(path=path, sites=sites, useful=useful, dead=dead, observed=observed, exact=exact,
+                evidence=dict(unusedCandidateCount=unused if defs else None, topLevelDefinitions=defs))
+
+
+class Estimate(unittest.TestCase):
+    def test_prior_follows_references_and_is_labelled_low_confidence(self):
+        refs = {'used.js': dict(referencingFiles=3, documentationFiles=0),
+                'docs-only.js': dict(referencingFiles=1, documentationFiles=1),
+                'orphan.js': dict(referencingFiles=0, documentationFiles=0)}
+        rows = [row('used.js', 100), row('docs-only.js', 100), row('orphan.js', 100)]
+        estimate.annotate(rows, refs)
+        got = {r['path']: r['estimate'] for r in rows}
+        self.assertEqual(got['used.js']['percent'], 75.0)
+        self.assertEqual(got['used.js']['band'], 'MAINTAINABLE')
+        self.assertEqual(got['docs-only.js']['band'], 'RISK')
+        self.assertEqual(got['orphan.js']['band'], 'PRACTICALLY_DEAD')
+        self.assertTrue(all(e['confidence'] == 'LOW' and e['kind'] == 'ESTIMATE' for e in got.values()))
+
+    def test_files_run_by_a_test_lane_count_as_referenced(self):
+        rows = [row('tests/x.test.js', 10)]
+        estimate.annotate(rows, {'tests/x.test.js': dict(referencingFiles=0, documentationFiles=0, laneCovered=True)})
+        self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'run-by-test-lane'))
+
+    def test_direct_evidence_moves_the_estimate_and_raises_confidence(self):
+        refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
+        rows = [row('a.js', 10, useful=2, dead=1, observed=6)]
+        estimate.annotate(rows, refs)
+        e = rows[0]['estimate']
+        # 2 useful at 1.0, 4 other observed at 0.9, 1 dead at 0, 3 unknown at the orphan prior 0.2.
+        self.assertEqual(e['percent'], round((2 + 4 * 0.9 + 3 * 0.2) * 10, 2))
+        self.assertEqual(e['confidence'], 'HIGH')
+        self.assertEqual(e['directShare'], 70.0)
+
+    def test_unused_python_definitions_lower_the_prior(self):
+        refs = {'m.py': dict(referencingFiles=2, documentationFiles=0)}
+        rows = [row('m.py', 40, unused=2, defs=4)]
+        estimate.annotate(rows, refs)
+        self.assertEqual(rows[0]['estimate']['percent'], 56.25)
+
+    def test_proven_readings_calibrate_the_estimate(self):
+        refs = {'p.js': dict(referencingFiles=1, documentationFiles=0)}
+        rows = [row('p.js', 4, useful=4, observed=4, exact=100.0), row('n.js', 0)]
+        summary = estimate.annotate(rows, refs)
+        self.assertEqual(rows[0]['estimate']['errorVsExact'], 0.0)
+        self.assertNotIn('estimate', rows[1])
+        self.assertEqual(summary['calibration'], dict(provenReadings=1, meanAbsoluteError=0.0))
+        self.assertEqual(sum(summary['distribution'].values()), 1)
+
+
+class Share(unittest.TestCase):
+    def test_export_then_merge_keeps_only_matching_revisions(self):
+        runtime = {'a.js': dict(hits={1, 2}, effects={2: {'proof': 'x'}}, receipts=[dict(fixture='f')]),
+                   'b.js': dict(hits={5}, effects={}, receipts=[])}
+        revisions = {'a.js': 'r1', 'b.js': 'r2'}
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / 'bundle.json'
+            share.export(out, 'c' * 40, runtime, revisions)
+            data = json.loads(out.read_text())
+            self.assertEqual(data['schema'], share.SCHEMA)
+            fresh = {}
+            snap = SimpleNamespace(by_path={'a.js': SimpleNamespace(oid='r1'), 'b.js': SimpleNamespace(oid='changed')})
+            merged = share.merge(fresh, snap, out)
+        self.assertEqual(merged, dict(accepted=1, stale=1))
+        self.assertEqual(fresh['a.js']['hits'], {1, 2})
+        self.assertEqual(set(fresh['a.js']['effects']), {2})
+        self.assertNotIn('b.js', fresh)
+
+
+if __name__ == '__main__':
+    unittest.main()
