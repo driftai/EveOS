@@ -36,6 +36,68 @@ function frames(count = 450) {
     frameTap?.({ numberOfChannels: 1, getChannelData: () => data }, 1000);
 }
 
+async function assertWorkletStartup() {
+    const waveformSource = fs.readFileSync(path.join(path.dirname(CAPTURE), 'audioflix.audio.waveform.js'), 'utf8');
+    function fixture() {
+        const requests = [];
+        const worklets = [];
+        const fallbacks = [];
+        const connected = new Set();
+        class Node {
+            constructor() { this.gain = { value: 1 }; this.port = { postMessage() {} }; }
+            connect() {}
+            disconnect() {}
+        }
+        class AudioContext {
+            constructor() {
+                this.sampleRate = 48000;
+                this.audioWorklet = { addModule: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) };
+            }
+            createAnalyser() {
+                return { connect: node => connected.add(node), disconnect: node => connected.delete(node) };
+            }
+            createGain() { return new Node(); }
+            createScriptProcessor() { const tap = new Node(); fallbacks.push(tap); return tap; }
+        }
+        class AudioWorkletNode extends Node {
+            constructor() { super(); worklets.push(this); }
+        }
+        const window = { AudioContext, EveAudioflixCaptureProcessorSrc: 'fixture processor' };
+        vm.runInNewContext(waveformSource, { window, AudioWorkletNode, console: { warn() {} } });
+        return { graph: window.EveAudioflixAudioWaveform.createController(() => null),
+            requests, worklets, fallbacks, connected };
+    }
+
+    const stopped = fixture();
+    const cancelled = stopped.graph.setFrameTap(() => {});
+    await stopped.graph.setFrameTap(null);
+    stopped.requests[0].resolve();
+    assert(await cancelled === 0 && stopped.worklets.length === 0,
+        'a load that completes after stop must not attach a worklet');
+
+    const replaced = fixture();
+    const handler = () => {};
+    const earlier = replaced.graph.setFrameTap(handler);
+    const latest = replaced.graph.setFrameTap(handler);
+    assert(replaced.requests.length === 1, 'concurrent starts must share one module load');
+    replaced.requests[0].resolve();
+    assert(await earlier === 0 && await latest === 48000 && replaced.worklets.length === 1,
+        'only the latest tap request may attach a node, even with the same handler');
+    await replaced.graph.setFrameTap(null);
+    assert(!replaced.connected.has(replaced.worklets[0]), 'stop must disconnect the analyser from the retired tap');
+
+    const retry = fixture();
+    const first = retry.graph.setFrameTap(handler);
+    retry.requests[0].reject(new Error('module unavailable'));
+    assert(await first === 48000 && retry.fallbacks.length === 1, 'failed module load permits the fallback tap');
+    await retry.graph.setFrameTap(null);
+    const second = retry.graph.setFrameTap(handler);
+    assert(retry.requests.length === 2, 'the next start must be able to retry a failed module load');
+    retry.requests[1].resolve();
+    assert(await second === 48000 && retry.worklets.length === 1, 'successful retry must use the worklet');
+    await retry.graph.setFrameTap(null);
+}
+
 (async function main() {
     const player = { paused: false };
     const controller = window.EveAudioflixAudioCapture.createController({
@@ -138,5 +200,6 @@ function frames(count = 450) {
     assert(await stoppedStart === false && !controller.isActive() && !speakerMuted && !frameTap,
         'stop during a successful warm must not reactivate capture or mute speakers');
 
+    await assertWorkletStartup();
     console.log('AUDIOFLIX_NATIVE_HANDOFF_SMOKE_OK');
 })().catch((error) => { console.error(error); process.exit(1); });

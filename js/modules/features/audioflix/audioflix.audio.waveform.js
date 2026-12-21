@@ -16,6 +16,7 @@ window.EveAudioflixAudioWaveform = window.EveAudioflixAudioWaveform || {};
         let bufferAnalyser = null;
         let bufferSink = null;
         let onFrames = null;
+        let tapRequest = 0;
         let workletModule = null;
         let canvas = null;
         let canvasContext = null;
@@ -107,6 +108,7 @@ window.EveAudioflixAudioWaveform = window.EveAudioflixAudioWaveform || {};
                     try { captureNode.port.postMessage({ command: 'stop' }); } catch (error) { /* gone */ }
                     captureNode.port.onmessage = null;
                 }
+                try { analyser?.disconnect(captureNode); } catch (error) { /* already detached */ }
                 try { captureNode.disconnect(); } catch (error) { /* already detached */ }
                 captureNode = null;
             }
@@ -140,7 +142,8 @@ window.EveAudioflixAudioWaveform = window.EveAudioflixAudioWaveform || {};
                 console.warn('[Audioflix] capture worklet unavailable, using fallback tap:', lastError);
                 return false;
             })();
-            attempt.then((ok) => { workletModule = ok ? Promise.resolve(true) : null; });
+            workletModule = attempt;
+            attempt.then((ok) => { if (!ok && workletModule === attempt) workletModule = null; });
             return attempt;
         }
 
@@ -176,6 +179,7 @@ window.EveAudioflixAudioWaveform = window.EveAudioflixAudioWaveform || {};
         // pre-decoding it, which is what made music lag between pressing play and hearing it.
         // Pass null to tear the tap down. Resolves to the context sample rate, or 0 if unavailable.
         async function setFrameTap(handler) {
+            const request = ++tapRequest;
             const ctx = safeGraph();
             if (!ctx) return 0;
             onFrames = typeof handler === 'function' ? handler : null;
@@ -185,6 +189,7 @@ window.EveAudioflixAudioWaveform = window.EveAudioflixAudioWaveform || {};
             }
             if (captureNode) return ctx.sampleRate;
             const worklet = await ensureWorkletModule(ctx);
+            if (request !== tapRequest) return 0; // A newer start or stop owns the tap.
             try {
                 if (worklet) attachWorkletTap(ctx);
                 else if (typeof ctx.createScriptProcessor === 'function') attachScriptTap(ctx);
