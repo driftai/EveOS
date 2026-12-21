@@ -202,6 +202,24 @@
       "beforeCommit": "1735e4834a4516deb93b72cd058ab2cf832ef31d",
       "reviewedAt": "f691a27c5ad650b693857b0c6c8ae3d968dd7e50",
       "contract": "The empty-state stylesheet owns the shared Google no-results colors. Duplicated light rules had overridden dark colors through the search stylesheet alone; the browser test checks both light and dark results with and without the full app."
+    },
+    {
+      "disposition": "intentional-redundancy",
+      "sources": [
+        "js/modules/features/modular-state-sync/modular-state-sync.capture.codec.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.capture.worker.js"
+      ],
+      "tests": [
+        "tools/smoke/modular_state_sync_worker_smoke.mjs",
+        "tools/smoke/helpers/modular_capture_cooperative_contracts.mjs",
+        "js/modules/core/cooperative-work.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.capture.full.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.capture.cache.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.shared.js",
+        "js/modules/features/modular-state-sync/modular-state-sync.engine.sync.js"
+      ],
+      "reviewedAt": "553bb9b5e90217ae5947cbd4a19bbcc17cc13bb6",
+      "contract": "Keep the independent inline capture path when a Worker is unavailable, and retain actual off-thread Blob Worker execution on file and loopback HTTP. The maintained smoke checks both routes agree for its fixture and that a later request recovers after a worker failure."
     }
   ]
 }
