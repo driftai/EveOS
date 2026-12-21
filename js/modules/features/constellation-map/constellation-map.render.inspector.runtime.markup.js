@@ -3,69 +3,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 (function (ns) {
 
 
-    const shared = ns._shared || {};
+    const { text, escapeHtml } = ns._shared || {};
 
-    const {
-
-        state,
-
-        KIND_ORDER,
-
-        LABEL_CURSOR_RADIUS,
-
-        LABEL_FOCUS_LIMIT,
-
-        getScopeText,
-
-        getLabelModeText,
-
-        getMotionModeText,
-
-        MOTION_TUNING_FIELDS,
-
-        getKindDisplayName,
-
-        getNodePolarityState,
-
-        getPolaritySummary,
-
-        getPolarityStrengthValue,
-
-        getPolarityStrengthText,
-
-        getMotionTuningText,
-
-        getNodeCoverUrl,
-
-        scheduleInspectorCoverRotation,
-
-        getStaticStateForNode,
-
-        isStaticBranchRoot,
-
-        getStaticSummary,
-
-        escapeHtml,
-
-        text
-
-    } = shared;
-
-
-
-    const renderToolbarHelpers = ns._renderToolbarHelpers || {};
-
-    const { renderToolbarState } = renderToolbarHelpers;
-
-
-    const inspectorCore = ns._renderInspectorCore || {};
-    const {
-        getPrimaryAction,
-        applyInspectorShellStyle,
-        getSecondaryActions
-    } = inspectorCore;
-
-function getCompactInspectorMarkup(headerLabel, headerKindLabel) {
+    function getCompactInspectorMarkup(headerLabel, headerKindLabel) {
 
 
 

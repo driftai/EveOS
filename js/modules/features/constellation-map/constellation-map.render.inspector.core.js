@@ -4,62 +4,9 @@
 
 (function (ns) {
 
-    const shared = ns._shared || {};
+    const { state, text } = ns._shared || {};
 
-    const {
-
-        state,
-
-        KIND_ORDER,
-
-        LABEL_CURSOR_RADIUS,
-
-        LABEL_FOCUS_LIMIT,
-
-        getScopeText,
-
-        getLabelModeText,
-
-        getMotionModeText,
-
-        MOTION_TUNING_FIELDS,
-
-        getKindDisplayName,
-
-        getNodePolarityState,
-
-        getPolaritySummary,
-
-        getPolarityStrengthValue,
-
-        getPolarityStrengthText,
-
-        getMotionTuningText,
-
-        getNodeCoverUrl,
-
-        scheduleInspectorCoverRotation,
-
-        getStaticStateForNode,
-
-        isStaticBranchRoot,
-
-        getStaticSummary,
-
-        escapeHtml,
-
-        text
-
-    } = shared;
-
-
-
-    const renderToolbarHelpers = ns._renderToolbarHelpers || {};
-
-    const { renderToolbarState } = renderToolbarHelpers;
-
-
-function getPrimaryAction(node) {
+    function getPrimaryAction(node) {
 
 
 
