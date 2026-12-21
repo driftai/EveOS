@@ -99,11 +99,10 @@ window.EveOS.SearchAdvanced.Modules = window.EveOS.SearchAdvanced.Modules || {};
             if (queryInput) {
                 typeahead?.bind(queryInput, fields.byId?.('nxTypeahead'), fields.byId?.('nxInlineQuery'));
                 queryInput.addEventListener('keypress', function (event) {
-                    if (event.key === 'Enter') {
-                        if (queryInput.__nexusTypeaheadHandledEnter) return;
-                        event.preventDefault();
-                        onRunSearch();
-                    }
+                    if (event.key !== 'Enter' || event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+                    if (queryInput.__nexusTypeaheadHandledEnter) return;
+                    event.preventDefault();
+                    onRunSearch();
                 });
             }
 

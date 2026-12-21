@@ -223,11 +223,9 @@ window.EveOS.SearchAdvanced.Modules = window.EveOS.SearchAdvanced.Modules || {};
                     inlineQuery.value = mainQuery.value;
                 });
                 inlineQuery.addEventListener('keypress', function (e) {
-                    if (e.key === 'Enter') {
-                        e.preventDefault();
-                        const searchBtn = byId('esRunBtn');
-                        if (searchBtn) searchBtn.click();
-                    }
+                    if (e.key !== 'Enter' || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+                    e.preventDefault();
+                    byId('esRunBtn')?.click();
                 });
             }
             const inlineSearchBtn = byId('nxInlineSearchBtn');

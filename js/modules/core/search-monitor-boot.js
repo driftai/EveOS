@@ -294,7 +294,7 @@
         if (!window.__searchMonitorEscapeBound) {
             window.__searchMonitorEscapeBound = true;
             document.addEventListener('keydown', function (event) {
-                if (event.key !== 'Escape') return;
+                if (event.key !== 'Escape' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
                 const indicator = getIndicator();
                 if (!indicator || isCompact(indicator)) return;
                 if (closeActiveChildSurface()) {

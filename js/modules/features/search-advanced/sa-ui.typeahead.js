@@ -224,14 +224,14 @@ window.EveOS.SearchAdvanced.Modules = window.EveOS.SearchAdvanced.Modules || {};
             input.addEventListener('input', refresh);
             input.addEventListener('focus', refresh);
             input.addEventListener('keydown', function (event) {
-                if (panel.hidden || !items.length) return;
+                if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || panel.hidden || !items.length) return;
                 if (event.key === 'ArrowDown') {
                     event.preventDefault();
                     updateActive(activeIndex + 1);
                 } else if (event.key === 'ArrowUp') {
                     event.preventDefault();
                     updateActive(activeIndex - 1);
-                } else if (event.key === 'Enter') {
+                } else if (event.key === 'Enter' && !event.repeat) {
                     event.preventDefault();
                     input.__nexusTypeaheadHandledEnter = true;
                     setTimeout(function () {

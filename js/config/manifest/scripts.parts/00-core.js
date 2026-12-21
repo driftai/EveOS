@@ -10,7 +10,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/utils.js?v=6eb7c8117089",
     "js/modules/core/favicon-utils.js?v=9b1118f8d8b2",
     "js/modules/core/search-monitor-boot.trace.js?v=967fda766c78",
-    "js/modules/core/search-monitor-boot.js?v=58b0f3b41338",
+    "js/modules/core/search-monitor-boot.js?v=eca840896e00",
     "js/modules/core/search-monitor-scroll-preserve.js?v=3641b9c8249a",
     "js/modules/core/performance-monitor.js?v=297f2c614a35",
     "js/modules/core/cooperative-work.js?v=7b891aefa450",

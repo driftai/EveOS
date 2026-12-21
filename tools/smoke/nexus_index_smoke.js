@@ -205,6 +205,39 @@ async function runSmoke(page) {
   if (await page.locator('#nxTypeahead .nx-typeahead-item-active').count()) {
     throw new Error('Record typeahead should not preselect a completion.');
   }
+  await page.evaluate(() => {
+    const query = document.getElementById('esQuery');
+    const panel = document.getElementById('nxTypeahead');
+    const inline = document.getElementById('nxInlineQuery');
+    const run = document.getElementById('esRunBtn');
+    const send = (target, type, key, flags) => target.dispatchEvent(new KeyboardEvent(type, {
+      key, bubbles: true, cancelable: true, ...flags
+    }));
+    const composition = { isComposing: true };
+    const untouched = query.value;
+    for (const key of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter']) {
+      if (!send(query, 'keydown', key, composition)) throw new Error('Nexus consumed a composition key: ' + key);
+    }
+    if (panel.hidden || query.value !== untouched || panel.querySelector('.nx-typeahead-item-active')) {
+      throw new Error('Composition changed the current query or suggestion panel');
+    }
+    for (const flags of [composition, { repeat: true }, { ctrlKey: true }]) {
+      if (!send(query, 'keypress', 'Enter', flags)) throw new Error('Nexus submitted while typing');
+    }
+    if (!inline || !run) throw new Error('The inline Nexus search fixture is missing');
+    let clicks = 0;
+    const observeClick = event => { clicks++; event.stopImmediatePropagation(); };
+    run.addEventListener('click', observeClick, true);
+    try {
+      send(inline, 'keypress', 'Enter', composition);
+      send(inline, 'keypress', 'Enter', { repeat: true });
+      if (clicks) throw new Error('Inline Nexus submitted composition or repeated Enter');
+      send(inline, 'keypress', 'Enter', {});
+      if (clicks !== 1) throw new Error('Plain Enter no longer submits from inline search');
+    } finally {
+      run.removeEventListener('click', observeClick, true);
+    }
+  });
   await page.press('#esQuery', 'Enter');
   await waitForText(page, '#esResults .nx-group-title', 'Bookmarks');
   await expandAllResultGroups(page);
