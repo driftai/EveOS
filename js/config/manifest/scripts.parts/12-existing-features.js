@@ -4,7 +4,7 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 
 window.EveModuleManifestScriptChunks.push([
     // Existing Features
-    "js/modules/features/search.js?v=a3496d9deba9",
+    "js/modules/features/search.js?v=1dea2f235438",
     "js/modules/features/search-advanced/sa-state.js?v=3c1ab6a10854",
     "js/modules/features/search-advanced/sa-api.js?v=324ce4cba8e1",
     "js/modules/features/search-advanced/sa-locators.js?v=ab468b34b2e8",

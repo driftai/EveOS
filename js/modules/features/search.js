@@ -1,10 +1,10 @@
 function handleOmniboxKey(e) {
-    if (e.key === 'Enter') {
-        if (e.shiftKey) {
-            const q = document.getElementById('search')?.value || '';
-            openExpandedSearchFromMain(!!q.trim());
-        }
-        else performWebSearch();
+    if (e.key !== 'Enter' || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.shiftKey) {
+        const q = document.getElementById('search')?.value || '';
+        openExpandedSearchFromMain(!!q.trim());
+    } else {
+        performWebSearch();
     }
 }
 

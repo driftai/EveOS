@@ -90,6 +90,33 @@ async function main() {
             if (document.activeElement !== search) throw new Error('Plain slash did not focus search');
             search.blur();
 
+            const submitSearch = window.performWebSearch;
+            const openExpanded = window.openExpandedSearchFromMain;
+            let searches = 0;
+            const expanded = [];
+            window.performWebSearch = () => { searches += 1; };
+            window.openExpandedSearchFromMain = auto => { expanded.push(auto); };
+            try {
+                const enter = options => search.dispatchEvent(new KeyboardEvent('keypress', {
+                    key: 'Enter', bubbles: true, cancelable: true, ...options
+                }));
+                search.value = 'fixture query';
+                for (const options of [{ isComposing: true }, { isComposing: true, shiftKey: true },
+                    { ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }]) enter(options);
+                if (searches || expanded.length) throw new Error('Composition or modified/repeated Enter submitted search');
+                enter({});
+                enter({ shiftKey: true });
+                search.value = ' ';
+                enter({ shiftKey: true });
+                if (searches !== 1 || expanded.join(',') !== 'true,false') {
+                    throw new Error('Plain Enter and Shift+Enter no longer reach their respective search modes');
+                }
+            } finally {
+                search.value = '';
+                window.performWebSearch = submitSearch;
+                window.openExpandedSearchFromMain = openExpanded;
+            }
+
             window.openSettings();
             const shortcutRows = Array.from(document.querySelectorAll('#settingsShortcutList > div')).map((row) => row.textContent.replace(/\s+/g, ' ').trim());
 
