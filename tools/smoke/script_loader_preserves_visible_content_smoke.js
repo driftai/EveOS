@@ -55,6 +55,8 @@ function createServer() {
         if (req.url === '/visible-bootstrap.js') {
             res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
             res.end(`
+// This isolated fixture models an admitted startup before the post-render failure.
+window.EveCoreStartupAdmission = async function () { return true; };
 window.initModals = function () {};
 window.initContextMenus = function () {};
 window.initScratchpad = function () {};
