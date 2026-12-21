@@ -4,6 +4,7 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
 (function () {
     const ns = window.EveOS.SearchAdvanced;
     if (ns.DatapackViewMicro) return;
+    const { normalizeIdentifierList, normalizeTextList } = ns._NebulaJsonPatchShared;
 
     function create(deps) {
         const {
@@ -39,35 +40,6 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
 
     function getLibraryMicroApi() {
         return window.EveOS?.SearchAdvanced?.DatapackViewMicroLibrary || null;
-    }
-
-    function normalizeIdentifierList(value) {
-        const source = Array.isArray(value)
-            ? value
-            : String(value == null ? '' : value).split(',');
-        const seen = new Set();
-        return source.map(function (entry) {
-            return String(entry == null ? '' : entry).trim();
-        }).filter(function (entry) {
-            if (!entry || seen.has(entry)) return false;
-            seen.add(entry);
-            return true;
-        });
-    }
-
-    function normalizeTextList(value) {
-        const source = Array.isArray(value)
-            ? value
-            : String(value == null ? '' : value).split(/[|,;]/);
-        const seen = new Set();
-        return source.map(function (entry) {
-            return String(entry == null ? '' : entry).trim();
-        }).filter(function (entry) {
-            const key = entry.toLowerCase();
-            if (!entry || seen.has(key)) return false;
-            seen.add(key);
-            return true;
-        });
     }
 
     function formatOptionalScore(value) {

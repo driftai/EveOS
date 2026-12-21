@@ -45,7 +45,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/search-advanced/sa-debug-view.hydration-memory.js?v=c767207fdeef",
     "js/modules/features/search-advanced/sa-debug-view.js?v=4a1582d47fd8",
     "js/modules/features/search-advanced/sa-datapack-view.micro-library.js?v=b095e8dfb8b0",
-    "js/modules/features/search-advanced/sa-datapack-view.micro.js?v=55ebf6a75545",
+    "js/modules/features/search-advanced/sa-datapack-view.micro.js?v=6f45bf0bda5e",
     "js/modules/features/search-advanced/sa-datapack-view.macro-actions.js?v=b46b6fe17968",
     "js/modules/features/search-advanced/sa-datapack-view.shared.js?v=9699d56b29ba",
     "js/modules/features/search-advanced/sa-datapack-view.gateway.js?v=b5adb1c38d43",

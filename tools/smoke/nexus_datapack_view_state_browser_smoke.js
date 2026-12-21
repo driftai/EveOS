@@ -236,7 +236,7 @@ async function runSmoke(page) {
         }
         titleField.value = 'Alpha One Edited';
         urlField.value = 'https://example.com/a1-edited';
-        identifiersField.value = 'reading, favorite';
+        identifiersField.value = ' reading, , favorite, reading , favorite ';
         folderField.value = 'f1';
         document.querySelector('[data-nx-dv-action="preview-micro"]').click();
     });
