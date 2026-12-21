@@ -232,6 +232,8 @@ Supply `--registry-anchor` and `--registry-anchor-sha256` for an operator-held J
 
 ## Advisory discovery before and after development
 
+See the [DEX Discovery guide](DISCOVERY.md) for everyday commands and examples, including `leads`, `find`, `impact`, and `freshness`.
+
 Start with the committed source when no scorecard is available. From the repository root, use Git and Python 3.12. The commands read Git objects and print JSON. They need no server, parser installation, ledger file or registry.
 
 ~~~sh
