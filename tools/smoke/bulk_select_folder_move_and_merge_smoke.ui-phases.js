@@ -280,7 +280,7 @@ async function runFolderTargetPhase(page) {
             'main::Beta': {
                 nodes: [
                     { id: 'beta-folder-x', name: 'Folder X', parentId: null, order: 0, createdAt: 1, updatedAt: 1 },
-                    { id: 'beta-folder-x-sub', name: 'Sub X', parentId: 'beta-folder-x', order: 0, createdAt: 1, updatedAt: 1 }
+                    { id: 'beta-folder-x-sub', name: 'Sub X & <Two>', parentId: 'beta-folder-x', order: 0, createdAt: 1, updatedAt: 1 }
                 ],
                 settings: { clickBehaviorMode: 'inherit' }
             }
@@ -307,6 +307,20 @@ async function runFolderTargetPhase(page) {
         // Verify the Beta card node renders nested folder rows
         const subFolderRow = list?.querySelector('.bulk-target-row[data-card="Beta"][data-folder-id="beta-folder-x-sub"]');
         const folderXRow = list?.querySelector('.bulk-target-row[data-card="Beta"][data-folder-id="beta-folder-x"]');
+
+        // Both dialogs must render the same destination when scope and selection match.
+        const toolbar = window.EveBulkToolbar;
+        toolbar.openBulkTabModal();
+        document.getElementById('bulk-tab-existing-list').dataset.selected = 'main';
+        const tabCards = document.getElementById('bulk-tab-card-existing-list');
+        tabCards.dataset.selectedCard = list.dataset.selectedCard;
+        tabCards.dataset.selectedFolder = list.dataset.selectedFolder;
+        toolbar.renderBulkTabCardOptions();
+        const cardSelector = '.bulk-target-node[data-card="Beta"][data-depth="0"]';
+        const cardHtml = list.querySelector(cardSelector)?.outerHTML;
+        const matchingPickers = !!cardHtml && cardHtml === tabCards.querySelector(cardSelector)?.outerHTML;
+        const escapedFolderName = subFolderRow?.querySelector('.bulk-target-row-title')?.textContent;
+        toolbar.closeBulkTabModal();
 
         // Click the nested sub-folder row
         if (subFolderRow) subFolderRow.click();
@@ -344,12 +358,17 @@ async function runFolderTargetPhase(page) {
 
         return {
             folderRowsExist: !!folderXRow && !!subFolderRow,
+            matchingPickers,
+            escapedFolderName,
             afterClick,
             moveResult,
             after: snapshotState()
         };
     }, snapshotState.toString());
 
+    if (!result.matchingPickers || result.escapedFolderName !== 'Sub X & <Two>') {
+        throw new Error('[folder-target] Destination trees disagree or lost escaped folder text: ' + JSON.stringify(result));
+    }
     if (!result.folderRowsExist) {
         throw new Error('[folder-target] Card picker did not render nested folder rows for Beta: ' + JSON.stringify(result));
     }

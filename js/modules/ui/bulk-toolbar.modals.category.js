@@ -9,93 +9,11 @@ window.EveBulkToolbar.ModalModules = window.EveBulkToolbar.ModalModules || {};
         const toBulkId = deps.toBulkId;
         const getAllCategoryNames = deps.getAllCategoryNames;
         const getVisibleDashboardCategoryNames = deps.getVisibleDashboardCategoryNames;
-        const escapeBulkMoveHtml = deps.escapeBulkMoveHtml;
         const getSelectedCategoryName = deps.getSelectedCategoryName;
         const getSelectedWorkspaceForMove = deps.getSelectedWorkspaceForMove;
         const addTouchedScope = deps.addTouchedScope || function () {};
         const formatSelectionSummary = deps.formatSelectionSummary || function () { return ''; };
-        const getBookmarkCountForCard = deps.getBookmarkCountForCard || function () { return 0; };
-        const getFolderTreeForScope = deps.getFolderTreeForScope || function () { return []; };
-        const getBookmarkCountForFolder = deps.getBookmarkCountForFolder || function () { return 0; };
-
-        function buildFolderTreeRowsHtml(folders, workspaceId, categoryName, depth, currentCard, currentFolder) {
-            return folders.map((folder) => {
-                const folderId = String(folder?.id || '');
-                if (!folderId) return '';
-                const safeFolderId = escapeBulkMoveHtml(folderId);
-                const safeCard = escapeBulkMoveHtml(categoryName);
-                const safeName = escapeBulkMoveHtml(folder.name);
-                const initial = String(folder.name || '?').trim().charAt(0).toUpperCase() || '?';
-                const count = getBookmarkCountForFolder(workspaceId, categoryName, folderId, { recursive: true });
-                const isSelected = currentCard === categoryName && currentFolder === folderId;
-                const children = Array.isArray(folder.children) ? folder.children : [];
-                const hasChildren = children.length > 0;
-                const indentStyle = ` style="padding-left:${depth * 18}px"`;
-
-                let html = `<div class="bulk-target-node" data-folder-id="${safeFolderId}" data-depth="${depth}">`;
-                html += `<div class="bulk-target-row-wrap"${indentStyle}>`;
-                html += `<button type="button" class="bulk-target-row${isSelected ? ' is-selected' : ''}" `;
-                html += `role="option" aria-selected="${isSelected}" `;
-                html += `data-card="${safeCard}" data-folder-id="${safeFolderId}">`;
-                html += `<span class="bulk-target-row-bar" aria-hidden="true"></span>`;
-                html += `<span class="bulk-target-row-icon" aria-hidden="true">${escapeBulkMoveHtml(initial)}</span>`;
-                html += `<span class="bulk-target-row-body">`;
-                html += `<span class="bulk-target-row-title">${safeName}</span>`;
-                html += `<span class="bulk-target-row-meta">folder &middot; ${count} bookmark${count === 1 ? '' : 's'}${hasChildren ? ` &middot; ${children.length} subfolder${children.length === 1 ? '' : 's'}` : ''}</span>`;
-                html += `</span>`;
-                html += `<span class="bulk-target-row-count" aria-hidden="true">${count}</span>`;
-                html += `</button>`;
-                if (hasChildren) {
-                    html += `<button type="button" class="bulk-target-tree-toggle" aria-label="Toggle subfolders" aria-expanded="false" onclick="toggleBulkTreeNode(this)">`;
-                    html += `<span class="bulk-section-chevron" aria-hidden="true">&#9662;</span>`;
-                    html += `</button>`;
-                }
-                html += `</div>`;
-                if (hasChildren) {
-                    html += `<div class="bulk-target-children" hidden>`;
-                    html += buildFolderTreeRowsHtml(children, workspaceId, categoryName, depth + 1, currentCard, currentFolder);
-                    html += `</div>`;
-                }
-                html += `</div>`;
-                return html;
-            }).join('');
-        }
-
-        function buildCardNodeHtml(name, workspaceId, currentCard, currentFolder) {
-            const safeName = escapeBulkMoveHtml(name);
-            const count = getBookmarkCountForCard(name, workspaceId);
-            const isSelected = name === currentCard && !currentFolder;
-            const initial = String(name || '?').trim().charAt(0).toUpperCase() || '?';
-            const folderTree = getFolderTreeForScope(workspaceId, name) || [];
-            const hasChildren = folderTree.length > 0;
-
-            let html = `<div class="bulk-target-node" data-card="${safeName}" data-depth="0">`;
-            html += `<div class="bulk-target-row-wrap">`;
-            html += `<button type="button" class="bulk-target-row${isSelected ? ' is-selected' : ''}" `;
-            html += `role="option" aria-selected="${isSelected}" `;
-            html += `data-card="${safeName}" data-folder-id="">`;
-            html += `<span class="bulk-target-row-bar" aria-hidden="true"></span>`;
-            html += `<span class="bulk-target-row-icon" aria-hidden="true">${escapeBulkMoveHtml(initial)}</span>`;
-            html += `<span class="bulk-target-row-body">`;
-            html += `<span class="bulk-target-row-title">${safeName}</span>`;
-            html += `<span class="bulk-target-row-meta">${count} bookmark${count === 1 ? '' : 's'}${hasChildren ? ` &middot; ${folderTree.length} folder${folderTree.length === 1 ? '' : 's'}` : ''}</span>`;
-            html += `</span>`;
-            html += `<span class="bulk-target-row-count" aria-hidden="true">${count}</span>`;
-            html += `</button>`;
-            if (hasChildren) {
-                html += `<button type="button" class="bulk-target-tree-toggle" aria-label="Toggle folders" aria-expanded="false" onclick="toggleBulkTreeNode(this)">`;
-                html += `<span class="bulk-section-chevron" aria-hidden="true">&#9662;</span>`;
-                html += `</button>`;
-            }
-            html += `</div>`;
-            if (hasChildren) {
-                html += `<div class="bulk-target-children" hidden>`;
-                html += buildFolderTreeRowsHtml(folderTree, workspaceId, name, 1, currentCard, currentFolder);
-                html += `</div>`;
-            }
-            html += `</div>`;
-            return html;
-        }
+        const buildCardNodeHtml = window.EveBulkToolbar.createBulkDestinationCardRenderer(deps);
 
         function renderBulkMoveCategoryOptions() {
             const list = document.getElementById('bulk-move-existing-list');
