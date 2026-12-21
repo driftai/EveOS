@@ -7,10 +7,10 @@ import { renderer, scene, camera, ctrl, waterMesh, atmosMesh, starsMesh,
          tickZoom, tickMapZoom } from './scene.js';
 import { state } from './state.js';
 import { createBuildControls, wireExport } from './build-controls.js';
-import { wireControlPanel } from './control-panel.js';
+import { wireControlPanel, initSliderTooltip, updateDetailWarning } from './control-panel.js';
 import { importHeightmap, reapplyViaWorker, computeClimateViaWorker } from './generate.js';
 import { buildMesh, updateMeshColors, buildMapMesh, rebuildGrids, buildWindArrows, buildOceanCurrentArrows, updateKoppenHoverHighlight, updateMapKoppenHoverHighlight } from './planet-mesh.js';
-import { detailFromSlider } from './detail-scale.js';
+import { detailFromSlider, shouldSkipClimateForDetail } from './detail-scale.js';
 import { KOPPEN_CLASSES } from './koppen.js';
 import { elevationToColor } from './color-map.js';
 
@@ -81,70 +81,19 @@ fileInput.addEventListener('change', (e) => {
 
 // ─── Detail slider ────────────────────────────────────────────────
 
-const AUTO_CLIMATE_THRESHOLD = 300000;
-const WARN_ORANGE = state.isTouchDevice ? 200000 : 640000;
-const WARN_RED    = state.isTouchDevice ? 500000 : 1280000;
-
 function shouldSkipClimate() {
-    return detailFromSlider(+document.getElementById('sN').value) > AUTO_CLIMATE_THRESHOLD;
-}
-
-function updateDetailWarning(detail) {
-    const cg = document.getElementById('sN').closest('.cg');
-    const warn = document.getElementById('detailWarn');
-    cg.classList.remove('detail-orange', 'detail-red');
-    warn.className = 'detail-warn';
-    if (detail > WARN_RED) {
-        cg.classList.add('detail-red');
-        warn.classList.add('red');
-        warn.textContent = '\u26A0 Very high \u2014 generation may be slow and unstable';
-    } else if (detail > WARN_ORANGE) {
-        cg.classList.add('detail-orange');
-        warn.classList.add('orange');
-        warn.textContent = '\u26A0 High detail \u2014 generation may be slow and unstable';
-    } else {
-        warn.textContent = '';
-    }
-}
-
-// Slider tooltip
-function initSliderTooltip(slider) {
-    const cg = slider.closest('.cg');
-    if (!cg) return;
-    cg.style.position = 'relative';
-    const tip = document.createElement('div');
-    tip.className = 'slider-tooltip';
-    cg.appendChild(tip);
-    function positionTip() {
-        const pct = (+slider.value - +slider.min) / (+slider.max - +slider.min);
-        tip.style.left = (pct * slider.offsetWidth) + 'px';
-    }
-    slider.addEventListener('pointerdown', () => {
-        const vEl = document.getElementById(slider.id.replace('s', 'v'));
-        if (vEl) tip.textContent = vEl.textContent;
-        positionTip();
-        tip.classList.add('visible');
-    });
-    slider.addEventListener('input', () => {
-        const vEl = document.getElementById(slider.id.replace('s', 'v'));
-        if (vEl) tip.textContent = vEl.textContent;
-        positionTip();
-    });
-    const hide = () => tip.classList.remove('visible');
-    slider.addEventListener('pointerup', hide);
-    slider.addEventListener('pointercancel', hide);
+    return shouldSkipClimateForDetail(detailFromSlider(+document.getElementById('sN').value));
 }
 
 // Wire sliders
 for (const [s, v] of [['sN','vN'],['sTw','vTw'],['sS','vS'],['sGl','vGl'],['sHEr','vHEr'],['sTEr','vTEr'],['sRs','vRs'],['sTmp','vTmp'],['sPrc','vPrc']]) {
     const slider = document.getElementById(s);
     if (!slider) continue;
-    initSliderTooltip(slider);
     slider.addEventListener('input', e => {
         if (s === 'sN') {
             const detail = detailFromSlider(+e.target.value);
             document.getElementById(v).textContent = detail.toLocaleString();
-            updateDetailWarning(detail);
+            updateDetailWarning(detail, state.isTouchDevice);
         } else if (s === 'sTmp') {
             const val = +e.target.value;
             document.getElementById(v).textContent = (val > 0 ? '+' : val === 0 ? '\u00b1' : '') + val + '\u00b0C';
@@ -159,6 +108,8 @@ for (const [s, v] of [['sN','vN'],['sTw','vTw'],['sS','vS'],['sGl','vGl'],['sHEr
             markReapplyPending();
         }
     });
+    // Read the display label after the page's input handler updates it.
+    initSliderTooltip(slider, document.getElementById(v));
     // Climate sliders: recompute only on release (change), not every drag tick
     if (s === 'sTmp' || s === 'sPrc') {
         slider.addEventListener('change', () => {

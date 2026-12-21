@@ -1,3 +1,5 @@
+import { detailWarningLevel } from './detail-scale.js';
+
 // Shared desktop sidebar and mobile bottom sheet for the Generate and Import pages.
 export function wireControlPanel() {
     const sidebarToggle = document.getElementById('sidebarToggle');
@@ -118,4 +120,42 @@ export function wireControlPanel() {
         });
     })();
     return collapseOnMobile;
+}
+
+export function updateDetailWarning(detail, isTouchDevice) {
+    const group = document.getElementById('sN').closest('.cg');
+    const warning = document.getElementById('detailWarn');
+    const level = detailWarningLevel(detail, isTouchDevice);
+    group.classList.remove('detail-orange', 'detail-red');
+    warning.className = 'detail-warn';
+    warning.textContent = '';
+    if (!level) return;
+    group.classList.add('detail-' + level);
+    warning.classList.add(level);
+    warning.textContent = level === 'red'
+        ? '\u26A0 Very high \u2014 generation may be slow and unstable'
+        : '\u26A0 High detail \u2014 generation may be slow and unstable';
+}
+
+export function initSliderTooltip(slider, valueLabel) {
+    const group = slider.closest('.cg');
+    if (!group || !valueLabel) return;
+    group.style.position = 'relative';
+    const tip = document.createElement('div');
+    tip.className = 'slider-tooltip';
+    group.appendChild(tip);
+
+    function refresh() {
+        const position = (+slider.value - +slider.min) / (+slider.max - +slider.min);
+        tip.style.left = (position * slider.offsetWidth) + 'px';
+        tip.textContent = valueLabel.textContent;
+    }
+    slider.addEventListener('pointerdown', () => {
+        refresh();
+        tip.classList.add('visible');
+    });
+    slider.addEventListener('input', refresh);
+    const hide = () => tip.classList.remove('visible');
+    slider.addEventListener('pointerup', hide);
+    slider.addEventListener('pointercancel', hide);
 }

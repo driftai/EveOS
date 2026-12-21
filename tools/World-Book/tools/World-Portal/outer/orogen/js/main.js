@@ -6,12 +6,12 @@ import { renderer, scene, camera, ctrl, waterMesh, atmosMesh, starsMesh,
          tickZoom, tickMapZoom } from './scene.js';
 import { state } from './state.js';
 import { createBuildControls, wireExport } from './build-controls.js';
-import { wireControlPanel } from './control-panel.js';
+import { wireControlPanel, initSliderTooltip, updateDetailWarning } from './control-panel.js';
 import { generate, reapplyViaWorker, computeClimateViaWorker, editRecomputeViaWorker } from './generate.js';
 import { encodePlanetCode, decodePlanetCode } from './planet-code.js';
 import { buildMesh, updateMeshColors, updateSuperPlateBorders, buildMapMesh, rebuildGrids, buildWindArrows, buildOceanCurrentArrows, updateKoppenHoverHighlight, updateMapKoppenHoverHighlight, updatePendingHighlight, updateMapPendingHighlight } from './planet-mesh.js';
 import { setupEditMode } from './edit-mode.js';
-import { detailFromSlider, sliderFromDetail } from './detail-scale.js';
+import { detailFromSlider, sliderFromDetail, shouldSkipClimateForDetail } from './detail-scale.js';
 import { KOPPEN_CLASSES } from './koppen.js';
 import { elevationToColor } from './color-map.js';
 
@@ -81,68 +81,14 @@ reapplyBtn.addEventListener('click', () => {
     reapplyPostProcessing();
 });
 
-// Auto Climate checkbox — default OFF above threshold
-const AUTO_CLIMATE_THRESHOLD = 300000;
-
-// Detail slider warning update (lower thresholds on touch devices)
-const WARN_ORANGE = state.isTouchDevice ? 200000 : 640000;
-const WARN_RED    = state.isTouchDevice ? 500000 : 1280000;
-
-function updateDetailWarning(detail) {
-    const cg = document.getElementById('sN').closest('.cg');
-    const warn = document.getElementById('detailWarn');
-    cg.classList.remove('detail-orange', 'detail-red');
-    warn.className = 'detail-warn';
-    if (detail > WARN_RED) {
-        cg.classList.add('detail-red');
-        warn.classList.add('red');
-        warn.textContent = '\u26A0 Very high \u2014 generation may be slow and unstable';
-    } else if (detail > WARN_ORANGE) {
-        cg.classList.add('detail-orange');
-        warn.classList.add('orange');
-        warn.textContent = '\u26A0 High detail \u2014 generation may be slow and unstable';
-    } else {
-        warn.textContent = '';
-    }
-}
-
-// Slider thumb tooltip — floating value bubble near the thumb during drag
-function initSliderTooltip(slider) {
-    const cg = slider.closest('.cg');
-    if (!cg) return;
-    cg.style.position = 'relative';
-    const tip = document.createElement('div');
-    tip.className = 'slider-tooltip';
-    cg.appendChild(tip);
-
-    function positionTip() {
-        const pct = (+slider.value - +slider.min) / (+slider.max - +slider.min);
-        const thumbOffset = pct * slider.offsetWidth;
-        tip.style.left = thumbOffset + 'px';
-    }
-
-    slider.addEventListener('pointerdown', () => {
-        tip.textContent = document.getElementById(slider.id.replace('s', 'v')).textContent;
-        positionTip();
-        tip.classList.add('visible');
-    });
-    slider.addEventListener('input', () => {
-        tip.textContent = document.getElementById(slider.id.replace('s', 'v')).textContent;
-        positionTip();
-    });
-    const hide = () => tip.classList.remove('visible');
-    slider.addEventListener('pointerup', hide);
-    slider.addEventListener('pointercancel', hide);
-}
-
+// Slider display values and detail warnings
 for (const [s,v] of [['sN','vN'],['sP','vP'],['sCn','vCn'],['sJ','vJ'],['sNs','vNs'],['sCsv','vCsv'],['sLc','vLc'],['sTw','vTw'],['sS','vS'],['sGl','vGl'],['sHEr','vHEr'],['sTEr','vTEr'],['sRs','vRs'],['sTmp','vTmp'],['sPrc','vPrc']]) {
     const slider = document.getElementById(s);
-    initSliderTooltip(slider);
     slider.addEventListener('input', e => {
         if (s === 'sN') {
             const detail = detailFromSlider(+e.target.value);
             document.getElementById(v).textContent = detail.toLocaleString();
-            updateDetailWarning(detail);
+            updateDetailWarning(detail, state.isTouchDevice);
         } else if (s === 'sTmp') {
             const val = +e.target.value;
             document.getElementById(v).textContent = (val > 0 ? '+' : val === 0 ? '\u00b1' : '') + val + '\u00b0C';
@@ -163,6 +109,8 @@ for (const [s,v] of [['sN','vN'],['sP','vP'],['sCn','vCn'],['sJ','vJ'],['sNs','v
             checkStale();
         }
     });
+    // Read the display label after the page's input handler updates it.
+    initSliderTooltip(slider, document.getElementById(v));
     // Climate sliders: recompute only on release (change), not every drag tick
     if (s === 'sTmp' || s === 'sPrc') {
         slider.addEventListener('change', () => {
@@ -192,7 +140,7 @@ document.querySelectorAll('details.section').forEach(det => {
 
 /** Returns true if climate should be skipped (detail above threshold). */
 function shouldSkipClimate() {
-    return detailFromSlider(+document.getElementById('sN').value) > AUTO_CLIMATE_THRESHOLD;
+    return shouldSkipClimateForDetail(detailFromSlider(+document.getElementById('sN').value));
 }
 
 // Climate layer keys — layers that require climate data

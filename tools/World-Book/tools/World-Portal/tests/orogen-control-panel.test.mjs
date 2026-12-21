@@ -2,6 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { wireControlPanel } from '../outer/orogen/js/control-panel.js';
+import { detailFromSlider, detailWarningLevel, shouldSkipClimateForDetail } from '../outer/orogen/js/detail-scale.js';
+
+test('detail warning bands and automatic climate cutoff keep their strict boundaries', () => {
+    assert.equal(detailFromSlider(0), 5000);
+    assert.equal(detailFromSlider(1000), 2560000);
+    for (const [touch, orange, red] of [[false, 640000, 1280000], [true, 200000, 500000]]) {
+        assert.equal(detailWarningLevel(orange, touch), '');
+        assert.equal(detailWarningLevel(orange + 1, touch), 'orange');
+        assert.equal(detailWarningLevel(red, touch), 'orange');
+        assert.equal(detailWarningLevel(red + 1, touch), 'red');
+    }
+    assert.equal(shouldSkipClimateForDetail(300000), false);
+    assert.equal(shouldSkipClimateForDetail(300001), true);
+});
 
 function fixture(test, width) {
     const classes = new Set();
@@ -49,7 +63,8 @@ test('Generate and Import each wire the shared panel once and keep separate entr
         const html = readFileSync(new URL(page + '.html', root), 'utf8');
         const source = readFileSync(new URL('js/' + module + '.js', root), 'utf8');
         assert.ok(html.includes('src="js/' + module + '.js"'));
-        assert.match(source, /import \{ wireControlPanel \} from '\.\/control-panel\.js'/);
+        const imported = source.match(/import\s*\{([^}]+)\}\s*from '\.\/control-panel\.js'/)?.[1];
+        assert.ok(imported?.split(',').some(name => name.trim() === 'wireControlPanel'));
         assert.equal([...source.matchAll(/wireControlPanel\(\)/g)].length, 1);
     }
 });

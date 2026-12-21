@@ -12,3 +12,18 @@ export function detailFromSlider(pos) {
 export function sliderFromDetail(n) {
     return Math.round(STEPS * Math.pow(Math.max(0, n - MIN) / RANGE, 1 / P));
 }
+
+const AUTO_CLIMATE_THRESHOLD = 300000;
+const DETAIL_WARNING_THRESHOLDS = {
+    desktop: { orange: 640000, red: 1280000 },
+    touch: { orange: 200000, red: 500000 }
+};
+
+export function detailWarningLevel(detail, isTouchDevice) {
+    const { orange, red } = DETAIL_WARNING_THRESHOLDS[isTouchDevice ? 'touch' : 'desktop'];
+    return detail > red ? 'red' : detail > orange ? 'orange' : '';
+}
+
+export function shouldSkipClimateForDetail(detail) {
+    return detail > AUTO_CLIMATE_THRESHOLD;
+}
