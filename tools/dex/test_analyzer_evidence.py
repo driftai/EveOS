@@ -180,6 +180,30 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(missing_lane[0]['investigationTests'], ['orphan/test_lost.py'])
         self.assertEqual(read('--prefix', 'orph')['leads'], [])
 
+    def test_symbol_lead_names_declared_owner_but_keeps_retirement_unresolved(self):
+        (self.repo/'lib/route_owner.py').write_text(
+            'def construct(*args, **kwargs):\n    return args, kwargs\n')
+        (self.repo/'lib/wrappers.py').write_text(
+            'def compat_route(*args, **kwargs):\n'
+            '    from route_owner import construct\n'
+            '    return construct(*args, **kwargs)\n\n'
+            'def transformed_route(value):\n'
+            '    from route_owner import construct\n'
+            '    return construct(value) + value\n\n'
+            'def missing_owner_route(value):\n'
+            '    from external_module import construct\n'
+            '    return construct(value)\n')
+        self.commit_review_fixture()
+        report = json.loads(self.run_dex('leads', '--repo', str(self.repo), '--json',
+                                         '--prefix', 'lib/wrappers.py', '--kind', 'python-symbol'))
+        lead, = report['leads']
+        self.assertEqual(lead['status'], 'UNRESOLVED')
+        self.assertIn('transformed_route', lead['symbols'])
+        self.assertIn('missing_owner_route', lead['symbols'])
+        binding, = lead['writtenDelegations']
+        self.assertEqual(binding, dict(wrapper='compat_route', ownerPath='lib/route_owner.py',
+                                       ownerSymbol='construct', line=3, basis='WRITTEN_DELEGATION_ONLY'))
+
     def test_leads_preserve_retained_fallback_and_reopen_changed_review(self):
         review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
                       disposition='intentional-redundancy', reviewedAt=self.commit,

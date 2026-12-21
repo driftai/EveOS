@@ -1,5 +1,6 @@
 """A bounded investigation shortlist over existing committed-source DEX evidence."""
 from collections import Counter
+import ast
 import json
 from pathlib import Path, PurePosixPath
 
@@ -23,6 +24,36 @@ def arguments(sub):
     p.add_argument('--json', action='store_true')
 
 
+def python_delegate_hints(snap, path, names):
+    """Recognize a nearby declared owner of a small wrapper, not an obsolescence verdict."""
+    from relationships import python_delegation_sites
+
+    text = snap.text.get(path)
+    if not text:
+        return []
+    try:
+        tree = ast.parse(text)
+    except (ValueError, SyntaxError, RecursionError):
+        return []
+    hints = []
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name not in names or len(node.body) != 2:
+            continue
+        binding, returned = node.body
+        if not (isinstance(binding, ast.ImportFrom) and binding.level == 0
+                and binding.module and binding.module.isidentifier()
+                and isinstance(returned, ast.Return) and isinstance(returned.value, ast.Call)):
+            continue
+        owner = PurePosixPath(path).with_name(binding.module + '.py').as_posix()
+        if owner == path or owner not in snap.text:
+            continue
+        for caller, symbol, line in python_delegation_sites(snap.text[owner], text, binding.module):
+            if caller == node.name and line == returned.value.lineno:
+                hints.append(dict(wrapper=caller, ownerPath=owner, ownerSymbol=symbol, line=line,
+                                  basis='WRITTEN_DELEGATION_ONLY'))
+    return hints
+
+
 def candidates(snap, evidence):
     pairs = {}
     for path, facts in evidence.items():
@@ -39,6 +70,7 @@ def candidates(snap, evidence):
             yield dict(kind='python-symbol', paths=[path], status='UNRESOLVED',
                        signal=symbols['basis'], symbols=symbols['unreferenced'],
                        candidateSymbols=symbols['unreferencedCount'],
+                       writtenDelegations=python_delegate_hints(snap, path, symbols['unreferenced']),
                        nextStep='Check imports, dynamic use and external entry points before removing anything.')
         for peer in facts.get('duplicates', {}).get('peers', ()):
             other = peer['path']
@@ -128,6 +160,9 @@ def render(report):
         if 'symbols' in row:
             signal += ', '.join(row['symbols'][:DETAIL_LIMIT]) + '. '
         lines.append('  ' + signal + row['signal'] + ' ' + row['nextStep'])
+        for hint in row.get('writtenDelegations', [])[:DETAIL_LIMIT]:
+            lines.append(f"  {hint['wrapper']} delegates in source to {hint['ownerPath']}:{hint['ownerSymbol']} "
+                         f"(line {hint['line']}; check compatibility before retirement).")
         review_tests = [test['path'] for test in row['testEvidence']
                         if 'retained-review-reference' in test['basis']]
         if review_tests:
