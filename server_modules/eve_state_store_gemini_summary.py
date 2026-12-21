@@ -5,6 +5,13 @@ from server_modules.eve_state_store_layers_shared import (
     _parse_scoped_category_key,
     _scoped_key,
 )
+from server_modules.eve_state_store_gemini_bookmarks import (
+    _summary_first,
+    _summary_list,
+    _summary_progress,
+    _summary_timestamp,
+)
+from server_modules.eve_state_store_gemini_compact import _summary_text
 from server_modules.eve_state_store_gemini_structure import (
     _TEXT_LIMIT_TITLE,
     _bookmark_identifiers,
@@ -13,47 +20,6 @@ from server_modules.eve_state_store_gemini_structure import (
     _compact_text,
     build_structured_scope,
 )
-
-
-def _summary_text(value, fallback=""):
-    text = str(value if value is not None else "").strip()
-    return text or str(fallback or "").strip()
-
-
-def _summary_list(value):
-    if isinstance(value, list):
-        return value
-    if isinstance(value, tuple):
-        return list(value)
-    if isinstance(value, str):
-        return [part.strip() for part in value.split(",") if part.strip()]
-    return []
-
-
-def _summary_first(source, keys, fallback=""):
-    for key in keys:
-        value = (source or {}).get(key)
-        if value not in (None, ""):
-            return value
-    return fallback
-
-
-def _summary_timestamp(source):
-    for key in ["lastEdited", "lastUpdated", "updatedAt", "dateAdded", "createdAt", "visitedAt", "lastVisited"]:
-        value = (source or {}).get(key)
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def _summary_progress(source):
-    return {
-        "chapter": _summary_first(source, ["chapter", "graphicChapter", "novelChapter"]),
-        "episode": _summary_first(source, ["episode"]),
-        "season": _summary_first(source, ["season"]),
-        "volume": _summary_first(source, ["volume"]),
-        "progress": _summary_first(source, ["progress", "progressUnits"]),
-    }
 
 
 def _summary_related_urls(link):
