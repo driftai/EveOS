@@ -14,7 +14,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/gemini/search_monitor/searchMonitorUpdates.js?v=f3f058b5d78a",
     "js/modules/gemini/gemini-init.js?v=131d147da9cf",
     "js/modules/gemini/server_control/geminiServerNetwork.js?v=9edb7c790707",
-    "js/modules/gemini/server_control/eveosControlPlane.js?v=53a506753d2a",
+    "js/modules/gemini/server_control/eveosControlPlane.js?v=893bcafcfb3f",
     "js/modules/gemini/server_control/geminiCredentialBridge.js?v=5a9af87959b0",
     "js/modules/gemini/server_control/geminiPassiveBoot.js?v=3f08e0947366",
     "js/modules/gemini/server_control/geminiServerControl.state.js?v=9d98d1a12a73",

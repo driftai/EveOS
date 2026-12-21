@@ -177,7 +177,7 @@
         button.classList.toggle('is-busy', state.busy);
         button.setAttribute(
             'aria-label',
-            state.webRunning ? 'Stop EveOS localhost' : 'Start EveOS localhost'
+            nextLabel === 'Enable' ? 'Enable EveOS local control' : nextLabel + ' EveOS localhost'
         );
         control.title = state.message;
         if (openButton) {

@@ -41,11 +41,13 @@ async function checkStandaloneLocalControl(page) {
         await page.goto(fixture, { waitUntil: 'load' });
         const surface = page.locator('[data-eveos-control-plane]');
         const status = surface.locator('[data-eveos-control-status]');
+        const toggle = surface.locator('[data-eveos-control-toggle]');
         const action = surface.locator('[data-eveos-control-action-label]');
         const open = page.locator('[data-eveos-control-open]');
         await page.waitForFunction(() => document.querySelector('[data-eveos-control-plane]')?.dataset.state === 'unavailable');
 
         if (await status.textContent() !== 'Setup' || await action.textContent() !== 'Enable'
+            || await toggle.getAttribute('aria-label') !== 'Enable EveOS local control'
             || await open.getAttribute('hidden') === null) {
             throw new Error('Offline file-origin Local Control should offer setup and hide Open');
         }
@@ -56,6 +58,7 @@ async function checkStandaloneLocalControl(page) {
         });
         if (!onlineState.webRunning || onlineState.bootstrapAttemptedAt !== 0
             || await status.textContent() !== 'Online' || await action.textContent() !== 'Stop'
+            || await toggle.getAttribute('aria-label') !== 'Stop EveOS localhost'
             || await open.getAttribute('hidden') !== null || !requests.length || requests.some(method => method !== 'GET')) {
             throw new Error('Passive Local Control refresh must show the mocked running state without launching or mutating');
         }
