@@ -130,10 +130,11 @@ def render(query, summary):
         for route in summary['supersession']:
             destination = route['successor']['path']
             lines.append(f"   Deprecated {route['predecessor']} delegates conditionally to "
-                         f"{destination}:{route['successorDefinitionLine']} (check fallback and callers)")
+                         f"{destination}:{route['successorDefinitionLine']} | {route['assessment']} | "
+                         f"{route['consumerCount']} written uses | {route.get('fallbackBehavior','unknown')}")
         for group in summary['sharedWriters']:
             writers = ', '.join(f"{w['path']}:{w['sites'][0]['line']}" for w in group['writers'])
-            lines.append(f"   {group['family']} shared key, {group['writerCount']} candidate writers | {writers}")
+            lines.append(f"   {group['family']} shared key, {group['writerCount']} candidate writers | {group['coordination']} | {writers}")
         lines.append(f"{summary['verdict']} | {summary['matches']} operation peers")
         return '\n'.join(lines)
     for number, row in enumerate(summary['rows'], 1):
@@ -165,7 +166,7 @@ def operation_search(repo, args):
     if not configured:
         raise ValueError('Operation search requires pinned Acorn via --flow-parser or eveos.dexFlowParser')
     parser = verified_flow_parser(configured)
-    coverage = dict(parsed=0, unavailable=0, omittedSites=0, omittedSymbols=0)
+    coverage = dict(parsed=0, unavailable=0, omittedSites=0, omittedSymbols=0, omittedUses=0)
     with SourceInventory(parser) as sensor:
         def observe(text, suffix, path):
             report = sensor.javascript(text, suffix, path, operations=True)
@@ -182,7 +183,9 @@ def operation_search(repo, args):
                 family = site.get('family', '')
                 tokens.append(words(' '.join([site['operation'], family, family.lower(), operand])))
             coverage['omittedSymbols'] += report['symbolsOmitted']
+            coverage['omittedUses'] += report['omittedUses']
             return dict(operations=sites, operationTerms=tokens,
+                        uses=report['uses'] if args.like else [], published=report['published'],
                         symbols=annotated_routes(report,text) if args.like else [])
         view = CheckoutView(repo, 'HEAD', queries=[args.query] if args.query else [], operations=observe)
     if args.like:

@@ -242,7 +242,81 @@ function clampShape(call, nameOf) {
     return {operation:'numeric-clamp', bounds, input, operand:nameOf(term)};
 }
 
-function operationSites(tree, {children,nameOf,digest,stable,browserMutation}) {
+// Keep context local to the actual statement sequence. A guard elsewhere in the
+// file, a nested conditional or a different delegate is not fallback evidence.
+function blockHints(block, nameOf, hints) {
+    let delegate, stopped;
+    for (const stmt of block.body) {
+        const expr = stmt.expression;
+        if (stmt.type === 'IfStatement' && !stmt.alternate) {
+            const test = stmt.test.type === 'ChainExpression' ? stmt.test.expression : stmt.test;
+            const body = stmt.consequent.body;
+            const target = nameOf(test);
+            if (test.type === 'MemberExpression' && /^window\.[\w$]+\.[\w$]+$/.test(target) &&
+                Array.isArray(body) && body.length === 2 && body[0].expression?.type === 'CallExpression' &&
+                nameOf(body[0].expression.callee) === target && body[1].type === 'ReturnStatement') {
+                delegate = {target, line:stmt.loc.start.line};
+            }
+        }
+        const handler = expr?.type === 'AssignmentExpression' && expr.operator === '=' &&
+            nameOf(expr.left).endsWith('.onclick') &&
+            ['FunctionExpression','ArrowFunctionExpression'].includes(expr.right.type);
+        const next = {};
+        if (handler && delegate) next.delegate = delegate;
+        if (stopped) next.stopLine = stopped;
+        if (Object.keys(next).length) hints.set(stmt,next);
+        if (expr?.type === 'CallExpression' && /\.(stopPropagation|stopImmediatePropagation)$/.test(nameOf(expr.callee)))
+            stopped = stmt.loc.start.line;
+    }
+}
+
+function flagEncoding(value) {
+    const values = value?.type === 'ConditionalExpression' ? [value.consequent,value.alternate] : [value];
+    if (values.every(v=>v?.type === 'Literal' && ['1','0'].includes(v.value))) return 'digit-string';
+    if (values.every(v=>v?.type === 'Literal' && ['true','false'].includes(v.value))) return 'boolean-string';
+    return null;
+}
+
+function namespaceUse(node, parent, nameOf) {
+    if (node.type !== 'MemberExpression' || parent?.type === 'AssignmentExpression' && parent.left === node) return;
+    const owner = nameOf(node.object).replace(/^(window|globalThis)\./,'');
+    if (!/^[A-Za-z_$][\w$]*$/.test(owner) || ['window','globalThis'].includes(owner)) return;
+    const member = node.computed ? (node.property.type === 'Literal' ? node.property.value : null) : node.property.name;
+    if (member !== null && (typeof member !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(member))) return;
+    const kind = member === null ? 'dynamic' :
+        parent?.type === 'CallExpression' && parent.callee === node ? 'call' : 'reference';
+    return [owner+'.'+(member ?? '*'),kind,node.loc.start.line,node.loc.start.column];
+}
+
+function publishedMembers(node,nameOf) {
+    if (node.type !== 'AssignmentExpression' || node.operator !== '=') return [];
+    const name = nameOf(node.left);
+    if (!/^(window|globalThis)\.[\w$]+$/.test(name)) return [];
+    const owner = name.split('.')[1];
+    if (node.right.type === 'Identifier' && node.right.name === owner) return [owner];
+    if (node.right.type !== 'ObjectExpression') return [];
+    return node.right.properties.filter(p=>p.type === 'Property' && !p.computed && p.kind === 'init' &&
+        ['Identifier','ArrowFunctionExpression','FunctionExpression'].includes(p.value.type))
+        .map(p=>name+'.'+nameOf(p.key));
+}
+
+function describeFallback(node,route,nameOf) {
+    if (!route || node.body.type !== 'BlockStatement') return;
+    const last = node.body.body.at(-1);
+    const value = last?.argument;
+    let behavior = route.fallback || (route.hasExplicitFallback ? 'unresolved' : 'implicit-undefined');
+    if (last?.type === 'ReturnStatement' && value?.type === 'LogicalExpression' && value.operator === '||' &&
+        value.left.type === 'Identifier' && node.params.some(p=>p.type==='Identifier' && p.name===value.left.name) &&
+        value.right.type === 'Literal' && value.right.value === '') behavior = 'argument-or-empty-string';
+    if (last?.expression?.type === 'CallExpression' && ['console.warn','console.error'].includes(nameOf(last.expression.callee)))
+        behavior = 'diagnostic-then-undefined';
+    route.fallbackBehavior = behavior;
+}
+
+function operationSites(tree, {children,nameOf,digest,stable,browserMutation,symbols}) {
+    const hints = new WeakMap(), uses = [], published = new Set();
+    const routes = new Map(symbols.filter(s=>s.ownerRoute).map(s=>[s.line,s]));
+    let omittedUses = 0;
     const sites = [], stack = [[tree,null]];
     let omitted = 0;
     function add(node, facts) {
@@ -250,9 +324,22 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation}) {
         sites.push({...facts,line:node.loc.start.line,column:node.loc.start.column});
     }
     while (stack.length) {
-        const [node,parent] = stack.pop();
-        for (const [, child] of children(node).reverse()) stack.push([child,node]);
+        const [node,parent,context] = stack.pop();
+        if (node.type === 'BlockStatement') blockHints(node, nameOf, hints);
+        const use = namespaceUse(node,parent,nameOf);
+        if (use) {
+            if (uses.length < 2048) uses.push(use);
+            else omittedUses++;
+        }
+        for (const member of publishedMembers(node,nameOf)) published.add(member);
+        let local = hints.has(node) ? {...context,...hints.get(node)} : context;
+        if (/Function/.test(node.type))
+            local = parent?.type === 'AssignmentExpression' && local?.delegate ? {delegate:local.delegate} : undefined;
+        for (const [, child] of children(node).reverse()) stack.push([child,node,local]);
         if (['FunctionDeclaration','ArrowFunctionExpression','FunctionExpression'].includes(node.type)) {
+            const symbol = routes.get(node.loc.start.line);
+            if (symbol && parent?.type === 'AssignmentExpression' && symbol.name === nameOf(parent.left))
+                describeFallback(node,symbol.ownerRoute,nameOf);
             const signature = returnPattern(node, parent, digest, stable);
             if (signature) add(node,{operation:'parameterized-return',signature});
         }
@@ -264,7 +351,7 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation}) {
             const data = node.arguments[1];
             const json = mutation.operation === 'setItem' && data?.type === 'CallExpression' &&
                 nameOf(data.callee) === 'JSON.stringify';
-            add(node,{...mutation,operation:json ? 'write-json' : mutation.operation});
+            add(node,{...mutation,...local,flagEncoding:flagEncoding(data),operation:json ? 'write-json' : mutation.operation});
         }
         if (nameOf(node.callee) !== 'JSON.parse') continue;
         const arg = node.arguments[0];
@@ -276,7 +363,7 @@ function operationSites(tree, {children,nameOf,digest,stable,browserMutation}) {
         add(node,{operation:'read-json',family:family.split('.')[0],fallback:read===arg ? null : arg.operator,
             keySha256:key?.type==='Literal' && typeof key.value==='string' ? digest(key.value) : null});
     }
-    return {state:'PARSED', sites, omitted};
+    return {state:'PARSED', sites, omitted, uses, published:[...published], omittedUses};
 }
 
 module.exports = {createCallableCollector,operationSites};

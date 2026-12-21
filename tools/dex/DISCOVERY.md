@@ -252,3 +252,25 @@ Shared observation files are advisory inputs from trusted runs. The importer che
 statement ordinals are distinct positive integers and every imported effect has a matching
 hit in that same file's bundle entry. Invalid evidence fails before merging into local results.
 A matching revision does not authenticate the producer.
+
+### Review a guarded adapter or shared writer
+
+In the same `--like` report, each route separates written calls and references from tests,
+dynamic member access and exported namespaces. The consumer count is a count of sites.
+The scan retains up to 2,048 member references per script. Check `operationCoverage`
+for unavailable parses and omissions. Aliases, computed keys, inline HTML and external
+callers can escape the scan. A guard or a missing direct call cannot justify retirement.
+
+For `discovery/system/discovery.js` the public Discovery methods remain compatibility
+candidates. The rendering wrappers warn when DiscoveryUI is unavailable. Highlighting
+returns its first argument or an empty string. With DiscoveryUI present, the facade
+still delegates to separate DUI components.
+
+For `js/modules/core/search-monitor-boot.js`, width controls use a guarded call to the
+other writer's exported binder followed by a return before installing local click handlers.
+The details handler stops propagation before writing. Isolated Chromium checks at
+`adacb298` exercised each controller alone and both loading orders. With both present,
+one click produced one write, from boot for width and from the loading indicator for details.
+These observations are scoped to those controller combinations. The parser reports guards
+and different flag encodings as review leads. Event registration order and authority
+require runtime evidence.

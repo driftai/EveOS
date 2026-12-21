@@ -224,6 +224,50 @@ def annotated_routes(report, text):
     return symbols
 
 
+def delegation_review(view, origin, name, limit):
+    """Explicit references only. A namespace can escape the scanned graph."""
+    owner = name.split('.')[0]
+    exported = owner in view.rows[origin]['advisory'].get('published', ())
+    consumers, tests, dynamic = [], [], []
+    for cid, row in view.rows.items():
+        for symbol, kind, line, column in row['advisory'].get('uses', ()):
+            if symbol not in (name, owner+'.*'):
+                continue
+            bucket = (tests if row['category']=='test-candidate' else
+                      dynamic if kind=='dynamic' else consumers)
+            bucket.append(dict(**view.locate(cid),kind=kind,line=line,column=column))
+    assessment = ('ACTIVE_DELEGATION_CANDIDATE' if consumers else
+                  'COMPATIBILITY_REVIEW' if exported or dynamic or tests else 'NO_DIRECT_USE_FOUND')
+    return dict(assessment=assessment, exposure='exported-namespace' if exported else 'unresolved',
+                consumerCount=len(consumers), consumers=consumers[:limit], testUseCount=len(tests),
+                testUses=tests[:limit], dynamicUseCount=len(dynamic), dynamicUses=dynamic[:limit],
+                consumerClosureEstablished=False)
+
+
+def writer_context(view, members):
+    encodings = set()
+    guarded = set()
+    propagation = False
+    for cid, sites in members.items():
+        for site in sites:
+            if site.get('flagEncoding'):
+                encodings.add(site['flagEncoding'])
+            if site.get('stopLine'):
+                propagation = True
+            if delegate := site.get('delegate'):
+                targets = [peer for peer in members if peer != cid and
+                           delegate['target'] in view.rows[peer]['advisory'].get('published', ())]
+                if len(targets)==1:
+                    site['delegateWriter'] = view.rows[targets[0]]['path']
+                    guarded.add(cid)
+    # Evidence on one branch cannot settle an entire multi-writer group.
+    if len(encodings)>1:
+        return 'FLAG_ENCODING_DIVERGENCE'
+    if len(members)==2 and len(guarded)==1 and all(s.get('delegateWriter') for s in members[next(iter(guarded))]):
+        return 'GUARDED_DELEGATION_CANDIDATE'
+    return 'PROPAGATION_GUARD_OBSERVED' if propagation else 'MULTIPLE_WRITERS_UNRESOLVED'
+
+
 def ownership_review(view, origin, limit):
     """Summarize the existing guarded routes and same-state writers without assigning ownership."""
     facts = {cid:dict(symbols=row['advisory'].get('symbols', []),
@@ -237,22 +281,27 @@ def ownership_review(view, origin, limit):
             if route['predecessor'] != origin or 'annotationLine' not in route:
                 continue
             routes.append(dict(predecessor=group['key'], successor=view.locate(route['successor']),
-                               retirementEstablished=False, **{k:v for k,v in route.items()
+                               retirementEstablished=False, **delegation_review(view,origin,group['key'],limit),
+                               **{k:v for k,v in route.items()
                                                               if k not in ('predecessor','successor')}))
     # Mutating and clearing a key can be competing responsibilities even when the methods differ.
     writers = defaultdict(lambda:defaultdict(list))
+    context = {(cid,s['line'],s['column']):{k:s[k] for k in ('stopLine','delegate','flagEncoding') if s.get(k)}
+               for cid, f in facts.items() for s in f['storageWrites']}
     for group in storage_write_groups(view.rows, facts):
         if group['disposition'] == 'TEST_CANDIDATE':
             continue
         for site in group['sites']:
             writers[group['family'],group['scope']][site['cell']].append(
-                dict(line=site['line'],column=site['column'],operation=group['operation']))
+                dict(line=site['line'],column=site['column'],operation=group['operation'],
+                     **context[site['cell'],site['line'],site['column']]))
     shared = []
     for (family,key), members in writers.items():
         if origin not in members or len(members) < 2:
             continue
         ordered = sorted(members, key=lambda cid:(cid != origin, view.rows[cid]['path']))
-        shared.append(dict(family=family,keySha256=key,ownershipEstablished=False,writerCount=len(members),
+        shared.append(dict(family=family,keySha256=key,coordination=writer_context(view,members),
+                           ownershipEstablished=False,writerCount=len(members),
                            writers=[dict(**view.locate(cid),sites=members[cid][:limit],siteCount=len(members[cid]))
                                     for cid in ordered[:limit+1]]))
     shared.sort(key=lambda group:(-group['writerCount'],group['family'],group['keySha256']))

@@ -125,3 +125,53 @@ Legacy.run = function (input) {
         self.assertEqual(self.query('--like','other.js')['supersession'], [])
         self.write(**{'competing.js':'Modern.run = function(input){return [input]};'})
         self.assertEqual(self.query('--like','old.js')['supersession'], [])
+
+    def test_guarded_fallback_and_consumers_are_reviewed_separately(self):
+        self.write(**{'old.js':"""const Legacy = {};
+/**
+ * @deprecated Use Current.format instead
+ */
+Legacy.format = function (value) {
+ if (window.Current && typeof Current.format === 'function') return Current.format(value);
+ return value || '';
+};
+window.Legacy = Legacy;""",
+                      'current.js':'Current.format = function(value) {return value.trim()};',
+                      'caller.js':"other.read();" * 1050 + "window.Legacy['format'](value); const alias = Legacy.format;",
+                      'tests/example.test.js':'Legacy.format(v);',
+                      'other.js':"// Legacy.format()\\nconst text = 'Legacy.format()';"})
+        lead, = self.query('--like','old.js')['supersession']
+        self.assertEqual(lead['fallbackBehavior'], 'argument-or-empty-string')
+        self.assertEqual(lead['exposure'], 'exported-namespace')
+        self.assertEqual(lead['consumerCount'], 2)
+        self.assertEqual([x['kind'] for x in lead['consumers']], ['call','reference'])
+        self.assertEqual(lead['testUseCount'], 1)
+        self.assertEqual(lead['assessment'], 'ACTIVE_DELEGATION_CANDIDATE')
+        self.assertFalse(lead['retirementEstablished'])
+        self.write(**{'caller.js':'const alias = Legacy[dynamic];'})
+        lead, = self.query('--like','old.js')['supersession']
+        self.assertEqual(lead['consumerCount'], 0)
+        self.assertEqual(lead['dynamicUseCount'], 1)
+        self.assertEqual(lead['assessment'], 'COMPATIBILITY_REVIEW')
+
+    def test_writer_context_needs_matching_delegate_and_storage_encoding(self):
+        self.write(**{'boot.js':"""function bind() {}
+window.Panel = {bind};
+localStorage.setItem('wide', flag ? 'true' : 'false');
+localStorage.setItem('details', flag ? '1' : '0');
+localStorage.setItem('other', flag ? '1' : '0');""",
+                      'ui.js':"""function install(el) {
+ if (window.Panel?.bind) {window.Panel.bind(el); return;}
+ el.onclick = e => { e.stopPropagation(); localStorage.setItem('wide','false'); };
+}
+button.addEventListener('click', event => {
+ event.stopPropagation(); localStorage.setItem('details', flag ? '1' : '0');
+});
+localStorage.setItem('other', flag ? 'true' : 'false');"""})
+        doc = self.query('--like','boot.js')
+        self.assertEqual({g['coordination'] for g in doc['sharedWriters']},
+                         {'GUARDED_DELEGATION_CANDIDATE','PROPAGATION_GUARD_OBSERVED','FLAG_ENCODING_DIVERGENCE'})
+        self.write(**{'boot.js':"window.Other = {bind}; localStorage.setItem('wide','true')"})
+        group, = self.query('--like','boot.js')['sharedWriters']
+        self.assertEqual(group['coordination'], 'PROPAGATION_GUARD_OBSERVED')
+        self.assertFalse(group['ownershipEstablished'])

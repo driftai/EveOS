@@ -408,7 +408,7 @@ function analyze(parser, source, extension, inventory = false, operations = fals
             for (let i = links.length - 1; i >= 0; i--) stack.push({
                 node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured,enclosingUnit:measurementUnitOrdinal});
         }
-        if (operations) return {...operationSites(tree,{children,nameOf,digest,stable,browserMutation}),symbols,deprecationLines:[...deprecationLines],symbolsOmitted};
+        if (operations) return {...operationSites(tree,{children,nameOf,digest,stable,browserMutation,symbols}),symbols,deprecationLines:[...deprecationLines],symbolsOmitted};
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
         if (inventory) {
             Object.assign(result,{...callable.finish(),symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
