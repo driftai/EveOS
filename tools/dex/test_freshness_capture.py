@@ -43,6 +43,44 @@ class Capture(unittest.TestCase):
         with self.assertRaises(ValueError):
             capture.point_sources(sources, 'other.js')
 
+    def test_continuity_preserves_unrelated_edits_but_not_changed_or_restored_inputs(self):
+        from freshness import unchanged_capture_origin
+        from qualification_capture import observation_paths
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            git(root, 'init', '-q')
+            def commit():
+                git(root, 'add', '.')
+                git(root, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+
+            policy = dict(entry='test.js', sources=['cell.js'], dependencies=['owner.js'],
+                          collector='node', effectKind='NECESSARY_FOR_TESTED_BEHAVIOR')
+            for path in observation_paths(policy, {}, points=True):
+                file = root/path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b'initial')
+            commit()
+            original = Snapshot(root)
+            doc = dict(commit=original.commit, tree=original.tree, environment=dict(statementPoints=True),
+                       inputObjects={p:[e.mode,e.oid] for p,e in original.by_path.items()})
+            (root/'notes.md').write_bytes(b'documentation only')
+            commit()
+            current = Snapshot(root)
+            self.assertEqual(unchanged_capture_origin(current, doc, policy, {}),
+                             (original.commit, original.tree))
+            with self.assertRaisesRegex(ValueError, 'bindings'):
+                unchanged_capture_origin(current, dict(doc, inputObjects={}), policy, {})
+            (root/'owner.js').write_bytes(b'changed behavior')
+            commit()
+            with self.assertRaisesRegex(ValueError, 'changed in history'):
+                unchanged_capture_origin(Snapshot(root), doc, policy, {})
+            (root/'owner.js').write_bytes(b'initial')
+            commit()
+            with self.assertRaisesRegex(ValueError, 'changed in history'):
+                unchanged_capture_origin(Snapshot(root), doc, policy, {})
+
     def test_browser_and_python_use_existing_capture_replay(self):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d)

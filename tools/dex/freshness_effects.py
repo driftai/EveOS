@@ -13,12 +13,12 @@ from qualification_evidence import sensitivity_observation
 CONTROLS = {
     'matrix-workshop-canvas': (
         '1e068f0d506440868fc83dd2c2b48247c48afddb85dd1d9f8f8fa16bce3e52fd', (
-            (119, 'ctx.drawImage(previousRain,', 'void (previousRain,', 103,
+            (None, 'ctx.drawImage(previousRain,', 'void (previousRain,', None,
              'Matrix resize lost overlapping rain pixels'),)),
 
     'audioflix-persistence': (
         '5aa0471abecfc6af510b23d85688f30aa68faf0e00b2b6ee3d742075bb03ae98', (
-            (74, 'window.clearTimeout(coreTimer);', 'void coreTimer;', 112,
+            (None, 'window.clearTimeout(coreTimer);', 'void coreTimer;', None,
              'activity must postpone core persistence until the next idle deadline'),)),
     'audioflix-state-recovery': (
         '60be95eb57ae79ea038297f38cfcf7913ab1bc73d197d85ab5aa6fc3e74a279d', (
@@ -71,6 +71,12 @@ def fingerprint(policy, files):
     return sha(canonical(dict(policy=policy, files=bindings) if policy.get('effectKind') or policy['collector'] == 'browser' else bindings))
 
 
+def unique_line(raw, anchor):
+    lines = [line for line, text in enumerate(raw.decode('utf-8').splitlines(), 1)
+             for _ in range(text.count(anchor))]
+    return lines[0] if len(lines) == 1 else None
+
+
 def reviewed(name, policy, read):
     if name not in CONTROLS:
         return None
@@ -79,7 +85,14 @@ def reviewed(name, policy, read):
     files = {path: read(path).replace(b'\r\n', b'\n') for path in paths}
     if fingerprint(policy, files) != pin:
         return None
-    return files, pin, controls
+    source = effect_source(policy)
+    resolved = []
+    for line, before, after, assertion, message in controls:
+        line = line or (unique_line(files[source], before) if source else None)
+        assertion = assertion or unique_line(files[policy['entry']], message)
+        if line and assertion:
+            resolved.append((line, before, after, assertion, message))
+    return files, pin, resolved
 
 
 def contrasts(name, policy, inputs):

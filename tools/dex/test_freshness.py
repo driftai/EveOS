@@ -83,7 +83,7 @@ class Freshness(unittest.TestCase):
             self.assertFalse(detected(code, text, 'run.js', 61, 'missing warning'))
 
     def test_reviewed_contrasts_fail_at_expected_assertions_and_invalidate_on_edit(self):
-        from freshness_effects import CONTROLS, contrasts
+        from freshness_effects import CONTROLS, contrasts, reviewed
         from qualification_capture import CATALOG, ROOT
         policies = json.loads((ROOT/CATALOG).read_bytes())['fixtures']
         self.assertIn('audioflix-state-recovery', CONTROLS)
@@ -93,20 +93,25 @@ class Freshness(unittest.TestCase):
                 continue  # exercised by the explicit browser capture, not native unit tests
             files = {p:(ROOT/p).read_bytes() for p in [policy['entry'], *policy['sources'], *policy['dependencies']]}
             with self.subTest(name=name):
-                self.assertEqual([r['assertion'] for r in contrasts(name, policy, files)], [r[3] for r in controls])
+                _, _, resolved = reviewed(name, policy, files.__getitem__)
+                self.assertEqual(len(resolved), len(controls))
+                self.assertEqual([r['assertion'] for r in contrasts(name, policy, files)], [r[3] for r in resolved])
                 files[policy['entry']] += b'// changed'
                 self.assertEqual(contrasts(name, policy, files), [])
 
     def test_matrix_control_targets_only_the_exact_observed_source(self):
         from types import SimpleNamespace
-        from freshness_effects import CONTROLS, detected, verified_effects
+        from freshness_effects import detected, reviewed, unique_line, verified_effects
         from qualification_capture import CATALOG, ROOT
 
         name = 'matrix-workshop-canvas'
         policy = json.loads((ROOT/CATALOG).read_bytes())['fixtures'][name]
         source, fixture = policy['effectSource'], policy['entry']
         files = {p:(ROOT/p).read_text(encoding='utf-8') for p in [fixture, *policy['sources'], *policy['dependencies']]}
-        pin, ((line, _, _, assertion, message),) = CONTROLS[name]
+        _, pin, ((line, before, _, assertion, message),) = reviewed(
+            name, policy, lambda path: files[path].encode())
+        self.assertEqual(unique_line(b'// comment\n' + files[source].encode(), before), line + 1)
+        self.assertIsNone(unique_line(files[source].encode() + b'\n' + before.encode(), before))
         result = dict(line=line, assertion=assertion, inputsSha256=pin)
         capture = dict(fixture=name, contrasts=[result], environment=dict(statementPoints=True))
         measured = [dict(ordinal=5, line=line)]

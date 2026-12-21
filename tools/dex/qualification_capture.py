@@ -53,17 +53,24 @@ def run_node(entry, sources, *, repo=ROOT, points=None):
     return dict(node=data['node'],v8=data['v8']),{name:[list(event) for event in sorted(ranges)] for name,ranges in events.items()}
 
 
+def observation_paths(policy, exact, *, points=False):
+    from analyzer_evidence import SOURCE
+    from qualification_evidence import registered_dependencies
+
+    paths = registered_dependencies(policy, exact) | set(SOURCE) | {'tools/dex/freshness_effects.py'}
+    paths |= {'package-lock.json', 'npm-shrinkwrap.json'} & exact.keys()
+    if points or policy.get('statementPoints'):
+        paths.add('tools/fixtures/storage/statement_points.cjs')
+    return paths
+
+
 def local_inputs(repo, policy, *, points=False):
     """Allow unrelated edits. Never attribute modified fixture inputs to HEAD."""
     from classification import classify
     from identity import identity, MARKER_PREFIX_LINES
-    from qualification_evidence import registered_dependencies
-
     commit, tree, entries = snapshot(repo)
     exact = {entry.path: entry for entry in entries}
-    paths = registered_dependencies(policy, exact)
-    if points:
-        paths.add('tools/fixtures/storage/statement_points.cjs')
+    paths = observation_paths(policy, exact, points=points)
     require(paths <= exact.keys(), 'Untracked capture inputs')
     blobs = batch_blobs(repo, (exact[p] for p in paths), 3_000_000, lambda _, raw: raw)
     inputs, bindings = {}, {}
@@ -80,7 +87,8 @@ def local_inputs(repo, policy, *, points=False):
             prefix = source.decode('utf-8-sig').splitlines()[:MARKER_PREFIX_LINES]
             cid, state = identity(entry, commit, prefix, classify(entry)[2])
             bindings[path] = dict(revision=entry.oid, draftIdentity=cid, identityState=state)
-    return commit, tree, inputs, bindings
+    coordinates = {path: [exact[path].mode, exact[path].oid] for path in paths}
+    return commit, tree, inputs, bindings, coordinates
 
 
 def capture_document(name, policy, sources, environment, events):
@@ -139,7 +147,7 @@ def observe_local(repo, name, policy, *, points=False, required=False, target_so
     target = repo/LOCAL/(name+'.json')
     try:
         require(target.resolve() == target and target.parent == repo/LOCAL, 'Invalid capture path')
-        commit, tree, inputs, bindings = local_inputs(repo, policy, points=points)
+        commit, tree, inputs, bindings, coordinates = local_inputs(repo, policy, points=points)
     except (OSError, ValueError, subprocess.SubprocessError):
         if required:
             raise
@@ -162,7 +170,7 @@ def observe_local(repo, name, policy, *, points=False, required=False, target_so
         require(commit_coordinates(repo) == (commit, tree) and
                 all((repo/path).read_bytes() == raw for path, raw in inputs.items()), 'Capture inputs changed')
         data = capture_document(name, policy, sources, environment, events)
-        data.update(commit=commit, tree=tree, advisory='ADVISORY_ONLY', contrasts=effects)
+        data.update(commit=commit, tree=tree, advisory='ADVISORY_ONLY', contrasts=effects, inputObjects=coordinates)
         for row in data['cells']:
             row.update(bindings[row['path']])
         data['captureSha256'] = sha(canonical(data))

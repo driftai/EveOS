@@ -56,13 +56,13 @@ class Snapshot:
         self.classes = {e.path: classify(e) for e in self.entries}
         self.referrers = {}
 
-    def identity(self, path):
+    def identity(self, path, *, commit=None):
         entry = self.by_path[path]
         _, _, placement, _ = self.classes[path]
         text = self.text.get(path)
         prefix = text.splitlines()[:MARKER_PREFIX_LINES] if text is not None else None
         try:
-            return identity(entry, self.commit, prefix, placement)
+            return identity(entry, commit or self.commit, prefix, placement)
         except ValueError as error:
             return None, 'identity-error: ' + str(error)
 
@@ -163,7 +163,7 @@ def python_symbols(snap, occurrences):
     return rows
 
 
-def local_receipts(snap, policies, paths):
+def local_receipts(snap, policies, paths, *, include_historical=False):
     """Only read registered names under the ignored checkout-local results directory."""
     from cell_review import read_bounded, require, unique_fields
     from qualification_capture import LOCAL, SCHEMA as CAPTURE_SCHEMA
@@ -178,13 +178,13 @@ def local_receipts(snap, policies, paths):
             raw = read_bounded(file)
             data = json.loads(raw, object_pairs_hook=unique_fields)
             require(isinstance(data, dict) and data.get('schema') == CAPTURE_SCHEMA, 'Unsupported local capture')
-            if data['commit'] == snap.commit and data['fixture'] == name:
+            if data['fixture'] == name and (data['commit'] == snap.commit or (include_historical and data.get('inputObjects'))):
                 yield raw, hashlib.sha256(raw).hexdigest()
         except (OSError, ValueError, KeyError, TypeError):
             print('DEX_CAPTURE_WARNING', name, 'unreadable local capture', file=sys.stderr)
 
 
-def replay_capture(snap, raw, pin, policies, parser):
+def replay_capture(snap, raw, pin, policies, parser, *, origin=None):
     """Recompute exact sites. This never creates a qualification or ledger receipt."""
     from cell_review import canonical, require, sha, unique_fields
     from js_measurement import verified_flow_parser
@@ -196,7 +196,7 @@ def replay_capture(snap, raw, pin, policies, parser):
     digest = data.pop('captureSha256', None)
     name = data['fixture']
     require(digest == sha(canonical(data)) and data.get('advisory') == 'ADVISORY_ONLY'
-            and (data['commit'], data['tree']) == (snap.commit, snap.tree)
+            and (data['commit'], data['tree']) == (origin or (snap.commit, snap.tree))
             and name in policies and policies[name].get('collector') in {'node','browser','python'},
             'Smoke capture does not match the exact checkout')
     _, cells = capture_rows(raw, name, policies[name], pin)
@@ -204,7 +204,7 @@ def replay_capture(snap, raw, pin, policies, parser):
     events = {}
     for path, cell in cells.items():
         entry = snap.by_path[path]
-        require(entry.oid == cell['revision'] and snap.identity(path) ==
+        require(entry.oid == cell['revision'] and snap.identity(path, commit=data['commit']) ==
                 (cell['draftIdentity'], cell['identityState']), 'Smoke capture cell identity mismatch')
         source = git(snap.repo, 'cat-file', 'blob', entry.oid)
         sensor.add(entry, source)

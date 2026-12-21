@@ -33,6 +33,24 @@ def qualification_generations(repo, ledger, bindings):
     return current,historical
 
 
+def linear_changes(repo, original, head):
+    """Bounded no-merge history; return every changed path, not just endpoint drift."""
+    from snapshot import commit_coordinates
+
+    changes = set()
+    for _ in range(65):
+        if head == original:
+            return changes
+        _,_,parents = commit_coordinates(repo,head,with_parents=True)
+        if len(parents) != 1:
+            break
+        parent, = parents
+        changed = git(repo,'diff','--no-ext-diff','--no-renames','--name-only','-z',parent,head,'--')
+        changes.update(path.decode('utf-8') for path in changed.split(b'\0') if path)
+        head = parent
+    return None
+
+
 def historical_fixture_references(repo, entries, ledger, historical):
     """Reuse only native fixture evidence with uninterrupted known registered inputs."""
     from runtime_statement_evidence import regular
@@ -70,24 +88,11 @@ def historical_fixture_references(repo, entries, ledger, historical):
         records,_=contract_observations(owner,old_entries,dict(commit=original,tree=tree),[(path,pin)])
         old=regular(old_entries)
         old_catalog=catalog(repo,original)
-        edge_changes=set()
-        cursor=head
-        uninterrupted=False
-        for _ in range(65):
-            if cursor==original:
-                uninterrupted=True
-                break
-            _,_,parents=commit_coordinates(repo,cursor,with_parents=True)
-            if len(parents)!=1:
-                break
-            parent,=parents
-            changed=git(repo,'diff','--no-ext-diff','--no-renames','--name-only','-z',parent,cursor,'--')
-            edge_changes.update(name.decode('utf-8') for name in changed.split(b'\0') if name)
-            cursor=parent
+        edge_changes=linear_changes(repo,original,head)
         pairs=0
         for subject,contracts in records.items():
             cell=active.get(subject)
-            if not cell or not uninterrupted:
+            if not cell or edge_changes is None:
                 continue
             try:
                 git(repo,'merge-base','--is-ancestor',cell['born'],original)

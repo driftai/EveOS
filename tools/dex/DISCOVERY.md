@@ -100,7 +100,15 @@ from that same fixture. The reviewed controls run a passing isolated copy,
 then change one effect at a time. Only the specified assertion failure counts.
 The review pins include the source, smoke and selected dependencies. A changed
 input invalidates the association. Recheck the specific behavior before updating
-a control. No historical score or assertion transfers to a new snapshot.
+a control. Matrix resize and AudioFlix persistence can retain local statement
+evidence across unrelated commits. Freshness reopens the original commit and
+checks every edge (up to 64) and exact registered input, including the fixture,
+collector and dependency locks. A changed-then-restored input still requires
+recapture. The report keeps the original capture commit and never claims a new
+execution, a qualification pass, or whole-cell continuity. Unproven edits to a
+bound implementation or contract require a fresh capture. Current coordinates
+for these two reviewed contrasts come from unique code and assertion anchors,
+not manually maintained line numbers.
 
 The effects report distinguishes a verified behavioral contribution from a
 statement whose omission breaks the tested behavior. The latter is necessity

@@ -15,9 +15,9 @@ import freshness_estimate
 import freshness_share
 from analyzer_lanes import lane_coverage, test_runner
 from js_measurement import EXTENSIONS, verified_flow_parser
-from qualification_capture import CATALOG
+from qualification_capture import CATALOG, observation_paths
 from review_pack_measurement import StatementUnits
-from snapshot import batch_blobs, git
+from snapshot import batch_blobs, git, snapshot
 
 BANDS = ('FULLY_FRESH', 'MAINTAINABLE', 'NEEDS_ACTION', 'RISK', 'PRACTICALLY_DEAD', 'UNKNOWN')
 OUTSIDE = {'excluded-scope', 'generated-candidate', 'symlink', 'gitlink'}
@@ -55,21 +55,55 @@ def combine(measured, runtime):
                 observed=len(hits), conflicts=sorted(conflicts))
 
 
+def unchanged_capture_origin(snap, data, policy, histories):
+    """Verify the registered footprint on every edge; do not relabel the receipt."""
+    from historical_qualification_evidence import linear_changes
+
+    original = data['commit']
+    if original == snap.commit:
+        return None
+    require(policy.get('effectKind') == 'NECESSARY_FOR_TESTED_BEHAVIOR',
+            'Cross-revision capture is limited to reviewed behavioral fixtures')
+    require(isinstance(original, str) and re.fullmatch(r'[0-9a-f]{40,64}', original),
+            'Capture origin is not an exact Git commit')
+    if original not in histories:
+        _, tree, entries = snapshot(snap.repo, original)
+        histories[original] = tree, {e.path:e for e in entries}, linear_changes(snap.repo, original, snap.commit)
+    tree, prior, changed = histories[original]
+    require(tree == data['tree'] and changed is not None, 'Capture history is not continuous')
+    points = data.get('environment', {}).get('statementPoints') is True
+    known = observation_paths(policy, snap.by_path, points=points)
+    prefix = policy.get('dependencyPrefix')
+    require(known == observation_paths(policy, prior, points=points) and known <= prior.keys()
+            and known <= snap.by_path.keys() and not known & changed
+            and not (prefix and any(path.startswith(prefix) for path in changed)),
+            'Capture inputs changed in history')
+    for exact in (prior, snap.by_path):
+        require(all(exact[p].mode in ('100644','100755') for p in known)
+                and data['inputObjects'] == {p:[exact[p].mode, exact[p].oid] for p in known},
+                'Capture bindings do not match the registered inputs')
+    return original, tree
+
+
 def observations(snap, paths, parser):
     results = defaultdict(lambda: dict(hits=set(), receipts=[], effects={}, controls=[]))
     policies = json.loads(snap.text[CATALOG], object_pairs_hook=unique_fields)['fixtures'] if CATALOG in snap.text else {}
-    rejected = []
+    rejected, histories = [], {}
     if parser:
-        for raw, digest in local_receipts(snap, policies, paths):
+        for raw, digest in local_receipts(snap, policies, paths, include_historical=True):
             try:
-                data = replay_capture(snap, raw, digest, policies, parser)
+                header = json.loads(raw, object_pairs_hook=unique_fields)
+                origin = unchanged_capture_origin(snap, header, policies[header['fixture']], histories)
+                data = replay_capture(snap, raw, digest, policies, parser, origin=origin)
             except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
                 rejected.append(digest)
                 continue
             for cell in data['cells']:
                 row = results[cell['path']]
                 hits = {int(key.removeprefix('statement-')) for key in cell['observed']}
-                row['receipts'].append(dict(fixture=data['fixture'], sha256=digest, sites=sorted(hits)))
+                row['receipts'].append(dict(fixture=data['fixture'], sha256=digest, sites=sorted(hits),
+                                            captureCommit=data['commit'], continuity=(
+                                                'EXACT_INPUTS_UNCHANGED' if origin else 'CURRENT_CAPTURE')))
                 row['hits'].update(hits)
                 if data.get('contrasts'):
                     row['controls'].append((data, policies[data['fixture']], cell, hits))
