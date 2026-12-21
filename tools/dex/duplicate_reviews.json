@@ -29,6 +29,21 @@
       "beforeCommit": "25706aaca598d63ec547d1af5e18df297ab8ed9f",
       "reviewedAt": "fb9dff31dd80f952479537aa36625893367b129e",
       "contract": "Card and Tab bulk move render the same nested destination folders, including literal special characters; selecting a nested destination still moves the item."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/ui/dashboard/categories/focused-link.helpers.js",
+        "js/modules/ui/dashboard/unidex-view.core.helpers.format.js"
+      ],
+      "replacement": "js/modules/core/favicon-utils.js",
+      "tests": [
+        "tools/smoke/favicon_bookmark_smoke.js",
+        "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js"
+      ],
+      "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
+      "reviewedAt": "ef5663e46f9456f636cbe23c6c41ae2183ff8d80",
+      "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
     }
   ]
 }
