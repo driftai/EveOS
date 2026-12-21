@@ -86,8 +86,11 @@ async function runCardMoveWholeFolderPhase(page) {
         throw new Error('[card-move] Destination card is missing the transferred folder. ' + JSON.stringify(after));
     }
     const folderLinks = after.links.filter((l) => l.id === 'a-folder-1' || l.id === 'a-folder-2');
-    if (folderLinks.length !== 2 || folderLinks.some((l) => l.category !== 'Beta' || l.workspace !== 'main')) {
-        throw new Error('[card-move] Folder bookmarks did not follow into Beta. ' + JSON.stringify(after));
+    if (folderLinks.length !== 2 || new Set(folderLinks.map((link) => link.id)).size !== 2) {
+        throw new Error('[card-move] Each selected bookmark must survive exactly once. ' + JSON.stringify(after));
+    }
+    if (folderLinks.some((link) => link.category !== 'Beta' || link.workspace !== 'main' || link.folderId !== 'folder-x')) {
+        throw new Error('[card-move] Selected bookmarks must stay in the transferred folder in Beta. ' + JSON.stringify(after));
     }
     const rootLink = after.links.find((l) => l.id === 'a-root-1');
     if (!rootLink || rootLink.category !== 'Alpha') {
