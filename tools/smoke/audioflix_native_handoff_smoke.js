@@ -12,6 +12,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT
 let frameTap = null;
 let speakerMuted = false;
 const sent = [];
+const encoded = [];
 const stopped = [];
 const waveform = {
     ensureGraph() {},
@@ -20,7 +21,10 @@ const waveform = {
 };
 const window = {
     EveAudioflixAudioCapture: {},
-    EveAudioflixAudioBridge: { encodePcm: () => 'pcm' },
+    EveAudioflixAudioBridge: { encodePcm: (pcm, _start, _count, gain) => {
+        encoded.push({ firstSample: pcm[0], gain });
+        return 'pcm';
+    } },
     EveAudioflixNative: {
         isBridgeOffline: () => false,
         warm: async () => true,
@@ -159,12 +163,15 @@ async function assertPlaybackStartupOwnership() {
     const controller = window.EveAudioflixAudioCapture.createController({
         getWaveform: () => waveform,
         getPlayer: () => player,
-        getVolume: () => 1
+        // Non-unity legacy setting makes regressions double-scale an already adjusted sample.
+        getVolume: () => 0.25
     });
 
     assert(await controller.start(player, 'alpha'), 'first native stream starts');
     frames();
     await new Promise((resolve) => setTimeout(resolve, 10));
+    assert(sent.length > 0 && Math.abs(encoded[0].firstSample - 0.1) < 1e-6 && encoded[0].gain === 1,
+        'the bridge encodes post-volume PCM without applying track and master gain again');
     const alphaStream = sent[0]?.streamId;
     assert(alphaStream?.startsWith('music:alpha:'), 'PCM chunks carry a unique track stream ID');
     await controller.stop();

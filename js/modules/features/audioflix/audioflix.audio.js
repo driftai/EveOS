@@ -124,7 +124,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     // Label of the endpoint the continuous browser music stream was routed to (for status text).
     let activeBrowserRouteLabel = '';
     const musicCapture = window.EveAudioflixAudioCapture?.createController?.(
-        { getWaveform: () => waveformController, getPlayer: () => audio, getVolume: () => activeStreamVolume }) || null;
+        { getWaveform: () => waveformController, getPlayer: () => audio }) || null;
     async function playUrlItem(item, playOptions = {}) {
         if (!urlPlayback?.canHandle?.(item)) throw new Error('This linked track needs the EveOS resolver server.');
         await musicCapture?.stop?.().catch(() => false);

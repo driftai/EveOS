@@ -62,8 +62,7 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
                 setSpeakerMuted: (value) => { muted = value; return true; },
                 setFrameTap: (handler) => { tap = handler; return handler ? RATE : 0; }
             }),
-            getPlayer: () => ({ paused }),
-            getVolume: () => 1
+            getPlayer: () => ({ paused })
         });
 
         const frames = (channels) => ({

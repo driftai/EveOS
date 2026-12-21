@@ -30,7 +30,6 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
     ns.createController = function createController(deps) {
         const getWaveform = deps.getWaveform;
         const getPlayer = deps.getPlayer;
-        const getVolume = deps.getVolume;
         let active = false;
         let pending = [];
         let pendingMs = 0;
@@ -63,7 +62,8 @@ window.EveAudioflixAudioCapture = window.EveAudioflixAudioCapture || {};
 
         async function send(chunk) {
             if (window.EveAudioflixNative?.isBridgeOffline?.()) return false;
-            const payload = window.EveAudioflixAudioBridge?.encodePcm?.(chunk, 0, chunk.length, getVolume());
+            // The media element has already applied track and master gain to the tapped signal.
+            const payload = window.EveAudioflixAudioBridge?.encodePcm?.(chunk, 0, chunk.length, 1);
             if (!payload) return true;
             const detail = { sampleRate: rate, channels: 1, streamId, deviceId: activeDeviceId };
             let ok = await window.EveAudioflixNative?.sendGeminiChunk?.(payload, detail);
