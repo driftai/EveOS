@@ -29,7 +29,7 @@ def test_discovery(repo, commit, graph, paths):
     for edge in graph['edges']:
         subject, target = nodes[edge['target']], nodes[edge['source']]
         if (subject['path'] in subjects and target['category'] == 'test-candidate'
-                and target['path'] not in subjects and edge['kind'] not in DECLARATION_EDGES):
+                and target['id'] != subject['id'] and edge['kind'] not in DECLARATION_EDGES):
             matches[target['path']].append(dict(basis='STATIC_CANDIDATE', subjects=[subject['path']],
                                                 relationship=edge['kind']))
 

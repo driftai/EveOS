@@ -211,6 +211,26 @@ class ImpactTests(unittest.TestCase):
         self.assertFalse(any(valid for _, valid in PageScriptSources(
             page, '<script src="../../../outside.js"></script>').sources))
 
+    def test_selected_test_is_still_linked_to_its_selected_source(self):
+        fixture = 'tools/smoke/helper_smoke.js'
+        unrelated = 'tools/smoke/nearby_smoke.js'
+        (self.repo / fixture).parent.mkdir(parents=True)
+        (self.repo / fixture).write_text("require('../../js/helper.js');\n", encoding='utf-8')
+        (self.repo / unrelated).write_text("require('../../js/app.js');\n", encoding='utf-8')
+        (self.repo / 'package.json').write_text(json.dumps({'scripts': {
+            'smoke:helper': f'node {fixture}'
+        }}), encoding='utf-8')
+        self.commit()
+        subject = 'js/helper.js'
+        for paths in ([subject], [subject, fixture, unrelated]):
+            with self.subTest(paths=paths):
+                result = impact.report(self.repo, paths=paths)['testDiscovery']
+                self.assertEqual(result['currentCoverage'], 'NOT_VERIFIED')
+                row, = result['tests']
+                self.assertEqual(row['path'], fixture)
+                self.assertEqual(row['registeredScripts'], ['smoke:helper'])
+                self.assertEqual(row['evidence'][0]['subjects'], [subject])
+
     def test_impact_joins_scoped_review_and_registration_without_fanning_out(self):
         review_test = 'tools/smoke/contract_smoke.js'
         nearby_test = 'tools/smoke/nearby_smoke.js'
