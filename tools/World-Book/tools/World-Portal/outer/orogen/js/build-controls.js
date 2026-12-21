@@ -50,6 +50,12 @@ export function wireExport({ onProgress, showBuildOverlay, hideBuildOverlay }) {
     const typeEl    = document.getElementById('exportType');
     const openBtn   = document.getElementById('exportBtn');
 
+    const errorEl = document.createElement('p');
+    errorEl.id = 'exportError';
+    errorEl.hidden = true;
+    errorEl.setAttribute('role', 'alert');
+    overlay.querySelector('.export-actions').before(errorEl);
+
     if (state.isTouchDevice) {
         for (const option of widthEl.options) {
             if (+option.value > 8192) {
@@ -86,14 +92,30 @@ export function wireExport({ onProgress, showBuildOverlay, hideBuildOverlay }) {
     });
     widthEl.addEventListener('change', updateDims);
 
-    goBtn.addEventListener('click', async () => {
-        const type = typeEl.value;
-        const w = +widthEl.value;
+    async function runExport(task) {
+        errorEl.hidden = true;
+        errorEl.textContent = '';
         closeModal();
         showBuildOverlay();
-        onProgress(0, 'Preparing export...');
-        await exportMap(type, w, onProgress);
-        hideBuildOverlay();
+        try {
+            await task();
+        } catch (error) {
+            console.error('Orogen export failed:', error);
+            openModal();
+            errorEl.hidden = false;
+            errorEl.textContent = 'Export failed. Try a smaller width or a different format.';
+        } finally {
+            hideBuildOverlay();
+        }
+    }
+
+    goBtn.addEventListener('click', () => {
+        const type = typeEl.value;
+        const w = +widthEl.value;
+        return runExport(() => {
+            onProgress(0, 'Preparing export...');
+            return exportMap(type, w, onProgress);
+        });
     });
 
     // Export All — downloads Satellite, Climate, Heightmap, and Land Mask
@@ -105,18 +127,16 @@ export function wireExport({ onProgress, showBuildOverlay, hideBuildOverlay }) {
         { type: 'landmask',       label: 'Land Mask' },
     ];
 
-    exportAllBtn.addEventListener('click', async () => {
+    exportAllBtn.addEventListener('click', () => {
         const w = +widthEl.value;
-        closeModal();
-        showBuildOverlay();
+        return runExport(async () => {
+            // Compute climate first if needed (Satellite & Climate require it)
+            if (!state.climateComputed) {
+                onProgress(0, 'Computing climate...');
+                await new Promise(resolve => computeClimateViaWorker(onProgress, resolve));
+            }
 
-        // Compute climate first if needed (Satellite & Climate require it)
-        if (!state.climateComputed) {
-            onProgress(0, 'Computing climate...');
-            await new Promise(resolve => computeClimateViaWorker(onProgress, resolve));
-        }
-
-        await exportMapBatch(EXPORT_ALL_TYPES, w, onProgress);
-        hideBuildOverlay();
+            await exportMapBatch(EXPORT_ALL_TYPES, w, onProgress);
+        });
     });
 }
