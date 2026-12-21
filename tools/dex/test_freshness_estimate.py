@@ -115,13 +115,13 @@ class Estimate(unittest.TestCase):
 
 class Share(unittest.TestCase):
     def test_shared_effects_cannot_borrow_local_hits_or_coerce_ordinals(self):
-        snap = SimpleNamespace(by_path={'x.js': SimpleNamespace(oid='r')})
+        snap = SimpleNamespace(commit='c' * 40, by_path={'x.js': SimpleNamespace(oid='r')})
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / 'bundle.json'
             for hits, effects in (([2],[1]), ([1.5],[1]), ([True],[1]), ([1],['1']), ([1,1],[])):
                 with self.subTest(hits=hits, effects=effects):
                     cell = dict(revision='r', hits=hits, effects=effects)
-                    out.write_text(json.dumps(dict(schema=share.SCHEMA,cells={'x.js':cell})))
+                    out.write_text(json.dumps(dict(schema=share.SCHEMA,commit=snap.commit,cells={'x.js':cell})))
                     local = {'x.js':dict(hits={1},effects={},receipts=[])}
                     with self.assertRaises(ValueError):
                         share.merge(local, snap, out)
@@ -129,20 +129,27 @@ class Share(unittest.TestCase):
                     self.assertEqual(local['x.js']['hits'], {1})
 
     def test_export_then_merge_keeps_only_matching_revisions(self):
-        runtime = {'a.js': dict(hits={1, 2}, effects={2: {'proof': 'x'}}, receipts=[dict(fixture='f')]),
-                   'b.js': dict(hits={5}, effects={}, receipts=[])}
-        revisions = {'a.js': 'r1', 'b.js': 'r2'}
+        runtime = {'a.js': dict(hits={1, 2}, effects={2: {'proof': 'x'}}, receipts=[dict(fixture='f', captureCommit='c' * 40, continuity='CURRENT_CAPTURE', sites=[1, 2], verifiedEffects=[2])]),
+                   'b.js': dict(hits={5}, effects={}, receipts=[dict(fixture='g', captureCommit='c' * 40,
+                         continuity='CURRENT_CAPTURE', sites=[5])]),
+                     'old.js': dict(hits={1}, effects={1:{}}, receipts=[dict(fixture='g', captureCommit='b' * 40,
+                         continuity='EXACT_INPUTS_UNCHANGED', sites=[1], verifiedEffects=[1])])}
+        revisions = {'a.js': 'r1', 'b.js': 'r2', 'old.js': 'r3'}
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / 'bundle.json'
             share.export(out, 'c' * 40, runtime, revisions)
             data = json.loads(out.read_text())
             self.assertEqual(data['schema'], share.SCHEMA)
+            self.assertNotIn('old.js', data['cells'])
             fresh = {}
-            snap = SimpleNamespace(by_path={'a.js': SimpleNamespace(oid='r1'), 'b.js': SimpleNamespace(oid='changed')})
+            snap = SimpleNamespace(commit='c' * 40, by_path={'a.js': SimpleNamespace(oid='r1'), 'b.js': SimpleNamespace(oid='changed')})
             merged = share.merge(fresh, snap, out)
+            snap.commit = 'd' * 40
+            self.assertEqual(share.merge({}, snap, out), dict(accepted=0, stale=2))
         self.assertEqual(merged, dict(accepted=1, stale=1))
-        self.assertEqual(fresh['a.js']['hits'], {1, 2})
-        self.assertEqual(set(fresh['a.js']['effects']), {2})
+        self.assertEqual(fresh['a.js']['hits'], set())
+        self.assertEqual(fresh['a.js']['effects'], {})
+        self.assertEqual(fresh['a.js']['receipts'][0]['reportedEffects'], [2])
         self.assertNotIn('b.js', fresh)
 
 

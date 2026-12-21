@@ -106,7 +106,7 @@ def observations(snap, paths, parser):
                                                 'EXACT_INPUTS_UNCHANGED' if origin else 'CURRENT_CAPTURE')))
                 row['hits'].update(hits)
                 if data.get('contrasts'):
-                    row['controls'].append((data, policies[data['fixture']], cell, hits))
+                    row['controls'].append((data, policies[data['fixture']], cell, hits, row['receipts'][-1]))
     return results, rejected
 
 
@@ -169,11 +169,20 @@ def lane_aware_references(snap, occurrences):
 
 
 def scope(snap, args):
-    target = args.file or args.folder or args.path or '.'
-    target = Path(target).as_posix().rstrip('/')
-    require(target and not Path(target).is_absolute() and '..' not in Path(target).parts,
-            'Use a repository-relative path')
-    file = args.file or (not args.folder and target in snap.by_path)
+    def relative(value):
+        target = Path(value).as_posix().rstrip('/')
+        require(target and not Path(target).is_absolute() and '..' not in Path(target).parts,
+                'Use a repository-relative path')
+        return target
+
+    if args.file:
+        paths = [relative(path) for path in args.file]
+        require(len(paths) <= 64 and len(set(paths)) == len(paths), 'Select up to 64 distinct files')
+        require(all(path in snap.by_path and snap.classes[path][1] not in OUTSIDE for path in paths),
+                'An exact file is missing or outside first-party scope')
+        return sorted(paths)
+    target = relative(args.folder or args.path or '.')
+    file = not args.folder and target in snap.by_path
     def selected(path):
         if file:
             return path == target
@@ -196,9 +205,10 @@ def report(args):
     rows = []
     for path, data in measurements(snap, paths, parser):
         actual = runtime[path]
-        for capture, policy, cell, hits in actual['controls']:
+        for capture, policy, cell, hits, receipt in actual['controls']:
             proofs = verified_effects(snap, capture, policy, cell, data['units'])
-            actual['effects'].update({n: proof for n, proof in proofs.items() if n in hits})
+            receipt['verifiedEffects'] = sorted(proofs.keys() & hits)
+            actual['effects'].update({n: proofs[n] for n in receipt['verifiedEffects']})
         scores = combine(data, actual)
         symbol = symbols.get(path, {})
         evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
@@ -241,7 +251,7 @@ def arguments(sub):
     cmd = sub.add_parser('freshness', help='Advisory Dead Code readings for committed statement sites')
     cmd.add_argument('path', nargs='?', help='Repository-relative file or folder')
     selection = cmd.add_mutually_exclusive_group()
-    selection.add_argument('--file')
+    selection.add_argument('--file', action='append', help='Exact repository file; repeat for a cohort')
     selection.add_argument('--folder')
     cmd.add_argument('--worst', type=int)
     cmd.add_argument('--lowest', type=int, help='Lowest estimated freshness first')
@@ -255,7 +265,7 @@ def arguments(sub):
 
 
 def cli(args):
-    require(not (args.path and (args.file or args.folder)), 'Select a single file or folder')
+    require(not (args.path and (args.file or args.folder)), 'Do not mix positional paths with --file or --folder')
     require(args.worst is None or args.lowest is None, 'Use --worst or --lowest, not both')
     result = report(args)
     if args.json:

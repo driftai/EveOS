@@ -65,6 +65,14 @@ class Freshness(unittest.TestCase):
             self.assertEqual((worst['rows'][0]['path'], worst['files']), ('src/a.py', 6))
             self.assertEqual(worst['distribution']['UNKNOWN'], 6)
             self.assertEqual(report('--file', 'src/a.py')['rows'], rows[:1])
+            cohort = report('--file', 'src/b.cjs', '--file', 'src/a.py')
+            self.assertEqual(cohort['rows'], rows[:2])
+            self.assertEqual({k:cohort['totals'][k] for k in ('sites','dead','unknown')},
+                             {'sites':4,'dead':2,'unknown':2})
+            with self.assertRaisesRegex(ValueError, 'distinct'):
+                report('--file', 'src/a.py', '--file', 'src/a.py')
+            with self.assertRaisesRegex(ValueError, 'outside first-party'):
+                report('--file', 'src/a.py', '--file', 'vendor/ext.js')
             with self.assertRaises(ValueError):
                 report('--folder', 'missing')
             (repo/'src/a.py').write_bytes(b'print(1)')

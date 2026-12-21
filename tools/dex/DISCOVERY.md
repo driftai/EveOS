@@ -83,7 +83,10 @@ python -B tools/dex/dex.py freshness --summary --json
 ```
 
 The scope is DEX direct-suite statement sites in committed first-party files at HEAD
-or `--ref`. `--file` accepts one exact path. Folder matching is recursive at path
+or `--ref`. Repeat `--file` for an exact cohort across folders; duplicate and
+missing paths fail rather than shrinking or double-counting the denominator.
+Cohort totals cover the measured statement population, not whole-cell health.
+Folder matching is recursive at path
 boundaries. Generated, excluded and nonregular entries are counted separately.
 Unsupported, sensitive, unparsable and empty files stay UNKNOWN. These readings
 do not measure lines, excluded declarations, every expression, or whole-file health.
@@ -109,6 +112,9 @@ execution, a qualification pass, or whole-cell continuity. Unproven edits to a
 bound implementation or contract require a fresh capture. Current coordinates
 for these two reviewed contrasts come from unique code and assertion anchors,
 not manually maintained line numbers.
+A shared observations bundle is a same-commit lead, not the original receipt:
+its alleged hits and effects do not count as measured execution or usefulness.
+Export does not relabel carried evidence as a current capture.
 
 The effects report distinguishes a verified behavioral contribution from a
 statement whose omission breaks the tested behavior. The latter is necessity
