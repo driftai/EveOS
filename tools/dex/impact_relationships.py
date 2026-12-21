@@ -16,6 +16,12 @@ SOURCE_READ = re.compile(r'(?m)^\s*(?://[^\n]*\n|\*[^\n]*\n)|\bwindow\.([A-Za-z_
 
 NAMESPACE_EDGE = 'browser-namespace-value-candidate'
 TEST_ASSET_EDGE = 'test-node-path-candidate'
+TEST_FACTORY_EDGE = 'test-browser-factory-call-candidate'
+# Exact classic-script member spelling only; shared namespace names alone are not evidence.
+FACTORY_MEMBER = r'(Eve[A-Z][\w$]*(?:\.[A-Za-z_$][\w$]*){1,3})'
+FACTORY_DEF = re.compile(r'(?m)^[ \t]*window\.' + FACTORY_MEMBER + r'[ \t]*=[ \t]*(?:async[ \t]+)?function\b')
+FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t]*)?window\.'
+                          + FACTORY_MEMBER + r'[ \t]*\(')
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
@@ -84,6 +90,9 @@ class RelationshipInputs:
         self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
         self.test_assets = defaultdict(set)
+        self.factory_writes = defaultdict(list)
+        self.factory_calls = {}
+        self.factory_test_reads = defaultdict(set)
 
     def observe(self, _cell, entry, profile, text, _roles, *, runtime=True):
         path = entry.path
@@ -92,6 +101,15 @@ class RelationshipInputs:
             for asset in written_test_assets(path, text):
                 if asset != path:
                     self.test_assets[asset].add(path)
+        if runtime and suffix in JS and 'window.Eve' in text:
+            calls = set(FACTORY_CALL.findall(text))
+            if profile['category'] == 'source-candidate':
+                self.factory_calls[path] = calls
+                for member in FACTORY_DEF.findall(text):
+                    self.factory_writes[member].append(path)
+            elif profile['category'] == 'test-candidate':
+                for member in calls:
+                    self.factory_test_reads[member].add(path)
         if not runtime:
             return
         if suffix == '.html':
@@ -170,6 +188,28 @@ class RelationshipInputs:
     def asset_tests(self, paths):
         return {path: sorted(tests) for path, tests in self.test_assets.items() if path in paths}
 
+    def factory_tests(self, requested, declared):
+        """One written factory-to-factory hop; no dependency or qualification edges."""
+        registrations = defaultdict(set)
+        for loader, target, kind in declared:
+            if kind in DECLARATION_EDGES:
+                registrations[target].add(loader)
+        unique = {member: paths[0] for member, paths in self.factory_writes.items()
+                  if len(paths) == 1 and paths[0] in registrations}
+        consumers = defaultdict(set)
+        for member, tests in self.factory_test_reads.items():
+            if member in unique:
+                consumers[unique[member]].update(tests)
+        matches = defaultdict(lambda: defaultdict(set))
+        for path, tests in consumers.items():
+            for member in self.factory_calls.get(path, ()):
+                subject = unique.get(member)
+                if subject in requested and subject != path and registrations[subject] & registrations[path]:
+                    for test in tests:
+                        matches[subject][test].add(path)
+        return {subject: {test: sorted(via) for test, via in tests.items()}
+                for subject, tests in matches.items()}
+
     def project(self, graph, requested):
         nodes = {row['path']: row for row in graph['nodes']}
         declared = list(self.load_edges(nodes, requested))
@@ -189,5 +229,6 @@ class RelationshipInputs:
                      if source in nodes and target in nodes
                      and (kind in DECLARATION_EDGES or nodes[target]['id'] not in boundaries))
         return dict(graph, testAssetCandidates=self.asset_tests(requested & nodes.keys()),
+                    browserFactoryTestCandidates=self.factory_tests(requested, declared),
                     edges=[dict(source=source, target=target, kind=kind)
                            for source, target, kind in sorted(edges)])

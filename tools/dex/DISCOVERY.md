@@ -239,8 +239,10 @@ makes a test runnable through that lane, not verified for the requested behavior
 `registeredTestReferences` lists other registered tests that mention a test lead;
 the reference neither registers that lead directly nor proves a runner invokes it. Literal
 capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke
-may load the entire application; tests are not linked just because they use the same page. With
-no specific relationship the result stays UNKNOWN. For removed source paths (including old
+may load the entire application; tests are not linked just because they use the same page.
+An exact browser factory call can point through one intermediate file registered by the
+same script loader. JSON names that file in the via field; the link is only a static candidate.
+With no specific relationship the result stays UNKNOWN. For removed source paths (including old
 paths in a move), range queries also report `priorTestDiscovery` at the base revision. Its test
 paths and npm registrations describe that snapshot only, not what can run at the head.
 Neither set of test leads changes the selected gates.

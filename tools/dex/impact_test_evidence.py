@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 
 from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
-from impact_relationships import DECLARATION_EDGES, TEST_ASSET_EDGE
+from impact_relationships import DECLARATION_EDGES, TEST_ASSET_EDGE, TEST_FACTORY_EDGE
 from qualification_evidence import CATALOG, catalog
 from role_obligations import CAPTURE, SCRIPT, fixture_gate_command, registrations
 from snapshot import git
@@ -38,6 +38,12 @@ def test_discovery(repo, commit, graph, paths):
             for test in tests:
                 matches[test].append(dict(basis='STATIC_CANDIDATE', subjects=[asset],
                                           relationship=TEST_ASSET_EDGE))
+
+    for subject, tests in graph.get('browserFactoryTestCandidates', {}).items():
+        if subject in subjects:
+            for test, via in tests.items():
+                matches[test].append(dict(basis='STATIC_CANDIDATE', subjects=[subject],
+                                          relationship=TEST_FACTORY_EDGE, via=via))
 
     if subjects:
         raw = committed_text(repo, by_path.get(DUPLICATE_REVIEW_DATA))

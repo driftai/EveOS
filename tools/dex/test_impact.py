@@ -256,6 +256,42 @@ const files = [
                                              'relationship': 'test-node-path-candidate'}])
         self.assertNotIn(smoke, result['gateInputPaths'])
 
+    def test_focused_browser_smoke_follows_one_exact_factory_consumer(self):
+        owner, facade = 'js/owner.js', 'js/facade.js'
+        fixture, runner = 'tools/smoke/contract_smoke.phase.js', 'tools/smoke/contract_smoke.js'
+        files = {
+            'EveOS.html': '<script src="js/owner.js"></script>\n<script src="js/facade.js"></script>\n',
+            owner: 'window.EveFeature.createWorker = function () {};\n',
+            facade: ('window.EveFeature.Modals.createFacade = function () {\n'
+                     '    const run = window.EveFeature.createWorker();\n'
+                     '    return run;\n};\n'),
+            fixture: 'const fn = window.EveFeature.Modals.createFacade();\n',
+            runner: "require('./contract_smoke.phase');\n",
+            'tools/smoke/nearby_smoke.js': ('// window.EveFeature.Modals.createFacade();\n'
+                                           'window.EveFeature.Other.createFacade();\n'),
+            'package.json': json.dumps({'scripts': {'smoke:contract': f'node {runner}'}}),
+        }
+        for name, body in files.items():
+            p = self.repo / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=[owner])
+        row, = result['testDiscovery']['tests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredTestReferences'], [
+            {'path': runner, 'registeredScripts': ['smoke:contract']}
+        ])
+        self.assertEqual(row['evidence'], [{
+            'basis': 'STATIC_CANDIDATE', 'subjects': [owner],
+            'relationship': 'test-browser-factory-call-candidate', 'via': [facade],
+        }])
+        self.assertNotIn(runner, result['gateInputPaths'])
+        self.assertEqual(result['testDiscovery']['currentCoverage'], 'NOT_VERIFIED')
+        (self.repo / owner).write_text(files[owner] + files[owner], encoding='utf-8')
+        self.commit()
+        self.assertEqual(impact.report(self.repo, paths=[owner])['testDiscovery']['tests'], [])
+
     def test_registered_runner_reference_is_not_direct_test_registration(self):
         fixture = 'tools/smoke/subject_smoke.js'
         runner = 'tools/smoke/group_runner.js'
