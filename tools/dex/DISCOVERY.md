@@ -156,3 +156,9 @@ lowest estimates. An estimate is a lead for review, never a retirement decision.
 Smoke receipts stay in each checkout's ignored data folder. `--export-observations FILE`
 writes a revision-bound bundle of verified hits and effects; `--observations FILE` adds
 one on another machine. Files whose blob changed are skipped and stay UNKNOWN.
+
+## Retired cells (short tombstones)
+DEX tracks what is alive now. Git keeps the history. A retired cell leaves one entry in
+`retired_cells.json` (id, path, retiring commit, date, expiry, 90 days by default) so a
+recent removal can be traced or restored with `git show <retiredIn>^:<path>`. Delete
+entries once they expire; nothing should rely on them after that.
