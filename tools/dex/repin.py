@@ -15,12 +15,15 @@ new value (a kept old value next to the new one is treated as history). Pins of
 unchanged files are left alone. --write edits the working tree only; review and stage the diff.
 Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
 the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
-run the owning tests after --write and revert any pin they reject.
+those files are listed in HELD: their stale pins are summarised on one line and never
+rewritten, so the report only shows pins someone can actually refresh.
 """
 import argparse, hashlib, re, subprocess, sys
 from pathlib import Path
 
 SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
+# Generation-chained pins: refreshing them needs a new reviewed generation from DEX's owner.
+HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py')
 HEX = re.compile(r"(['\"])([0-9a-f]{64}|[0-9a-f]{40})\1")
 
 
@@ -119,7 +122,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = git(args.repo, 'rev-parse', '--show-toplevel').decode().strip()
     new = args.new if args.new else (None if args.worktree else ':')
-    hits = scan(root, pin_changes(root, args.old, new), new)
+    found = scan(root, pin_changes(root, args.old, new), new)
+    hits = [hit for hit in found if hit[0] not in HELD]
+    held = len(found) - len(hits)
+    if held:
+        print(f'DEX_REPIN held {held} generation pin(s) in {", ".join(sorted({h[0] for h in found if h[0] in HELD}))}'
+              ' (needs a new generation, not a swap)')
     if not hits:
         if not args.quiet:
             print('DEX_REPIN no stale pins')

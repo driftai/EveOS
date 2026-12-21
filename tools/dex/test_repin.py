@@ -56,6 +56,21 @@ class Repin(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(old[:12], text)
 
+    def test_generation_chained_pins_are_held_not_reported_or_rewritten(self):
+        root, old = self.repo()
+        held = root / repin.HELD[0]
+        held.parent.mkdir(parents=True)
+        held.write_text(f"GEN = '{old}'\n")
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'generation pin')
+        (root / 'owner.py').write_text('value = 4\n')
+        git(root, 'add', 'owner.py')
+        code, text = self.run_tool(root, '--write')
+        self.assertIn('held 1 generation pin', text)
+        self.assertNotIn(repin.HELD[0] + ':', text)
+        self.assertEqual(held.read_text(), f"GEN = '{old}'\n")
+        self.assertNotIn(old, (root / 'pins.py').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
