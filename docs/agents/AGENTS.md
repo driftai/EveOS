@@ -12,6 +12,15 @@ These are shared, public, repository-wide development and verification rules for
 - `config/eveos-ports.json` is the single source of truth for EveOS-owned service ports. New services must register an environment key, label, and unique port there instead of introducing a new literal port in a launcher or lifecycle controller.
 - Environment port overrides are allowed for qualification/debugging, but the control-plane entry point must reject effective collisions before starting.
 
+## Structural Maintenance Debt (SMD)
+
+Reduce structural maintenance debt during ordinary engineering. When a routine change forces synchronized edits in several places, fix the underlying friction where practical instead of updating scattered copies again.
+
+- Keep one authoritative source for each engineering fact. Prefer derived values, shared definitions, and existing implementations over duplicate counts, configuration, pins, or logic.
+- Remove unnecessary coupling and compatibility or dependency chains only after verifying actual consumers, distinct behavior, and recovery needs. Use Git for historical preservation instead of keeping obsolete behavior active.
+- Preserve meaningful independent integrity checks, regression coverage, and protected safety boundaries. For example, a deliberate integrity check can catch an accidentally dropped gate; copying the same count into several files adds maintenance, not assurance.
+- Treat DEX findings as leads, not verdicts. Verify them and fix confirmed issues incrementally within authorized work, without a separate campaign, a new framework, or extra mandatory push checks.
+
 ## Branch hygiene and exact-state qualification
 
 - Default to `main` plus **one** active development/qualification branch. An additional temporary branch must have a named purpose and a cleanup checkpoint; do not accumulate abandoned qualification branches.

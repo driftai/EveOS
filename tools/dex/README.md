@@ -2,6 +2,8 @@
 
 Complexity through cooperation, not accumulation. EveOS is the organism; bounded files are cells. Existing tests, smokes and publication constraints remain its laws. No cell exists in isolation. Identity is permanent, implementation replaceable, classification adaptable, knowledge cumulative.
 
+For maintenance findings such as duplicated engineering facts and needless synchronization, follow the repository-wide [Structural Maintenance Debt rule](../../docs/agents/AGENTS.md#structural-maintenance-debt-smd). DEX findings are leads for source review, not retirement or activation decisions.
+
 ## Integrated workbench (DEX-4I)
 
 Use one entry point to inspect the pinned baseline's existing evidence:
