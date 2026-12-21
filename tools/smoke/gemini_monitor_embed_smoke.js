@@ -1,4 +1,5 @@
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const { runBrowserSmoke } = require('./browser-smoke-diagnostics.shared');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -15,12 +16,63 @@ function isBenignConsoleError(entry) {
         || /ERR_FAILED 403 \(Forbidden\)/i.test(entry);
 }
 
+async function checkStandaloneLocalControl(page) {
+    const fixture = pathToFileURL(path.join(__dirname, 'fixtures/eveos-control-file.html')).href;
+    const remote = /^https?:/;
+    const requests = [];
+    let online = false;
+    const respond = async (route) => {
+        const request = route.request();
+        requests.push(request.method());
+        if (online && request.method() === 'GET'
+            && new URL(request.url()).pathname === '/api/control-plane/status') {
+            return route.fulfill({
+                json: {
+                    service: 'eveos-control-plane', controllerAvailable: true,
+                    web: { running: true, desiredRunning: true, state: 'running' }
+                },
+                headers: { 'access-control-allow-origin': '*' }
+            });
+        }
+        return route.abort();
+    };
+    await page.route(remote, respond);
+    try {
+        await page.goto(fixture, { waitUntil: 'load' });
+        const surface = page.locator('[data-eveos-control-plane]');
+        const status = surface.locator('[data-eveos-control-status]');
+        const action = surface.locator('[data-eveos-control-action-label]');
+        const open = page.locator('[data-eveos-control-open]');
+        await page.waitForFunction(() => document.querySelector('[data-eveos-control-plane]')?.dataset.state === 'unavailable');
+
+        if (await status.textContent() !== 'Setup' || await action.textContent() !== 'Enable'
+            || await open.getAttribute('hidden') === null) {
+            throw new Error('Offline file-origin Local Control should offer setup and hide Open');
+        }
+        online = true;
+        const onlineState = await page.evaluate(async () => {
+            const result = await window.EveOSControlPlane.refreshStatus();
+            return { ...result, bootstrapAttemptedAt: window.EveOSControlPlane.getState().bootstrapAttemptedAt };
+        });
+        if (!onlineState.webRunning || onlineState.bootstrapAttemptedAt !== 0
+            || await status.textContent() !== 'Online' || await action.textContent() !== 'Stop'
+            || await open.getAttribute('hidden') !== null || !requests.length || requests.some(method => method !== 'GET')) {
+            throw new Error('Passive Local Control refresh must show the mocked running state without launching or mutating');
+        }
+    } finally {
+        // Unload the fixture before removing the network barrier.
+        await page.goto('about:blank');
+        await page.unroute(remote, respond);
+    }
+}
+
 async function main() {
     await runBrowserSmoke({
         name: 'gemini-monitor-embed',
         isolateAudioFlixLoopback: true,
         viewport: { width: 1600, height: 1200 }
     }, async ({ page, events }) => {
+        await checkStandaloneLocalControl(page);
         const pageErrors = events.pageErrors;
         const consoleErrors = [];
         page.on('console', (msg) => {
