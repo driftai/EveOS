@@ -25,7 +25,7 @@ from server_modules.eve_state_store_layers_shared import (
     _build_workspaces,
     _categories_scope_workspace,
     _clone_workspace_node,
-    _connection_category_name,
+    _connections_for_scope,
     _connection_entry_id,
     _dedupe_links,
     _find_workspace_node,
@@ -77,10 +77,7 @@ def extract_layer_state(state, layer, workspace_id="", category_name="", folder_
     if scope == "tab":
         scoped_links = [link for link in links if str(link.get("workspace")) == ws_id]
         scoped_link_ids = {str(link.get("id")) for link in scoped_links}
-        scoped_connections = [
-            conn for conn in connections
-            if str(conn.get("workspace")) == ws_id or str(conn.get("linkId")) in scoped_link_ids
-        ]
+        scoped_connections = _connections_for_scope(connections, ws_id, scoped_link_ids)
         scoped_categories = {
             key: value for key, value in categories.items()
             if _categories_scope_workspace(key) == ws_id
@@ -124,13 +121,7 @@ def extract_layer_state(state, layer, workspace_id="", category_name="", folder_
             if str(link.get("workspace")) == ws_id and str(link.get("category") or "Unsorted") == cat_name
         ]
         scoped_link_ids = {str(link.get("id")) for link in scoped_links}
-        scoped_connections = [
-            conn for conn in connections
-            if (
-                str(conn.get("workspace")) == ws_id
-                and str(_connection_category_name(conn) or "Unsorted") == cat_name
-            ) or str(conn.get("linkId")) in scoped_link_ids
-        ]
+        scoped_connections = _connections_for_scope(connections, ws_id, scoped_link_ids, cat_name)
         scoped_key = _scoped_key(ws_id, cat_name)
         scoped_categories = {scoped_key: categories.get(scoped_key)} if scoped_key in categories else {}
         scoped_folders = {scoped_key: folders.get(scoped_key)} if scoped_key in folders else {}

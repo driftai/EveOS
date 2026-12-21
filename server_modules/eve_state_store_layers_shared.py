@@ -51,6 +51,17 @@ def _scoped_key(workspace_id, category_name):
 def _connection_category_name(conn):
     return conn.get("categoryName") or conn.get("category") or "Unsorted"
 
+def _connections_for_scope(connections, workspace_id, selected_link_ids, category_name=None):
+    """Select scope-owned connections and any connections attached to the selected links."""
+    return [
+        conn for conn in connections
+        if (
+            str(conn.get("workspace")) == workspace_id
+            and (category_name is None or str(_connection_category_name(conn)) == category_name)
+        ) or str(conn.get("linkId")) in selected_link_ids
+    ]
+
+
 def _connection_entry_id(conn):
     return conn.get("libraryEntryId") or conn.get("entryId")
 

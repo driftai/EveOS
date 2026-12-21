@@ -27,6 +27,7 @@ from server_modules.eve_state_store_layers_shared import (
     _clone_workspace_node,
     _connection_category_name,
     _connection_entry_id,
+    _connections_for_scope,
     _dedupe_links,
     _find_workspace_node,
     _merge_entries,
@@ -110,10 +111,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
     if scope == "tab":
         import_links = [link for link in incoming_links if str(link.get("workspace")) == ws_id]
         import_link_ids = {str(link.get("id")) for link in import_links}
-        import_connections = [
-            conn for conn in incoming_connections
-            if str(conn.get("workspace")) == ws_id or str(conn.get("linkId")) in import_link_ids
-        ]
+        import_connections = _connections_for_scope(incoming_connections, ws_id, import_link_ids)
         import_categories = {
             key: value for key, value in incoming_categories.items()
             if _categories_scope_workspace(key) == ws_id
@@ -174,13 +172,7 @@ def merge_layer_state(base_state, incoming_state, layer, workspace_id="", catego
             if str(link.get("workspace")) == ws_id and str(link.get("category") or "Unsorted") == cat_name
         ]
         import_link_ids = {str(link.get("id")) for link in import_links}
-        import_connections = [
-            conn for conn in incoming_connections
-            if (
-                str(conn.get("workspace")) == ws_id
-                and str(_connection_category_name(conn) or "Unsorted") == cat_name
-            ) or str(conn.get("linkId")) in import_link_ids
-        ]
+        import_connections = _connections_for_scope(incoming_connections, ws_id, import_link_ids, cat_name)
         target_scoped_key = _scoped_key(ws_id, cat_name)
         import_categories = {
             key: value for key, value in incoming_categories.items()

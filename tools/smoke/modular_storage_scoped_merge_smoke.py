@@ -176,6 +176,29 @@ class ActualContracts(unittest.TestCase):
             self.assertEqual(after['knowledge'],before['knowledge'])
             self.assertEqual(after['audioflix'],before['audioflix'])
 
+    def test_tab_and_card_preserve_selected_link_connections_on_export_and_import(self):
+        from server_modules.eve_state_store_layers import extract_layer_state, merge_layer_state
+
+        incoming = payload('incoming')
+        incoming['library']['connections'] = [
+            {'id': 'within-card', 'workspace': 'main', 'categoryName': 'Fixture', 'linkId': 'other-link'},
+            {'id': 'within-tab', 'workspace': 'main', 'categoryName': 'Other', 'linkId': 'other-link'},
+            {'id': 'selected-link', 'workspace': 'different', 'categoryName': 'Other', 'linkId': 'incoming-a'},
+            {'id': 'unrelated', 'workspace': 'different', 'categoryName': 'Other', 'linkId': 'other-link'},
+        ]
+        from server_modules.eve_state_store_layers_shared import _connections_for_scope
+        records = incoming['library']['connections']
+        self.assertEqual([row['id'] for row in _connections_for_scope(records, 'main', {'incoming-a'})],
+                         ['within-card', 'within-tab', 'selected-link'])
+        self.assertEqual([row['id'] for row in _connections_for_scope(records, 'main', {'incoming-a'}, 'Fixture')],
+                         ['within-card', 'selected-link'])
+        for layer in ('tab', 'card'):
+            with self.subTest(layer=layer):
+                scope = dict(layer=layer, workspace_id='main', category_name='Fixture')
+                for state in (extract_layer_state(incoming, **scope),
+                              merge_layer_state(payload('base'), incoming, **scope)):
+                    self.assertEqual([row['id'] for row in state['library']['connections']], ['selected-link'])
+
     def test_actual_card(self):self.check_scope('card')
     def test_actual_tab(self):self.check_scope('tab')
 
