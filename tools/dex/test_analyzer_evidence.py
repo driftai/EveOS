@@ -246,6 +246,25 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(binding, dict(wrapper='compat_route', ownerPath='lib/route_owner.py',
                                        ownerSymbol='construct', line=3, basis='WRITTEN_DELEGATION_ONLY'))
 
+    def test_symbol_lead_points_to_same_file_call_without_claiming_equivalence(self):
+        (self.repo/'lib/projection.py').write_text(
+            'def owner(value):\n    return [value]\n\n'
+            'def replaced(value):\n    return [value]\n\n'
+            'replaced = dict\n\n'
+            'def projected(value):\n    rows = owner(value)\n    return len(rows)\n\n'
+            'def compares(value):\n    return owner(value) == [value]\n\n'
+            'def shadowed(owner, value):\n    return owner(value)\n\n'
+            'def rebound(value):\n    return replaced(value)\n')
+        self.commit_review_fixture()
+        report = json.loads(self.run_dex('leads', '--repo', str(self.repo), '--json',
+                                         '--prefix', 'lib/projection.py', '--kind', 'python-symbol'))
+        lead, = report['leads']
+        self.assertEqual(lead['status'], 'UNRESOLVED')
+        self.assertEqual([(h['symbol'], h['target'], h['basis']) for h in lead['sameFileCalls']], [
+            ('projected', 'owner', 'WRITTEN_CALL_ONLY'),
+            ('compares', 'owner', 'WRITTEN_CALL_ONLY'),
+        ])
+
     def test_leads_preserve_retained_fallback_and_reopen_changed_review(self):
         review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
                       disposition='intentional-redundancy', reviewedAt=self.commit,

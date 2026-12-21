@@ -48,26 +48,54 @@ def lead_evidence(repo, ref, kind):
     return snap, findings
 
 
+def local_written_calls(function, module_bindings, definitions):
+    """Recognize direct call expressions in short wrappers, not their result contract."""
+    from relationships import python_binding_obscured
+
+    body = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    if (not 1 <= len(body) <= 2 or not isinstance(body[-1], ast.Return)
+            or (len(body) == 2 and not isinstance(body[0], ast.Assign)) or function.decorator_list):
+        return
+    for node in body:
+        value = node.value
+        if isinstance(value, ast.Compare) and len(value.comparators) == 1:
+            value = value.left
+        if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)):
+            continue
+        target = value.func.id
+        if (target != function.name and definitions[target] == 1
+                and not python_binding_obscured(function, target)
+                and not python_binding_obscured(module_bindings, target)):
+            yield dict(symbol=function.name, target=target, line=value.lineno, basis='WRITTEN_CALL_ONLY')
+
+
 def python_symbol_hints(snap, path, names):
     """Summarize written delegation and compatibility declarations, never runtime use."""
     from relationships import python_delegation_sites
 
     text = snap.text.get(path)
-    hints = dict(writtenDelegations=[], documentedCompatibility=[])
+    hints = dict(writtenDelegations=[], documentedCompatibility=[], sameFileCalls=[])
     if not text:
         return hints
     try:
         tree = ast.parse(text)
     except (ValueError, SyntaxError, RecursionError):
         return hints
+    declarations = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    definitions = Counter(node.name for node in tree.body if isinstance(node, declarations))
+    module_bindings = ast.Module(body=[node for node in tree.body if not isinstance(node, declarations)],
+                                 type_ignores=[])
     for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or node.name not in names:
+        if not isinstance(node, declarations) or node.name not in names:
             continue
         doc = ast.get_docstring(node) or ''
         if re.match(r'^compatibility (?:hook|shim|alias|wrapper)\b', doc, re.I):
             hints['documentedCompatibility'].append(dict(symbol=node.name, line=node.lineno,
                                                          basis='DOCSTRING_DECLARATION_ONLY'))
-        if not isinstance(node, ast.FunctionDef) or len(node.body) != 2:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        hints['sameFileCalls'].extend(local_written_calls(node, module_bindings, definitions))
+        if len(node.body) != 2:
             continue
         binding, returned = node.body
         if not (isinstance(binding, ast.ImportFrom) and binding.level == 0
@@ -193,6 +221,9 @@ def render(report):
         for hint in row.get('writtenDelegations', [])[:DETAIL_LIMIT]:
             lines.append(f"  {hint['wrapper']} delegates in source to {hint['ownerPath']}:{hint['ownerSymbol']} "
                          f"(line {hint['line']}; check compatibility before retirement).")
+        for hint in row.get('sameFileCalls', [])[:DETAIL_LIMIT]:
+            lines.append(f"  {hint['symbol']} calls {hint['target']} in the same file "
+                         f"(line {hint['line']}; behavior equivalence not established).")
         for hint in row.get('documentedCompatibility', [])[:DETAIL_LIMIT]:
             lines.append(f"  {hint['symbol']} is documented as compatibility code "
                          f"(line {hint['line']}; callers not established).")
