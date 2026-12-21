@@ -8,6 +8,7 @@ window.EveDataStore = window.EveDataStore || {};
     ns.createApplyFolderState = function createApplyFolderState(deps) {
         const {
             getLinks,
+            assertScopedRestoreBookmarkIds,
             getBookmarkFolders,
             cloneConnections,
             findCategoryLibraryData,
@@ -48,15 +49,14 @@ window.EveDataStore = window.EveDataStore || {};
 
         const { childrenByParent } = buildFolderMaps(getFolderNodes(existingTree));
         const removedFolderIds = collectFolderSubtreeIds(targetFolderId, childrenByParent);
+        const isReplaced = (entry) => (
+            String(entry?.workspace || '') === workspaceId
+            && String(entry?.category || 'Unsorted') === categoryName
+            && removedFolderIds.has(String(entry?.folderId || '').trim())
+        );
+        const links = getLinks();
         const removedLinkIds = new Set(
-            getLinks()
-                .filter((entry) => (
-                    String(entry?.workspace || '') === workspaceId
-                    && String(entry?.category || 'Unsorted') === categoryName
-                    && removedFolderIds.has(String(entry?.folderId || '').trim())
-                ))
-                .map((entry) => String(entry?.id || '').trim())
-                .filter(Boolean)
+            links.filter(isReplaced).map((entry) => String(entry?.id || '').trim()).filter(Boolean)
         );
 
         const incomingLinks = Array.isArray(state.bookmarks?.links)
@@ -68,18 +68,8 @@ window.EveDataStore = window.EveDataStore || {};
             : [];
         const incomingLinkIds = new Set(incomingLinks.map((entry) => String(entry?.id || '').trim()).filter(Boolean));
 
-        const remainingLinks = getLinks().filter((entry) => {
-            const entryId = String(entry?.id || '').trim();
-            if (incomingLinkIds.has(entryId)) return false;
-            if (
-                String(entry?.workspace || '') === workspaceId
-                && String(entry?.category || 'Unsorted') === categoryName
-                && removedFolderIds.has(String(entry?.folderId || '').trim())
-            ) {
-                return false;
-            }
-            return true;
-        });
+        const remainingLinks = links.filter((entry) => !isReplaced(entry));
+        assertScopedRestoreBookmarkIds(remainingLinks, incomingLinks, 'Folder');
         setLinks(remainingLinks.concat(incomingLinks));
         setConfig({ activeWorkspace: workspaceId });
 

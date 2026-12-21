@@ -21,6 +21,7 @@ window.EveDataStore = window.EveDataStore || {};
     const deriveLegacyPinsFromLinks = ns.deriveLegacyPinsFromLinks;
     const replaceQuickPinsForWorkspace = ns.replaceQuickPinsForWorkspace;
     const replaceQuickPinsForCard = ns.replaceQuickPinsForCard;
+    const assertScopedRestoreBookmarkIds = ns.assertScopedRestoreBookmarkIds;
     const replaceQuickPinsForBookmark = ns.replaceQuickPinsForBookmark;
     const getFolderTreesObject = ns.getFolderTreesObject;
     const buildScopedCategoryKey = ns.buildScopedCategoryKey;
@@ -135,6 +136,7 @@ window.EveDataStore = window.EveDataStore || {};
 
         if (Array.isArray(state.bookmarks?.links)) {
             const remaining = getLinks().filter((entry) => entry.workspace !== workspaceId);
+            assertScopedRestoreBookmarkIds(remaining, state.bookmarks.links, 'Workspace');
             setLinks(remaining.concat(state.bookmarks.links.map((entry) => ({ ...stripLegacyPinnedFlag(entry), workspace: workspaceId }))));
         }
 
@@ -219,17 +221,7 @@ window.EveDataStore = window.EveDataStore || {};
 
         if (Array.isArray(state.bookmarks?.links)) {
             const remaining = getLinks().filter((entry) => !(entry.workspace === workspaceId && (entry.category || 'Unsorted') === categoryName));
-            // IDs are global in Library lookup. Do not apply a card if it would
-            // create duplicate IDs or disturb a bookmark outside this card.
-            const usedIds = new Set(remaining.map((entry) => String(entry?.id ?? '').trim()).filter(Boolean));
-            for (const entry of state.bookmarks.links) {
-                const id = String(entry?.id ?? '').trim();
-                if (!id) continue;
-                if (usedIds.has(id)) {
-                    throw new Error('Card restore would duplicate a bookmark ID. No data was applied.');
-                }
-                usedIds.add(id);
-            }
+            assertScopedRestoreBookmarkIds(remaining, state.bookmarks.links, 'Card');
             const incoming = state.bookmarks.links.map((entry) => {
                 const normalized = {
                     ...stripLegacyPinnedFlag(entry),

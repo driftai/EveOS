@@ -116,17 +116,48 @@ async function runBrowserSmoke(page) {
             if (!resetOk) throw new Error('Failed to reset initial state');
         };
 
+        const readRestoreState = () => {
+            const state = Store.captureState();
+            return JSON.stringify({ bookmarks: state.bookmarks, library: state.library });
+        };
+        const assertCollisionRejected = (label, apply) => {
+            const before = readRestoreState();
+            let error;
+            try {
+                apply();
+            } catch (caught) {
+                error = caught;
+            }
+            if (!error?.message.includes('duplicate a bookmark ID') || readRestoreState() !== before) {
+                throw new Error(label + ' restore must reject a bookmark ID collision without changing existing data');
+            }
+        };
+        const externalBackup = (state) => {
+            const copy = normalize(state);
+            for (const link of copy.bookmarks.links) link.id = 'external-' + link.id;
+            for (const bucket of Object.values(copy.library.categories || {})) {
+                for (const entry of bucket.entries || []) entry.id = 'external-' + entry.id;
+            }
+            for (const conn of copy.library.connections || []) {
+                conn.id = 'external-' + conn.id;
+                conn.linkId = 'external-' + conn.linkId;
+                conn.libraryEntryId = 'external-' + conn.libraryEntryId;
+            }
+            return copy;
+        };
+
         const workspaceBackup = normalize(Store.captureWorkspace('main'));
         const remappedWorkspace = Transfer.remapWorkspaceStateForRestore(workspaceBackup, 'targetspace');
-        if (!Store.applyWorkspaceState(remappedWorkspace)) {
-            throw new Error('applyWorkspaceState returned false for remapped workspace backup');
+        assertCollisionRejected('Workspace', () => Store.applyWorkspaceState(remappedWorkspace));
+        if (!Store.applyWorkspaceState(workspaceBackup) || !Store.applyWorkspaceState(externalBackup(remappedWorkspace))) {
+            throw new Error('Workspace restore must allow same-scope or disjoint IDs');
         }
         const workspaceLinks = (window.eveState?.links || [])
             .filter((link) => link.workspace === 'targetspace' && link.category === 'Reading')
             .map((link) => String(link.id))
             .sort();
         const workspaceLibraries = Object.keys(LibraryState.getAllLibraries() || {}).sort();
-        if (workspaceLinks.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].sort().join('|')) {
+        if (workspaceLinks.join('|') !== ['external-main-folder-child', 'external-main-folder-root', 'external-main-root'].join('|')) {
             throw new Error(`Workspace remap failed: ${workspaceLinks.join('|')}`);
         }
         if (!workspaceLibraries.includes('targetspace::Reading')) {
@@ -141,20 +172,7 @@ async function runBrowserSmoke(page) {
             categoryName: 'Imported Reading',
             createUniqueCategory: false
         });
-        const readRestoreState = () => {
-            const state = Store.captureState();
-            return JSON.stringify({ bookmarks: state.bookmarks, library: state.library });
-        };
-        const beforeCollision = readRestoreState();
-        let collisionError;
-        try {
-            Store.applyCardState(remappedCard);
-        } catch (error) {
-            collisionError = error;
-        }
-        if (!collisionError?.message.includes('duplicate a bookmark ID') || readRestoreState() !== beforeCollision) {
-            throw new Error('Card restore must reject a bookmark ID collision without changing existing data');
-        }
+        assertCollisionRejected('Card', () => Store.applyCardState(remappedCard));
 
         if (!Store.applyCardState(cardBackup)) {
             throw new Error('Restoring back to the original card must keep its bookmark IDs');
@@ -164,17 +182,7 @@ async function runBrowserSmoke(page) {
         if (sameScopeIds.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].join('|')) {
             throw new Error('Same-card restore changed original bookmark IDs: ' + sameScopeIds.join('|'));
         }
-        const importedState = normalize(remappedCard);
-        for (const link of importedState.bookmarks.links) link.id = 'external-' + link.id;
-        for (const bucket of Object.values(importedState.library.categories)) {
-            for (const entry of bucket.entries || []) entry.id = 'external-' + entry.id;
-        }
-        for (const conn of importedState.library.connections) {
-            conn.id = 'external-' + conn.id;
-            conn.linkId = 'external-' + conn.linkId;
-            conn.libraryEntryId = 'external-' + conn.libraryEntryId;
-        }
-        if (!Store.applyCardState(importedState)) {
+        if (!Store.applyCardState(externalBackup(remappedCard))) {
             throw new Error('A card backup with disjoint IDs should still restore to another card');
         }
         const cardLinks = (window.eveState?.links || [])
@@ -199,8 +207,14 @@ async function runBrowserSmoke(page) {
             categoryName: 'Target',
             folderId: 'f-target'
         });
-        if (!Store.applyFolderState(remappedFolder)) {
-            throw new Error('applyFolderState returned false for remapped folder backup');
+        assertCollisionRejected('Folder', () => Store.applyFolderState(remappedFolder));
+        if (!Store.applyFolderState(folderBackup) || !Store.applyFolderState(externalBackup(remappedFolder))) {
+            throw new Error('Folder restore must allow same-scope or disjoint IDs');
+        }
+        const sourceFolderIds = window.eveState.links.filter((link) => link.workspace === 'main' && link.category === 'Reading')
+            .map((link) => String(link.id)).sort();
+        if (sourceFolderIds.join('|') !== ['main-folder-child', 'main-folder-root', 'main-root'].join('|')) {
+            throw new Error('Folder restore removed bookmarks from the source card: ' + sourceFolderIds.join('|'));
         }
         const targetLinks = (window.eveState?.links || [])
             .filter((link) => link.workspace === 'targetspace' && link.category === 'Target')
@@ -217,11 +231,11 @@ async function runBrowserSmoke(page) {
             .sort((a, b) => a.id.localeCompare(b.id));
 
         const linkIds = targetLinks.map((link) => link.id).sort();
-        if (linkIds.join('|') !== ['main-folder-child', 'main-folder-root', 'target-other', 'target-root'].sort().join('|')) {
+        if (linkIds.join('|') !== ['external-main-folder-child', 'external-main-folder-root', 'target-other', 'target-root'].join('|')) {
             throw new Error(`Folder remap link set failed: ${JSON.stringify(targetLinks)}`);
         }
-        const importedRootLink = targetLinks.find((link) => link.id === 'main-folder-root');
-        const importedChildLink = targetLinks.find((link) => link.id === 'main-folder-child');
+        const importedRootLink = targetLinks.find((link) => link.id === 'external-main-folder-root');
+        const importedChildLink = targetLinks.find((link) => link.id === 'external-main-folder-child');
         if (!importedRootLink || importedRootLink.folderId !== 'f-target') {
             throw new Error(`Folder remap root link failed: ${JSON.stringify(targetLinks)}`);
         }

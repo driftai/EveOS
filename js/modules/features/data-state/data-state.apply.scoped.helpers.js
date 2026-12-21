@@ -230,7 +230,21 @@
             .concat(transformedIncoming);
     }
 
+    function assertScopedRestoreBookmarkIds(remaining, incoming, label) {
+        // IDs are global in Library lookup; validate before any restore writes.
+        const used = new Set(remaining.map((entry) => String(entry?.id ?? '').trim()).filter(Boolean));
+        for (const entry of incoming) {
+            const id = String(entry?.id ?? '').trim();
+            if (!id) continue;
+            if (used.has(id)) {
+                throw new Error(label + ' restore would duplicate a bookmark ID. No data was applied.');
+            }
+            used.add(id);
+        }
+    }
+
     Object.assign(ns, {
+        assertScopedRestoreBookmarkIds,
         getLinks,
         getBookmarkFolders,
         setBookmarkFolders,
