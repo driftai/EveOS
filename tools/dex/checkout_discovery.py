@@ -266,13 +266,14 @@ class CheckoutView:
                 if other != cid:
                     peers[self.rows[other]['path']].add(group['kind'])
         ordered = sorted(peers, key=lambda p: ('exact-blob-candidate' not in peers[p], p))
+        ordered_tests = sorted(tests, key=lambda p: (not self.scripts(p, 1), p))
 
         return dict(sourceCoverage=row['coverage'], hintsTruncated=row['advisory'].get('truncated'),
                     **self.scripts_for(row['path'], limit),
                     consumers=self.relationship_rows(cid, 'consumer', limit),
                     dependencies=self.relationship_rows(cid, 'dependency', limit),
                     candidateTests=[dict(path=p, relationships=sorted(tests[p]), **self.scripts_for(p, limit))
-                                    for p in sorted(tests)[:limit]],
+                                    for p in ordered_tests[:limit]],
                     redundancyCandidates=[dict(path=p, reasons=sorted(peers[p])) for p in ordered[:limit]],
                     counts=dict(consumers=len(self.incoming[cid]), dependencies=len(self.outgoing[cid]),
                                 tests=len(tests), peers=len(peers)))

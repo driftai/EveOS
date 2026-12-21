@@ -101,6 +101,19 @@ const files = [
         self.assertNotIn(consumer, {row['path'] for row in report['consumers']})
         self.assertEqual(report['qualification'], 'NOT_ASSESSED')
 
+    def test_short_candidate_list_prioritizes_registered_test_without_hiding_count(self):
+        self.write('tests/a_player_reference.test.js', "require('../player.js');")
+        self.write('tests/zz_player_focus.test.js', "require('../player.js');")
+        self.write('package.json', json.dumps({'scripts': {
+            'test:focused': 'node tests/zz_player_focus.test.js'}}))
+        self.commit()
+        report = self.lookup('advisory-cell', '--key', 'player.js', '--limit', '1')
+        row, = report['candidateTests']
+        self.assertEqual(row['path'], 'tests/zz_player_focus.test.js')
+        self.assertEqual(row['registeredScripts'], ['test:focused'])
+        self.assertEqual(report['counts']['tests'], 3)
+        self.assertEqual(report['qualification'], 'NOT_ASSESSED')
+
     def test_browser_smoke_reads_unique_runtime_global_without_owning_it(self):
         owner = 'category-actions.js'
         smoke = 'smoke/category-delete.js'
