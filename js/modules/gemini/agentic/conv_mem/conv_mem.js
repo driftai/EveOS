@@ -19,7 +19,7 @@ const conversationMemoryScripts = [
     `${CONVERSATION_MEMORY_BASE_PATH}/context_memory_toggle_handler/contextMemoryToggleHandler.js?v=fbe9b809e6db`,
 
     // History sending operations
-    `${CONVERSATION_MEMORY_BASE_PATH}/chat_history_sending_operations/chatHistorySender.js?v=6deeeb1043b0`,
+    `${CONVERSATION_MEMORY_BASE_PATH}/chat_history_sending_operations/chatHistorySender.js?v=f670f0d8f73c`,
     `${CONVERSATION_MEMORY_BASE_PATH}/loaded_history_context_sending/loadedHistoryContextSender.js?v=f4115dfef1e2`,
     `${CONVERSATION_MEMORY_BASE_PATH}/initial_context_sending/initialContextSender.js?v=65b8f2517ebb`,
     `${CONVERSATION_MEMORY_BASE_PATH}/current_chat_context_sending/currentChatContextSender.js?v=f3e1dc0324a7`

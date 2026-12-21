@@ -55,6 +55,38 @@ async function main() {
     assert.equal(stable.ConversationMemory, memory);
     assert.equal(sandbox.window.AgenticFunctions, stable);
 
+    run('conv_mem/chat_history_sending_operations/chatHistorySender.js');
+    const sent = [];
+    const notices = [];
+    sandbox.WebSocket = { OPEN: 1 };
+    sandbox.webSocket = { readyState: 1, send(payload) { sent.push(JSON.parse(payload)); } };
+    sandbox.displayMessage = (text) => notices.push(text);
+    sandbox.document.getElementById = () => null;
+    assert.doesNotThrow(() => memory.sendChatHistory(), 'missing saved-history panel must not throw');
+    assert.equal(sent.length, 0, 'missing panel must not send context');
+
+    sandbox.document.getElementById = () => ({
+        getElementsByClassName: () => [{
+            textContent: '[User]: fixture history',
+            className: 'chat-message previous-user-message',
+            classList: { contains: (kind) => kind === 'previous-user-message' }
+        }]
+    });
+    memory.sendChatHistory();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].is_history_metadata, true);
+    assert.match(sent[0].realtime_input.media_chunks[0].data, /USER: fixture history/);
+
+    let attempts = 0;
+    sandbox.webSocket.send = () => { attempts++; throw new Error('socket closed during send'); };
+    assert.doesNotThrow(() => memory.sendChatHistory(), 'send failure must not escape to the action handler');
+    assert.equal(attempts, 1, 'ambiguous failure must never auto-resend');
+    assert.match(notices.at(-1), /Error sending loaded chat history/);
+    delete sandbox.WebSocket;
+    delete sandbox.webSocket;
+    delete sandbox.displayMessage;
+    delete sandbox.document.getElementById;
+
     run('scr_cap/scr_cap.js');
     sandbox.initializeScreenCaptureModule();
     const screen = stable.ScreenCaptureInterval;

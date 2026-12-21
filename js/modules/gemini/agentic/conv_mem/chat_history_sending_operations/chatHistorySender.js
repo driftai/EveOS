@@ -5,6 +5,12 @@ console.log("js/modules/gemini/Conversation_Memory_Agentic/chat_history_sending_
 // Define the send chat history function in the ConversationMemoryAgentic namespace
 window.ConversationMemoryAgentic.sendChatHistory = function() {
     const content = document.getElementById('previousConversationContent');
+    if (!content) {
+        if (typeof displayMessage === 'function') {
+            displayMessage("System Message: Cannot send context - saved chat history is not open", true);
+        }
+        return;
+    }
     const messages = content.getElementsByClassName('chat-message');
     let historyText = "[SYSTEM: Providing loaded chat history as context]\n\n";
     
@@ -56,7 +62,15 @@ window.ConversationMemoryAgentic.sendChatHistory = function() {
     
     // Send the payload directly
     if (typeof webSocket !== 'undefined' && webSocket && webSocket.readyState === WebSocket.OPEN) {
-        webSocket.send(JSON.stringify(payload));
+        try {
+            webSocket.send(JSON.stringify(payload));
+        } catch (error) {
+            console.error("Error sending loaded chat history context:", error);
+            if (typeof displayMessage === 'function') {
+                displayMessage("System Message: Error sending loaded chat history context", true);
+            }
+            return;
+        }
         
         // Display the message in the system log
         if (typeof displayMessage === 'function') {
