@@ -94,7 +94,7 @@
             const oldBufferHeight = rainBufferHeight;
             const nextWidth = window.innerWidth;
             const nextHeight = window.innerHeight;
-            const nextRatio = Math.max(1, window.devicePixelRatio || 1);
+            const nextRatio = canvasPixelRatio();
             const backingChanges = canvas.width !== Math.round(nextWidth * nextRatio)
                 || canvas.height !== Math.round(nextHeight * nextRatio);
             const previousRain = backingChanges && canvas.width && canvas.height
@@ -108,7 +108,7 @@
             // Preserve overlapping rain pixels exactly. If the window grows,
             // seed only the newly exposed band with transient-looking history so
             // a resize never reveals a uniform black box while live streams catch up.
-            sizeAllCanvases();
+            sizeAllCanvases(nextRatio);
             if (previousRain) {
                 const oldRatio = previousRain.width / oldWidth;
                 const copiedWidth = Math.min(oldWidth, viewWidth);

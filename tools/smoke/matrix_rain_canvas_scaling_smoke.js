@@ -49,7 +49,7 @@ function main() {
 
     // ---- resize must re-apply it, or it reverts to blurry after the first resize ----
     const resizeBody = resize.slice(resize.indexOf('function resizeCanvases()'));
-    assert(resizeBody.slice(0, resizeBody.indexOf('\n        }')).includes('sizeAllCanvases()'),
+    assert(resizeBody.slice(0, resizeBody.indexOf('\n        }')).includes('sizeAllCanvases(nextRatio)'),
         'resizing routes through sizeAllCanvases so the DPR transform is reinstated');
     assert(!/canvas\.height\s*=\s*window\.innerHeight/.test(resize),
         'resize no longer sizes the canvas 1:1 behind the helper\'s back');

@@ -5,9 +5,6 @@
         function stopAnimation() {
             if (animationFrameId) cancelAnimationFrame(animationFrameId);
             animationFrameId = 0;
-            // Retire a timer from any earlier setInterval-based session so the two cannot both run.
-            if (interval) clearInterval(interval);
-            interval = undefined;
         }
 
         // setInterval fires on its own schedule, so frames landed out of step with the display's
@@ -22,13 +19,13 @@
             // canvas is created 0x0 and stays invisible until a resize event happens to fire. This
             // also picks up a devicePixelRatio change from dragging the window to another monitor,
             // which emits no resize event of its own.
-            const backingRatio = Math.max(1, window.devicePixelRatio || 1);
+            const backingRatio = canvasPixelRatio();
             if (viewWidth !== window.innerWidth || viewHeight !== window.innerHeight
                 || rainBufferHeight !== window.innerHeight
                 || canvas.width !== Math.round(viewWidth * backingRatio)
                 || canvas.height !== Math.round(rainBufferHeight * backingRatio)) {
                 if (typeof resizeCanvases === 'function') resizeCanvases();
-                else sizeAllCanvases();
+                else sizeAllCanvases(backingRatio);
             }
             if (now - lastDrawTime < speed) return;
             lastDrawTime = now;

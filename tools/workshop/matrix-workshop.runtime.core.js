@@ -23,8 +23,11 @@
         // high-DPI display the browser upscales the result and the glyphs come out soft. Size the
         // buffer in device pixels, pin the CSS box to the layout size, then scale the context so all
         // existing draw calls keep speaking CSS pixels and need no coordinate maths of their own.
-        function sizeCanvas(element, context) {
-            const ratio = Math.max(1, window.devicePixelRatio || 1);
+        function canvasPixelRatio() {
+            return Math.max(1, window.devicePixelRatio || 1);
+        }
+
+        function sizeCanvas(element, context, ratio = canvasPixelRatio()) {
             element.width = Math.round(viewWidth * ratio);
             element.height = Math.round(viewHeight * ratio);
             element.style.width = `${viewWidth}px`;
@@ -33,11 +36,10 @@
             context.setTransform(ratio, 0, 0, ratio, 0, 0);
         }
 
-        function sizeAllCanvases() {
+        function sizeAllCanvases(ratio = canvasPixelRatio()) {
             viewWidth = window.innerWidth;
             viewHeight = window.innerHeight;
             rainBufferHeight = viewHeight;
-            const ratio = Math.max(1, window.devicePixelRatio || 1);
             const rainWidth = Math.round(viewWidth * ratio);
             const rainHeight = Math.round(rainBufferHeight * ratio);
             // Changing width/height clears a canvas; resizeCanvases restores the
@@ -47,10 +49,10 @@
             canvas.style.width = `${viewWidth}px`;
             canvas.style.height = `${rainBufferHeight}px`;
             ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-            sizeCanvas(gridCanvas, gridCtx);
-            sizeCanvas(interactiveParticleCanvas, interactiveCtx);
+            sizeCanvas(gridCanvas, gridCtx, ratio);
+            sizeCanvas(interactiveParticleCanvas, interactiveCtx, ratio);
             if (typeof bouncyDotsCanvas !== 'undefined' && typeof bouncyDotsCtx !== 'undefined') {
-                sizeCanvas(bouncyDotsCanvas, bouncyDotsCtx);
+                sizeCanvas(bouncyDotsCanvas, bouncyDotsCtx, ratio);
             }
         }
 
@@ -155,7 +157,6 @@
         let lineChangeRate = 1; // Number of lines to pass before changing character
         let minLineChange = 1;
         let maxLineChange = 4;
-        let interval;
 
         let particles = [];
         const PARTICLE_LIFETIME = 100;
