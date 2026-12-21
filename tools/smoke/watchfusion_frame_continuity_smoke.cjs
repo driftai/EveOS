@@ -11,7 +11,15 @@ function lab(mode='lan') {
     function makeFrame(url='http://127.0.0.1:9087/?eveos=1'){
         let value=url; const listeners={},attrs={};return {dataset:{},hidden:false,contentWindow:{},get src(){return value;},set src(v){value=v;writes.push(v);},closest:()=>wrap,matches:()=>true,getAttribute:k=>attrs[k],setAttribute:(k,v)=>attrs[k]=v,addEventListener:(k,v)=>listeners[k]=v,listeners};
     }
-    frame=makeFrame();const document={querySelector:s=>s.includes('head-actions')?head:frame,createElement:element};
+    // The co-located presentation owner installs its stylesheet and document listeners at startup.
+    const documentEvents=new Map(), styles=[];
+    frame=makeFrame();
+    const document={
+        querySelector:s=>s.includes('head-actions')?head:frame,
+        createElement:element,
+        head:{append:node=>styles.push(node)},
+        addEventListener:(kind,handler)=>documentEvents.set(kind,handler),
+    };
     const dispatch=(kind,data)=>{for(const fn of events.get(kind)||[])fn(data);};
     let modeProbe=()=>Promise.resolve({ok:true});
     const ctx={document,URL,Date:{now:()=>now},MutationObserver:class{observe(){}disconnect(){}},EveWatchFusion:{getState:()=>({exposureMode:mode})},EveWatchFusionRuntimeSensor:{probe:()=>{probeCount++;return modeProbe();},isCandidateOrigin:o=>o==='http://127.0.0.1:9087'},addEventListener:(k,fn)=>{if(!events.has(k))events.set(k,[]);events.get(k).push(fn);},setTimeout:(fn,ms)=>{timers.set(++seq,{fn,at:now+ms});return seq;},clearTimeout:id=>timers.delete(id)};ctx.window=ctx;
