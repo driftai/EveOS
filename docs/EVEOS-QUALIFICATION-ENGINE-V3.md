@@ -121,7 +121,7 @@ script, it runs only `verify`.
 
 ## Coverage and deduplication
 
-The optimized graph preserves all 41 legacy top-level obligations. Recursive npm-script
+The optimized graph preserves all 42 legacy top-level obligations. Recursive npm-script
 inventory found one exact duplicate: `smoke:coverage-map` ran in both `test:guardrails` and
 `smoke:capability-surfaces`. The release-only capability script removes precisely that one
 invocation; standalone `smoke:capability-surfaces` remains unchanged. Manifest validation proves
