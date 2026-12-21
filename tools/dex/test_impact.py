@@ -1,0 +1,76 @@
+import argparse
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import cli_extensions
+import impact
+from snapshot import git
+
+
+class ImpactTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.repo = Path(work.name)
+        git(self.repo, 'init', '-q')
+        git(self.repo, 'config', 'user.name', 'Fixture')
+        git(self.repo, 'config', 'user.email', 'fixture@example.invalid')
+        (self.repo / 'js').mkdir()
+        (self.repo / 'js/app.js').write_text("import { helper } from './helper.js';\nhelper();\n", encoding='utf-8')
+        (self.repo / 'js/helper.js').write_text("export function helper(){ return 1; }\n", encoding='utf-8')
+        self.base = self.commit()
+
+    def commit(self):
+        git(self.repo, 'add', '-A')
+        git(self.repo, 'commit', '-qm', 'fixture')
+        return git(self.repo, 'rev-parse', 'HEAD').decode('ascii').strip()
+
+    def test_paths_and_gates_through_registered_cli(self):
+        parser = argparse.ArgumentParser()
+        extensions = cli_extensions.register(parser.add_subparsers(dest='command', required=True))
+        args = parser.parse_args(['impact', '--repo', str(self.repo), '--paths', 'js/helper.js', 'new.js', '--json'])
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            extensions[args.command].cli(args)
+        result = json.loads(stdout.getvalue())
+        helper, = result['changedCells']
+        app, = [row for row in result['affectedCells'] if row['relationshipKinds']]
+        self.assertEqual((helper['path'], app['path']), ('js/helper.js', 'js/app.js'))
+        edge = next(row for row in result['directRelationships'] if row['kind'] in app['relationshipKinds'])
+        self.assertEqual((edge['changedId'], edge['consumerId']), (helper['id'], app['id']))
+        self.assertIn(edge['kind'], app['relationshipKinds'])
+        self.assertEqual(result['unresolvedPaths'], ['new.js'])
+        self.assertEqual(result['qualification'], 'NOT_QUALIFIED')
+        self.assertEqual(result['gates'][0]['label'], 'fast')
+
+    def test_rename_preserves_id_and_old_consumer(self):
+        before = impact.report(self.repo, paths=['js/helper.js'])
+        git(self.repo, 'mv', 'js/helper.js', 'js/renamed.js')
+        head = self.commit()
+        result = impact.report(self.repo, revision_range=f'{self.base}..{head}')
+        row, = result['changedCells']
+        self.assertEqual((row['id'], row['priorPath'], row['currentPath']),
+                         (before['changedCells'][0]['id'], 'js/helper.js', 'js/renamed.js'))
+        self.assertEqual(result['changedPaths'], ['js/helper.js', 'js/renamed.js'])
+        self.assertEqual(result['affectedCells'][0]['path'], 'js/app.js')
+        self.assertEqual(result['directRelationships'][0]['endpoints'], ['before'])
+
+    def test_delete_keeps_old_id_and_relationship(self):
+        before = impact.report(self.repo, paths=['js/helper.js'])
+        git(self.repo, 'rm', 'js/helper.js')
+        head = self.commit()
+        result = impact.report(self.repo, revision_range=f'{self.base}..{head}')
+        row, = result['changedCells']
+        self.assertEqual(row['id'], before['changedCells'][0]['id'])
+        self.assertIsNone(row['currentPath'])
+        self.assertEqual(result['affectedCells'][0]['path'], 'js/app.js')
+        self.assertEqual(result['directRelationships'][0]['endpoints'], ['before'])
+
+    def test_rejects_invalid_path_and_range(self):
+        with self.assertRaisesRegex(ValueError, 'repository-relative'):
+            impact.report(self.repo, paths=['../elsewhere'])
+        with self.assertRaisesRegex(ValueError, 'two-endpoint'):
+            impact.report(self.repo, revision_range='HEAD...HEAD')

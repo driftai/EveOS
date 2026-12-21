@@ -1,0 +1,128 @@
+"""Read-only, draft-ID change impact for committed Git snapshots."""
+import json
+from pathlib import Path
+import sys
+from subprocess import CalledProcessError
+
+import awareness
+import interconnectivity
+import invalidation
+import living_identity
+from snapshot import commit_coordinates, git
+
+COMMAND = 'impact'
+
+
+def arguments(sub):
+    cmd = sub.add_parser(COMMAND, help='Preview affected draft cells and existing test gates')
+    cmd.add_argument('--repo', type=Path, default=Path.cwd())
+    inputs = cmd.add_mutually_exclusive_group(required=True)
+    inputs.add_argument('--paths', nargs='+', metavar='PATH', help='Proposed changes relative to the Git root at HEAD')
+    inputs.add_argument('--range', metavar='A..B', help='Compare two committed endpoints')
+    cmd.add_argument('--json', action='store_true')
+
+
+def normalize_paths(paths):
+    result = set()
+    for path in paths:
+        path = path.replace('\\', '/').removeprefix('./')
+        if not path or ':' in path or any(p in ('', '.', '..') for p in path.split('/')):
+            raise ValueError(f'Expected a repository-relative file path: {path!r}')
+        result.add(path)
+    return sorted(result)
+
+
+def load_graph(repo, commit):
+    ledger, _ = living_identity.derive(repo, commit)
+    return awareness.build_graph(repo, commit, ledger, None)
+
+
+def select_gates(paths, base):
+    # Use the running tool's existing qualification rules; never load or run code from a requested Git ref.
+    folder = str(Path(__file__).resolve().parents[1] / 'qualification')
+    sys.path.insert(0, folder)
+    try:
+        from eveos_timed_qualification import affected_plan_for_files
+        gates, _ = affected_plan_for_files(paths, base)
+    finally:
+        sys.path.pop(0)
+    return gates
+
+
+def report(repo, *, paths=None, revision_range=None):
+    if (paths is None) == (revision_range is None):
+        raise ValueError('Choose either --paths or --range')
+    if revision_range is not None:
+        pieces = revision_range.split('..')
+        if len(pieces) != 2 or not all(pieces) or pieces[1].startswith('.'):
+            raise ValueError('Expected a two-endpoint Git range A..B')
+        base, head = (commit_coordinates(repo, ref)[0] for ref in pieces)
+        # With rename detection off, both endpoints of a move are selected for gates.
+        raw = git(repo, 'diff', '--name-only', '--no-renames', '-z', base, head, '--')
+        inputs = sorted(path.decode('utf-8') for path in raw.split(b'\0') if path)
+    else:
+        base = head = commit_coordinates(repo)[0]
+        inputs = normalize_paths(paths)
+    new = load_graph(repo, head)
+    old = new if base == head else load_graph(repo, base)
+    old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
+    requested = set(inputs)
+    changed = {i for nodes in (old_nodes, new_nodes) for i, row in nodes.items() if row['path'] in requested}
+    proposal = revision_range is None
+    plan = invalidation.plan(old, new, responsibility_rechecks=changed if proposal else ())
+    old_context = interconnectivity.build(old)
+    new_context = old_context if old is new else interconnectivity.build(new)
+    contexts = interconnectivity.context_review(old_context, new_context, changed | set(plan['changedIds']))
+
+    def cell(i):
+        before, after = old_nodes.get(i), new_nodes.get(i)
+        return dict(id=i, path=(after or before)['path'], priorPath=before['path'] if before else None,
+                    currentPath=after['path'] if after else None)
+
+    rows = sorted(map(cell, changed), key=lambda row: (row['path'],row['id']))
+    matched = {p for row in rows for p in (row['priorPath'], row['currentPath'])}
+    candidates = [
+        dict(cell(row['id']), relationshipKinds=[r.removeprefix('dependent:') for r in row['reasons']
+                                                 if r.startswith('dependent:')],
+             reasons=row['reasons'])
+        for row in plan['candidates'] if row['id'] not in changed
+    ]
+    direct_edges = {}
+    for side, graph in (('before', old), ('after', new)):
+        for edge in graph['edges']:
+            if edge['target'] in changed:
+                key = (edge['target'], edge['source'], edge['kind'])
+                direct_edges.setdefault(key, []).append(side)
+    relationships = [dict(changedId=target, consumerId=source, kind=kind, endpoints=sides)
+                     for (target, source, kind), sides in sorted(direct_edges.items())]
+    # Qualification remains advisory: the selector receives both Git path endpoints
+    # and what the existing invalidation planner identifies as a potential dependent.
+    gate_inputs = sorted(requested | {row['path'] for row in candidates if row['relationshipKinds']})
+    return dict(schema='eveos.dex.impact.v1', base=base, head=head, draftIdentity='DRAFT_NOT_ISSUED',
+                mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
+                changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
+                directRelationships=relationships, contextReview=contexts,
+                gateInputPaths=gate_inputs, gates=select_gates(gate_inputs, base),
+                qualification='NOT_QUALIFIED', completeness='UNPROVEN')
+
+
+def cli(args):
+    try:
+        result = report(args.repo, paths=args.paths, revision_range=args.range)
+    except CalledProcessError as error:
+        raise ValueError('Could not read Git endpoints or plan the existing test gates') from error
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+        return
+    print(f"DEX impact {result['base'][:12]}..{result['head'][:12]} (draft IDs; advisory)")
+    for row in result['changedCells']:
+        prior, current = row['priorPath'], row['currentPath']
+        label = row['path'] if prior == current else f"{prior or '(new)'} -> {current or '(deleted)'}"
+        print(f"  Changed: {row['id']}  {label}")
+    for path in result['unresolvedPaths']:
+        print(f"  No snapshot cell: {path}")
+    for row in result['affectedCells']:
+        print(f"  Review:  {row['id']}  {row['path']}  {', '.join(row['reasons'])}")
+    print(f"Context review: {len(result['contextReview']['reviewContexts'])} candidate contexts")
+    for gate in result['gates']:
+        print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")

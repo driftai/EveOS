@@ -169,3 +169,17 @@ repository. `--out FILE` writes a draft ledger (never issued) that awareness and
 interconnectivity read, so relationships keep their IDs when files move. Git keeps the history.
 IDs follow the first-parent history: a file moved on a branch keeps its ID through the merge, and a
 file born on a branch takes the merge commit as its birth.
+
+## Change impact by draft cell ID
+
+Run `python -B tools/dex/dex.py impact --paths js/example.js` before editing, or
+`python -B tools/dex/dex.py impact --range HEAD~1..HEAD --json` to compare
+committed endpoints. Paths are Git-root-relative; prospective queries use the
+committed HEAD graph, not unstaged content. Range queries retain previous paths
+and dependencies for deletions and moves. Renames follow the existing identity
+rules, including reviewed continuity decisions.
+
+The result separates changed cells, observed direct relationships, broader
+reassessment candidates, and context review. The existing affected-test selector
+uses the changed paths plus candidate dependents. The listed gates are a plan,
+not a test run. Graph coverage is unproven; absent links do not prove isolation.
