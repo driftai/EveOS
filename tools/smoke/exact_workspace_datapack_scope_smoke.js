@@ -1,34 +1,9 @@
 const path = require('path');
+const { buildSeedPayload, injectRawDrift } = require('./helpers/hybrid-workspace-scope-fixture.cjs');
 const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
-
-function buildSeedPayload() {
-  return {
-    links: [
-      { id: 'main-alpha-1', title: 'Main Alpha One', url: 'https://example.com/main-alpha-1', workspace: 'main', category: 'Alpha', done: false },
-      { id: 'child-alpha-1', title: 'Child Alpha One', url: 'https://example.com/child-alpha-1', workspace: 'child', category: 'Alpha', done: false }
-    ],
-    config: {
-      activeWorkspace: 'main',
-      viewMode: 'grid',
-      showInactiveTabs: true,
-      workspaces: [
-        {
-          id: 'main',
-          name: 'Main',
-          icon: 'folder',
-          subTabs: [
-            { id: 'child', name: 'Child', icon: 'folder', hiddenInParent: false, subTabs: [] }
-          ]
-        }
-      ],
-      categoryOrder: ['Alpha'],
-      hideStats: []
-    }
-  };
-}
 
 async function waitForApp(page) {
   await page.waitForFunction(() => (
@@ -216,25 +191,6 @@ async function installDatapackTrace(page) {
     }
 
     pushTrace('trace-installed', null);
-  });
-}
-
-async function injectRawDrift(page) {
-  await page.evaluate(() => {
-    const driftLink = {
-      id: 'main-alpha-drift',
-      title: 'Main Alpha Drift',
-      url: 'https://example.com/main-alpha-drift',
-      workspace: 'main',
-      category: 'Alpha',
-      done: false
-    };
-    const nextLinks = Array.isArray(window.links) ? window.links.slice() : [];
-    nextLinks.push(driftLink);
-    links = nextLinks;
-    window.links = nextLinks;
-    if (window.eveState) window.eveState.links = nextLinks;
-    if (typeof window.renderDashboard === 'function') window.renderDashboard();
   });
 }
 

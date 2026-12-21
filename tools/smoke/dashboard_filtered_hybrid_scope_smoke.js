@@ -1,34 +1,9 @@
 const path = require('path');
+const { seedFilteredIndex, injectRawDrift } = require('./helpers/hybrid-workspace-scope-fixture.cjs');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
-
-function buildSeedPayload() {
-  return {
-    links: [
-      { id: 'main-alpha-1', title: 'Main Alpha One', url: 'https://example.com/main-alpha-1', workspace: 'main', category: 'Alpha', done: false },
-      { id: 'child-alpha-1', title: 'Child Alpha One', url: 'https://example.com/child-alpha-1', workspace: 'child', category: 'Alpha', done: false }
-    ],
-    config: {
-      activeWorkspace: 'main',
-      viewMode: 'grid',
-      showInactiveTabs: true,
-      workspaces: [
-        {
-          id: 'main',
-          name: 'Main',
-          icon: 'folder',
-          subTabs: [
-            { id: 'child', name: 'Child', icon: 'folder', hiddenInParent: false, subTabs: [] }
-          ]
-        }
-      ],
-      categoryOrder: ['Alpha'],
-      hideStats: []
-    }
-  };
-}
 
 async function waitForApp(page) {
   await page.waitForFunction(() => (
@@ -37,51 +12,6 @@ async function waitForApp(page) {
     && !!window.__EVE_DEFERRED_SCRIPT_STATE?.completedAt
   ), undefined, { timeout: 120000 });
   await page.waitForTimeout(250);
-}
-
-async function seedState(page, seed) {
-  await page.evaluate(async (payload) => {
-    config = JSON.parse(JSON.stringify(payload.config));
-    links = JSON.parse(JSON.stringify(payload.links));
-    window.config = config;
-    window.links = links;
-    if (window.eveState) {
-      window.eveState.config = config;
-      window.eveState.links = links;
-    }
-
-    try {
-      localStorage.removeItem('eve.nexusIndex.v1');
-      localStorage.removeItem('eve.nexusIndex.v2');
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-    } catch (error) {
-      // file:// can reject localStorage writes
-    }
-
-    window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: 'dashboard-filter-seed' } }));
-    await window.EveOS.DatapackIndex.rebuild({ reason: 'dashboard-filter-seed' });
-    if (typeof window.renderDashboard === 'function') window.renderDashboard();
-  }, seed);
-}
-
-async function injectRawDrift(page) {
-  await page.evaluate(() => {
-    const driftLink = {
-      id: 'main-alpha-drift',
-      title: 'Main Alpha Drift',
-      url: 'https://example.com/main-alpha-drift',
-      workspace: 'main',
-      category: 'Alpha',
-      done: false
-    };
-    const nextLinks = Array.isArray(window.links) ? window.links.slice() : [];
-    nextLinks.push(driftLink);
-    links = nextLinks;
-    window.links = nextLinks;
-    if (window.eveState) window.eveState.links = nextLinks;
-    if (typeof window.renderDashboard === 'function') window.renderDashboard();
-  });
 }
 
 async function runSmoke(page) {
@@ -144,7 +74,7 @@ async function main() {
     await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitForEveCoreHydrated(page);
     await waitForApp(page);
-    await seedState(page, buildSeedPayload());
+    await seedFilteredIndex(page, 'dashboard-filter-seed');
     await injectRawDrift(page);
     const smoke = await runSmoke(page);
     console.log(JSON.stringify({
