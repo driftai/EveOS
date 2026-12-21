@@ -23,6 +23,19 @@ async function main() {
         await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
         await waitForEveCoreHydrated(page);
         await waitForApp(page);
+        await page.waitForFunction(() => typeof window.EveLibrary?.BulkAutoModules?.createTextUtils === 'function');
+        const languages = await page.evaluate(() => {
+            const bulk = window.EveLibrary.BulkAutoModules.createTextUtils();
+            return ['', ' jp ', 'HK', 'zh', 'xyz', '  Portuguese (Brazil)  '].map((value) => [
+                window.EveLinkForm.normalizeLanguageFromCountryCode(value),
+                bulk.normalizeLanguageFromCountryCode(value)
+            ]);
+        });
+        const expected = ['', 'Japanese', 'Chinese (Traditional)', 'Chinese', 'XYZ', 'Portuguese (Brazil)'];
+        if (languages.some(([linkForm, bulk], index) => linkForm !== expected[index] || bulk !== expected[index])) {
+            throw new Error('Link form and Bulk Auto language metadata changed: ' + JSON.stringify(languages));
+        }
+
 
         const result = await page.evaluate(() => {
             const originalSaveData = window.saveData;

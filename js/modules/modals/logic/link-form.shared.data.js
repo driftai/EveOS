@@ -135,47 +135,7 @@ window.EveLinkForm = window.EveLinkForm || {};
     };
 
     ns.normalizeLanguageFromCountryCode = function (value) {
-        const raw = String(value || '').trim();
-        if (!raw) return '';
-
-        const upper = raw.toUpperCase();
-        const languageByCode = {
-            JA: 'Japanese',
-            JP: 'Japanese',
-            KO: 'Korean',
-            KR: 'Korean',
-            ZH: 'Chinese',
-            CN: 'Chinese',
-            TW: 'Chinese (Traditional)',
-            HK: 'Chinese (Traditional)',
-            EN: 'English',
-            US: 'English',
-            GB: 'English',
-            AU: 'English',
-            CA: 'English',
-            ES: 'Spanish',
-            MX: 'Spanish',
-            AR: 'Spanish',
-            CL: 'Spanish',
-            CO: 'Spanish',
-            PE: 'Spanish',
-            PT: 'Portuguese',
-            BR: 'Portuguese',
-            FR: 'French',
-            DE: 'German',
-            IT: 'Italian',
-            RU: 'Russian',
-            TH: 'Thai',
-            VI: 'Vietnamese',
-            ID: 'Indonesian',
-            TR: 'Turkish',
-            PL: 'Polish',
-            UA: 'Ukrainian'
-        };
-
-        if (languageByCode[upper]) return languageByCode[upper];
-        if (/^[A-Z]{2,3}$/.test(upper)) return upper;
-        return raw;
+        return window.EveLibrary.UIShared.normalizeLanguageFromCountryCode(value);
     };
 
     ns.buildSourceMetadata = function (source) {
