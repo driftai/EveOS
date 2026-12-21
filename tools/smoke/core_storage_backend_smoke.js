@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
-const { observeSavedThemeAtBoot, assertSavedThemeAtBoot } = require('./helpers/theme_boot_contract');
+const { observeSavedThemeAtBoot, assertSavedThemeAtBoot, reloadWithLegacyThemeConfig } = require('./helpers/theme_boot_contract');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -239,8 +239,7 @@ async function runFallbackScenario(browser) {
         localSnapshotCount: Object.keys(localStorage).filter((key) => key.startsWith('eveos_pulse_snapshot_')).length
     }));
 
-    await page.reload({ waitUntil: 'load', timeout: 240000 });
-    await waitForApp(page);
+    await reloadWithLegacyThemeConfig(page, waitForApp);
 
     const afterReload = await page.evaluate(() => ({
         title: Array.isArray(links) && links[0] ? links[0].title : '',

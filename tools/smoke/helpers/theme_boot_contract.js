@@ -22,4 +22,15 @@ async function assertSavedThemeAtBoot(page) {
         'Saved light theme must agree at boot and after hydration');
 }
 
-module.exports = { observeSavedThemeAtBoot, assertSavedThemeAtBoot };
+async function reloadWithLegacyThemeConfig(page, waitForApp) {
+    await observeSavedThemeAtBoot(page);
+    await page.evaluate(() => {
+        localStorage.setItem('eveV22Config', JSON.stringify({ ...config, themeMode: 'light', theme: 'custom' }));
+        localStorage.removeItem('eveV22ThemeBoot');
+    });
+    await page.reload({ waitUntil: 'load', timeout: 240000 });
+    await waitForApp(page);
+    await assertSavedThemeAtBoot(page);
+}
+
+module.exports = { observeSavedThemeAtBoot, assertSavedThemeAtBoot, reloadWithLegacyThemeConfig };

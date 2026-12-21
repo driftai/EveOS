@@ -76,7 +76,7 @@
         const storedConfig = localStorage.getItem(THEME_BOOT_KEY) || localStorage.getItem(LEGACY_CONFIG_KEY);
         const config = decodeStoredConfig(storedConfig);
 
-        const theme = config.theme || 'dark';
+        const theme = config.themeMode || config.theme || 'dark';
         const isCustom = theme === 'custom';
 
         // 1. Apply Theme Mode (Light/Dark) on HTML element
