@@ -166,6 +166,58 @@ class ImpactTests(unittest.TestCase):
         self.assertFalse(any(valid for _, valid in PageScriptSources(
             page, '<script src="../../../outside.js"></script>').sources))
 
+    def test_impact_joins_scoped_review_and_registration_without_fanning_out(self):
+        review_test = 'tools/smoke/contract_smoke.js'
+        nearby_test = 'tools/smoke/nearby_smoke.js'
+        helper = 'tools/smoke/contract_smoke.fixture.js'
+        capture = 'tools/smoke/capture_smoke.js'
+        files = {
+            'EveOS.html': '<script src="js/helper.js"></script>',
+            review_test: "require('./contract_smoke.fixture');",
+            helper: "exports.page = 'EveOS.html';",
+            nearby_test: "open('EveOS.html');",
+            capture: "open('EveOS.html');",
+            'package.json': json.dumps({'scripts': {'smoke:ui': f'node {review_test} && node {nearby_test}'}}),
+            'tools/dex/qualification_observations.json': json.dumps({
+                'schema': 'eveos.dex.qualification-observations.v1',
+                'fixtures': {'a-capture': {'entry': capture, 'sources': ['js/helper.js'],
+                                            'dependencies': ['js/app.js'], 'scope': 'sample execution'}}}),
+        }
+        for name, body in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding='utf-8')
+        reviewed = self.commit()
+        review_file = self.repo / 'tools/dex/duplicate_reviews.json'
+        review_file.write_text(json.dumps({'schema': 'eveos.dex.duplicate-review-context.v1', 'reviews': [
+            {'sources': ['js/helper.js', 'js/app.js'], 'tests': [review_test, helper],
+             'reviewedAt': reviewed, 'disposition': 'intentional-redundancy',
+             'contract': 'Test an independent recovery path.'}
+        ]}), encoding='utf-8')
+        self.commit()
+
+        def discovered(path='js/helper.js'):
+            result = impact.report(self.repo, paths=[path])
+            self.assertNotIn('smoke:ui', [gate['label'] for gate in result['gates']])
+            report = result['testDiscovery']
+            self.assertEqual(report['currentCoverage'], 'NOT_VERIFIED')
+            return {test['path']: test for test in report['tests']}
+
+        rows = discovered()
+        self.assertNotIn(nearby_test, rows)
+        self.assertEqual(next(iter(rows)), review_test)
+        self.assertEqual(rows[review_test]['registeredScripts'], ['smoke:ui'])
+        self.assertEqual(rows[review_test]['evidence'][0]['reviewState'], 'REVIEWED_DISTINCT_CONTRACT')
+        self.assertEqual(rows[helper]['registeredScripts'], [])
+        self.assertEqual(rows[capture]['evidence'][0]['basis'], 'REGISTERED_FIXTURE_SCOPE')
+        self.assertNotIn(capture, discovered('js/app.js'))  # A dependency is not an observed source.
+        self.assertEqual(impact.report(self.repo, paths=['new.js'])['testDiscovery']['state'], 'UNKNOWN')
+
+        (self.repo / helper).write_text('exports.page = false;', encoding='utf-8')
+        self.commit()
+        self.assertEqual(discovered()[review_test]['evidence'][0]['reviewState'], 'REASSESS_CHANGED_INPUTS')
+
+
     def test_rejects_invalid_path_and_range(self):
         with self.assertRaisesRegex(ValueError, 'repository-relative'):
             impact.report(self.repo, paths=['../elsewhere'])

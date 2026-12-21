@@ -1,0 +1,64 @@
+"""Join scoped test leads to existing review, fixture and npm evidence for impact."""
+from collections import defaultdict
+
+from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
+from impact_relationships import DECLARATION_EDGES
+from qualification_evidence import CATALOG, catalog
+from role_obligations import registrations
+from snapshot import git
+
+TEXT_LIMIT = 1024 * 1024
+
+
+def committed_text(repo, node):
+    if not node or node['mode'] not in ('100644', '100755'):
+        return None
+    size = int(git(repo, 'cat-file', '-s', node['oid']))
+    if not 0 < size <= TEXT_LIMIT:
+        return None
+    return git(repo, 'cat-file', 'blob', node['oid'])
+
+
+def test_discovery(repo, commit, graph, paths):
+    nodes = {node['id']: node for node in graph['nodes']}
+    by_path = {node['path']: dict(node, revision=node['oid']) for node in nodes.values()}
+    subjects = paths & by_path.keys()
+    matches = defaultdict(list)
+    for edge in graph['edges']:
+        subject, target = nodes[edge['target']], nodes[edge['source']]
+        if (subject['path'] in subjects and target['category'] == 'test-candidate'
+                and target['path'] not in subjects and edge['kind'] not in DECLARATION_EDGES):
+            matches[target['path']].append(dict(basis='STATIC_CANDIDATE', subjects=[subject['path']],
+                                                relationship=edge['kind']))
+
+    if subjects:
+        raw = committed_text(repo, by_path.get(DUPLICATE_REVIEW_DATA))
+        for review, _, _ in review_contexts(repo, commit, by_path.keys(), raw, subjects=subjects):
+            scope = sorted(subjects.intersection(review['sources'] + [review.get('replacement')]))
+            for path in review['tests']:
+                matches[path].append(dict(basis='HISTORICAL_BEHAVIORAL_REVIEW', subjects=scope,
+                                          reviewState=review['state'], reviewedAt=review['reviewedAt'],
+                                          contract=review['contract']))
+        if committed_text(repo, by_path.get(CATALOG)) is not None:
+            for name, policy in catalog(repo, commit).items():
+                scope = sorted(subjects.intersection(policy['sources']))
+                if scope:
+                    matches[policy['entry']].append(dict(basis='REGISTERED_FIXTURE_SCOPE', subjects=scope,
+                                                          fixture=name, contract=policy.get('scope')))
+
+    scripts = defaultdict(set)
+    if matches:
+        manifest = by_path.get('package.json')
+        raw = committed_text(repo, manifest)
+        if raw:
+            records, _ = registrations(raw, manifest, by_path)
+            for record in records:
+                scripts[nodes[record['targetId']]['path']].add(record['script'])
+
+    rows = [dict(path=path, tracked=path in by_path, registeredScripts=sorted(scripts[path]),
+                 evidence=sorted(evidence, key=lambda item: (item['basis'], item['subjects'])))
+            for path, evidence in matches.items()]
+    rows.sort(key=lambda row: (not row['tracked'], not bool(row['registeredScripts']),
+                               not any(item['basis'] == 'HISTORICAL_BEHAVIORAL_REVIEW'
+                                       for item in row['evidence']), row['path']))
+    return dict(state='LINKS_FOUND' if rows else 'UNKNOWN', currentCoverage='NOT_VERIFIED', tests=rows)

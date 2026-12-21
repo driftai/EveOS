@@ -8,6 +8,7 @@ import awareness
 import interconnectivity
 import invalidation
 from impact_relationships import DECLARATION_EDGES, NAMESPACE_EDGE, RelationshipInputs
+from impact_test_evidence import test_discovery
 import living_identity
 from snapshot import commit_coordinates, git
 
@@ -126,6 +127,7 @@ def report(repo, *, paths=None, revision_range=None):
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
                 directRelationships=relationships, contextReview=contexts,
                 gateInputPaths=gate_inputs, gates=select_gates(gate_inputs, base),
+                testDiscovery=test_discovery(repo, head, new, requested),
                 qualification='NOT_QUALIFIED', completeness='UNPROVEN')
 
 
@@ -147,5 +149,15 @@ def cli(args):
     for row in result['affectedCells']:
         print(f"  Review:  {row['id']}  {row['path']}  {', '.join(row['reasons'])}")
     print(f"Context review: {len(result['contextReview']['reviewContexts'])} candidate contexts")
+    discovery = result['testDiscovery']
+    tests = discovery['tests']
+    print(f"Test discovery: {discovery['state']} (current coverage not verified)")
+    for row in tests[:5]:
+        basis = sorted({item['basis'] + ('/' + item['reviewState'] if 'reviewState' in item else '')
+                        for item in row['evidence']})
+        scripts = ', '.join(row['registeredScripts']) or 'no direct npm registration found'
+        print(f"  Test lead: {row['path']} | {scripts} | {', '.join(basis)}")
+    if len(tests) > 5:
+        print(f"  {len(tests) - 5} more test links (see --json)")
     for gate in result['gates']:
         print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")

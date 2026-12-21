@@ -16,13 +16,14 @@ import re
 
 from analyzer_lanes import lane_coverage, test_runner
 from classification import classify
+from duplicate_reviews import DUPLICATE_REVIEW_DATA, duplicate_review_evidence
 from identity import MARKER_PREFIX_LINES, identity
 from snapshot import batch_blobs, git, snapshot
 
 SCHEMA = 'eveos.dex.analyzer-observation.v1'
 SOURCE = ('tools/dex/analyzer_evidence.py', 'tools/dex/analyzer_lanes.py', 'tools/dex/qualification_capture.py',
           'tools/dex/qualification_evidence.py', 'tools/dex/runtime_statement_evidence.py',
-          'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs', 'tools/dex/historical_qualification_evidence.py')
+          'tools/dex/review_pack_measurement.py', 'tools/dex/flow_sensor.cjs', 'tools/dex/historical_qualification_evidence.py', 'tools/dex/duplicate_reviews.py')
 ANALYZERS = ('references', 'test-runner', 'duplicates', 'python-symbols', 'statement-execution', 'duplicate-remediation')
 TEXT_LIMIT = 3_000_000
 TOKEN = re.compile(r'[A-Za-z0-9_.\-]+')
@@ -101,68 +102,6 @@ def references(snap, occurrences):
                           documentationFiles=len(documents), keys=sorted(keys), ambiguousStem=any(stems[key] > 1 for key in keys),
                           basis='TEXT_TOKEN_CANDIDATES')
     return rows
-
-
-DUPLICATE_REVIEW_DATA = 'tools/dex/duplicate_reviews.json'
-
-
-def duplicate_review_evidence(snap, rows):
-    from advisory_reviews import DISPOSITIONS
-    from cell_review import require, unique_fields
-    from historical_qualification_evidence import linear_changes
-
-    raw = snap.text.get(DUPLICATE_REVIEW_DATA)
-    if raw is None:
-        return {}
-    data = json.loads(raw, object_pairs_hook=unique_fields)
-    require(data['schema'] == 'eveos.dex.duplicate-review-context.v1'
-            and isinstance(data['reviews'], list) and len(data['reviews']) <= 48,
-            'Invalid retained duplicate review data')
-    repairs, histories, seen = defaultdict(list), {}, set()
-    for review in data['reviews']:
-        disposition, sources, tests, origin = (review[key] for key in ('disposition', 'sources', 'tests', 'reviewedAt'))
-        repair = disposition == 'avoidable-duplication'
-        require(disposition in DISPOSITIONS & {'intentional-redundancy', 'avoidable-duplication'}
-                and isinstance(sources, list) and len(sources) == 2
-                and isinstance(tests, list) and 1 <= len(tests) <= 8
-                and isinstance(origin, str) and re.fullmatch(r'[a-f0-9]{40}', origin)
-                and isinstance(review['contract'], str) and 8 <= len(review['contract']) <= 500,
-                'Invalid duplicate review scope')
-        extra = [review['replacement']] if repair else []
-        if repair:
-            require(isinstance(review['beforeCommit'], str)
-                    and re.fullmatch(r'[a-f0-9]{40}', review['beforeCommit']) and review['beforeCommit'] != origin,
-                    'A consolidation must name its exact before snapshot')
-        bound = set(sources + tests + extra)
-        pair = frozenset(sources)
-        require(all(isinstance(path, str) for path in bound) and len(pair) == 2 and pair not in seen,
-                'Repeated or invalid duplicate review pair')
-        seen.add(pair)
-        a, b = sources
-        matches = [peer for path, other in ((a, b), (b, a))
-                   for peer in rows.get(path, {}).get('peers', []) if peer['path'] == other]
-        if not repair and not matches:
-            continue
-        if origin not in histories:
-            try:
-                histories[origin] = linear_changes(snap.repo, origin, snap.commit, limit=512)
-            except subprocess.CalledProcessError:
-                histories[origin] = None
-        changed = histories[origin]
-        if changed is None:
-            state = 'REVIEW_HISTORY_UNAVAILABLE'
-        elif bound & changed or not bound <= snap.by_path.keys() or (repair and matches):
-            state = 'REASSESS_CHANGED_INPUTS'
-        else:
-            state = 'REVIEWED_CONSOLIDATION' if repair else 'REVIEWED_DISTINCT_CONTRACT'
-        context = dict(review, state=state, disposition=disposition if state.startswith('REVIEWED_') else 'unresolved',
-                       basis='RETAINED_FIXTURE_REVIEW; reviewed sources and tests only, not a fresh test or full dependency proof')
-        for peer in matches:
-            peer['review'] = context
-        if repair:
-            for path in set(sources + extra) & snap.by_path.keys():
-                repairs[path].append(context)
-    return {path: dict(reviews=reviews) for path, reviews in repairs.items()}
 
 
 def duplicates(snap):
