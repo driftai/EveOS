@@ -111,13 +111,27 @@ def measurements(snap, paths, parser):
                 yield entry.path, data
 
 
+REEXPORT_LINE = re.compile(r"(from\s+\S+\s+import\s+.+|import\s+\S+.*|__all__\s*=.*|"
+                           r"export\s+(\*|\{[^}]*\})\s+from\s+['\"][^'\"]+['\"];?|module\.exports\s*=\s*require\([^)]*\);?)")
+COMMENT_STARTS = ('#', '//', '/*', '*', chr(34) * 3, chr(39) * 3)
+
+
+def reexport_only(path, text):
+    """A compatibility shim: nothing but imports or re-exports, plus comments."""
+    if not text or not path.endswith(('.py', '.js', '.mjs', '.cjs')):
+        return False
+    code = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(COMMENT_STARTS)]
+    return bool(code) and all(REEXPORT_LINE.fullmatch(line) for line in code)
+
+
 def lane_aware_references(snap, occurrences):
     refs = references(snap, occurrences)
     covered, runners, manual = lane_coverage(snap)
     test_runner(snap, refs, (covered, runners, manual))  # extends covered to modules covered tests name
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
     return {path: dict(row, laneCovered=path in covered or path in runners,
-                       entryPoint=bool(entry.search(snap.text.get(path, '')))) for path, row in refs.items()}
+                       entryPoint=bool(entry.search(snap.text.get(path, ''))),
+                       reexportOnly=reexport_only(path, snap.text.get(path))) for path, row in refs.items()}
 
 
 def scope(snap, args):

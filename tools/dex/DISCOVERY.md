@@ -149,7 +149,8 @@ documentation does, 0.2 when nothing does; an unreferenced copy-out template suc
 it as alive but orphaned rather than dead; an unreferenced standalone entry point or documented
 script under tools/ or scripts/, outside legacy/, is a manual tool at 0.55, as is any file in a
 scripts/ folder and a test-folder runner such as run-all.mjs; a helper under helpers/, fixtures/ or
-support/ is scored as code, not as a test; Python files lose part of it for top-level
+support/ is scored as code, not as a test; a file that only imports and re-exports (a
+compatibility shim) is a compatibility alias at 0.6; Python files lose part of it for top-level
 definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
 of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
 proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the
@@ -166,3 +167,5 @@ deleted cell leaves a tombstone for 90 days. Renames with edits are listed as su
 person confirms one by adding it to `lineage_decisions.json`, the only identity file kept in the
 repository. `--out FILE` writes a draft ledger (never issued) that awareness and
 interconnectivity read, so relationships keep their IDs when files move. Git keeps the history.
+IDs follow the first-parent history: a file moved on a branch keeps its ID through the merge, and a
+file born on a branch takes the merge commit as its birth.

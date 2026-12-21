@@ -62,6 +62,17 @@ class Estimate(unittest.TestCase):
         got = [r['estimate']['priorBasis'] for r in rows]
         self.assertEqual(got, ['unreferenced', 'test-without-registered-lane', 'manual-runner', 'manual-tool'])
 
+    def test_pure_reexport_shims_are_compatibility_aliases(self):
+        from freshness import reexport_only
+        shim = "from .core.stream import receive\n# Deprecated alias\n__all__ = ['receive']\n"
+        self.assertTrue(reexport_only('pkg/handler.py', shim))
+        self.assertTrue(reexport_only('a/b.js', "export { x } from './x.js';\n"))
+        self.assertFalse(reexport_only('pkg/real.py', shim + 'def run():\n    return 1\n'))
+        rows = [row('pkg/handler.py', 10)]
+        estimate.annotate(rows, {'pkg/handler.py': dict(referencingFiles=0, documentationFiles=0, reexportOnly=True)})
+        self.assertEqual((rows[0]['estimate']['priorBasis'], rows[0]['estimate']['band']),
+                         ('compatibility-alias', 'MAINTAINABLE'))
+
     def test_direct_evidence_moves_the_estimate_and_raises_evidence_level(self):
         refs = {'a.js': dict(referencingFiles=0, documentationFiles=0)}
         rows = [row('a.js', 10, useful=2, dead=1, observed=6)]

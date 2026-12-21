@@ -110,6 +110,22 @@ class LivingIdentity(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertIn('js/lib/helper.js', names.values())
 
+    def test_branch_merges_keep_moved_ids_and_give_branch_births_the_merge_commit(self):
+        self.commit({'core.py': 'value = 1\n' * 20, 'main.txt': 'm\n'})
+        original = self.ids()[0]['core.py']['id']
+        self.git('checkout', '-qb', 'side')
+        self.commit({'feature.py': 'f = 1\n'}, moves=[('core.py', 'lib/core.py')])
+        self.git('checkout', '-q', '-')
+        self.commit({'main.txt': 'm2\n'})
+        self.clock += DAY
+        self.git('merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+        merge = self.git('rev-parse', 'HEAD').strip()
+        active, _, suggestions = self.ids()
+        self.assertEqual(active['lib/core.py']['id'], original)
+        self.assertEqual(active['feature.py']['id'], L.cell_id(merge, 'feature.py'))
+        self.assertEqual(suggestions, [])
+        self.assertEqual(L.derive(self.root)[0], L.derive(self.root)[0])  # deterministic
+
     def test_shallow_or_incomplete_history_is_refused(self):
         self.commit({'a.txt': 'a\n'})
         with unittest.mock.patch.object(L, 'history', return_value=[]):

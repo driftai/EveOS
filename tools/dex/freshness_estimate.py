@@ -16,7 +16,7 @@ reading, the estimate's error against it is reported so the priors can be tuned.
 import re
 
 WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
-PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
+PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, compat_alias=0.6, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
 # Calibrated 2026-12-20 on 20 hand-labelled files: runnable tests no lane names and copy-out
 # templates were scored dead. An unwired test is alive but orphaned (Test Vitality, NEEDS_ACTION).
 TEMPLATE_MARKERS = ('.example.', '.template.', '.sample.')
@@ -46,6 +46,8 @@ def prior(reference, evidence, path='', category=''):
     if not reference.get('laneCovered') and reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0) <= 0:
         if any(marker in path.rsplit('/', 1)[-1] for marker in TEMPLATE_MARKERS):
             return PRIORS['template'], 'template'
+        if reference.get('reexportOnly'):
+            return PRIORS['compat_alias'], 'compatibility-alias'
         name = path.rsplit('/', 1)[-1]
         stem = name.rsplit('.', 1)[0]
         legacy = '/legacy/' in '/' + path
