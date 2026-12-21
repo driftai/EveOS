@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 import ast
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 from analyzer_evidence import Snapshot, duplicates, python_symbols, references, token_index
@@ -47,20 +48,26 @@ def lead_evidence(repo, ref, kind):
     return snap, findings
 
 
-def python_delegate_hints(snap, path, names):
-    """Recognize a nearby declared owner of a small wrapper, not an obsolescence verdict."""
+def python_symbol_hints(snap, path, names):
+    """Summarize written delegation and compatibility declarations, never runtime use."""
     from relationships import python_delegation_sites
 
     text = snap.text.get(path)
+    hints = dict(writtenDelegations=[], documentedCompatibility=[])
     if not text:
-        return []
+        return hints
     try:
         tree = ast.parse(text)
     except (ValueError, SyntaxError, RecursionError):
-        return []
-    hints = []
+        return hints
     for node in tree.body:
-        if not isinstance(node, ast.FunctionDef) or node.name not in names or len(node.body) != 2:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or node.name not in names:
+            continue
+        doc = ast.get_docstring(node) or ''
+        if re.match(r'^compatibility (?:hook|shim|alias|wrapper)\b', doc, re.I):
+            hints['documentedCompatibility'].append(dict(symbol=node.name, line=node.lineno,
+                                                         basis='DOCSTRING_DECLARATION_ONLY'))
+        if not isinstance(node, ast.FunctionDef) or len(node.body) != 2:
             continue
         binding, returned = node.body
         if not (isinstance(binding, ast.ImportFrom) and binding.level == 0
@@ -72,8 +79,8 @@ def python_delegate_hints(snap, path, names):
             continue
         for caller, symbol, line in python_delegation_sites(snap.text[owner], text, binding.module):
             if caller == node.name and line == returned.value.lineno:
-                hints.append(dict(wrapper=caller, ownerPath=owner, ownerSymbol=symbol, line=line,
-                                  basis='WRITTEN_DELEGATION_ONLY'))
+                hints['writtenDelegations'].append(dict(wrapper=caller, ownerPath=owner, ownerSymbol=symbol, line=line,
+                                                        basis='WRITTEN_DELEGATION_ONLY'))
     return hints
 
 
@@ -93,8 +100,8 @@ def candidates(snap, evidence):
             yield dict(kind='python-symbol', paths=[path], status='UNRESOLVED',
                        signal=symbols['basis'], symbols=symbols['unreferenced'],
                        candidateSymbols=symbols['unreferencedCount'],
-                       writtenDelegations=python_delegate_hints(snap, path, symbols['unreferenced']),
-                       nextStep='Check imports, dynamic use and external entry points before removing anything.')
+                       nextStep='Check imports, dynamic use and external entry points before removing anything.',
+                       **python_symbol_hints(snap, path, symbols['unreferenced']))
         for peer in facts.get('duplicates', {}).get('peers', ()):
             other = peer['path']
             if snap.classes[other][1] != category:
@@ -186,6 +193,9 @@ def render(report):
         for hint in row.get('writtenDelegations', [])[:DETAIL_LIMIT]:
             lines.append(f"  {hint['wrapper']} delegates in source to {hint['ownerPath']}:{hint['ownerSymbol']} "
                          f"(line {hint['line']}; check compatibility before retirement).")
+        for hint in row.get('documentedCompatibility', [])[:DETAIL_LIMIT]:
+            lines.append(f"  {hint['symbol']} is documented as compatibility code "
+                         f"(line {hint['line']}; callers not established).")
         review_tests = [test['path'] for test in row['testEvidence']
                         if 'retained-review-reference' in test['basis']]
         if review_tests:

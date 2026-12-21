@@ -226,7 +226,13 @@ class AnalyzerEvidence(unittest.TestCase):
             '    return construct(value) + value\n\n'
             'def missing_owner_route(value):\n'
             '    from external_module import construct\n'
-            '    return construct(value)\n')
+            '    return construct(value)\n\n'
+            'def documented_compat_hook():\n'
+            '    """Compatibility hook for callers outside the checkout."""\n'
+            '    return None\n\n'
+            'def ordinary_helper():\n'
+            '    """Return data for the compatibility matrix."""\n'
+            '    return None\n')
         self.commit_review_fixture()
         report = json.loads(self.run_dex('leads', '--repo', str(self.repo), '--json',
                                          '--prefix', 'lib/wrappers.py', '--kind', 'python-symbol'))
@@ -234,6 +240,8 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(lead['status'], 'UNRESOLVED')
         self.assertIn('transformed_route', lead['symbols'])
         self.assertIn('missing_owner_route', lead['symbols'])
+        self.assertEqual(lead['documentedCompatibility'], [
+            dict(symbol='documented_compat_hook', line=13, basis='DOCSTRING_DECLARATION_ONLY')])
         binding, = lead['writtenDelegations']
         self.assertEqual(binding, dict(wrapper='compat_route', ownerPath='lib/route_owner.py',
                                        ownerSymbol='construct', line=3, basis='WRITTEN_DELEGATION_ONLY'))
