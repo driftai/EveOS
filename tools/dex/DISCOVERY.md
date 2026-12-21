@@ -293,3 +293,17 @@ conversions. They are lexical leads, not full control-flow analysis. The effect 
 describes the immediate use of the result. For example, Spotify's helper at line 18 returns
 a value while the Instagram adapter at line 185 writes to a media property. For the input
 `"bad"` their expressions yield a fallback of one and NaN respectively, before the setter.
+
+### Calibrate recovery statements
+
+~~~sh
+python -B tools/dex/qualification_capture.py audioflix-state-recovery tools/smoke/audioflix_state_recovery_smoke.js --statement-points
+python -B tools/dex/dex.py freshness --file js/modules/features/audioflix/audioflix.state.recovery.js --json
+~~~
+
+Use the verified parser and an unchanged checkout. The maintained recovery smoke exercises
+an in-memory store. Six separate changes in isolated copies target quarantine, damaged reads,
+explicit clears and write failures. Credit requires both an observed statement and a failure
+at the reviewed assertion. Changed inputs invalidate the control. The number of resolved
+sites measures coverage. The estimated percentage is a heuristic, and neither field supplies
+a calibrated probability. Runtime logs remain private to the checkout.

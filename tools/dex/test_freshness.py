@@ -86,6 +86,7 @@ class Freshness(unittest.TestCase):
         from freshness_effects import CONTROLS, contrasts
         from qualification_capture import CATALOG, ROOT
         policies = json.loads((ROOT/CATALOG).read_bytes())['fixtures']
+        self.assertIn('audioflix-state-recovery', CONTROLS)
         for name, (_, controls) in CONTROLS.items():
             policy = policies[name]
             files = {p:(ROOT/p).read_bytes() for p in [policy['entry'], *policy['sources'], *policy['dependencies']]}

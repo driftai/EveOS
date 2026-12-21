@@ -1,4 +1,4 @@
-"""Reviewed negative controls for two pure, self-contained DEX smoke fixtures."""
+"""Reviewed negative controls for pure, self-contained DEX smoke fixtures."""
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +10,16 @@ from qualification_evidence import sensitivity_observation
 # A pin covers paths and LF bytes of the fixture, module and all its dependencies.
 # Re-review the effect and exact assertion together if any input changes.
 CONTROLS = {
+    'audioflix-state-recovery': (
+        '60be95eb57ae79ea038297f38cfcf7913ab1bc73d197d85ab5aa6fc3e74a279d', (
+            (45, 'localStorage.setItem(slot, raw);', ';', 63,
+             'a quarantine copy actually exists, rather than merely being reported'),
+            (47, 'return slot;', 'return null;', 62, 'the raw text is copied aside'),
+            (63, 'damaged: true', 'damaged: false', 60,
+             'unreadable data reports as damaged rather than as an empty library'),
+            (407, 'localStorage.setItem(key, JSON.stringify(state));', ';', 85, 'and empties the library'),
+            (412, 'written: true', 'written: false', 84, 'an explicit clear is honoured'),
+            (415, 'written: false', 'written: true', 180, 'a failed write reports failure rather than claiming success'))),
     'storage-context-logging': (
         '021232fea4648ed5d475bb69a7ab2a525904de35ee3e8e4f1223e6e1f98d93e4', (
             (31, '.toLowerCase()', '', 248, '400 scoped push/pops that change no storage prefix log nothing (got 400)'),
