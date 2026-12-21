@@ -18,6 +18,37 @@ NAMESPACE_EDGE = 'browser-namespace-value-candidate'
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
+LOCAL_NODE_PATH = re.compile(r"""^const path = require\((['"])(?:node:)?path\1\);$""", re.M)
+NODE_PATH_EXPR = re.compile(
+    r"""path\.(join|resolve)\(([A-Za-z_$][\w$]*)((?:,\s*(?:'[A-Za-z0-9_./ -]{1,160}'|"[A-Za-z0-9_./ -]{1,160}")){1,12})\)""")
+CONST_PATH = re.compile(r'const ([A-Za-z_$][\w$]*)\s*=\s*(path\..*)\s*;')
+PATH_SEGMENT = re.compile(r"""['"]([A-Za-z0-9_./ -]+)['"]""")
+
+
+def written_test_assets(path, text):
+    """Bounded lexical leads from exact Node path expressions, not runtime coverage."""
+    if not LOCAL_NODE_PATH.search(text):
+        return set()
+    bases = {'__dirname': posixpath.dirname(path)}
+    assets = set()
+    for line in text.splitlines():
+        binding = CONST_PATH.fullmatch(line)
+        expr = NODE_PATH_EXPR.fullmatch(binding[2] if binding else line.strip().removesuffix(','))
+        if not expr or expr[2] not in bases:
+            continue
+        segments = PATH_SEGMENT.findall(expr[3])
+        if any(s.startswith('/') for s in segments):
+            continue
+        target = posixpath.normpath(posixpath.join(bases[expr[2]], *segments))
+        if target == '..' or target.startswith('../'):
+            continue
+        if binding:
+            bases[binding[1]] = target
+        elif PurePosixPath(target).suffix.lower() in JS:
+            assets.add(target)
+    return assets
+
+
 class PageScriptSources(ScriptSources):
     """Resolve ordinary relative src paths without relaxing manifest authority."""
 
@@ -51,6 +82,7 @@ class RelationshipInputs:
         self.owners = defaultdict(set)
         self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
+        self.test_assets = {}
 
     def observe(self, _cell, entry, profile, text, _roles):
         path = entry.path
@@ -61,6 +93,10 @@ class RelationshipInputs:
         if path.startswith(CHUNK_LOADER.removesuffix('.js') + '.') or path in (
                 CHUNK_LOADER, ASSET_OWNER):
             self.manifest[path] = text.splitlines()
+        if suffix in JS and profile['category'] == 'test-candidate':
+            assets = written_test_assets(path, text)
+            if assets:
+                self.test_assets[path] = assets
         if suffix in JS and profile['category'] == 'source-candidate':
             writes = set(SOURCE_OWNER.findall(text))
             namespaces = set(NAMESPACE_OWNER.findall(text))
@@ -146,5 +182,8 @@ class RelationshipInputs:
                      for source, target, kind in declared
                      if source in nodes and target in nodes
                      and (kind in DECLARATION_EDGES or nodes[target]['id'] not in boundaries))
-        return dict(graph, edges=[dict(source=source, target=target, kind=kind)
-                                  for source, target, kind in sorted(edges)])
+        test_assets = {path: sorted(assets & nodes.keys() & requested)
+                       for path, assets in self.test_assets.items() if assets & requested}
+        return dict(graph, testAssetCandidates=test_assets,
+                    edges=[dict(source=source, target=target, kind=kind)
+                           for source, target, kind in sorted(edges)])

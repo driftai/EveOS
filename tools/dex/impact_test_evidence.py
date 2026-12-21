@@ -33,6 +33,11 @@ def test_discovery(repo, commit, graph, paths):
             matches[target['path']].append(dict(basis='STATIC_CANDIDATE', subjects=[subject['path']],
                                                 relationship=edge['kind']))
 
+    for test, assets in graph.get('testAssetCandidates', {}).items():
+        for asset in sorted(subjects.intersection(assets) - {test}):
+            matches[test].append(dict(basis='STATIC_CANDIDATE', subjects=[asset],
+                                      relationship='test-node-path-candidate'))
+
     if subjects:
         raw = committed_text(repo, by_path.get(DUPLICATE_REVIEW_DATA))
         for review, _, _ in review_contexts(repo, commit, by_path.keys(), raw, subjects=subjects):

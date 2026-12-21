@@ -231,6 +231,31 @@ class ImpactTests(unittest.TestCase):
                 self.assertEqual(row['registeredScripts'], ['smoke:helper'])
                 self.assertEqual(row['evidence'][0]['subjects'], [subject])
 
+    def test_registered_smoke_lists_static_node_path_assets_without_guessing(self):
+        smoke = 'tools/smoke/sound_smoke.js'
+        entry = self.repo / smoke
+        entry.parent.mkdir(parents=True)
+        entry.write_text("""const path = require('path');
+const ROOT = path.resolve(__dirname, '..', '..');
+const ASSETS = path.join(ROOT, 'js');
+const missing = opaque();
+const files = [
+    path.join(ASSETS, 'helper.js'),
+    path.join(missing, 'app.js'),
+    path.join(ASSETS, 'app.js' + extension),
+];
+""", encoding='utf-8')
+        (self.repo / 'package.json').write_text(json.dumps({'scripts': {
+            'smoke:sound': f'node {smoke}'
+        }}), encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=['js/helper.js', 'js/app.js'])
+        row, = [r for r in result['testDiscovery']['tests'] if r['path'] == smoke]
+        self.assertEqual(row['registeredScripts'], ['smoke:sound'])
+        self.assertEqual(row['evidence'], [{'basis': 'STATIC_CANDIDATE', 'subjects': ['js/helper.js'],
+                                             'relationship': 'test-node-path-candidate'}])
+        self.assertNotIn(smoke, result['gateInputPaths'])
+
     def test_impact_joins_scoped_review_and_registration_without_fanning_out(self):
         review_test = 'tools/smoke/contract_smoke.js'
         nearby_test = 'tools/smoke/nearby_smoke.js'
