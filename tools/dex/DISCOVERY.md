@@ -377,6 +377,24 @@ Run `python -B tools/dex/dex.py leads` for a short list drawn from the existing 
 
 Changed review inputs come first, then unverified review continuity, overlap candidates, and unresolved test-lane and symbol leads. Unverified continuity does not establish that a review input changed. Retained duplicate reviews check up to 512 uninterrupted, single-parent commits for changes to bound paths; endpoint equality alone is insufficient. A merge, missing history, or an exceeded limit leaves continuity unknown. The native qualification reuse window is unchanged. Within each group the number of distinct direct source consumer candidates is an impact hint, not a severity or confidence score. A compatible, previously reviewed fallback appears separately, not as work to redo. Overlap is not equivalence; a missing recognized lane does not prove a test is unused; missing symbol references do not rule out dynamic or external use. A Python symbol lead may name a declared local delegate and existing owner. This is a source relationship, not proof of equivalent behavior or safe retirement. The shortlist lists fixtures from the prior review before other test leads. In JSON, `testEvidence` distinguishes prior reviews, static references and candidate test files. Script registration does not prove coverage or execution. If no direct test lead appears, use [change impact](#change-impact-by-draft-cell-id) on the candidate paths to find affected lanes, then inspect the tests for the contract you want to check. The shortlist does not run tests, assign health scores, or change source.
 
+### Follow a historical lead end to end
+
+The two Bulk Move destination renderers were still separate at `25706aac`.
+Use that same committed snapshot for each read-only step:
+
+~~~sh
+python -B tools/dex/dex.py leads --ref 25706aac --kind duplicate-overlap --prefix js/modules/ui/bulk-toolbar.modals.category.js
+python -B tools/dex/dex.py find --ref 25706aac --no-log "bulk move destination"
+python -B tools/dex/dex.py impact --ref 25706aac --paths js/modules/ui/bulk-toolbar.modals.category.js js/modules/ui/bulk-toolbar.modals.workspace.js
+~~~
+
+The historical lead and search identify both renderers; the impact preview traces
+their consumers at that commit. It uses current gate rules without running them.
+To look up the retained consolidation test, run the same path preview at HEAD
+without `--ref` and inspect `testDiscovery`. The older snapshot does not have the later
+review. Keep the written overlap, historical behavior review and fresh test
+execution separate.
+
 ### Verify a duplicate candidate against its consumers
 
 An exact normalized-window match is a review lead, not evidence that a cell is
