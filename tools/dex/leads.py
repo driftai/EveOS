@@ -194,7 +194,8 @@ def render(report):
         if other_tests:
             lines.append('  Test leads: ' + ', '.join(other_tests[:DETAIL_LIMIT]))
         if not review_tests and not other_tests:
-            lines.append('  No direct test lead found; use dex.py impact --paths to check affected lanes.')
+            lines.append('  No direct test lead found; check the listed paths at the same snapshot with '
+                         f"dex.py impact --ref {report['commit']} --paths PATH [PATH ...].")
     if not report['leads']:
         lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
     if report['omitted'] or report['reviewedCount']:

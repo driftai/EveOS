@@ -180,6 +180,15 @@ class AnalyzerEvidence(unittest.TestCase):
         self.assertEqual(missing_lane[0]['investigationTests'], ['orphan/test_lost.py'])
         self.assertEqual(read('--prefix', 'orph')['leads'], [])
 
+    def test_historical_lead_points_impact_at_the_analyzed_commit(self):
+        (self.repo/'dup_b.js').write_text('const replacement = true;\n')
+        newer = self.commit_review_fixture()
+        output = self.run_dex('leads', '--repo', str(self.repo), '--ref', self.commit,
+                              '--kind', 'duplicate-overlap', '--prefix', 'dup_b.js')
+        self.assertIn('dup_a.js + dup_b.js', output)
+        self.assertIn(f'dex.py impact --ref {self.commit} --paths', output)
+        self.assertNotIn(newer, output)
+
     def test_filtered_leads_use_only_their_own_analyzer_with_identical_results(self):
         import leads
         from checkout_discovery import CheckoutView
