@@ -2,9 +2,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
 (function (ns) {
     const fxBase = ns._fxBase || {};
-    const { BaseEffect, NOISE_GLSL } = fxBase;
+    const { BaseEffect, ThreeSceneEffect, NOISE_GLSL } = fxBase;
 
-    class RaymarchingEffect extends BaseEffect {
+    class RaymarchingEffect extends ThreeSceneEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -84,14 +84,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.renderer.setSize(this.width, this.height);
             this.material.uniforms.resolution.value.set(this.width, this.height);
         }
-
-        dispose() {
-            super.dispose();
-            if (this.renderer) this.renderer.dispose();
-        }
     }
 
-    class FragmentShaderEditorEffect extends BaseEffect {
+    class FragmentShaderEditorEffect extends ThreeSceneEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -158,11 +153,6 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
             this.renderer.setSize(this.width, this.height);
             this.material.uniforms.resolution.value.set(this.width, this.height);
-        }
-
-        dispose() {
-            super.dispose();
-            if (this.renderer) this.renderer.dispose();
         }
     }
 

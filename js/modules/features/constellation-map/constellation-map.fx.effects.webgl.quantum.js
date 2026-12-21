@@ -6,12 +6,12 @@ window.EveConstellationMap = window.EveConstellationMap || {};
     const fxWebGlQuantumNetwork = ns._fxWebGlQuantumNetwork || {};
     const fxWebGlQuantumMeshes = ns._fxWebGlQuantumMeshes || {};
 
-    const { ThreeComposerEffect, NOISE_GLSL } = fxBase;
+    const { ThreeSceneEffect, NOISE_GLSL } = fxBase;
     const { createQuantumNodeShader, createQuantumConnectionShader } = fxWebGlQuantumShaders;
     const { createQuantumNetwork } = fxWebGlQuantumNetwork;
     const { buildQuantumMeshes } = fxWebGlQuantumMeshes;
 
-    class QuantumNeuralEffect extends ThreeComposerEffect {
+    class QuantumNeuralEffect extends ThreeSceneEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');

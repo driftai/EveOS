@@ -293,14 +293,17 @@ function assert(condition, message) {
   }
 }
 
-// Switching away must retire resources owned by each composer-based effect.
+// Switching away must retire owned resources, with or without postprocessing.
 {
   const { _shared: { state }, _fxBase: { FXManager },
-    _fxWebGlThree: { SolarisEffect, TokamakEffect }, _fxWebGlQuantum: { QuantumNeuralEffect } } =
+    _fxWebGlThree: { SolarisEffect, TokamakEffect }, _fxWebGlQuantum: { QuantumNeuralEffect },
+    _fxWebGlShaders: { RaymarchingEffect, FragmentShaderEditorEffect } } =
     window.EveConstellationMap;
   const previousFx = state.activeWebGlFx;
   try {
-    for (const Engine of [SolarisEffect, TokamakEffect, QuantumNeuralEffect]) {
+    const withComposer = [SolarisEffect, TokamakEffect, QuantumNeuralEffect];
+    const engines = [...withComposer, RaymarchingEffect, FragmentShaderEditorEffect];
+    for (const Engine of engines) {
       const manager = new FXManager();
       const engine = new Engine();
       const host = createElement('div');
@@ -315,7 +318,7 @@ function assert(condition, message) {
         visit({ geometry, material });
         visit({ geometry, material: [material, secondMaterial] });
       } };
-      engine.composer = { ...resource('composer'), passes: [resource('pass')] };
+      if (withComposer.includes(Engine)) engine.composer = { ...resource('composer'), passes: [resource('pass')] };
       engine.renderer = resource('renderer');
       engine.addCleanup(() => calls.push('listener'));
       engine.running = true;
@@ -326,10 +329,11 @@ function assert(condition, message) {
       engine.dispose(); // Repeated close must not re-dispose owned resources.
       assert(!engine.running && !engine.canvas.parentElement && !manager.activeEngine,
         Engine.name + ' did not stop and remove its canvas');
-      assert(calls.join(',') === 'listener,geometry,material,second material,pass,composer,renderer',
+      const postprocessing = withComposer.includes(Engine) ? 'pass,composer,' : '';
+      assert(calls.join(',') === 'listener,geometry,material,second material,' + postprocessing + 'renderer',
         Engine.name + ' did not release each resource once before the renderer: ' + calls.join(','));
     }
-    console.log('CONSTELLATION_COMPOSER_TEARDOWN_OK 3/3');
+    console.log('CONSTELLATION_THREE_TEARDOWN_OK', engines.length + '/' + engines.length);
   } finally {
     state.activeWebGlFx = previousFx;
   }

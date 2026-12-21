@@ -2,9 +2,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
 (function (ns) {
     const fxBase = ns._fxBase || {};
-    const { ThreeComposerEffect, NOISE_GLSL } = fxBase;
+    const { ThreeSceneEffect, NOISE_GLSL } = fxBase;
 
-    class SolarisEffect extends ThreeComposerEffect {
+    class SolarisEffect extends ThreeSceneEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -97,7 +97,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
     }
 
-    class TokamakEffect extends ThreeComposerEffect {
+    class TokamakEffect extends ThreeSceneEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
