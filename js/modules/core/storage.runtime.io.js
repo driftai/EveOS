@@ -385,7 +385,7 @@
         getThemeBootConfig: function (nextConfig) {
             const configValue = nextConfig && typeof nextConfig === 'object' ? nextConfig : {};
             return {
-                theme: configValue.theme || 'dark',
+                theme: configValue.themeMode || configValue.theme || 'dark',
                 accent: configValue.accent || '',
                 background: configValue.background || '',
                 bgColor: configValue.bgColor || '',

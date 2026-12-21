@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { observeSavedThemeAtBoot, assertSavedThemeAtBoot } = require('./helpers/theme_boot_contract');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -91,7 +92,8 @@ async function runIndexedDbScenario(browser) {
         config = {
             ...(config || {}),
             userName: 'Drift Core',
-            theme: 'custom',
+            themeMode: 'light',
+            theme: 'custom', // Stale legacy choice must not override the current setting.
             accent: '#22c55e',
             bgColor: '#101922',
             cardColor: '#1a2530',
@@ -149,6 +151,7 @@ async function runIndexedDbScenario(browser) {
         };
     });
 
+    await observeSavedThemeAtBoot(page);
     await page.reload({ waitUntil: 'load', timeout: 240000 });
     await waitForApp(page);
 
@@ -157,7 +160,7 @@ async function runIndexedDbScenario(browser) {
         userName: config?.userName || '',
         notes: document.getElementById('notes-area')?.value || ''
     }));
-
+    await assertSavedThemeAtBoot(page);
     await context.close();
     return { beforeReload, afterReload };
 }

@@ -18,7 +18,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/indexeddb-store.js?v=b9c2f93b0af1",
     "js/modules/core/storage.runtime.shared.js?v=7e548478fa15",
     "js/modules/core/storage.runtime.backend.js?v=bc27af9f47b7",
-    "js/modules/core/storage.runtime.io.js?v=b46f7eb651ad",
+    "js/modules/core/storage.runtime.io.js?v=863cc12f9bc5",
     "js/modules/core/storage.delta.js?v=e84da1a3101d",
     "js/modules/core/workspace-metadata-guard.js?v=d0eccccf0750",
     "js/modules/core/storage.js?v=2ce7c7a68340",
