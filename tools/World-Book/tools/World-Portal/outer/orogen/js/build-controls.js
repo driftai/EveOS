@@ -50,6 +50,15 @@ export function wireExport({ onProgress, showBuildOverlay, hideBuildOverlay }) {
     const typeEl    = document.getElementById('exportType');
     const openBtn   = document.getElementById('exportBtn');
 
+    if (state.isTouchDevice) {
+        for (const option of widthEl.options) {
+            if (+option.value > 8192) {
+                option.disabled = true;
+                option.textContent = option.value + ' (too large for mobile)';
+            }
+        }
+    }
+
     function updateDims() {
         const w = +widthEl.value;
         dimsEl.textContent = w + ' \u00D7 ' + (w / 2);

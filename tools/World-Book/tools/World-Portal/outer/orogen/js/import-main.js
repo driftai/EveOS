@@ -489,19 +489,6 @@ if (state.isTouchDevice) {
     if (infoEl) infoEl.textContent = 'Import a heightmap to get started';
 }
 
-// Disable export widths > 8192 on touch devices
-if (state.isTouchDevice) {
-    const exportWidth = document.getElementById('exportWidth');
-    if (exportWidth) {
-        for (const opt of exportWidth.options) {
-            if (+opt.value > 8192) {
-                opt.disabled = true;
-                opt.textContent = opt.value + ' (too large for mobile)';
-            }
-        }
-    }
-}
-
 // ─── Orientation change ───────────────────────────────────────────
 
 wireViewportResize();
