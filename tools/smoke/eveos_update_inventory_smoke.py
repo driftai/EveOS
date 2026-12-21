@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 
 def run():
-    from server_modules import eveos_update_plan as updates
+    from server_modules import eveos_update_plan as updates, eveos_web_fingerprint as web
 
     for relative in ("server/eveos-control-helper.py", "server_modules/eveos_control_probe.py"):
         assert updates._classify(relative) == ("localControl",), relative
@@ -88,6 +88,26 @@ def run():
             assert "tools/archive-local/private-state.json" not in fallback["files"]
             assert "tools/demo/.runtime-venv/site.py" not in fallback["files"]
             assert not any("/.git/" in relative for relative in fallback["files"])
+
+            # The startup reader intentionally avoids importing the full planner.
+            # Their web component must still agree in both deployment shapes.
+            write("server/python-server.py", "server entry")
+            write("server_modules/fixture.py", "web module")
+            write("server_modules/eveos_control_probe.py", "Local Control only")
+            with patch.object(web, "_root", return_value=root):
+                initial = web.capture_web_fingerprint()
+                assert initial == updates._capture()["components"]["web"], "Git web digest disagrees with planner"
+                write("server_modules/eveos_control_probe.py", "different Local Control only")
+                assert web.capture_web_fingerprint() == initial, "Control-only edit changed web digest"
+                write("server_modules/fixture.py", "changed web module")
+                changed = web.capture_web_fingerprint()
+                assert changed != initial and changed == updates._capture()["components"]["web"], "Web edit parity lost"
+                with patch.object(updates, "_git_source_paths", return_value=None), patch.object(
+                    web, "_git_web_paths", return_value=None
+                ):
+                    inventory = updates._capture()
+                    assert "server_modules/local.json" not in inventory["files"], "Archive must leave ignored local data alone"
+                    assert web.capture_web_fingerprint() == inventory["components"]["web"], "Archive web digest disagrees with planner"
 
             # More than one batch: real concurrent reads must retain serial
             # ordering/digests, never exceed four readers, and drain on failure.
