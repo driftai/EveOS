@@ -360,6 +360,15 @@ folder and its nested bookmark without admitting the outside root bookmark.
 Retain the fallback for that verified contract; do not count the remaining duplicate
 candidate as confirmed dead, or this targeted test as a whole-cell score.
 
+### Check that a smoke detects its intended failure
+
+In the [bookmark icon smoke](../smoke/favicon_bookmark_smoke.js), fallback metadata
+survived removal of the error handler, so checking markup alone missed a broken
+Unidex icon. Render a locally broken custom image, dispatch its error, and check
+the transition to the exact domain favicon. The strengthened smoke detects an
+independently disabled handler in either Unidex or Focused view. This establishes
+sensitivity to those failures, not general favicon coverage.
+
 ### Reuse bounded browser observations
 
 The normal fixtures can use the existing local observation receipt path without

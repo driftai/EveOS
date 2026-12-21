@@ -50,12 +50,28 @@ function assert(condition, message) {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const unidexHtml = unidexHelpers?.buildBookmarkIconHtml
-      ? unidexHelpers.buildBookmarkIconHtml(syntheticLink, 'Favicon Probe')
-      : '';
-    const focusedHtml = focusedHelpers?.buildBookmarkIconHtml
-      ? focusedHelpers.buildBookmarkIconHtml(syntheticLink, 'Favicon Probe')
-      : '';
+    // Probe behavior, not just the existence of fallback metadata. Use a
+    // locally broken image so this also runs without an external icon host.
+    const brokenIcon = 'data:image/png;base64,AAAA';
+    const brokenLink = { ...syntheticLink, icon: brokenIcon };
+    function exerciseIconFallback(helpers) {
+      const host = document.createElement('div');
+      host.innerHTML = helpers?.buildBookmarkIconHtml?.(brokenLink, 'Favicon Probe') || '';
+      const image = host.querySelector('img');
+      if (!image) return { imageFound: false };
+      const before = image.getAttribute('src');
+      const expected = faviconUtils.getFallbackSrc('example.com', 64);
+      image.dispatchEvent(new Event('error'));
+      return {
+        imageFound: true,
+        startedWithCustomIcon: before === brokenIcon,
+        fallbackMatches: !!expected && image.dataset.fallbackSrc === expected
+          && image.getAttribute('src') === expected,
+        fallbackApplied: image.dataset.fallbackApplied === '1'
+      };
+    }
+    const unidexFallback = exerciseIconFallback(unidexHelpers);
+    const focusedFallback = exerciseIconFallback(focusedHelpers);
 
     const dataIconLink = {
       ...syntheticLink,
@@ -83,8 +99,8 @@ function assert(condition, message) {
         fallbackApplied: listImg.dataset.fallbackApplied || '',
         fallbackSrc: listImg.dataset.fallbackSrc || ''
       } : null,
-      unidexHasFallbackAttr: /data-fallback-src=/.test(unidexHtml),
-      focusedHasFallbackAttr: /data-fallback-src=/.test(focusedHtml),
+      unidexFallback,
+      focusedFallback,
       dataIconCurrentSrc: dataImg?.currentSrc || '',
       dataIconSrcAttr: dataImg?.getAttribute('src') || ''
     };
@@ -98,8 +114,11 @@ function assert(condition, message) {
   assert(results.listIcon, 'Synthetic dashboard bookmark icon did not render');
   assert(results.listIcon.fallbackApplied === '1', 'Dashboard bookmark icon did not apply fallback on error');
   assert(String(results.listIcon.currentSrc || '').startsWith('data:image/svg+xml'), 'Dashboard bookmark icon did not land on a placeholder/favicon data URI');
-  assert(results.unidexHasFallbackAttr, 'Unidex bookmark icon html is missing fallback metadata');
-  assert(results.focusedHasFallbackAttr, 'Focused bookmark icon html is missing fallback metadata');
+  for (const [surface, result] of [['Unidex', results.unidexFallback], ['Focused', results.focusedFallback]]) {
+    assert(result.imageFound && result.startedWithCustomIcon, `${surface} did not render the custom icon before its error`);
+    assert(result.fallbackApplied && result.fallbackMatches,
+      `${surface} bookmark icon did not recover to the domain fallback on image error`);
+  }
   assert(String(results.dataIconSrcAttr || '').startsWith('data:image/svg+xml'), 'Data URI bookmark icons did not route into an image element');
 
   await page.screenshot({ path: path.resolve(repoRoot, 'output/playwright/favicon_bookmark_smoke.png'), fullPage: false });
