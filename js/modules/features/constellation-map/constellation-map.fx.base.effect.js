@@ -191,6 +191,27 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
     }
 
+    // These effects own their scene geometry, materials and postprocessing passes.
+    class ThreeComposerEffect extends BaseEffect {
+        dispose() {
+            super.dispose();
+            const { scene, composer, renderer } = this;
+            this.scene = this.composer = this.renderer = null;
+
+            const resources = new Set();
+            scene?.traverse(node => {
+                if (node.geometry) resources.add(node.geometry);
+                for (const material of [].concat(node.material || [])) resources.add(material);
+            });
+            for (const resource of resources) resource?.dispose?.();
+
+            // The composer releases its own targets, not the passes it was given.
+            for (const pass of composer?.passes || []) pass.dispose?.();
+            composer?.dispose();
+            renderer?.dispose();
+        }
+    }
+
     const moduleApi = ns._fxBaseEffect = ns._fxBaseEffect || {};
-    Object.assign(moduleApi, { BaseEffect });
+    Object.assign(moduleApi, { BaseEffect, ThreeComposerEffect });
 })(window.EveConstellationMap);

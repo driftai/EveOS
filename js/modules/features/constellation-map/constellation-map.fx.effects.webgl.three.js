@@ -2,9 +2,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
 (function (ns) {
     const fxBase = ns._fxBase || {};
-    const { BaseEffect, NOISE_GLSL } = fxBase;
+    const { ThreeComposerEffect, NOISE_GLSL } = fxBase;
 
-    class SolarisEffect extends BaseEffect {
+    class SolarisEffect extends ThreeComposerEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -94,13 +94,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.afterimage.uniforms.damp.value = Math.max(0.82, 0.94 - (speed * 0.02));
         }
 
-        dispose() {
-            super.dispose();
-            if (this.renderer) this.renderer.dispose();
-        }
     }
 
-    class TokamakEffect extends BaseEffect {
+    class TokamakEffect extends ThreeComposerEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -172,10 +168,6 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.bloomPass.strength = 0.74 + glow * 0.62;
         }
 
-        dispose() {
-            super.dispose();
-            if (this.renderer) this.renderer.dispose();
-        }
     }
 
     const fxWebGlThree = ns._fxWebGlThree = ns._fxWebGlThree || {};

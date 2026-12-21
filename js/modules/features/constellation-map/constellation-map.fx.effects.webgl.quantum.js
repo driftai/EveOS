@@ -6,12 +6,12 @@ window.EveConstellationMap = window.EveConstellationMap || {};
     const fxWebGlQuantumNetwork = ns._fxWebGlQuantumNetwork || {};
     const fxWebGlQuantumMeshes = ns._fxWebGlQuantumMeshes || {};
 
-    const { BaseEffect, NOISE_GLSL } = fxBase;
+    const { ThreeComposerEffect, NOISE_GLSL } = fxBase;
     const { createQuantumNodeShader, createQuantumConnectionShader } = fxWebGlQuantumShaders;
     const { createQuantumNetwork } = fxWebGlQuantumNetwork;
     const { buildQuantumMeshes } = fxWebGlQuantumMeshes;
 
-    class QuantumNeuralEffect extends BaseEffect {
+    class QuantumNeuralEffect extends ThreeComposerEffect {
         async init(container) {
             super.init(container);
             const THREE = await import('three');
@@ -116,12 +116,6 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.bloomPass.strength = 1.12 + glow * 0.74;
         }
 
-        dispose() {
-            super.dispose();
-            if (this.nodesMesh) { this.nodesMesh.geometry.dispose(); this.nodesMesh.material.dispose(); }
-            if (this.connectionsMesh) { this.connectionsMesh.geometry.dispose(); this.connectionsMesh.material.dispose(); }
-            if (this.renderer) this.renderer.dispose();
-        }
     }
 
     const fxWebGlQuantum = ns._fxWebGlQuantum = ns._fxWebGlQuantum || {};

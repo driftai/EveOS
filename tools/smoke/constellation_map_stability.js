@@ -292,3 +292,45 @@ function assert(condition, message) {
     state.actionWheel = previousWheel;
   }
 }
+
+// Switching away must retire resources owned by each composer-based effect.
+{
+  const { _shared: { state }, _fxBase: { FXManager },
+    _fxWebGlThree: { SolarisEffect, TokamakEffect }, _fxWebGlQuantum: { QuantumNeuralEffect } } =
+    window.EveConstellationMap;
+  const previousFx = state.activeWebGlFx;
+  try {
+    for (const Engine of [SolarisEffect, TokamakEffect, QuantumNeuralEffect]) {
+      const manager = new FXManager();
+      const engine = new Engine();
+      const host = createElement('div');
+      const calls = [];
+      const resource = name => ({ dispose: () => calls.push(name) });
+      const geometry = resource('geometry');
+      const material = resource('material');
+      const secondMaterial = resource('second material');
+      engine.canvas = createElement('canvas');
+      host.appendChild(engine.canvas);
+      engine.scene = { traverse(visit) {
+        visit({ geometry, material });
+        visit({ geometry, material: [material, secondMaterial] });
+      } };
+      engine.composer = { ...resource('composer'), passes: [resource('pass')] };
+      engine.renderer = resource('renderer');
+      engine.addCleanup(() => calls.push('listener'));
+      engine.running = true;
+      manager.initialized = true;
+      manager.activeEngine = { name: 'probe', instance: engine };
+      state.activeWebGlFx = 'none';
+      manager.update();
+      engine.dispose(); // Repeated close must not re-dispose owned resources.
+      assert(!engine.running && !engine.canvas.parentElement && !manager.activeEngine,
+        Engine.name + ' did not stop and remove its canvas');
+      assert(calls.join(',') === 'listener,geometry,material,second material,pass,composer,renderer',
+        Engine.name + ' did not release each resource once before the renderer: ' + calls.join(','));
+    }
+    console.log('CONSTELLATION_COMPOSER_TEARDOWN_OK 3/3');
+  } finally {
+    state.activeWebGlFx = previousFx;
+  }
+}
