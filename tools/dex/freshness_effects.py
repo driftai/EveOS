@@ -12,10 +12,14 @@ from qualification_evidence import sensitivity_observation
 # Re-review the effect and exact assertion together if any input changes.
 CONTROLS = {
     'matrix-workshop-canvas': (
-        '0ddcde452e979bf4f68155c8d57ece6855fe19772ed461f8ccdb16134d9cc009', (
+        'b006bcdc56519217605a70b41e79036c1a72af3462eba2a01ff31a701de1f2f9', (
             (119, 'ctx.drawImage(previousRain,', 'void (previousRain,', 90,
              'Matrix resize lost overlapping rain pixels'),)),
 
+    'audioflix-persistence': (
+        '5aa0471abecfc6af510b23d85688f30aa68faf0e00b2b6ee3d742075bb03ae98', (
+            (74, 'window.clearTimeout(coreTimer);', 'void coreTimer;', 112,
+             'activity must postpone core persistence until the next idle deadline'),)),
     'audioflix-state-recovery': (
         '60be95eb57ae79ea038297f38cfcf7913ab1bc73d197d85ab5aa6fc3e74a279d', (
             (45, 'localStorage.setItem(slot, raw);', ';', 63,
@@ -45,8 +49,13 @@ def detected(code, stderr, fixture, assertion, message, *, browser=False):
     if fixture == 'storage_context_logging_smoke.js':
         exact = stderr.strip() == failure
     else:
-        exact = ('Error: ' + failure in stderr.splitlines() and
-                 re.search(re.escape(fixture) + ':' + str(assertion) + r':\d+\)', stderr) is not None)
+        lines = stderr.splitlines()
+        location = r'(?:^|[/\\( ])' + re.escape(fixture) + ':' + str(assertion) + r':\d+\)?$'
+        exact = any(error == 'Error: ' + failure and frame.lstrip().startswith('at ') and (
+            re.search(location, frame) or
+            (frame.lstrip().startswith('at assert (') and fixture + ':' in frame
+             and caller.lstrip().startswith('at ') and re.search(location, caller)))
+            for error, frame, caller in zip(lines, lines[1:], lines[2:] + ['']))
     return code == 1 and exact
 
 
@@ -59,7 +68,7 @@ def effect_source(policy):
 
 def fingerprint(policy, files):
     bindings = {path: sha(raw) for path, raw in files.items()}
-    return sha(canonical(dict(policy=policy, files=bindings) if policy['collector'] == 'browser' else bindings))
+    return sha(canonical(dict(policy=policy, files=bindings) if policy.get('effectKind') or policy['collector'] == 'browser' else bindings))
 
 
 def reviewed(name, policy, read):
@@ -99,7 +108,7 @@ def contrasts(name, policy, inputs):
 
         baseline = run()
         lines = baseline.stdout.splitlines()
-        markers = {line.split()[0] for line in lines if line.split()} if browser else set(lines)
+        markers = {line.split()[0] for line in lines if line.split()}
         if baseline.returncode or policy['marker'] not in markers:
             return []
         for line, before, after, assertion, message in controls:
@@ -134,6 +143,7 @@ def verified_effects(snap, data, policy, cell, units):
         proof = dict(line=line, assertion=assertion, inputsSha256=pin)
         if len(candidates) == 1 and proof in data['contrasts']:
             results[candidates[0]] = dict(proof, fixture=name, test=policy['entry'], expectedFailure=message)
-            if policy['collector'] == 'browser':
-                results[candidates[0]]['kind'] = 'NECESSARY_FOR_TESTED_BEHAVIOR'
+            results[candidates[0]]['kind'] = (
+                'NECESSARY_FOR_TESTED_BEHAVIOR' if policy.get('effectKind') == 'NECESSARY_FOR_TESTED_BEHAVIOR'
+                else 'VERIFIED_BEHAVIORAL_CONTRIBUTION')
     return results

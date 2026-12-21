@@ -125,6 +125,7 @@
       "marker": "AUDIOFLIX_PERSISTENCE_SCHEDULER_SMOKE_OK",
       "collector": "node",
       "scope": "Acknowledgment, retry, scheduling and durable AudioFlix persistence in the synthetic scheduler",
+      "effectKind": "NECESSARY_FOR_TESTED_BEHAVIOR",
       "sources": ["js/modules/features/audioflix/audioflix.state.persistence.js"],
       "dependencies": []
     },
@@ -137,6 +138,7 @@
       "browserArgs": ["--canvas-only"],
       "statementPoints": true,
       "effectSource": "tools/workshop/matrix-workshop.runtime.resize.js",
+      "effectKind": "NECESSARY_FOR_TESTED_BEHAVIOR",
       "sources": ["tools/workshop/matrix-workshop.runtime.core.js", "tools/workshop/matrix-workshop.runtime.rain.js", "tools/workshop/matrix-workshop.runtime.resize.js"],
       "dependencies": [
         "tools/workshop/MatrixBackground-V2-Upgrading.html",

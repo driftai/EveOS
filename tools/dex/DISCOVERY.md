@@ -96,11 +96,18 @@ observation reopens the site. Execution alone, missing hits, references and
 potentially unused Python symbols provide no positive or negative credit.
 
 A useful site needs an exact runtime hit and a reviewed behavioral contrast
-from that same fixture. The two storage controls run a passing isolated copy,
+from that same fixture. The reviewed controls run a passing isolated copy,
 then change one effect at a time. Only the specified assertion failure counts.
 The review pins include the source, smoke and selected dependencies. A changed
 input invalidates the association. Recheck the specific behavior before updating
 a control. No historical score or assertion transfers to a new snapshot.
+
+The effects report distinguishes a verified behavioral contribution from a
+statement whose omission breaks the tested behavior. The latter is necessity
+for that bounded contract, not proof that all callers need the implementation.
+Directly unreachable sites are a separate negative witness. A working
+replacement, missing hit, failed control, or unused-looking statement alone
+does not support a retirement or an exact freshness percentage.
 
 Exact bands are FULLY_FRESH at 100%, MAINTAINABLE from 55% to below 100%,
 NEEDS_ACTION from 50% to below 55%, RISK above 20% to below 50%, and
@@ -323,7 +330,9 @@ python -B tools/dex/dex.py freshness --file tools/workshop/matrix-workshop.runti
 Matrix records which registered scripts executed during standalone canvas setup
 and resize at 1.5x. The resize fixture checks backing scale, a known pixel in
 the overlapping rain buffer, and the first three existing rain heads and their
-characters. A passing fixture establishes these bounded contracts, not a
+characters. Exact statement points supplement coarse function and branch hits.
+DEX only credits the restore call when that call executes and removing its
+drawing effect fails the exact pixel assertion in a separate browser run. A passing fixture establishes these bounded contracts, not a
 whole-cell freshness score. The existing browser collector sees no statement ranges
 inside AudioFlix's embedded worklet, so that fixture stays a real downmix
 assertion, not a statement receipt. Assertion sensitivity, observed statement
@@ -343,3 +352,8 @@ explicit clears and write failures. Credit requires both an observed statement a
 at the reviewed assertion. Changed inputs invalidate the control. The number of resolved
 sites measures coverage. The estimated percentage is a heuristic, and neither field supplies
 a calibrated probability. Runtime logs remain private to the checkout.
+
+The persistence scheduler uses the same pattern: disabling cancellation of the
+old core timer breaks the idle-deadline assertion. Capture the existing smoke
+with `--statement-points` and read freshness for `audioflix.state.persistence.js`.
+Neither this test nor the Matrix test gives credit to neighboring statements.

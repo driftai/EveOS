@@ -108,7 +108,9 @@ async function test(id, work) {
         for (const [time, type] of [[1000, 'input'], [2000, 'keydown'], [3000, 'click']]) {
             await f.advance(time); f.activity(type);
         }
-        await f.advance(4499); assert.equal(f.cores.length, 0); assert.equal(f.mirrors.length, 1);
+        await f.advance(4499);
+        if (f.cores.length !== 0) throw new Error('ASSERT FAILED: activity must postpone core persistence until the next idle deadline');
+        assert.equal(f.mirrors.length, 1);
         await f.advance(4500); assert.equal(f.cores.length, 1);
     });
     await test('new-mutation-retires-old-core-deadline', async () => {
@@ -333,6 +335,7 @@ async function test(id, work) {
 })().catch(error => {
     evidence.error = { id: current, message: error.message, stack: error.stack };
     console.error(`AUDIOFLIX_PERSISTENCE_SCHEDULER_SMOKE_FAIL ${current}: ${error.message}\nArtifact: ${path.relative(ROOT, artifact)}`);
+    console.error(error.stack);
     process.exitCode = 1;
 }).finally(() => {
     fs.mkdirSync(path.dirname(artifact), { recursive: true });
