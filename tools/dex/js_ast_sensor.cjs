@@ -332,9 +332,8 @@ function analyze(parser, source, extension, inventory = false, operations = fals
         } : undefined);
         if (!tree) throw new Error('parse');
         size(tree);
-        if (operations) return operationSites(tree,{children,nameOf,digest,stable,browserMutation});
         const units = [], symbols = [], stack = [{ node: tree, parent: null, key: '', enclosingDefinition: false, enclosingUnit: null }];
-        const callable = inventory ? createCallableCollector({children,digest,stable,minimum:MIN},source) : null;
+        const callable = inventory && !operations ? createCallableCollector({children,digest,stable,minimum:MIN},source) : null;
         const protocolTags = new Map(), storageWrites = [], globalBooleanSignals = [];
         const topLevelAssignments = inventory ? new Set(tree.body.filter(node =>
             node.type==='ExpressionStatement' && node.expression.type==='AssignmentExpression'
@@ -344,7 +343,7 @@ function analyze(parser, source, extension, inventory = false, operations = fals
         let symbolsOmitted = 0, protocolTagsOmitted = false, storageWritesOmitted = 0, globalBooleanSignalsOmitted = 0;
         while (stack.length) {
             const { node, parent, key, enclosingDefinition, enclosingUnit } = stack.pop();
-            if (inventory) {
+            if (inventory && !operations) {
                 callable.note(node);
                 const signal = globalBooleanSignal(node);
                 if (signal && globalBooleanSignals.length<256) {
@@ -385,7 +384,7 @@ function analyze(parser, source, extension, inventory = false, operations = fals
                 else symbolsOmitted++;
             }
             let measured = enclosingDefinition, measurementUnitOrdinal=enclosingUnit;
-            if (binding && !measured) {
+            if (binding && !measured && !operations) {
                 const count = size(node);
                 if (count >= MIN) {
                     const unit = { ordinal: units.length, kind: node.type, startLine: node.loc.start.line,
@@ -404,11 +403,12 @@ function analyze(parser, source, extension, inventory = false, operations = fals
                     if (!inventory) continue;
                 }
             }
-            if (inventory && functionType) callable.collect(node,parent,key,binding,name,enclosingDefinition,measurementUnitOrdinal);
+            if (callable && functionType) callable.collect(node,parent,key,binding,name,enclosingDefinition,measurementUnitOrdinal);
             const links = children(node);
             for (let i = links.length - 1; i >= 0; i--) stack.push({
                 node:links[i][1],parent:node,key:links[i][0],enclosingDefinition:measured,enclosingUnit:measurementUnitOrdinal});
         }
+        if (operations) return {...operationSites(tree,{children,nameOf,digest,stable,browserMutation}),symbols,deprecationLines:[...deprecationLines],symbolsOmitted};
         const result = { state: units.length ? 'MEASURED' : 'NO_ELIGIBLE_DEFINITIONS', units };
         if (inventory) {
             Object.assign(result,{...callable.finish(),symbols,symbolsOmitted,protocolTagsOmitted,storageWrites,storageWritesOmitted,
@@ -431,7 +431,7 @@ function main() {
     rl.on('line', line => {
         try {
             const row = JSON.parse(line);
-            const result = analyze(parser, row.source, row.extension, row.inventory === true, row.operations === true);
+            const result = analyze(parser, row.source, row.extension, row.inventory === true || row.operations === true, row.operations === true);
             process.stdout.write(JSON.stringify(flow.bindResponse(row,line,result)) + '\n');
         } catch (_) { process.exitCode = 1; rl.close(); }
     });

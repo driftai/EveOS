@@ -89,6 +89,20 @@ class Estimate(unittest.TestCase):
         estimate.annotate(rows, refs)
         self.assertEqual(rows[0]['estimate']['percent'], 56.25)
 
+    def test_conflicting_observations_stay_unknown_in_estimates(self):
+        item = dict(row('a.js', 2, observed=2), conflicts=[1])
+        summary = estimate.annotate([item], {'a.js':dict(referencingFiles=1)})
+        self.assertEqual(item['estimate']['directShare'], 50)
+        self.assertEqual(item['estimate']['percent'], 82.5)
+        self.assertIsNone(summary['priorCalibration']['meanAbsoluteError'])
+
+    def test_calibrate_the_prior_against_proven_labels_without_feeding_it_the_answer(self):
+        items = [row('owner.js', 4, useful=2, dead=1, observed=3), row('other.js', 1, dead=1, exact=0)]
+        summary = estimate.annotate(items, {'owner.js':dict(referencingFiles=1)})
+        # Prior-only error is 25 + 25 + 75 + 20 points over four resolved sites.
+        self.assertEqual(summary['priorCalibration'], dict(resolvedSites=4, meanAbsoluteError=36.25))
+        self.assertEqual(items[1]['estimate']['errorVsExact'], 0)
+
     def test_proven_readings_calibrate_the_estimate(self):
         refs = {'p.js': dict(referencingFiles=1, documentationFiles=0)}
         rows = [row('p.js', 4, useful=4, observed=4, exact=100.0), row('n.js', 0)]
@@ -100,6 +114,20 @@ class Estimate(unittest.TestCase):
 
 
 class Share(unittest.TestCase):
+    def test_shared_effects_cannot_borrow_local_hits_or_coerce_ordinals(self):
+        snap = SimpleNamespace(by_path={'x.js': SimpleNamespace(oid='r')})
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / 'bundle.json'
+            for hits, effects in (([2],[1]), ([1.5],[1]), ([True],[1]), ([1],['1']), ([1,1],[])):
+                with self.subTest(hits=hits, effects=effects):
+                    cell = dict(revision='r', hits=hits, effects=effects)
+                    out.write_text(json.dumps(dict(schema=share.SCHEMA,cells={'x.js':cell})))
+                    local = {'x.js':dict(hits={1},effects={},receipts=[])}
+                    with self.assertRaises(ValueError):
+                        share.merge(local, snap, out)
+                    self.assertEqual(local['x.js']['effects'], {})
+                    self.assertEqual(local['x.js']['hits'], {1})
+
     def test_export_then_merge_keeps_only_matching_revisions(self):
         runtime = {'a.js': dict(hits={1, 2}, effects={2: {'proof': 'x'}}, receipts=[dict(fixture='f')]),
                    'b.js': dict(hits={5}, effects={}, receipts=[])}

@@ -1,5 +1,6 @@
 """Bounded advisory candidate grouping, without assessment credit."""
 from collections import Counter, defaultdict
+import re
 from cell_review import canonical, sha
 from relationships import GENERIC
 
@@ -182,18 +183,78 @@ def operation_peers(view, origin, limit):
     for cid, other in view.rows.items():
         if cid == origin or (row['category']=='test-candidate') != (other['category']=='test-candidate'):
             continue
-        matches = {}
+        matches, shared = {}, set()
         for site in other['advisory'].get('operations', ()):
             key = operation_key(site)
             if key not in anchors:
                 continue
             anchor = next((a for a in anchors[key] if a.get('keySha256') == site.get('keySha256')), anchors[key][0])
             same_key = bool(site.get('keySha256') and anchor.get('keySha256') == site['keySha256'])
+            if same_key:
+                shared.add((site['family'],site['keySha256']))
             if key not in matches or same_key and not matches[key]['sameLiteralKey']:
                 matches[key] = dict(operation=site['operation'],origin=anchor,peer=site,sameLiteralKey=same_key)
         if matches:
             ordered = sorted(matches.values(),key=lambda m:(not m['sameLiteralKey'],m['peer']['line']))
             peers.append(dict(**view.locate(cid),overlap=ordered[:limit],matchCount=len(matches),
-                              sharedKeys=sum(m['sameLiteralKey'] for m in ordered)))
+                              sharedKeys=len(shared)))
     peers.sort(key=lambda p:(-p['sharedKeys'],-p['matchCount'],p['path']))
     return peers[:limit], len(peers)
+
+
+def annotated_routes(report, text):
+    """Filter guarded routes to the actual preceding, target-specific JS comment."""
+    symbols = report.get('symbols', [])
+    if not report.get('deprecationLines'):
+        return symbols
+    lines = re.split(r'\r\n|[\r\n\u2028\u2029]', text)
+    for symbol in symbols:
+        route = symbol.get('ownerRoute')
+        if not route:
+            continue
+        for line in reversed(report['deprecationLines']):
+            if not 0 < symbol['line'] - line <= 16:
+                continue
+            marker = r'\s*(?:/\*+|//|\*)?\s*@deprecated\s+Use\s+' + re.escape(route['target']) + r'(?:\s+instead)?\.?\s*(?:\*/)?\s*'
+            between = lines[line:symbol['line']-1]
+            if (re.fullmatch(marker,lines[line-1]) and
+                    all(not part.strip() or part.lstrip().startswith('*') for part in between)):
+                route['annotationLine'] = line
+                break
+    return symbols
+
+
+def ownership_review(view, origin, limit):
+    """Summarize the existing guarded routes and same-state writers without assigning ownership."""
+    facts = {cid:dict(symbols=row['advisory'].get('symbols', []),
+                      storageWrites=[s for s in row['advisory'].get('operations', ())
+                                     if s.get('keySha256') and s['operation'] in ('write-json','setItem','removeItem')])
+             for cid,row in view.rows.items()}
+    routes = []
+    if any(s.get('ownerRoute',{}).get('annotationLine') for s in facts[origin]['symbols']):
+        for group in guarded_owner_routes(view.rows, facts):
+            route = group['ownerRoute']
+            if route['predecessor'] != origin or 'annotationLine' not in route:
+                continue
+            routes.append(dict(predecessor=group['key'], successor=view.locate(route['successor']),
+                               retirementEstablished=False, **{k:v for k,v in route.items()
+                                                              if k not in ('predecessor','successor')}))
+    # Mutating and clearing a key can be competing responsibilities even when the methods differ.
+    writers = defaultdict(lambda:defaultdict(list))
+    for group in storage_write_groups(view.rows, facts):
+        if group['disposition'] == 'TEST_CANDIDATE':
+            continue
+        for site in group['sites']:
+            writers[group['family'],group['scope']][site['cell']].append(
+                dict(line=site['line'],column=site['column'],operation=group['operation']))
+    shared = []
+    for (family,key), members in writers.items():
+        if origin not in members or len(members) < 2:
+            continue
+        ordered = sorted(members, key=lambda cid:(cid != origin, view.rows[cid]['path']))
+        shared.append(dict(family=family,keySha256=key,ownershipEstablished=False,writerCount=len(members),
+                           writers=[dict(**view.locate(cid),sites=members[cid][:limit],siteCount=len(members[cid]))
+                                    for cid in ordered[:limit+1]]))
+    shared.sort(key=lambda group:(-group['writerCount'],group['family'],group['keySha256']))
+    return dict(supersession=routes[:limit],supersessionCount=len(routes),
+                sharedWriters=shared[:limit],sharedWriterCount=len(shared))

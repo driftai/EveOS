@@ -127,7 +127,14 @@ def render(query, summary):
         for row in summary['rows']:
             for match in row['overlap']:
                 lines.append(f"   {row['path']}  {operation_label(match['peer'])} (origin line {match['origin']['line']})")
-        lines.append(f"{summary['verdict']} | {summary['matches']} candidate files")
+        for route in summary['supersession']:
+            destination = route['successor']['path']
+            lines.append(f"   Deprecated {route['predecessor']} delegates conditionally to "
+                         f"{destination}:{route['successorDefinitionLine']} (check fallback and callers)")
+        for group in summary['sharedWriters']:
+            writers = ', '.join(f"{w['path']}:{w['sites'][0]['line']}" for w in group['writers'])
+            lines.append(f"   {group['family']} shared key, {group['writerCount']} candidate writers | {writers}")
+        lines.append(f"{summary['verdict']} | {summary['matches']} operation peers")
         return '\n'.join(lines)
     for number, row in enumerate(summary['rows'], 1):
         detail = f'{row["role"]}, {row["consumers"]} consumers, {row["tests"]} tests'
@@ -147,7 +154,7 @@ def render(query, summary):
 
 
 def operation_search(repo, args):
-    from advisory_candidates import operation_peers
+    from advisory_candidates import annotated_routes, operation_peers, ownership_review
     from advisory_source import SourceInventory
     from checkout_discovery import CheckoutView
     from js_measurement import verified_flow_parser
@@ -158,7 +165,7 @@ def operation_search(repo, args):
     if not configured:
         raise ValueError('Operation search requires pinned Acorn via --flow-parser or eveos.dexFlowParser')
     parser = verified_flow_parser(configured)
-    coverage = dict(parsed=0, unavailable=0, omittedSites=0)
+    coverage = dict(parsed=0, unavailable=0, omittedSites=0, omittedSymbols=0)
     with SourceInventory(parser) as sensor:
         def observe(text, suffix, path):
             report = sensor.javascript(text, suffix, path, operations=True)
@@ -174,7 +181,9 @@ def operation_search(repo, args):
                 operand = site.pop('operand', '')
                 family = site.get('family', '')
                 tokens.append(words(' '.join([site['operation'], family, family.lower(), operand])))
-            return dict(operations=sites, operationTerms=tokens)
+            coverage['omittedSymbols'] += report['symbolsOmitted']
+            return dict(operations=sites, operationTerms=tokens,
+                        symbols=annotated_routes(report,text) if args.like else [])
         view = CheckoutView(repo, 'HEAD', queries=[args.query] if args.query else [], operations=observe)
     if args.like:
         path = Path(args.like).as_posix()
@@ -182,8 +191,10 @@ def operation_search(repo, args):
             raise ValueError('Expected a tracked repository-relative path')
         origin = view.paths[path]
         rows, total = operation_peers(view, origin, args.limit)
-        summary = dict(commit=view.commit, anchor=view.locate(origin), rows=rows, matches=total,
-                       verdict='INVESTIGATE' if rows else 'UNKNOWN', definitions=[], terms=[])
+        review = ownership_review(view, origin, args.limit)
+        leads = rows or review['supersession'] or review['sharedWriters']
+        summary = dict(commit=view.commit, **review, anchor=view.locate(origin), rows=rows, matches=total,
+                       verdict='INVESTIGATE' if leads else 'UNKNOWN', definitions=[], terms=[])
     else:
         result = view.search(args.query, limit=max(10, args.limit * 3))
         for row in result['results']:

@@ -86,3 +86,42 @@ class OperationSearch(unittest.TestCase):
         self.assertEqual(self.query('--like','nothing.js')['verdict'], 'UNKNOWN')
         with self.assertRaises(ValueError):
             self.query('--like','missing.js')
+
+    def test_review_preserves_each_literal_key_and_separates_populations(self):
+        self.write(**{'a.js':"localStorage.setItem('first', 1); localStorage.setItem('second', 2); localStorage.setItem(k, 3);",
+                      'b.js':"localStorage.setItem('first', 2); localStorage.setItem('second', 1);",
+                      'cleanup.js':"localStorage.removeItem('second')",
+                      'read.js':"JSON.parse(localStorage.getItem('first'))",
+                      'tab.js':"sessionStorage.setItem('first', 0)",
+                      'tests/check.test.js':"localStorage.setItem('first', 4)"})
+        doc = self.query('--like','a.js')
+        self.assertEqual(doc['rows'][0]['sharedKeys'], 2)
+        groups = doc['sharedWriters']
+        self.assertEqual([g['writerCount'] for g in groups], [3, 2])
+        self.assertFalse(any(g['ownershipEstablished'] for g in groups))
+        self.assertEqual({r['path'] for r in groups[0]['writers']}, {'a.js','b.js','cleanup.js'})
+        self.assertNotIn('second', json.dumps(groups))
+        self.assertEqual(self.query('--like','cleanup.js')['verdict'], 'INVESTIGATE')
+
+    def test_deprecation_requires_an_explicit_target_and_a_unique_guarded_route(self):
+        legacy = """/**
+ * @deprecated Use Modern.run instead
+ */
+Legacy.run = function (input) {
+    if (window.Modern && typeof Modern.run === 'function') {
+        return Modern.run(input);
+    }
+    return [];
+};
+"""
+        self.write(**{'old.js':legacy,'current.js':'Modern.run = function(input){return [input]};',
+                      'other.js':legacy.replace('Legacy.', 'Also.').replace('Use Modern.', 'Use Wrong.')})
+        doc = self.query('--like','old.js')
+        self.assertEqual(doc['verdict'], 'INVESTIGATE')
+        lead, = doc['supersession']
+        self.assertEqual((lead['successor']['path'], lead['fallback'], lead['annotationLine']),
+                         ('current.js', 'empty-array', 2))
+        self.assertFalse(lead['retirementEstablished'])
+        self.assertEqual(self.query('--like','other.js')['supersession'], [])
+        self.write(**{'competing.js':'Modern.run = function(input){return [input]};'})
+        self.assertEqual(self.query('--like','old.js')['supersession'], [])

@@ -8,7 +8,7 @@ matches; changed files fall back to UNKNOWN. A bundle is advisory evidence, neve
 import json
 from pathlib import Path
 
-from cell_review import sha
+from cell_review import sha, unique_fields
 
 SCHEMA = 'eveos.dex.freshness-observations.v1'
 
@@ -27,19 +27,30 @@ def export(out, commit, runtime, revisions):
 
 def merge(runtime, snap, bundle):
     raw = Path(bundle).read_bytes()
-    data = json.loads(raw)
-    if data.get('schema') != SCHEMA:
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if not isinstance(data, dict) or data.get('schema') != SCHEMA or not isinstance(data.get('cells'), dict):
         raise ValueError('Not a DEX freshness observations bundle')
-    digest, accepted, stale = sha(raw), 0, 0
+    digest, accepted, stale = sha(raw), [], 0
     for path, cell in data['cells'].items():
+        if not isinstance(cell, dict) or not isinstance(cell.get('revision'), str):
+            raise ValueError('Invalid freshness cell')
         entry = snap.by_path.get(path)
         if entry is None or entry.oid != cell['revision']:
             stale += 1
             continue
+        for key in ('hits', 'effects'):
+            values = cell.get(key)
+            if (not isinstance(values, list) or any(type(n) is not int or n < 1 for n in values)
+                    or len(set(values)) != len(values)):
+                raise ValueError('Expected distinct positive statement ordinals')
+        if not set(cell['effects']).issubset(cell['hits']):
+            raise ValueError('A shared effect needs a matching hit in the same bundle')
+        accepted.append((path, cell))
+    # Validate the entire import before changing any in-memory evidence.
+    for path, cell in accepted:
         row = runtime.setdefault(path, dict(hits=set(), receipts=[], effects={}, controls=[]))
-        row['hits'].update(int(n) for n in cell['hits'])
+        row['hits'].update(cell['hits'])
         for n in cell['effects']:
-            row['effects'].setdefault(int(n), dict(source='bundle', bundleSha256=digest))
+            row['effects'].setdefault(n, dict(source='bundle', bundleSha256=digest))
         row.setdefault('receipts', []).append(dict(fixture='bundle', sha256=digest, sites=sorted(cell['hits'])))
-        accepted += 1
-    return dict(accepted=accepted, stale=stale)
+    return dict(accepted=len(accepted), stale=stale)

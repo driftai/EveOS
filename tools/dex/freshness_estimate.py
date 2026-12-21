@@ -78,7 +78,8 @@ def prior(reference, evidence, path='', category=''):
 def estimate(row, reference):
     sites = row['sites']
     useful, dead = row['useful'], row['dead']
-    observed = max(row['observed'] - useful, 0)
+    # A runtime hit on a statically unreachable site is unresolved evidence.
+    observed = max(row['observed'] - useful - len(row.get('conflicts', ())), 0)
     unknown = max(sites - useful - dead - observed, 0)
     base, basis = prior(reference, row.get('evidence', {}), row.get('path', ''), row.get('category', ''))
     alive = useful * WEIGHTS['useful'] + dead * WEIGHTS['dead'] + observed * WEIGHTS['observed'] + unknown * base
@@ -95,14 +96,21 @@ def estimate(row, reference):
 def annotate(rows, references):
     """Add an estimate to every row with statement sites; return the summary for the report."""
     distribution, levels, errors = {}, {}, []
+    resolved, prior_error = 0, 0.0
     for row in rows:
         if not row['sites']:
             continue
         row['estimate'] = estimate(row, references.get(row['path']))
         distribution[row['estimate']['band']] = distribution.get(row['estimate']['band'], 0) + 1
         levels[row['estimate']['evidenceLevel']] = levels.get(row['estimate']['evidenceLevel'], 0) + 1
+        # Score the prior without feeding it the direct answers being checked.
+        base = row['estimate']['prior']
+        resolved += row['useful'] + row['dead']
+        prior_error += (1 - base) * row['useful'] + base * row['dead']
         if 'errorVsExact' in row['estimate']:
             errors.append(abs(row['estimate']['errorVsExact']))
     return dict(kind='ESTIMATE', weights=WEIGHTS, priors=PRIORS, distribution=distribution, evidenceLevel=levels,
+                priorCalibration=dict(resolvedSites=resolved,
+                                      meanAbsoluteError=round(100 * prior_error / resolved, 2) if resolved else None),
                 calibration=dict(provenReadings=len(errors),
                                  meanAbsoluteError=round(sum(errors) / len(errors), 2) if errors else None))

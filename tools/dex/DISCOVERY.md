@@ -225,3 +225,30 @@ script. `operationCoverage` distinguishes parsed inputs, unavailable parses and 
 These are static candidates. Receivers may be shadowed, fallback and side effects may differ,
 and the search cannot verify behavioral equivalence, ownership, extraction safety or freshness.
 For focused checks use `python -B -m unittest discover -s tools/dex -p test_find*.py -q`.
+
+### Check for replacement and competing writers
+
+The same `find --like PATH` report includes two review lists.
+
+- `supersession` requires a parsed, target-specific deprecation marker followed by a
+  guarded call forwarding the parameters to one matching top-level definition in the scanned
+  production sources. Review fallback behavior and callers before changing either file.
+  For example, inspect `js/modules/features/scraper/discovery/system/discovery.js`.
+- `sharedWriters` groups browser storage setters and removers by storage family and literal
+  key digest, including different operations on the same key. Each group shows the origin
+  plus up to `--limit` other writers. Tests, readers and unresolved keys do not establish
+  competing writers. Inspect `js/modules/core/search-monitor-boot.js` as an example.
+
+The counts cover the scanned inputs only. Omitted sites or symbols can hide alternatives.
+These lists do not authorize removal or establish exclusive responsibility.
+
+For `freshness --json` the estimate excludes conflicting execution hits from direct credit.
+`estimate.priorCalibration` reports the mean absolute error in percentage points between the
+reference-based prior and resolved statement labels, weighted by site. The value is null
+without resolved sites. These sites can be highly selective. The older `calibration` field
+checks agreement after incorporating those labels and cannot measure predictive accuracy.
+
+Shared observation files are advisory inputs from trusted runs. The importer checks that
+statement ordinals are distinct positive integers and every imported effect has a matching
+hit in that same file's bundle entry. Invalid evidence fails before merging into local results.
+A matching revision does not authenticate the producer.
