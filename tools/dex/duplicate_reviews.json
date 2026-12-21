@@ -58,6 +58,21 @@
       "beforeCommit": "d3fa7cc2bbfb51ca44575ee642f4a75fb75b4e87",
       "reviewedAt": "3eca0e822d9dbe128cd0177d61ab142a3bf8e250",
       "contract": "Link Form and Library Bulk Auto produce the same labels and fallbacks from missing, known and unknown country metadata."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "js/modules/ui/dashboard/unidex-view.builders.entries.js",
+        "js/modules/ui/dashboard/unidex-view.stages.renderers.progressive.js"
+      ],
+      "replacement": "js/modules/ui/dashboard/unidex-view.builders.entries.js",
+      "tests": [
+        "tools/smoke/unidex_identifier_folder_reveal_smoke.js",
+        "tools/smoke/unidex_unified_5k_progressive_browser_smoke.js"
+      ],
+      "beforeCommit": "687b2c1c5df250c798415138df62bde20b4a7931",
+      "reviewedAt": "c1bbd8df1b44858cc8777fda31aed636de4d60c3",
+      "contract": "Ordinary and progressive Unidex preserve the same ordered known, unknown and unmarked identifier groups, including multiple memberships, while keeping distinct rendering and hydration paths."
     }
   ]
 }
