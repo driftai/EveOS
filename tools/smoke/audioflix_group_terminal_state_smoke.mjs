@@ -118,4 +118,25 @@ assert.equal(await runtime.restart(), true, 'Restart delegates to the exact acti
 assert.equal(ownedRestarts, 1);
 assert.equal(run, 24, 'Owner restart creates one fresh queue run');
 
+const audio = context.window.EveAudioflixAudio;
+const seeks = [];
+const starts = [];
+audio.seek = async seconds => { seeks.push(seconds); };
+audio.playItem = async track => { starts.push(track.id); };
+let declineRetiredRestart;
+audio.restartCurrent = () => new Promise(resolve => { declineRetiredRestart = resolve; });
+const retiring = runtime.restart();
+runtime.invalidateRun();
+owned.items = ['next'];
+declineRetiredRestart(false);
+assert.equal(await retiring, false, 'a newer selection retires the pending restart');
+assert.deepEqual(seeks, [], 'a retired restart must not seek the newer playback');
+assert.deepEqual(starts, [], 'a retired restart must not relaunch the prior track');
+
+owned.items = ['owned'];
+audio.restartCurrent = async () => false;
+assert.equal(await runtime.restart(), true, 'a current restart can still fall back to seek and replay');
+assert.deepEqual(seeks, [0]);
+assert.deepEqual(starts, ['owned']);
+
 console.log('AUDIOFLIX_GROUP_TERMINAL_STATE_SMOKE_OK');

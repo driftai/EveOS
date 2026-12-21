@@ -157,6 +157,7 @@ window.EveAudioflixQueueCompletion = window.EveAudioflixQueueCompletion || {};
             const run = invalidateRun();
             const owned = await window.EveAudioflixAudio?.restartCurrent?.(track);
             if (owned !== true) {
+                if (run !== getRun()) return false;
                 await window.EveAudioflixAudio?.seek?.(0);
                 if (run !== getRun()) return false;
                 if (window.EveAudioflixAudio?.isInternalViewOpen?.()) await window.EveAudioflixAudio?.openInternalView?.(track);
