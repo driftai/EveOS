@@ -88,6 +88,18 @@
       "beforeCommit": "6229fa6453387a1a09b6c0f50d1e749a7ffdab21",
       "reviewedAt": "5e530bc7cbccf19b7dca13522a95482210098b48",
       "contract": "Both Gemini context paths share list, first-value, timestamp, progress and text primitives. Related URL, alias and cover policies remain distinct."
+    },
+    {
+      "disposition": "intentional-redundancy",
+      "sources": [
+        "server_modules/eveos_update_plan.py",
+        "server_modules/eveos_web_fingerprint.py"
+      ],
+      "tests": [
+        "tools/smoke/eveos_update_inventory_smoke.py"
+      ],
+      "reviewedAt": "0402b10e5f4fde82612a1b65c4deeb7ebb4fd5aa",
+      "contract": "Web startup avoids the full planner inventory. The restricted reader must produce the same web fingerprint as the planner in both Git checkouts and source archives."
     }
   ]
 }
