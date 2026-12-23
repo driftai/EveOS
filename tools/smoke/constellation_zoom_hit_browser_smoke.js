@@ -1,76 +1,17 @@
-const path = require('path');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { FILE_URL, buildWorkspaceSeed, waitForApp, seedState, waitForWorkspaceMap } = require('./helpers/constellation-workspace-fixture.cjs');
 
 function buildSeedPayload() {
-    return {
-        links: [
-            { id: 'alpha-root-1', title: 'Alpha Root 1', url: 'https://alpha.example.com/root-1', workspace: 'main', category: 'Alpha', done: false },
-            { id: 'alpha-root-2', title: 'Alpha Root 2', url: 'https://alpha.example.com/root-2', workspace: 'main', category: 'Alpha', done: false },
-            { id: 'alpha-folder-1', title: 'Alpha Folder 1', url: 'https://alpha.example.com/folder-1', workspace: 'main', category: 'Alpha', folderId: 'f-parent', done: false },
-            { id: 'alpha-folder-2', title: 'Alpha Folder 2', url: 'https://alpha.example.com/folder-2', workspace: 'main', category: 'Alpha', folderId: 'f-parent', done: false },
-            { id: 'gamma-root-1', title: 'Gamma Root 1', url: 'https://gamma.example.com/root-1', workspace: 'main', category: 'Gamma', done: false }
-        ],
-        config: {
-            activeWorkspace: 'main',
-            viewMode: 'grid',
-            workspaces: [
-                { id: 'main', name: 'Main', icon: 'folder' }
-            ],
-            categoryOrder: ['Alpha', 'Gamma']
-        },
-        bookmarkFolders: {
-            'main::Alpha': {
-                nodes: [
-                    { id: 'f-parent', parentId: null, name: 'Parent Folder', order: 1 }
-                ]
-            }
-        },
-        quickPins: []
-    };
-}
-
-async function waitForApp(page) {
-    await page.waitForFunction(() => (
-        typeof window.renderDashboard === 'function'
-        && !!window.EveConstellationMap?.openWorkspaceMap
-        && !!window.EveConstellationMap?._shared?.state
-    ), undefined, { timeout: 180000 });
-}
-
-async function seedState(page, payload) {
-    await page.evaluate((seed) => {
-        const clonedConfig = JSON.parse(JSON.stringify(seed.config));
-        const clonedLinks = JSON.parse(JSON.stringify(seed.links));
-        const clonedFolders = JSON.parse(JSON.stringify(seed.bookmarkFolders || {}));
-        const clonedPins = JSON.parse(JSON.stringify(seed.quickPins || []));
-
-        config = clonedConfig;
-        links = clonedLinks;
-        bookmarkFolders = clonedFolders;
-        quickPins = clonedPins;
-        window.config = config;
-        window.links = links;
-        window.bookmarkFolders = bookmarkFolders;
-        if (window.eveState) {
-            window.eveState.links = clonedLinks;
-            window.eveState.quickPins = clonedPins;
-        }
-
-        try {
-            localStorage.setItem('eveV22Data', JSON.stringify(clonedLinks));
-            localStorage.setItem('eveV22Config', JSON.stringify(clonedConfig));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(clonedFolders));
-            localStorage.setItem('eveV22QuickPins', JSON.stringify(clonedPins));
-        } catch (error) {
-            // file:// may block localStorage in some contexts
-        }
-
-        if (typeof window.renderSidebar === 'function') window.renderSidebar();
-        if (typeof window.renderDashboard === 'function') window.renderDashboard();
-    }, payload);
+    return buildWorkspaceSeed([
+        { id: 'alpha-root-1', title: 'Alpha Root 1', url: 'https://alpha.example.com/root-1', workspace: 'main', category: 'Alpha', done: false },
+        { id: 'alpha-root-2', title: 'Alpha Root 2', url: 'https://alpha.example.com/root-2', workspace: 'main', category: 'Alpha', done: false },
+        { id: 'alpha-folder-1', title: 'Alpha Folder 1', url: 'https://alpha.example.com/folder-1', workspace: 'main', category: 'Alpha', folderId: 'f-parent', done: false },
+        { id: 'alpha-folder-2', title: 'Alpha Folder 2', url: 'https://alpha.example.com/folder-2', workspace: 'main', category: 'Alpha', folderId: 'f-parent', done: false },
+        { id: 'gamma-root-1', title: 'Gamma Root 1', url: 'https://gamma.example.com/root-1', workspace: 'main', category: 'Gamma', done: false }
+    ], [
+        { id: 'f-parent', parentId: null, name: 'Parent Folder', order: 1 }
+    ]);
 }
 
 async function openWorkspaceMap(page) {
@@ -78,11 +19,7 @@ async function openWorkspaceMap(page) {
         window.EveConstellationMap.openWorkspaceMap('main');
         window.EveConstellationMap._setMotionMode?.('free');
     });
-    await page.waitForFunction(() => {
-        const overlay = document.getElementById('constellation-map-overlay');
-        return overlay && overlay.style.display !== 'none';
-    }, undefined, { timeout: 15000 });
-    await page.waitForTimeout(300);
+    await waitForWorkspaceMap(page);
 }
 
 async function main() {
