@@ -6,8 +6,9 @@ script bodies it ran through and the runtime versions. With `--reuse`, a check w
 was a source-stable pass and whose footprint is byte-for-byte unchanged is not run again; its pass carries.
 Anything changed reruns the whole check, and the report says how much of its footprint was the
 same. Failures never carry. Carried passes never expire; DEX_FULL=1 runs everything for a full
-recheck and refreshes every footprint. Files outside the repository and network services are not
-part of a footprint, so a check that depends on them should run with DEX_FULL=1.
+recheck and refreshes every footprint. Observed outside network access and external browser
+attachment are never reusable. Unobserved outside-repository dependencies still require
+DEX_FULL=1; the footprint cannot establish their stability.
 """
 import hashlib, json, os, platform, subprocess, sys, threading, time
 from pathlib import Path
@@ -116,11 +117,24 @@ def port_overrides(root):
             if not name.startswith(('EVEOS_', 'DEX_'))}
 
 
+def browser_context():
+    """Bind browser settings without retaining endpoint credentials or raw paths."""
+    settings = {name: value for name, value in os.environ.items()
+                if name.startswith(('PW_', 'PLAYWRIGHT_'))}
+    # The shared browser launcher accepts CDP or browser WebSocket endpoints;
+    # even an unchanged localhost endpoint can refer to different browser state.
+    attached = any(value and name.endswith(('_CDP_ENDPOINT', '_BROWSER_WS_ENDPOINT'))
+                   for name, value in settings.items())
+    return dict(settings={name: hashlib.sha256(value.encode('utf-8', 'surrogatepass')).hexdigest()
+                          for name, value in sorted(settings.items())}, attachment=attached)
+
+
 def context(root, argv, dex=False, case=False):
     node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
     found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
-                 lock=blob(root, 'package-lock.json'), argv=argv, env=env, portOverrides=port_overrides(root))
+                 lock=blob(root, 'package-lock.json'), argv=argv, env=env, portOverrides=port_overrides(root),
+                 browser=browser_context())
     if dex or case or os.name == 'nt':
         found['observer'] = {p: blob(root, p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
                                                         'tools/dex/check_reuse.py')}
@@ -192,6 +206,16 @@ def load(root):
         return dict(schema=SCHEMA, checks={})
 
 
+def external_execution_reason(argv, ctx, paths=()):
+    """One nonreuse policy for both whole checks and individual cases."""
+    if ctx['browser']['attachment']:
+        return 'external browser attachment: not reusable'
+    network = sorted(p[4:] for p in paths if p.startswith('net:'))
+    if network or 'live' in ' '.join(argv):
+        return 'live service: ' + (', '.join(network[:3]) or 'by name')
+    return None
+
+
 def decide(root, argv):
     """(carry, unchanged share, changed paths) for this command's last footprint."""
     entry = load(root)['checks'].get(' '.join(argv))
@@ -214,9 +238,8 @@ def decide(root, argv):
     if entry['context'] != now:
         changed.insert(0, 'scripts or runtime')
         same = min(same, 0.0)
-    network = sorted(p[4:] for p in weights if p.startswith('net:'))
-    if network or 'live' in ' '.join(argv):
-        return False, same, ['live service: ' + (', '.join(network[:3]) or 'by name')]  # Never deterministic.
+    if reason := external_execution_reason(argv, now, weights):
+        return False, same, [reason]
     if entry.get('seededFrom') and not changed:
         changed = [p for p in data_changes(root, entry['seededFrom']) if p not in entry.get('seedReviewed', [])]
     return entry['exit'] == 0 and not changed, same, changed
@@ -314,7 +337,7 @@ def case_carry(root, argv):
     """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
-    if plain['portOverrides'] is None or dex['portOverrides'] is None:
+    if plain['portOverrides'] is None or dex['portOverrides'] is None or external_execution_reason(argv, plain):
         return []
     for key, entry in load(root)['checks'].items():
         if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
@@ -322,7 +345,7 @@ def case_carry(root, argv):
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
         files = entry['files']
-        if not files or any(p.startswith('net:') for p in files):
+        if not files or external_execution_reason(argv, plain, files):
             continue
         if all(cached_blob(root, p, cache) == row['blob'] for p, row in files.items()):
             carried.append(key[len(prefix):])

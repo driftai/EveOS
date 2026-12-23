@@ -165,3 +165,20 @@ overlap census returned 33 visible pairs, none involving the ten children
 shared import structure is evidence of responsibility separation, not
 unnecessary fragmentation. No production consolidation or whole clause
 score is warranted by this cohort.
+
+
+## 2026-12-23 Speedy Tests browser-context control
+
+At `6f097351`, a disposable check passed normally. A browser CDP environment
+override made direct execution fail, but the previous reuse context returned
+DEX_REUSED exit 0. The actual owned-file browser entry also refused the
+override before attachment. The correction binds browser setting digests to
+suite and case contexts, retains no raw browser environment values, and
+refuses reuse for external attachment even at an unchanged local endpoint.
+Controls cover ordinary local carry, changed and restored settings, explicit
+empty versus unset, legacy context refresh, attachment aliases, failure
+preservation and individual case invalidation. This is a local reuse
+integrity correction, not a new qualification gate or general proof of
+external browser state. A separate control found named-live commands already
+refused suite-level carry but still accepted individual case carry without
+network evidence; both now share the existing external-execution refusal.

@@ -286,6 +286,12 @@ result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`
 script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
 Runtime context includes EVEOS_/DEX_ settings and explicit service-port overrides named by
 the canonical port registry, not a separate maintained list.
+Browser environment settings with the existing PW_/PLAYWRIGHT_ prefixes
+are bound by value hashes (unset and explicitly empty are distinct), in the
+same suite and case context; old receipts without this context refresh once.
+Any external browser attachment override, including localhost CDP/WS,
+prevents reuse even when the endpoint is unchanged. Ordinary local browser
+settings may still carry after fresh qualification if unchanged.
 Actual executions bind the existing native Git/index/visible-source witness before and after.
 Changed or unavailable source witnesses keep the check’s real exit code but retain no
 new reusable pass, individual case results or source observations. Relevant Git-ignored
@@ -302,6 +308,8 @@ refreshes every footprint. Empty footprints never carry; observed outside networ
 On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.
 The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CRLF source mapping.
 Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
+The same named-live and observed-network nonreuse decisions apply to
+whole checks and individual cases; a live check cannot indirectly carry cases.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash
