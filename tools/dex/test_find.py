@@ -108,6 +108,21 @@ class Find(unittest.TestCase):
         self.assertEqual(summary['rows'][0]['path'], 'actor.js')
         self.assertEqual([r['hint'] for r in summary['rows']], ['reuse', 'related', 'related'])
 
+    def test_test_support_owner_does_not_claim_product_ownership(self):
+        data = result(('tests/room-lab.js', 'owner-candidate', [], 12, 6),
+                      ('viewer.js', 'implementation-candidate', [], 2, 1))
+        data['results'][0].update(category='test-candidate',
+            responsibilityEvidence=['multiple-written-test-imports-no-direct-registration'])
+        summary = find.summarize(data, [], 2)
+        self.assertEqual([r['path'] for r in summary['rows']], ['viewer.js', 'tests/room-lab.js'])
+        self.assertEqual((summary['rows'][1]['role'], summary['rows'][1]['hint']),
+                         ('test-support-candidate', 'related'))
+        data['results'] = data['results'][:1]
+        defs = [dict(path='tests/room-lab.js')]
+        self.assertEqual(find.summarize(data, defs, 1)['verdict'], 'CREATE')
+        data['intent'] = 'test'
+        self.assertEqual(find.summarize(data, defs, 1)['verdict'], 'REUSE')
+
     def test_lexical_only_related_matches_do_not_recommend_reuse(self):
         data = result(('filename.js', 'related-candidate', [], 1, 0),
                       ('consumer.js', 'consumer-candidate', [], 1, 0),

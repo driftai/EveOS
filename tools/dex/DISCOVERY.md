@@ -482,11 +482,12 @@ Check the commit, file roles and declaration lines before reusing code. The dire
 reads the same commit as the graph, searches up to 16 matching lines per file and returns
 declarations without their bodies. Tests, documentation and incidental context are supporting
 leads for implementation queries. Explicit test or smoke queries prioritize tests.
-Reusable fixture helpers are implementation candidates based on the existing helper
-path/name heuristic or multiple distinct written test-module imports of a JS
-module with no direct test registration or explicit test filename. This is a
-support-role candidate, not a change to the provisional cell category, proof
-of execution, or exclusion from independent testing. Explicit subsystem hints break ties among
+Reusable fixture helpers are implementation candidates in the underlying capability
+search based on the existing helper path/name heuristic or multiple distinct
+written test-module imports. The find summary labels their existing test category
+as test-support-candidate: related for product-capability queries, reusable for
+explicit test intent when the match supports it. This is not a change to
+provisional classification, proof of execution, or exclusion from independent testing. Explicit subsystem hints break ties among
 equally complete candidates; stronger matches in other contexts remain visible.
 A reuse suggestion still needs a contract check. Filename, protocol-tag or
 other lexical-only matches remain visible as related candidates rather than

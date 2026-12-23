@@ -93,9 +93,17 @@ def summarize(result, defs, limit):
     terms = result.get('terms') or []
     intent = result.get('intent', 'capability')
 
-    def supporting(item):
+    def display_role(item):
         role = item.get('responsibility')
-        return (role in ('test', 'documentation') and role != intent or
+        # A reusable test helper may own its test behavior, not the product capability.
+        if item.get('category') == 'test-candidate' and role not in ('test', 'documentation'):
+            return 'test-support-candidate'
+        return role
+
+    def supporting(item):
+        role = display_role(item)
+        return (role in ('test', 'test-support-candidate') and intent != 'test' or
+                role == 'documentation' and intent != 'documentation' or
                 role in ('related-candidate', 'consumer-candidate') and not item.get('directCapabilityTerms'))
 
     ordered = sorted(result.get('results', []),
@@ -118,10 +126,12 @@ def summarize(result, defs, limit):
         hint = ('related' if supporting(item) or related_only(item) else 'reuse' if not missing else
                 'extend' if len(missing) < max(len(terms), 1) else 'related')
         counts = item.get('counts', {})
-        rows.append(dict(path=item['path'], hint=hint, role=item.get('responsibility'), missing=missing,
+        rows.append(dict(path=item['path'], hint=hint, role=display_role(item), missing=missing,
                          consumers=counts.get('consumers', 0), tests=counts.get('tests', 0)))
     hints = {row['hint'] for row in rows}
-    verdict = 'REUSE' if 'reuse' in hints else 'EXTEND' if 'extend' in hints or defs else 'CREATE'
+    test_paths = {item['path'] for item in result.get('results', []) if item.get('category') == 'test-candidate'}
+    relevant_defs = [row for row in defs if intent == 'test' or row['path'] not in test_paths]
+    verdict = 'REUSE' if 'reuse' in hints else 'EXTEND' if 'extend' in hints or relevant_defs else 'CREATE'
     return dict(commit=result.get('commit'), tree=result.get('tree'), terms=terms, verdict=verdict, rows=rows, definitions=defs)
 
 
