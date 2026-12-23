@@ -1,5 +1,6 @@
 const path = require('path');
 const { buildSeedPayload, injectRawDrift } = require('./helpers/hybrid-workspace-scope-fixture.cjs');
+const { waitForHydratedCardLinks } = require('./helpers/category-workspace-fixture.cjs');
 const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -15,68 +16,6 @@ async function waitForApp(page) {
     && !!window.__EVE_DEFERRED_SCRIPT_STATE?.completedAt
   ), undefined, { timeout: 120000 });
   await page.waitForTimeout(250);
-}
-
-async function waitForHydratedCardLinks(page, selector, expectedTitle, label) {
-  await page.waitForSelector(selector, { timeout: 15000 });
-  const card = page.locator(selector).first();
-  const before = await card.evaluate((node) => ({
-    deferred: node.getAttribute('data-card-deferred') === '1',
-    onDemand: node.getAttribute('data-card-hydrate-on-demand') === '1',
-    hydrating: node.getAttribute('data-card-hydrating') === '1'
-  }));
-  if (before.deferred && before.onDemand) {
-    await card.hover();
-  }
-
-  try {
-    await page.waitForFunction(({ selector, expectedTitle }) => {
-      const node = document.querySelector(selector);
-      if (!node || node.getAttribute('data-card-deferred') === '1') return false;
-      const titles = Array.from(node.querySelectorAll('li a'))
-        .map((anchor) => String(anchor.textContent || '').trim())
-        .filter(Boolean);
-      return titles.includes(expectedTitle);
-    }, { selector, expectedTitle }, { timeout: 15000 });
-  } catch (error) {
-    const diagnostics = await page.evaluate(({ selector }) => {
-      const node = document.querySelector(selector);
-      const workspaceId = String(node?.getAttribute('data-card-workspace') || '').trim();
-      const categoryName = String(node?.getAttribute('data-card-category') || '').trim();
-      const liveLinks = typeof window.getLiveLinks === 'function'
-        ? window.getLiveLinks()
-        : (Array.isArray(window.links) ? window.links : []);
-      return {
-        activeWorkspace: String(window.config?.activeWorkspace || ''),
-        cardExists: !!node,
-        deferred: node?.getAttribute('data-card-deferred') === '1',
-        onDemand: node?.getAttribute('data-card-hydrate-on-demand') === '1',
-        hydrating: node?.getAttribute('data-card-hydrating') === '1',
-        anchorTitles: Array.from(node?.querySelectorAll('li a') || [])
-          .map((anchor) => String(anchor.textContent || '').trim())
-          .filter(Boolean),
-        scopedLinks: liveLinks
-          .filter((link) => (
-            String(link?.workspace || 'main').trim() === workspaceId
-            && String(link?.category || 'Unsorted').trim() === categoryName
-          ))
-          .map((link) => ({
-            id: String(link?.id || ''),
-            title: String(link?.title || ''),
-            workspace: String(link?.workspace || ''),
-            category: String(link?.category || '')
-          }))
-      };
-    }, { selector });
-    throw new Error(label + ' did not hydrate expected bookmark: ' + JSON.stringify(diagnostics));
-  }
-
-  return page.evaluate((selector) => {
-    const node = document.querySelector(selector);
-    return Array.from(node?.querySelectorAll('li a') || [])
-      .map((anchor) => String(anchor.textContent || '').trim())
-      .filter(Boolean);
-  }, selector);
 }
 
 async function seedState(page, seed) {
