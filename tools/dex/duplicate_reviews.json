@@ -223,6 +223,22 @@
       ],
       "reviewedAt": "553bb9b5e90217ae5947cbd4a19bbcc17cc13bb6",
       "contract": "Keep the independent inline capture path when a Worker is unavailable, and retain actual off-thread Blob Worker execution on file and loopback HTTP. The maintained smoke checks both routes agree for its fixture and that a later request recovers after a worker failure."
+    },
+    {
+      "disposition": "avoidable-duplication",
+      "sources": [
+        "tools/smoke/nexus_index_chunked_bundle_browser_smoke.js",
+        "tools/smoke/nexus_smart_view_actions_browser_smoke.js"
+      ],
+      "replacement": "tools/smoke/helpers/nexus-hosted-seed.cjs",
+      "tests": [
+        "tools/smoke/nexus_index_chunked_bundle_browser_smoke.js",
+        "tools/smoke/nexus_smart_view_actions_browser_smoke.js",
+        "tools/smoke/playwright-browser.js"
+      ],
+      "beforeCommit": "a709383cdae398783a26898aa79eff90cc9a9994",
+      "reviewedAt": "a9f8dd593ef45ab46339dc33e399411d5bf024db",
+      "contract": "Both browser smokes used the same isolated Python server, headless Chromium viewport, localStorage seed, diagnostics and cleanup. Before and after runs preserved the distinct readiness predicates, assertion bodies and identical result JSON; DEX no longer reports the overlap. This review covers shared test setup, not equivalence of the tested features."
     }
   ]
 }
