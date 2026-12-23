@@ -268,6 +268,8 @@ Every smoke profile script runs as `dex observe --reuse -- npm run --silent <scr
 Node, Python and the lockfile) is kept in `data/runtime/dex-observations/footprints.json`. If its last
 result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`); otherwise the whole
 script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
+Runtime context includes EVEOS_/DEX_ settings and explicit service-port overrides named by
+the canonical port registry, not a separate maintained list.
 Actual executions bind the existing native Git/index/visible-source witness before and after.
 Changed or unavailable source witnesses keep the check’s real exit code but retain no
 new reusable pass, individual case results or source observations. Relevant Git-ignored

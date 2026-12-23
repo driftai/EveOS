@@ -1,5 +1,5 @@
 """Verify gate carry-over from DEX footprints; collected by test_eveos_timed_qualification."""
-import os, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -75,6 +75,58 @@ class DexGatePassesTests(unittest.TestCase):
         self.assertEqual(self.gate()['execution'], 'executed')
         self.assertEqual(self.gate()['execution'], 'reused')
         self.assertEqual(self.calls, 2)
+
+    def test_registered_port_override_invalidates_suite_and_case_carry(self):
+        for rel in ('server_modules/eveos_ports.py', 'config/eveos-ports.json'):
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(passes.ROOT / rel, target)
+        key = 'BOOKMARK_INTEL_PORT'
+        default = json.loads((self.root / 'config/eveos-ports.json').read_bytes())['ports'][key]['port']
+        override = str(19077 if default != 19077 else 19078)
+        (self.root / 'gate.py').write_text('from server_modules.eveos_ports import service_port, registered_port\n'
+                                            f'assert service_port({key!r}) == registered_port({key!r})\n')
+        _git(self.root, 'add', '.')
+        _git(self.root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'canonical port contract')
+        with patch.dict(os.environ):
+            os.environ.pop(key, None)
+            self.assertEqual(self.gate()['status'], 'PASS')
+            self.assertEqual(self.gate()['execution'], 'reused')
+            with patch.dict(os.environ, {'UNRELATED_PORT_FIXTURE_SETTING': 'changed'}):
+                self.assertEqual(self.gate()['execution'], 'reused')
+            argv = self.spec['argv']
+            reuse = passes.check_reuse
+            reuse.record_cases(self.root, argv, {'case': dict(files=['gate.py'], reads=[], outcome='pass')},
+                               source_stable=True)
+            self.assertEqual(reuse.case_carry(self.root, argv), ['case'])
+            original = reuse.entry(self.root, argv)
+            original['context'].pop('portOverrides')
+            reuse.update_checks(self.root, {' '.join(argv): original})
+            self.assertEqual(self.gate()['execution'], 'executed')
+            with patch.dict(os.environ, {key: ''}):
+                self.assertEqual(reuse.case_carry(self.root, argv), [])
+                self.assertEqual(self.gate()['execution'], 'executed')
+                self.assertEqual(self.gate()['execution'], 'reused')
+            with patch.dict(os.environ, {key: override}):
+                self.assertEqual(reuse.case_carry(self.root, argv), [])
+                failed = self.gate()
+                self.assertEqual((failed['status'], failed['execution']), ('FAIL', 'executed'))
+            self.assertEqual(self.gate()['status'], 'PASS')
+            self.assertEqual(self.gate()['execution'], 'reused')
+            registry = self.root / 'config/eveos-ports.json'
+            payload = json.loads(registry.read_bytes())
+            payload['ports']['NEW_FIXTURE_PORT'] = {'port': 19079, 'service': 'test fixture'}
+            registry.write_text(json.dumps(payload))
+            self.assertIn('NEW_FIXTURE_PORT', reuse.context(self.root, argv)['portOverrides'])
+            self.assertEqual(self.gate()['execution'], 'executed')
+            with patch.dict(os.environ, {'NEW_FIXTURE_PORT': '19080'}):
+                self.assertEqual(self.gate()['execution'], 'executed')
+                self.assertEqual(self.gate()['execution'], 'reused')
+            registry.unlink()
+            self.assertIsNone(reuse.context(self.root, argv)['portOverrides'])
+            self.assertFalse(reuse.decide(self.root, argv)[0])
+            self.assertEqual(reuse.case_carry(self.root, argv), [])
 
     def test_full_recheck_and_fresh_disable_carrying(self):
         self.assertTrue(passes.enabled('verify', False))

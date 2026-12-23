@@ -97,11 +97,30 @@ def touches_dex(paths):
     return any(p.startswith('tools/dex/') for p in paths)
 
 
+def port_overrides(root):
+    """Use the canonical service-port registry rather than duplicating setting names."""
+    try:
+        ports = json.loads((Path(root) / 'config/eveos-ports.json').read_bytes())['ports']
+        if not isinstance(ports, dict) or not ports:
+            return None
+    except FileNotFoundError:
+        # A disposable non-EveOS fixture has no canonical registry; a real checkout must.
+        if ((Path(root) / 'server_modules/eveos_ports.py').exists() or
+                (Path(root) / 'tools/qualification/eveos_qualification_manifest.v3.json').exists()):
+            return None
+        return {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    # The ordinary environment context already includes EVEOS_/DEX_ settings.
+    return {name: os.environ.get(name) for name in sorted(ports)
+            if not name.startswith(('EVEOS_', 'DEX_'))}
+
+
 def context(root, argv, dex=False, case=False):
     node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
     found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
-                 lock=blob(root, 'package-lock.json'), argv=argv, env=env)
+                 lock=blob(root, 'package-lock.json'), argv=argv, env=env, portOverrides=port_overrides(root))
     if dex or case or os.name == 'nt':
         found['observer'] = {p: blob(root, p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
                                                         'tools/dex/check_reuse.py')}
@@ -188,6 +207,8 @@ def decide(root, argv):
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
     now = context(root, argv, touches_dex(weights))
+    if now['portOverrides'] is None:
+        return False, 0.0, ['registered port settings unavailable']
     if 'env' not in entry['context']:
         now.pop('env')  # Footprints recorded before settings were tracked.
     if entry['context'] != now:
@@ -293,6 +314,8 @@ def case_carry(root, argv):
     """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
+    if plain['portOverrides'] is None or dex['portOverrides'] is None:
+        return []
     for key, entry in load(root)['checks'].items():
         if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
             continue
