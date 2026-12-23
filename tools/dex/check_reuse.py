@@ -21,9 +21,10 @@ PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVE
                'DEX_OBSERVE_READS', 'DEX_PAGE_COVERAGE', 'DEX_PAGE_ROOT', 'DEX_TEST_PARSER'}
 TOOL_CACHES = {'.pytest_cache', '.mypy_cache', '.ruff_cache', '.git', 'node_modules', '.venv'}
 CODE = ('.js', '.mjs', '.cjs', '.py')
-# package.json is replaced by the bodies of the scripts the check runs; the observer's own preload is
-# instrumentation, not an input of the check.
-SELF = {'package.json', 'tools/dex/page_coverage.cjs'}
+# package.json is replaced by the bodies of the scripts the check runs. The observer's own loaded parts
+# are instrumentation, an input only of checks that exercise DEX itself (see context).
+OBSERVER = ('tools/dex/page_coverage.cjs', 'tools/dex/case_reuse.py')
+SELF = {'package.json', *OBSERVER}
 
 
 def blob(root, path):
@@ -73,11 +74,18 @@ def scripts(root, argv):
     return hashlib.sha256('\n'.join(bodies).encode()).hexdigest()
 
 
-def context(root, argv):
+def touches_dex(paths):
+    return any(p.startswith('tools/dex/') for p in paths)
+
+
+def context(root, argv, dex=False):
     node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
-    return dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
-                lock=blob(root, 'package-lock.json'), argv=argv, env=env)
+    found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
+                 lock=blob(root, 'package-lock.json'), argv=argv, env=env)
+    if dex:
+        found['observer'] = {p: blob(root, p) for p in OBSERVER}
+    return found
 
 
 def load(root):
@@ -99,7 +107,7 @@ def decide(root, argv):
     changed = sorted(p for p, row in weights.items() if blob(root, p) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
-    now = context(root, argv)
+    now = context(root, argv, touches_dex(weights))
     if 'env' not in entry['context']:
         now.pop('env')  # Footprints recorded before settings were tracked.
     if entry['context'] != now:
@@ -136,7 +144,8 @@ def record(root, argv, code, weights, **extra):
     files = {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
              if relevant(p) and (b := blob(root, p))}
     store = load(root)
-    store['checks'][' '.join(argv)] = dict(exit=code, at=int(time.time()), context=context(root, argv), files=files,
+    store['checks'][' '.join(argv)] = dict(exit=code, at=int(time.time()), files=files,
+                                           context=context(root, argv, touches_dex(files)),
                                            **extra)
     target = Path(root) / STORE
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,9 +157,12 @@ def record(root, argv, code, weights, **extra):
 
 def case_carry(root, argv):
     """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
-    prefix, now, cache, carried = ' '.join(argv) + ' :: ', context(root, argv), {}, []
+    prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
+    plain, dex = context(root, argv), context(root, argv, True)
     for key, entry in load(root)['checks'].items():
-        if not key.startswith(prefix) or entry['exit'] != 0 or entry['context'] != now:
+        if not key.startswith(prefix) or entry['exit'] != 0:
+            continue
+        if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
         files = entry['files']
         if any(p.startswith('net:') for p in files):
@@ -163,17 +175,24 @@ def case_carry(root, argv):
 def record_cases(root, argv, rows):
     """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
     session = rows.pop('', {})
-    entered = set().union(*(row['files'] for row in rows.values())) if rows else set()
-    # Loaded outside any case: a module some case calls into belongs to those cases; one no case
-    # entered (constants, config) and every file read at load time could matter to any case.
-    shared = (set(session.get('files', [])) - entered) | set(session.get('reads', []))
-    store, now, cache = load(root), context(root, argv), {}
+    fixtures = {}  # setUpClass/tearDownClass inputs, by class.
+    for key in [k for k in rows if k.startswith('class:')]:
+        row = rows.pop(key)
+        fixtures[key[len('class:'):]] = set(row['files']) | set(row['reads'])
+    entered = set().union(*(row['files'] for row in rows.values()), *fixtures.values()) if rows else set()
+    # Code run outside a case (fixtures, setUpClass) and files read then matter to every case; an
+    # imported module belongs to the cases that call into it, or to all when none does (constants).
+    shared = (set(session.get('files', [])) | set(session.get('reads', []))
+              | (set(session.get('imports', [])) - entered))
+    store, cache = load(root), {}
+    plain, dex = context(root, argv), context(root, argv, True)
     for case, row in rows.items():
-        paths = shared | set(row['files']) | set(row['reads'])
+        paths = shared | set(row['files']) | set(row['reads']) | fixtures.get(case.rsplit('.', 1)[0], set())
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
                  if relevant(p) and (b := cache.setdefault(p, blob(root, p)))}
         store['checks'][' '.join(argv) + ' :: ' + case] = dict(
-            exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), context=now, files=files)
+            exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()),
+            context=dex if touches_dex(files) else plain, files=files)
     target = Path(root) / STORE
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix('.tmp')

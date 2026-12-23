@@ -85,9 +85,11 @@ class CheckReuse(unittest.TestCase):
         (root / 'lib_a.py').write_text('def a():\n    return 1\n')
         (root / 'lib_b.py').write_text('def b():\n    return 2\n')
         self.script(root, 'import unittest\nimport lib_a, lib_b\n'
-                          'class Cases(unittest.TestCase):\n'
+                          'class A(unittest.TestCase):\n'
                           '    def test_a(self):\n        self.assertEqual(lib_a.a(), 1)\n'
+                          'class B(unittest.TestCase):\n'
                           '    def test_b(self):\n        self.assertEqual(lib_b.b(), 2)\n'
+                          'class F(unittest.TestCase):\n'
                           '    def test_fixture(self):\n        self.assertEqual(open("fixture.txt").read(), "21\\n")\n'
                           'unittest.main()\n')
         code, out = self.run_check(root)
@@ -106,11 +108,60 @@ class CheckReuse(unittest.TestCase):
         self.assertEqual(code, 1, 'a fixture read by one case reruns that case')
         self.assertIn('DEX_CASES carried 2 | ran 1', out)
 
+    def test_class_is_one_unit_and_fixture_code_belongs_to_every_case(self):
+        root = self.repo()
+        (root / 'helper.py').write_text('def build():\n    return [1]\n')
+        (root / 'other.py').write_text('def one():\n    return 1\n')
+        self.script(root, 'import unittest, helper, other\n'
+                          'class Shared(unittest.TestCase):\n'
+                          '    @classmethod\n    def setUpClass(cls):\n        cls.items = helper.build()\n'
+                          '    def test_uses_setup(self):\n        self.assertEqual(self.items, [1])\n'
+                          '    def test_other(self):\n        self.assertEqual(other.one(), 1)\n'
+                          'class Alone(unittest.TestCase):\n'
+                          '    def test_alone(self):\n        self.assertEqual(other.one(), 1)\n'
+                          'unittest.main()\n')
+        self.assertIn('DEX_CASES carried 0 | ran 3', self.run_check(root)[1])
+        (root / 'other.py').write_text('def one():\n    return 1  # edited\n')
+        out = self.run_check(root)[1]
+        self.assertIn('DEX_CASES carried 0 | ran 3', out, 'every case calling other.py reruns; Shared runs whole')
+        (root / 'helper.py').write_text('def build():\n    return [2]\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 1, 'setUpClass code is an input of every case in its class')
+        self.assertIn('DEX_CASES carried 1 | ran 2', out)
+
+    def test_node_test_files_carry_one_file_at_a_time(self):
+        root = self.repo()
+        for name, value in (('a', 1), ('b', 2)):
+            (root / f'lib_{name}.js').write_text(f'exports.v = () => {value};\n')
+            (root / f'{name}.test.js').write_text(f"const test = require('node:test'); const assert = require('assert');\n"
+                                                 f"test('{name}', () => assert.equal(require('./lib_{name}.js').v(), {value}));\n")
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'node tests')
+        def run_node():
+            done = subprocess.run([sys.executable, '-B', DEX, 'observe', '--reuse', '--repo', str(root), '--',
+                                   'node', '--test', 'a.test.js', 'b.test.js'], capture_output=True, text=True)
+            return done.returncode, done.stdout
+        code, out = run_node()
+        self.assertEqual(code, 0, out)
+        self.assertIn('DEX_CASES carried 0 | ran 2', out)
+        (root / 'lib_b.js').write_text('exports.v = () => 3;  // changed\n')
+        code, out = run_node()
+        self.assertEqual(code, 1, 'the changed file runs and its failure stands')
+        self.assertIn('DEX_CASES carried 1 | ran 1', out)
+        (root / 'lib_b.js').write_text('exports.v = () => 2;  // fixed again\n')
+        code, out = run_node()
+        self.assertEqual(code, 0)
+        self.assertIn('DEX_CASES carried 1 | ran 1', out)
+
     def test_observer_preload_and_outputs_are_not_inputs(self):
         import check_reuse
         self.assertFalse(check_reuse.relevant('tools/dex/page_coverage.cjs'))
         self.assertFalse(check_reuse.relevant('data/runtime/smoke-results/x.json'))
         self.assertFalse(check_reuse.relevant('dir:.pytest_cache/v'))
+        self.assertFalse(check_reuse.relevant('tools/dex/case_reuse.py'))
+        here = str(Path(__file__).resolve().parents[2])
+        self.assertIn('observer', check_reuse.context(here, ['true'], dex=True), 'DEX checks depend on the observer')
+        self.assertNotIn('observer', check_reuse.context(here, ['true']))
         self.assertTrue(check_reuse.relevant('tests/fixtures/songs.json'))
 
     def test_failures_never_carry_and_full_reruns(self):

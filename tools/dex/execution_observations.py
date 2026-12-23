@@ -109,7 +109,7 @@ def python_lines(folder):
 def js_ranges(root, folders):
     ranges = {}
     for folder in folders:
-        for name in glob.glob(os.path.join(folder, '*.json')):
+        for name in [folder] if str(folder).endswith('.json') else glob.glob(os.path.join(folder, '*.json')):
             for script in json.loads(Path(name).read_text()).get('result', []):
                 url = script.get('url') or ''
                 url = url[7:] if url.startswith('file://') else url
@@ -122,11 +122,15 @@ def js_ranges(root, folders):
 
 
 def executed(spans, offset):
-    best = None
+    """Smallest enclosing range decides; with several dumps (processes) any that ran it counts."""
+    size, hit = None, False
     for start, end, count in spans:
-        if start <= offset < end and (best is None or end - start < best[1] - best[0]):
-            best = (start, end, count)
-    return bool(best and best[2] > 0)
+        if start <= offset < end:
+            if size is None or end - start < size:
+                size, hit = end - start, count > 0
+            elif end - start == size:
+                hit = hit or count > 0
+    return hit
 
 
 def unit_hit(unit, lines, spans):
@@ -208,12 +212,21 @@ def run(root, argv, carry_cases=()):
     for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
         data = json.loads(Path(name).read_text())
         for case, row in data['cases'].items():
-            merged = run.cases.setdefault(case, dict(files=[], reads=[], outcome=row['outcome']))
-            merged['files'] += row['files']; merged['reads'] += row['reads']
+            merged = run.cases.setdefault(case, dict(files=[], reads=[], imports=[], outcome=row['outcome'],
+                                                     pid=row.get('pid')))
+            for key in ('files', 'reads', 'imports'):
+                merged[key] += row.get(key, [])
             if row['outcome'] == 'fail':
                 merged['outcome'] = 'fail'
         for key in run.case_counts:
             run.case_counts[key] += data[key]
+    for row in run.cases.values():  # A node --test file's footprint is its own child process's.
+        pid = row.pop('pid', None)
+        if pid:
+            dumps = glob.glob(str(work / 'v8' / f'coverage-{pid}-*.json'))
+            row['files'] = sorted(p for p, spans in js_ranges(root, dumps).items() if any(s[2] for s in spans))
+            reads = work / 'reads' / f'reads-node-{pid}.json'
+            row['reads'] = json.loads(reads.read_text()) if reads.exists() else []
     return code, py, js
 
 

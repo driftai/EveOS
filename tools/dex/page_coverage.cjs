@@ -33,6 +33,21 @@ if (OUT) {
     if (req === 'playwright' || req === 'playwright-core' || req === '@playwright/test') patch(m); return m; };
 }
 // Files a check reads (fixtures, HTML, config) belong to its footprint as much as code it runs.
+// Per-file carried passes under `node --test`: each test file runs in its own child process, which is
+// one qualification unit (module-scope state is shared by its tests). A carried file exits passing
+// before loading; a file that runs reports its outcome, and the observer maps its coverage by pid.
+const CASES = process.env.DEX_CASE_STATE;
+if (CASES && process.env.NODE_TEST_CONTEXT && process.argv[1]) {
+  const rel = path.relative(ROOT, path.resolve(process.argv[1])).split(path.sep).join('/');
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+    const unit = 'node:' + rel; let carry = [];
+    try { carry = JSON.parse(fs.readFileSync(path.join(CASES, 'carry.json'), 'utf8')); } catch (_) {}
+    const write = (row) => { try { fs.writeFileSync(path.join(CASES, `cases-node-${process.pid}.json`), JSON.stringify(row)); } catch (_) {} };
+    if (carry.includes(unit)) { write({ cases: {}, carried: 1, ran: 0 }); process.exit(0); }
+    process.on('exit', (code) => write({ cases: { [unit]: { files: [], reads: [], pid: process.pid,
+      outcome: code === 0 ? 'pass' : 'fail' } }, carried: 0, ran: 1 }));
+  }
+}
 const READS = process.env.DEX_OBSERVE_READS;
 if (READS) {
   const seen = new Set(); const prefix = ROOT.endsWith(path.sep) ? ROOT : ROOT + path.sep;
