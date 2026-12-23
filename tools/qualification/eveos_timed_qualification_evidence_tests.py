@@ -15,6 +15,7 @@ from unittest.mock import patch
 import eveos_timed_qualification as runner
 from eveos_affected_selection import WORLD_BOOK_CLIENT
 from eveos_timed_qualification_execution import nested_reports
+from eveos_dex_gate_passes_tests import DexGatePassesTests  # noqa: F401  (collected through the timed suite)
 
 
 class TimedExecutionEvidenceTests(unittest.TestCase):

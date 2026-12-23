@@ -79,12 +79,17 @@ def decide(root, argv):
     return entry['exit'] == 0 and not changed, same, changed
 
 
-def record(root, argv, code, weights):
+def entry(root, argv):
+    return load(root)['checks'].get(' '.join(argv))
+
+
+def record(root, argv, code, weights, **extra):
     """Store the footprint from what this run executed and read; weights = {path: hit count}."""
     files = {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
              if relevant(p) and (b := blob(root, p))}
     store = load(root)
-    store['checks'][' '.join(argv)] = dict(exit=code, at=int(time.time()), context=context(root, argv), files=files)
+    store['checks'][' '.join(argv)] = dict(exit=code, at=int(time.time()), context=context(root, argv), files=files,
+                                           **extra)
     target = Path(root) / STORE
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix('.tmp')

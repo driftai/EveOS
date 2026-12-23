@@ -177,7 +177,7 @@ class _GateLogBytes(RawIOBase):
 
 def run_gate(spec, evidence, *, registry, heartbeat=15, slow_warning=3600, quiet=False, fresh_nested=False):
     label, argv = spec['label'], list(spec['argv'])
-    environment = os.environ.copy()
+    environment = {**os.environ, **spec.get('observeEnvironment', {})}
     owned_nested = (evidence / f'{label}.child-reports').absolute()
     environment['EVEOS_TIMED_CHILD_REPORT_DIR'] = str(owned_nested)
     named_command = label == 'dex-contracts' and argv == [sys.executable, *DEX_DISCOVERY_ARGS]

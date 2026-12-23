@@ -1,0 +1,51 @@
+"""Verify gate carry-over from DEX footprints; collected by test_eveos_timed_qualification."""
+import os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import eveos_dex_gate_passes as passes
+
+
+def _git(root, *args):
+    subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+
+class DexGatePassesTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        _git(self.root, 'init', '-q')
+        (self.root / 'fixture.txt').write_text('ok\n')
+        (self.root / 'gate.py').write_text('assert open("fixture.txt").read() == "ok\\n"\n')
+        self.calls = 0
+        self.spec = dict(label='sample', argv=[sys.executable, 'gate.py'], category='pure', resources=[], dependsOn=[])
+
+    def runner(self, spec, evidence, **_):
+        self.calls += 1
+        code = subprocess.run(spec['argv'], cwd=self.root,
+                              env={**os.environ, **spec.get('observeEnvironment', {})}).returncode
+        return dict(gate=spec['label'], status='PASS' if code == 0 else 'FAIL', exitCode=code, seconds=1,
+                    execution='executed', log='sample.log')
+
+    def gate(self):
+        with patch.object(passes, 'ROOT', self.root):
+            return passes.run(self.runner, self.spec, self.root)
+
+    def test_unchanged_pass_carries_changed_read_reruns_and_failures_never_carry(self):
+        self.assertEqual(self.gate()['execution'], 'executed')
+        carried = self.gate()
+        self.assertEqual((carried['execution'], carried['status'], self.calls), ('reused', 'PASS', 1))
+        (self.root / 'fixture.txt').write_text('changed\n')
+        self.assertEqual(self.gate()['status'], 'FAIL')
+        self.assertEqual(self.gate()['execution'], 'executed', 'a failure never carries')
+        self.assertEqual(self.calls, 3)
+
+    def test_full_recheck_and_fresh_disable_carrying(self):
+        self.assertTrue(passes.enabled('verify', False))
+        self.assertFalse(passes.enabled('verify', True))
+        self.assertFalse(passes.enabled('release', False))
+        with patch.dict(os.environ, DEX_FULL='1'):
+            self.assertFalse(passes.enabled('verify', False))
+
+
+if __name__ == '__main__':
+    unittest.main()

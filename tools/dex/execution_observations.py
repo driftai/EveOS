@@ -143,23 +143,41 @@ def merge(root, snap, parser, py, js, command):
     return dict(files=files, newlyObserved=added, retainedBlobs=len(store['blobs']))
 
 
-def run(root, argv):
+def observation_env(root):
+    """A scratch folder and the variables that make any child process record what it runs and reads."""
     work = Path(tempfile.mkdtemp(prefix='dex-observe-'))
-    py, v8, page, reads = work / 'py', work / 'v8', work / 'page', work / 'reads'
-    for folder in (py, v8, page, reads):
-        folder.mkdir()
+    for folder in ('py', 'v8', 'page', 'reads'):
+        (work / folder).mkdir()
     (work / 'sitecustomize.py').write_text(SITECUSTOMIZE)
-    env = dict(os.environ, DEX_OBSERVE_ROOT=root, DEX_OBSERVE_PY=str(py), NODE_V8_COVERAGE=str(v8),
-               DEX_PAGE_COVERAGE=str(page), DEX_PAGE_ROOT=root, DEX_OBSERVE_READS=str(reads),
-               PYTHONPATH=os.pathsep.join(filter(None, [str(work), os.environ.get('PYTHONPATH')])),
-               NODE_OPTIONS=' '.join(filter(None, [os.environ.get('NODE_OPTIONS'),
-                                                   f'--require {HERE / "page_coverage.cjs"}'])))
-    code = subprocess.run(argv, cwd=root, env=env).returncode
+    return work, dict(DEX_OBSERVE_ROOT=root, DEX_OBSERVE_PY=str(work / 'py'), NODE_V8_COVERAGE=str(work / 'v8'),
+                      DEX_PAGE_COVERAGE=str(work / 'page'), DEX_PAGE_ROOT=root, DEX_OBSERVE_READS=str(work / 'reads'),
+                      PYTHONPATH=os.pathsep.join(filter(None, [str(work), os.environ.get('PYTHONPATH')])),
+                      NODE_OPTIONS=' '.join(filter(None, [os.environ.get('NODE_OPTIONS'),
+                                                          f'--require {HERE / "page_coverage.cjs"}'])))
+
+
+def collect(root, work):
+    """(python lines, JavaScript ranges, files read) recorded under an observation folder."""
     read = set()
-    for name in glob.glob(str(reads / '*.json')) + glob.glob(str(py / 'reads-*.json')):
+    for name in glob.glob(str(work / 'reads' / '*.json')) + glob.glob(str(work / 'py' / 'reads-*.json')):
         read.update(json.loads(Path(name).read_text()))
-    run.reads = read
-    return code, python_lines(py), js_ranges(root, [v8, page])
+    return python_lines(work / 'py'), js_ranges(root, [work / 'v8', work / 'page']), read
+
+
+def footprint_weights(py, js, read):
+    weights = {p: len(v) for p, v in py.items()}
+    for p, spans in js.items():
+        weights[p] = weights.get(p, 0) + sum(1 for s in spans if s[2])
+    for p in read:
+        weights.setdefault(p, 1)
+    return weights
+
+
+def run(root, argv):
+    work, extra = observation_env(root)
+    code = subprocess.run(argv, cwd=root, env=dict(os.environ, **extra)).returncode
+    py, js, run.reads = collect(root, work)
+    return code, py, js
 
 
 def arguments(sub):
@@ -186,12 +204,7 @@ def cli(args):
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     code, py, js = run(root, args.argv)
     try:
-        weights = {p: len(v) for p, v in py.items()}
-        for p, spans in js.items():
-            weights[p] = weights.get(p, 0) + sum(1 for s in spans if s[2])
-        for p in run.reads:
-            weights.setdefault(p, 1)
-        check_reuse.record(root, args.argv, code, weights)
+        check_reuse.record(root, args.argv, code, footprint_weights(py, js, run.reads))
     except Exception as error:
         print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
     try:  # Recording is advisory: it never changes the check's outcome.

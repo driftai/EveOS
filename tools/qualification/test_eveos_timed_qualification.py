@@ -18,7 +18,7 @@ spec.loader.exec_module(runner)
 from eveos_affected_passes import AffectedPasses, RULE_INPUTS
 from eveos_affected_selection import WORLD_BOOK_CLIENT, WORLD_BOOK_CLIENT_INPUTS
 from eveos_publication_scope import publication_scripts
-from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests
+from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests, DexGatePassesTests
 
 class TimedQualificationTests(unittest.TestCase):
     def test_time_display(self):
@@ -418,8 +418,8 @@ class TimedQualificationTests(unittest.TestCase):
                                     [{'gate': 'sample', 'status': 'PASS', 'seconds': 0, 'execution': 'reused'}],
                                     [], 0, 'fixture', 1, {}, 'fixture', {})
         self.assertEqual(report['reusedChecks'], 1)
-        self.assertFalse(report['releaseEligible'])
-        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual((report['status'], report['qualificationScope'], report['releaseEligible'],
+                          report['dependencyClosureComplete']), ('PASS', 'carried', False, False))
     def test_publication_runs_fresh_structural_checks_for_affected_areas(self):
         shared = ['test:guardrails:shared']
         cases = [

@@ -223,7 +223,9 @@ function observePrefix() {
   if (!fs.existsSync(path.join(ROOT, 'tools/dex/check_reuse.py'))) return observer;
   const python = process.platform === 'win32' ? 'python' : 'python3';
   const probe = spawnSync(python, ['--version'], { windowsHide: true });
-  if (!probe.error && probe.status === 0) observer = [python, '-B', 'tools/dex/dex.py', 'observe', '--reuse', '--'];
+  // A qualification lane that requires fresh smokes still records footprints but never carries.
+  const reuse = process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' ? [] : ['--reuse'];
+  if (!probe.error && probe.status === 0) observer = [python, '-B', 'tools/dex/dex.py', 'observe', ...reuse, '--'];
   return observer;
 }
 

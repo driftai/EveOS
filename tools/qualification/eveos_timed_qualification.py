@@ -134,7 +134,8 @@ def _dependency_critical_path(gates, results):
 
 def make_report(profile, gates, results, skipped, begun, started_at, jobs, metadata,
                 fingerprint, fingerprint_material, interrupted=False, *, prior=None):
-    complete = len(results) == len(gates) and all(item['status'] == 'PASS' for item in results) and not interrupted
+    passed = len(results) == len(gates) and all(item['status'] == 'PASS' for item in results) and not interrupted
+    complete = passed
     elapsed, slow = round(time.monotonic()-begun, 2), []
     for item in results:
         slow.append({'id': item['gate'], 'seconds': item['seconds']})
@@ -149,8 +150,9 @@ def make_report(profile, gates, results, skipped, begun, started_at, jobs, metad
     profile_skips = [] if full else [{'gate': name, 'reason': f'not selected by {profile} profile'}
                                       for name in manifest_gates if name not in selected]
     return {'schema': 'eveos.timed-qualification.v3', 'profile': profile, 'startedAt': started_at,
-            'status': 'PASS' if complete else ('INTERRUPTED' if interrupted else 'FAIL'),
-            'qualificationScope': 'full-release' if full else 'partial',
+            # Carried gates pass but never make a release: the fresh full recheck does.
+            'status': 'PASS' if passed else ('INTERRUPTED' if interrupted else 'FAIL'),
+            'qualificationScope': ('carried' if reused else 'full-release') if full else 'partial',
             'releaseEligible': bool(full and complete), 'elapsedSeconds': elapsed,
             'expectedGates': len(gates), 'observedGates': len(results), 'workerLimit': jobs,
             'executedChecks': sum(item.get('execution') not in ('reused','not-executed') for item in results),
@@ -223,6 +225,12 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     if profile == 'affected':
         cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
         runner = partial(cache.run, runner)
+    try:  # Carrying needs DEX; a checkout without it simply runs every gate.
+        import eveos_dex_gate_passes
+        if eveos_dex_gate_passes.enabled(profile, fresh):
+            runner = partial(eveos_dex_gate_passes.run, runner)
+    except ImportError:
+        pass
     results, skipped, interrupted = run_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat,
                                             slow_warning=timeout, previous=previous, runner=runner,
                                             quiet=quiet, stop_on_failure=profile != 'affected',
