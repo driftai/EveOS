@@ -320,9 +320,14 @@ Case carry retains shared folder scans, Git listings and outside network depende
 Python suite-level imports are shared across cases even when a function in the module
 is called by only one case; constants and aliases can be read without a function-entry
 event. Class fixtures remain class-scoped. Proven case-local imports remain eligible
-for individual-case carry. Older Python case receipts and whole passes that may
-depend on their previous import attribution refresh before reuse; unrelated legacy
-receipts are not explicitly purged.
+for individual-case carry. Cached imports are attributed at the actual import call.
+Failed module lookups, including missing from-import package attributes, record existing
+repository-local search directories (or a Git
+listing when no local lookup location is available); these conservative listings may
+rerun on unrelated new names. Incomplete attribution withholds
+reuse. Older Python, mixed and unresolved-language whole passes refresh before reuse,
+as do legacy Python cases; direct Node-only evidence is not explicitly purged.
+This tracks observed imports, not arbitrary shared state across test classes.
 The same named-live and observed-network nonreuse decisions apply to
 whole checks and individual cases; a live check cannot indirectly carry cases.
 Footprint writes use the existing shared OS lock across read, merge or

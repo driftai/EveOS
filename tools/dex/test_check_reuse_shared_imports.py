@@ -69,11 +69,14 @@ class SharedImports(unittest.TestCase):
                                      source_stable=True)
             key = ' '.join(argv) + ' :: ' + case
             row = check_reuse.load(root)['checks'][key].copy()
-            row.pop('caseImportPolicy')
-            check_reuse.update_checks(root, {key: row})
+            row['caseImportPolicy'] = 1
+            suite_key = ' '.join(argv)
+            suite = check_reuse.load(root)['checks'][suite_key].copy()
+            suite['caseImportPolicy'] = 1
+            check_reuse.update_checks(root, {key: row, suite_key: suite})
 
         prior = check_reuse.entry(root, py)
-        self.assertTrue(prior['legacyPythonCases'])
+        self.assertTrue(prior['legacyPythonImportEvidence'])
         self.assertFalse(check_reuse.decide(root, py, prior=prior)[0])
         self.assertFalse(check_reuse.decide(root, py)[0])
         self.assertEqual(check_reuse.case_carry(root, py), [])

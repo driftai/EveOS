@@ -21,6 +21,7 @@ class CheckReuse(unittest.TestCase):
         git(root, 'config', 'user.email', 'fixture@example.invalid')
         (root / 'lib.py').write_text('def double(x):\n    return 2 * x\n')
         (root / '.gitignore').write_text('/data/runtime/\n__pycache__/\n')
+        (root / 'data/runtime').mkdir(parents=True)  # Stable existing runtime directory.
         (root / 'fixture.txt').write_text('21\n')
         (root / 'other.py').write_text('UNRELATED = 1\n')
         (root / 'check.py').write_text('import lib\nvalue = int(open("fixture.txt").read())\n'
@@ -324,7 +325,7 @@ class CheckReuse(unittest.TestCase):
         self.assertIn('changed: dir:cases', self.run_check(root)[1], 'a new file in a listed folder reruns')
         self.assertIn('DEX_REUSED', self.run_check(root)[1])
         (root / 'brand_new.py').write_text('')
-        self.assertIn('changed: git:', self.run_check(root)[1], 'a new repository file reruns a Git-listing check')
+        self.assertRegex(self.run_check(root)[1], r'changed: [^\n]*git:', 'a new repository file reruns a Git-listing check')
         self.assertIn('scripts or runtime', self.run_check(root, EVEOS_SAMPLE='1')[1])
 
     def test_outside_network_never_carries(self):

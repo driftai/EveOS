@@ -16,7 +16,7 @@ from pathlib import Path
 from check_reuse_store import (STORE, SCHEMA, load, update_checks, mark_unstable, new_generation,
                                row_generation, poisoned, invalidation_diagnostic)
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
-CASE_IMPORT_POLICY = 1  # Suite-level imports are shared, even if some cases call into them.
+CASE_IMPORT_POLICY = 2  # Shared, cached and failed import search dependencies are attributed.
 MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailable evidence.
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
@@ -230,8 +230,6 @@ def decide(root, argv, *, prior=_UNREAD):
         return False, 0.0, ['no earlier run']
     if not stable(receipt):
         return False, 0.0, ['source stability not established']
-    if receipt.get('caseImportPolicy') != CASE_IMPORT_POLICY and receipt.get('legacyPythonCases') is not False:
-        return False, 0.0, ['legacy Python case dependency policy']
     weights = receipt['files']
     if not weights:
         return False, 0.0, ['no observed inputs']
@@ -249,6 +247,8 @@ def decide(root, argv, *, prior=_UNREAD):
         same = min(same, 0.0)
     if reason := external_execution_reason(argv, now, weights):
         return False, same, [reason]
+    if receipt.get('caseImportPolicy') != CASE_IMPORT_POLICY and receipt.get('legacyPythonImportEvidence') is not False:
+        return False, 0.0, ['legacy Python import dependency policy']
     if receipt.get('seededFrom') and not changed:
         changed = [p for p in data_changes(root, receipt['seededFrom']) if p not in receipt.get('seedReviewed', [])]
     return receipt['exit'] == 0 and not changed, same, changed
@@ -273,13 +273,17 @@ def entry(root, argv):
     row = checks.get(command)
     if row is None or row.get('caseImportPolicy') == CASE_IMPORT_POLICY:
         return row
-    # A previous whole pass may have incorporated a stale Python case. Check
-    # matching rows in the same snapshot, not another disk read or global purge.
+    # Old whole passes may contain Python execution without unittest rows.
+    # A direct Node command with no Python footprint/case evidence can retain
+    # its prior carry; unresolved or mixed executions refresh conservatively.
+    def python_paths(receipt):
+        return any(p.lower().endswith('.py') for p in receipt.get('files', ()))
     prefix = command + ' :: '
-    legacy = any(key.startswith(prefix) and not key[len(prefix):].startswith('node:')
-                 and case.get('caseImportPolicy') != CASE_IMPORT_POLICY
-                 for key, case in checks.items())
-    return dict(row, legacyPythonCases=legacy)
+    direct_node = Path(argv[0]).name.lower() in ('node', 'node.exe') if argv else False
+    legacy = (not direct_node or python_paths(row) or any(
+        key.startswith(prefix) and (not key[len(prefix):].startswith('node:') or python_paths(case))
+        for key, case in checks.items()))
+    return dict(row, legacyPythonImportEvidence=legacy)
 
 
 def footprint_files(root, weights, *, ignored=()):
@@ -345,7 +349,8 @@ def case_carry(root, argv, *, witness=None):
     for key, entry in checks.items():
         if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
             continue
-        if not key[len(prefix):].startswith('node:') and entry.get('caseImportPolicy') != CASE_IMPORT_POLICY:
+        if entry.get('caseImportPolicy') != CASE_IMPORT_POLICY and (
+                not key[len(prefix):].startswith('node:') or any(p.lower().endswith('.py') for p in entry['files'])):
             continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue

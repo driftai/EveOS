@@ -8,12 +8,41 @@ outside a case (suite fixtures, shared setup), files read then, and all suite-le
 Class fixtures remain shared within their class. A test class is one unit: its cases carry only
 together, since they share setup, state and order. Granularity is the file; module imports cannot
 be assigned exclusively to cases calling into them, since others may read constants or aliases.
+Actual cached imports and failed module lookups also contribute inputs. Arbitrary shared state
+across independent test classes is not comprehensively tracked.
 Needs Python 3.12+
 (sys.monitoring); older interpreters simply run every case.
 """
-import atexit, json, os, sys
+import atexit, builtins, importlib, importlib.util, json, os, stat, sys, types
 
 TOOL = 4  # sys.monitoring tool id 3 is the line observer.
+
+
+def module_namespace(module):
+    # Module subclasses can define __getattr__; read only the actual namespace.
+    return object.__getattribute__(module, '__dict__') if isinstance(module, types.ModuleType) else {}
+
+
+def module_origin(module):
+    return module_namespace(module).get('__file__')
+
+
+def requested_name(name, package_globals, level):
+    if not level:
+        return name
+    supplied = package_globals if isinstance(package_globals, dict) else {}
+    package = dict.get(supplied, '__package__')
+    if package is None:
+        spec = dict.get(supplied, '__spec__')
+        if type(spec) is importlib.machinery.ModuleSpec:
+            package = spec.parent
+        else:
+            package = dict.get(supplied, '__name__', '')
+            if not dict.__contains__(supplied, '__path__'):
+                package = package.rpartition('.')[0]
+    if type(package) is not str or not package:
+        raise ValueError('relative import origin unavailable')
+    return importlib.util.resolve_name('.' * level + name, package)
 
 
 def install():
@@ -55,6 +84,128 @@ def install():
         if r:
             cases[current[0]]['reads'].add(r)
 
+    import_capture_incomplete = [False]
+
+    def remember_module(module):
+        file = module_origin(module)
+        if type(file) is str and (r := rel(file)):
+            cases[current[0]]['files' if current[0] else 'imports'].add(r)
+
+    def remember_failed_lookup(name):
+        if type(name) is not str or not name:
+            raise ValueError('missing import name unavailable')
+        locations = sys.path
+        parts = name.split('.')
+        # For a missing child, Python searches the existing parent package,
+        # not every unrelated top-level import directory.
+        for depth in range(len(parts) - 1, 0, -1):
+            parent = sys.modules.get('.'.join(parts[:depth]))
+            if not isinstance(parent, types.ModuleType):
+                continue
+            remember_module(parent)
+            package_paths = module_namespace(parent).get('__path__')
+            if package_paths is not None:
+                namespace_type = getattr(importlib._bootstrap_external, '_NamespacePath', None)
+                if type(package_paths) is namespace_type:
+                    # Read the path computed by the actual import attempt;
+                    # iterating a namespace path could invoke discovery again.
+                    package_paths = object.__getattribute__(package_paths, '_path')
+                locations = package_paths
+            break
+        if type(locations) not in (list, tuple):
+            raise ValueError('unsupported import search locations')
+        reads, local = cases[current[0]]['reads'], False
+        home = os.path.normcase(os.path.abspath(root))
+        for location in locations:
+            if type(location) is not str:
+                continue  # Standard path-based import ignores non-string entries.
+            path = os.path.abspath(location)
+            normalized = os.path.normcase(path)
+            if normalized != home and not normalized.startswith(home + os.sep):
+                continue
+            # A nonexistent search entry can become a package/directory/zip.
+            # Its nearest existing ancestor's listing observes that creation.
+            while True:
+                resolved = os.path.normcase(os.path.realpath(path))
+                if resolved != home and not resolved.startswith(home + os.sep):
+                    raise ValueError('redirected import search location')
+                try:
+                    mode = os.stat(path).st_mode
+                    break
+                except (FileNotFoundError, NotADirectoryError):
+                    ancestor = os.path.dirname(path)
+                    if ancestor == path or os.path.normcase(path) == home:
+                        raise ValueError('unavailable repository search location')
+                    path = ancestor
+            relative = os.path.relpath(path, root).replace(os.sep, '/')
+            relative = '' if relative == '.' else relative
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                raise ValueError('unsupported import search location')
+            reads.add('dir:' + relative if stat.S_ISDIR(mode) else relative)
+            local = True
+        if not local:
+            reads.add('git:')  # Known search context, no repository-local location.
+
+    def observe_failed_lookup(error):
+        try:
+            remember_failed_lookup(error.name)
+        except Exception:
+            import_capture_incomplete[0] = True
+    original_import = builtins.__import__
+    original_import_module = importlib.import_module
+
+    def observed_import(name, globals=None, locals=None, fromlist=(), level=0):
+        try:
+            module = original_import(name, globals, locals, fromlist, level)
+        except ModuleNotFoundError as error:
+            observe_failed_lookup(error)
+            raise
+        try:
+            remember_module(module)
+            # __import__('pkg.child') returns pkg; the requested child may be
+            # cached, so function-entry events will not identify its file.
+            if type(name) is not str or type(level) not in (int, bool):
+                raise ValueError('unsupported import argument shape')
+            remember_module(sys.modules.get(requested_name(name, globals, level)))
+            namespace = module_namespace(module)
+            base = namespace.get('__name__')
+            if fromlist is not None and type(fromlist) not in (tuple, list):
+                raise ValueError('unsupported fromlist shape')
+            if type(base) is str:
+                for item in fromlist or ():
+                    if type(item) is not str:
+                        raise ValueError('unsupported fromlist entry')
+                    if item == '*':
+                        # A star import can expose existing module objects.
+                        for value in namespace.values():
+                            if isinstance(value, types.ModuleType):
+                                remember_module(value)
+                    else:
+                        child = sys.modules.get(base + '.' + item)
+                        remember_module(child)
+                        remember_module(namespace.get(item))
+                        # FROM_IMPORT can raise after __import__ returned the
+                        # package. An absent attribute may become a submodule.
+                        if child is None and item not in namespace and '__path__' in namespace:
+                            remember_failed_lookup(base + '.' + item)
+        except Exception:
+            import_capture_incomplete[0] = True
+        return module
+
+    def observed_import_module(name, package=None):
+        try:
+            module = original_import_module(name, package)
+        except ModuleNotFoundError as error:
+            observe_failed_lookup(error)
+            raise
+        try:
+            remember_module(module)
+        except Exception:
+            import_capture_incomplete[0] = True
+        return module
+
+    builtins.__import__ = observed_import
+    importlib.import_module = observed_import_module
     m.register_callback(TOOL, m.events.PY_START, started)
     m.set_events(TOOL, m.events.PY_START)
     sys.addaudithook(audit)
@@ -118,4 +269,4 @@ def install():
                         outcome=v.get('outcome'))
                 for k, v in cases.items()}
         with open(os.path.join(state, f'cases-{os.getpid()}.json'), 'w') as fh:
-            json.dump(dict(cases=rows, **counts), fh)
+            json.dump(dict(cases=rows, importCaptureIncomplete=import_capture_incomplete[0], **counts), fh)

@@ -49,6 +49,9 @@ def _audit(event, args):
 sys.addaudithook(_audit)
 if os.environ.get('DEX_CASE_STATE'):
     try:  # Loaded by path so tools/dex never shadows the check's own modules.
+        # The final case report replaces this marker only after successful install/exit.
+        with open(os.path.join(os.environ['DEX_CASE_STATE'], f'cases-{os.getpid()}.json'), 'w') as _f:
+            json.dump(dict(cases={}, carried=0, ran=0, importCaptureIncomplete=True), _f)
         import importlib.util as _u
         _spec = _u.spec_from_file_location('_dex_case_reuse', os.environ['DEX_CASE_MODULE'])
         _mod = _u.module_from_spec(_spec); _spec.loader.exec_module(_mod); _mod.install()
@@ -258,8 +261,16 @@ def run(root, argv, carry_cases=()):
     code = subprocess.run(command, cwd=root, env=dict(os.environ, **extra)).returncode
     py, js, run.reads = collect(root, work)
     run.cases, run.case_counts = {}, dict(carried=0, ran=0)
+    run.import_capture_complete = True
     for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
-        data = json.loads(Path(name).read_text())
+        try:
+            data = json.loads(Path(name).read_text())
+            if not isinstance(data, dict) or not isinstance(data.get('cases'), dict):
+                raise ValueError('invalid case report')
+        except (OSError, ValueError):
+            run.import_capture_complete = False
+            continue
+        run.import_capture_complete &= not data.get('importCaptureIncomplete', False)
         for case, row in data['cases'].items():
             merged = run.cases.setdefault(case, dict(files=[], reads=[], imports=[], outcome=row['outcome'],
                                                      pid=row.get('pid')))
@@ -308,12 +319,14 @@ def cli(args):
     began = time.monotonic()
     code, py, js = run(root, args.argv, carried)
     seconds = round(time.monotonic() - began, 1)
-    if witness is None or check_reuse.source_witness(root) != witness:
+    import_incomplete = not getattr(run, 'import_capture_complete', True)
+    if import_incomplete or witness is None or check_reuse.source_witness(root) != witness:
         try:
             check_reuse.mark_unstable(root, args.argv, code)
         except Exception as error:
             print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
-        print(f'DEX_OBSERVE exit={code} not recorded: source changed or witness unavailable')
+        reason = 'Python import attribution incomplete' if import_incomplete else 'source changed or witness unavailable'
+        print(f'DEX_OBSERVE exit={code} not recorded: {reason}')
         sys.exit(code)
     try:
         weights = footprint_weights(py, js, run.reads)
