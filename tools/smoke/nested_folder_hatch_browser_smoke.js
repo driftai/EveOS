@@ -63,9 +63,15 @@ async function getTileState(page, cardSelector, title) {
 
 async function readChildPreviews(page, cardSelector, tileId) {
   const tile = page.locator(`${cardSelector} .folder-tile[data-folder-id="${tileId}"]`);
-  return tile.evaluate((node) => {
-    const cover = node.querySelector('.hatch-bookmark-slide[href="https://covers.example.com/ChildZ"] img');
-    const fallbackSlide = node.querySelector('.hatch-bookmark-slide[href="https://example.com/ChildFallback"]');
+  const coverSelector = '.hatch-bookmark-slide[href="https://covers.example.com/ChildZ"] img';
+  const fallbackSelector = '.hatch-bookmark-slide[href="https://example.com/ChildFallback"]';
+  // Expanding first toggles the class, then rebuilds the collapsed preview DOM.
+  // Wait for the render, not for the asserted image attributes to become correct.
+  await Promise.all([coverSelector, fallbackSelector].map(selector =>
+    tile.locator(selector).first().waitFor({ state: 'attached', timeout: 8000 })));
+  return tile.evaluate((node, { coverSelector, fallbackSelector }) => {
+    const cover = node.querySelector(coverSelector);
+    const fallbackSlide = node.querySelector(fallbackSelector);
     const icon = fallbackSlide?.querySelector('img');
     return {
       cover: cover?.getAttribute('src') || '',
@@ -76,7 +82,7 @@ async function readChildPreviews(page, cardSelector, tileId) {
       fallbackSrc: icon?.dataset.fallbackSrc || '',
       fallbackIsIcon: !!icon?.classList.contains('hatch-favicon')
     };
-  });
+  }, { coverSelector, fallbackSelector });
 }
 
 async function clickTile(page, cardSelector, title) {
