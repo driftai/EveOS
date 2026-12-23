@@ -220,22 +220,29 @@ def python_overlap_hints(snap, paths):
 
 
 def details(row, view, snap):
-    sources = []
+    from relationships import bounded_written_calls
+
+    sources, test_pools = [], []
     test_reasons = {}
     for path in row.get('review', {}).get('tests', ()):
         test_reasons.setdefault(path, set()).add('retained-review-reference')
     for path in row['paths']:
         desc = view.describe(view.paths[path], DETAIL_LIMIT)
-        for test in desc['candidateTests']:
-            test_reasons.setdefault(test['path'], set()).add('static-reference')
+        pool = [test['path'] for test in desc['candidateTests']]
+        for test_path in pool:
+            test_reasons.setdefault(test_path, set()).add('static-reference')
         if view.rows[view.paths[path]]['category'] == TEST:
             test_reasons.setdefault(path, set()).add('candidate-test-file')
+            pool.insert(0, path)
+        test_pools.append(pool)
         sources.append(dict(path=path, consumers=desc['consumers'],
                             registeredScripts=desc['registeredScripts'],
                             consumerCandidateCount=desc['counts']['consumers'],
                             candidateTests=desc['candidateTests'],
                             testCandidateCount=desc['counts']['tests']))
-    ordered = sorted(test_reasons, key=lambda path: ('retained-review-reference' not in test_reasons[path], path))
+    reviewed = sorted(path for path, basis in test_reasons.items() if 'retained-review-reference' in basis)
+    source_order = bounded_written_calls(test_pools, sum(map(len, test_pools)))
+    ordered = list(dict.fromkeys([*reviewed, *source_order]))
     test_evidence = [dict(path=path, basis=sorted(test_reasons[path]), tracked=path in view.paths,
                           registeredScripts=view.scripts(path, DETAIL_LIMIT) if path in view.paths else [])
                      for path in ordered]

@@ -58,3 +58,25 @@ class LeadScope(unittest.TestCase):
                 self.assertIs(actual, snap)
                 self.assertEqual(evidence, {})
             self.assertEqual(index.call_count, 3)
+
+
+class LeadTestOrder(unittest.TestCase):
+    def test_pair_preserves_both_source_test_leads_and_prior_review(self):
+        from leads import details
+
+        tests = {'a.js': ['a-smoke.js', 'shared.js', 'broad.js'],
+                 'b.js': ['z-smoke.js', 'shared.js', 'broad.js']}
+        all_paths = set(tests) | {p for pool in tests.values() for p in pool} | {'review.js'}
+        view = SimpleNamespace(
+            paths={p: p for p in all_paths},
+            rows={p: {'category': 'source-candidate'} for p in tests},
+            describe=lambda p, limit: dict(
+                consumers=[], registeredScripts=[], counts=dict(consumers=0, tests=3),
+                candidateTests=[dict(path=t, registeredScripts=['smoke:' + t]) for t in tests[p]]),
+            scripts=lambda p, limit: ['smoke:' + p])
+        result = details(dict(kind='duplicate-overlap', paths=['a.js', 'b.js'],
+                              review={'tests': ['review.js']}), view, SimpleNamespace(text={}))
+        self.assertEqual(result['investigationTests'],
+                         ['review.js', 'a-smoke.js', 'z-smoke.js', 'shared.js', 'broad.js'])
+        self.assertEqual([t['path'] for t in result['testEvidence']], result['investigationTests'])
+        self.assertEqual(result['testEvidence'][0]['basis'], ['retained-review-reference'])
