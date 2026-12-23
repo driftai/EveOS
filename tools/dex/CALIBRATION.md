@@ -448,7 +448,23 @@ made both pass, and empty payload passed. Request-dict projection still
 returned the expected synthetic name. The renderer catches addCookies
 failure, so this is evidence of an incompatible rendered-extraction
 payload, not proof of a particular live session failure. No browser/WSL
-session or network was used; product remediation is held.
+session or network was used; product remediation was held at that checkpoint.
+
+Drift subsequently approved the narrow repair. At `09f5bb78`, the renderer
+serializer copies valid explicit domain/path rows and drops only their
+redundant URL; normalization and the HTTP request projection remain unchanged.
+The maintained offline regression is runnable with
+`python -B -m unittest discover -s tests -p test_lightpanda_cookie_contract.py`.
+The old implementation failed three assertions; both revised test methods
+passed. The installed renderer consumer accepted map, structured list, empty,
+and URL-only controls, and continued rejecting three malformed scope controls.
+Fresh affected qualification selected the existing conservative DEEP gate
+(shared-runtime; both changed source and test were unclassified), ran 70/70
+groups in 59m21s with no reused checks, and passed. Fifteen Push Fixtures and
+publication guard passed with zero warnings. This is a narrower product
+repair and separate targeted test run, not a new native test-registration or
+coverage receipt. No live browser session or cookie file was used by the
+focused contract checks.
 
 DEX impact initially found zero direct readers of lightpanda_render_extract.js.
 Its actual owner lightpanda_upgrade.py assembles a repository-rooted path and
@@ -510,6 +526,15 @@ All ten test-only publications passed
 The two store-route controls establish test sensitivity to sync ordering and
 force only. They do not establish that failed sync acknowledgements prevent
 a legacy server backup; that requires a separate negative-acknowledgement control.
+
+That separate control was delivered at `c38e9cf0`: the existing route smoke
+checks seven missing, false, malformed or rejected forced-sync acknowledgement
+cases; the implementation refuses backup before writes or success reporting.
+Positive forced-sync behavior and explicit JSON-only/file-protocol routes
+remain unchanged. Seven registered backup-topology children, the explicit
+JSON-only smoke and all 15 Push Fixtures passed; publication warnings were
+zero. These are separate contract checks, not additional detections in the
+30-control sample above.
 
 This selected sample is 30/30 detected after versus 0/30 before, not a
 repository-wide sensitivity rate or a whole-clause result. The exact committed
