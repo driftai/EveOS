@@ -251,7 +251,9 @@ python -B tools/dex/dex.py observe -- python -m unittest discover -s tools/dex -
 It records Node (V8 coverage), Chromium pages opened through Playwright, and Python, maps what
 ran onto statement sites, and merges it into `data/runtime/dex-observations/store.json`. The
 check's own exit code is returned. Entries are keyed by blob, so they survive unrelated commits
-and drop out when their file changes. `freshness` reads them as **observed** only: execution is
+and drop out when their file changes. An actual rerun may observe new sites in an unchanged
+blob when another input changes; a carried pass does not collect new hits.
+`freshness` reads them as **observed** only: execution is
 never usefulness (that needs a verified effect) and never dead. Files with uncommitted edits are
 not recorded.
 

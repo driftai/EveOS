@@ -7,7 +7,7 @@ unchanged, so a failing check still fails; whatever ran before the failure is st
 
 Observed means executed, nothing more. It never counts as useful (that needs a verified effect)
 and never as dead. Entries are keyed by Git blob id, so evidence survives unrelated commits and
-drops out by itself when its file changes: only changed cells need observing again.
+drops out by itself when its file changes. Actual reruns can add newly reached sites to existing blobs.
 """
 import glob, hashlib, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -173,9 +173,8 @@ def merge(root, snap, parser, py, js, command):
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
     store = load(root)
     added = files = 0
-    known = {oid for oid, row in store['blobs'].items() if command in row['commands']}
-    # Rerunning a check on unchanged files adds nothing: only changed or new cells are mapped again.
-    paths = [p for p in paths if snap.by_path[p].oid not in known]
+    # The same command can exercise new routes through an unchanged blob after its
+    # fixture or another dependency changes. Only carried runs can skip collection.
     for path, data in measurements(snap, paths, parser):
         hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
         if not hits:

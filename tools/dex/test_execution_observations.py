@@ -10,7 +10,9 @@ def git(root, *args):
 
 class ExecutionObservations(unittest.TestCase):
     def repo(self):
-        root = Path(tempfile.mkdtemp())
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
         git(root, 'init', '-q')
         git(root, 'config', 'user.name', 'Fixture')
         git(root, 'config', 'user.email', 'fixture@example.invalid')
@@ -76,6 +78,23 @@ class ExecutionObservations(unittest.TestCase):
                               '--', sys.executable, 'check.py'], capture_output=True, text=True)
         self.assertEqual(run.returncode, 3, run.stderr)
         self.assertIn('DEX_OBSERVE exit=3', run.stdout)
+
+    def test_same_command_can_observe_new_sites_in_an_unchanged_source(self):
+        from freshness import Snapshot
+        root = self.repo()
+        code, _ = self.observe(root)
+        self.assertEqual(code, 3)
+        before = eo.hits_for(root, Snapshot(root, 'HEAD'))['lib.py']
+        oid = git(root, 'rev-parse', 'HEAD:lib.py')
+        (Path(root) / 'check.py').write_text('import lib\nassert lib.unused() == 2\nraise SystemExit(3)\n')
+        git(root, 'commit', '-qam', 'exercise another route')
+        self.assertEqual(git(root, 'rev-parse', 'HEAD:lib.py'), oid)
+        code, result = self.observe(root)
+        self.assertEqual(code, 3)
+        after = eo.hits_for(root, Snapshot(root, 'HEAD'))['lib.py']
+        self.assertTrue(before < after)
+        self.assertGreater(result['newlyObserved'], 0)
+        self.assertEqual(self.observe(root)[1]['newlyObserved'], 0)
 
     def test_changed_file_drops_its_observations(self):
         root = self.repo()
