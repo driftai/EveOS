@@ -74,7 +74,7 @@ class MemoryDirectoryHandle {
 
 function collectFiles(dir, bucket = []) {
     for (const fileHandle of dir.files.values()) {
-        bucket.push(fileHandle.relativePath);
+        bucket.push(fileHandle);
     }
     for (const childDir of dir.dirs.values()) {
         collectFiles(childDir, bucket);
@@ -211,7 +211,8 @@ async function main() {
 
     const rootHandle = new MemoryDirectoryHandle('picked');
     const summary = await api.writeFullStoreFolderBackup(rootHandle, buildState());
-    const files = collectFiles(rootHandle).sort();
+    const handles = collectFiles(rootHandle);
+    const files = handles.map((file) => file.relativePath).sort();
 
     const nestedTabPath = files.find((file) => /(?:tabs|t)\/[^/]+\/(?:tabs|t)\/[^/]+\/tab\.json$/i.test(file));
     if (!nestedTabPath) {
@@ -219,6 +220,34 @@ async function main() {
     }
     if (files.some((file) => /^(?:tabs|t)\/travel-local-[^/]+\/tab\.json$/i.test(file))) {
         throw new Error(`Nested workspace should not be written at tabs root: ${JSON.stringify(files)}`);
+    }
+
+    const docs = new Map(handles.filter((file) => file.relativePath.endsWith('.json'))
+        .map((file) => [file.relativePath, JSON.parse(file.content)]));
+    const parentTabPath = nestedTabPath.replace(/\/(?:tabs|t)\/[^/]+\/tab\.json$/i, '/tab.json');
+    const mainTabPath = files.find((file) => /^(?:tabs|t)\/[^/]+\/tab\.json$/i.test(file)
+        && docs.get(file)?.id === 'main');
+    const nestedTab = docs.get(nestedTabPath);
+    const parentTab = docs.get(parentTabPath);
+    if (nestedTab?.id !== 'nestedspace' || nestedTab?.entityId !== 'nestedspace'
+        || nestedTab?.name !== 'Travel Local' || parentTab?.id !== 'group-root'
+        || parentTab?.entityId !== 'group-root' || !mainTabPath) {
+        throw new Error('Exported tab identities or parent metadata were not preserved');
+    }
+
+    const records = [...docs].filter(([, doc]) => doc.schema === 'eveos.bookmark.v1')
+        .map(([file, doc]) => {
+            const { id, title, url, workspace, category } = doc.bookmark || {};
+            const tab = file.startsWith(nestedTabPath.slice(0, -'tab.json'.length)) ? 'nestedspace'
+                : file.startsWith(mainTabPath.slice(0, -'tab.json'.length)) ? 'main' : 'unexpected';
+            return { entityId: doc.entityId, id, title, url, workspace, category, tab };
+        }).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const expected = [
+        { entityId: 'link-main', id: 'link-main', title: 'Main Link', url: 'https://example.com/main', workspace: 'main', category: 'Reference', tab: 'main' },
+        { entityId: 'link-nested', id: 'link-nested', title: 'Nested Link', url: 'https://example.com/nested', workspace: 'nestedspace', category: 'Trips', tab: 'nestedspace' }
+    ];
+    if (JSON.stringify(records) !== JSON.stringify(expected)) {
+        throw new Error(`Exported bookmarks did not preserve exact identities and tab placement: ${JSON.stringify(records)}`);
     }
 
     console.log(`DATA_TRANSFER_NESTED_WORKSPACE_FOLDER_LAYOUT_OK ${JSON.stringify({
