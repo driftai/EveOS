@@ -4,10 +4,11 @@ When a check reruns because part of its footprint changed, each unittest case st
 last pass if nothing that case executed or read has changed: it is reported as a success without
 running, and `DEX_CASES` says how many carried. Every case that does run records its own footprint:
 the files whose functions it entered and the files it opened, plus every suite-level input: code run
-outside a case (setUpModule, setUpClass, shared fixtures), files read then, and imported modules no
-case calls into. A test class is one unit: its cases carry only together, since they share setup,
-state and order. Granularity is the file: a case that only reads a constant from a module some other
-case calls into is the known gap. Needs Python 3.12+
+outside a case (suite fixtures, shared setup), files read then, and all suite-level imports.
+Class fixtures remain shared within their class. A test class is one unit: its cases carry only
+together, since they share setup, state and order. Granularity is the file; module imports cannot
+be assigned exclusively to cases calling into them, since others may read constants or aliases.
+Needs Python 3.12+
 (sys.monitoring); older interpreters simply run every case.
 """
 import atexit, json, os, sys
@@ -38,7 +39,7 @@ def install():
 
     def started(code, offset):
         r = rel(code.co_filename)
-        if r:  # A module body run by an import belongs to whichever cases call into that module.
+        if r:  # A suite-level module body may supply values to any case.
             cases[current[0]]['imports' if code.co_name == '<module>' and not current[0] else 'files'].add(r)
         return m.DISABLE  # Re-armed at every case start, so each case sees its own first entries.
 
@@ -47,7 +48,7 @@ def install():
             return
         try:  # An audit hook must never raise: that would abort the open itself.
             if 'importlib' in sys._getframe(1).f_code.co_filename:
-                return  # Source opened by an import is code, owned by whoever calls into it.
+                return  # The module-body event records the import in its current scope.
         except ValueError:
             pass
         r = rel(args[0])

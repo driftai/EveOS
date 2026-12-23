@@ -4,9 +4,9 @@ Every `dex observe` run records the check's footprint: each repository file it e
 (Node and Python code, page scripts, fixtures, HTML, config), keyed by content hash, plus the npm
 script bodies it ran through and the runtime versions. With `--reuse`, a check whose last result
 was a source-stable pass and whose footprint is byte-for-byte unchanged is not run again; its pass carries.
-Anything changed reruns the whole check, and the report says how much of its footprint was the
-same. Failures never carry. Carried passes never expire; DEX_FULL=1 runs everything for a full
-recheck and refreshes every footprint. Observed outside network access and external browser
+A changed footprint reruns the check (unchanged eligible cases may still carry); the report
+shows the unchanged share. Failures never carry. DEX_FULL=1 forces fresh execution;
+only stable eligible observations can refresh reusable footprints. Observed outside network access and external browser
 attachment are never reusable. Unobserved outside-repository dependencies still require
 DEX_FULL=1; the footprint cannot establish their stability.
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 from check_reuse_store import (STORE, SCHEMA, load, update_checks, mark_unstable, new_generation,
                                row_generation, poisoned, invalidation_diagnostic)
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
+CASE_IMPORT_POLICY = 1  # Suite-level imports are shared, even if some cases call into them.
 MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailable evidence.
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
@@ -224,12 +225,14 @@ def decide(root, argv, *, prior=_UNREAD):
     """(carry, unchanged share, changed paths) for one authoritative footprint snapshot."""
     if poisoned(root, ' '.join(argv)):
         return False, 0.0, ['pending or unavailable cache invalidation']
-    entry = load(root)['checks'].get(' '.join(argv)) if prior is _UNREAD else prior
-    if not entry:
+    receipt = entry(root, argv) if prior is _UNREAD else prior
+    if not receipt:
         return False, 0.0, ['no earlier run']
-    if not stable(entry):
+    if not stable(receipt):
         return False, 0.0, ['source stability not established']
-    weights = entry['files']
+    if receipt.get('caseImportPolicy') != CASE_IMPORT_POLICY and receipt.get('legacyPythonCases') is not False:
+        return False, 0.0, ['legacy Python case dependency policy']
+    weights = receipt['files']
     if not weights:
         return False, 0.0, ['no observed inputs']
     changed = sorted(p for p, row in weights.items()
@@ -239,16 +242,16 @@ def decide(root, argv, *, prior=_UNREAD):
     now = context(root, argv, touches_dex(weights))
     if now['portOverrides'] is None:
         return False, 0.0, ['registered port settings unavailable']
-    if 'env' not in entry['context']:
+    if 'env' not in receipt['context']:
         now.pop('env')  # Footprints recorded before settings were tracked.
-    if entry['context'] != now:
+    if receipt['context'] != now:
         changed.insert(0, 'scripts or runtime')
         same = min(same, 0.0)
     if reason := external_execution_reason(argv, now, weights):
         return False, same, [reason]
-    if entry.get('seededFrom') and not changed:
-        changed = [p for p in data_changes(root, entry['seededFrom']) if p not in entry.get('seedReviewed', [])]
-    return entry['exit'] == 0 and not changed, same, changed
+    if receipt.get('seededFrom') and not changed:
+        changed = [p for p in data_changes(root, receipt['seededFrom']) if p not in receipt.get('seedReviewed', [])]
+    return receipt['exit'] == 0 and not changed, same, changed
 
 
 def data_changes(root, commit):
@@ -266,7 +269,17 @@ def data_changes(root, commit):
 
 
 def entry(root, argv):
-    return load(root)['checks'].get(' '.join(argv))
+    checks, command = load(root)['checks'], ' '.join(argv)
+    row = checks.get(command)
+    if row is None or row.get('caseImportPolicy') == CASE_IMPORT_POLICY:
+        return row
+    # A previous whole pass may have incorporated a stale Python case. Check
+    # matching rows in the same snapshot, not another disk read or global purge.
+    prefix = command + ' :: '
+    legacy = any(key.startswith(prefix) and not key[len(prefix):].startswith('node:')
+                 and case.get('caseImportPolicy') != CASE_IMPORT_POLICY
+                 for key, case in checks.items())
+    return dict(row, legacyPythonCases=legacy)
 
 
 def footprint_files(root, weights, *, ignored=()):
@@ -300,7 +313,8 @@ def record_observed(root, argv, code, weights, before, **extra):
     saved = store_footprint(root, argv, code, files, source_stable=witnessed,
                             generation=before.execution if bound else None,
                             expected=(key, before.prior_generation) if witnessed else None,
-                            invalidation=None if witnessed else (key, code), **extra)
+                            invalidation=None if witnessed else (key, code),
+                            caseImportPolicy=CASE_IMPORT_POLICY, **extra)
     if saved is None and code != 0:
         mark_unstable(root, argv, code)  # Conflicting failure conservatively invalidates the latest row.
     return witnessed and saved is not None
@@ -331,6 +345,8 @@ def case_carry(root, argv, *, witness=None):
     for key, entry in checks.items():
         if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
             continue
+        if not key[len(prefix):].startswith('node:') and entry.get('caseImportPolicy') != CASE_IMPORT_POLICY:
+            continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
         files = entry['files']
@@ -342,33 +358,33 @@ def case_carry(root, argv, *, witness=None):
 
 
 def record_cases(root, argv, rows, *, source_stable=False, witness=None):
-    """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
+    """Store case-local, class-fixture and conservative shared suite dependencies."""
     if isinstance(witness, InputWitness) and (witness.command != ' '.join(argv) or witness.argv != tuple(argv)):
         return 0
     session = rows.pop('', {})
     fixtures = {}  # setUpClass/tearDownClass inputs, by class.
     for key in [k for k in rows if k.startswith('class:')]:
         row = rows.pop(key)
-        fixtures[key[len('class:'):]] = set(row['files']) | set(row['reads'])
+        fixtures[key[len('class:'):]] = set(row['files']) | set(row['reads']) | set(row.get('imports', ()))
     if not rows:
         return 0
-    entered = set().union(*(row['files'] for row in rows.values()), *fixtures.values()) if rows else set()
-    # Code run outside a case (fixtures, setUpClass) and files read then matter to every case; an
-    # imported module belongs to the cases that call into it, or to all when none does (constants).
+    # A shared import may supply constants, aliases or state to a case that
+    # never enters a function. A call from another case cannot narrow its scope.
     shared = (set(session.get('files', [])) | set(session.get('reads', []))
-              | (set(session.get('imports', [])) - entered))
+              | set(session.get('imports', [])))
     updates, cache = {}, {}
     generation = witness.execution if isinstance(witness, InputWitness) else new_generation()
     # Only keep missing paths witnessed by the suite's actual ignored-input footprint.
     missing = {p for p, row in (entry(root, argv) or {}).get('files', {}).items() if row['blob'] == MISSING}
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for case, row in rows.items():
-        paths = shared | set(row['files']) | set(row['reads']) | fixtures.get(case.rsplit('.', 1)[0], set())
+        paths = (shared | set(row['files']) | set(row['reads']) | set(row.get('imports', ()))
+                 | fixtures.get(case.rsplit('.', 1)[0], set()))
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
                  if relevant(p) and (b := cached_blob(root, p, cache)) and (b != MISSING or p in missing)}
         updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), sourceStable=source_stable,
-            generation=generation,
+            generation=generation, caseImportPolicy=CASE_IMPORT_POLICY,
             witnessVersion=WITNESS_VERSION if source_stable else None,
             context=dex if touches_dex(files) else plain, files=files)
     expected = (' '.join(argv), (True, generation)) if isinstance(witness, InputWitness) else None

@@ -317,6 +317,12 @@ Empty footprints never carry; observed outside network access forces reruns.
 On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.
 The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CRLF source mapping.
 Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
+Python suite-level imports are shared across cases even when a function in the module
+is called by only one case; constants and aliases can be read without a function-entry
+event. Class fixtures remain class-scoped. Proven case-local imports remain eligible
+for individual-case carry. Older Python case receipts and whole passes that may
+depend on their previous import attribution refresh before reuse; unrelated legacy
+receipts are not explicitly purged.
 The same named-live and observed-network nonreuse decisions apply to
 whole checks and individual cases; a live check cannot indirectly carry cases.
 Footprint writes use the existing shared OS lock across read, merge or

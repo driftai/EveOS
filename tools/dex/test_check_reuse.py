@@ -340,11 +340,11 @@ class CheckReuse(unittest.TestCase):
         root = self.repo()
         (root / 'lib_a.py').write_text('def a():\n    return 1\n')
         (root / 'lib_b.py').write_text('def b():\n    return 2\n')
-        self.script(root, 'import unittest\nimport lib_a, lib_b\n'
+        self.script(root, 'import unittest\n'
                           'class A(unittest.TestCase):\n'
-                          '    def test_a(self):\n        self.assertEqual(lib_a.a(), 1)\n'
+                          '    def test_a(self):\n        import lib_a\n        self.assertEqual(lib_a.a(), 1)\n'
                           'class B(unittest.TestCase):\n'
-                          '    def test_b(self):\n        self.assertEqual(lib_b.b(), 2)\n'
+                          '    def test_b(self):\n        import lib_b\n        self.assertEqual(lib_b.b(), 2)\n'
                           'class F(unittest.TestCase):\n'
                           '    def test_fixture(self):\n        self.assertEqual(open("fixture.txt").read(), "21\\n")\n'
                           'unittest.main()\n')
@@ -368,13 +368,13 @@ class CheckReuse(unittest.TestCase):
         root = self.repo()
         (root / 'helper.py').write_text('def build():\n    return [1]\n')
         (root / 'other.py').write_text('def one():\n    return 1\n')
-        self.script(root, 'import unittest, helper, other\n'
+        self.script(root, 'import unittest\n'
                           'class Shared(unittest.TestCase):\n'
-                          '    @classmethod\n    def setUpClass(cls):\n        cls.items = helper.build()\n'
+                          '    @classmethod\n    def setUpClass(cls):\n        import helper\n        cls.items = helper.build()\n'
                           '    def test_uses_setup(self):\n        self.assertEqual(self.items, [1])\n'
-                          '    def test_other(self):\n        self.assertEqual(other.one(), 1)\n'
+                          '    def test_other(self):\n        import other\n        self.assertEqual(other.one(), 1)\n'
                           'class Alone(unittest.TestCase):\n'
-                          '    def test_alone(self):\n        self.assertEqual(other.one(), 1)\n'
+                          '    def test_alone(self):\n        import other\n        self.assertEqual(other.one(), 1)\n'
                           'unittest.main()\n')
         self.assertIn('DEX_CASES carried 0 | ran 3', self.run_check(root)[1])
         (root / 'other.py').write_text('def one():\n    return 1  # edited\n')
