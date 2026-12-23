@@ -41,3 +41,20 @@ class PythonOverlapHints(unittest.TestCase):
         self.assertNotIn('differingWrittenCallees', review())
         snap.text['b.py'] = 'def _status(): return 2\n_status = alternate\n' + wrapper
         self.assertNotIn('differingWrittenCallees', review())
+
+
+class LeadScope(unittest.TestCase):
+    def test_missing_prefix_fails_before_running_analyzers(self):
+        from unittest.mock import patch
+        from leads import lead_evidence
+
+        snap = SimpleNamespace(by_path={'tools/code.py': None}, text={})
+        with patch('leads.Snapshot', return_value=snap), patch('leads.token_index') as index:
+            with self.assertRaisesRegex(ValueError, 'tracked file or directory'):
+                lead_evidence(None, 'HEAD', 'python-symbol', prefix='tools/dxe')
+            index.assert_not_called()
+            for prefix in ('tools', 'tools/code.py', None):
+                actual, evidence = lead_evidence(None, 'HEAD', 'python-symbol', prefix=prefix)
+                self.assertIs(actual, snap)
+                self.assertEqual(evidence, {})
+            self.assertEqual(index.call_count, 3)

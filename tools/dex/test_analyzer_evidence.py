@@ -180,7 +180,9 @@ class AnalyzerEvidence(unittest.TestCase):
         missing_lane = read('--kind', 'test-lane-gap')['leads']
         self.assertEqual([row['paths'] for row in missing_lane], [['orphan/test_lost.py']])
         self.assertEqual(missing_lane[0]['investigationTests'], ['orphan/test_lost.py'])
-        self.assertEqual(read('--prefix', 'orph')['leads'], [])
+        with self.assertRaisesRegex(ValueError, 'tracked file or directory'):
+            read('--prefix', 'orph')
+        self.assertEqual(read('--prefix', 'README.md')['leads'], [])
 
     def test_historical_lead_points_impact_at_the_analyzed_commit(self):
         (self.repo/'dup_b.js').write_text('const replacement = true;\n')

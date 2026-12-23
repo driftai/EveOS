@@ -27,9 +27,11 @@ def arguments(sub):
     p.add_argument('--json', action='store_true')
 
 
-def lead_evidence(repo, ref, kind):
+def lead_evidence(repo, ref, kind, *, prefix=None):
     """Read only the analyzer evidence used by the selected lead families."""
     snap = Snapshot(repo, ref)
+    if prefix and not any(p == prefix or p.startswith(prefix + '/') for p in snap.by_path):
+        raise ValueError('Expected a tracked file or directory at the requested snapshot')
     findings = defaultdict(dict)
     if kind in (None, 'duplicate-overlap'):
         peers = duplicates(snap)
@@ -307,7 +309,8 @@ def cli(args):
     if prefix and (PurePosixPath(prefix).is_absolute() or ':' in prefix or '..' in PurePosixPath(prefix).parts):
         raise ValueError('Expected a repository-relative prefix')
     repo = repo_root(args.repo)
-    snap, evidence = lead_evidence(repo, args.ref, args.kind)
+    prefix = None if prefix == '.' else prefix
+    snap, evidence = lead_evidence(repo, args.ref, args.kind, prefix=prefix)
     result = shortlist(snap, evidence, CheckoutView(repo, snap.commit),
-                       prefix=None if prefix == '.' else prefix, kind=args.kind, limit=args.limit)
+                       prefix=prefix, kind=args.kind, limit=args.limit)
     print(json.dumps(result, sort_keys=True) if args.json else render(result))
