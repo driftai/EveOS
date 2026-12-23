@@ -18,6 +18,10 @@ class DexGatePassesTests(unittest.TestCase):
         _git(self.root, 'init', '-q')
         (self.root / 'fixture.txt').write_text('ok\n')
         (self.root / 'gate.py').write_text('assert open("fixture.txt").read() == "ok\\n"\n')
+        (self.root / '.gitignore').write_text('/data/runtime/\n__pycache__/\n')
+        _git(self.root, 'add', '.')
+        _git(self.root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
         self.calls = 0
         self.spec = dict(label='sample', argv=[sys.executable, 'gate.py'], category='pure', resources=[], dependsOn=[])
 
@@ -40,6 +44,12 @@ class DexGatePassesTests(unittest.TestCase):
         self.assertEqual(self.gate()['status'], 'FAIL')
         self.assertEqual(self.gate()['execution'], 'executed', 'a failure never carries')
         self.assertEqual(self.calls, 3)
+
+    def test_unavailable_source_witness_never_carries(self):
+        with patch.object(passes.check_reuse, 'source_witness', return_value=None):
+            self.assertEqual(self.gate()['status'], 'PASS')
+            self.assertEqual(self.gate()['execution'], 'executed')
+        self.assertEqual(self.calls, 2)
 
     def test_full_recheck_and_fresh_disable_carrying(self):
         self.assertTrue(passes.enabled('verify', False))
