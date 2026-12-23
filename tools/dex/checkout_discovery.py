@@ -17,7 +17,7 @@ from asset_discovery import watchfusion_bundle_advice
 from cell_review import require
 from interconnectivity import build, context_index, KINDS
 from impact_relationships import RelationshipInputs, TEST_ASSET_EDGE, advisory_review_graph
-from impact_test_evidence import describe_candidate_tests
+from impact_test_evidence import describe_candidate_tests, annotate_analyzer_test_dimensions
 from ledger import seed
 from relationships import JS_EXPORT
 from role_obligations import SCRIPT, command_roles, explicit_targets
@@ -425,6 +425,7 @@ def lookup(args):
     if args.command in ('find-capability', 'advisory-cell'):
         from analyzer_evidence import attach
         attach(args, result, view.commit, None if args.command == 'find-capability' else owner)
+        annotate_analyzer_test_dimensions(result)
     head, _ = commit_coordinates(args.repo)
     changes = git(args.repo, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal')
     dirty = bool(changes)

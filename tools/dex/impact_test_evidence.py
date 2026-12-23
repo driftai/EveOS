@@ -53,6 +53,39 @@ def describe_candidate_tests(view, tests, limit):
                  registeredTestReferences=references.get(p, [])[:limit]) for p in ordered]
 
 
+def analyzer_test_dimensions(evidence):
+    """Presentation only: separate route evidence from test behavior in the analyzer view."""
+    runner = evidence.get('test-runner')
+    if not isinstance(runner, dict):
+        return None
+    native = any(route.startswith('native-discover:')
+                 for route in runner.get('writtenDiscoveryCandidates', ()))
+    state = runner.get('state')
+    registered = state == 'COVERED'
+    registration = ('WRITTEN_TEST_ROUTE_CANDIDATE' if registered else
+                    'NATIVE_DISCOVERY_CANDIDATE' if native else
+                    'DOCUMENTED_REFERENCE_ONLY' if state == 'MANUAL_ONLY' else
+                    'NO_RECOGNIZED_ROUTE' if state == 'NO_RUNNER' else 'UNRESOLVED')
+    statements = evidence.get('statement-execution')
+    observed = statements.get('observedStatements') if isinstance(statements, dict) else None
+    observed = observed if type(observed) is int and observed >= 0 else None
+    unknown = 'NOT_ESTABLISHED_BY_ANALYZER_VIEW'
+    return dict(scope='ANALYZER_ADVISORY_ONLY', registration=registration,
+                nativeDiscoveryCandidate=native,
+                documentedReferenceReported=state == 'MANUAL_ONLY',
+                reachability='WRITTEN_ROUTE_ONLY' if registered or native else unknown,
+                execution=dict(state='BOUND_STATEMENTS_OBSERVED' if observed else unknown,
+                               observedStatements=observed, testInvocation=unknown),
+                targetCoverage=unknown, faultSensitivity=unknown, wholeClause='UNKNOWN')
+
+
+def annotate_analyzer_test_dimensions(result):
+    for item in result.get('results', [result]):
+        evidence = item.get('analyzerEvidence', {})
+        if dimensions := analyzer_test_dimensions(evidence):
+            evidence['testVitalityEvidence'] = dimensions
+
+
 def native_test_candidates(repo, by_path, subjects):
     """Discovered test paths are not native affected-selection triggers or execution. """
     from types import SimpleNamespace

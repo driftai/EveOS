@@ -40,6 +40,13 @@ SHA256` on exact path and revision). Add `--analyzer-evidence` to
 `advisory-cell` or `find-capability` to show the same results for the cells
 returned. All of it is advisory: no scores, no gate, no retirement, and
 UNKNOWN is a legitimate result. Not proven alive is not proven dead.
+In the opt-in advisory lookup, `testVitalityEvidence` presents independent
+registration, written reachability, bound statement observation, test invocation,
+target coverage and fault-sensitivity dimensions. The raw analyzer state is
+unchanged; COVERED means a written route candidate, not execution. A documented
+MANUAL_ONLY row may also have native discovery evidence. The analyzer view
+does not import unsealed local observer data; consult `freshness` separately.
+Unknown dimensions are not failed checks or an aggregate Test Vitality score.
 A generic reference from a covered file remains reference evidence; it does
 not establish that a registered lane runs the referenced file. In particular,
 written unittest discovery strings inside code are not registered execution.
