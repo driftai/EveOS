@@ -1,4 +1,5 @@
 const path = require('path');
+const { seedPersistedState } = require('./helpers/dashboard-state-fixture.cjs');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -36,32 +37,6 @@ async function waitForApp(page) {
     && typeof window.ctxWsCreateShortcut === 'function'
     && !!window.EveWorkspaceHelpers?.findById
   ), undefined, { timeout: 120000 });
-}
-
-async function seedState(page, seed) {
-  await page.evaluate((payload) => {
-    try { localStorage.clear(); } catch (_) {}
-    config = JSON.parse(JSON.stringify(payload.config));
-    links = JSON.parse(JSON.stringify(payload.links));
-    bookmarkFolders = JSON.parse(JSON.stringify(payload.bookmarkFolders || {}));
-    window.config = config;
-    window.links = links;
-    window.bookmarkFolders = bookmarkFolders;
-    if (window.eveState) {
-      window.eveState.config = config;
-      window.eveState.links = links;
-      window.eveState.bookmarkFolders = bookmarkFolders;
-    }
-    try {
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(bookmarkFolders));
-    } catch (error) {
-      // file:// can reject localStorage in some runs
-    }
-    if (typeof window.renderSidebar === 'function') window.renderSidebar();
-    if (typeof window.renderDashboard === 'function') window.renderDashboard();
-  }, seed);
 }
 
 async function runSmoke(page) {
@@ -290,7 +265,7 @@ async function runSmoke(page) {
     await waitForEveCoreHydrated(page);
     await waitForApp(page);
     await page.evaluate(() => window.__eveWaitForCoreData?.(120000) || true);
-    await seedState(page, buildSeedPayload());
+    await seedPersistedState(page, buildSeedPayload());
     await runSmoke(page);
     console.log('LINKED_TAB_BROWSER_SMOKE_OK');
   } catch (err) {
