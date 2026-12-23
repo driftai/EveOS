@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { buildDeepSidebarConfig } = require('./helpers/sidebar-runtime-fixture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -36,76 +37,7 @@ function createRuntime() {
 }
 
 function seedConfig(context) {
-    context.config = context.window.config = {
-        activeWorkspace: 'groupTop',
-        viewMode: 'grid',
-        sidebarExpanded: true,
-        sidebarOrderMode: 'manual',
-        sidebarManualOrder: {
-            root: ['group:groupA', 'workspace:outside'],
-            parents: {
-                grand: ['workspace:deep']
-            }
-        },
-        sidebarGroups: [
-            {
-                id: 'groupA',
-                name: 'Group A',
-                color: '#00d4ff',
-                collapsed: false,
-                hidden: false,
-                parentWorkspaceId: ''
-            }
-        ],
-        collapsedTabs: [],
-        showHiddenSidebarGroups: false,
-        showInactiveTabs: false,
-        workspaces: [
-            {
-                id: 'groupTop',
-                name: 'Group Top',
-                icon: 'G',
-                groupId: 'groupA',
-                subTabs: [
-                    {
-                        id: 'child',
-                        name: 'Child',
-                        icon: 'C',
-                        subTabs: [
-                            {
-                                id: 'grand',
-                                name: 'Grand',
-                                icon: 'N',
-                                subTabs: [
-                                    {
-                                        id: 'deep',
-                                        name: 'Deep',
-                                        icon: 'D',
-                                        subTabs: [
-                                            { id: 'deepChild', name: 'Deep Child', icon: 'd', subTabs: [] }
-                                        ]
-                                    }
-                                ]
-                            }
-                        ]
-                    }
-                ]
-            },
-            {
-                id: 'nextGroupTop',
-                name: 'Next Group Top',
-                icon: 'N',
-                groupId: 'groupA',
-                subTabs: []
-            },
-            {
-                id: 'outside',
-                name: 'Outside',
-                icon: 'O',
-                subTabs: []
-            }
-        ]
-    };
+    context.config = context.window.config = buildDeepSidebarConfig(false);
 }
 
 function createInteractionContext(context, draggedWorkspaceId) {
