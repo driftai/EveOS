@@ -103,8 +103,9 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
    await page.locator('[data-pfo-library-groups] [data-pfo-group="Evening"]').click();
    await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===1);
    assert.equal(await page.locator('.piano-frontend-song-info strong').textContent(),'Opaque One','custom groups must filter the shared Backend library');
-   await page.locator('[data-pxp-scope="all"]').click();
-   await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===2);
+   // Group focus survives the All scope (tri-state chips, d544c424): exclude, then clear, shows the whole library.
+   await page.locator('[data-pxp-scope="all"]').click(); const chip=page.locator('[data-pfo-library-groups] [data-pfo-group="Evening"]');
+   await chip.click(); await chip.click(); await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===2);
    await page.locator('[data-pfo-action="groups"]').click();
    assert.equal(await page.locator('[data-pfo-library-groups] [data-pfo-group="Evening"]').count(),1,'saved Backend group must project into the labeled group scope');
    // Simulate the organizer DOM being recreated with an unchanged song catalog.

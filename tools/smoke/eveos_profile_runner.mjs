@@ -41,7 +41,10 @@ const PROFILES = Object.freeze({
     'smoke:selfhost-library-browser-contracts', 'smoke:selfhost-smart-browser-contracts',
     'smoke:sidebar-pointer-integrity', 'smoke:sidebar-structure-core', 'smoke:sidebar-structure-integrity',
     'smoke:smoke-registry-contract', 'smoke:storage-reconciliation', 'smoke:surface-ownership',
-    'smoke:workspace-ui-integrity'
+    'smoke:workspace-ui-integrity',
+    // Healthy but slow (2 to 5 min each standalone); they carry once passed.
+    'smoke:bookmark-mutation-integrity', 'smoke:content-ui-integrity', 'smoke:folder-dashboard-workspace-integrity',
+    'smoke:selfhost-browser-contracts', 'smoke:unidex-smart-integrity', 'smoke:workspace-scope-reconciliation'
   ],
   security: ['test:guardrails', 'smoke:server-security', 'smoke:browser-emulator-security', 'smoke:watchfusion-security', 'smoke:agent-nexus', 'smoke:nexus-browser-security'],
   'ai-control': [

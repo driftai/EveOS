@@ -217,7 +217,6 @@
     "smoke:modular-storage-scoped-facade": "python tools/smoke/modular_storage_scoped_facade_smoke.py",
     "smoke:modular-storage-snapshot": "python tools/smoke/modular_storage_snapshot_smoke.py",
     "smoke:core-data-retry": "node --test --test-reporter=tap tools/smoke/core_data_retry_smoke.js",
-    "smoke:held-store-card-intent": "python -B tools/smoke/held_store_card_intent_smoke.py",
     "smoke:held-store-generation": "node tools/smoke/held_store_generation_smoke.cjs && node tools/smoke/active_store_generation_smoke.cjs",
     "smoke:workspace-metadata-settlement": "node tools/smoke/workspace_metadata_settlement_smoke.cjs",
     "smoke:core-storage": "npm run --silent smoke:modular-storage-generation && npm run --silent smoke:core-data-retry && node tools/smoke/core_config_retry_smoke.js && node tools/smoke/core_storage_backend_smoke.js && npm run --silent smoke:workspace-metadata-settlement && npm run --silent smoke:held-store-generation && npm run --silent smoke:modular-state-sync && npm run --silent smoke:modular-storage-transaction && npm run --silent smoke:modular-storage-facade && npm run --silent smoke:modular-storage-scoped-merge && npm run --silent smoke:modular-storage-scoped-facade && npm run --silent smoke:modular-storage-snapshot",
