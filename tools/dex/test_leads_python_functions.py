@@ -61,6 +61,30 @@ class LeadScope(unittest.TestCase):
 
 
 class LeadOverlapSummary(unittest.TestCase):
+    def test_review_paths_distinguish_history_unknown_from_changed_and_missing(self):
+        import json
+        from unittest.mock import patch
+        from duplicate_reviews import review_contexts
+        review = dict(sources=['a.js','b.js'], replacement='shared.js', tests=['smoke.js'],
+                      beforeCommit='a'*40, reviewedAt='b'*40,
+                      disposition='avoidable-duplication', contract='Preserve shared behavior')
+        raw = json.dumps(dict(schema='eveos.dex.duplicate-review-context.v1', reviews=[review]))
+        tracked = {'a.js','b.js','shared.js'}
+        def read(changes):
+            with patch('historical_qualification_evidence.linear_changes', return_value=changes):
+                return next(review_contexts(None, 'c'*40, tracked, raw))[0]
+        changed = read({'smoke.js', 'unrelated.js'})
+        self.assertEqual(changed['state'], 'REASSESS_CHANGED_INPUTS')
+        self.assertEqual(changed['changedBoundPaths'], ['smoke.js'])
+        self.assertEqual(changed['missingBoundPaths'], ['smoke.js'])
+        unknown = read(None)
+        self.assertEqual(unknown['state'], 'REVIEW_HISTORY_UNAVAILABLE')
+        self.assertIsNone(unknown['changedBoundPaths'])
+        self.assertEqual(unknown['missingBoundPaths'], ['smoke.js'])
+        tracked.add('smoke.js')
+        self.assertEqual(read(set())['state'], 'REVIEWED_CONSOLIDATION')
+        self.assertEqual(read({'smoke.js'})['changedBoundPaths'], ['smoke.js'])
+
     def test_visible_candidates_and_historical_repairs_are_distinct_and_scoped(self):
         from leads import overlap_summary
         rows = [dict(kind='duplicate-overlap', status='CANDIDATE', paths=['x/a.js','x/b.js']),
@@ -81,6 +105,37 @@ class LeadOverlapSummary(unittest.TestCase):
         self.assertEqual(overlap_summary(rows,evidence,'x')['historicalStates'],{'REVIEWED_CONSOLIDATION':1})
         self.assertEqual(overlap_summary([],evidence,'y/shared.js')['currentVisiblePairs'],0)
         self.assertEqual(overlap_summary([],evidence,'y/shared.js')['historicalStates'],{'REASSESS_CHANGED_INPUTS':1})
+
+    def test_historical_pending_details_are_bounded_and_not_current_leads(self):
+        from leads import overlap_summary, render
+        def review(prefix, state):
+            return dict(sources=[prefix+'/a.js',prefix+'/b.js'], replacement=prefix+'/shared.js',
+                        state=state, tests=[prefix+'/smoke.js'], contract='Preserve original behavior',
+                        reviewedAt='a'*40)
+        retained = review('stable', 'REVIEWED_CONSOLIDATION')
+        changed = review('changed', 'REASSESS_CHANGED_INPUTS')
+        changed['changedBoundPaths'] = ['changed/smoke.js']
+        unknown = review('unknown', 'REVIEW_HISTORY_UNAVAILABLE')
+        evidence = {r['replacement']: {'duplicate-remediation': {'reviews': [r]}}
+                    for r in (retained, changed, unknown)}
+        got = overlap_summary([], evidence, None, limit=1)
+        self.assertEqual(got['pendingHistoricalReviews'], [changed])
+        self.assertEqual(got['pendingHistoricalReviewOmitted'], 1)
+        self.assertEqual(got['currentVisiblePairs'], 0)
+        self.assertEqual(got['historicalConsolidationContexts'], 3)
+        report = dict(commit='a'*40, leads=[], omitted=0, reviewedCount=0, overlapSummary=got)
+        text = render(report)
+        self.assertIn('changed/smoke.js', text)
+        self.assertIn('Changed since review: changed/smoke.js', text)
+        self.assertIn('see pending historical reviews below', text)
+        self.assertIn('1 more pending historical reviews', text)
+        self.assertNotIn('stable/smoke.js', text)
+        report['overlapSummary'] = overlap_summary([], evidence, 'unknown')
+        text = render(report)
+        self.assertIn('Verify continuity before deciding', text)
+        self.assertNotIn('Recheck changed review inputs', text)
+        self.assertEqual(report['overlapSummary']['pendingHistoricalReviewOmitted'], 0)
+
 
 
 class LeadTestOrder(unittest.TestCase):

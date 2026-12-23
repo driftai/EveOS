@@ -64,6 +64,8 @@ def review_contexts(repo, commit, tracked, raw, *, rows=None, subjects=None):
         else:
             state = 'REVIEWED_CONSOLIDATION' if repair else 'REVIEWED_DISTINCT_CONTRACT'
         context = dict(review, state=state, disposition=disposition if state.startswith('REVIEWED_') else 'unresolved',
+                       changedBoundPaths=None if changed is None else sorted(bound & changed),
+                       missingBoundPaths=sorted(bound - tracked),
                        basis='RETAINED_FIXTURE_REVIEW; reviewed sources and tests only, not a fresh test or full dependency proof')
         yield context, matches, repair
 

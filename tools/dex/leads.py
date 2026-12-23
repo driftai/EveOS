@@ -253,7 +253,7 @@ def details(row, view, snap):
                 **({'writtenPythonFunctions': function_hints} if function_hints else {}))
 
 
-def overlap_summary(rows, evidence, prefix):
+def overlap_summary(rows, evidence, prefix, *, limit=5):
     """Count current visible overlap leads and historical repair contexts separately."""
     overlaps = [row for row in rows if row['kind'] == 'duplicate-overlap']
     repairs = {}
@@ -262,10 +262,14 @@ def overlap_summary(rows, evidence, prefix):
             paths = [*review['sources'], review['replacement']]
             if not prefix or any(p == prefix or p.startswith(prefix + '/') for p in paths):
                 repairs[tuple(sorted(review['sources']))] = review
+    pending = sorted((r for r in repairs.values() if not r['state'].startswith('REVIEWED_')),
+                     key=lambda r: (r['state'] != 'REASSESS_CHANGED_INPUTS', sorted(r['sources'])))
     return dict(currentVisiblePairs=len(overlaps),
                 currentStates=dict(Counter(row['status'] for row in overlaps)),
                 historicalConsolidationContexts=len(repairs),
                 historicalStates=dict(Counter(row['state'] for row in repairs.values())),
+                pendingHistoricalReviews=pending[:limit],
+                pendingHistoricalReviewOmitted=max(0, len(pending) - limit),
                 scope='Visible same-category first-party overlap candidates and separate tracked repair contexts.',
                 semanticRedundancyBurden=None)
 
@@ -282,7 +286,7 @@ def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
                 leadCounts=dict(Counter(row['kind'] for row in active)), omitted=max(0, len(active) - limit),
                 leads=[details(row, view, snap) for row in active[:limit]],
                 reviewedCount=len(reviewed), reviewed=[details(row, view, snap) for row in reviewed[:limit]],
-                **({'overlapSummary': overlap_summary(rows, evidence, prefix)}
+                **({'overlapSummary': overlap_summary(rows, evidence, prefix, limit=limit)}
                    if kind in (None, 'duplicate-overlap') else {}),
                 limitations='Bounded static candidates, not defect verdicts or an audit. '
                             'Consumer and test links are hints; no test was run.')
@@ -324,7 +328,10 @@ def render(report):
             lines.append('  No direct test lead found; check the listed paths at the same snapshot with '
                          f"dex.py impact --ref {report['commit']} --paths PATH [PATH ...].")
     if not report['leads']:
-        lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
+        if report.get('overlapSummary', {}).get('pendingHistoricalReviews'):
+            lines.append('No current candidate leads surfaced; see pending historical reviews below.')
+        else:
+            lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
     if report['omitted'] or report['reviewedCount']:
         lines.append(f"{report['omitted']} more leads | {report['reviewedCount']} previously reviewed pairs (see --json)")
     if overlap := report.get('overlapSummary'):
@@ -332,6 +339,20 @@ def render(report):
         historical = ', '.join(f'{k}={v}' for k,v in sorted(overlap['historicalStates'].items())) or 'none'
         lines.append(f"Overlap candidates: {overlap['currentVisiblePairs']} visible ({current}); "
                      f"{overlap['historicalConsolidationContexts']} historical repair contexts ({historical}). Not a health score.")
+        for review in overlap['pendingHistoricalReviews']:
+            lines.append(f"  Historical review: {review['state']} | {review['replacement']}")
+            lines.append(f"    Reviewed contract: {review['contract']}")
+            lines.append('    Prior fixtures (not rerun): ' + ', '.join(review['tests']))
+            if changed := review.get('changedBoundPaths'):
+                lines.append('    Changed since review: ' + ', '.join(changed))
+            if missing := review.get('missingBoundPaths'):
+                lines.append('    Missing now: ' + ', '.join(missing))
+            if review['state'] == 'REVIEW_HISTORY_UNAVAILABLE':
+                lines.append('    Verify continuity before deciding which fixtures need reassessment.')
+            else:
+                lines.append('    Recheck changed review inputs and affected prior fixtures.')
+        if overlap['pendingHistoricalReviewOmitted']:
+            lines.append(f"  {overlap['pendingHistoricalReviewOmitted']} more pending historical reviews.")
     return '\n'.join(lines)
 
 
