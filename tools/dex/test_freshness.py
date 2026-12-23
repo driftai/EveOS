@@ -38,6 +38,34 @@ class Freshness(unittest.TestCase):
         self.assertEqual(self.owner.role_assessment(row, [review])[0]['state'], 'REASSESS_CHANGED_INPUTS')
         self.assertEqual(self.owner.role_assessment(dict(path='other.js'), [review]), [])
 
+    def test_standalone_and_written_invocation_are_roles_not_circular_freshness(self):
+        from analyzer_evidence import references, token_index
+        from freshness_estimate import documented_invocations, estimate
+        from types import SimpleNamespace
+        path = 'tools/legacy/migration/probe.py'
+        code = 'if __name__ == "__main__":\n    print("migration")'
+        texts = {path: code}
+        row = dict(path=path, sites=2, useful=0, dead=0, observed=0, unknown=2, exact=None, evidence={})
+        def evaluate():
+            snap = SimpleNamespace(by_path={p: None for p in texts}, text=texts, referrers={})
+            reference = references(snap, token_index(snap))[path]
+            reference['entryPoint'] = True
+            reference['documentedInvocationDocuments'] = documented_invocations(snap, [path], {}).get(path, [])
+            return reference, estimate(row, reference), self.owner.role_assessment(row, [], reference)
+        initial, baseline, roles = evaluate()
+        self.assertEqual((initial['referencingFiles'], roles[0]['basis']), (0, 'standalone-entry-point'))
+        texts['assessment.md'] = 'Assessment only: probe.py remains unknown.'
+        reference, mentioned, roles = evaluate()
+        self.assertEqual((reference['documentationFiles'], mentioned['priorBasis']), (1, 'documentation-mention-only'))
+        self.assertEqual(mentioned['percent'], baseline['percent'])
+        self.assertEqual(roles[0]['basis'], 'standalone-entry-point')
+        texts['usage.md'] = 'Run ' + chr(96) + 'python -B ' + path + ' --help' + chr(96)
+        reference, invoked, roles = evaluate()
+        self.assertEqual(reference['documentedInvocationDocuments'], ['usage.md'])
+        self.assertEqual(invoked['percent'], baseline['percent'])
+        self.assertEqual(roles[0]['basis'], 'written-documentation-invocation')
+        self.assertEqual((roles[0]['state'], row['exact'], row['unknown']), ('CANDIDATE', None, 2))
+
     def test_partial_knowledge_and_observation_only(self):
         counts = self.owner.reading(100, 65, 10)
         self.assertEqual(counts['bounds'], [65, 90])

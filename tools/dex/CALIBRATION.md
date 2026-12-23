@@ -28,3 +28,22 @@ World Book integration smoke now runs the public CLI against positive, modified,
 unbound and duplicate-state-record fixtures. The repair preserves the required
 state integrity check before restore. This verifies a bounded on-demand contract,
 not the usefulness of every statement in that tool.
+
+On-demand legacy migration control at 1bcc0a60: the public path-replacement CLI
+identified three intended assets without writing in default dry-run, changed only
+those three on explicit apply, changed zero on repeat, and refused a missing
+target, all in disposable data. No current written application consumer was found.
+Its 30 statement sites remain UNKNOWN for current necessity; functioning on demand
+is not a retirement or retain verdict. The former documentation-only estimate
+rose from 20% to 40% merely because calibration named the source. Ordinary mentions
+remain context, not positive usefulness. Recognized commands retain candidate-role
+meaning: the World Portal source-cap tool is documented with a relative command in
+its INSTALL and README, which must resolve to its unique tracked owner rather than
+be treated as an arbitrary basename or automatically proven useful.
+
+The 24-path retained cohort was rechecked against 1bcc0a60 with the revised
+interpretation. All 22 unchanged historically retained labels still have MAINTAINABLE
+estimates, including the uniquely resolved World Portal command. Across the cohort,
+514 of 1,755 eligible sites were observed, but zero are proven useful or dead;
+all 1,755 remain UNKNOWN for necessity. This selected cohort does not establish
+repository-wide accuracy.

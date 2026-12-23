@@ -6,24 +6,28 @@ not a calibrated confidence):
 
 - proven useful (ran, and a smoke fails when its effect is removed): WEIGHTS['useful']
 - proven dead (directly unreachable): WEIGHTS['dead']
-- executed by a passing smoke but not proven useful: WEIGHTS['observed']
+- observed execution but not proven useful: WEIGHTS['observed']
 - no direct evidence: the file prior, from how other tracked files reference it, lowered
   for Python files by the share of top-level definitions nothing else names.
 
 The weights are calibratable priors, not measurements. Whenever a file also has a proven
 reading, the estimate's error against it is reported so the priors can be tuned.
 """
+import posixpath
 import re
+from collections import defaultdict
+from pathlib import PurePosixPath
 from classification import test_helper_candidate
 
 WEIGHTS = dict(useful=1.0, dead=0.0, observed=0.9)
-PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, compat_alias=0.6, unwired_test=0.5, documentation_only=0.4, unreferenced=0.2)
+PRIORS = dict(referenced=0.75, template=0.6, manual_tool=0.55, compat_alias=0.6, unwired_test=0.5, unreferenced=0.2)
 # Calibrated 2026-12-20 on 20 hand-labelled files: runnable tests no lane names and copy-out
 # templates were scored dead. An unwired test is alive but orphaned (Test Vitality, NEEDS_ACTION).
 TEMPLATE_MARKERS = ('.example.', '.template.', '.sample.')
 # Calibration round 2 (15 low estimates): operator tools run by hand (diagnostics, generators,
-# recovery checks) were scored dead. A standalone entry point or a documented script under
-# tools/ or scripts/ outside a legacy/ folder is a manual tool: maintainable, review by hand.
+# recovery checks) were scored dead. A written standalone entry point or scripts directory
+# outside legacy supports the existing manual-tool prior, as does a recognized written invocation.
+# Mere documentation mentions supply maintenance context, not a manual-tool prior.
 TOOL_ROOTS = ('tools/', 'scripts/')
 # Round 3 (Dots Nova wiring the 80 lane-less tests): a helper inside a test folder is not a
 # test, and a runner (run-all.mjs) or anything kept in a scripts/ folder is run by hand.
@@ -40,9 +44,38 @@ def band(percent):
             'NEEDS_ACTION' if percent >= 50 else 'RISK' if percent > 20 else 'PRACTICALLY_DEAD')
 
 
+def documented_invocations(snap, paths, manual):
+    """Written command/runner candidates, not proof that an operator uses the cell."""
+    from documentation_observations import PYTHON_COMMAND
+    from markdown_fragments import document_lines
+
+    selected, found = set(paths), defaultdict(set)
+    docs = {doc for path in selected for doc in snap.referrers.get(path, ())
+            if PurePosixPath(doc).suffix.lower() in ('.md', '.rst', '.txt')}
+    for path in selected:
+        found[path].update(lane.partition(':')[2] for lane in manual.get(path, ()))
+    # Parse each candidate document once; reuse the existing bounded Python command syntax.
+    for doc in sorted(docs):
+        for _, line in document_lines(snap.text.get(doc, '').splitlines(), command_examples=True):
+            if '<!--' in line:
+                continue
+            for span in [line.strip(), *re.findall(r'(?<![\\\x60])\x60([^\x60]+)\x60(?!\x60)', line)]:
+                if not (match := PYTHON_COMMAND.fullmatch(span)) or any(
+                        token in span for token in ('&&', '||', ';', '|', '\x00')):
+                    continue
+                literal = match['path']
+                # Nested tool guides use document-relative commands just as documented lanes do.
+                candidates = {literal, posixpath.normpath(posixpath.join(posixpath.dirname(doc), literal))}
+                targets = candidates & snap.by_path.keys()
+                if len(targets) == 1 and (path := next(iter(targets))) in selected:
+                    found[path].add(doc)
+    return {path: sorted(documents) for path, documents in found.items()}
+
+
 def prior(reference, evidence, path='', category=''):
     reference = reference or {}
     lane_state = reference.get('testRunner', {}).get('state')
+    documented = bool(reference.get('documentedInvocationDocuments'))
     if not reference.get('laneCovered') and reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0) <= 0:
         if any(marker in path.rsplit('/', 1)[-1] for marker in TEMPLATE_MARKERS):
             return PRIORS['template'], 'template'
@@ -55,19 +88,20 @@ def prior(reference, evidence, path='', category=''):
         if category == 'test-candidate' and RUNNER_NAME.match(stem) and not legacy:
             return PRIORS['manual_tool'], 'manual-runner'
         if category == 'test-candidate' and not helper:
-            basis = {'UNKNOWN': 'test-lane-unverified', 'MANUAL_ONLY': 'documented-manual-test'}.get(
+            basis = {'UNKNOWN': 'test-lane-unverified',
+                     'MANUAL_ONLY': 'documented-manual-test' if documented else 'test-lane-unverified'}.get(
                 lane_state, 'test-without-registered-lane')
             return PRIORS['unwired_test'], basis
         in_tools = path.startswith(TOOL_ROOTS) or '/scripts/' in path or '/tools/' in path
         script_dir = path.startswith('scripts/') or '/scripts/' in path
-        if in_tools and not legacy and not helper and (script_dir or reference.get('entryPoint')
-                                                       or reference.get('documentationFiles', 0)):
+        if in_tools and not legacy and not helper and (script_dir or reference.get('entryPoint') or documented):
             return PRIORS['manual_tool'], 'manual-tool'
     code_refs = reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0)
     if reference.get('laneCovered'):
         code_refs = max(code_refs, 1)
-    base = (PRIORS['referenced'] if code_refs > 0 else
-            PRIORS['documentation_only'] if reference.get('referencingFiles', 0) else PRIORS['unreferenced'])
+    # A review or usage example is not an independent consumer. Keep the existing
+    # unreferenced prior; expose the written invocation separately as a role candidate.
+    base = PRIORS['referenced'] if code_refs > 0 else PRIORS['unreferenced']
     defined, unused = evidence.get('topLevelDefinitions') or 0, evidence.get('unusedCandidateCount') or 0
     if defined and unused:
         base *= 1 - UNUSED_PENALTY * min(unused, defined) / defined
@@ -75,8 +109,8 @@ def prior(reference, evidence, path='', category=''):
         return base, 'run-by-test-lane'
     if category == 'test-candidate' and code_refs > 0 and lane_state in ('UNKNOWN', 'MANUAL_ONLY'):
         return base, 'referenced-test-lane-unverified'
-    return base, ('referenced' if code_refs > 0 else 'documentation-only' if reference.get('referencingFiles', 0)
-                  else 'unreferenced')
+    return base, ('referenced' if code_refs > 0 else 'documentation-invocation-only' if documented else
+                  'documentation-mention-only' if reference.get('documentationFiles', 0) else 'unreferenced')
 
 
 def estimate(row, reference):

@@ -172,8 +172,11 @@ unreachable, observed but unverified, unobserved unknown, or conflicting evidenc
 These disjoint counts sum to the measured denominator; observed is not freshness.
 Cell role context is separate: an explicit fallback owner in a retained duplicate
 review keeps its historical contract and continuity state (changed/missing history
-requires reassessment). A manual, template or compatibility prior is a potential
-on-demand/dormant role, not proof. Neither role nor estimate authorizes retirement.
+requires reassessment). A standalone entry point, written documentation invocation,
+manual, template or compatibility prior can indicate a potential on-demand/dormant
+role, not proof of use or need. Raw documentation mentions remain maintenance context;
+written command/runner candidates are labeled separately, not positive usefulness.
+Neither role nor estimate authorizes retirement.
 
 Directly unreachable sites are a separate negative witness. A working
 replacement, missing hit, failed control, or unused-looking statement alone
@@ -219,12 +222,14 @@ fewer sites than a focused point capture. Neither proves a negative.
 `dex.py freshness` keeps two readings per file. The proven reading (`exact`, `band`)
 needs every statement site proven useful or dead and stays UNKNOWN otherwise. The
 `estimate` is a probabilistic percentage labelled ESTIMATE: proven-useful sites weigh 1,
-proven-dead 0, sites executed by a passing smoke 0.9, and the rest take a file prior
-(0.75 when tracked code or a registered test lane names the file, 0.4 when only
-documentation does, 0.2 when nothing does; an unreferenced copy-out template such as
+proven-dead 0, observed but unverified sites 0.9, and the rest take a file prior
+(0.75 when tracked code or a registered test lane names the file, 0.2 when there
+is no code/test-lane reference; mere documentation mentions provide context,
+not an increase in the prior; an unreferenced copy-out template such as
 `*.example.*` takes 0.6, and a runnable test no registered lane names takes 0.5, which flags
-it as alive but orphaned rather than dead; an unreferenced standalone entry point or documented
-script under tools/ or scripts/, outside legacy/, is a manual tool at 0.55, as is any file in a
+it as an investigation candidate rather than proving dead code; an unreferenced standalone
+entry point or uniquely resolved written invocation under tools/ or scripts/, outside legacy/,
+supports the existing manual-tool estimate of 0.55, as does any file in a
 scripts/ folder and a test-folder runner such as run-all.mjs; a helper under helpers/, fixtures/ or
 support/ is scored as code, not as a test; a file that only imports and re-exports (a
 compatibility shim) is a compatibility alias at 0.6. Python classification uses the AST,

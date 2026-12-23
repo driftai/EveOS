@@ -231,12 +231,14 @@ def reexport_only(path, text):
 def lane_aware_references(snap, occurrences, paths):
     refs = references(snap, occurrences)
     coverage = lane_coverage(snap)
-    covered, runners, _, _ = coverage
+    covered, runners, manual, _ = coverage
     lanes = test_runner(snap, refs, coverage)
+    invocations = freshness_estimate.documented_invocations(snap, paths, manual)
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
     return {path: dict(refs[path], laneCovered=path in covered or path in runners,
                        entryPoint=bool(entry.search(snap.text.get(path, ''))),
                        reexportOnly=reexport_only(path, snap.text.get(path)),
+                       documentedInvocationDocuments=invocations.get(path, []),
                        **({'testRunner': lanes[path]} if path in lanes else {})) for path in paths}
 
 
@@ -264,7 +266,7 @@ def scope(snap, args):
     return paths
 
 
-def role_assessment(row, reviews):
+def role_assessment(row, reviews, reference=None):
     # A cell may contain a fallback alongside ordinary code. Role context is not a score.
     contexts = []
     for review in reviews:
@@ -273,9 +275,16 @@ def role_assessment(row, reviews):
             contexts.append(dict(role=role, state=review['state'], contract=review['contract'],
                                  reviewedAt=review['reviewedAt'], tests=review['tests'], basis=review['basis']))
     prior = row.get('estimate', {}).get('priorBasis')
-    if prior in ('manual-tool', 'manual-runner', 'documented-manual-test', 'template', 'compatibility-alias'):
+    reference = reference or {}
+    if documents := reference.get('documentedInvocationDocuments'):
+        contexts.append(dict(role='potential-dormant-or-on-demand', state='CANDIDATE',
+                             basis='written-documentation-invocation', documents=documents[:LIMIT]))
+    elif prior in ('manual-tool', 'manual-runner', 'documented-manual-test', 'template', 'compatibility-alias'):
         contexts.append(dict(role='potential-dormant-or-on-demand', state='CANDIDATE',
                              basis=prior))
+    elif (reference.get('entryPoint') and not reference.get('laneCovered') and
+          reference.get('referencingFiles', 0) <= reference.get('documentationFiles', 0)):
+        contexts.append(dict(role='potential-dormant-or-on-demand', state='CANDIDATE', basis='standalone-entry-point'))
     return contexts
 
 
@@ -324,7 +333,10 @@ def report(args):
     rows.sort(key=lambda row: row['path'])
     references_by_path = lane_aware_references(snap, occurrences, paths)
     for row in rows:
-        if lane := references_by_path[row['path']].get('testRunner'):
+        reference = references_by_path[row['path']]
+        row['evidence']['referenceContext'] = {key: reference[key] for key in
+            ('referencingFiles', 'documentationFiles', 'sample', 'basis', 'documentedInvocationDocuments')}
+        if lane := reference.get('testRunner'):
             row['evidence']['testRunner'] = lane
     counts = Counter(r['band'] for r in rows)
     result = dict(schema='eveos.dex.freshness.v1', advisory='ADVISORY_ONLY', commit=snap.commit, tree=snap.tree,
@@ -339,7 +351,7 @@ def report(args):
     reviews = [review for review, _, _ in review_contexts(
         snap.repo, snap.commit, snap.by_path.keys(), snap.text.get(DUPLICATE_REVIEW_DATA), subjects=set(paths))]
     for row in rows:
-        row['roleContext'] = role_assessment(row, reviews)
+        row['roleContext'] = role_assessment(row, reviews, references_by_path[row['path']])
     result['siteEvidence'] = {key: sum(r['siteEvidence'][key] for r in rows)
                               for key in ('verifiedUseful', 'directlyUnreachable', 'observedUnverified',
                                           'unobservedUnknown', 'conflicting')}

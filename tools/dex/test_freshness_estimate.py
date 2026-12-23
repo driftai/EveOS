@@ -23,7 +23,7 @@ class Estimate(unittest.TestCase):
         got = {r['path']: r['estimate'] for r in rows}
         self.assertEqual(got['used.js']['percent'], 75.0)
         self.assertEqual(got['used.js']['band'], 'MAINTAINABLE')
-        self.assertEqual(got['docs-only.js']['band'], 'RISK')
+        self.assertEqual((got['docs-only.js']['percent'], got['docs-only.js']['priorBasis']), (20.0, 'documentation-mention-only'))
         self.assertEqual(got['orphan.js']['band'], 'PRACTICALLY_DEAD')
         self.assertTrue(all(e['evidenceLevel'] == 'THIN' and e['kind'] == 'ESTIMATE' for e in got.values()))
 
@@ -37,7 +37,8 @@ class Estimate(unittest.TestCase):
                 dict(row('tests/manual.test.js', 10), category='test-candidate'),
                 dict(row('tests/referenced.test.js', 10), category='test-candidate')]
         refs = {rows[0]['path']: dict(referencingFiles=0, documentationFiles=0, testRunner=dict(state='UNKNOWN')),
-                rows[1]['path']: dict(referencingFiles=1, documentationFiles=1, testRunner=dict(state='MANUAL_ONLY')),
+                rows[1]['path']: dict(referencingFiles=1, documentationFiles=1, testRunner=dict(state='MANUAL_ONLY'),
+                                     documentedInvocationDocuments=['usage.md']),
                 rows[2]['path']: dict(referencingFiles=1, documentationFiles=0, testRunner=dict(state='UNKNOWN'))}
         estimate.annotate(rows, refs)
         self.assertEqual([(r['estimate']['percent'], r['estimate']['priorBasis']) for r in rows],
@@ -53,7 +54,7 @@ class Estimate(unittest.TestCase):
         self.assertEqual(got, [('test-without-registered-lane', 'NEEDS_ACTION'), ('template', 'MAINTAINABLE'),
                                ('unreferenced', 'PRACTICALLY_DEAD')])
 
-    def test_documented_or_runnable_tools_are_manual_but_legacy_stays_dead(self):
+    def test_written_tool_roles_do_not_infer_legacy_necessity(self):
         refs = {'tools/a/verify_backup.py': dict(referencingFiles=1, documentationFiles=1),
                 'tools/a/build.py': dict(referencingFiles=0, documentationFiles=0, entryPoint=True),
                 'tools/legacy/fix.py': dict(referencingFiles=0, documentationFiles=0, entryPoint=True),
@@ -61,8 +62,26 @@ class Estimate(unittest.TestCase):
         rows = [row(path, 10) for path in refs]
         estimate.annotate(rows, refs)
         got = [(r['estimate']['priorBasis'], r['estimate']['band']) for r in rows]
-        self.assertEqual(got, [('manual-tool', 'MAINTAINABLE'), ('manual-tool', 'MAINTAINABLE'),
+        self.assertEqual(got, [('documentation-mention-only', 'PRACTICALLY_DEAD'), ('manual-tool', 'MAINTAINABLE'),
                                ('unreferenced', 'PRACTICALLY_DEAD'), ('unreferenced', 'PRACTICALLY_DEAD')])
+
+    def test_nested_documented_command_is_a_manual_role_not_a_basename_guess(self):
+        from analyzer_evidence import references, token_index
+        path = 'tools/portal/tools/fixture-relative-cli.py'
+        doc = 'tools/portal/README.txt'
+        texts = {path: 'print("line cap")', doc: '  python tools/fixture-relative-cli.py'}
+        def invocation():
+            snap = SimpleNamespace(by_path={p: None for p in texts}, text=texts, referrers={})
+            refs = references(snap, token_index(snap))[path]
+            refs['documentedInvocationDocuments'] = estimate.documented_invocations(snap, [path], {}).get(path, [])
+            return refs
+        ref = invocation()
+        self.assertEqual(ref['documentedInvocationDocuments'], [doc])
+        self.assertEqual(estimate.prior(ref, {}, path), (0.55, 'manual-tool'))
+        texts['tools/fixture-relative-cli.py'] = 'print("another owner")'
+        ref = invocation()
+        self.assertEqual(ref['documentedInvocationDocuments'], [])
+        self.assertEqual(estimate.prior(ref, {}, path), (0.2, 'documentation-mention-only'))
 
     def test_helpers_runners_and_script_folders_are_classified_by_role(self):
         none = dict(referencingFiles=0, documentationFiles=0)
