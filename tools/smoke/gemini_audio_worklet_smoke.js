@@ -15,23 +15,67 @@
  *   - the file path is still tried when data: fails, so http:// keeps working and an environment
  *     without the inline source is not left with nothing.
  *
- * Runs the real module against a fake AudioContext; no audio device and no Gemini session.
+ * Runs both real processors in an isolated VM for common PCM behavior, and
+ * the real initializer against a fake AudioContext. No audio device or Gemini session.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const INIT = path.join(ROOT, 'js', 'modules', 'gemini', 'agentic', 'audio_proc',
     'context_mgmt', 'initialization_modules', 'audioWorkletInitializer.js');
+const INLINE_PROCESSOR = path.join(ROOT, 'js/modules/gemini/agentic/audio_proc/context_mgmt/audioWorkletProcessor.js');
+const PATH_PROCESSOR = path.join(ROOT, 'js/modules/gemini/client/pcm-processor.js');
 const fileUrl = (target) => 'file:///' + target.split(path.sep).join('/');
 
 function assert(condition, message) {
     if (!condition) throw new Error('ASSERT FAILED: ' + message);
 }
 
+// Check only the common public PCM contract, not the distinct rebuffer policies.
+function verifyProcessor(source, label) {
+    let processorType;
+    let registrations = 0;
+    vm.runInNewContext(source, {
+        Float32Array,
+        AudioWorkletProcessor: class { constructor() { this.port = {}; } },
+        registerProcessor(name, type) {
+            assert(name === 'simple-audio-processor', label + ' should register the requested processor');
+            registrations++;
+            processorType = type;
+        }
+    });
+    assert(registrations === 1 && typeof processorType === 'function', label + ' should register exactly one processor');
+    const processor = new processorType();
+    const first = Float32Array.from({ length: 2400 }, (_, i) => (i % 64 + 1) / 128);
+    const second = Float32Array.from({ length: 2400 }, (_, i) => -(i % 64 + 1) / 128);
+    for (const data of [first, second]) processor.port.onmessage({ data: { type: 'audio', data } });
+    const expected = [...first, ...second];
+    for (let offset = 0; offset < expected.length; offset += 128) {
+        const channel = new Float32Array(128);
+        assert(processor.process([], [[channel]], {}) === true, label + ' should keep processing');
+        assert(channel.every((sample, i) => sample === (expected[offset + i] ?? 0)),
+            label + ' should emit all PCM samples in arrival order');
+    }
+    processor.port.onmessage({ data: { type: 'audio', data: new Float32Array(4800).fill(0.25) } });
+    processor.port.onmessage({ data: { command: 'stop' } });
+    const stopped = new Float32Array(128);
+    assert(processor.process([], [[stopped]], {}) === true && stopped.every(sample => sample === 0),
+        label + ' should clear queued samples on stop');
+}
+
+function verifyRealProcessors() {
+    const scope = { window: {} };
+    vm.runInNewContext(fs.readFileSync(INLINE_PROCESSOR, 'utf8'), scope);
+    verifyProcessor(scope.window.AudioWorkletCode.getProcessorCode(), 'inline processor');
+    verifyProcessor(fs.readFileSync(PATH_PROCESSOR, 'utf8'), 'standalone processor');
+}
+
 async function main() {
+    verifyRealProcessors();
     const fixture = path.join(os.tmpdir(), `gem-worklet-${process.pid}.html`);
     fs.writeFileSync(fixture, `<!doctype html><meta charset="utf-8"><body>
         <script>window.__errors=[];addEventListener('error',e=>window.__errors.push(e.message));</script>
