@@ -36,7 +36,7 @@ function assert(condition, message) {
 }
 
 // Check only the common public PCM contract, not the distinct rebuffer policies.
-function verifyProcessor(source, label) {
+function verifyProcessor(source, label, filename) {
     let processorType;
     let registrations = 0;
     vm.runInNewContext(source, {
@@ -47,7 +47,7 @@ function verifyProcessor(source, label) {
             registrations++;
             processorType = type;
         }
-    });
+    }, filename ? { filename } : undefined);
     assert(registrations === 1 && typeof processorType === 'function', label + ' should register exactly one processor');
     const processor = new processorType();
     const first = Float32Array.from({ length: 2400 }, (_, i) => (i % 64 + 1) / 128);
@@ -69,9 +69,11 @@ function verifyProcessor(source, label) {
 
 function verifyRealProcessors() {
     const scope = { window: {} };
-    vm.runInNewContext(fs.readFileSync(INLINE_PROCESSOR, 'utf8'), scope);
+    vm.runInNewContext(fs.readFileSync(INLINE_PROCESSOR, 'utf8'), scope, { filename: INLINE_PROCESSOR });
+    // Extracted template code has no direct file offsets; do not claim those
+    // VM ranges belong to the enclosing cell.
     verifyProcessor(scope.window.AudioWorkletCode.getProcessorCode(), 'inline processor');
-    verifyProcessor(fs.readFileSync(PATH_PROCESSOR, 'utf8'), 'standalone processor');
+    verifyProcessor(fs.readFileSync(PATH_PROCESSOR, 'utf8'), 'standalone processor', PATH_PROCESSOR);
 }
 
 async function main() {
