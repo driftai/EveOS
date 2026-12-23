@@ -14,6 +14,7 @@ from flow_evidence import python_sites
 from freshness_effects import verified_effects
 import freshness_estimate
 import execution_observations, freshness_share
+from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
 from analyzer_lanes import lane_coverage, test_runner
 from js_measurement import EXTENSIONS, verified_flow_parser
 from qualification_capture import CATALOG, observation_paths
@@ -56,8 +57,14 @@ def combine(measured, runtime):
     require(all(1 <= n <= measured['sites'] for n in hits), 'Observation outside measured population')
     conflicts = hits & dead
     useful = (hits & runtime.get('effects', {}).keys()) - conflicts
-    return dict(reading(measured['sites'], len(useful), len(dead - conflicts)),
-                observed=len(hits), conflicts=sorted(conflicts))
+    unreachable = dead - conflicts
+    observed_only = hits - useful - conflicts
+    unobserved = measured['sites'] - len(useful | unreachable | observed_only | conflicts)
+    return dict(reading(measured['sites'], len(useful), len(unreachable)),
+                observed=len(hits), conflicts=sorted(conflicts),
+                siteEvidence=dict(verifiedUseful=len(useful), directlyUnreachable=len(unreachable),
+                                  observedUnverified=len(observed_only), unobservedUnknown=unobserved,
+                                  conflicting=len(conflicts)))
 
 
 def collect_effects(snap, measured, runtime):
@@ -240,6 +247,21 @@ def scope(snap, args):
     return paths
 
 
+def role_assessment(row, reviews):
+    # A cell may contain a fallback alongside ordinary code. Role context is not a score.
+    contexts = []
+    for review in reviews:
+        role = review.get('roles', {}).get(row['path'])
+        if role:
+            contexts.append(dict(role=role, state=review['state'], contract=review['contract'],
+                                 reviewedAt=review['reviewedAt'], tests=review['tests'], basis=review['basis']))
+    prior = row.get('estimate', {}).get('priorBasis')
+    if prior in ('manual-tool', 'manual-runner', 'template', 'compatibility-alias'):
+        contexts.append(dict(role='potential-dormant-or-on-demand', state='CANDIDATE',
+                             basis=prior))
+    return contexts
+
+
 def report(args):
     snap = Snapshot(args.repo, args.ref)
     paths = scope(snap, args)
@@ -279,6 +301,13 @@ def report(args):
                   cellsObserved=sum(bool(r['observed']) for r in rows),
                   cellsWithBounds=sum(bool(r['sites']) for r in rows),
                   estimate=freshness_estimate.annotate(rows, lane_aware_references(snap, occurrences, paths)), sharedObservations=shared)
+    reviews = [review for review, _, _ in review_contexts(
+        snap.repo, snap.commit, snap.by_path.keys(), snap.text.get(DUPLICATE_REVIEW_DATA), subjects=set(paths))]
+    for row in rows:
+        row['roleContext'] = role_assessment(row, reviews)
+    result['siteEvidence'] = {key: sum(r['siteEvidence'][key] for r in rows)
+                              for key in ('verifiedUseful', 'directlyUnreachable', 'observedUnverified',
+                                          'unobservedUnknown', 'conflicting')}
     if args.export_observations:
         result['exported'] = freshness_share.export(args.export_observations, snap.commit, runtime,
                                                     {p: snap.by_path[p].oid for p in paths})
@@ -332,6 +361,10 @@ def cli(args):
     totals = result['totals']
     print('Statement sites:', ' '.join(f'{key}={totals[key]}'
                                       for key in ('sites', 'useful', 'dead', 'unknown', 'observed')))
+    print('Evidence partition:', ' '.join(f'{key}={value}' for key, value in result['siteEvidence'].items()))
+    for row in result.get('rows', []):
+        for role in row['roleContext']:
+            print('Role context:', row['path'], role['role'], role['state'])
     print(f"Files measured: {result['cellsWithBounds']}/{result['files']}; observed execution is not a usefulness verdict.")
     if totals['sites'] and totals['unknown'] == totals['sites']:
         print('No statement usefulness or dead-code verdict established in this scope.')

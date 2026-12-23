@@ -17,6 +17,27 @@ class Freshness(unittest.TestCase):
         self.owner = cli_extensions.register(parser.add_subparsers(dest='command'))['freshness']
         self.parse = lambda *args: parser.parse_args(['freshness', *args])
 
+    def test_statement_evidence_partition_distinguishes_unobserved_and_conflicting(self):
+        measured = dict(sites=5, units=[dict(ordinal=i, observation=(
+            'DIRECTLY_UNREACHABLE' if i in (2, 3) else 'UNRESOLVED')) for i in range(1, 6)])
+        row = self.owner.combine(measured, dict(hits={1, 2, 4}, effects={1: {}}))
+        self.assertEqual(row['siteEvidence'], dict(verifiedUseful=1, directlyUnreachable=1,
+                                                 observedUnverified=1, unobservedUnknown=1, conflicting=1))
+        self.assertEqual(row['unknown'], 3)
+
+    def test_role_context_keeps_fallback_review_and_manual_lead_separate(self):
+        row = dict(path='graph.js', estimate=dict(priorBasis='manual-tool'))
+        review = dict(roles={'graph.js': 'contains-fallback'}, state='REVIEWED_DISTINCT_CONTRACT',
+                      contract='Recover when projection is unavailable.', reviewedAt='commit',
+                      tests=['smoke.js'], basis='historical fixture only')
+        roles = self.owner.role_assessment(row, [review])
+        self.assertEqual([(r['role'], r['state']) for r in roles],
+                         [('contains-fallback', 'REVIEWED_DISTINCT_CONTRACT'),
+                          ('potential-dormant-or-on-demand', 'CANDIDATE')])
+        review['state'] = 'REASSESS_CHANGED_INPUTS'
+        self.assertEqual(self.owner.role_assessment(row, [review])[0]['state'], 'REASSESS_CHANGED_INPUTS')
+        self.assertEqual(self.owner.role_assessment(dict(path='other.js'), [review]), [])
+
     def test_partial_knowledge_and_observation_only(self):
         counts = self.owner.reading(100, 65, 10)
         self.assertEqual(counts['bounds'], [65, 90])

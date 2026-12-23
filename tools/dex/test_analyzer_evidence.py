@@ -111,7 +111,8 @@ class AnalyzerEvidence(unittest.TestCase):
     def test_duplicate_review_is_symmetric_advisory_and_reopens_after_changes(self):
         review = dict(sources=['dup_a.js', 'dup_b.js'], tests=['tests/a.test.js'],
                       disposition='intentional-redundancy', reviewedAt=self.commit,
-                      contract='Keep the scoped result when the primary is unavailable.')
+                      contract='Keep the scoped result when the primary is unavailable.',
+                      roles={'dup_b.js': 'contains-fallback'})
 
         def read(path='dup_a.js', ref='HEAD'):
             _, rows = analyzers.measure(self.repo, ref, paths={path})
@@ -124,6 +125,7 @@ class AnalyzerEvidence(unittest.TestCase):
             data = read(path)
             self.assertEqual(data['duplicatedLines'], baseline['duplicatedLines'])
             self.assertEqual(data['peers'][0]['review']['disposition'], 'intentional-redundancy')
+            self.assertEqual(data['peers'][0]['review']['roles'], {'dup_b.js': 'contains-fallback'})
 
         (self.repo/'README.md').write_text('Unrelated documentation.')
         self.commit_review_fixture()

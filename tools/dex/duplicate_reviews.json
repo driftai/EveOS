@@ -10,6 +10,9 @@
       "tests": [
         "tools/smoke/constellation_nexus_projection_smoke.js"
       ],
+      "roles": {
+        "js/modules/features/constellation-map/constellation-map.graph.js": "contains-fallback"
+      },
       "reviewedAt": "3e51588291926a05525b477e4f19f39d423148eb",
       "contract": "On Nexus projection rejection or a synchronous failure after partial rendering, rebuild the selected folder and its nested bookmarks from raw data, without projected nodes or the outside root bookmark."
     },

@@ -35,6 +35,10 @@ def review_contexts(repo, commit, tracked, raw, *, rows=None, subjects=None):
             require(isinstance(review['beforeCommit'], str)
                     and re.fullmatch(r'[a-f0-9]{40}', review['beforeCommit']) and review['beforeCommit'] != origin,
                     'A consolidation must name its exact before snapshot')
+        roles = review.get('roles', {})
+        require(isinstance(roles, dict) and (not roles or not repair)
+                and set(roles) <= set(sources) and all(role == 'contains-fallback' for role in roles.values()),
+                'Invalid retained role context')
         bound = set(sources + tests + extra)
         pair = frozenset(sources)
         require(all(isinstance(path, str) for path in bound) and len(pair) == 2 and pair not in seen,

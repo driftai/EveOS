@@ -142,6 +142,14 @@ summary counts it as a verified effect.
 The effects report distinguishes a verified behavioral contribution from a
 statement whose omission breaks the tested behavior. The latter is necessity
 for that bounded contract, not proof that all callers need the implementation.
+JSON and summary output partition every measured site into verified useful, directly
+unreachable, observed but unverified, unobserved unknown, or conflicting evidence.
+These disjoint counts sum to the measured denominator; observed is not freshness.
+Cell role context is separate: an explicit fallback owner in a retained duplicate
+review keeps its historical contract and continuity state (changed/missing history
+requires reassessment). A manual, template or compatibility prior is a potential
+on-demand/dormant role, not proof. Neither role nor estimate authorizes retirement.
+
 Directly unreachable sites are a separate negative witness. A working
 replacement, missing hit, failed control, or unused-looking statement alone
 does not support a retirement or an exact freshness percentage.
