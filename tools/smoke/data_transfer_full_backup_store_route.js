@@ -11,6 +11,9 @@ function readModule(relativePath) {
 function createContext() {
     const metrics = {
         syncCalls: 0,
+        initialSyncCompleted: false,
+        initialSyncForce: null,
+        syncAtBackup: null,
         backupCalls: [],
         folderFallbackCalls: 0,
         toasts: [],
@@ -77,11 +80,17 @@ function createContext() {
                 ModularSync: {
                     async getStoreOperationMode() { return 'legacy'; },
                     async prepareRestoreGenerationGuard() { return async () => ({ ok: true }); },
-                    async syncNow() {
+                    async syncNow(force) {
                         metrics.syncCalls += 1;
+                        if (metrics.syncCalls === 1) {
+                            metrics.initialSyncForce = force;
+                            await Promise.resolve();
+                            metrics.initialSyncCompleted = true;
+                        }
                         return { ok: true };
                     },
                     async backupLayer(options) {
+                        metrics.syncAtBackup = { completed: metrics.initialSyncCompleted, force: metrics.initialSyncForce };
                         metrics.backupCalls.push({ ...(options || {}) });
                         return {
                             ok: true,
@@ -367,6 +376,9 @@ async function main() {
     }
     if (metrics.backupCalls.length !== 1) {
         throw new Error(`Expected one store backup call, saw ${metrics.backupCalls.length}`);
+    }
+    if (!metrics.syncAtBackup?.completed || metrics.syncAtBackup.force !== true) {
+        throw new Error('Store backup must await a completed forced sync before writing the backup');
     }
     if (metrics.backupCalls[0].layer !== 'store') {
         throw new Error(`Expected store-layer backup, saw ${JSON.stringify(metrics.backupCalls[0])}`);
