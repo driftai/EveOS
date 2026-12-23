@@ -5,7 +5,7 @@ const {
 } = require('./constellation_scope_browser_smoke.shared');
 const { runConstellationSetup } = require('./constellation_scope_browser_smoke.setup');
 const { runConstellationControls } = require('./constellation_scope_browser_smoke.controls');
-const { runConstellationUnidex } = require('./constellation_scope_browser_smoke.unidex');
+const { runConstellationUnidex } = require('./constellation_scope_browser_smoke.unidex.shared');
 const { assertFxStartupSwitching } = require('./helpers/constellation-fx-startup.cjs');
 
 async function main() {
