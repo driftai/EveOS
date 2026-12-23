@@ -20,6 +20,7 @@ class CheckReuse(unittest.TestCase):
         git(root, 'config', 'user.name', 'Fixture')
         git(root, 'config', 'user.email', 'fixture@example.invalid')
         (root / 'lib.py').write_text('def double(x):\n    return 2 * x\n')
+        (root / '.gitignore').write_text('/data/runtime/\n__pycache__/\n')
         (root / 'fixture.txt').write_text('21\n')
         (root / 'other.py').write_text('UNRELATED = 1\n')
         (root / 'check.py').write_text('import lib\nvalue = int(open("fixture.txt").read())\n'
@@ -42,7 +43,7 @@ class CheckReuse(unittest.TestCase):
         rows = {f'case{i}': dict(files=['fixture.txt'], reads=[], outcome='pass') for i in range(8)}
         original = check_reuse.blob
         with patch.object(check_reuse, 'blob', wraps=original) as hashes:
-            check_reuse.record_cases(root, argv, rows)
+            check_reuse.record_cases(root, argv, rows, source_stable=True)
             self.assertEqual(sum(call.args[1] == 'fixture.txt' for call in hashes.call_args_list), 1)
         with patch.object(check_reuse, 'blob', wraps=original) as hashes:
             self.assertEqual(len(check_reuse.case_carry(root, argv)), 8)
@@ -100,6 +101,83 @@ class CheckReuse(unittest.TestCase):
         code, out = self.run_check(root)
         self.assertNotEqual(code, 0, 'a changed fixture must rerun the check and expose the failure')
         self.assertIn('changed: fixture.txt', out)
+
+    def test_pass_cannot_carry_if_check_changes_a_tracked_input_during_run(self):
+        root = self.repo()
+        self.script(root, 'from pathlib import Path\nimport lib\nassert lib.double(21) == 42\n'
+                          'Path("lib.py").write_text("def double(x):\\n    return x\\n")\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 0)
+        self.assertNotIn('DEX_REUSED', out)
+        code, out = self.run_check(root)
+        self.assertNotEqual(code, 0, 'the next check must see the changed input and fail')
+        self.assertNotIn('DEX_REUSED', out)
+
+    def test_visible_source_creation_deletion_and_index_changes_do_not_carry(self):
+        import check_reuse
+        for name, body in (
+                ('create', 'Path("generated.py").write_text("VALUE=1")'),
+                ('delete', 'Path("other.py").unlink()'),
+                ('index', 'subprocess.run(["git","add","other.py"], check=True)')):
+            with self.subTest(name=name):
+                root = self.repo()
+                self.script(root, 'from pathlib import Path\nimport subprocess\n' + body + '\n')
+                if name == 'index':
+                    (root / 'other.py').write_text('UNRELATED = 2\n')
+                code, out = self.run_check(root)
+                self.assertEqual(code, 0, out)
+                self.assertIn('not recorded: source changed or witness unavailable', out)
+                self.assertFalse(check_reuse.entry(root, [sys.executable, 'check.py'])['sourceStable'])
+
+    def test_unavailable_witness_preserves_exit_and_withholds_observations(self):
+        import argparse, contextlib, io
+        from unittest.mock import patch
+        import check_reuse, execution_observations
+        root = self.repo()
+        args = argparse.Namespace(repo=str(root), argv=[sys.executable, 'check.py'], reuse=True, flow_parser=None)
+        with patch.object(check_reuse, 'source_witness', return_value=None), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                execution_observations.cli(args)
+        self.assertEqual(error.exception.code, 0)
+        self.assertFalse(check_reuse.entry(root, args.argv)['sourceStable'])
+        self.assertEqual(execution_observations.load(root)['blobs'], {})
+        self.assertEqual(check_reuse.case_carry(root, args.argv), [])
+
+    def test_ignored_runtime_output_preserves_stable_reuse(self):
+        root = self.repo()
+        self.script(root, 'from pathlib import Path\np=Path("data/runtime/scratch")\np.parent.mkdir(parents=True, exist_ok=True)\np.write_text("scratch")\n')
+        self.assertEqual(self.run_check(root)[0], 0)
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+
+    def test_unstable_unittest_does_not_create_case_carry(self):
+        import check_reuse, execution_observations
+        root = self.repo()
+        self.script(root, 'import unittest, lib\nfrom pathlib import Path\n'
+                          'class C(unittest.TestCase):\n'
+                          '    def test_input(self):\n        self.assertEqual(lib.double(21), 42)\n'
+                          '        Path("lib.py").write_text("def double(x):\\n    return x\\n")\n'
+                          'unittest.main()\n')
+        self.assertEqual(self.run_check(root)[0], 0)
+        self.assertEqual(check_reuse.case_carry(root, [sys.executable, 'check.py']), [])
+        self.assertEqual(execution_observations.load(root)['blobs'], {})
+        self.assertEqual(self.run_check(root)[0], 1)
+
+    def test_verify_gate_wrapper_does_not_retain_unstable_pass(self):
+        from unittest.mock import patch
+        from tools.qualification import eveos_dex_gate_passes as passes
+        root = self.repo()
+        spec = {'label': 'fixture', 'argv': ['node', 'synthetic.js']}
+        def runner(*args, **kwargs):
+            path = root / 'fixture.txt'
+            if path.read_text().strip() == '21':
+                path.write_text('22\n')
+                return dict(status='PASS', exitCode=0)
+            return dict(status='FAIL', exitCode=1)
+        with patch.object(passes, 'ROOT', root):
+            result = passes.run(runner, spec, None)
+            self.assertEqual(result['status'], 'PASS')
+            self.assertIn('no reusable pass', result['cacheDecision'])
+            self.assertEqual(passes.run(runner, spec, None)['status'], 'FAIL')
 
     def test_changed_code_reports_unchanged_share(self):
         root = self.repo()

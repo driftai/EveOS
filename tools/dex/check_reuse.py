@@ -3,7 +3,7 @@
 Every `dex observe` run records the check's footprint: each repository file it executed or read
 (Node and Python code, page scripts, fixtures, HTML, config), keyed by content hash, plus the npm
 script bodies it ran through and the runtime versions. With `--reuse`, a check whose last result
-was a pass and whose footprint is byte-for-byte unchanged is not run again; its pass carries.
+was a source-stable pass and whose footprint is byte-for-byte unchanged is not run again; its pass carries.
 Anything changed reruns the whole check, and the report says how much of its footprint was the
 same. Failures never carry. Carried passes never expire; DEX_FULL=1 runs everything for a full
 recheck and refreshes every footprint. Files outside the repository and network services are not
@@ -90,6 +90,27 @@ def context(root, argv, dex=False, case=False):
     return found
 
 
+def source_witness(root):
+    """Reuse the native Git/worktree witness for observation stability, not qualification."""
+    root = Path(root).resolve()
+    folder = str(Path(__file__).resolve().parents[1] / 'qualification')
+    sys.path.insert(0, folder)
+    try:
+        from eveos_qualification_manifest import source_fingerprint, validate_manifest
+        manifest = root / 'tools/qualification/eveos_qualification_manifest.v3.json'
+        if manifest.is_file():
+            validated = validate_manifest(json.loads(manifest.read_bytes()),
+                                          json.loads((root / 'package.json').read_bytes()))
+        else:
+            # A disposable repo has no qualification identity. Nulls are not evidence.
+            validated = dict(manifestIdentity=None, coverageGraphIdentity=None)
+        return source_fingerprint(validated, root=root)[0]
+    except Exception:
+        return None  # An unavailable witness is never a reusable pass.
+    finally:
+        sys.path.pop(0)
+
+
 def load(root):
     # A concurrent Windows reader can deny the atomic replacement of this file.
     with _WRITE_LOCK:
@@ -107,6 +128,8 @@ def decide(root, argv):
     entry = load(root)['checks'].get(' '.join(argv))
     if not entry:
         return False, 0.0, ['no earlier run']
+    if entry.get('sourceStable') is not True:
+        return False, 0.0, ['source stability not established']
     weights = entry['files']
     if not weights:
         return False, 0.0, ['no observed inputs']
@@ -145,14 +168,26 @@ def entry(root, argv):
     return load(root)['checks'].get(' '.join(argv))
 
 
-def record(root, argv, code, weights, **extra):
+def record(root, argv, code, weights, *, source_stable=False, **extra):
     """Store the footprint from what this run executed and read; weights = {path: hit count}."""
     files = {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
              if relevant(p) and (b := blob(root, p))}
-    row = dict(exit=code, at=int(time.time()), files=files,
+    row = dict(exit=code, at=int(time.time()), files=files, sourceStable=source_stable,
                context=context(root, argv, touches_dex(files)), **extra)
     update_checks(root, {' '.join(argv): row})
     return len(files)
+
+
+def mark_unstable(root, argv, code):
+    """Retain historical footprints but disable reuse after an unsealed actual execution."""
+    key = ' '.join(argv)
+    with _WRITE_LOCK:
+        existing = load(root)['checks']
+        rows = {name: dict(row, sourceStable=False) for name, row in existing.items()
+                if name == key or name.startswith(key + ' :: ')}
+        rows.setdefault(key, dict(exit=code, files={}, context={}, at=int(time.time())))
+        rows[key].update(sourceStable=False, lastUnstableExit=code)
+        update_checks(root, rows)
 
 
 def update_checks(root, rows):
@@ -187,7 +222,7 @@ def case_carry(root, argv):
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for key, entry in load(root)['checks'].items():
-        if not key.startswith(prefix) or entry['exit'] != 0:
+        if not key.startswith(prefix) or entry['exit'] != 0 or entry.get('sourceStable') is not True:
             continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
@@ -199,7 +234,7 @@ def case_carry(root, argv):
     return carried
 
 
-def record_cases(root, argv, rows):
+def record_cases(root, argv, rows, *, source_stable=False):
     """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
     session = rows.pop('', {})
     fixtures = {}  # setUpClass/tearDownClass inputs, by class.
@@ -218,7 +253,7 @@ def record_cases(root, argv, rows):
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
                  if relevant(p) and (b := cached_blob(root, p, cache))}
         updates[' '.join(argv) + ' :: ' + case] = dict(
-            exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()),
+            exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), sourceStable=source_stable,
             context=dex if touches_dex(files) else plain, files=files)
     update_checks(root, updates)
     return len(rows)

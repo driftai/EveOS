@@ -16,6 +16,7 @@ class ExecutionObservations(unittest.TestCase):
         git(root, 'init', '-q')
         git(root, 'config', 'user.name', 'Fixture')
         git(root, 'config', 'user.email', 'fixture@example.invalid')
+        (root / '.gitignore').write_text('/data/runtime/\n__pycache__/\n')
         (root / 'lib.py').write_text('def used():\n    return 1\n\n\ndef unused():\n    return 2\n\n\nused()\n')
         (root / 'check.py').write_text('import lib\nassert lib.used() == 1\nraise SystemExit(3)\n')
         git(root, 'add', '.')

@@ -302,20 +302,28 @@ def cli(args):
         print(f"DEX_RERUN {label}: {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
-    carried = check_reuse.case_carry(root, args.argv) if reuse else []
+    witness = check_reuse.source_witness(root)
+    carried = check_reuse.case_carry(root, args.argv) if reuse and witness is not None else []
     began = time.monotonic()
     code, py, js = run(root, args.argv, carried)
     seconds = round(time.monotonic() - began, 1)
+    if witness is None or check_reuse.source_witness(root) != witness:
+        try:
+            check_reuse.mark_unstable(root, args.argv, code)
+        except Exception as error:
+            print(f'DEX_OBSERVE could not invalidate prior footprint: {type(error).__name__}', file=sys.stderr)
+        print(f'DEX_OBSERVE exit={code} not recorded: source changed or witness unavailable')
+        sys.exit(code)
     try:
         weights = footprint_weights(py, js, run.reads)
         for path in check_reuse.case_paths(root, args.argv, carried):  # A carried case still depends on these.
             weights.setdefault(path, 1)
-        check_reuse.record(root, args.argv, code, weights, seconds=seconds)
+        check_reuse.record(root, args.argv, code, weights, source_stable=True, seconds=seconds)
         if run.cases:
             # Directory scans, Git listings and network activity may occur outside a case hook.
             shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
             shared['reads'] += [p for p in run.reads if p == 'git:' or p.startswith(('dir:', 'net:'))]
-            check_reuse.record_cases(root, args.argv, dict(run.cases))
+            check_reuse.record_cases(root, args.argv, dict(run.cases), source_stable=True)
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:
         print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)

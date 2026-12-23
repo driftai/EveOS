@@ -268,6 +268,12 @@ Every smoke profile script runs as `dex observe --reuse -- npm run --silent <scr
 Node, Python and the lockfile) is kept in `data/runtime/dex-observations/footprints.json`. If its last
 result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`); otherwise the whole
 script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
+Actual executions bind the existing native Git/index/visible-source witness before and after.
+Changed or unavailable source witnesses keep the check’s real exit code but retain no
+new reusable pass, individual case results or source observations. Old footprints lacking
+a stability witness refresh on next use. Carried checks need no new witness; ignored
+runtime outputs do not change the source witness. Matching endpoints do not prove that
+a transient edit was never reverted during execution.
 Failures never carry. Carried passes never expire: `DEX_FULL=1` is the deliberate full recheck and
 refreshes every footprint. Empty footprints never carry; observed outside network access forces reruns.
 On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.

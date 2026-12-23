@@ -36,14 +36,22 @@ def run(runner, spec, evidence, **options):
                 'evidenceDisposition': 'REUSED_PASS', 'cacheDecision': 'DEX footprint unchanged',
                 'log': prior.get('log'), 'previousSeconds': prior.get('seconds', 0),
                 'evidenceCheckSeconds': round(time.monotonic() - started, 4)}
+    witness = check_reuse.source_witness(root)
     work, extra = observe.observation_env(root)
     result = runner({**spec, 'observeEnvironment': extra}, evidence, **options)
     try:
         if result.get('status') in ('PASS', 'FAIL'):
+            code = 0 if result['status'] == 'PASS' else 1
+            if witness is None or check_reuse.source_witness(root) != witness:
+                result['cacheDecision'] = 'DEX source changed or witness unavailable; no reusable pass'
+                try:
+                    check_reuse.mark_unstable(root, argv, code)
+                except Exception as error:
+                    result['cacheDecision'] += f'; prior cache invalidation failed ({type(error).__name__})'
+                return result
             py, js, read = observe.collect(root, work)
-            check_reuse.record(root, argv, 0 if result['status'] == 'PASS' else 1,
-                               observe.footprint_weights(py, js, read),
-                               log=result.get('log'), seconds=result.get('seconds', 0))
+            check_reuse.record(root, argv, code, observe.footprint_weights(py, js, read),
+                               source_stable=True, log=result.get('log'), seconds=result.get('seconds', 0))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result['cacheDecision'] = f"DEX footprint {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"
