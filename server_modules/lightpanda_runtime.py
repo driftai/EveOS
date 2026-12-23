@@ -235,7 +235,23 @@ def _cookies_base64_for_target(target_url):
     cookies = _cookies_for_target(target_url)
     if not cookies:
         return ""
-    return base64.b64encode(json.dumps(cookies).encode("utf-8")).decode("ascii")
+    renderer_cookies = []
+    for cookie in cookies:
+        domain, path = cookie.get("domain"), cookie.get("path")
+        # Playwright accepts a URL OR an explicit domain/path pair. Keep the
+        # normalized pair and attributes, but do not broaden incomplete scopes.
+        valid_domain = isinstance(domain, str) and all(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+            for label in domain.removeprefix(".").split(".")
+        )
+        valid_path = isinstance(path, str) and path.startswith("/") and not any(
+            ord(char) < 32 or ord(char) == 127 for char in path
+        )
+        if valid_domain and valid_path:
+            renderer_cookies.append({key: value for key, value in cookie.items() if key != "url"})
+        else:
+            renderer_cookies.append(cookie)
+    return base64.b64encode(json.dumps(renderer_cookies).encode("utf-8")).decode("ascii")
 
 def _cookie_dict_for_requests(target_url):
     cookies = _cookies_for_target(target_url)
