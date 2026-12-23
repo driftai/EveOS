@@ -21,7 +21,7 @@ A file with unstaged edits is never restaged; it is reported instead.
 Refreshing a hash is not requalification. A pin file whose pins vouch for reviewed behavior
 (EVIDENCE: *_evidence, *_observations, *_audit, review policy, qualification manifest) is
 refreshed automatically only when every DEX test that imports it passes on the refreshed pins;
-otherwise the refresh is undone and the pin is reported for an agent to requalify. Recorded
+otherwise the automatic staged chain is rolled back to its exact prior index and working bytes. Recorded
 qualification runs stay bound to their own commit and tree, so a refresh never revives one.
 Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
 the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
@@ -50,7 +50,10 @@ def revision_bytes(root, rev, path):
     """Bytes of path at rev; rev ':' is the index and None the working tree."""
     try:
         if rev is None:
-            return (Path(root) / path).read_bytes()
+            raw = (Path(root) / path).read_bytes()
+            # Verify Git's clean-filter result before using working-tree bytes as a pin.
+            oid = git(root, 'hash-object', '--path='+path, '--stdin', data=raw).decode().strip()
+            return next((data for data in (raw, raw.replace(b'\r\n', b'\n')) if blob_id(data)==oid), None)
         return git(root, 'show', f'{rev}:{path}' if rev != ':' else f':{path}')
     except (subprocess.CalledProcessError, OSError):
         return None
@@ -70,15 +73,19 @@ def changed_paths(root, old, new):
     return [p for p in git(root, *args).decode().splitlines() if p]
 
 
+def pin_pair(path, before, after):
+    if before is None or after is None or before == after:
+        return {}
+    return {blob_id(before): (path, blob_id(after)),
+            hashlib.sha256(before).hexdigest(): (path, hashlib.sha256(after).hexdigest())}
+
+
 def pin_changes(root, old, new):
     """Map each previous blob/SHA-256 literal to (path, replacement)."""
     mapping = {}
     for path in changed_paths(root, old, new):
         before, after = revision_bytes(root, old, path), revision_bytes(root, new, path)
-        if before is None or after is None or before == after:
-            continue
-        mapping[blob_id(before)] = (path, blob_id(after))
-        mapping[hashlib.sha256(before).hexdigest()] = (path, hashlib.sha256(after).hexdigest())
+        mapping.update(pin_pair(path, before, after))
     return mapping
 
 
@@ -118,10 +125,10 @@ def rewrite(root, hits):
         by_file.setdefault(name, {})[old] = new
     for name, swaps in by_file.items():
         target = Path(root) / name
-        text = target.read_text(encoding='utf8')
+        data = target.read_bytes()
         for old, new in swaps.items():
-            text = text.replace(old, new)
-        target.write_text(text, encoding='utf8', newline='')
+            data = data.replace(old.encode(), new.encode())
+        target.write_bytes(data)
     return sorted(by_file)
 
 
@@ -129,7 +136,7 @@ def unstaged(root, name):
     return subprocess.run(['git', 'diff', '--quiet', '--', name], cwd=root).returncode != 0
 
 
-def stage(root, hits):
+def stage(root, hits, journal):
     """Rewrite pins in the index; mirror to the working tree only when it matches the index."""
     by_file, done, skipped = {}, [], []
     for name, _, old, new, _ in hits:
@@ -139,12 +146,21 @@ def stage(root, hits):
             skipped.append(name)
             continue
         data = revision_bytes(root, ':', name)
+        target = Path(root) / name
+        working = target.read_bytes()
+        mode = git(root, 'ls-files', '-s', '--', name).decode().split()[0]
+        original = (data, working, mode)
         for old, new in swaps.items():
             data = data.replace(old.encode(), new.encode())
-        oid = git(root, 'hash-object', '-w', '--stdin', data=data).decode().strip()
-        mode = git(root, 'ls-files', '-s', '--', name).decode().split()[0]
+            working = working.replace(old.encode(), new.encode())
+        oid = blob_id(data)
+        if git(root, 'hash-object', '--path='+name, '--stdin', data=working).decode().strip() != oid:
+            skipped.append(name)
+            continue
+        journal.setdefault(name, original)
+        git(root, 'hash-object', '-w', '--stdin', data=data)
         git(root, 'update-index', '--cacheinfo', f'{mode},{oid},{name}')
-        (Path(root) / name).write_bytes(data)
+        target.write_bytes(working)
         done.append(name)
     return sorted(done), sorted(skipped)
 
@@ -153,17 +169,21 @@ def live(found):
     return [hit for hit in found if hit[0] not in (*HELD, *FROZEN)]
 
 
-def settle(root, old, new, hits, staged):
-    """Apply hits, then rescan so pins of the rewritten pin files are refreshed too."""
+def settle(root, old, new, hits, staged, journal):
+    """Refresh both baseline pins and intermediate hashes created by earlier rounds."""
     updated, skipped, after = [], [], (':' if staged else None)
     for _ in range(8):
+        previous = {h[0]: revision_bytes(root, after, h[0]) for h in hits}
         if staged:
-            done, skip = stage(root, hits)
+            done, skip = stage(root, hits, journal)
             skipped += skip
         else:
             done = rewrite(root, hits)
         updated += done
-        hits = [h for h in live(scan(root, pin_changes(root, old, after), after)) if h[0] not in skipped]
+        mapping = pin_changes(root, old, after)
+        for name in done:
+            mapping.update(pin_pair(name, previous[name], revision_bytes(root, after, name)))
+        hits = [h for h in live(scan(root, mapping, after)) if h[0] not in skipped]
         if not hits or not done:
             break
     return sorted(set(updated)), sorted(set(skipped))
@@ -184,25 +204,29 @@ def requalified(root, name):
     # Same import layout as the DEX suite: repository root first, then tools/dex.
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(Path(root) / 'tools/dex'),
                                                                      os.environ.get('PYTHONPATH')])))
-    run = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', *[Path(t).stem for t in tests]],
-                         cwd=root, env=env, capture_output=True, timeout=600)
+    try:
+        run = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', *[Path(t).stem for t in tests]],
+                             cwd=root, env=env, capture_output=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     return run.returncode == 0
 
 
 def guard(root, staged, before):
-    """Undo refreshed evidence pins whose owning tests do not pass."""
-    kept, undone = [], []
+    """One failed evidence review invalidates the uncommitted automatic chain."""
+    failed = [name for name in staged if EVIDENCE.search(name) and not requalified(root, name)]
+    if not failed:
+        return staged, failed
     for name in staged:
-        if not EVIDENCE.search(name) or requalified(root, name):
-            kept.append(name)
-            continue
-        data = before[name]
+        data, working, mode = before[name]
+        clean = not unstaged(root, name)
         oid = git(root, 'hash-object', '-w', '--stdin', data=data).decode().strip()
-        mode = git(root, 'ls-files', '-s', '--', name).decode().split()[0]
         git(root, 'update-index', '--cacheinfo', f'{mode},{oid},{name}')
-        (Path(root) / name).write_bytes(data)
-        undone.append(name)
-    return kept, undone
+        if clean:
+            (Path(root) / name).write_bytes(working)
+        else:
+            print(f'DEX_REPIN preserved concurrent working-tree edits in {name}')
+    return [], failed
 
 
 def main(argv=None):
@@ -235,15 +259,15 @@ def main(argv=None):
         print(f'DEX_REPIN {name}:{number} pins {path} {old[:12]} -> {replacement[:12]}')
     if args.write or args.stage:
         staged = args.stage and new == ':'
-        before = {h[0]: revision_bytes(root, ':', h[0]) for h in hits} if staged else {}
-        updated, skipped = settle(root, args.old, new, hits, staged)
+        before = {}
+        updated, skipped = settle(root, args.old, new, hits, staged, before)
         if staged:
-            before.update({n: revision_bytes(root, 'HEAD', n) for n in updated if n not in before})
             updated, undone = guard(root, updated, before)
             for name in undone:
                 print(f'DEX_REPIN held {name}: its evidence pins need requalification (owning tests did not pass); '
-                      'review, then run repin.py --write')
-            skipped += undone
+                      'automatic pin chain rolled back, review before retrying')
+            if undone and args.check:
+                return 1
         for name in updated:
             print(f'DEX_REPIN {"staged" if args.stage else "updated"} {name}')
         for name in skipped:
