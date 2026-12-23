@@ -48,11 +48,21 @@ def lead_evidence(repo, ref, kind):
     return snap, findings
 
 
+def local_definition_scope(tree):
+    declarations = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    counts = Counter(node.name for node in tree.body if isinstance(node, declarations))
+    bindings = ast.Module(body=[node for node in tree.body if not isinstance(node, declarations)],
+                          type_ignores=[])
+    return bindings, counts
+
+
 def local_written_calls(function, module_bindings, definitions):
     """Recognize direct call expressions in short wrappers, not their result contract."""
     from relationships import python_binding_obscured
 
     body = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    if len(body) == 1 and isinstance(body[0], ast.With):
+        body = body[0].body  # e.g. a lock around a direct delegation; execution is not established.
     if (not 1 <= len(body) <= 2 or not isinstance(body[-1], ast.Return)
             or (len(body) == 2 and not isinstance(body[0], ast.Assign)) or function.decorator_list):
         return
@@ -82,9 +92,7 @@ def python_symbol_hints(snap, path, names):
     except (ValueError, SyntaxError, RecursionError):
         return hints
     declarations = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    definitions = Counter(node.name for node in tree.body if isinstance(node, declarations))
-    module_bindings = ast.Module(body=[node for node in tree.body if not isinstance(node, declarations)],
-                                 type_ignores=[])
+    module_bindings, definitions = local_definition_scope(tree)
     for node in tree.body:
         if not isinstance(node, declarations) or node.name not in names:
             continue
@@ -176,21 +184,32 @@ def python_overlap_hints(snap, paths):
     from advisory_source import SECRET_PATTERN, python_shape
     if len(paths) != 2 or any(not p.endswith('.py') or p not in snap.text for p in paths):
         return None
-    definitions = []
+    definitions, scopes = [], []
     for path in paths:
         tree, _, _, _ = python_shape(snap.text[path])
         if tree is None:
             return None
         functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-        counts = Counter(node.name for node in functions)
+        bindings, counts = local_definition_scope(tree)
+        scopes.append((bindings, counts))
         definitions.append({node.name: node for node in functions
                             if counts[node.name] == 1 and not SECRET_PATTERN.search(node.name)})
     a, b = definitions
     rows = []
     for name in sorted(a.keys() & b.keys()):
         identical = ast.dump(a[name], include_attributes=False) == ast.dump(b[name], include_attributes=False)
-        rows.append(dict(name=name, state='IDENTICAL_WRITTEN_AST' if identical else 'DIFFERENT_WRITTEN_AST',
-                         lines={paths[0]: a[name].lineno, paths[1]: b[name].lineno}))
+        row = dict(name=name, state='IDENTICAL_WRITTEN_AST' if identical else 'DIFFERENT_WRITTEN_AST',
+                   lines={paths[0]: a[name].lineno, paths[1]: b[name].lineno})
+        if identical:
+            left = {call['target'] for call in local_written_calls(a[name], *scopes[0])}
+            right = {call['target'] for call in local_written_calls(b[name], *scopes[1])}
+            differing = [dict(name=target, lines={paths[0]: a[target].lineno, paths[1]: b[target].lineno},
+                              basis='WRITTEN_CALL_ONLY')
+                         for target in sorted(left & right & a.keys() & b.keys())
+                         if ast.dump(a[target], include_attributes=False) != ast.dump(b[target], include_attributes=False)]
+            if differing:
+                row['differingWrittenCallees'] = differing
+        rows.append(row)
     rows.sort(key=lambda row: (row['state'] != 'IDENTICAL_WRITTEN_AST', row['name']))
     identical = sum(row['state'] == 'IDENTICAL_WRITTEN_AST' for row in rows)
     return dict(basis='WRITTEN_FUNCTION_AST_ONLY', behavioralEquivalenceEstablished=False,
@@ -252,6 +271,9 @@ def render(report):
                          f"{functions['differentCount']} different; behavioral equivalence unverified.")
             for fn in functions['functions'][:DETAIL_LIMIT]:
                 lines.append(f"    {fn['name']}: {fn['state']}")
+                if differing := fn.get('differingWrittenCallees'):
+                    lines.append("      Different written same-file callees: " +
+                                 ', '.join(hint['name'] for hint in differing))
         for hint in row.get('writtenDelegations', [])[:DETAIL_LIMIT]:
             lines.append(f"  {hint['wrapper']} delegates in source to {hint['ownerPath']}:{hint['ownerSymbol']} "
                          f"(line {hint['line']}; check compatibility before retirement).")

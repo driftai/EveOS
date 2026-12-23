@@ -488,7 +488,8 @@ Changed review inputs come first, then unverified review continuity, overlap can
 For Python duplicate pairs, `writtenPythonFunctions` compares uniquely named
 top-level definitions using their parsed ASTs, including line locations.
 Identical written ASTs can still bind different globals; different ASTs can
-still fulfill one contract. Both are investigation hints, never equivalence,
+still fulfill one contract. Identical short wrappers also flag uniquely named,
+unshadowed same-file callees with different written definitions where recognized. Both are investigation hints, never equivalence,
 redundancy or safe-removal verdicts.
 
 ### Follow a historical lead end to end
