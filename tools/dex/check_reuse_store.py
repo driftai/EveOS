@@ -36,15 +36,27 @@ def row_generation(row):
     return row is not None, (row or {}).get('generation')
 
 
-def load(root):
-    # A concurrent Windows reader can deny the atomic replacement of this file.
+def load(root, *, strict=False):
+    # Read-only cache misses may fail closed. A writer must never replace an
+    # unavailable authoritative snapshot with an empty cache.
+    target = Path(root) / STORE
     with _WRITE_LOCK:
         try:
-            data = json.loads((Path(root) / STORE).read_text(encoding='utf-8'))
-            if data.get('schema') == SCHEMA:
+            data = json.loads(target.read_text(encoding='utf-8'))
+            if isinstance(data, dict) and data.get('schema') == SCHEMA and isinstance(data.get('checks'), dict):
                 return data
+            raise ValueError('Invalid footprint cache schema')
+        except FileNotFoundError:
+            if strict:
+                try:
+                    target.lstat()
+                except FileNotFoundError:
+                    pass  # Only confirmed absence may initialize a new store.
+                else:
+                    raise
         except (OSError, ValueError):
-            pass
+            if strict:
+                raise
         return dict(schema=SCHEMA, checks={})
 
 
@@ -56,7 +68,7 @@ def transaction(root):
     with _WRITE_LOCK:
         target.parent.mkdir(parents=True, exist_ok=True)
         with shared_root_lock()(target, timeout=LOCK_TIMEOUT):
-            yield target, load(root)
+            yield target, load(root, strict=True)
 
 
 def write(target, store):

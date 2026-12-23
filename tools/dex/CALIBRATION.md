@@ -271,4 +271,8 @@ suite generation. Tests exercise termination releasing the OS lock,
 timeout without unlocked publication, delayed success/failure, legacy
 refresh, and unchanged normal reuse. An empty carried-case dependency
 set does not load the cache. There is no new native qualification gate,
-Store activation or new cache registry.
+Store activation or new cache registry. A follow-up injected read failure showed the locked writer could
+otherwise erase the latest tombstone via the permissive read-only cache
+miss path. Writers now require a readable valid authoritative snapshot or
+confirmed absence; malformed, incompatible and unavailable existing cache
+files stay untouched. The actual test exit remains independent of persistence.

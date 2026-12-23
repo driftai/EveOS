@@ -311,7 +311,9 @@ Case carry retains shared folder scans, Git listings and outside network depende
 The same named-live and observed-network nonreuse decisions apply to
 whole checks and individual cases; a live check cannot indirectly carry cases.
 Footprint writes use the existing shared OS lock across read, merge or
-invalidation, and atomic replacement. Execution itself holds no write lock.
+invalidation, and atomic replacement. Writers initialize only a confirmed absent cache;
+unreadable, malformed or incompatible existing snapshots refuse publication
+rather than erasing authoritative state. Execution itself holds no write lock.
 An input witness also records the starting suite generation; a delayed pass
 cannot overwrite newer evidence, and stale individual case publication is
 refused after the suite generation advances. Failed or unsealed runs

@@ -33,8 +33,8 @@ def worker(root, role):
         wait_for(root / 'a-ready')
         (root / 'b-attempt').touch()
 
-    def delayed(path):
-        data = original(path)
+    def delayed(path, **kwargs):
+        data = original(path, **kwargs)
         if role == 'a':
             (root / 'a-ready').touch()
             wait_for(root / 'b-attempt')
@@ -107,6 +107,31 @@ class FootprintTransactions(unittest.TestCase):
         child.communicate(timeout=10)
         check_reuse.update_checks(root, {'new': dict(exit=0)})
         self.assertEqual(set(check_reuse.load(root)['checks']), {'old', 'new'})
+
+    def test_unavailable_authoritative_cache_cannot_be_clobbered(self):
+        root = self.repo()
+        argv = ['node', 'old']
+        check_reuse.mark_unstable(root, argv, 1)
+        target = root / store.STORE
+        before = target.read_bytes()
+        original = Path.read_text
+        for error in (PermissionError('unavailable'), FileNotFoundError('unavailable existing file')):
+            def unavailable(path, *args, **kwargs):
+                if path == target:
+                    raise error
+                return original(path, *args, **kwargs)
+            with patch.object(Path, 'read_text', unavailable):
+                self.assertEqual(check_reuse.load(root)['checks'], {})
+                with self.assertRaises(type(error)):
+                    check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+            self.assertEqual(target.read_bytes(), before)
+        for contents in ('not json', '[]', '{"schema":"wrong","checks":{}}',
+                         '{"schema":"eveos.dex.check-footprints.v1","checks":[]}'):
+            target.write_text(contents, encoding='utf-8')
+            self.assertEqual(check_reuse.load(root)['checks'], {})
+            with self.assertRaises(ValueError):
+                check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+            self.assertEqual(target.read_text(encoding='utf-8'), contents)
 
     def test_generation_guards_passes_cases_and_invalidations(self):
         root = self.repo()
