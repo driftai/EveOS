@@ -151,6 +151,22 @@ loadScript('js/modules/features/api-search/index.js');
     assert(!resultsContainer.innerHTML.includes('Naruto'), 'Older provider results must not overwrite the latest results');
     assert(secondResult?.meta?.fromCache === false, 'Latest search should report a live render');
 
+    // Switch providers again while a completed result is actually visible.
+    assert(resultsCounter.textContent === '1', 'Completed search should show its result count');
+    const nextSearchPromise = api.Manager.runSearch('naruto', resultsContainer, null, {
+        categoryName: 'Alpha',
+        providerKey: 'mangadex',
+        liveResults: true,
+        hybridResults: true
+    });
+    assert(!resultsContainer.innerHTML.includes('Bleach Archive'), 'Previous rendered results must clear while the next provider loads');
+    assert(resultsCounter.textContent === '0', 'Previous result count must reset while the next provider loads');
+
+    await nextSearchPromise;
+    assert(resultsContainer.innerHTML.includes('Naruto'), 'New provider results should render after loading');
+    assert(!resultsContainer.innerHTML.includes('Bleach Archive'), 'Previous rendered results must stay cleared');
+    assert(resultsCounter.textContent === '1', 'New provider result count should restore after loading');
+
     console.log('API_SEARCH_STALE_RESULTS_SMOKE_OK');
 })().catch((error) => {
     console.error(error);
