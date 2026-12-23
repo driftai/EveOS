@@ -1,109 +1,11 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const http = require('http');
-const net = require('net');
 const { spawn } = require('child_process');
-const { chromium } = require('playwright');
+const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
+const { buildSeedPayload, seedSmartViewsStorage } = require('./helpers/smart-views-fixture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-async function getFreePort() {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close((error) => error ? reject(error) : resolve(port));
-    });
-  });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const ok = await new Promise((resolve) => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        resolve(res.statusCode === 200);
-      });
-      req.on('error', () => resolve(false));
-      req.setTimeout(1000, () => {
-        req.destroy();
-        resolve(false);
-      });
-    });
-    if (ok) return;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-}
-
-function buildSeedPayload() {
-  const now = Date.now();
-  const h18Links = Array.from({ length: 16 }, (_, index) => ({
-    id: `h18-${index}`,
-    title: `Dense H18 ${index}`,
-    url: `https://dense.example.com/h18/${index}`,
-    workspace: 'main',
-    category: 'Reading',
-    folderId: 'folder-h18',
-    tags: ['Overflow', index % 2 === 0 ? 'Dense' : 'Clustered'],
-    rating: 6.8 + ((index % 4) * 0.5),
-    lastVisited: now - ((index + 1) * 24 * 60 * 60 * 1000),
-    updatedAt: now - ((index + 1) * 24 * 60 * 60 * 1000),
-    createdAt: now - ((200 + index) * 24 * 60 * 60 * 1000)
-  }));
-
-  return {
-    links: [
-      { id: 'action-alpha', title: 'Action Alpha', url: 'https://alpha.example.com/series/1', workspace: 'main', category: 'Reading', tags: ['Action', 'Adventure'], lastVisited: now - (2 * 24 * 60 * 60 * 1000), updatedAt: now - (1 * 24 * 60 * 60 * 1000), createdAt: now - (400 * 24 * 60 * 60 * 1000) },
-      { id: 'action-beta', title: 'Action Beta', url: 'https://alpha.example.com/series/2', workspace: 'main', category: 'Reading', tags: ['Action', 'Drama'], lastVisited: now - (20 * 24 * 60 * 60 * 1000), updatedAt: now - (18 * 24 * 60 * 60 * 1000), createdAt: now - (900 * 24 * 60 * 60 * 1000) },
-      { id: 'action-gamma', title: 'Action Gamma', url: 'https://alpha.example.com/series/3', workspace: 'main', category: 'Reading', tags: ['Action'], lastVisited: now - (200 * 24 * 60 * 60 * 1000), updatedAt: now - (190 * 24 * 60 * 60 * 1000), createdAt: now - (1500 * 24 * 60 * 60 * 1000) },
-      { id: 'romance-delta', title: 'Romance Delta', url: 'https://romance.example.com/series/9', workspace: 'main', category: 'Reading', tags: ['Romance'], lastVisited: now - (4 * 24 * 60 * 60 * 1000), updatedAt: now - (2 * 24 * 60 * 60 * 1000), createdAt: now - (300 * 24 * 60 * 60 * 1000) }
-    ].concat(h18Links),
-    bookmarkFolders: {
-      'main::Reading': {
-        nodes: [
-          {
-            id: 'folder-h18',
-            parentId: null,
-            name: 'H18',
-            order: 0,
-            createdAt: now - 1000,
-            updatedAt: now - 1000,
-            clickBehaviorMode: 'inherit',
-            taskMode: 'inherit'
-          }
-        ],
-        settings: { clickBehaviorMode: 'inherit' }
-      }
-    },
-    config: {
-      activeWorkspace: 'main',
-      workspaces: [{ id: 'main', name: 'Main', icon: 'folder' }],
-      cardFolderViewModes: { 'main::Reading': true }
-    },
-    libraries: {
-      'main::OtherCategory': {
-        dataType: 'graphicNovels',
-        entries: [
-          { id: 'entry-alpha', title: 'Entry Alpha', genre: 'Action, Adventure', language: 'English', libraryStatus: { id: 'reading', label: 'Reading' }, rating: 4.5, apiRatings: { anilist: 8.6 }, chapter: 48, publicationYear: 2022 },
-          { id: 'entry-beta', title: 'Entry Beta', genre: 'Action, Drama', language: 'ja', libraryStatus: { id: 'completed', label: 'Completed' }, rating: 3.5, apiRatings: { anilist: 7.1 }, chapter: 128, publicationYear: 2018 },
-          { id: 'entry-gamma', title: 'Entry Gamma', genre: 'Action', language: 'Korean', libraryStatus: { id: 'plan_to_read', label: 'Plan to Read' }, rating: 4.75, apiRatings: { anilist: 9.1 }, chapter: 512, publicationYear: 2009 },
-          { id: 'entry-delta', title: 'Entry Delta', genre: 'Romance', language: 'English', libraryStatus: { id: 'on_hold', label: 'On Hold' }, rating: 3.25, apiRatings: { anilist: 6.8 }, chapter: 12, publicationYear: 2024 }
-        ]
-      }
-    },
-    connections: [
-      { id: 'conn-alpha', linkId: 'action-alpha', workspace: 'main', categoryName: 'OtherCategory', libraryEntryId: 'entry-alpha' },
-      { id: 'conn-beta', linkId: 'action-beta', workspace: 'main', categoryName: 'OtherCategory', libraryEntryId: 'entry-beta' },
-      { id: 'conn-gamma', linkId: 'action-gamma', workspace: 'main', categoryName: 'OtherCategory', libraryEntryId: 'entry-gamma' },
-      { id: 'conn-delta', linkId: 'romance-delta', workspace: 'main', categoryName: 'OtherCategory', libraryEntryId: 'entry-delta' }
-    ]
-  };
-}
 
 async function runSmoke(page) {
   return await page.evaluate(async () => {
@@ -209,13 +111,7 @@ async function main() {
     const page = await browser.newPage();
     const seed = buildSeedPayload();
 
-    await page.addInitScript((payload) => {
-      localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-      localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-      localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
-      localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
-    }, seed);
+    await seedSmartViewsStorage(page, seed);
 
     await page.goto(`http://localhost:${port}/EveOS.html`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await page.waitForFunction(() => (
