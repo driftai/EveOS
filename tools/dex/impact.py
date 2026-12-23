@@ -168,9 +168,16 @@ def render_test_discovery(discovery, title):
         for hint in row['evidence']:
             if hint['basis'] == 'NATIVE_DISCOVERY_CANDIDATE':
                 print(f"    {hint['route']} (discovery only; affected gate selection not established)")
-        for reference in row['registeredTestReferences'][:2]:
+        references = row['registeredTestReferences']
+        for reference in references[:2]:
             lanes = ', '.join(reference['registeredScripts'])
             print(f"    Mentioned by registered test: {reference['path']} | {lanes} (invocation unverified)")
+        if len(references) > 2:
+            shown = {lane for ref in references[:2] for lane in ref['registeredScripts']}
+            extra = sorted({lane for ref in references[2:] for lane in ref['registeredScripts']} - shown)
+            lanes = ', '.join(extra[:3]) or 'no additional lanes'
+            suffix = f" (+{len(extra) - 3} other lanes)" if len(extra) > 3 else ''
+            print(f"    {len(references) - 2} more registered-test references (invocation unverified); additional lanes: {lanes}{suffix} (see --json)")
     if len(tests) > 5:
         print(f"  {len(tests) - 5} more test links (see --json)")
 
