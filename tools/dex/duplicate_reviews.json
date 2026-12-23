@@ -30,7 +30,7 @@
         "tools/smoke/bulk_select_folder_move_and_merge_smoke.ui-phases.js"
       ],
       "beforeCommit": "25706aaca598d63ec547d1af5e18df297ab8ed9f",
-      "reviewedAt": "fb9dff31dd80f952479537aa36625893367b129e",
+      "reviewedAt": "fc6bc455a8a6281c6da58d8aed0df92fa2a455dc",
       "contract": "Card and Tab bulk move render the same nested destination folders, including literal special characters; selecting a nested destination still moves the item."
     },
     {
@@ -116,7 +116,7 @@
         "tools/smoke/nested_folder_hatch_browser_smoke.js"
       ],
       "beforeCommit": "50a242a3bf721c8b939ea2896193dee433038be1",
-      "reviewedAt": "dab2895962aff735452455d46d293f446b339376",
+      "reviewedAt": "1cad2f30132898347d19e10cd7926e26ddb5507a",
       "contract": "Root and nested folder views share task totals, branch counts and bookmark slide rendering. Browser checks preserve task counts through navigation, cover and favicon fallback, bounded preview order and hatch state."
     },
     {
@@ -130,7 +130,7 @@
         "tools/smoke/scraper_visual_shell_smoke.js"
       ],
       "beforeCommit": "fda6e79b8e5ab4a7d9a2a78aae9193b72761220b",
-      "reviewedAt": "a4dd4a686a313745e1d8d22a90f7bb11c321d95b",
+      "reviewedAt": "fc6bc455a8a6281c6da58d8aed0df92fa2a455dc",
       "contract": "Grid and list share category tags and the snippet disclosure control. Browser verification covers labels, category links and counts, Enter and Space activation, and focus retention for category expansion. Each layout still owns its own snippet content."
     },
     {
