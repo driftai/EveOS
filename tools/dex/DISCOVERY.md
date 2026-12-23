@@ -280,6 +280,10 @@ A check whose exact written command already appears in another lane is
 `LANED_INDIRECT`. A file reached with different or unverified arguments is
 `FILE_REACHED_COMMAND_UNVERIFIED`; for example, ordinary Piano integration
 does not establish the separate native invocation.
+For umbrella npm scripts, `leafCoverage` uses the same manifest walker to
+count exact written commands already present in lanes and list unmatched
+child scripts and files. Even when every leaf is reached, a distinct wrapper
+sequence is `LEAF_COMMANDS_REACHED_SEQUENCE_UNVERIFIED`, not a passing run.
 Literal references from a runner or acceptance list are instead
 `RUNNER_REFERENCE_UNVERIFIED`: they do not establish invocation.
 Unlaned means no recognized lane, not that execution is impossible.

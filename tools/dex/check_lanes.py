@@ -149,6 +149,22 @@ def results(path):
     return rows
 
 
+def leaf_coverage(name, scripts, laned_commands):
+    from eveos_qualification_manifest import transitive_inventory, ManifestError
+    try:
+        records, _ = transitive_inventory([name], scripts)
+    except ManifestError:
+        return dict(state='COMMAND_INVENTORY_UNAVAILABLE')
+    leaves = [row for row in records if row['kind'] == 'command']
+    unmatched = [row for row in leaves if row['id'].strip() not in laned_commands]
+    missing_scripts = sorted({row['trail'][-2] for row in unmatched})
+    missing_files = sorted({path for row in unmatched for path in FILES.findall(row['id'])})
+    # Counts are written command matches, not observed outcomes or sequence proof.
+    return dict(state='WRITTEN_COMMAND_MATCHES_ONLY', totalWrittenCommands=len(leaves),
+                matchedWrittenCommands=len(leaves)-len(unmatched), unmatchedCount=len(unmatched),
+                unmatchedScripts=missing_scripts, unmatchedFiles=missing_files)
+
+
 def classify(root, status=None):
     scripts = json.loads((Path(root) / 'package.json').read_text(encoding='utf-8'))['scripts']
     lists = profiles(root)
@@ -160,10 +176,13 @@ def classify(root, status=None):
     rows = []
     for name in sorted(owned):
         own = owned[name]
+        leaves = leaf_coverage(name, scripts, laned_commands)
         if name in laned:
             state = 'LANED'
         elif scripts[name].strip() in laned_commands:
             state = 'LANED_INDIRECT'  # Exact written leaf, not just its filename.
+        elif leaves.get('totalWrittenCommands') and leaves['unmatchedCount'] == 0:
+            state = 'LEAF_COMMANDS_REACHED_SEQUENCE_UNVERIFIED'
         elif own and all(covered(f, laned_files) for f in own):
             state = 'FILE_REACHED_COMMAND_UNVERIFIED'
         elif own and all(covered(f, laned_files) or f in via for f in own):
@@ -172,7 +191,7 @@ def classify(root, status=None):
             state = 'UNLANED_UNRUN'
         else:
             state = 'UNLANED_PASSING' if outcomes[name] == 0 else 'UNLANED_FAILING'
-        rows.append(dict(script=name, state=state, exitCode=outcomes.get(name), files=sorted(own)))
+        rows.append(dict(script=name, state=state, exitCode=outcomes.get(name), files=sorted(own), leafCoverage=leaves))
     counts = {}
     for row in rows:
         counts[row['state']] = counts.get(row['state'], 0) + 1
@@ -198,4 +217,7 @@ def cli(args):
     print('DEX_LANES ' + ' '.join(f'{k}={v}' for k, v in sorted(data['counts'].items())))
     for row in data['rows']:
         if row['state'] != 'LANED':
-            print(f"{row['state']:<16} {row['script']}")
+            coverage = row['leafCoverage']
+            suffix = (f" ({coverage['matchedWrittenCommands']}/{coverage['totalWrittenCommands']} written commands reached)"
+                      if coverage['state'] == 'WRITTEN_COMMAND_MATCHES_ONLY' else ' (command inventory unavailable)')
+            print(f"{row['state']:<16} {row['script']}{suffix}")

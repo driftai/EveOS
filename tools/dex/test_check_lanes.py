@@ -31,6 +31,8 @@ class CheckLanes(unittest.TestCase):
             'smoke:registered': 'node tools/smoke/registered_smoke.js',
             'smoke:gated-alias': 'node tools/smoke/gated.js', 'smoke:ai-only': 'node tools/smoke/ai_only.js',
             'smoke:gated-native': 'node tools/smoke/gated.js --native',
+            'smoke:wrapped': 'npm run smoke:profiled && npm run test:gate',
+            'smoke:partial': 'npm run smoke:profiled && npm run smoke:orphan-pass',
             'smoke:orphan-pass': 'node tools/smoke/orphan_pass.js', 'smoke:orphan-fail': 'node tools/smoke/orphan_fail.js',
             'smoke:orphan-unrun': 'node tools/smoke/orphan_unrun.js', 'build': 'node build.js',
         }
@@ -58,6 +60,12 @@ class CheckLanes(unittest.TestCase):
         self.assertEqual(states['smoke:orphan-fail'], 'UNLANED_FAILING')
         self.assertEqual(states['smoke:orphan-unrun'], 'UNLANED_UNRUN')
         self.assertNotIn('build', states)
+        rows = {row['script']: row for row in data['rows']}
+        self.assertEqual(states['smoke:wrapped'], 'LEAF_COMMANDS_REACHED_SEQUENCE_UNVERIFIED')
+        self.assertEqual(rows['smoke:wrapped']['leafCoverage']['unmatchedCount'], 0)
+        partial = rows['smoke:partial']['leafCoverage']
+        self.assertEqual((partial['totalWrittenCommands'], partial['matchedWrittenCommands']), (3, 2))
+        self.assertEqual(partial['unmatchedScripts'], ['smoke:orphan-pass'])
 
 
     def test_failed_native_profile_is_not_an_empty_lane(self):
