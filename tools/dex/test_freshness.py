@@ -179,6 +179,21 @@ class Freshness(unittest.TestCase):
             self.assertIn('sites=1 useful=0 dead=0 unknown=1 observed=0', out.getvalue())
             self.assertIn('No statement usefulness or dead-code verdict established', out.getvalue())
             self.assertNotIn(new['revision'], out.getvalue())
+            candidate = 'tests/fixture/test_lane.py'
+            (repo / candidate).parent.mkdir(parents=True)
+            (repo / candidate).write_text('import unittest\nclass TestLane(unittest.TestCase):\n'
+                                          '    def test_contract(self): self.assertEqual(1, 1)\n', encoding='utf-8')
+            (repo / 'notes.py').write_text("example = 'discover -s tests/fixture'\n", encoding='utf-8')
+            commit()
+            row = report('--file', candidate)['rows'][0]
+            self.assertEqual(row['evidence']['testRunner']['state'], 'UNKNOWN')
+            self.assertEqual(row['estimate']['priorBasis'], 'test-lane-unverified')
+            (repo / 'package.json').write_text(json.dumps({'scripts': {
+                'test': 'python -m unittest discover -s tests/fixture'}}), encoding='utf-8')
+            commit()
+            row = report('--file', candidate)['rows'][0]
+            self.assertEqual(row['evidence']['testRunner']['state'], 'COVERED')
+            self.assertEqual(row['estimate']['priorBasis'], 'run-by-test-lane')
 
 
     def test_assertion_controls_accept_only_the_named_failure(self):

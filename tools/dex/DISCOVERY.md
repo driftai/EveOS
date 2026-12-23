@@ -46,6 +46,10 @@ written unittest discovery strings inside code are not registered execution.
 Repository-qualified directory matches appear as separate
 `writtenDiscoveryCandidates` with working-directory and execution unverified;
 relative directory strings do not imply root-level test coverage.
+Freshness exposes the same `evidence.testRunner` state for test cells. An
+unverified or documented manual lane is labeled separately from a confirmed
+missing recognized lane; the existing calibrated prior weights are unchanged.
+A recognized registration is not evidence of execution or test effectiveness.
 
 Retained duplicate decisions live in committed `duplicate_reviews.json`, not
 analyzer code. Constellation's retained fallback appears on both raw peers. Bulk

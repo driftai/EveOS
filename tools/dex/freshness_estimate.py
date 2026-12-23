@@ -43,6 +43,7 @@ def band(percent):
 
 def prior(reference, evidence, path='', category=''):
     reference = reference or {}
+    lane_state = reference.get('testRunner', {}).get('state')
     if not reference.get('laneCovered') and reference.get('referencingFiles', 0) - reference.get('documentationFiles', 0) <= 0:
         if any(marker in path.rsplit('/', 1)[-1] for marker in TEMPLATE_MARKERS):
             return PRIORS['template'], 'template'
@@ -55,7 +56,9 @@ def prior(reference, evidence, path='', category=''):
         if category == 'test-candidate' and RUNNER_NAME.match(stem) and not legacy:
             return PRIORS['manual_tool'], 'manual-runner'
         if category == 'test-candidate' and not helper:
-            return PRIORS['unwired_test'], 'test-without-registered-lane'
+            basis = {'UNKNOWN': 'test-lane-unverified', 'MANUAL_ONLY': 'documented-manual-test'}.get(
+                lane_state, 'test-without-registered-lane')
+            return PRIORS['unwired_test'], basis
         in_tools = path.startswith(TOOL_ROOTS) or '/scripts/' in path or '/tools/' in path
         script_dir = path.startswith('scripts/') or '/scripts/' in path
         if in_tools and not legacy and not helper and (script_dir or reference.get('entryPoint')
@@ -71,6 +74,8 @@ def prior(reference, evidence, path='', category=''):
         base *= 1 - UNUSED_PENALTY * min(unused, defined) / defined
     if reference.get('laneCovered'):
         return base, 'run-by-test-lane'
+    if category == 'test-candidate' and code_refs > 0 and lane_state in ('UNKNOWN', 'MANUAL_ONLY'):
+        return base, 'referenced-test-lane-unverified'
     return base, ('referenced' if code_refs > 0 else 'documentation-only' if reference.get('referencingFiles', 0)
                   else 'unreferenced')
 

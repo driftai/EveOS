@@ -15,7 +15,7 @@ from freshness_effects import verified_effects
 import freshness_estimate
 import execution_observations, freshness_share
 from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
-from analyzer_lanes import lane_coverage
+from analyzer_lanes import lane_coverage, test_runner
 from js_measurement import EXTENSIONS, verified_flow_parser
 from qualification_capture import CATALOG, observation_paths
 from review_pack_measurement import StatementUnits
@@ -230,11 +230,14 @@ def reexport_only(path, text):
 
 def lane_aware_references(snap, occurrences, paths):
     refs = references(snap, occurrences)
-    covered, runners, _, _ = lane_coverage(snap)
+    coverage = lane_coverage(snap)
+    covered, runners, _, _ = coverage
+    lanes = test_runner(snap, refs, coverage)
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
     return {path: dict(refs[path], laneCovered=path in covered or path in runners,
                        entryPoint=bool(entry.search(snap.text.get(path, ''))),
-                       reexportOnly=reexport_only(path, snap.text.get(path))) for path in paths}
+                       reexportOnly=reexport_only(path, snap.text.get(path)),
+                       **({'testRunner': lanes[path]} if path in lanes else {})) for path in paths}
 
 
 def scope(snap, args):
@@ -270,7 +273,7 @@ def role_assessment(row, reviews):
             contexts.append(dict(role=role, state=review['state'], contract=review['contract'],
                                  reviewedAt=review['reviewedAt'], tests=review['tests'], basis=review['basis']))
     prior = row.get('estimate', {}).get('priorBasis')
-    if prior in ('manual-tool', 'manual-runner', 'template', 'compatibility-alias'):
+    if prior in ('manual-tool', 'manual-runner', 'documented-manual-test', 'template', 'compatibility-alias'):
         contexts.append(dict(role='potential-dormant-or-on-demand', state='CANDIDATE',
                              basis=prior))
     return contexts
@@ -316,6 +319,10 @@ def report(args):
                          category=snap.classes[path][1], state=data.get('limitation') or data['state'],
                          evidence=evidence, **scores))
     rows.sort(key=lambda row: row['path'])
+    references_by_path = lane_aware_references(snap, occurrences, paths)
+    for row in rows:
+        if lane := references_by_path[row['path']].get('testRunner'):
+            row['evidence']['testRunner'] = lane
     counts = Counter(r['band'] for r in rows)
     result = dict(schema='eveos.dex.freshness.v1', advisory='ADVISORY_ONLY', commit=snap.commit, tree=snap.tree,
                   scope='direct-suite-statement-sites', files=len(rows), excludedFromTree=sum(
@@ -324,7 +331,7 @@ def report(args):
                   totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
                   cellsObserved=sum(bool(r['observed']) for r in rows),
                   cellsWithBounds=sum(bool(r['sites']) for r in rows),
-                  estimate=freshness_estimate.annotate(rows, lane_aware_references(snap, occurrences, paths)), sharedObservations=shared)
+                  estimate=freshness_estimate.annotate(rows, references_by_path), sharedObservations=shared)
     reviews = [review for review, _, _ in review_contexts(
         snap.repo, snap.commit, snap.by_path.keys(), snap.text.get(DUPLICATE_REVIEW_DATA), subjects=set(paths))]
     for row in rows:
@@ -385,6 +392,8 @@ def cli(args):
               'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'],
               *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['evidenceLevel'])
                 if 'estimate' in row else ()))
+        if lane := row['evidence'].get('testRunner'):
+            print('  Test lane:', lane['state'], lane['reason'])
     if 'functionReading' in result:
         fn = result['functionReading']
         print('Written function span:', fn['name'], *fn['lines'],

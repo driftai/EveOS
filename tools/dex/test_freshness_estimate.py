@@ -32,6 +32,18 @@ class Estimate(unittest.TestCase):
         estimate.annotate(rows, {'tests/x.test.js': dict(referencingFiles=0, documentationFiles=0, laneCovered=True)})
         self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'run-by-test-lane'))
 
+    def test_uncertain_and_manual_test_lanes_are_not_reported_as_unwired(self):
+        rows = [dict(row('tools/dex/test_unknown.py', 10), category='test-candidate'),
+                dict(row('tests/manual.test.js', 10), category='test-candidate'),
+                dict(row('tests/referenced.test.js', 10), category='test-candidate')]
+        refs = {rows[0]['path']: dict(referencingFiles=0, documentationFiles=0, testRunner=dict(state='UNKNOWN')),
+                rows[1]['path']: dict(referencingFiles=1, documentationFiles=1, testRunner=dict(state='MANUAL_ONLY')),
+                rows[2]['path']: dict(referencingFiles=1, documentationFiles=0, testRunner=dict(state='UNKNOWN'))}
+        estimate.annotate(rows, refs)
+        self.assertEqual([(r['estimate']['percent'], r['estimate']['priorBasis']) for r in rows],
+                         [(50, 'test-lane-unverified'), (50, 'documented-manual-test'),
+                          (75, 'referenced-test-lane-unverified')])
+
     def test_unwired_tests_and_templates_are_not_scored_dead(self):
         none = dict(referencingFiles=0, documentationFiles=0)
         rows = [dict(row('tests/orphan.test.mjs', 10), category='test-candidate'),
