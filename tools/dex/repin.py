@@ -8,11 +8,16 @@ someone finds and updates the literal. This tool does that lookup:
   python -B tools/dex/repin.py --worktree   # unstaged edits vs HEAD
   python -B tools/dex/repin.py --from A --to B
   python -B tools/dex/repin.py --write      # replace stale literals in place
+  python -B tools/dex/repin.py --stage      # pre-commit: refresh staged pins and stage them
 
 Only a quoted literal equal to the previous blob id or SHA-256 of a file that
 changed is reported, and only when the pinning file does not already name the
 new value (a kept old value next to the new one is treated as history). Pins of
 unchanged files are left alone. --write edits the working tree only; review and stage the diff.
+--write and --stage follow chains: a refreshed pin file that is itself pinned elsewhere is
+refreshed too, until nothing is stale. --stage edits the index (and the working tree when it
+matches the index), so the commit carries current pins and a later pull needs no repeat work.
+A file with unstaged edits is never restaged; it is reported instead.
 Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
 the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
 those files are listed in HELD: their stale pins are summarised on one line and never
@@ -114,6 +119,50 @@ def rewrite(root, hits):
     return sorted(by_file)
 
 
+def unstaged(root, name):
+    return subprocess.run(['git', 'diff', '--quiet', '--', name], cwd=root).returncode != 0
+
+
+def stage(root, hits):
+    """Rewrite pins in the index; mirror to the working tree only when it matches the index."""
+    by_file, done, skipped = {}, [], []
+    for name, _, old, new, _ in hits:
+        by_file.setdefault(name, {})[old] = new
+    for name, swaps in by_file.items():
+        if unstaged(root, name):
+            skipped.append(name)
+            continue
+        data = revision_bytes(root, ':', name)
+        for old, new in swaps.items():
+            data = data.replace(old.encode(), new.encode())
+        oid = git(root, 'hash-object', '-w', '--stdin', data=data).decode().strip()
+        mode = git(root, 'ls-files', '-s', '--', name).decode().split()[0]
+        git(root, 'update-index', '--cacheinfo', f'{mode},{oid},{name}')
+        (Path(root) / name).write_bytes(data)
+        done.append(name)
+    return sorted(done), sorted(skipped)
+
+
+def live(found):
+    return [hit for hit in found if hit[0] not in (*HELD, *FROZEN)]
+
+
+def settle(root, old, new, hits, staged):
+    """Apply hits, then rescan so pins of the rewritten pin files are refreshed too."""
+    updated, skipped, after = [], [], (':' if staged else None)
+    for _ in range(8):
+        if staged:
+            done, skip = stage(root, hits)
+            skipped += skip
+        else:
+            done = rewrite(root, hits)
+        updated += done
+        hits = [h for h in live(scan(root, pin_changes(root, old, after), after)) if h[0] not in skipped]
+        if not hits or not done:
+            break
+    return sorted(set(updated)), sorted(set(skipped))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--repo', default='.')
@@ -121,6 +170,7 @@ def main(argv=None):
     parser.add_argument('--to', dest='new')
     parser.add_argument('--worktree', action='store_true', help='compare unstaged edits instead of the index')
     parser.add_argument('--write', action='store_true', help='replace stale literals in the working tree')
+    parser.add_argument('--stage', action='store_true', help='refresh staged pins in the index (pre-commit)')
     parser.add_argument('--check', action='store_true', help='exit 1 when stale pins remain')
     parser.add_argument('--quiet', action='store_true', help='print nothing when no pin is stale')
     args = parser.parse_args(argv)
@@ -130,7 +180,7 @@ def main(argv=None):
     frozen = [hit for hit in found if hit[0] in FROZEN]
     if frozen and not args.quiet:
         print(f'DEX_REPIN preserved {len(frozen)} historical pin(s) in {", ".join(sorted({h[0] for h in frozen}))}')
-    hits = [hit for hit in found if hit[0] not in (*HELD, *FROZEN)]
+    hits = live(found)
     held = len(found) - len(hits) - len(frozen)
     if held:
         print(f'DEX_REPIN held {held} generation pin(s) in {", ".join(sorted({h[0] for h in found if h[0] in HELD}))}'
@@ -141,10 +191,13 @@ def main(argv=None):
         return 0
     for name, number, old, replacement, path in hits:
         print(f'DEX_REPIN {name}:{number} pins {path} {old[:12]} -> {replacement[:12]}')
-    if args.write:
-        for name in rewrite(root, hits):
-            print(f'DEX_REPIN updated {name}')
-        return 0
+    if args.write or args.stage:
+        updated, skipped = settle(root, args.old, new, hits, args.stage and new == ':')
+        for name in updated:
+            print(f'DEX_REPIN {"staged" if args.stage else "updated"} {name}')
+        for name in skipped:
+            print(f'DEX_REPIN left {name}: it has unstaged edits; stage it and rerun --stage')
+        return 1 if (skipped and args.check) else 0
     if not args.quiet:
         print('Run python -B tools/dex/repin.py --write after reviewing that each pinned contract still holds.')
     return 1 if args.check else 0

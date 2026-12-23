@@ -76,10 +76,10 @@ if ! node tools/extensions/assemble.cjs >/dev/null 2>&1; then
     exit 1
 fi
 
-# Advisory only: name exact source pins that this commit's edits made stale.
+# Refresh exact source pins this commit made stale (following chains) and stage them, so pulls arrive current.
 for py in python python3; do
     if command -v "$py" >/dev/null 2>&1; then
-        "$py" -B tools/dex/repin.py --quiet || true
+        "$py" -B tools/dex/repin.py --stage --quiet || true
         break
     fi
 done

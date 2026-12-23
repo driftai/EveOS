@@ -94,6 +94,41 @@ class Repin(unittest.TestCase):
         git(root, 'add', 'pins.py', 'history.py')
         self.assertEqual(self.run_tool(root, '--check', '--quiet'), (0, ''))
 
+    def chained(self):
+        """audit.py pins pins.py by blob id, the way current_asset_audit pins other DEX readers."""
+        root, old = self.repo()
+        pins = (root / 'pins.py').read_bytes()
+        (root / 'audit.py').write_text(f"OWNERS = {{'pins.py': '{repin.blob_id(pins)}'}}\n")
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'chained pin')
+        (root / 'owner.py').write_text('value = 6\n')
+        git(root, 'add', 'owner.py')
+        return root
+
+    def test_write_follows_a_pin_chain_until_nothing_is_stale(self):
+        root = self.chained()
+        self.run_tool(root, '--write')
+        git(root, 'add', '.')
+        self.assertIn(repin.blob_id((root / 'pins.py').read_bytes()), (root / 'audit.py').read_text())
+        self.assertEqual(self.run_tool(root, '--check', '--quiet'), (0, ''))
+
+    def test_stage_commits_current_pins_so_a_pull_needs_no_repeat_work(self):
+        root = self.chained()
+        code, text = self.run_tool(root, '--stage', '--quiet')
+        self.assertEqual(code, 0)
+        self.assertIn('staged audit.py', text)
+        git(root, 'commit', '-qm', 'edit owner')
+        self.assertEqual(subprocess.run(['git', 'status', '--porcelain'], cwd=root, capture_output=True).stdout, b'')
+        self.assertEqual(self.run_tool(root, '--from', 'HEAD~1', '--to', 'HEAD', '--check', '--quiet'), (0, ''))
+
+    def test_stage_never_restages_a_file_with_unstaged_edits(self):
+        root = self.chained()
+        (root / 'pins.py').write_text((root / 'pins.py').read_text() + '# local note\n')
+        code, text = self.run_tool(root, '--stage', '--check')
+        self.assertEqual(code, 1)
+        self.assertIn('left pins.py', text)
+        self.assertIn('# local note', (root / 'pins.py').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
