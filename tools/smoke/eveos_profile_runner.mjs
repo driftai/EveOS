@@ -33,6 +33,7 @@ const PROFILES = Object.freeze({
     'smoke:bookmark-browser-integrity', 'smoke:camofox-local-installer', 'smoke:card-launch-scope',
     'smoke:content-actions-integrity', 'smoke:dashboard-core', 'smoke:dashboard-hidden-state',
     'smoke:datapack-nebula-integrity', 'smoke:folder-dashboard-integrity', 'smoke:gemini-offline-context-integrity',
+    'smoke:gemini-mocked-contracts',
     'smoke:library-modal-integrity', 'smoke:local-ui-stragglers', 'smoke:mocked-ui-contracts',
     'smoke:nexus-integration-spine', 'smoke:nexus-linked-library-micro', 'smoke:nexus-query-diagnostics',
     'smoke:nexus-state-integrity', 'smoke:nexus-view-state-integrity', 'smoke:piano-layout-preference',
