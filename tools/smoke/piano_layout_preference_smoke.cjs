@@ -67,9 +67,10 @@ setupPianoControls({
  piano: document.getElementById('practicePiano'),
  recorder, preview
 });
+window.__internalPreference = { checked: false };
 window.__bridge = setupPianoFrontendAppBridge({
- els: { internalPlay: { checked: false }, window: document.getElementById('windowSelect') },
- internalMode: () => false, current: () => ({}), activeSongId: () => '', status: () => ({ status: 'idle' }),
+ els: { internalPlay: window.__internalPreference, window: document.getElementById('windowSelect') },
+ internalMode: () => window.__internalPreference.checked, current: () => ({}), activeSongId: () => '', status: () => ({ status: 'idle' }),
  progress: () => ({ index: 0, total: 0 }), speed: () => 1, setSpeed() {}, play() {}, pause() {}, stop() {}
 });
 window.__bridge.restoreTargetWindow('');
@@ -216,6 +217,12 @@ async function check(browser, url, width) {
     assert.equal(s.value, '61'); assert.equal(s.rendered, '61'); assert.equal(s.keys, 61);
     assert.equal(s.saved, null, 'Loading a default must not write a preference');
     assert.equal(s.sound, 'acoustic_grand'); assert.equal(s.soundSaved, null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('eveos:piano:internal-play:v1')), 'false',
+      'Internal Play must record the initial route even before a change event');
+    await page.evaluate(() => { window.__internalPreference.checked=true; window.__bridge.persistInternalMode(); });
+    await page.evaluate(() => { window.__internalPreference.checked=false; });
+    assert.equal(await page.evaluate(() => window.__bridge.preferredInternalMode()), true,
+      'A temporary route must not replace the inherited route');
     assert.deepEqual(await page.evaluate(() => window.__runOverrideProof()), { internal:true, events:['layout:88','sound:fluid_studio_grand','volume:0'] },
       'Per-song playback overrides must apply through the shared owner without rewriting global preferences');
     await changeSound('legacy_synth');
@@ -252,6 +259,8 @@ async function check(browser, url, width) {
     s = await state();
     assert.equal(s.value, '88'); assert.equal(s.rendered, '88'); assert.equal(s.keys, 88);
     assert.match(s.meta, /88-key A0/); assert.equal(s.saved, '88');
+    assert.equal(await page.evaluate(() => window.__internalPreference.checked), true,
+      'Saved Internal Play must override the default on reload');
     await change('61');
     await page.reload();
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 10000 });

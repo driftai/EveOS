@@ -301,8 +301,8 @@
          <button type="button" data-af-action="piano-frontend-port-filters-clear">Reset filters</button>
        </div></details>`;
     if (c.querySelector('.piano-pxp-pills')) filter.querySelector('.piano-pxp-pills')?.remove();
-    c.querySelector('.piano-frontend-library-head')?.after(filter);
-    return !!c.querySelector('.piano-pxp-advanced');
+    const head = c.querySelector('.piano-frontend-library-head'); if (!head) return false;
+    head.after(filter); filterOptions(front.getSongs?.() || []); return true;
   }
   function mount() {
     const c = canvas(); if (!c) return; if (c.querySelector('.piano-pxp-controls')) { ensureFilters(); return; }

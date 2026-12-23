@@ -118,7 +118,7 @@ async function syntheticTest(browser, width) {
    if (url === 'http://127.0.0.1:8765/test') return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><html><head></head><body><main id="test-root"></main></body></html>'});
    if (url === 'http://127.0.0.1:8771/piano') return route.fulfill({status:200,contentType:'text/html',body:childHtml});
    if (url === 'http://127.0.0.1:8771/port.js') return route.fulfill({status:200,contentType:'application/javascript',body:port});
-   if (url === 'http://127.0.0.1:8771/piano_frontend_extended_port.js') return route.fulfill({status:200,contentType:'application/javascript',body:extendedPort});
+   if (/^http:\/\/127\.0\.0\.1:8771\/(?:piano_frontend_extended_port|piano_scope_port_v9b)\.js$/.test(url)) return route.fulfill({status:200,contentType:'application/javascript',body:read('tools/Piano-Auto-Player/web/'+new URL(url).pathname.slice(1))});
    if (url === 'http://127.0.0.1:8771/api/songs') { songRequests += 1; return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:8765'},body:JSON.stringify({songs:[{id:'one',title:'Moonlight',artist:'Composer',updated_at:100},{id:'two',title:'Danger <img src=x onerror=alert(1)>',performance:[{key:'a'}],updated_at:200}]})}); }
    if (url === 'http://127.0.0.1:8771/api/status') return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:8765'},body:JSON.stringify({status:'idle'})});
    return route.abort();
@@ -156,15 +156,15 @@ async function syntheticTest(browser, width) {
   const cardActionLayout = await page.locator('.piano-frontend-song .piano-pxm-song-actions').first().evaluate(group => {
     const buttons = [...group.querySelectorAll('button')];
     const rect = group.getBoundingClientRect();
-    return { count: buttons.length, width: rect.width, groupLeft: rect.left, groupRight: rect.right,
+    return { actions: buttons.map(button=>button.dataset.afAction).sort(), width: rect.width, groupLeft: rect.left, groupRight: rect.right,
       positions: buttons.map(button => {
         const box = button.getBoundingClientRect();
         return { x: box.left, y: box.top, right: box.right };
       }) };
   });
-  assert.equal(cardActionLayout.count,4,'Piano song card keeps four primary actions');
+  assert.deepEqual(cardActionLayout.actions,['piano-frontend-internal-open','piano-frontend-media-favorite','piano-frontend-settings-open'],'Piano card has exactly one favorite, viewer and Settings action');
   assert(cardActionLayout.positions.every(box => Math.abs(box.y-cardActionLayout.positions[0].y)<2),
-    'all four Piano card actions must share the same row at standard browser-test widths');
+    'all Piano card actions must share the same row at standard browser-test widths');
   assert(cardActionLayout.positions.every(box => box.x>=cardActionLayout.groupLeft-2 && box.right<=cardActionLayout.groupRight+2),
     'card action controls must fit inside their card row');
   assert.equal(await page.locator('.audioflix-piano-header').evaluate(el=>getComputedStyle(el).display),'none','technical Piano Automation toolbar must stay in Backend');
@@ -184,7 +184,8 @@ async function syntheticTest(browser, width) {
    assert.equal(await page.evaluate(()=>localStorage.getItem('evePianoFrontendSmartScopeV1')),'top','Smart scope persists');
    await page.locator('[data-pfv3-smart="top"]').click();
    await page.locator('.piano-frontend-song[data-song-id="one"] [data-pfs-eye-button]').click();
-   assert.equal(await page.locator('.piano-pfiv-overlay').isVisible(),true,'Eye opens the dedicated shared-queue Piano Internal Viewer');
+   assert.equal(await page.locator('.piano-pfs-overlay [data-pfs-internal]').isVisible(),true,'Eye opens the shared-queue Piano Internal Viewer');
+   assert.equal(await page.locator('[data-pfs-internal-song]').textContent(),'Moonlight','Viewer opens the selected song without changing playback');
    assert.equal(await child.evaluate(()=>window.__calls.filter(x=>x[0]==='play').length),0,'Opening Internal View must not play the song');
    await page.keyboard.press('Escape');
    assert.equal(await page.evaluate(()=>document.activeElement?.hasAttribute('data-pfs-eye-button')),true,'closing Internal Viewer restores keyboard focus to its opener');
@@ -269,12 +270,13 @@ async function syntheticTest(browser, width) {
   await page.click('[data-af-action="piano-frontend-stop"]'); await child.waitForFunction(()=>window.__calls?.some(x=>x[0]==='stop'));
   assert.equal(await page.locator('.piano-frontend-library-head [data-pf-search]').count(),0,'Fast Track replaces standalone Find a song field');
   await page.locator('[data-pft-action="toggle"]').click();
-  await page.locator('.piano-pft-panel [data-pf-search]').fill('Study');
+  await page.getByRole('searchbox',{name:'Search Piano songs in Fast Track'}).fill('Study');
   await page.waitForFunction(()=>document.querySelectorAll('.piano-pft-result').length===1);
-  assert.equal(await page.locator('.piano-frontend-song').count(),1,'Fast Track resolves Backend-owned group memberships');
-  await page.locator('.piano-pft-panel [data-pf-search]').fill('Moon');
+  assert.equal(await page.locator('.piano-pft-result strong').textContent(),'Moonlight','Fast Track resolves Backend-owned group memberships');
+  assert.equal(await page.locator('.piano-frontend-song').count(),2,'Fast Track leaves the underlying library scope intact');
+  await page.getByRole('searchbox',{name:'Search Piano songs in Fast Track'}).fill('Moon');
   await page.waitForFunction(()=>document.querySelectorAll('.piano-pft-result').length===1);
-  assert.equal(await page.locator('.piano-frontend-song').count(),1,'Fast Track searches existing song cards');
+  assert.equal(await page.locator('.piano-pft-result strong').textContent(),'Moonlight','Fast Track searches existing song cards');
   await page.locator('[data-pft-action="queue-add"][data-song-id="one"]').click();
   await child.waitForFunction(()=>window.__calls?.some(x=>x[0]==='queue:add'&&x[1]==='one'));
   await page.locator('[data-pft-action="queue-remove"][data-song-id="one"]').click();

@@ -155,16 +155,16 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
    await page.evaluate(()=>window.EveAudioflixPianoFrontendPorts.command('song:load',{songId:'opaque-one'}));
    await page.waitForFunction(()=>document.querySelector('[data-pxm-current]')?.textContent==='Opaque One',{timeout:10000});
    assert.equal(await page.locator('[data-af-action="piano-frontend-media-current-favorite"]').isEnabled(),true,'current-song metadata controls must follow the Backend current song');
-    const editorEvidence=await page.evaluate(()=>({editors:document.querySelectorAll('.piano-pxm-editor').length,titleInputs:document.querySelectorAll('[data-pxm-edit-title]').length})); assert.equal(editorEvidence.titleInputs,1,`metadata editor must remain mounted: ${JSON.stringify(editorEvidence)}`); await page.locator('[data-af-action="piano-frontend-media-details"][data-song-id="opaque-one"]').click();
-   assert.equal(await page.locator('[data-af-action="piano-frontend-media-edit-current"]').isEnabled(),true,'current library song must be available to the metadata editor');
-    assert.equal(await page.locator('.piano-pxm-editor').getAttribute('open'),'','Details must reveal the editor inside Nexus Piano Link');
+    const editorEvidence=await page.evaluate(()=>({editors:document.querySelectorAll('.piano-pxm-editor').length,titleInputs:document.querySelectorAll('[data-pxm-edit-title]').length})); assert.equal(editorEvidence.titleInputs,1,`metadata editor must remain mounted: ${JSON.stringify(editorEvidence)}`);
+   const editCurrent=page.locator('[data-af-action="piano-frontend-media-edit-current"]'); assert.equal(await editCurrent.isEnabled(),true,'current library song must be available to the metadata editor');
+    await page.locator('.piano-pxm-editor > summary').click(); await editCurrent.click(); assert.equal(await page.locator('.piano-pxm-editor').getAttribute('open'),'','Song details editor must open inside Nexus Piano Link');
    assert.equal(await page.locator('[data-pxm-edit-title]').inputValue(),'Opaque One','editor must load the current Backend-owned song');
    assert.equal(await page.locator('.piano-pxm-now').getAttribute('open'),null,'song controls must start collapsed');
     if (await page.locator('.piano-pxp-events').getAttribute('open') === null) await page.locator('.piano-pxp-events > summary').click();
    await page.locator('.piano-pxm-now > summary').click();
    const trueSheetTotal=await realChild.evaluate(()=>{const el=document.getElementById('sheetInput');return window.PianoSheetProgressProjection?.buildPreview?.(el?.value,el?.dataset.timingProfile||'expressive',0,0,600)?.total;});
    assert.equal(trueSheetTotal,5,'Backend expressive event parser must define the timeline: a b c = five events including pauses');
-   await page.waitForFunction(()=>document.querySelector('[data-pxm-seek-fill]')?.style.width==='0%',null,{timeout:5000});
+   await page.waitForFunction(total=>document.querySelector('[data-pxm-seek-fill]')?.style.width==='0%' && window.EveAudioflixPianoFrontendPorts?.snapshot?.()?.progress?.total===total,trueSheetTotal,{timeout:5000});
    assert.equal(await page.locator('[data-pxm-seek-fill]').evaluate(node=>node.style.width),'0%','zero-event position must have precisely zero fill');
    await realChild.evaluate(()=>window.dispatchEvent(new CustomEvent('piano:sheet-progress-status',{detail:{status:'playing',current_index:3,total_events:5,sheet_total:5,timing_profile:'expressive',current_token:'b'}})));
    await page.waitForFunction(()=>document.querySelector('.piano-pxm-sheet-current')?.textContent==='b');
@@ -345,20 +345,16 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
    assert.equal(await page.locator('[data-pfo-player-panel]').isVisible(),false,'Nexus opens exclusively');
    assert.deepEqual(await page.evaluate(()=>['genre','author','source','tags','rating','duration','events'].map(k=>document.querySelectorAll('[data-pxp-'+k+']').length)),[1,1,1,1,1,1,1],'filters must have one live input each'); assert.equal(await page.locator('.piano-pxp-pills').count(),1,'built-in tabs must not duplicate after late filter recovery'); assert.equal(await page.locator('[data-pfo-search-panel] .piano-pxp-advanced').count(),1,'advanced filters are owned by Nexus'); await page.locator('[data-pfo-search-panel] .piano-pxp-advanced > summary').click();
     await page.waitForFunction(()=>document.querySelector('.piano-pxp-advanced')?.open===true);
-   await page.locator('[data-pxp-genre]').selectOption('Classical');
+   try { await page.locator('[data-pxp-genre]').selectOption('Classical',{timeout:5000}); } catch(error) { throw new Error('Genre option missing: '+JSON.stringify(await page.evaluate(()=>({options:[...document.querySelectorAll('[data-pxp-genre] option')].map(n=>n.value),songs:window.EveAudioflixPianoFrontend.getSongs().map(s=>({id:s.id,genre:s.identifiers?.genre}))})))+' backend='+JSON.stringify(await realChild.evaluate(async()=>((await fetch('/api/songs').then(r=>r.json())).songs||[]).map(s=>({id:s.id,genre:s.identifiers?.genre}))))+'; '+error.message); }
    await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===1);
    await page.locator('[data-af-action="piano-frontend-port-filters-clear"]').click();
    await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===2);
-   await realChild.evaluate(() => window.dispatchEvent(new CustomEvent('piano:sheet-progress-status',
-     { detail: { status:'playing', current_index:3, total_events:12, current_token:'[4q]' } })));
-   await page.waitForFunction(() => document.querySelector('[data-pxp-event-count]')?.textContent === '3 / 12 events', { timeout: 5000 });
-   assert.equal(await page.locator('[data-pxp-event-token]').textContent(),'[4q]','current note must mirror the Backend event view');
-   assert.equal(await page.locator('[data-pxp-event-rail]').getAttribute('aria-valuenow'),'3');
-   assert.equal(await page.locator('[data-pxp-event-rail]').getAttribute('aria-valuemax'),'12');
     if (await page.locator('.piano-pxp-events').getAttribute('open') === null) await page.locator('.piano-pxp-events > summary').click();
     assert.equal(await page.locator('[data-pxp-event-seek]').count(),9,'Event view must port the complete Backend navigation control set');
-    assert.equal(await page.locator('[data-pxp-event-input]').inputValue(),'3');
-    assert.equal(await page.locator('[data-pxp-event-input]').getAttribute('max'),'12');
+    await realChild.evaluate(() => window.dispatchEvent(new CustomEvent('piano:sheet-progress-status',
+      { detail: { status:'playing', current_index:3, total_events:12, current_token:'[4q]' } })));
+    const projectedEvent=await page.waitForFunction(()=>{const q=sel=>document.querySelector(sel),rail=q('[data-pxp-event-rail]'),input=q('[data-pxp-event-input]');return q('[data-pxp-event-count]')?.textContent==='3 / 12 events'&&{token:q('[data-pxp-event-token]').textContent,index:rail.getAttribute('aria-valuenow'),total:rail.getAttribute('aria-valuemax'),input:input.value,max:input.max};},null,{timeout:5000});
+    assert.deepEqual(await projectedEvent.jsonValue(),{token:'[4q]',index:'3',total:'12',input:'3',max:'12'},'Current event and navigation must mirror one Backend progress packet');
     try {
       await page.waitForFunction(()=>document.querySelector('[data-pxp-event-seek="start"]')?.disabled===false,null,{timeout:8000});
     } catch(error) {
@@ -375,16 +371,16 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
     await realChild.waitForFunction(()=>document.getElementById('eventSeekRange')?.value==='1');
    await realChild.evaluate(() => window.dispatchEvent(new CustomEvent('piano:sheet-progress-status',
      { detail: { status:'playing', current_index:0, total_events:12, current_token:'a' } })));
-   await page.waitForFunction(() => document.querySelector('[data-pxp-event-count]')?.textContent === '0 / 12 events');
-   assert.equal(await page.locator('[data-pxp-event-rail]').getAttribute('aria-valuenow'),'0','new-song progress must not retain a stale nonzero index');
+   const resetEvent=await page.waitForFunction(()=>document.querySelector('[data-pxp-event-count]')?.textContent==='0 / 12 events'&&{index:document.querySelector('[data-pxp-event-rail]').getAttribute('aria-valuenow')});
+   assert.deepEqual(await resetEvent.jsonValue(),{index:'0'},'new-song progress must not retain a stale nonzero index');
    if (await page.locator('[data-pfo-player-panel]').isHidden()) await page.locator('[data-pfo-action="player"]').click();
    await page.locator('[data-af-action="piano-frontend-port-queue-clear"]').click();
    await realChild.waitForFunction(()=>window.PianoPlayerQueue?.getState?.().items?.length===0);
    await realChild.evaluate(()=>window.PianoPlayerQueue.addSong({id:'opaque-two',title:'Opaque Two',sheet:'d e f'},false));
    await page.waitForFunction(()=>document.querySelector('[data-pxp-queue-count]')?.textContent==='1 queued');
    assert.equal(await page.locator('.piano-frontend-song[data-song-id="opaque-two"] [data-pxp-queued-count]').textContent(),'1 queued','Backend queue mutations must project into the same Frontend queue state');
-    await page.locator('[data-pxp-internal]').check();
-    await realChild.evaluate(()=>{const countdown=document.getElementById('countdownRange');countdown.value='0';countdown.dispatchEvent(new Event('input',{bubbles:true}));});
+    await page.locator('[data-pxp-internal]').check(); await page.locator('[data-pxp-engine-option][value="browser"]').check();
+    await realChild.waitForFunction(()=>document.getElementById('serverOwnedPiano')?.checked===false); await realChild.evaluate(()=>{const countdown=document.getElementById('countdownRange');countdown.value='0';countdown.dispatchEvent(new Event('input',{bubbles:true}));});
     assert.equal(await realChild.evaluate(()=>typeof window.PianoPlaybackOwner?.playSong),'function','Backend must expose one playback owner to its queue and Frontend ports');
     // Queue song d e f was too short for a DOM statusChip check, which is updated
     // on a separate poll. Retain the same song ID and use the Backend library.
@@ -417,7 +413,7 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
       },null,{timeout:10000});
       await page.waitForFunction(()=>document.querySelector('[data-af-action="piano-frontend-port-queue-play"]')?.textContent==='Playing queue',null,{timeout:10000});
     } catch(error) {
-      const backend=await realChild.evaluate(()=>({status:window.PianoPlaybackOwner?.status?.(),queue:window.PianoPlayerQueue?.getState?.(),chip:document.getElementById('statusChip')?.dataset.state}));
+      const backend=await realChild.evaluate(()=>({status:window.PianoPlaybackOwner?.status?.(),queue:window.PianoPlayerQueue?.getState?.(),chip:document.getElementById('statusChip')?.dataset.state,message:document.getElementById('statusText')?.textContent,internal:document.getElementById('internalPlay')?.checked}));
       const frontend=await page.evaluate(()=>({replies:window.__queueStartReplies,queueButton:document.querySelector('[data-af-action="piano-frontend-port-queue-play"]')?.outerHTML,
         projection:window.EveAudioflixPianoFrontendPorts?.snapshot?.()?.progress}));
       throw new Error(`Long Internal Play queue start failed: ${JSON.stringify({backend,frontend})}; ${error.message}`);

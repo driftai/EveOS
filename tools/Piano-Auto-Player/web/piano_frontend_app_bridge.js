@@ -12,13 +12,14 @@ export function setupPianoFrontendAppBridge(options) {
     } catch (_) {}
     return internalMode();
   };
-  try {
-    els.internalPlay.checked = preferredInternalMode();
-  } catch (_) {}
-
   const persistInternalMode = () => {
     try { localStorage.setItem(INTERNAL_PLAY_KEY, String(internalMode())); } catch (_) {}
   };
+  try {
+    els.internalPlay.checked = preferredInternalMode();
+    // Establish the inherited route before temporary per-song overrides can change it.
+    persistInternalMode();
+  } catch (_) {}
   const savedTarget = () => {
     try { const value = JSON.parse(localStorage.getItem(TARGET_WINDOW_KEY) || 'null'); return value && typeof value === 'object' ? value : null; }
     catch (_) { return null; }
