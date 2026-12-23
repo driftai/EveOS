@@ -165,6 +165,13 @@ def update_checks(root, rows):
         os.replace(tmp, target)
 
 
+def cached_blob(root, path, cache):
+    # dict.setdefault(path, blob(...)) eagerly rehashes even a cached path.
+    if path not in cache:
+        cache[path] = blob(root, path)
+    return cache[path]
+
+
 def case_carry(root, argv):
     """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
@@ -177,7 +184,7 @@ def case_carry(root, argv):
         files = entry['files']
         if not files or any(p.startswith('net:') for p in files):
             continue
-        if all(cache.setdefault(p, blob(root, p)) == row['blob'] for p, row in files.items()):
+        if all(cached_blob(root, p, cache) == row['blob'] for p, row in files.items()):
             carried.append(key[len(prefix):])
     return carried
 
@@ -199,7 +206,7 @@ def record_cases(root, argv, rows):
     for case, row in rows.items():
         paths = shared | set(row['files']) | set(row['reads']) | fixtures.get(case.rsplit('.', 1)[0], set())
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
-                 if relevant(p) and (b := cache.setdefault(p, blob(root, p)))}
+                 if relevant(p) and (b := cached_blob(root, p, cache))}
         updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()),
             context=dex if touches_dex(files) else plain, files=files)

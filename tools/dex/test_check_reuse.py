@@ -29,6 +29,20 @@ class CheckReuse(unittest.TestCase):
                              env=dict(os.environ, **env))
         return run.returncode, run.stdout
 
+    def test_shared_case_dependencies_are_hashed_once_per_check(self):
+        from unittest.mock import patch
+        import check_reuse
+        root = self.repo()
+        argv = ['node', 'check.js']
+        rows = {f'case{i}': dict(files=['fixture.txt'], reads=[], outcome='pass') for i in range(8)}
+        original = check_reuse.blob
+        with patch.object(check_reuse, 'blob', wraps=original) as hashes:
+            check_reuse.record_cases(root, argv, rows)
+            self.assertEqual(sum(call.args[1] == 'fixture.txt' for call in hashes.call_args_list), 1)
+        with patch.object(check_reuse, 'blob', wraps=original) as hashes:
+            self.assertEqual(len(check_reuse.case_carry(root, argv)), 8)
+            self.assertEqual(sum(call.args[1] == 'fixture.txt' for call in hashes.call_args_list), 1)
+
     def test_parallel_verify_writes_keep_every_footprint(self):
         from concurrent.futures import ThreadPoolExecutor
         import check_reuse
