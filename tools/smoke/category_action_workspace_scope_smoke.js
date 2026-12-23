@@ -1,42 +1,19 @@
 const path = require('path');
 const { chromium } = require('playwright');
+const { buildScopedCategorySeed } = require('./helpers/category-workspace-fixture.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
 
 function buildSeedPayload() {
-  return {
-    links: [
-      { id: 'main-alpha-1', title: 'Main Alpha One', url: 'https://example.com/main-alpha-1', workspace: 'main', category: 'Alpha', done: false },
-      { id: 'child-alpha-1', title: 'Child Alpha One', url: 'https://example.com/child-alpha-1', workspace: 'child', category: 'Alpha', done: false }
-    ],
-    config: {
-      activeWorkspace: 'main',
-      viewMode: 'grid',
-      showInactiveTabs: true,
-      workspaces: [
-        {
-          id: 'main',
-          name: 'Main',
-          icon: 'folder',
-          subTabs: [
-            { id: 'child', name: 'Child', icon: 'folder', hiddenInParent: false, subTabs: [] }
-          ]
-        }
-      ],
-      categoryOrder: ['Alpha'],
-      categoryOrderByWorkspace: {
-        main: ['Alpha'],
-        child: ['Alpha']
-      },
-      hideStats: [],
-      smartCardWeights: [],
-      customOrderEnabled: [],
-      customOrder: {},
-      customOrderSort: {},
-      trueValueEnabled: []
-    }
-  };
+  const { links, config } = buildScopedCategorySeed({
+    smartCardWeights: [],
+    customOrderEnabled: [],
+    customOrder: {},
+    customOrderSort: {},
+    trueValueEnabled: []
+  });
+  return { links, config };
 }
 
 async function waitForApp(page) {
