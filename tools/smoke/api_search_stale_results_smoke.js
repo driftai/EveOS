@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { createLocalStorage, createStorageManager } = require('./helpers/api-cache-storage-fixture.cjs');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 
@@ -11,7 +12,6 @@ function assert(condition, message) {
     }
 }
 
-const storageBuckets = {};
 const resultsCounter = { textContent: '0' };
 const resultsContainer = {
     style: { display: 'none' },
@@ -25,18 +25,7 @@ const context = {
     clearTimeout,
     Date,
     Math,
-    localStorage: {
-        _store: {},
-        getItem(key) {
-            return Object.prototype.hasOwnProperty.call(this._store, key) ? this._store[key] : null;
-        },
-        setItem(key, value) {
-            this._store[key] = String(value);
-        },
-        removeItem(key) {
-            delete this._store[key];
-        }
-    },
+    localStorage: createLocalStorage(),
     document: {
         getElementById(id) {
             if (id === 'resultCount') return resultsCounter;
@@ -51,30 +40,7 @@ const context = {
         setTimeout,
         clearTimeout,
         document: null,
-        StorageManager: {
-            categoryContext: null,
-            setCategoryContext(categoryName) {
-                this.categoryContext = categoryName;
-            },
-            loadData(key, defaultValue) {
-                const ctx = this.categoryContext || '__global__';
-                const bucket = storageBuckets[ctx] || {};
-                return Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] : defaultValue;
-            },
-            saveData(key, value) {
-                const ctx = this.categoryContext || '__global__';
-                storageBuckets[ctx] = storageBuckets[ctx] || {};
-                storageBuckets[ctx][key] = value;
-                return true;
-            },
-            deleteData(key) {
-                const ctx = this.categoryContext || '__global__';
-                if (storageBuckets[ctx]) {
-                    delete storageBuckets[ctx][key];
-                }
-                return true;
-            }
-        },
+        StorageManager: createStorageManager(),
         EveOS: {
             API: {
                 Display: {
