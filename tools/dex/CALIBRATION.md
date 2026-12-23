@@ -477,10 +477,10 @@ product control behavior changed.
 
 ## 2026-12-23 practical regression-sensitivity cohort (diagnostic)
 
-Nine existing smoke files were strengthened without changing production code.
+Eleven existing smoke files were strengthened without changing production code.
 The following targeted synthetic fault controls passed the prior test and failed
 the revised test at the intended assertion; the unmodified behavior passed all
-nine revised tests. The listed change's parent is the comparison test revision.
+eleven revised tests. The listed change's parent is the comparison test revision.
 
 | Smoke (under tools/smoke) | Test change | Detected / exercised, prior to revised | Fault controls |
 | --- | --- | --- | --- |
@@ -493,21 +493,25 @@ nine revised tests. The listed change's parent is the comparison test revision.
 | api_core_api_bridge_optin_smoke.js | 51db1635 | 0/3 to 3/3 | Wrong title, wrong follow count, duplicate record |
 | data_transfer_file_protocol_folder_fallback.js | f67bd15c | 0/4 to 4/4 | Missing full bookmark list, wrong workspace, wrong card, wrong folder metadata |
 | data_transfer_full_backup_store_route.js | 104493c0 | 0/2 to 2/2 | Missing await before backup, sync invoked without force |
+| duplicate_sensor_browser_smoke.js | acc145b8 | 0/2 to 2/2 | Wrong reported group member; wrong rendered merge target with count intact |
+| quick_pins_browser_smoke.js | 0e408287 | 0/2 to 2/2 | Wrong adjacent pin moved; wrong rendered label despite correct model order |
 
 Storage controls altered synthetic parser/writer outputs in memory. API controls
-and backup routing controls altered the exact loaded VM source in memory;
-no real provider, user data or
-production source was modified. Existing registrations remain
+and backup routing controls altered the exact loaded VM source in memory.
+The last four controls altered isolated synthetic browser fixture outputs or
+selected inputs, not production code. No real provider or user data was modified.
+Existing registrations remain
 smoke:storage-reconciliation, smoke:backup-topology-reconciliation,
-smoke:api-search-state-reinforcement and smoke:api-bridge-reconciliation.
-All eight test-only publications passed
+smoke:api-search-state-reinforcement, smoke:api-bridge-reconciliation and
+smoke:selfhost-library-browser-contracts.
+All ten test-only publications passed
 15 Push Fixtures and the normal publication guard, with zero warnings.
 
 The two store-route controls establish test sensitivity to sync ordering and
 force only. They do not establish that failed sync acknowledgements prevent
 a legacy server backup; that requires a separate negative-acknowledgement control.
 
-This selected sample is 26/26 detected after versus 0/26 before, not a
+This selected sample is 30/30 detected after versus 0/30 before, not a
 repository-wide sensitivity rate or a whole-clause result. The exact committed
 cb852057 advisory-cell lookup for api_cache_manager_smoke.js returned
 WRITTEN_TEST_ROUTE_CANDIDATE, WRITTEN_ROUTE_ONLY, execution/target coverage/
@@ -517,3 +521,13 @@ not independently reviewed, sealed sensitivity receipts. Reuse the test
 commits and exact controls for future authorized reassessment; do not promote
 this prose, successful publication or written registration to native evidence,
 freshness credit, admission, or a Dexterity Score.
+
+A practical impact check on the two Duplicate Sensor source paths previously
+returned no test recommendation. In the implementation published as c977dba0,
+the exact named-function alias
+references in the existing smoke link modal-settings.duplicates.js to
+smoke:selfhost-library-browser-contracts (STATIC_CANDIDATE, NOT_VERIFIED).
+The separate duplicate-sensor.scan.js owner does not yet have a specific
+link. On identical checked source inputs, the affected cells, required and
+advisory gate lists, and gate input paths did not change. The qualified smoke
+run and its diagnostic controls are separate from this written relationship.
