@@ -21,6 +21,7 @@ if str(WORLD_BOOK_ROOT) not in sys.path:
 
 from server_modules import world_book_control
 from worldbook_runtime.bootstrap import load_runtime
+from helpers.world_book_recovery_verifier import assert_recovery_verifier_contract
 
 
 def free_port() -> int:
@@ -414,5 +415,6 @@ if __name__ == "__main__":
     assert_static_contract()
     assert_private_data_contract()
     assert_narration_document_contract()
+    assert_recovery_verifier_contract(WORLD_BOOK_ROOT, load_runtime())
     assert_lifecycle_contract()
     print("WORLD_BOOK_INTEGRATION_SMOKE_OK")

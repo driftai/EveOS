@@ -52,9 +52,16 @@ def inspect_recovery_backup(path: Path, verify_hashes: bool = True) -> dict:
                     return
             verified += 1
 
+        state_bindings = 0
         for record in manifest.get("payloads") or []:
             rel = safe_archive_relative(record.get("path"))
+            if rel == "state/state.json":
+                state_bindings += 1
             verify_record(recovery_member(prefix, rel), record, rel)
+        # Restore consumes this member directly, not by iterating the manifest.
+        # Its presence alone must never certify that its bytes were verified.
+        if state_bindings != 1:
+            failures.append("Missing or duplicate integrity record: state/state.json")
 
         for record in (manifest.get("workspace") or {}).get("files") or []:
             rel = safe_archive_relative(record.get("path"))

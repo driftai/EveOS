@@ -20,3 +20,11 @@ verified useful or directly unreachable in this particular capture. All 1,755
 remain unknown for statement necessity. The unresolved legacy migration
 replace_paths.py remains UNKNOWN despite a thin 20% estimate. The historical
 labels establish qualitative engineering roles, never exact freshness percentages.
+
+On-demand role verification at fab35d5c: the documented World Book recovery
+checksum CLI correctly accepted a valid fixture and rejected a same-length
+modified state, but accepted a state with no checksum record at all. The existing
+World Book integration smoke now runs the public CLI against positive, modified,
+unbound and duplicate-state-record fixtures. The repair preserves the required
+state integrity check before restore. This verifies a bounded on-demand contract,
+not the usefulness of every statement in that tool.
