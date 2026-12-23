@@ -51,7 +51,7 @@ context.webkitSpeechRecognition = FakeSpeechRecognition;
 
 function runScript(relativePath) {
   const file = path.join(root, relativePath);
-  vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: relativePath });
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
 }
 
 function assert(condition, message) {

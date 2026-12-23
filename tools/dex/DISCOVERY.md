@@ -323,6 +323,9 @@ fresh observed run; only eligible, stable execution can publish reusable footpri
 Empty footprints never carry; observed outside network access forces reruns.
 On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.
 The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CRLF source mapping.
+For raw VM file reads, pass the exact absolute source filename to V8, not
+a relative or basename-only label. Never reuse an original filename for
+transformed or generated source: coordinates would not describe that file.
 Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
 Python suite-level imports are shared across cases even when a function in the module
 is called by only one case; constants and aliases can be read without a function-entry
