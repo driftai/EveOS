@@ -54,6 +54,14 @@ def select_gates(paths, base):
     return gates
 
 
+def test_runner_reference(edge, nodes):
+    # A literal path naming a test can be a runner or a registration/policy
+    # record. It does not imply that code importing the record depends on the test.
+    return (edge['kind'] == 'literal-reference-candidate'
+            and nodes[edge['target']]['category'] == 'test-candidate'
+            and nodes[edge['source']]['category'] != 'test-candidate')
+
+
 def report(repo, *, paths=None, revision_range=None, ref=None):
     if (paths is None) == (revision_range is None):
         raise ValueError('Choose either --paths or --range')
@@ -77,11 +85,12 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
     changed = {i for nodes in (old_nodes, new_nodes) for i, row in nodes.items() if row['path'] in requested}
     proposal = revision_range is None
-    def transitive_inputs(graph):
-        return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE])
+    def transitive_inputs(graph, nodes):
+        return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE
+                                  and (edge['source'] in changed or not test_runner_reference(edge, nodes))])
 
-    old_inputs = transitive_inputs(old)
-    new_inputs = old_inputs if old is new else transitive_inputs(new)
+    old_inputs = transitive_inputs(old, old_nodes)
+    new_inputs = old_inputs if old is new else transitive_inputs(new, new_nodes)
     plan = invalidation.plan(old_inputs, new_inputs, responsibility_rechecks=changed if proposal else ())
     old_context = interconnectivity.build(old_inputs)
     new_context = old_context if old is new else interconnectivity.build(new_inputs)
@@ -122,6 +131,19 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
             row['relationshipKinds'].append(NAMESPACE_EDGE)
             row['reasons'].append('dependent:' + NAMESPACE_EDGE)
 
+    # Keep literal runner/registration references separate from dependency
+    # propagation. A test reached through a helper still exposes its runner leads.
+    reached = changed | {row['id'] for row in candidates if row['relationshipKinds']}
+    runner_refs = {}
+    for side, graph, nodes in (('before', old, old_nodes), ('after', new, new_nodes)):
+        for edge in graph['edges']:
+            if edge['target'] in reached and test_runner_reference(edge, nodes):
+                key = nodes[edge['source']]['path'], nodes[edge['target']]['path']
+                runner_refs.setdefault(key, []).append(side)
+    runner_refs = [dict(path=source, testPath=target, endpoints=sides,
+                        basis='WRITTEN_TEST_REFERENCE_ONLY')
+                   for (source, target), sides in sorted(runner_refs.items())]
+
     # Qualification remains advisory: the selector receives both Git path endpoints
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
@@ -129,7 +151,7 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     result = dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
                 mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
-                directRelationships=relationships, contextReview=contexts,
+                directRelationships=relationships, testRunnerReferences=runner_refs, contextReview=contexts,
                 gateInputPaths=gate_inputs, gateRules='CURRENT_TOOLING', gates=select_gates(gate_inputs, base),
                 testDiscovery=test_discovery(repo, head, new, requested),
                 qualification='NOT_QUALIFIED', completeness='UNPROVEN')
@@ -176,6 +198,10 @@ def cli(args):
         print(f"  Review:  {row['id']}  {row['path']}  {', '.join(row['reasons'])}")
     print(f"Context review: {len(result['contextReview']['reviewContexts'])} candidate contexts")
     render_test_discovery(result['testDiscovery'], 'Test discovery')
+    for row in result['testRunnerReferences'][:5]:
+        print(f"  Written runner reference (invocation unverified): {row['path']} -> {row['testPath']}")
+    if len(result['testRunnerReferences']) > 5:
+        print(f"  {len(result['testRunnerReferences']) - 5} more runner references (see --json)")
     if prior := result.get('priorTestDiscovery'):
         render_test_discovery(prior, f"Prior test discovery at {prior['revision'][:12]} (historical links only)")
     for gate in result['gates']:

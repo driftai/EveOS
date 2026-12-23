@@ -114,6 +114,35 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(row['evidence'][0]['subjects'], ['js/helper.js'])
         self.assertNotIn('priorTestDiscovery', impact.report(self.repo, paths=['js/helper.js'], ref=before))
 
+    def test_literal_test_registration_is_not_transitive_code_impact(self):
+        smoke = 'tools/smoke/helper_smoke.js'
+        selector = 'tools/qualification/selector.py'
+        consumer = 'tools/qualification/consumer.py'
+        files = {smoke: "require('../../js/helper.js');\n",
+                 selector: f'SMOKE = {smoke!r}\n',
+                 consumer: 'from selector import SMOKE\n',
+                 'package.json': json.dumps({'scripts': {'smoke:helper': f'node {smoke}'}})}
+        for name, text in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=['js/helper.js'])
+        self.assertIn(smoke, result['gateInputPaths'])
+        self.assertNotIn(selector, result['gateInputPaths'])
+        self.assertNotIn(consumer, result['gateInputPaths'])
+        self.assertTrue(any(row['path'] == selector and row['testPath'] == smoke
+                            for row in result['testRunnerReferences']))
+        row = next(t for t in result['testDiscovery']['tests'] if t['path'] == smoke)
+        self.assertEqual(row['registeredScripts'], ['smoke:helper'])
+        changed_selector = impact.report(self.repo, paths=[selector])
+        self.assertIn(consumer, changed_selector['gateInputPaths'])
+        before = changed_selector['head']
+        (self.repo / selector).write_text("SMOKE = 'missing.js'\n", encoding='utf-8')
+        after = self.commit()
+        revised = impact.report(self.repo, revision_range=f'{before}..{after}')
+        self.assertIn(smoke, {row['path'] for row in revised['affectedCells']})
+
     def test_audioflix_source_value_and_manifest_ignore_notes(self):
         from manifest_observations import ASSET_ASSEMBLY, CHUNK_ASSEMBLY, CHUNK_START
 

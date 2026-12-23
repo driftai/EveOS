@@ -307,6 +307,10 @@ input continuity), registered fixture scopes and static candidates. An explicit 
 makes a test runnable through that lane, not verified for the requested behavior.
 `registeredTestReferences` lists other registered tests that mention or import a test lead;
 the reference neither registers that lead directly nor proves a runner invokes it.
+`testRunnerReferences` separately lists literal references from non-test files
+to changed or impacted tests. These may be registration or selection records;
+they are not transitive code dependencies or extra affected gate inputs.
+Actual imports and explicitly changed runner paths remain eligible.
 Source-only advisory-cell, find-capability and leads expose the same references
 in candidateTests, prioritizing runnable or referenced leads over unregistered ones. Literal
 capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke
