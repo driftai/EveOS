@@ -8,6 +8,29 @@ from analyzer_lanes import lane_coverage, native_unittest_discovery, test_runner
 
 
 class LaneDiscovery(unittest.TestCase):
+    def test_shared_test_imports_supply_support_role_without_reclassifying_test(self):
+        from advisory_search import role, shared_test_support
+        helper = dict(path='tools/smoke/browser-helper.js', category='test-candidate', advisory={})
+        view = SimpleNamespace(rows={'helper': helper, 'a': dict(category='test-candidate'),
+                                     'b': dict(category='test-candidate')},
+                               incoming={'helper': [dict(source='a', kind='js-module-candidate'),
+                                                    dict(source='b', kind='js-module-candidate')]})
+        self.assertTrue(shared_test_support(view,'helper'))
+        label, evidence = role(helper, {}, [dict(name='launch')], {'symbol'}, incoming=True,
+                               shared_support=shared_test_support(view,'helper'))
+        self.assertEqual(label, 'owner-candidate')
+        self.assertIn('multiple-written-test-imports-no-direct-registration', evidence)
+        self.assertEqual(helper['category'], 'test-candidate')
+        for path, commands in [('tools/smoke/browser_smoke.js', []),
+                               ('tools/smoke/browser-helper.js', ['smoke:browser'])]:
+            helper.update(path=path, advisory=dict(commands=commands))
+            self.assertFalse(shared_test_support(view,'helper'))
+        helper.update(path='tools/smoke/browser-helper.js', advisory={})
+        view.incoming['helper'][1]['kind'] = 'literal-reference-candidate'
+        self.assertFalse(shared_test_support(view,'helper'))
+        view.incoming['helper'][1] = dict(source='a', kind='js-module-candidate')
+        self.assertFalse(shared_test_support(view,'helper'))
+
     def test_committed_named_gate_discovery_is_candidate_not_affected_selection(self):
         prefix = 'tools/qualification/'
         runner = prefix + 'eveos_named_unittest.py'

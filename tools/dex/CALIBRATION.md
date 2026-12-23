@@ -131,3 +131,37 @@ Native selection is held unchanged; this exact omission needs a separately
 authorized review. None of these counts establishes assertion sensitivity
 or whole Test Vitality. Retain the initial nested hatch failure and its
 later three passing executions as separate evidence.
+
+
+## 2026-12-23 bounded Categorization and Fragmentation calibration
+
+At `e7342298`, the Gemini mocked-contracts umbrella contained ten distinct
+direct child commands. All ten had retained PASS markers at b891226c; the
+child and two shared helper blobs were unchanged. The current native lane
+inventory still reported UNLANED_UNRUN, ten unmatched leaf commands, because
+the protected DEEP registration was restored to its accepted baseline.
+Historical successful manual execution does not establish a current lane.
+
+The thirteen selected files (ten children, Gemini workspace helper, Playwright
+browser helper, profile runner) were provisionally test-candidates. Actual
+responsibilities differ: ten child test contracts; two reusable module
+helpers; one orchestration runner registered by five package scripts.
+The same four Gemini browser children import both helpers. The graph finds
+four distinct test-module importers of Gemini workspace and 136 of Playwright
+browser overall, not 140 separately proven executions. Neither helper is a
+direct registered test command. The runner's graph has no test-module
+importers; its role is orchestration, not one independent behavioral test.
+
+The bounded query find-capability "playwright browser" within tools/smoke
+previously labeled the reusable browser helper as a test. A separate written
+support-role hint now lets capability search consider it an owner candidate,
+without changing its provisional category, direct registrations, or test
+execution evidence. All ten child files retain their test role; explicit
+test filenames, direct registrations, generic references and repeated edges
+from one importer cannot manufacture the new shared-support hint. The unscoped find "playwright browser" query previously omitted the helper
+from its first 25 rows; the same query now ranks it first. The scoped smoke
+overlap census returned 33 visible pairs, none involving the ten children
+(no omitted rows), which is not proof of no smaller duplication. The actual
+shared import structure is evidence of responsibility separation, not
+unnecessary fragmentation. No production consolidation or whole clause
+score is warranted by this cohort.

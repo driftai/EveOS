@@ -4,7 +4,7 @@ from fractions import Fraction
 import re
 
 from cell_review import require
-from classification import test_helper_candidate
+from classification import TEST_NAME, test_helper_candidate
 from advisory_loader_routes import (written_loader_routes, loader_routes, _reviewed_loader_page,
     _LOADER_PAGE, _LOADER_PAGE_SUCCESSOR, _LOADER_SUCCESSOR_PART, _LOADER_SUCCESSOR_PART_REVISION,
     _BOOTSTRAP, _BOOTSTRAP_REVISION)
@@ -168,13 +168,28 @@ def domain_names(row):
     return names-{'js','tools','smoke','modules','gemini','core','vendor','tests','docs'}
 
 
-def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
-    helper = row['category']=='test-candidate' and test_helper_candidate(row['path'])
+def shared_test_support(view, cid):
+    """Written module reuse is a support-role candidate, not standalone-test exclusion."""
+    row = view.rows[cid]
+    stem, _, extension = row['path'].rsplit('/', 1)[-1].rpartition('.')
+    if (row['category'] != 'test-candidate' or extension not in ('js', 'mjs', 'cjs')
+            or TEST_NAME.search(stem) or row['advisory'].get('commands')):
+        return False
+    importers = {edge['source'] for edge in view.incoming[cid] if edge['kind'] == 'js-module-candidate'
+                 and edge['source'] != cid and view.rows[edge['source']]['category'] == 'test-candidate'}
+    return len(importers) > 1
+
+
+def role(row, facts, symbols, primary, *, incoming=False, outgoing=False, shared_support=False):
+    path_helper = row['category']=='test-candidate' and test_helper_candidate(row['path'])
+    helper = path_helper or shared_support
     if row['category']=='test-candidate' and not helper:
         return 'test', ['test-cell-category']
     if row['category']=='documentation':
         return 'documentation', ['documentation-cell-category']
-    hints=['test-helper-path-heuristic'] if helper else []
+    hints=['test-helper-path-heuristic'] if path_helper else []
+    if shared_support:
+        hints.append('multiple-written-test-imports-no-direct-registration')
     if facts.get('deprecationLines'):
         hints.append('deprecated-symbols-present')
     if symbols and all(symbol.get('forwarding') for symbol in symbols):
@@ -268,7 +283,8 @@ def rank(view, query, subset, prefix, limit, *, mentions=None):
         direct=set().union(*content.values())
         prevalence.update(direct)
         symbols=[symbol for symbol,words in tokenized if words&capability_words]
-        relation,why=role(row,facts,symbols,set(content),incoming=bool(view.incoming[cid]),outgoing=bool(view.outgoing[cid]))
+        relation,why=role(row,facts,symbols,set(content),incoming=bool(view.incoming[cid]),
+                          outgoing=bool(view.outgoing[cid]),shared_support=shared_test_support(view,cid))
         specific=bool(row_domains[cid]&anchored or any(aliases[domain]<=lexical['location'] for domain in anchored))
         collected.append((cid,matched,hits,content,direct,relation,why,symbols,specific,related))
 
