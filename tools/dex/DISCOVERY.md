@@ -83,6 +83,11 @@ sites across matched fixtures. Unobserved sites remain unresolved. `receiptSha25
 pins the source captures. Use repeatable `--execution-receipt FILE SHA256` with
 the export or profile commands to select explicit inputs instead of local results.
 A local capture is advisory and cannot substitute for a verified qualification report.
+Selected cell lookups also report bounded measures for the native first-party line
+policy and supported tracked Markdown links/fragments, where applicable. Each
+measure has its own denominator and evidence bounds; whole clauses remain UNKNOWN.
+Duplicate review coverage is a lower bound for visible reviewed candidate peers,
+not a redundancy or health percentage. Missing measures are not passes.
 Run `python -B tools/dex/test_analyzer_evidence.py` with `DEX_TEST_PARSER` set for
 the fixture contracts.
 

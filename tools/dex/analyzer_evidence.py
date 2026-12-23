@@ -324,12 +324,62 @@ def summarize(snap, results):
                             'duplicates are exact normalized windows; no cell is modified or retired.')
 
 
+def bounded_cell_measures(snap, paths):
+    # Use native scorecard owners for a selected advisory lookup, not a bulk scorecard.
+    from advisory_health import MEASURES, bounds
+    from documentation_observations import observations as document_observations
+    from scorecard import SIZE_POLICY, structural_observations
+    rows = defaultdict(dict)
+    paths = set(paths)
+
+    def record(path, method, outcomes, witness):
+        meta = MEASURES[method]
+        rows[path][method] = dict(clause=meta['clause'], unit=meta['unit'], contract=meta['contract'],
+                                  wholeClause='UNKNOWN', witness=witness, **bounds(outcomes, thresholds=False))
+
+    if SIZE_POLICY in snap.by_path:
+        selected = [snap.by_path[path] for path in sorted(paths | {SIZE_POLICY})]
+        try:
+            structure = structural_observations(snap.repo, selected)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            structure = {}
+            for path in paths:
+                rows[path]['first-party-line-policy'] = dict(clause='structural-hygiene',
+                                                            wholeClause='UNKNOWN', state='POLICY_UNAVAILABLE')
+        for path, evidence in structure.items():
+            if path in paths:
+                outcome = {'PASS':'beneficial', 'FAIL':'adverse', 'UNRESOLVED':'unknown'}[evidence['result']]
+                record(path, 'first-party-line-policy', {outcome:1}, evidence)
+
+    documents, _ = document_observations(snap.repo, snap.entries, selected=paths)
+    for path, evidence in documents.items():
+        links = Counter({'PASS':'beneficial','FAIL':'adverse'}[link['result']] for link in evidence['links'])
+        record(path, 'tracked-markdown-destinations', links, evidence)
+        fragments = Counter({'PASS':'beneficial','FAIL':'adverse','UNASSESSED':'unknown'}[link['fragmentStatus']]
+                            for link in evidence['links'] if 'fragmentStatus' in link)
+        if fragments:
+            record(path, 'tracked-markdown-fragments', fragments, evidence)
+    return rows
+
+
+def peer_review_coverage(row):
+    total = row['peerCount']
+    peers = row['peers']
+    reviewed = sum(p.get('review', {}).get('state', '').startswith('REVIEWED_') for p in peers)
+    return dict(candidatePeers=total, visiblePeers=len(peers), retainedReviewedVisible=reviewed,
+                lowerBoundPercent=(10000*reviewed//total)/100 if total else None, wholeClause='UNKNOWN')
+
+
 def cell_evidence(repo, commit, paths, receipts=(), parser=None):
     """Advisory lookup hook: per-path analyzer results at the exact looked-up commit."""
     snap, results = measure(repo, commit, paths=set(paths), receipts=receipts, parser=parser)
     digest = analyzer_digest()
+    measures = bounded_cell_measures(snap, paths)
     return {path: dict(commit=snap.commit, analyzerSha256=digest, advisory='ADVISORY_ONLY',
                        draftIdentity=snap.identity(path)[0], revision=snap.by_path[path].oid,
+                       boundedMeasures=measures.get(path, {}),
+                       duplicateReviewCoverage=peer_review_coverage(results[path]['duplicates'])
+                       if 'duplicates' in results[path] else None,
                        **{name: results[path].get(name, 'UNKNOWN' if name == 'statement-execution'
                                                   else 'NOT_APPLICABLE') for name in ANALYZERS})
             for path in paths}

@@ -70,6 +70,30 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertFalse(result['evidenceCarried'])
         self.assertEqual(result['qualification'], 'NOT_ASSESSED')
 
+    def test_advisory_exposes_bounded_policy_and_link_measures_not_clause_scores(self):
+        native = Path(dex.__file__).resolve().parents[2] / 'tools/smoke/first_party_file_size_smoke.js'
+        self.write('tools/smoke/first_party_file_size_smoke.js', native.read_text(encoding='utf-8'))
+        self.write('docs/example.md', '[existing](../player.js) and [missing](missing.js)\n')
+        self.commit()
+        source = self.lookup('advisory-cell', '--key', 'player.js', '--analyzer-evidence')['analyzerEvidence']
+        size = source['boundedMeasures']['first-party-line-policy']
+        self.assertEqual(size['boundsPercent'], [100, 100])
+        self.assertEqual(size['wholeClause'], 'UNKNOWN')
+        self.assertIsNone(source['duplicateReviewCoverage'])
+        doc = self.lookup('advisory-cell', '--key', 'docs/example.md', '--analyzer-evidence')['analyzerEvidence']
+        links = doc['boundedMeasures']['tracked-markdown-destinations']
+        self.assertEqual((links['eligible'], links['beneficial'], links['adverse']), (2, 1, 1))
+        self.assertEqual(links['boundsPercent'], [50, 50])
+        self.assertEqual(links['wholeClause'], 'UNKNOWN')
+
+    def test_peer_review_coverage_is_conservative_when_peers_are_omitted(self):
+        from analyzer_evidence import peer_review_coverage
+        row = dict(peerCount=3, peers=[dict(review=dict(state='REVIEWED_DISTINCT_CONTRACT')),
+                                     dict(review=dict(state='REASSESS_CHANGED_INPUTS'))])
+        coverage = peer_review_coverage(row)
+        self.assertEqual((coverage['retainedReviewedVisible'], coverage['lowerBoundPercent']), (1, 33.33))
+        self.assertEqual(coverage['wholeClause'], 'UNKNOWN')
+
     def test_advisory_cell_exposes_importing_registered_test(self):
         subject = 'tools/recover/verify.py'
         fixture = 'tools/smoke/helpers/recovery_check.py'
