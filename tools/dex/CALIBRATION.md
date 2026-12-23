@@ -182,3 +182,28 @@ integrity correction, not a new qualification gate or general proof of
 external browser state. A separate control found named-live commands already
 refused suite-level carry but still accepted individual case carry without
 network evidence; both now share the existing external-execution refusal.
+
+
+## 2026-12-23 bounded Outdated Code data-move calibration
+
+At `c7787574`, the existing Discovery facade lookup reported three callable
+guarded supersession candidates only. Its inline moved-to annotation on
+Discovery.CORS_PROXIES (empty array) separately names FandomAPI.CORS_PROXIES
+(seven entries). The parsed comment and written empty collection are a
+declaration-move lead, not evidence that the old exported interface is dead.
+
+Exact source blobs: discovery.js 339e499958473a7dc576af48669fe24262f1e9c7;
+fandom-api.js 08840e9934fbdbb4f05eee18cd0971eb2bbf466a. A disposable VM
+control loaded both actual sources and successfully called the public
+Discovery.getWikiArticles with a mocked positive Fandom response. Replacing
+or deleting the old property in the isolated runtime preserved the result
+and the one mock request URL. Replacing the successor property changed the
+mock request prefix but preserved the returned article. Zero real network
+calls; no committed or running product changes. This demonstrates internal
+successor responsibility for one tested operation only. Direct tracked old
+property text appears at its declaration, while the Discovery namespace
+remains exported. External compatibility and old-property necessity are
+UNKNOWN. No exact freshness or retirement outcome is established. The same lookup now reports one
+declared data-move lead alongside the unchanged three callable candidates,
+with one target namespace reference context and zero written predecessor
+use sites. Reference coverage and ownership remain bounded, not conclusive.

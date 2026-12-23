@@ -141,6 +141,37 @@ Legacy.run = function (input) {
         self.write(**{'competing.js':'Modern.run = function(input){return [input]};'})
         self.assertEqual(self.query('--like','old.js')['supersession'], [])
 
+    def test_declared_data_move_is_separate_from_callable_supersession(self):
+        self.write(**{
+            'old.js': 'const Old = {};\nOld.values = []; // Deprecated: Moved to Current.values\nwindow.Old = Old;',
+            'current.js': 'const Current = {}; Current.values = [1];\nwindow.Current = Current;\n'
+                          'function read(){ return Current.values; }',
+            'decoy.js': 'const note = "Old.values = []; // Deprecated: Moved to Current.values";',
+            'ordinary.js': 'Ordinary.values = []; // @deprecated use something else',
+        })
+        doc = self.query('--like','old.js')
+        self.assertEqual(doc['supersessionCount'], 0)
+        move, = doc['declaredDataMoves']
+        self.assertEqual((move['predecessor'],move['target'],move['annotationLine']),
+                         ('Old.values','Current.values',2))
+        self.assertEqual(move['targetNamespaceContexts'][0]['path'], 'current.js')
+        self.assertEqual(move['targetContextState'], 'REFERENCE_CONTEXT_ONLY')
+        self.assertEqual(move['predecessorUse']['exposure'], 'exported-namespace')
+        self.assertFalse(move['retirementEstablished'] or move['targetOwnershipEstablished'])
+        self.assertFalse(move['semanticEquivalenceEstablished'] or move['measurementCredit'])
+        self.assertEqual(self.query('--like','decoy.js')['declaredDataMoves'], [])
+        self.assertEqual(self.query('--like','ordinary.js')['declaredDataMoves'], [])
+        self.write(**{'current2.js':'window.Current = Current; function read(){return Current.values;}'})
+        move, = self.query('--like','old.js')['declaredDataMoves']
+        self.assertEqual(move['targetNamespaceContextCount'], 2)
+        self.assertEqual(move['targetContextState'], 'UNRESOLVED')
+        self.write(**{'old.js':'Old.values = []; // Deprecated: Moved to Missing.values'})
+        move, = self.query('--like','old.js')['declaredDataMoves']
+        self.assertEqual(move['targetNamespaceContexts'], [])
+        self.assertEqual(move['targetContextState'], 'UNRESOLVED')
+        self.write(**{'old.js':'Old.values = [1]; // Deprecated: Moved to Current.values'})
+        self.assertEqual(self.query('--like','old.js')['declaredDataMoves'], [])
+
     def test_guarded_fallback_and_consumers_are_reviewed_separately(self):
         self.write(**{'old.js':"""const Legacy = {};
 /**

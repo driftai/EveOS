@@ -298,6 +298,24 @@ def annotated_routes(report, text):
     return symbols
 
 
+def annotated_data_moves(report, text):
+    """Recognize a parsed inline move comment on a narrow empty member declaration."""
+    if not report.get('deprecationLines'):
+        return []
+    member = r'[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*'
+    marker = re.compile(r'\s*('+member+r')\s*=\s*(?:\[\s*\]|\{\s*\})\s*;\s*//\s*'
+                        r'Deprecated:\s+Moved to ('+member+r')\s*\.?\s*', re.I)
+    lines = re.split(r'\r\n|[\r\n\u2028\u2029]', text)
+    rows = []
+    for line in sorted(set(report.get('deprecationLines', ()))):
+        if 0 < line <= len(lines) and (match := marker.fullmatch(lines[line-1])):
+            old, target = match.groups()
+            if old != target:
+                rows.append(dict(predecessor=old,target=target,annotationLine=line,
+                                 basis='PARSED_MOVE_ANNOTATION_WRITTEN_EMPTY_COLLECTION'))
+    return rows
+
+
 def delegation_review(view, origin, name, limit):
     """Explicit references only. A namespace can escape the scanned graph."""
     owner = name.split('.')[0]
@@ -342,6 +360,28 @@ def writer_context(view, members):
     return 'PROPAGATION_GUARD_OBSERVED' if propagation else 'MULTIPLE_WRITERS_UNRESOLVED'
 
 
+def declared_move_review(view, origin, limit):
+    rows = []
+    for move in view.rows[origin]['advisory'].get('declaredDataMoves', ()):
+        target = move['target']
+        namespace = target.split('.')[0]
+        contexts = []
+        for cid, row in view.rows.items():
+            facts = row['advisory']
+            refs = [u for u in facts.get('uses', ()) if u[0] == target]
+            if refs and namespace in facts.get('published', ()):
+                contexts.append(dict(**view.locate(cid),writtenReferences=len(refs)))
+        contexts.sort(key=lambda r: r['path'])
+        source = delegation_review(view, origin, move['predecessor'], limit)
+        source.pop('assessment')  # A data move is not a guarded function delegation.
+        rows.append(dict(move, predecessorUse=source, targetNamespaceContexts=contexts[:limit],
+                         targetNamespaceContextCount=len(contexts),
+                         targetContextState='REFERENCE_CONTEXT_ONLY' if len(contexts)==1 else 'UNRESOLVED',
+                         retirementEstablished=False, targetOwnershipEstablished=False,
+                         semanticEquivalenceEstablished=False, measurementCredit=False))
+    return rows
+
+
 def ownership_review(view, origin, limit):
     """Summarize the existing guarded routes and same-state writers without assigning ownership."""
     facts = {cid:dict(symbols=row['advisory'].get('symbols', []),
@@ -379,5 +419,7 @@ def ownership_review(view, origin, limit):
                            writers=[dict(**view.locate(cid),sites=members[cid][:limit],siteCount=len(members[cid]))
                                     for cid in ordered[:limit+1]]))
     shared.sort(key=lambda group:(-group['writerCount'],group['family'],group['keySha256']))
+    moves = declared_move_review(view,origin,limit)
     return dict(supersession=routes[:limit],supersessionCount=len(routes),
+                declaredDataMoves=moves[:limit],declaredDataMoveCount=len(moves),
                 sharedWriters=shared[:limit],sharedWriterCount=len(shared))

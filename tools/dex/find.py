@@ -140,6 +140,10 @@ def render(query, summary):
             lines.append(f"   Deprecated {route['predecessor']} delegates conditionally to "
                          f"{destination}:{route['successorDefinitionLine']} | {route['assessment']} | "
                          f"{route['consumerCount']} written uses | {route.get('fallbackBehavior','unknown')}")
+        for move in summary.get('declaredDataMoves', ()):
+            targets = ', '.join(r['path'] for r in move['targetNamespaceContexts']) or 'no namespace context found'
+            lines.append(f"   Declared data move {move['predecessor']} -> {move['target']} | "
+                         f"{move['targetContextState']} | {targets} | ownership and retirement unverified")
         for group in summary['sharedWriters']:
             writers = ', '.join(f"{w['path']}:{w['sites'][0]['line']}" for w in group['writers'])
             lines.append(f"   {group['family']} shared key, {group['writerCount']} candidate writers | {group['coordination']} | {writers}")
@@ -163,7 +167,8 @@ def render(query, summary):
 
 
 def operation_search(repo, args):
-    from advisory_candidates import annotated_routes, entry_contexts, operation_peers, ownership_review, python_operations
+    from advisory_candidates import (annotated_data_moves, annotated_routes, entry_contexts,
+                                     operation_peers, ownership_review, python_operations)
     from advisory_source import SourceInventory
     from checkout_discovery import CheckoutView
     from js_measurement import verified_flow_parser
@@ -194,7 +199,8 @@ def operation_search(repo, args):
             coverage['omittedUses'] += report.get('omittedUses',0)
             return dict(operations=sites, operationTerms=tokens,
                         uses=report.get('uses',[]) if args.like else [], published=report.get('published',[]),
-                        symbols=annotated_routes(report,text) if args.like else [])
+                        symbols=annotated_routes(report,text) if args.like else [],
+                        declaredDataMoves=annotated_data_moves(report,text) if args.like else [])
         view = CheckoutView(repo, args.ref, queries=[args.query] if args.query else [], operations=observe)
     if args.like:
         path = Path(args.like).as_posix()
@@ -203,7 +209,7 @@ def operation_search(repo, args):
         origin = view.paths[path]
         rows, total = operation_peers(view, origin, args.limit, unlinked=args.unlinked)
         review = ownership_review(view, origin, args.limit)
-        leads = rows or review['supersession'] or review['sharedWriters']
+        leads = rows or review['supersession'] or review['declaredDataMoves'] or review['sharedWriters']
         summary = dict(commit=view.commit, **review, anchor=dict(**view.locate(origin),**entry_contexts(view,origin,args.limit)),
                        rows=rows, matches=total, unlinkedOnly=args.unlinked,
                        verdict='INVESTIGATE' if leads else 'UNKNOWN', definitions=[], terms=[])

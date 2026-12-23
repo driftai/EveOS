@@ -479,6 +479,11 @@ dynamic member access and exported namespaces. The consumer count is a count of 
 The scan retains up to 2,048 member references per script. Check `operationCoverage`
 for unavailable parses and omissions. Aliases, computed keys, inline HTML and external
 callers can escape the scan. A guard or a missing direct call cannot justify retirement.
+Declared data moves are a separate Outdated Code candidate list: a parsed
+inline moved-to annotation on a written empty member collection. Existing
+namespace references provide bounded target contexts, not a verified target
+declaration. Missing or multiple contexts remain unresolved. Callable
+supersession counts, freshness and retirement eligibility are unchanged.
 
 For `discovery/system/discovery.js` the public Discovery methods remain compatibility
 candidates. The rendering wrappers warn when DiscoveryUI is unavailable. Highlighting
