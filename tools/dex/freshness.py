@@ -294,7 +294,8 @@ def report(args):
     parser = verified_flow_parser(configured) if configured else None
     runtime, rejected = observations(snap, set(paths), parser)
     shared = freshness_share.merge(runtime, snap, args.observations) if args.observations else None
-    for path, hits in execution_observations.hits_for(snap.repo, snap).items():
+    ambiguous_blobs = {}
+    for path, hits in execution_observations.hits_for(snap.repo, snap, ambiguous=ambiguous_blobs).items():
         if path in paths:
             runtime[path]['hits'] |= hits
             runtime[path]['receipts'].append(dict(fixture='observed-runs', continuity='BLOB_OBSERVED', sites=sorted(hits)))
@@ -315,6 +316,8 @@ def report(args):
                         unusedCandidates=symbol.get('unreferenced', []),
                         unusedCandidateCount=symbol.get('unreferencedCount'),
                         topLevelDefinitions=symbol.get('topLevelDefinitions'))
+        if path in ambiguous_blobs:
+            evidence['unattributedBlobObservation'] = ambiguous_blobs[path]
         rows.append(dict(path=path, revision=snap.by_path[path].oid, draftIdentity=snap.identity(path)[0],
                          category=snap.classes[path][1], state=data.get('limitation') or data['state'],
                          evidence=evidence, **scores))
@@ -330,6 +333,7 @@ def report(args):
                   distribution={key: counts[key] for key in BANDS}, states=dict(Counter(r['state'] for r in rows)),
                   totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
                   cellsObserved=sum(bool(r['observed']) for r in rows),
+                  unattributedBlobFiles=sum('unattributedBlobObservation' in r['evidence'] for r in rows),
                   cellsWithBounds=sum(bool(r['sites']) for r in rows),
                   estimate=freshness_estimate.annotate(rows, references_by_path), sharedObservations=shared)
     reviews = [review for review, _, _ in review_contexts(
@@ -394,6 +398,8 @@ def cli(args):
                 if 'estimate' in row else ()))
         if lane := row['evidence'].get('testRunner'):
             print('  Test lane:', lane['state'], lane['reason'])
+        if blob := row['evidence'].get('unattributedBlobObservation'):
+            print('  Blob observation not attributed:', blob['reason'], 'aggregate sites', blob['aggregateSites'])
     if 'functionReading' in result:
         fn = result['functionReading']
         print('Written function span:', fn['name'], *fn['lines'],
@@ -403,6 +409,8 @@ def cli(args):
     print('Statement sites:', ' '.join(f'{key}={totals[key]}'
                                       for key in ('sites', 'useful', 'dead', 'unknown', 'observed')))
     print('Evidence partition:', ' '.join(f'{key}={value}' for key, value in result['siteEvidence'].items()))
+    if result['unattributedBlobFiles']:
+        print('Files with unattributed blob observations:', result['unattributedBlobFiles'])
     for row in result.get('rows', []):
         for role in row['roleContext']:
             print('Role context:', row['path'], role['role'], role['state'])

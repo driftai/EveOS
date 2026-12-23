@@ -255,7 +255,12 @@ and drop out when their file changes. An actual rerun may observe new sites in a
 blob when another input changes; a carried pass does not collect new hits.
 `freshness` reads them as **observed** only: execution is
 never usefulness (that needs a verified effect) and never dead. Files with uncommitted edits are
-not recorded.
+not recorded. Identical bytes at multiple tracked paths are aggregate blob evidence,
+not path-specific execution. Freshness reports unattributedBlobObservation without
+adding those sites to an individual cell. Once known ambiguous, a blob stays
+ambiguous even if one copy disappears; exact fixture receipts are unaffected.
+The existing blob store remains readable; consumers of aggregate observations
+must not promote ambiguous hits into path-specific usefulness.
 
 ## Carried passes: rerun only what changed
 Every smoke profile script runs as `dex observe --reuse -- npm run --silent <script>`. Its footprint

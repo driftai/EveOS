@@ -96,6 +96,60 @@ class ExecutionObservations(unittest.TestCase):
         self.assertGreater(result['newlyObserved'], 0)
         self.assertEqual(self.observe(root)[1]['newlyObserved'], 0)
 
+    def test_duplicate_blob_observations_do_not_transfer_to_paths(self):
+        from freshness import Snapshot
+        root = self.repo()
+        duplicate = Path(root) / 'duplicate.py'
+        source = Path(root) / 'lib.py'
+        duplicate.write_bytes(source.read_bytes())
+        git(root, 'add', 'duplicate.py')
+        git(root, 'commit', '-qm', 'same bytes at distinct path')
+        snap = Snapshot(root, 'HEAD')
+        oid = snap.by_path['lib.py'].oid
+        self.assertEqual(snap.by_path['duplicate.py'].oid, oid)
+        self.observe(root)
+        self.assertNotIn('lib.py', eo.hits_for(root, snap))
+        self.assertNotIn('duplicate.py', eo.hits_for(root, snap))
+        row = eo.load(root)['blobs'][oid]
+        self.assertTrue(row['hits'])
+        self.assertTrue(row['ambiguous'])
+
+        # Exercise the merge boundary with a separately supplied exact fixture observation.
+        import argparse, contextlib, io
+        from collections import defaultdict
+        from unittest.mock import patch
+        import freshness
+        runtime = defaultdict(lambda: dict(hits=set(), receipts=[], effects={}, controls=[]))
+        runtime['lib.py']['hits'].add(1)
+        runtime['lib.py']['receipts'].append(dict(fixture='exact-test-fixture', sites=[1]))
+        parser = argparse.ArgumentParser()
+        freshness.arguments(parser.add_subparsers(dest='command'))
+        args = parser.parse_args(['freshness', '--repo', root, '--file', 'lib.py', '--file', 'duplicate.py', '--json'])
+        with patch.object(freshness, 'observations', return_value=(runtime, [])), contextlib.redirect_stdout(io.StringIO()) as output:
+            freshness.cli(args)
+        rows = {r['path']: r for r in json.loads(output.getvalue())['rows']}
+        self.assertEqual((rows['lib.py']['observed'], rows['duplicate.py']['observed']), (1, 0))
+        self.assertEqual(rows['lib.py']['evidence']['receipts'][0]['fixture'], 'exact-test-fixture')
+        self.assertEqual(rows['duplicate.py']['evidence']['unattributedBlobObservation']['reason'], 'SHARED_TRACKED_BLOB')
+        legacy = eo.load(root)
+        legacy['blobs'][oid].pop('ambiguous')
+        eo.save(root, legacy)
+        self.assertNotIn('lib.py', eo.hits_for(root, snap))
+        (Path(root) / 'check.py').write_text('import lib, duplicate\nassert duplicate.unused()==2\n')
+        git(root, 'commit', '-qam', 'exercise both copies')
+        self.observe(root)
+        snap = Snapshot(root, 'HEAD')
+        self.assertNotIn('duplicate.py', eo.hits_for(root, snap))
+        self.assertTrue(set(row['hits']) <= set(eo.load(root)['blobs'][oid]['hits']))
+        duplicate.write_text('def different(): return 9\n')
+        git(root, 'commit', '-qam', 'duplicate changes')
+        snap = Snapshot(root, 'HEAD')
+        self.assertNotIn('lib.py', eo.hits_for(root, snap))
+        self.assertTrue(eo.load(root)['blobs'][oid]['ambiguous'])
+        git(root, 'rm', 'duplicate.py')
+        git(root, 'commit', '-qm', 'remove disposable duplicate')
+        self.assertNotIn('lib.py', eo.hits_for(root, Snapshot(root, 'HEAD')))
+
     def test_changed_file_drops_its_observations(self):
         root = self.repo()
         self.observe(root)

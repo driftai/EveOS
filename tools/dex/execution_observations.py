@@ -10,6 +10,7 @@ and never as dead. Entries are keyed by Git blob id, so evidence survives unrela
 drops out by itself when its file changes. Actual reruns can add newly reached sites to existing blobs.
 """
 import glob, hashlib, json, os, subprocess, sys, tempfile, time
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -95,10 +96,29 @@ def save(root, data):
     tmp.replace(path)
 
 
-def hits_for(root, snap):
-    """Observed statement ordinals per path for files whose current blob was observed."""
+def blob_counts(snap):
+    return Counter(entry.oid for entry in snap.by_path.values())
+
+
+def hits_for(root, snap, *, ambiguous=None):
+    """Legacy blob observations are attributable only without known path ambiguity."""
     blobs = load(root)['blobs']
-    return {path: set(blobs[entry.oid]['hits']) for path, entry in snap.by_path.items() if entry.oid in blobs}
+    counts = blob_counts(snap)
+    hits = {}
+    for path, entry in snap.by_path.items():
+        if entry.oid not in blobs:
+            continue
+        row = blobs[entry.oid]
+        reason = ('SHARED_TRACKED_BLOB' if counts[entry.oid] > 1 else
+                  'HISTORICAL_SHARED_BLOB' if row.get('ambiguous') else
+                  'RECORDED_PATH_MISMATCH' if row.get('path') != path else None)
+        if reason:
+            if ambiguous is not None:
+                ambiguous[path] = dict(reason=reason, aggregateSites=len(row['hits']),
+                                       recordedPath=row.get('path'), sameBlobPaths=counts[entry.oid])
+        else:
+            hits[path] = set(row['hits'])
+    return hits
 
 
 def python_lines(folder):
@@ -172,6 +192,10 @@ def merge(root, snap, parser, py, js, command):
     # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
     store = load(root)
+    counts = blob_counts(snap)
+    for oid, row in store['blobs'].items():
+        if counts[oid] > 1:
+            row['ambiguous'] = True
     added = files = 0
     # The same command can exercise new routes through an unchanged blob after its
     # fixture or another dependency changes. Only carried runs can skip collection.
@@ -179,7 +203,10 @@ def merge(root, snap, parser, py, js, command):
         hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
         if not hits:
             continue
-        entry = store['blobs'].setdefault(snap.by_path[path].oid, dict(path=path, hits=[], commands=[]))
+        oid = snap.by_path[path].oid
+        entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
+        if counts[oid] > 1 or entry['path'] != path:
+            entry['ambiguous'] = True
         before = set(entry['hits'])
         entry['hits'] = sorted(before | set(hits))
         entry['commands'] = sorted(set(entry['commands']) | {command})[-20:]
