@@ -114,15 +114,21 @@ async function main() {
     if (parsed.workspaceId !== 'main' || parsed.categoryName !== 'Reading List') {
         throw new Error(`Card entity metadata not applied: ${JSON.stringify(parsed)}`);
     }
-    if (!parsed.folderTree.nodes.some((node) => node.id === 'f_1' && node.entityLink.includes('/folder/f_1'))) {
-        throw new Error(`Folder entity metadata not applied: ${JSON.stringify(parsed.folderTree.nodes)}`);
+    const folders = parsed.folderTree.nodes.map(({ id, entityLink, name, parentId }) => ({ id, entityLink, name, parentId }));
+    const expectedFolders = [
+        { id: 'f_1', entityLink: 'eve://workspace/main/card/Reading%20List/folder/f_1', name: 'Folder One', parentId: null }
+    ];
+    if (JSON.stringify(folders) !== JSON.stringify(expectedFolders)) {
+        throw new Error(`Folder entity metadata not preserved exactly: ${JSON.stringify(folders)}`);
     }
-    const ids = parsed.links.map((link) => link.id).sort();
-    if (!ids.includes('b_folder') || !ids.includes('b_root')) {
-        throw new Error(`Bookmark entity ids not applied: ${JSON.stringify(parsed.links)}`);
-    }
-    if (!parsed.links.some((link) => link.id === 'b_folder' && link.folderId === 'f_1')) {
-        throw new Error(`Folder bookmark did not keep folder entity id: ${JSON.stringify(parsed.links)}`);
+    const actualLinks = parsed.links.map(({ id, title, url, folderId, workspace, category }) =>
+        ({ id, title, url, folderId: folderId || '', workspace, category })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const expectedLinks = [
+        { id: 'b_folder', title: 'Folder Bookmark', url: 'https://example.test/folder', folderId: 'f_1', workspace: 'main', category: 'Reading List' },
+        { id: 'b_root', title: 'Root Bookmark', url: 'https://example.test/root', folderId: '', workspace: 'main', category: 'Reading List' }
+    ];
+    if (JSON.stringify(actualLinks) !== JSON.stringify(expectedLinks)) {
+        throw new Error(`Bookmark identities and folder placement not preserved exactly: ${JSON.stringify(actualLinks)}`);
     }
 
     console.log('NEBULA_FOLDER_IMPORT_ENTITY_LINKS_SMOKE_OK');
