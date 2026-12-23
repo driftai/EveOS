@@ -126,16 +126,20 @@ class Find(unittest.TestCase):
 
         paths = ('tools/smoke/helpers/nexus-hosted-seed.cjs',
                  'tools/smoke/helpers/nexus-hosted-smoke.cjs',
-                 'js/nexus.js')
+                 'js/nexus.js', 'tools/smoke/other-hosted-smoke.cjs')
         rows = {path: dict(path=path, subsystem='tools/smoke' if path.startswith('tools/') else 'js',
                            category='test-candidate' if path.startswith('tools/') else 'source-candidate',
                            advisory={'symbols': [{'name': symbol}]}) for path, symbol in
-                zip(paths, ('withNexusHostedSeed', 'nexusHostedSmoke', 'nexus'))}
+                zip(paths, ('withNexusHostedSeed', 'nexusHostedSmoke', 'nexus', 'otherHostedSmoke'))}
         view = SimpleNamespace(rows=rows, contexts={}, memberships=defaultdict(set),
-                               incoming=defaultdict(list, {paths[0]: ['consumer']}),
+                               incoming=defaultdict(list, {paths[0]: [
+                                   dict(source=paths[i], target=paths[0], kind='js-module-candidate')
+                                   for i in (1, 3)]}),
                                outgoing=defaultdict(list), group_membership=defaultdict(list),
                                locate=lambda key: dict(path=key), result=lambda **fields: fields)
 
+        from advisory_search import shared_test_support
+        self.assertTrue(shared_test_support(view, paths[0]))
         helper = rank(view, 'Nexus hosted seed', rows, None, 10)
         self.assertEqual(find.summarize(helper, [], 3)['rows'][0]['path'], paths[0])
         self.assertEqual(find.summarize(helper, [], 3)['rows'][0]['hint'], 'reuse')
