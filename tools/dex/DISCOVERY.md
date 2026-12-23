@@ -135,7 +135,11 @@ Cohort totals cover the measured statement population, not whole-cell health.
 files had enumerated sites (legacy JSON cellsWithBounds), versus files with at
 least one verified useful or dead site (cellsWithVerdicts). Inventory states
 separately identify unsupported or unparsed files; MEASURED here means only
-statement enumeration. Estimates are not verified health. Observed execution
+statement enumeration. Estimates are not verified health. Rejected local receipts retain their
+legacy digest list and safe reason codes (rejectedReceiptReasons).
+HISTORY_UNVERIFIED means continuity could not be shown, not proven source
+change; CHANGED_INPUTS means the registered inputs changed in verified history.
+Other validation failures remain unresolved, and none earns measurement credit. Observed execution
 is reported separately and can overlap
 these categories. Zero dead witnesses does not establish a healthy file.
 

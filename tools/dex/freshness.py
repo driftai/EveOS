@@ -109,40 +109,41 @@ def unchanged_capture_origin(snap, data, policy, histories):
     if original == snap.commit:
         return None
     require(policy.get('effectKind') == 'NECESSARY_FOR_TESTED_BEHAVIOR',
-            'Cross-revision capture is limited to reviewed behavioral fixtures')
+            'FRESHNESS_POLICY_LIMIT: Cross-revision capture is limited to reviewed behavioral fixtures')
     require(isinstance(original, str) and re.fullmatch(r'[0-9a-f]{40,64}', original),
-            'Capture origin is not an exact Git commit')
+            'FRESHNESS_INVALID_ORIGIN: Capture origin is not an exact Git commit')
     if original not in histories:
         _, tree, entries = snapshot(snap.repo, original)
         histories[original] = tree, {e.path:e for e in entries}, linear_changes(snap.repo, original, snap.commit)
     tree, prior, changed = histories[original]
-    require(tree == data['tree'] and changed is not None, 'Capture history is not continuous')
+    require(tree == data['tree'] and changed is not None, 'FRESHNESS_HISTORY_UNVERIFIED: Capture history is not continuous')
     points = data.get('environment', {}).get('statementPoints') is True
     known = observation_paths(policy, snap.by_path, points=points)
     prefix = policy.get('dependencyPrefix')
     require(known == observation_paths(policy, prior, points=points) and known <= prior.keys()
             and known <= snap.by_path.keys() and not known & changed
             and not (prefix and any(path.startswith(prefix) for path in changed)),
-            'Capture inputs changed in history')
+            'FRESHNESS_CHANGED_INPUTS: Capture inputs changed in history')
     for exact in (prior, snap.by_path):
         require(all(exact[p].mode in ('100644','100755') for p in known)
                 and data['inputObjects'] == {p:[exact[p].mode, exact[p].oid] for p in known},
-                'Capture bindings do not match the registered inputs')
+                'FRESHNESS_BINDING_MISMATCH: Capture bindings do not match the registered inputs')
     return original, tree
 
 
 def observations(snap, paths, parser):
     results = defaultdict(lambda: dict(hits=set(), receipts=[], effects={}, controls=[]))
     policies = json.loads(snap.text[CATALOG], object_pairs_hook=unique_fields)['fixtures'] if CATALOG in snap.text else {}
-    rejected, histories = [], {}
+    rejected, histories = {}, {}
     if parser:
         for raw, digest in local_receipts(snap, policies, paths, include_historical=True):
             try:
                 header = json.loads(raw, object_pairs_hook=unique_fields)
                 origin = unchanged_capture_origin(snap, header, policies[header['fixture']], histories)
                 data = replay_capture(snap, raw, digest, policies, parser, origin=origin)
-            except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
-                rejected.append(digest)
+            except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
+                reason = str(exc).partition(':')[0]
+                rejected[digest] = reason if re.fullmatch(r'FRESHNESS_[A-Z_]{1,48}', reason) else 'CAPTURE_VALIDATION_REJECTED'
                 continue
             for cell in data['cells']:
                 row = results[cell['path']]
@@ -341,7 +342,7 @@ def report(args):
     counts = Counter(r['band'] for r in rows)
     result = dict(schema='eveos.dex.freshness.v1', advisory='ADVISORY_ONLY', commit=snap.commit, tree=snap.tree,
                   scope='direct-suite-statement-sites', files=len(rows), excludedFromTree=sum(
-                      c[1] in OUTSIDE for c in snap.classes.values()), rejectedReceipts=rejected,
+                      c[1] in OUTSIDE for c in snap.classes.values()), rejectedReceipts=list(rejected), rejectedReceiptReasons=rejected,
                   distribution={key: counts[key] for key in BANDS}, states=dict(Counter(r['state'] for r in rows)),
                   totals={key:sum(r[key] for r in rows) for key in ('sites','useful','dead','unknown','observed')},
                   cellsObserved=sum(bool(r['observed']) for r in rows),
@@ -429,12 +430,11 @@ def cli(args):
             print('Role context:', row['path'], role['role'], role['state'])
     print(f"Files with enumerated sites: {result['cellsWithBounds']}/{result['files']}; "
           f"files with at least one verified useful or dead site: {result['cellsWithVerdicts']}/{result['files']}.")
-    print("File inventory states (enumeration only):", ' '.join(f'{key}={n}' for key,n in sorted(result['states'].items())))
-    print("Observed execution is not a usefulness verdict.")
+    print("File inventory states (enumeration only):", ' '.join(f'{key}={n}' for key,n in sorted(result['states'].items())), "\nObserved execution is not a usefulness verdict.")
     if totals['sites'] and totals['unknown'] == totals['sites']:
         print('No statement usefulness or dead-code verdict established in this scope.')
     print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
-          'rejected receipts', len(result['rejectedReceipts']))
+          'rejected receipts', len(result['rejectedReceipts']), dict(Counter(result['rejectedReceiptReasons'].values())))
     est = result['estimate']
     print('ESTIMATE (not verified health)', ' '.join(f'{k}={n}' for k, n in sorted(est['distribution'].items())),
           'evidence', ' '.join(f'{k}={n}' for k, n in sorted(est['evidenceLevel'].items())), 'calibration', est['calibration'])

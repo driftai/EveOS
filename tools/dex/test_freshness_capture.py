@@ -70,16 +70,30 @@ class Capture(unittest.TestCase):
             current = Snapshot(root)
             self.assertEqual(unchanged_capture_origin(current, doc, policy, {}),
                              (original.commit, original.tree))
-            with self.assertRaisesRegex(ValueError, 'bindings'):
+            with self.assertRaisesRegex(ValueError, 'FRESHNESS_BINDING_MISMATCH:.*bindings'):
                 unchanged_capture_origin(current, dict(doc, inputObjects={}), policy, {})
             (root/'owner.js').write_bytes(b'changed behavior')
             commit()
-            with self.assertRaisesRegex(ValueError, 'changed in history'):
+            with self.assertRaisesRegex(ValueError, 'FRESHNESS_CHANGED_INPUTS:.*changed in history'):
                 unchanged_capture_origin(Snapshot(root), doc, policy, {})
             (root/'owner.js').write_bytes(b'initial')
             commit()
-            with self.assertRaisesRegex(ValueError, 'changed in history'):
+            with self.assertRaisesRegex(ValueError, 'FRESHNESS_CHANGED_INPUTS:.*changed in history'):
                 unchanged_capture_origin(Snapshot(root), doc, policy, {})
+
+    def test_rejected_capture_reasons_are_bounded_and_legacy_digests_remain(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import freshness
+        snap = SimpleNamespace(text={freshness.CATALOG: json.dumps({'fixtures': {'fixture': {}}})})
+        receipts = [(b'{"fixture":"fixture"}', 'first'), (b'{"fixture":"fixture"}', 'second')]
+        with patch.object(freshness, 'local_receipts', return_value=receipts),              patch.object(freshness, 'unchanged_capture_origin',
+                          side_effect=[ValueError('FRESHNESS_HISTORY_UNVERIFIED: Capture history is not continuous'), None]),              patch.object(freshness, 'replay_capture', side_effect=ValueError('unexpected raw detail')):
+            runtime, rejected = freshness.observations(snap, {'cell.js'}, object())
+        self.assertEqual(dict(runtime), {})
+        self.assertEqual(list(rejected), ['first', 'second'])
+        self.assertEqual(rejected, {'first': 'FRESHNESS_HISTORY_UNVERIFIED', 'second': 'CAPTURE_VALIDATION_REJECTED'})
 
     def test_browser_and_python_use_existing_capture_replay(self):
         with tempfile.TemporaryDirectory() as d:
