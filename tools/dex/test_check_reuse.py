@@ -217,6 +217,42 @@ class CheckReuse(unittest.TestCase):
                 self.assertNotEqual(code, 0)
                 self.assertNotIn('DEX_REUSED', out)
 
+    def test_confirmed_missing_ignored_case_input_then_appearance_or_permission_error(self):
+        from unittest.mock import patch
+        import check_reuse
+        root = self.ignored_repo()
+        target = root / 'fixture.local'
+        target.unlink()
+        self.script(root, 'import os, unittest\nfrom pathlib import Path\n'
+                          'class A(unittest.TestCase):\n    def test_optional(self):\n'
+                          '        p=Path("fixture.local")\n        with self.assertRaises(FileNotFoundError):\n'
+                          '            p.read_text()\n        if os.environ.get("MUTATE"): p.write_text("new")\n'
+                          'unittest.main()\n')
+        argv = [sys.executable, 'check.py']
+        self.assertIn('candidate footprint only', self.run_check(root)[1])
+        self.assertEqual(check_reuse.entry(root, argv)['files']['fixture.local']['blob'], check_reuse.MISSING)
+        self.assertIn('DEX_CASES carried 0 | ran 1', self.run_check(root)[1])
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+        self.assertIn('fixture.local', check_reuse.case_paths(root, argv, check_reuse.case_carry(root, argv)))
+        read = Path.read_bytes
+        def denied(path):
+            if path == target:
+                raise PermissionError('unreadable')
+            return read(path)
+        with patch.object(Path, 'read_bytes', denied):
+            self.assertIsNone(check_reuse.blob(root, 'fixture.local', allow_missing=True))
+            self.assertFalse(check_reuse.decide(root, argv)[0])
+            self.assertEqual(check_reuse.case_carry(root, argv), [])
+        target.write_text('appeared')
+        self.assertNotEqual(self.run_check(root)[0], 0)
+        target.unlink()
+        self.assertEqual(self.run_check(root)[0], 0)
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+        code, out = self.run_check(root, DEX_FULL='1', MUTATE='1')
+        self.assertEqual(code, 0, out)
+        self.assertIn('candidate footprint only', out)
+        self.assertNotEqual(self.run_check(root)[0], 0)
+
     def test_old_visible_only_witness_refreshes_once(self):
         import check_reuse
         root = self.repo()

@@ -273,8 +273,10 @@ Changed or unavailable source witnesses keep the check’s real exit code but re
 new reusable pass, individual case results or source observations. Relevant Git-ignored
 dependencies already in a check's footprint are also hashed before and after actual runs.
 Newly discovered, changed or unavailable ignored inputs retain only a nonreusable
-candidate footprint, which can support the next actual witnessed run. Old footprints
-lacking either stability witness refresh on next use. Carried checks need no new witness;
+candidate footprint, which can support the next actual witnessed run. Confirmed absence of
+an attempted ignored file read is a dependency state distinct from unreadable input:
+stable absence may carry, while creation, deletion and unavailable evidence cannot.
+Old footprints lacking either stability witness refresh on next use. Carried checks need no new witness;
 excluded runtime/cache outputs remain excluded. Matching endpoints do not prove that
 a transient edit was never reverted during execution.
 Failures never carry. Carried passes never expire: `DEX_FULL=1` is the deliberate full recheck and

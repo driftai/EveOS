@@ -15,6 +15,7 @@ from pathlib import Path
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
+MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailable evidence.
 _WRITE_LOCK = threading.RLock()
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
@@ -29,7 +30,7 @@ OBSERVER = ('tools/dex/page_coverage.cjs', 'tools/dex/case_reuse.py')
 SELF = {'package.json', *OBSERVER}
 
 
-def blob(root, path):
+def blob(root, path, *, allow_missing=False):
     """Content hash of a footprint entry: a file, a folder listing (dir:), the repository file list (git:)."""
     if path.startswith('dir:'):
         try:
@@ -43,8 +44,24 @@ def blob(root, path):
         return hashlib.sha1('\n'.join(p for p in listing.splitlines() if relevant(p)).encode()).hexdigest()
     if path.startswith('net:'):
         return 'network'
+    target = Path(root) / path
     try:
-        raw = (Path(root) / path).read_bytes()
+        raw = target.read_bytes()
+    except FileNotFoundError:
+        if allow_missing:
+            try:
+                parent = target.parent.resolve(strict=True)
+                if not parent.is_dir() or not parent.is_relative_to(Path(root).resolve()):
+                    return None
+            except (OSError, RuntimeError):
+                return None
+            try:
+                target.lstat()  # A dangling symlink or inaccessible target is not confirmed absent.
+            except FileNotFoundError:
+                return MISSING
+            except OSError:
+                pass
+        return None
     except OSError:
         return None
     return hashlib.sha1(b'blob %d\0' % len(raw) + raw).hexdigest()
@@ -137,7 +154,7 @@ def ignored_witness(root, argv):
     """Before an actual run, hash only known ignored dependencies (even candidate rows)."""
     prior = entry(root, argv) or {}
     paths = ignored_inputs(root, prior.get('files', {}))
-    return None if paths is None else {p: blob(root, p) for p in paths}
+    return None if paths is None else {p: blob(root, p, allow_missing=True) for p in paths}
 
 
 def stable(row):
@@ -166,7 +183,8 @@ def decide(root, argv):
     weights = entry['files']
     if not weights:
         return False, 0.0, ['no observed inputs']
-    changed = sorted(p for p, row in weights.items() if blob(root, p) != row['blob'])
+    changed = sorted(p for p, row in weights.items()
+                     if blob(root, p, allow_missing=row['blob'] == MISSING) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
     now = context(root, argv, touches_dex(weights))
@@ -201,9 +219,9 @@ def entry(root, argv):
     return load(root)['checks'].get(' '.join(argv))
 
 
-def footprint_files(root, weights):
+def footprint_files(root, weights, *, ignored=()):
     return {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
-            if relevant(p) and (b := blob(root, p))}
+            if relevant(p) and (b := blob(root, p, allow_missing=p in ignored))}
 
 
 def store_footprint(root, argv, code, files, *, source_stable=False, **extra):
@@ -223,7 +241,7 @@ def record(root, argv, code, weights, *, source_stable=False, **extra):
 def record_observed(root, argv, code, weights, before, **extra):
     """After a stable visible-source run, retain only witnessed ignored inputs as reusable."""
     ignored = ignored_inputs(root, weights)
-    files = footprint_files(root, weights)
+    files = footprint_files(root, weights, ignored=ignored or ())
     witnessed = (before is not None and ignored is not None and
                  all(p in files and before.get(p) == files[p]['blob'] for p in ignored))
     if not witnessed:
@@ -267,7 +285,7 @@ def update_checks(root, rows):
 def cached_blob(root, path, cache):
     # dict.setdefault(path, blob(...)) eagerly rehashes even a cached path.
     if path not in cache:
-        cache[path] = blob(root, path)
+        cache[path] = blob(root, path, allow_missing=True)
     return cache[path]
 
 
@@ -301,11 +319,13 @@ def record_cases(root, argv, rows, *, source_stable=False):
     shared = (set(session.get('files', [])) | set(session.get('reads', []))
               | (set(session.get('imports', [])) - entered))
     updates, cache = {}, {}
+    # Only keep missing paths witnessed by the suite's actual ignored-input footprint.
+    missing = {p for p, row in (entry(root, argv) or {}).get('files', {}).items() if row['blob'] == MISSING}
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for case, row in rows.items():
         paths = shared | set(row['files']) | set(row['reads']) | fixtures.get(case.rsplit('.', 1)[0], set())
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
-                 if relevant(p) and (b := cached_blob(root, p, cache))}
+                 if relevant(p) and (b := cached_blob(root, p, cache)) and (b != MISSING or p in missing)}
         updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), sourceStable=source_stable,
             witnessVersion=WITNESS_VERSION if source_stable else None,
