@@ -211,6 +211,16 @@ const defaultPrefs = await api.Cache.loadPrefs('Card Alpha');
     });
     assert(displayCalls === 1, 'Provider cache hit should render once');
     assert(providerCacheHit?.meta?.summary?.totalResults === 1, 'Provider cache hit should only expose one provider result');
+    assert(providerCalls === 0, 'Provider cache hit must not trigger live providers');
+    const returnedSources = providerCacheHit.sources;
+    const visibleSources = JSON.parse(resultsContainer.innerHTML);
+    assert(Object.keys(returnedSources).join(',') === 'mangadex' &&
+        returnedSources.mangadex.data.length === 1 && returnedSources.mangadex.data[0].id === 'md-1',
+        'Provider cache hit must return only the requested MangaDex result identity');
+    assert(Object.keys(visibleSources).join(',') === 'mangadex' &&
+        visibleSources.mangadex.data.length === 1 && visibleSources.mangadex.data[0].id === 'md-1',
+        'Provider cache hit must render only the requested MangaDex result identity');
+
 
     await api.Cache.savePrefs({ liveResults: true, hybridResults: false, ttlMs: 3600000 }, 'Card Beta');
     const savedPrefs = await api.Cache.loadPrefs('Card Beta');
