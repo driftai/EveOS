@@ -144,3 +144,45 @@ def record(root, argv, code, weights, **extra):
     tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
     os.replace(tmp, target)
     return len(files)
+
+
+def case_carry(root, argv):
+    """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
+    prefix, now, cache, carried = ' '.join(argv) + ' :: ', context(root, argv), {}, []
+    for key, entry in load(root)['checks'].items():
+        if not key.startswith(prefix) or entry['exit'] != 0 or entry['context'] != now:
+            continue
+        files = entry['files']
+        if any(p.startswith('net:') for p in files):
+            continue
+        if all(cache.setdefault(p, blob(root, p)) == row['blob'] for p, row in files.items()):
+            carried.append(key[len(prefix):])
+    return carried
+
+
+def record_cases(root, argv, rows):
+    """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
+    session = rows.pop('', {})
+    entered = set().union(*(row['files'] for row in rows.values())) if rows else set()
+    # Loaded outside any case: a module some case calls into belongs to those cases; one no case
+    # entered (constants, config) and every file read at load time could matter to any case.
+    shared = (set(session.get('files', [])) - entered) | set(session.get('reads', []))
+    store, now, cache = load(root), context(root, argv), {}
+    for case, row in rows.items():
+        paths = shared | set(row['files']) | set(row['reads'])
+        files = {p: dict(blob=b, weight=1) for p in sorted(paths)
+                 if relevant(p) and (b := cache.setdefault(p, blob(root, p)))}
+        store['checks'][' '.join(argv) + ' :: ' + case] = dict(
+            exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), context=now, files=files)
+    target = Path(root) / STORE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix('.tmp')
+    tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
+    os.replace(tmp, target)
+    return len(rows)
+
+
+def case_paths(root, argv, cases):
+    """Every path the carried cases' footprints hold, so the whole command keeps depending on them."""
+    checks, prefix = load(root)['checks'], ' '.join(argv) + ' :: '
+    return sorted({p for case in cases for p in checks.get(prefix + case, {}).get('files', {})})

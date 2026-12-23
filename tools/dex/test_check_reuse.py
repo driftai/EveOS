@@ -80,6 +80,32 @@ class CheckReuse(unittest.TestCase):
         self.assertNotIn('DEX_REUSED', out)
         self.assertIn('live service: 192.0.2.1', out)
 
+    def test_only_cases_whose_footprint_changed_rerun(self):
+        root = self.repo()
+        (root / 'lib_a.py').write_text('def a():\n    return 1\n')
+        (root / 'lib_b.py').write_text('def b():\n    return 2\n')
+        self.script(root, 'import unittest\nimport lib_a, lib_b\n'
+                          'class Cases(unittest.TestCase):\n'
+                          '    def test_a(self):\n        self.assertEqual(lib_a.a(), 1)\n'
+                          '    def test_b(self):\n        self.assertEqual(lib_b.b(), 2)\n'
+                          '    def test_fixture(self):\n        self.assertEqual(open("fixture.txt").read(), "21\\n")\n'
+                          'unittest.main()\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 0)
+        self.assertIn('DEX_CASES carried 0 | ran 3', out)
+        (root / 'lib_b.py').write_text('def b():\n    return 2 + 1\n')  # New size: no stale bytecode.
+        code, out = self.run_check(root)
+        self.assertEqual(code, 1, 'the changed case runs and its failure stands')
+        self.assertIn('DEX_CASES carried 2 | ran 1', out)
+        (root / 'lib_b.py').write_text('def b():\n    return (1 + 1)\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 0)
+        self.assertIn('DEX_CASES carried 2 | ran 1', out, 'the failed case reruns; the others still carry')
+        (root / 'fixture.txt').write_text('22\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 1, 'a fixture read by one case reruns that case')
+        self.assertIn('DEX_CASES carried 2 | ran 1', out)
+
     def test_observer_preload_and_outputs_are_not_inputs(self):
         import check_reuse
         self.assertFalse(check_reuse.relevant('tools/dex/page_coverage.cjs'))

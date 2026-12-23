@@ -45,10 +45,27 @@ def _path():
     return os.environ.get('PATH', '')
 
 
+def verify_scripts(root):
+    """npm scripts of the verify gate plan itself, which adds gates beyond the manifest."""
+    out = subprocess.run(['python3' if Path('/usr/bin/python3').exists() else 'python', '-B', '-c',
+                          'import json,sys; sys.path.insert(0,"tools/qualification"); '
+                          'import eveos_timed_qualification as t; '
+                          'print(json.dumps([g["argv"] for g in t.gate_plan("verify")[0]]))'],
+                         cwd=root, capture_output=True, text=True)
+    try:
+        plans = json.loads(out.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return set()
+    return {a[a.index('run') + 1:][-1] for a in plans if 'run' in a and len(a) > a.index('run') + 1}
+
+
 def roots(root, scripts, lists):
     found = {'test'}
     manifest = json.loads((Path(root) / MANIFEST).read_text(encoding='utf-8'))
     found |= {g['script'] for g in manifest['gates'] if g.get('script')}
+    found |= verify_scripts(root)
+    for names in lists.values():  # Every declared smoke profile (fast, deep, security) is a lane.
+        found |= set(names)
     for hook in (Path(root) / 'tools/hooks').glob('*'):
         if hook.is_file():
             found |= set(NPM_RUN.findall(hook.read_text(encoding='utf-8', errors='replace')))

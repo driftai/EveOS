@@ -391,8 +391,8 @@ def validate_affected_selection(gate, npm):
         *(([nebula+suffix], ['fast','nebula-json-link-contract']) for suffix in ('runtime.js','shared.js')),
         ([nebula+'js'], ['fast']),
         ([nebula+'runtime.js','tools/smoke/nebula_json_link_smoke.js'], ['fast','datapack']),
-        ([nebula+'shared.js','server/modules.py'], ['deep','nebula-json-link-contract']),
-        ([nebula+'shared.js','server/modules.py','tools/smoke/nebula_json_link_smoke.js'], ['deep','datapack']),
+        ([nebula+'shared.js','server/modules.py'], ['deep']),  # deep now covers the leaf
+        ([nebula+'shared.js','server/modules.py','tools/smoke/nebula_json_link_smoke.js'], ['deep']),
         *(([path], ['fast','markdown-renderer-transport']) for path in
           ('tools/dex/markdown_renderer.ps1','tools/dex/markdown_renderer.py',transport)),
         ([transport,'tools/dex/ledger.py'], ['fast','dex-contracts']+([] if which('pwsh') else ['markdown-renderer-transport'])),
@@ -417,7 +417,7 @@ def validate_affected_selection(gate, npm):
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'unknown.js'], ['fast', 'modular-storage-snapshot']),
         (['tools/smoke/modular_storage_snapshot_smoke.py', 'server/modules.py'], ['deep']),
         *(([path], ['fast', 'nexus-index-worker-parity']) for path in sorted(INDEX_PARITY_INPUTS)),
-        ([INDEX_PARITY_SMOKE, 'server/modules.py'], ['deep', 'nexus-index-worker-parity']),
+        ([INDEX_PARITY_SMOKE, 'server/modules.py'], ['deep']),  # deep now covers the leaf
         ([DASHBOARD_HYDRATION_SOURCE], ['fast', 'dashboard-hydration-memory', 'dashboard-hydration-workspace-switch']),
         ([DASHBOARD_HYDRATION_TESTS[0][2]], ['fast', 'dashboard-hydration-memory']),
         *(([path], ['guardrails']) for path in ('docs/AUDIOFLIX-SPOTIFY-QUEUE-STABILITY.md', 'tools/fixtures/test_catalog.py')),

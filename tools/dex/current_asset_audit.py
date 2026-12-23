@@ -19,7 +19,7 @@ _PREVIOUS = {
     'tools/audit/sync-runtime-asset-versions.js': '696c9954218de264e609822e981a3edee83e6f11',
     'tools/audit/owned-asset-audit-receipt.js': '928bb7f2c3cd3fada23e5a38a7f1fcdf3aba491f',
     'tools/smoke/helpers/quiet_child_suite.js': 'c179923df63830eb4c3c0dadb3fc0b120fa68ff2',
-    'tools/smoke/eveos_profile_runner.mjs': '7da2e398a2704160fd8887edda78965fcf72ae41',
+    'tools/smoke/eveos_profile_runner.mjs': '3d67d59d1ad4babf301a956fbbe8c98f18a413ea',
     'tools/qualification/eveos_timed_qualification_execution.py': 'a8a84305aa9d54a096befc44098956930773773a',
     'tools/qualification/eveos_timed_qualification.py': 'ae601c3d6c5fb7e138e30d38191f829b0c475103',
     'tools/qualification/eveos_affected_selection.py': 'e8766ad210e29ec284ef216a8052372f3affdfcd',
@@ -46,7 +46,7 @@ _CONVERGED = {**_PREVIOUS,
     'tools/qualification/eveos_affected_selection.py': '1cebb1708ceeda966735f72fe83cc3d4e7764116',
     'tools/qualification/eveos_affected_passes.py': '435be4a8cf35945022cda8df33db99a7250b9d37',
     'tools/qualification/eveos_qualification_manifest.py': '211e8a55f69154ee39c4ac5d076bf862f4fca7af',
-    'tools/dex/qualification_log_evidence.py': '358659a7bab63acd5a7a9df5d3d14314efc1b289',
+    'tools/dex/qualification_log_evidence.py': '78fad518a32bb7c2b1cf892e8db4e8021cd13680',
     'tools/dex/named_unittest_evidence.py': '8fdc510d12f85658aaf13873df5805c39c9c7ee0',
     'tools/dex/asset_discovery.py': '90f5041b8ed287775d078e8cf3120f6a383be074',
     'tools/qualification/eveos_qualification_owned_reports.py': '3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518',
@@ -54,7 +54,7 @@ _CONVERGED = {**_PREVIOUS,
 
 _CELL_ADVISORY = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
 _EXTERNAL_ISSUANCE = {**_CELL_ADVISORY, 'tools/qualification/eveos_affected_selection.py': 'bdcb435e497cdac24461d664a68fab9f17caee26'}
-OWNERS = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': 'd8f66b6c84b3751cda8220ea71182c29e31b2f11'}
+OWNERS = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': '5b8f112b30153ff164844f144e05952c4952505b'}
 
 
 def asset_owner_generation(objects):

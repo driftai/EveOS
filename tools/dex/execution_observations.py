@@ -43,6 +43,13 @@ def _audit(event, args):
     except Exception:
         pass
 sys.addaudithook(_audit)
+if os.environ.get('DEX_CASE_STATE'):
+    try:  # Loaded by path so tools/dex never shadows the check's own modules.
+        import importlib.util as _u
+        _spec = _u.spec_from_file_location('_dex_case_reuse', os.environ['DEX_CASE_MODULE'])
+        _mod = _u.module_from_spec(_spec); _spec.loader.exec_module(_mod); _mod.install()
+    except Exception:
+        pass
 @atexit.register
 def _dump_reads():
     if _reads:
@@ -190,10 +197,23 @@ def footprint_weights(py, js, read):
     return weights
 
 
-def run(root, argv):
+def run(root, argv, carry_cases=()):
     work, extra = observation_env(root)
+    (work / 'cases').mkdir()
+    (work / 'cases' / 'carry.json').write_text(json.dumps(sorted(carry_cases)))
+    extra.update(DEX_CASE_STATE=str(work / 'cases'), DEX_CASE_MODULE=str(HERE / 'case_reuse.py'))
     code = subprocess.run(argv, cwd=root, env=dict(os.environ, **extra)).returncode
     py, js, run.reads = collect(root, work)
+    run.cases, run.case_counts = {}, dict(carried=0, ran=0)
+    for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
+        data = json.loads(Path(name).read_text())
+        for case, row in data['cases'].items():
+            merged = run.cases.setdefault(case, dict(files=[], reads=[], outcome=row['outcome']))
+            merged['files'] += row['files']; merged['reads'] += row['reads']
+            if row['outcome'] == 'fail':
+                merged['outcome'] = 'fail'
+        for key in run.case_counts:
+            run.case_counts[key] += data[key]
     return code, py, js
 
 
@@ -219,9 +239,17 @@ def cli(args):
             sys.exit(0)
         print(f"DEX_RERUN {label}: {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
-    code, py, js = run(root, args.argv)
+    reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
+    carried = check_reuse.case_carry(root, args.argv) if reuse else []
+    code, py, js = run(root, args.argv, carried)
     try:
-        check_reuse.record(root, args.argv, code, footprint_weights(py, js, run.reads))
+        weights = footprint_weights(py, js, run.reads)
+        for path in check_reuse.case_paths(root, args.argv, carried):  # A carried case still depends on these.
+            weights.setdefault(path, 1)
+        check_reuse.record(root, args.argv, code, weights)
+        if run.cases:
+            check_reuse.record_cases(root, args.argv, dict(run.cases))
+            print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:
         print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
     try:  # Recording is advisory: it never changes the check's outcome.

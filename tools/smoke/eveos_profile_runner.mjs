@@ -24,7 +24,24 @@ const PROFILES = Object.freeze({
     'test:guardrails', 'smoke:regressions', 'smoke:control-plane', 'smoke:selective-reload-browser', 'smoke:capability-surfaces', 'smoke:capability-behavior',
     'smoke:core-storage', 'smoke:knowledge-cache', 'smoke:world-book', 'smoke:nexus-functional',
     'smoke:audioflix-backup-roundtrip', 'smoke:local-moe', 'smoke:agent-nexus', 'smoke:search-monitor', 'smoke:audioflix-state', 'smoke:audioflix-playback',
-    'smoke:audioflix-piano', 'smoke:piano-queue', 'smoke:piano-metadata', 'smoke:nexus-browser', 'smoke:watchfusion'
+    'smoke:audioflix-piano', 'smoke:piano-queue', 'smoke:piano-metadata', 'smoke:nexus-browser', 'smoke:watchfusion',
+    // Checks no other lane ran (dex lanes, 2026-12-23); most guard code nothing else reaches.
+    'smoke:agent-nexus-browser', 'smoke:api-bridge-reconciliation', 'smoke:api-browser-cache-display',
+    'smoke:api-search-state-reinforcement', 'smoke:audioflix-hotkeys', 'smoke:audioflix-local-service-contracts',
+    'smoke:audioflix-mocked-contracts', 'smoke:audioflix-offline-core-integrity',
+    'smoke:audioflix-queue-view-pointer-browser', 'smoke:backup-topology-reconciliation',
+    'smoke:bookmark-browser-integrity', 'smoke:camofox-local-installer', 'smoke:card-launch-scope',
+    'smoke:content-actions-integrity', 'smoke:dashboard-core', 'smoke:dashboard-hidden-state',
+    'smoke:datapack-nebula-integrity', 'smoke:folder-dashboard-integrity', 'smoke:gemini-offline-context-integrity',
+    'smoke:library-modal-integrity', 'smoke:local-ui-stragglers', 'smoke:mocked-ui-contracts',
+    'smoke:nexus-integration-spine', 'smoke:nexus-linked-library-micro', 'smoke:nexus-query-diagnostics',
+    'smoke:nexus-state-integrity', 'smoke:nexus-view-state-integrity', 'smoke:piano-layout-preference',
+    'smoke:piano-resilience', 'smoke:piano-view-split', 'smoke:quick-ui-integrity', 'smoke:search-monitor-browser',
+    'smoke:search-monitor-runtime-harness', 'smoke:selfhost-data-browser-contracts',
+    'smoke:selfhost-library-browser-contracts', 'smoke:selfhost-smart-browser-contracts',
+    'smoke:sidebar-pointer-integrity', 'smoke:sidebar-structure-core', 'smoke:sidebar-structure-integrity',
+    'smoke:smoke-registry-contract', 'smoke:storage-reconciliation', 'smoke:surface-ownership',
+    'smoke:workspace-ui-integrity'
   ],
   security: ['test:guardrails', 'smoke:server-security', 'smoke:browser-emulator-security', 'smoke:watchfusion-security', 'smoke:agent-nexus', 'smoke:nexus-browser-security'],
   'ai-control': [
