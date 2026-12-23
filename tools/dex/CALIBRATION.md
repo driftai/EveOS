@@ -441,3 +441,36 @@ lead preview by four direct registrations. The bounded preview now includes
 the indirect test while preserving first direct registration, all five
 candidate counts and explicit written-reference-only status. No test or
 product control behavior changed.
+
+## 2026-12-23 practical regression-sensitivity cohort (diagnostic)
+
+Five existing smoke files were strengthened without changing production code.
+The following targeted synthetic fault controls passed the prior test and failed
+the revised test at the intended assertion; the unmodified behavior passed all
+five revised tests. The listed change's parent is the comparison test revision.
+
+| Smoke (under tools/smoke) | Test change | Detected / exercised, prior to revised | Fault controls |
+| --- | --- | --- | --- |
+| data_transfer_nested_tab_folder_import.js | f8687ee5 | 0/4 to 4/4 | Missing main bookmark, duplicate nested bookmark, wrong nested identity, wrong active workspace |
+| nebula_folder_import_entity_links_smoke.js | 49ccbc08 | 0/4 to 4/4 | Duplicate root, wrong root folder, wrong folder bookmark URL, wrong folder entity link |
+| data_transfer_nested_workspace_folder_layout.js | 2f901edf | 0/3 to 3/3 | Wrong nested tab identity, missing nested bookmark, wrong nested bookmark identity |
+| api_search_stale_results_smoke.js | d5fa819d | 0/2 to 2/2 | Both markup-clear paths disabled; both count-reset paths disabled (separate controls) |
+| api_cache_manager_smoke.js | cb852057 | 0/3 to 3/3 | Wrong provider with same count; all providers leaked; wrong rendered provider with correct returned data |
+
+Storage controls altered synthetic parser/writer outputs in memory. API controls
+altered the exact loaded VM source in memory; no real provider, user data or
+production source was modified. Existing registrations remain
+smoke:storage-reconciliation, smoke:backup-topology-reconciliation and
+smoke:api-search-state-reinforcement. All five test-only publications passed
+15 Push Fixtures and the normal publication guard, with zero warnings.
+
+This selected sample is 16/16 detected after versus 0/16 before, not a
+repository-wide sensitivity rate or a whole-clause result. The exact committed
+cb852057 advisory-cell lookup for api_cache_manager_smoke.js returned
+WRITTEN_TEST_ROUTE_CANDIDATE, WRITTEN_ROUTE_ONLY, execution/target coverage/
+fault sensitivity NOT_ESTABLISHED_BY_ANALYZER_VIEW, wholeClause UNKNOWN.
+That is correct for a source-only lookup: these local diagnostic controls are
+not independently reviewed, sealed sensitivity receipts. Reuse the test
+commits and exact controls for future authorized reassessment; do not promote
+this prose, successful publication or written registration to native evidence,
+freshness credit, admission, or a Dexterity Score.
