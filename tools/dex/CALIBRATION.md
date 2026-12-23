@@ -207,3 +207,46 @@ UNKNOWN. No exact freshness or retirement outcome is established. The same looku
 declared data-move lead alongside the unchanged three callable candidates,
 with one target namespace reference context and zero written predecessor
 use sites. Reference coverage and ownership remain bounded, not conclusive.
+
+
+## 2026-12-23 bounded duplicated-configuration lead (parked)
+
+At `c7787574`, actual FandomAPI and FandomSearch CORS_PROXIES arrays each
+contain seven identical ordered entries. GoogleScraperConfig has 17 entries,
+five shared with the Fandom lists, and a different order. Exact blobs:
+fandom-api.js 08840e9934fbdbb4f05eee18cd0971eb2bbf466a;
+fandom-search-components/api.js 64d34c9a5526d3e48ce34bf6f64310d6789ebe40;
+gss-config.js c6cdad538dccde2585ab20bc8d5e4bf78dbb4b38;
+google-search-scraper.js 61a3b3cdd21030b8bd9d25e2fa2e35fa53ae3ae2.
+
+An isolated VM loaded these exact sources, stubbed deferred timers and fetch,
+and exercised FandomSearch.directSearchFandom with one successful mock local
+API response. Changing or deleting its list preserved the mock request URL
+and result. The Google facade getter returned its own configuration owner's
+array. No real network, no product changes, no external-use closure. Identical
+literal values and ordering are established for the Fandom pair; identical
+responsibility, consolidation safety and retirement eligibility are not.
+Google's different ordering/population remains a distinct configuration.
+
+The scoped scraper duplicate-overlap shortlist had one visible pair, no
+omitted rows, and none of these declarations. Existing parsed JS inventory
+and operation reports both omit literal member-array values; the latter
+observes one FandomAPI member use and zero FandomSearch member uses. No
+existing reusable literal-data comparison population was established. Park
+this confirmed configuration-data overlap until the existing extractor can
+be extended under its own authorization; do not lower the global source
+window threshold or introduce a parallel parser.
+
+
+## 2026-12-23 native discovery/affected selection reconciliation (held)
+
+At `34bed1ba`, the existing committed named-unittest discovery route
+identified 76 candidate modules. Calling the current native affected
+selector separately with each path selected dex-contracts for 55 and did
+not select it for 21. The unmatched paths selected fast (one also selected
+markdown-renderer-transport). This is a bounded selector coverage gap,
+not a claim that the missing tests never execute: the native discovery
+command can execute them when selected by another recognized path.
+The native selector and protected qualification policy remain unchanged.
+The result is reproducible from native_unittest_discovery and the existing
+affected_plan_for_files; no maintained list or new gate is needed.
