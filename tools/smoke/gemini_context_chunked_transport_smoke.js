@@ -81,6 +81,17 @@ function assert(condition, message) {
   assert(sent.every((payload) => payload.realtime_input.media_chunks[0].data.length < 47000), 'chunk data should stay under frame guard');
   assert(sent[0].realtime_input.media_chunks[0].data.includes('EveOS context chunk 1/'), 'chunk marker missing');
 
+  assert(result.manifest.transportTruncated === false, 'lossless fixture should not be transport-truncated');
+  const reconstructed = sent.map((payload, index) => {
+    const marker = `[EveOS context chunk ${index + 1}/${sent.length}]\n`;
+    const frame = payload.realtime_input.media_chunks[0].data;
+    assert(frame.startsWith(marker), 'each chunk should carry its exact ordinal marker');
+    assert(payload.context_manifest.chunkCount === sent.length, 'each chunk should report the total frame count');
+    return frame.slice(marker.length);
+  }).join('');
+  assert(reconstructed === largeContext, 'chunked context must reconstruct the original snapshot exactly');
+  assert(result.manifest.messageChars === reconstructed.length, 'manifest character count must match reassembled data');
+
   console.log('GEMINI_CONTEXT_CHUNKED_TRANSPORT_SMOKE_OK');
 })().catch((error) => {
   console.error(error);
