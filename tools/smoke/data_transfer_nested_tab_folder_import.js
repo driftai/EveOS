@@ -171,8 +171,17 @@ async function main() {
     }
 
     const links = Array.isArray(state?.bookmarks?.links) ? state.bookmarks.links : [];
-    if (!links.some((link) => String(link?.workspace || '') === 'nestedspace' && String(link?.category || '') === 'Trips')) {
-        throw new Error(`Nested workspace bookmarks missing after import: ${JSON.stringify(links)}`);
+    const actualLinks = links.map(({ id, title, url, workspace, category }) =>
+        ({ id, title, url, workspace, category })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const expectedLinks = [
+        { id: 'bookmark-main', title: 'Main Bookmark', url: 'https://example.com/main', workspace: 'main', category: 'Reference' },
+        { id: 'bookmark-nested', title: 'Nested Bookmark', url: 'https://example.com/nested', workspace: 'nestedspace', category: 'Trips' }
+    ];
+    if (JSON.stringify(actualLinks) !== JSON.stringify(expectedLinks)) {
+        throw new Error(`Nested import did not preserve both exact bookmarks: ${JSON.stringify(actualLinks)}`);
+    }
+    if (state?.bookmarks?.config?.activeWorkspace !== 'nestedspace' || nestedWorkspace.name !== 'Travel Local') {
+        throw new Error('Nested import did not preserve the active workspace and its name');
     }
 
     console.log(`DATA_TRANSFER_NESTED_TAB_FOLDER_IMPORT_OK ${JSON.stringify({
