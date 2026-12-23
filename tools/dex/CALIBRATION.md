@@ -338,3 +338,29 @@ under both empty and nonempty deployment roots using a DOM stub. The
 bounded script-list candidate recognizer reuses the existing relationship
 collector and asset resolver. Shared names alone do not imply transport,
 and insertion does not establish browser initialization or usefulness.
+
+## 2026-12-23 script-loader duplication and fragmentation calibration
+
+At `c811a5b4`, the existing script-list recognizer derived 13 Gemini
+loaders/101 uniquely resolved candidates (no separately maintained inventory).
+DOM-stub controls exercised every loader with delayed successes, a failed
+first child, all failures and a repeated direct loader call. Insertion order
+matched the literal lists; the repeat inserted another 101 tags. This is not
+proof that ordinary application use calls a loader twice. Eight script onload
+callbacks across three loaders and six timers were observed; the insertion
+functions had no onerror handlers. Screen-capture accessors and legacy time
+functions became available after their simulated callbacks, and conversation
+memory registered its connection listener before its child load.
+
+The existing duplicate leads showed one Gemini worklet pair, not these tiny
+insertion idioms. `find --no-log "script loader"` already surfaced the main
+Gemini Script_Loader and other loader owners. Exact extracted master loader
+functions waited for onload, avoided re-inserting an existing tag, rejected
+onerror and set async=false in a DOM stub. That differs from the fragment
+loaders' immediate insertion and varied initialization contracts.
+
+Conclusion: bounded shared insertion mechanics, distinct lifecycle contracts;
+not established whole-loader equivalence, production failure or a required
+consolidation. Browser execution ordering, actual repeated entry and recovery
+through the wider boot pipeline remain unverified. No additional detector,
+product change or clause-score credit is justified by this calibration.
