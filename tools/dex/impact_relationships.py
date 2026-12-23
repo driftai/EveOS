@@ -6,7 +6,7 @@ import posixpath
 import re
 
 from asset_discovery import extract, resolve_asset
-from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, boot_population, declarations
+from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, boot_population, declaration_lines, declarations
 from relationships import JS, python_binding_obscured
 
 SOURCE_OWNER = re.compile(r'(?m)^window\.([A-Za-z_$][\w$]*)\s*=\s*String\.raw\u0060')
@@ -29,8 +29,9 @@ DIRECT_ONLY_EDGES = {NAMESPACE_EDGE, PYTHON_SCRIPT_PATH_EDGE}
 HTML_STYLE_EDGE = 'html-stylesheet-candidate'
 CSS_ASSET_EDGE = 'css-stylesheet-asset-candidate'
 STYLE_MANIFEST_EDGE = 'stylesheet-manifest-candidate'
+WORKER_SCRIPT_EDGE = 'worker-import-script-candidate'
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate', SCRIPT_LIST_EDGE,
-                     HTML_STYLE_EDGE, CSS_ASSET_EDGE, STYLE_MANIFEST_EDGE}
+                     HTML_STYLE_EDGE, CSS_ASSET_EDGE, STYLE_MANIFEST_EDGE, WORKER_SCRIPT_EDGE}
 
 
 def metadata_reference(edge, nodes):
@@ -195,6 +196,19 @@ def written_script_list(path, text):
         return ()
     return tuple(base['path']+'/'+value for value, _ in values)
 
+def written_worker_scripts(text):
+    if 'importScripts(' not in text:
+        return ()
+    lines = declaration_lines(text.splitlines())
+    lines = lines[1:] if lines[:1] in (("'use strict';",), ('"use strict";',)) else lines
+    lines = lines[1:] if lines[:1] == ("if (typeof importScripts === 'function') {",) else lines
+    targets = []
+    for line in lines:
+        if not (match := re.fullmatch(r'''importScripts\((['"])([A-Za-z0-9_][A-Za-z0-9_/-]*\.js)\1\);''', line)):
+            break
+        targets.append('./' + match[2])
+    return tuple(targets)
+
 def written_css_assets(path, text, paths):
     # Keep the exact, separately pinned asset reader generation intact. Its
     # generic matcher consumes '@import url(' as a token instead of the URL.
@@ -287,7 +301,9 @@ class RelationshipInputs:
                 and 'window.EveModuleManifestParts.styles =' in text):
             self.manifest[path] = text.splitlines()
         if suffix in JS and profile['category'] == 'source-candidate':
-            if targets := written_script_list(path, text):
+            targets = [(value, SCRIPT_LIST_EDGE) for value in written_script_list(path, text)]
+            targets += [(value, WORKER_SCRIPT_EDGE) for value in written_worker_scripts(text)]
+            if targets:
                 self.script_lists[path] = targets
             writes = set(SOURCE_OWNER.findall(text))
             namespaces = set(NAMESPACE_OWNER.findall(text))
@@ -323,10 +339,10 @@ class RelationshipInputs:
                 yield owner, target, CSS_ASSET_EDGE
 
         for owner, values in self.script_lists.items():
-            for value in values:
+            for value, kind in values:
                 targets, _ = resolve_asset(owner, value, nodes)
                 if len(targets) == 1:
-                    yield owner, targets[0], SCRIPT_LIST_EDGE
+                    yield owner, targets[0], kind
 
         for owner, values in self.python_script_paths.items():
             for value in values:

@@ -5,7 +5,8 @@ import unittest
 
 import impact
 from impact_relationships import (SCRIPT_LIST_EDGE, PYTHON_SCRIPT_PATH_EDGE,
-                                  written_script_list, written_python_script_paths)
+                                  written_script_list, written_python_script_paths,
+                                  WORKER_SCRIPT_EDGE, written_worker_scripts)
 from snapshot import git
 
 
@@ -156,6 +157,60 @@ class PythonScriptPathTests(unittest.TestCase):
             self.assertEqual(result['qualification'], 'NOT_QUALIFIED')
             other = impact.report(repo, paths=['js/render.js'])
             self.assertNotIn(self.OWNER, {row['path'] for row in other['affectedCells']})
+
+
+class WorkerScriptTests(unittest.TestCase):
+    SOURCE = ("'use strict';\nif (typeof importScripts === 'function') {\n"
+              "  importScripts('first.js');\n  // comment\n"
+              '  importScripts("content/second.js");\n}\n'
+              "importScripts('later.js');\n")
+
+    def test_only_initial_literal_sequence(self):
+        self.assertEqual(written_worker_scripts(self.SOURCE),
+                         ('./first.js', './content/second.js'))
+        self.assertEqual(written_worker_scripts("importScripts('one.js');"),
+                         ('./one.js',))
+        for source in (
+            "// importScripts('one.js');", "/*\nimportScripts('one.js');\n*/",
+            "const template = `\nimportScripts('one.js');\n`;",
+            "importScripts(name);\nimportScripts('one.js');",
+            "importScripts('/one.js');", "importScripts('../one.js');",
+            "const importScripts = other;\nimportScripts('one.js');",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(written_worker_scripts(source), ())
+
+    def test_worker_paths_are_relative_and_advisory(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            git(repo, 'init', '-q')
+            git(repo, 'config', 'user.name', 'Fixture')
+            git(repo, 'config', 'user.email', 'fixture@example.invalid')
+            owner = 'tools/extension/service-worker.js'
+            first = 'tools/extension/first.js'
+            second = 'tools/extension/content/second.js'
+            decoy = 'content/second.js'
+            for name, source in (
+                (owner, self.SOURCE), (first, 'self.first = true;'),
+                (second, 'self.second = true;'), (decoy, 'self.other = true;'),
+            ):
+                path = repo/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding='utf8')
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'fixture')
+            result = impact.report(repo, paths=[first, second])
+            ids = {row['path']: row['id'] for row in result['changedCells']}
+            affected = {row['path']: row for row in result['affectedCells']}
+            edges = {edge['changedId'] for edge in result['directRelationships']
+                     if edge['kind'] == WORKER_SCRIPT_EDGE
+                     and edge['consumerId'] == affected[owner]['id']}
+            self.assertEqual(edges, set(ids.values()))
+            self.assertEqual(result['gates'], result['directGates'])
+            self.assertEqual(result['qualification'], 'NOT_QUALIFIED')
+            unrelated = impact.report(repo, paths=[decoy])
+            self.assertFalse(any(edge['kind'] == WORKER_SCRIPT_EDGE
+                                 for edge in unrelated['directRelationships']))
 
 
 if __name__ == '__main__':

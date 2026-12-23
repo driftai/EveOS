@@ -456,6 +456,10 @@ do not add native qualification gates.
 A literal Python os.path.join of an imported project-root helper and tracked
 JavaScript path produces a direct python-rooted-script-path-candidate lead.
 Path assembly does not prove execution, transitive dependency or new gates.
+Initial literal service-worker importScripts calls, optionally inside the
+recognized typeof importScripts guard, provide worker-import-script-candidate
+edges to tracked sibling-relative scripts. Later dynamic calls and runtime
+execution remain unproven; this does not expand mandatory gates.
 The advisory relationship graph also exposes written HTML stylesheet links,
 CSS asset/import paths (including `@import url(...)`), and recognized literal
 stylesheet catalogs. Inert HTML links, unresolved base URLs and CSS comments
