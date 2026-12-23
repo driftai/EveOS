@@ -87,6 +87,8 @@ cache matches the command, input contents, Node executable, and environment, and
 original execution log. If that log is missing or changed before retention, the result is held
 and cannot seed reuse. Misses, failures, and changed inputs lead to real execution. Use `--fresh` to force a
 rerun, or `--verbose` for per-gate progress. Receipts record executed, reused, and unselected checks.
+Timing estimates use the last successful run with the same profile, selected gate set and
+worker limit, or report UNKNOWN when none exists. Estimates do not imply reusable evidence.
 For timed `--profile fast`, add `--fresh` to bypass the smoke wrapper's matching-pass cache.
 Owned child timings list only npm commands the wrapper attempted, not individual fixture
 observations or release evidence.

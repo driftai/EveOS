@@ -89,8 +89,8 @@ def gate_plan(profile, base='HEAD', validated=None, impact=None):
     return plan, {}
 
 
-def prior_report(profile, current):
-    """Read optional same-profile timing history; it does not grant qualification."""
+def prior_report(profile, current, *, gate_labels=None, jobs=None):
+    """Read optional comparable-scope timing history; it does not grant qualification."""
     def duration(value):
         # The gate heartbeat converts retained estimates to float.
         return type(value) in (int, float) and 0 <= value <= sys.float_info.max
@@ -109,6 +109,10 @@ def prior_report(profile, current):
                 continue
             if not all(isinstance(item, dict) and isinstance(item.get('gate'), str) and item['gate']
                        and duration(item.get('seconds')) for item in rows):
+                continue
+            if gate_labels is not None and sorted(item['gate'] for item in rows) != sorted(gate_labels):
+                continue
+            if jobs is not None and (type(data.get('workerLimit')) is not int or data['workerLimit'] != jobs):
                 continue
             key = started, path.parent.name
             if newest is None or key > newest[0]:
@@ -170,7 +174,7 @@ def make_report(profile, gates, results, skipped, begun, started_at, jobs, metad
             'slowest': sorted(slow, key=lambda item: item['seconds'], reverse=True)[:16],
             'previousPassSeconds': prior.get('elapsedSeconds') if prior else None,
             'estimatedSeconds': prior.get('elapsedSeconds') if prior else None,
-            'estimateBasis': 'last successful same-profile run' if prior else 'unavailable',
+            'estimateBasis': 'last successful same-profile, same-gate-set and worker-limit run' if prior else 'unavailable',
             'coverageManifestIdentity': metadata.get('coverage', {}).get('manifestIdentity'),
             'coverageGraphIdentity': metadata.get('coverage', {}).get('coverageGraphIdentity'),
             'inputSourceFingerprint': fingerprint, 'inputSourceMaterial': fingerprint_material,
@@ -212,7 +216,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
         metadata['dexSelectorRevision']=subprocess.check_output(
             ['git','rev-parse','--verify','--end-of-options',pin],cwd=ROOT,text=True).strip()
     evidence.mkdir(parents=True, exist_ok=False)
-    previous = prior_report(profile, evidence)
+    previous = prior_report(profile, evidence, gate_labels=[item['label'] for item in gates], jobs=jobs)
     selected_at = time.monotonic()
     estimate = previous.get('elapsedSeconds') if previous else None
     quiet = profile == 'affected' and not verbose

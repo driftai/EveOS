@@ -327,6 +327,9 @@ export const chromium = { async launch() {
                 path.write_text(json.dumps(value), encoding='utf-8')
             with patch.object(runner, 'EVIDENCE', root):
                 self.assertEqual(runner.prior_report('affected', root/'new'), good)
+                self.assertIsNone(runner.prior_report('affected', root/'new', gate_labels=['deep']))
+                self.assertEqual(runner.prior_report('affected', root/'new', gate_labels=['guardrails']), good)
+                self.assertIsNone(runner.prior_report('affected', root/'new', gate_labels=['guardrails'], jobs=1))
 
     def test_run_reports_the_same_prior_snapshot_used_for_estimation(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -334,8 +337,16 @@ export const chromium = { async launch() {
             historical = root/'affected-past'/'report.json'
             historical.parent.mkdir()
             old = dict(profile='affected', status='PASS', startedAt='2026-12-01T00:00:00+00:00',
-                       elapsedSeconds=10, gates=[dict(gate='fixture', seconds=7)])
+                       elapsedSeconds=10, workerLimit=1, gates=[dict(gate='fixture', seconds=7)])
             historical.write_text(json.dumps(old), encoding='utf-8')
+            for name, changes in [
+                ('deep', dict(gates=[dict(gate='deep', seconds=3500)], elapsedSeconds=3561)),
+                ('workers', dict(workerLimit=2, elapsedSeconds=3)),
+            ]:
+                other = root/f'affected-{name}'/'report.json'
+                other.parent.mkdir()
+                other.write_text(json.dumps(dict(old, startedAt='2026-12-02T00:00:00+00:00',
+                                                 **changes)), encoding='utf-8')
             gate = runner.gate('fixture', [sys.executable,'-c','print("qualified fixture")'])
             original_dag = runner.run_dag
 
@@ -352,7 +363,7 @@ export const chromium = { async launch() {
                     runner,'source_fingerprint',return_value=('fixture',{})):
                 out = root/'affected-new'
                 report = runner.run('affected',out,jobs=1,fresh=True)
-            history.assert_called_once_with('affected',out)
+            history.assert_called_once_with('affected',out,gate_labels=['fixture'],jobs=1)
             self.assertEqual((report['estimatedSeconds'], report['previousPassSeconds']), (10,10))
             self.assertEqual((report['status'], report['releaseEligible']), ('PASS',False))
             self.assertEqual(json.loads((out/'report.json').read_bytes()),report)
