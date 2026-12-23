@@ -109,8 +109,23 @@ was changed. Local diagnostic JSON SHA-256:
 Renderer binary SHA-256:
 6d8de5bf42ab478e8e7b1e4d38085dfb6ca83434afdba8bcc102dd4f14859c40.
 The existing renderer adapter, policy and evidence-policy blobs are bound
-in the local diagnostic. Reassess on relevant input changes; preserve the
-separate 21 unconfirmed command-reference observations.
+in the local diagnostic. Reassess on relevant input changes.
+
+The 21 unconfirmed command-reference report rows (at 6ea8e6d8) comprised
+15 direct references, four deferred-owner representatives and two population
+summaries. At 2e2686fe the exact written references were unchanged, with
+line shifts in DISCOVERY.md. The 5 README and 10 Discovery deferred
+references were also enumerated using the existing bounded recognizer;
+four were already represented by those owner rows. Across 30 distinct
+references, the actual parser accepted 21 literal invocations and four
+templates with synthetic placeholder values. Five conditional capture
+commands matched their exact written catalog entries, collectors and flags.
+No command was dispatched, no target file or receipt validity is implied,
+and no undocumented flag was accepted as evidence of real execution.
+The native command analyzer and its cap remain unchanged; these are separate
+syntax/registration observations, not a whole-clause result. Local diagnostic
+JSON SHA-256:
+8969274a1d57a1f2858dd6ca98e00dce44104de7233149d95c083d026f1eeab9.
 
 ## 2026-12-23 bounded Test Vitality calibration (advisory only)
 
