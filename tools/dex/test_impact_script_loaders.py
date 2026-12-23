@@ -1,4 +1,5 @@
 """Candidate script-list relationships are bounded, not execution evidence."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -211,6 +212,56 @@ class WorkerScriptTests(unittest.TestCase):
             unrelated = impact.report(repo, paths=[decoy])
             self.assertFalse(any(edge['kind'] == WORKER_SCRIPT_EDGE
                                  for edge in unrelated['directRelationships']))
+
+
+    def test_registered_named_global_export_links_exact_test_reference(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo = Path(temp.name)
+        git(repo, 'init', '-q')
+        git(repo, 'config', 'user.name', 'Fixture')
+        git(repo, 'config', 'user.email', 'fixture@example.invalid')
+        def commit():
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'fixture')
+        owner = 'js/owner.js'
+        fixture = 'tools/smoke/contract_smoke.js'
+        files = {
+            'EveOS.html': '<script src="js/owner.js"></script>\n',
+            owner: ('function runContract() {}\n'
+                    'window.runContract = runContract;\n'
+                    'window.unbound = unbound;\n'),
+            fixture: ('runScope({\n    runner: window.runContract,\n});\n'),
+            'tools/smoke/nearby_smoke.js': ('// runner: window.runContract,\n'
+                                          '    runner: window.runContractElse,\n'
+                                          '    runner: window.unbound,\n'),
+            'tools/smoke/stubbed_smoke.js': ('window.runContract = () => {};\n'
+                                           '    runner: window.runContract,\n'),
+            'package.json': json.dumps({'scripts': {'smoke:contract': f'node {fixture}'}}),
+        }
+        for name, body in files.items():
+            file = repo / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(body, encoding='utf-8')
+        commit()
+        result = impact.report(repo, paths=[owner])
+        row, = result['testDiscovery']['tests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredScripts'], ['smoke:contract'])
+        self.assertEqual(row['evidence'], [{
+            'basis': 'STATIC_CANDIDATE', 'subjects': [owner],
+            'relationship': 'test-browser-export-reference-candidate',
+        }])
+        self.assertNotIn(fixture, result['gateInputPaths'])
+        self.assertEqual(result['testDiscovery']['currentCoverage'], 'NOT_VERIFIED')
+        # Competing writes do not establish a unique owner.
+        (repo / 'js/other.js').write_text('window.runContract = replacement;\n', encoding='utf-8')
+        commit()
+        self.assertEqual(impact.report(repo, paths=[owner])['testDiscovery']['tests'], [])
+        (repo / 'js/other.js').write_text('', encoding='utf-8')
+        (repo / 'EveOS.html').write_text('', encoding='utf-8')
+        commit()
+        self.assertEqual(impact.report(repo, paths=[owner])['testDiscovery']['tests'], [])
 
 
 if __name__ == '__main__':

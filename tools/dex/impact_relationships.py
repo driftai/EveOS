@@ -6,6 +6,7 @@ import posixpath
 import re
 
 from asset_discovery import extract, resolve_asset
+from impact_test_references import BrowserExportInputs, written_test_assets
 from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, boot_population, declaration_lines, declarations
 from relationships import JS, python_binding_obscured
 
@@ -56,37 +57,6 @@ def advisory_review_graph(graph, nodes, changed):
     return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] not in DIRECT_ONLY_EDGES
                               and not metadata_reference(edge, nodes)
                               and (edge['source'] in changed or not test_runner_reference(edge, nodes))])
-
-
-LOCAL_NODE_PATH = re.compile(r"""^const path = require\((['"])(?:node:)?path\1\);$""", re.M)
-NODE_PATH_EXPR = re.compile(
-    r"""path\.(join|resolve)\(([A-Za-z_$][\w$]*)((?:,\s*(?:'[A-Za-z0-9_./ -]{1,160}'|"[A-Za-z0-9_./ -]{1,160}")){1,12})\)""")
-CONST_PATH = re.compile(r'const ([A-Za-z_$][\w$]*)\s*=\s*(path\..*)\s*;')
-PATH_SEGMENT = re.compile(r"""['"]([A-Za-z0-9_./ -]+)['"]""")
-
-
-def written_test_assets(path, text):
-    """Bounded lexical leads from exact Node path expressions, not runtime coverage."""
-    if not LOCAL_NODE_PATH.search(text):
-        return set()
-    bases = {'__dirname': posixpath.dirname(path)}
-    assets = set()
-    for line in text.splitlines():
-        binding = CONST_PATH.fullmatch(line)
-        expr = NODE_PATH_EXPR.fullmatch(binding[2] if binding else line.strip().removesuffix(','))
-        if not expr or expr[2] not in bases:
-            continue
-        segments = PATH_SEGMENT.findall(expr[3])
-        if any(s.startswith('/') for s in segments):
-            continue
-        target = posixpath.normpath(posixpath.join(bases[expr[2]], *segments))
-        if target == '..' or target.startswith('../'):
-            continue
-        if binding:
-            bases[binding[1]] = target
-        elif PurePosixPath(target).suffix.lower() in JS:
-            assets.add(target)
-    return assets
 
 
 def written_python_script_paths(text):
@@ -269,6 +239,7 @@ class RelationshipInputs:
         self.factory_writes = defaultdict(list)
         self.factory_calls = {}
         self.factory_test_reads = defaultdict(set)
+        self.browser_exports = BrowserExportInputs()
 
     def observe(self, _cell, entry, profile, text, _roles, *, runtime=True):
         path = entry.path
@@ -277,6 +248,8 @@ class RelationshipInputs:
             for asset in written_test_assets(path, text):
                 if asset != path:
                     self.test_assets[asset].add(path)
+        if runtime and suffix in JS and 'window.' in text:
+            self.browser_exports.observe(path, profile['category'], text)
         if runtime and suffix in JS and 'window.Eve' in text:
             calls = set(FACTORY_CALL.findall(text))
             if profile['category'] == 'source-candidate':
@@ -436,5 +409,7 @@ class RelationshipInputs:
                      and (kind in DECLARATION_EDGES or nodes[target]['id'] not in boundaries))
         return dict(graph, testAssetCandidates=self.asset_tests(requested & nodes.keys()),
                     browserFactoryTestCandidates=self.factory_tests(requested, declared),
+                    browserExportTestCandidates=self.browser_exports.tests(
+                        requested, {target for _, target, kind in declared if kind in DECLARATION_EDGES}),
                     edges=[dict(source=source, target=target, kind=kind)
                            for source, target, kind in sorted(edges)])

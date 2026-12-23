@@ -450,6 +450,8 @@ capture-wrapper registrations use the existing fixture name and entry checks. A 
 may load the entire application; tests are not linked just because they use the same page.
 An exact browser factory call can point through one intermediate file registered by the
 same script loader. JSON names that file in the via field; the link is only a static candidate.
+A unique registered named global function exported by a matching declaration and alias can
+also link to an exact test object-property reference, as a static candidate only.
 With no specific relationship the result stays UNKNOWN. For removed source paths (including old
 paths in a move), range queries also report `priorTestDiscovery` at the base revision. Its test
 paths and npm registrations describe that snapshot only, not what can run at the head.

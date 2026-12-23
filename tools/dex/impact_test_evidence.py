@@ -4,6 +4,7 @@ import json
 
 from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
 from impact_relationships import DECLARATION_EDGES, TEST_ASSET_EDGE, TEST_FACTORY_EDGE
+from impact_test_references import TEST_EXPORT_EDGE
 from qualification_evidence import CATALOG, catalog
 from role_obligations import CAPTURE, SCRIPT, fixture_gate_command, registrations
 from snapshot import git
@@ -133,6 +134,12 @@ def test_discovery(repo, commit, graph, paths):
             for test, via in tests.items():
                 matches[test].append(dict(basis='STATIC_CANDIDATE', subjects=[subject],
                                           relationship=TEST_FACTORY_EDGE, via=via))
+
+    for subject, tests in graph.get('browserExportTestCandidates', {}).items():
+        if subject in subjects:
+            for test in tests:
+                matches[test].append(dict(basis='STATIC_CANDIDATE', subjects=[subject],
+                                          relationship=TEST_EXPORT_EDGE))
 
     if subjects:
         raw = committed_text(repo, by_path.get(DUPLICATE_REVIEW_DATA))
