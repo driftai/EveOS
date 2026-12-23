@@ -440,7 +440,10 @@ module with no direct test registration or explicit test filename. This is a
 support-role candidate, not a change to the provisional cell category, proof
 of execution, or exclusion from independent testing. Explicit subsystem hints break ties among
 equally complete candidates; stronger matches in other contexts remain visible.
-A reuse suggestion still needs a contract check.
+A reuse suggestion still needs a contract check. Filename, protocol-tag or
+other lexical-only matches remain visible as related candidates rather than
+reuse recommendations when no written implementation, callable, command or
+operation supports the match.
 Record the decision with `find "WatchFusion runtime URL" --record extend --path FILE`.
 
 ### Compare written operations

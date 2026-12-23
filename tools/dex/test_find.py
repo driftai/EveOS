@@ -108,6 +108,40 @@ class Find(unittest.TestCase):
         self.assertEqual(summary['rows'][0]['path'], 'actor.js')
         self.assertEqual([r['hint'] for r in summary['rows']], ['reuse', 'related', 'related'])
 
+    def test_lexical_only_related_matches_do_not_recommend_reuse(self):
+        data = result(('filename.js', 'related-candidate', [], 1, 0),
+                      ('consumer.js', 'consumer-candidate', [], 1, 0),
+                      ('signal.js', 'related-candidate', [], 0, 0),
+                      ('strong.js', 'consumer-candidate', [], 1, 0),
+                      ('owner.js', 'owner-candidate', [], 2, 1))
+        for row, matched in zip(data['results'], (
+                {'file': ['debounce', 'resize']},
+                {'file': ['debounce'], 'symbol': ['other']},
+                {'signal': ['debounce', 'resize']},
+                {'operation': ['debounce'], 'file': ['resize']},
+                {'symbol': ['debounce', 'resize']})):
+            row.update(matched=matched, directCapabilityTerms=['debounce', 'resize'])
+        summary = find.summarize(data, [], 5)
+        self.assertEqual([row['path'] for row in summary['rows']],
+                         [row['path'] for row in data['results']])
+        self.assertEqual([row['hint'] for row in summary['rows']],
+                         ['related', 'related', 'related', 'reuse', 'reuse'])
+        self.assertEqual(summary['verdict'], 'REUSE')
+        data['results'] = data['results'][:3]
+        summary = find.summarize(data, [], 5)
+        self.assertEqual(summary['verdict'], 'CREATE')
+        self.assertIn('review related leads before creating', find.render('debounce resize', summary))
+
+    def test_explicit_implementations_and_test_doc_intents_keep_hints(self):
+        roles = ['owner-candidate', 'implementation-candidate', 'delegating-candidate']
+        for role in roles:
+            with self.subTest(role=role):
+                summary = find.summarize(result(('cell.js', role, [], 0, 0)), [], 1)
+                self.assertEqual(summary['rows'][0]['hint'], 'reuse')
+        for intent in ('test', 'documentation'):
+            data = result(('cell', intent, [], 0, 0))
+            data['intent'] = intent
+            self.assertEqual(find.summarize(data, [], 1)['rows'][0]['hint'], 'reuse')
     def test_explicit_subsystem_breaks_ties_but_keeps_stronger_external_matches(self):
         data = result(('external.js', 'owner-candidate', ['resize'], 9, 0),
                       ('local.js', 'owner-candidate', ['debounce'], 1, 0),

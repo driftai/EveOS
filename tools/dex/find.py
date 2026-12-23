@@ -101,10 +101,21 @@ def summarize(result, defs, limit):
     ordered = sorted(result.get('results', []),
                      key=lambda item: (supporting(item), len(item.get('missingTerms', terms)),
                                        not item.get('subsystemMatch', False)))
+    def related_only(item):
+        # The ranker intentionally includes file names and protocol tags in
+        # lexical relevance. They do not establish a reusable implementation.
+        if item.get('responsibility') not in ('related-candidate', 'consumer-candidate'):
+            return False
+        direct = set(item.get('directCapabilityTerms') or ())
+        matched = item.get('matched') or {}
+        implemented = set().union(*(matched.get(key, ()) for key in
+                                   ('symbol', 'command', 'api', 'operation')))
+        return not direct.intersection(implemented)
+
     rows = []
     for item in ordered[:limit]:
         missing = item.get('missingTerms', terms)
-        hint = ('related' if supporting(item) else 'reuse' if not missing else
+        hint = ('related' if supporting(item) or related_only(item) else 'reuse' if not missing else
                 'extend' if len(missing) < max(len(terms), 1) else 'related')
         counts = item.get('counts', {})
         rows.append(dict(path=item['path'], hint=hint, role=item.get('responsibility'), missing=missing,
@@ -159,8 +170,8 @@ def render(query, summary):
     if summary['definitions']:
         lines.append('Definitions named like your words:')
         lines += [f'   {d["path"]}:{d["line"]}  {d["text"]}' for d in summary['definitions']]
-    advice = dict(REUSE='Reuse the top match if it fits.', EXTEND='Extend the closest match before writing new code.',
-                  CREATE='Nothing close found. Creating new code is reasonable.')
+    advice = dict(REUSE='Inspect reuse candidates and verify their contracts.', EXTEND='Inspect extend candidates or named definitions before writing new code.',
+                  CREATE='No reusable implementation identified; review related leads before creating.')
     lines.append(f'Suggestion: {summary["verdict"]}. {advice[summary["verdict"]]}')
     lines.append(f'Afterwards: dex find "{query}" --record reuse|extend|create [--path FILE]')
     return '\n'.join(lines)
