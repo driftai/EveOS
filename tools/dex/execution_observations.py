@@ -303,7 +303,8 @@ def cli(args):
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
     witness = check_reuse.source_witness(root)
-    carried = check_reuse.case_carry(root, args.argv) if reuse and witness is not None else []
+    ignored_before = check_reuse.ignored_witness(root, args.argv) if witness is not None else None
+    carried = check_reuse.case_carry(root, args.argv) if reuse and ignored_before is not None else []
     began = time.monotonic()
     code, py, js = run(root, args.argv, carried)
     seconds = round(time.monotonic() - began, 1)
@@ -318,7 +319,13 @@ def cli(args):
         weights = footprint_weights(py, js, run.reads)
         for path in check_reuse.case_paths(root, args.argv, carried):  # A carried case still depends on these.
             weights.setdefault(path, 1)
-        check_reuse.record(root, args.argv, code, weights, source_stable=True, seconds=seconds)
+        for row in run.cases.values():
+            for key in ('files', 'reads', 'imports'):
+                for path in row.get(key, ()):
+                    weights.setdefault(path, 1)
+        if not check_reuse.record_observed(root, args.argv, code, weights, ignored_before, seconds=seconds):
+            print(f'DEX_OBSERVE exit={code} candidate footprint only: ignored input changed or unwitnessed')
+            sys.exit(code)
         if run.cases:
             # Directory scans, Git listings and network activity may occur outside a case hook.
             shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
@@ -327,6 +334,11 @@ def cli(args):
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:
         print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
+        try:
+            check_reuse.mark_unstable(root, args.argv, code)
+        except Exception:
+            pass
+        sys.exit(code)
     try:  # Recording is advisory: it never changes the check's outcome.
         configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
             ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],

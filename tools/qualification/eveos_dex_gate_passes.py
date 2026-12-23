@@ -37,6 +37,7 @@ def run(runner, spec, evidence, **options):
                 'log': prior.get('log'), 'previousSeconds': prior.get('seconds', 0),
                 'evidenceCheckSeconds': round(time.monotonic() - started, 4)}
     witness = check_reuse.source_witness(root)
+    ignored_before = check_reuse.ignored_witness(root, argv) if witness is not None else None
     work, extra = observe.observation_env(root)
     result = runner({**spec, 'observeEnvironment': extra}, evidence, **options)
     try:
@@ -50,8 +51,17 @@ def run(runner, spec, evidence, **options):
                     result['cacheDecision'] += f'; prior cache invalidation failed ({type(error).__name__})'
                 return result
             py, js, read = observe.collect(root, work)
-            check_reuse.record(root, argv, code, observe.footprint_weights(py, js, read),
-                               source_stable=True, log=result.get('log'), seconds=result.get('seconds', 0))
+            if not check_reuse.record_observed(root, argv, code, observe.footprint_weights(py, js, read),
+                                               ignored_before, log=result.get('log'), seconds=result.get('seconds', 0)):
+                result['cacheDecision'] = 'DEX ignored input changed or unwitnessed; candidate footprint only'
+                return result
+    except Exception as error:
+        result['cacheDecision'] = f'DEX footprint not recorded ({type(error).__name__})'
+        try:
+            check_reuse.mark_unstable(root, argv, result.get('exitCode', 1))
+        except Exception:
+            pass
+        return result
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result['cacheDecision'] = f"DEX footprint {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"

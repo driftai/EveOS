@@ -14,6 +14,7 @@ from pathlib import Path
 
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
+WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
 _WRITE_LOCK = threading.RLock()
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
@@ -111,6 +112,38 @@ def source_witness(root):
         sys.path.pop(0)
 
 
+def ignored_inputs(root, paths):
+    """Select relevant Git-ignored footprint paths, without scanning the ignored tree."""
+    names = {p: p[4:] if p.startswith('dir:') else p for p in paths
+             if relevant(p) and p != 'git:' and not p.startswith('net:')}
+    names = {p: n for p, n in names.items() if n not in ('', '.')}
+    if not names:
+        return set()
+    try:
+        raw = b''.join(os.fsencode(n) + b'\0' for n in sorted(set(names.values())))
+        result = subprocess.run(['git', 'check-ignore', '-z', '--stdin'], cwd=root,
+                                input=raw, capture_output=True)
+        if result.returncode not in (0, 1):
+            return None
+        ignored = set(map(os.fsdecode, filter(None, result.stdout.split(b'\0'))))
+        if not ignored <= set(names.values()):
+            return None
+        return {p for p, n in names.items() if n in ignored}
+    except (OSError, UnicodeError):
+        return None
+
+
+def ignored_witness(root, argv):
+    """Before an actual run, hash only known ignored dependencies (even candidate rows)."""
+    prior = entry(root, argv) or {}
+    paths = ignored_inputs(root, prior.get('files', {}))
+    return None if paths is None else {p: blob(root, p) for p in paths}
+
+
+def stable(row):
+    return row.get('sourceStable') is True and row.get('witnessVersion') == WITNESS_VERSION
+
+
 def load(root):
     # A concurrent Windows reader can deny the atomic replacement of this file.
     with _WRITE_LOCK:
@@ -128,7 +161,7 @@ def decide(root, argv):
     entry = load(root)['checks'].get(' '.join(argv))
     if not entry:
         return False, 0.0, ['no earlier run']
-    if entry.get('sourceStable') is not True:
+    if not stable(entry):
         return False, 0.0, ['source stability not established']
     weights = entry['files']
     if not weights:
@@ -168,14 +201,35 @@ def entry(root, argv):
     return load(root)['checks'].get(' '.join(argv))
 
 
-def record(root, argv, code, weights, *, source_stable=False, **extra):
-    """Store the footprint from what this run executed and read; weights = {path: hit count}."""
-    files = {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
-             if relevant(p) and (b := blob(root, p))}
+def footprint_files(root, weights):
+    return {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
+            if relevant(p) and (b := blob(root, p))}
+
+
+def store_footprint(root, argv, code, files, *, source_stable=False, **extra):
     row = dict(exit=code, at=int(time.time()), files=files, sourceStable=source_stable,
+               witnessVersion=WITNESS_VERSION if source_stable else None,
                context=context(root, argv, touches_dex(files)), **extra)
     update_checks(root, {' '.join(argv): row})
     return len(files)
+
+
+def record(root, argv, code, weights, *, source_stable=False, **extra):
+    """Store the footprint from what this run executed and read; weights = {path: hit count}."""
+    return store_footprint(root, argv, code, footprint_files(root, weights),
+                           source_stable=source_stable, **extra)
+
+
+def record_observed(root, argv, code, weights, before, **extra):
+    """After a stable visible-source run, retain only witnessed ignored inputs as reusable."""
+    ignored = ignored_inputs(root, weights)
+    files = footprint_files(root, weights)
+    witnessed = (before is not None and ignored is not None and
+                 all(p in files and before.get(p) == files[p]['blob'] for p in ignored))
+    if not witnessed:
+        mark_unstable(root, argv, code)  # Also retire old per-case reuse.
+    store_footprint(root, argv, code, files, source_stable=witnessed, **extra)
+    return witnessed
 
 
 def mark_unstable(root, argv, code):
@@ -222,7 +276,7 @@ def case_carry(root, argv):
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for key, entry in load(root)['checks'].items():
-        if not key.startswith(prefix) or entry['exit'] != 0 or entry.get('sourceStable') is not True:
+        if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
             continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
@@ -254,6 +308,7 @@ def record_cases(root, argv, rows, *, source_stable=False):
                  if relevant(p) and (b := cached_blob(root, p, cache))}
         updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), sourceStable=source_stable,
+            witnessVersion=WITNESS_VERSION if source_stable else None,
             context=dex if touches_dex(files) else plain, files=files)
     update_checks(root, updates)
     return len(rows)

@@ -143,6 +143,92 @@ class CheckReuse(unittest.TestCase):
         self.assertEqual(execution_observations.load(root)['blobs'], {})
         self.assertEqual(check_reuse.case_carry(root, args.argv), [])
 
+    def ignored_repo(self):
+        root = self.repo()
+        with (root / '.gitignore').open('a') as patterns:
+            patterns.write('/fixture.local\n/second.local\n/nested/.venv/\n')
+        (root / 'fixture.local').write_text('1')
+        (root / 'second.local').write_text('2')
+        library = root / 'nested/.venv/lib input.txt'
+        library.parent.mkdir(parents=True)
+        library.write_text('3')
+        return root
+
+    def test_ignored_input_self_change_does_not_carry_false_pass(self):
+        import check_reuse, execution_observations
+        root = self.ignored_repo()
+        self.script(root, 'from pathlib import Path\np=Path("fixture.local")\n'
+                          'assert p.read_text() == "1"\np.write_text("2")\n')
+        code, out = self.run_check(root)
+        self.assertEqual(code, 0, out)
+        self.assertIn('candidate footprint only', out)
+        row = check_reuse.entry(root, [sys.executable, 'check.py'])
+        self.assertFalse(row['sourceStable'])
+        self.assertIn('fixture.local', row['files'])
+        self.assertEqual(execution_observations.load(root)['blobs'], {})
+        code, out = self.run_check(root)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn('DEX_REUSED', out)
+
+    def test_ignored_dependencies_warm_up_including_nested_venv_and_new_case_input(self):
+        import check_reuse, execution_observations
+        from unittest.mock import patch
+        import argparse, contextlib, io
+        root = self.ignored_repo()
+        body = ('import unittest\nfrom pathlib import Path\nclass A(unittest.TestCase):\n'
+                '    def test_config(self):\n        self.assertEqual(Path("fixture.local").read_text(), "1")\n'
+                '        self.assertEqual(Path("nested/.venv/lib input.txt").read_text(), "3")\n')
+        self.script(root, body + 'unittest.main()\n')
+        argv = [sys.executable, 'check.py']
+        self.assertIn('candidate footprint only', self.run_check(root)[1])
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+        self.assertEqual(execution_observations.load(root)['blobs'], {})
+        self.assertIn('DEX_CASES carried 0 | ran 1', self.run_check(root)[1])
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+        args = argparse.Namespace(repo=str(root), argv=argv, reuse=True, flow_parser=None)
+        with (patch.object(check_reuse, 'ignored_witness', side_effect=AssertionError('carried run witnessed')),
+              patch.object(check_reuse, 'source_witness', side_effect=AssertionError('carried run witnessed')),
+              contextlib.redirect_stdout(io.StringIO())):
+            with self.assertRaises(SystemExit) as result:
+                execution_observations.cli(args)
+        self.assertEqual(result.exception.code, 0)
+        self.script(root, body + '        self.assertEqual(Path("second.local").read_text(), "2")\n'
+                          'unittest.main()\n')
+        self.assertIn('candidate footprint only', self.run_check(root)[1])
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+        self.assertIn('DEX_CASES carried 0 | ran 1', self.run_check(root)[1])
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+
+    def test_known_ignored_input_changed_or_deleted_during_actual_run(self):
+        import check_reuse
+        for mutation in ('p.write_text("2")', 'p.unlink()'):
+            with self.subTest(mutation=mutation):
+                root = self.ignored_repo()
+                self.script(root, 'import os\nfrom pathlib import Path\np=Path("fixture.local")\n'
+                                  'assert p.read_text() == "1"\nif os.environ.get("MUTATE"):\n    ' + mutation + '\n')
+                self.assertIn('candidate footprint only', self.run_check(root)[1])
+                self.assertIn('DEX_OBSERVE exit=0', self.run_check(root)[1])
+                self.assertIn('DEX_REUSED', self.run_check(root)[1])
+                code, out = self.run_check(root, DEX_FULL='1', MUTATE='1')
+                self.assertEqual(code, 0, out)
+                self.assertIn('candidate footprint only', out)
+                self.assertFalse(check_reuse.entry(root, [sys.executable, 'check.py'])['sourceStable'])
+                code, out = self.run_check(root)
+                self.assertNotEqual(code, 0)
+                self.assertNotIn('DEX_REUSED', out)
+
+    def test_old_visible_only_witness_refreshes_once(self):
+        import check_reuse
+        root = self.repo()
+        self.assertEqual(self.run_check(root)[0], 0)
+        argv = [sys.executable, 'check.py']
+        row = check_reuse.entry(root, argv)
+        row.pop('witnessVersion')
+        check_reuse.update_checks(root, {' '.join(argv): row})
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertIn('DEX_OBSERVE exit=0', self.run_check(root)[1])
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+
     def test_ignored_runtime_output_preserves_stable_reuse(self):
         root = self.repo()
         self.script(root, 'from pathlib import Path\np=Path("data/runtime/scratch")\np.parent.mkdir(parents=True, exist_ok=True)\np.write_text("scratch")\n')

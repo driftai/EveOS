@@ -51,6 +51,31 @@ class DexGatePassesTests(unittest.TestCase):
             self.assertEqual(self.gate()['execution'], 'executed')
         self.assertEqual(self.calls, 2)
 
+    def ignored_gate(self, body):
+        with (self.root / '.gitignore').open('a') as patterns:
+            patterns.write('/fixture.local\n')
+        (self.root / 'fixture.local').write_text('ok')
+        (self.root / 'gate.py').write_text(body)
+        _git(self.root, 'add', '.')
+        _git(self.root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'ignored fixture')
+
+    def test_verify_ignored_input_self_change_preserves_real_exit(self):
+        self.ignored_gate('from pathlib import Path\np=Path("fixture.local")\n'
+                          'assert p.read_text()=="ok"\np.write_text("bad")\n')
+        first = self.gate()
+        self.assertEqual((first['status'], first['execution']), ('PASS', 'executed'))
+        self.assertIn('candidate footprint only', first['cacheDecision'])
+        self.assertEqual(self.gate()['status'], 'FAIL')
+        self.assertEqual(self.calls, 2)
+
+    def test_verify_stable_ignored_input_carries_after_witnessed_run(self):
+        self.ignored_gate('assert open("fixture.local").read()=="ok"\n')
+        self.assertIn('candidate footprint only', self.gate()['cacheDecision'])
+        self.assertEqual(self.gate()['execution'], 'executed')
+        self.assertEqual(self.gate()['execution'], 'reused')
+        self.assertEqual(self.calls, 2)
+
     def test_full_recheck_and_fresh_disable_carrying(self):
         self.assertTrue(passes.enabled('verify', False))
         self.assertFalse(passes.enabled('verify', True))
