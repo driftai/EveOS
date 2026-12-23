@@ -139,12 +139,18 @@ def lane_coverage(snap):
             parts = PurePosixPath(path).parts
             if len(parts) > 2 and '/'.join(parts[-3:-1]) + '/' in text and parts[-1].split('.')[0] in quoted:
                 covered[path].add('runner-template:' + runner)
-    # Python unittest discovery written as code (for example the DEX qualification lane).
+    # Code can record a command without running it, or run it with a different
+    # working directory (Piano and World Portal do). Do not turn such strings
+    # into registered root-relative execution. Keep qualified paths as hints.
+    written = defaultdict(set)
     for path, text in snap.text.items():
-        if path.endswith(('.py', '.js', '.cjs', '.mjs', '.json')) and 'discover' in text:
+        if (path.endswith(('.py', '.js', '.cjs', '.mjs')) and 'discover' in text
+                and snap.classes[path][1] in ('source-candidate', 'script-candidate')):
             for directory, pattern in DISCOVER.findall(text):
+                if '/' not in directory or directory.startswith(('.', '/')):
+                    continue
                 for target in discover_targets('', directory, pattern, snap):
-                    covered[target].add('unittest-discover:' + path)
+                    written[target].add('written-discover:' + path)
     for path, text in snap.text.items():
         if PurePosixPath(path).name.startswith('playwright.config.'):
             for directory in PLAYWRIGHT_DIR.findall(text):
@@ -152,7 +158,7 @@ def lane_coverage(snap):
                 for target in tracked:
                     if target.startswith(root + '/') and re.search(r'\.(spec|test)\.[cm]?[jt]s$', target):
                         covered[target].add('playwright-testDir:' + path)
-    return covered, runners, documented_lanes(snap, tracked)
+    return covered, runners, documented_lanes(snap, tracked), written
 
 
 def documented_lanes(snap, tracked):
@@ -172,7 +178,7 @@ def documented_lanes(snap, tracked):
 
 
 def test_runner(snap, refs, coverage):
-    covered, runners, manual = coverage
+    covered, runners, manual, written = coverage
     dynamic = {posixpath.dirname(path) for path in runners if DYNAMIC_RUNNER.search(snap.text.get(path, ''))}
     rows = {}
     for path in snap.by_path:
@@ -185,10 +191,14 @@ def test_runner(snap, refs, coverage):
         elif ref['documentationFiles'] or path in manual:
             state, reason = 'MANUAL_ONLY', 'documented but not named by any recognized lane'
             lanes = sorted(manual.get(path, ()))
+        elif path in written:
+            state, reason = 'UNKNOWN', 'written discovery candidate; runner and working directory not established'
         elif ref['referencingFiles'] == 0 and not any(path.startswith(d + '/') for d in dynamic):
             state, reason = 'NO_RUNNER', 'no recognized lane and no tracked reference by name'
         else:
             state, reason = 'UNKNOWN', 'referenced or near a dynamic runner, but no recognized lane'
         rows[path] = dict(state=state, reason=reason, lanes=lanes[:LIMIT], laneCount=len(lanes))
+        if path in written:
+            rows[path]['writtenDiscoveryCandidates'] = sorted(written[path])[:LIMIT]
     return rows
 

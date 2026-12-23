@@ -41,7 +41,11 @@ SHA256` on exact path and revision). Add `--analyzer-evidence` to
 returned. All of it is advisory: no scores, no gate, no retirement, and
 UNKNOWN is a legitimate result. Not proven alive is not proven dead.
 A generic reference from a covered file remains reference evidence; it does
-not establish that a registered lane runs the referenced file.
+not establish that a registered lane runs the referenced file. In particular,
+written unittest discovery strings inside code are not registered execution.
+Repository-qualified directory matches appear as separate
+`writtenDiscoveryCandidates` with working-directory and execution unverified;
+relative directory strings do not imply root-level test coverage.
 
 Retained duplicate decisions live in committed `duplicate_reviews.json`, not
 analyzer code. Constellation's retained fallback appears on both raw peers. Bulk

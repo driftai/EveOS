@@ -15,7 +15,7 @@ from freshness_effects import verified_effects
 import freshness_estimate
 import execution_observations, freshness_share
 from duplicate_reviews import DUPLICATE_REVIEW_DATA, review_contexts
-from analyzer_lanes import lane_coverage, test_runner
+from analyzer_lanes import lane_coverage
 from js_measurement import EXTENSIONS, verified_flow_parser
 from qualification_capture import CATALOG, observation_paths
 from review_pack_measurement import StatementUnits
@@ -215,8 +215,7 @@ def reexport_only(path, text):
 
 def lane_aware_references(snap, occurrences, paths):
     refs = references(snap, occurrences)
-    covered, runners, manual = lane_coverage(snap)
-    test_runner(snap, refs, (covered, runners, manual))  # extends covered to modules covered tests name
+    covered, runners, _, _ = lane_coverage(snap)
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
     return {path: dict(refs[path], laneCovered=path in covered or path in runners,
                        entryPoint=bool(entry.search(snap.text.get(path, ''))),
