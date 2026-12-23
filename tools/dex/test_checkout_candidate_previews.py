@@ -53,7 +53,8 @@ class ImpactPreview(unittest.TestCase):
         ]
         discovery = dict(state='LINKS_FOUND', tests=[
             dict(path='tools/smoke/helpers/core.cjs', registeredScripts=[],
-                 evidence=[dict(basis='STATIC_CANDIDATE')], registeredTestReferences=references)
+                 evidence=[dict(basis='STATIC_CANDIDATE')], registeredTestReferences=references,
+                 documentedTestReferences=['docs/a.md', 'docs/b.md', 'docs/c.md'])
         ])
         with contextlib.redirect_stdout(io.StringIO()) as out:
             impact.render_test_discovery(discovery, 'Test discovery')
@@ -62,6 +63,10 @@ class ImpactPreview(unittest.TestCase):
         self.assertIn('3 more registered-test references (invocation unverified)', text)
         self.assertIn('additional lanes: smoke:state (see --json)', text)
         self.assertNotIn('tools/smoke/4.js', text)
+        self.assertEqual(text.count('Documentation reference:'), 2)
+        self.assertIn('not a registered or verified test route', text)
+        self.assertIn('1 more documentation references (see --json)', text)
+        self.assertNotIn('docs/c.md', text)
 
 
 

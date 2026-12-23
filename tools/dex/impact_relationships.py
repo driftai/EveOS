@@ -407,7 +407,14 @@ class RelationshipInputs:
                      for source, target, kind in declared
                      if source in nodes and target in nodes
                      and (kind in DECLARATION_EDGES or nodes[target]['id'] not in boundaries))
+        documented = defaultdict(set)
+        for edge in graph['edges']:
+            source, target = by_id[edge['source']], by_id[edge['target']]
+            if (edge['kind'] == 'documentation-reference-candidate'
+                    and source['category'] == 'documentation' and target['category'] == 'test-candidate'):
+                documented[target['path']].add(source['path'])
         return dict(graph, testAssetCandidates=self.asset_tests(requested & nodes.keys()),
+                    documentedTestReferences={p: sorted(docs) for p, docs in documented.items()},
                     browserFactoryTestCandidates=self.factory_tests(requested, declared),
                     browserExportTestCandidates=self.browser_exports.tests(
                         requested, {target for _, target, kind in declared if kind in DECLARATION_EDGES}),

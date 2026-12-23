@@ -328,7 +328,7 @@ const files = [
         targets = {
             fixture: "require('../../js/helper.js');",
             runner: "const profile = ['tools/smoke/subject_smoke.js'];",
-            'docs/runners.md': 'Run tools/smoke/subject_smoke.js.',
+            'docs/runners.md': 'Run [the subject smoke](../tools/smoke/subject_smoke.js).',
             'js/notes.js': "const note = 'tools/smoke/subject_smoke.js';",
             'package.json': json.dumps({'scripts': {'smoke:group': f'node {runner}',
                                                    'audit:notes': 'node js/notes.js'}}),
@@ -345,6 +345,7 @@ const files = [
         self.assertEqual(row['registeredTestReferences'], [
             {'path': runner, 'registeredScripts': ['smoke:group']}
         ])
+        self.assertEqual(row['documentedTestReferences'], ['docs/runners.md'])
         self.assertEqual(result['currentCoverage'], 'NOT_VERIFIED')
 
     def test_python_imported_smoke_helper_links_its_registered_runner(self):

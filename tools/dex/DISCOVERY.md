@@ -435,6 +435,8 @@ input continuity), registered fixture scopes and static candidates. An explicit 
 makes a test runnable through that lane, not verified for the requested behavior.
 `registeredTestReferences` lists other registered tests that mention or import a test lead;
 the reference neither registers that lead directly nor proves a runner invokes it.
+Impact also lists `documentedTestReferences` for exact documentation links to those
+tests, separately from registered lanes. They are navigation hints only, not execution proof.
 The bounded text preview reports omitted references and additional registered lanes;
 use `--json` for every individual written reference.
 `testRunnerReferences` separately lists literal references from non-test files

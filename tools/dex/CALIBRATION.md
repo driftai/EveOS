@@ -453,7 +453,7 @@ session or network was used; product remediation was held at that checkpoint.
 Drift subsequently approved the narrow repair. At `09f5bb78`, the renderer
 serializer copies valid explicit domain/path rows and drops only their
 redundant URL; normalization and the HTTP request projection remain unchanged.
-The maintained offline regression is runnable with
+The maintained [offline regression](../../tests/test_lightpanda_cookie_contract.py) is runnable with
 `python -B -m unittest discover -s tests -p test_lightpanda_cookie_contract.py`.
 The old implementation failed three assertions; both revised test methods
 passed. The installed renderer consumer accepted map, structured list, empty,

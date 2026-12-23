@@ -177,8 +177,10 @@ def test_discovery(repo, commit, graph, paths):
 
     registered_references = registered_test_references(graph['edges'], nodes, matches,
                                                        lambda path: scripts.get(path, ()))
+    documented = graph.get('documentedTestReferences', {})
     rows = [dict(path=path, tracked=path in by_path, registeredScripts=sorted(scripts[path]),
                  registeredTestReferences=registered_references.get(path, []),
+                 documentedTestReferences=documented.get(path, []),
                  evidence=sorted(evidence, key=lambda item: (item['basis'], item['subjects'])))
             for path, evidence in matches.items()]
     rows.sort(key=lambda row: (not row['tracked'], not bool(row['registeredScripts']),

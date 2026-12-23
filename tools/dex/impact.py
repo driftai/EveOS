@@ -168,6 +168,11 @@ def render_test_discovery(discovery, title):
         for hint in row['evidence']:
             if hint['basis'] == 'NATIVE_DISCOVERY_CANDIDATE':
                 print(f"    {hint['route']} (discovery only; affected gate selection not established)")
+        docs = row.get('documentedTestReferences', [])
+        for doc in docs[:2]:
+            print(f"    Documentation reference: {doc} (not a registered or verified test route)")
+        if len(docs) > 2:
+            print(f"    {len(docs) - 2} more documentation references (see --json)")
         references = row['registeredTestReferences']
         for reference in references[:2]:
             lanes = ', '.join(reference['registeredScripts'])
