@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -10,7 +11,7 @@ const UI_MAIN = path.join(ROOT, 'js', 'modules', 'features', 'audioflix', 'audio
 const QUEUE_COMPLETION = path.join(ROOT, 'js', 'modules', 'features', 'audioflix', 'audioflix.queue.completion.js');
 const SPOTIFY_VOLUME = path.join(ROOT, 'js', 'modules', 'features', 'audioflix', 'audioflix.spotify.volume.js');
 const SPOTIFY_PLAYBACK = path.join(ROOT, 'js', 'modules', 'features', 'audioflix', 'audioflix.audio.url.spotify.js');
-const moduleUrl = (name) => `file:///${path.join(ROOT, 'js', 'modules', 'features', 'audioflix', name).replace(/\\/g, '/')}`;
+const moduleUrl = (name) => pathToFileURL(path.join(ROOT, 'js', 'modules', 'features', 'audioflix', name)).href;
 const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT FAILED: ${message}`); };
 
 (async () => {
@@ -83,7 +84,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT
     }));
 
     try {
-        await page.goto(`file:///${fixture.replace(/\\/g, '/')}`, { waitUntil: 'load' });
+        await page.goto(pathToFileURL(fixture).href, { waitUntil: 'load' });
         const result = await page.evaluate(async () => {
             const playback = [];
             const progress = [];

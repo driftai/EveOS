@@ -3,14 +3,15 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const enginePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.engine.js');
 const fixture = path.join(os.tmpdir(), `eveos-spotify-seek-end-${process.pid}.html`);
-const engineUrl = `file:///${enginePath.replace(/\\/g, '/')}`;
-const mediaUrl = `file:///${path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js').replace(/\\/g, '/')}`;
+const engineUrl = pathToFileURL(enginePath).href;
+const mediaUrl = pathToFileURL(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js')).href;
 fs.writeFileSync(fixture, `<!doctype html><html><body><div id="spotify-engine-player"></div><script src="${mediaUrl}"></script><script src="${engineUrl}"></script></body></html>`);
 
 (async () => {
@@ -38,7 +39,7 @@ fs.writeFileSync(fixture, `<!doctype html><html><body><div id="spotify-engine-pl
     }));
 
     try {
-        await page.goto(`file:///${fixture.replace(/\\/g, '/')}`, { waitUntil: 'load' });
+        await page.goto(pathToFileURL(fixture).href, { waitUntil: 'load' });
         await page.waitForFunction(() => window.EveAudioflixSpotifyEngine?.ready === true);
         const result = await page.evaluate(async () => {
             const engine = window.EveAudioflixSpotifyEngine;

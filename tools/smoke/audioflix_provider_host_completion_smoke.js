@@ -8,10 +8,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const MOD = name => 'file:///' + path.join(ROOT, 'js', 'modules', 'features', 'audioflix', name).replace(/\\/g, '/');
+const MOD = name => pathToFileURL(path.join(ROOT, 'js', 'modules', 'features', 'audioflix', name)).href;
 const MODULES = ['audioflix.paths.js', 'audioflix.audio.local.js', 'audioflix.audio.internal.queue.js', 'audioflix.audio.internal.js', 'audioflix.audio.url.loaders.js',
     'audioflix.audio.url.widgets.js', 'audioflix.audio.url.providers.js', 'audioflix.audio.url.direct.js', 'audioflix.audio.url.js',
     'audioflix.queue.completion.js', 'audioflix.transport.resilience.js'];
@@ -36,7 +37,7 @@ async function main() {
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(String(error)));
     try {
-        await page.goto('file:///' + fixture.replace(/\\/g, '/'), { waitUntil: 'load' });
+        await page.goto(pathToFileURL(fixture).href, { waitUntil: 'load' });
         const result = await page.evaluate(async () => {
             const tick = () => new Promise(resolve => setTimeout(resolve, 30));
             const items = [

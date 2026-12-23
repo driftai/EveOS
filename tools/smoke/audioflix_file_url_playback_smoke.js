@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -21,16 +22,16 @@ function assert(condition, message) {
 
 async function main() {
     const fixture = path.join(os.tmpdir(), `eveos-audioflix-url-${process.pid}.html`);
-    const pathsModuleUrl = 'file:///' + PATHS_MODULE_PATH.replace(/\\/g, '/');
-    const localModuleUrl = 'file:///' + LOCAL_MODULE_PATH.replace(/\\/g, '/');
-    const internalQueueModuleUrl = 'file:///' + INTERNAL_QUEUE_MODULE_PATH.replace(/\\/g, '/');
-    const internalModuleUrl = 'file:///' + INTERNAL_MODULE_PATH.replace(/\\/g, '/');
-    const loadersModuleUrl = 'file:///' + LOADERS_MODULE_PATH.replace(/\\/g, '/');
-    const widgetsModuleUrl = 'file:///' + WIDGETS_MODULE_PATH.replace(/\\/g, '/');
-    const providersModuleUrl = 'file:///' + PROVIDERS_MODULE_PATH.replace(/\\/g, '/');
-    const directModuleUrl = 'file:///' + DIRECT_MODULE_PATH.replace(/\\/g, '/');
-    const moduleUrl = 'file:///' + MODULE_PATH.replace(/\\/g, '/');
-    const styleUrl = 'file:///' + STYLE_PATH.replace(/\\/g, '/');
+    const pathsModuleUrl = pathToFileURL(PATHS_MODULE_PATH).href;
+    const localModuleUrl = pathToFileURL(LOCAL_MODULE_PATH).href;
+    const internalQueueModuleUrl = pathToFileURL(INTERNAL_QUEUE_MODULE_PATH).href;
+    const internalModuleUrl = pathToFileURL(INTERNAL_MODULE_PATH).href;
+    const loadersModuleUrl = pathToFileURL(LOADERS_MODULE_PATH).href;
+    const widgetsModuleUrl = pathToFileURL(WIDGETS_MODULE_PATH).href;
+    const providersModuleUrl = pathToFileURL(PROVIDERS_MODULE_PATH).href;
+    const directModuleUrl = pathToFileURL(DIRECT_MODULE_PATH).href;
+    const moduleUrl = pathToFileURL(MODULE_PATH).href;
+    const styleUrl = pathToFileURL(STYLE_PATH).href;
     fs.writeFileSync(fixture, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${styleUrl}"></head><body><script src="${pathsModuleUrl}"></script><script src="${localModuleUrl}"></script><script src="${internalQueueModuleUrl}"></script><script src="${internalModuleUrl}"></script><script src="${loadersModuleUrl}"></script><script src="${widgetsModuleUrl}"></script><script src="${providersModuleUrl}"></script><script src="${directModuleUrl}"></script><script src="${moduleUrl}"></script></body></html>`);
 
     const browser = await chromium.launch({ headless: true });
@@ -77,7 +78,7 @@ async function main() {
     });
 
     try {
-        await page.goto('file:///' + fixture.replace(/\\/g, '/'), { waitUntil: 'load' });
+        await page.goto(pathToFileURL(fixture).href, { waitUntil: 'load' });
         const result = await page.evaluate(async () => {
             const playbackEvents = [];
             const progressEvents = [];

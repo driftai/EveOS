@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
@@ -73,7 +74,7 @@ fs.writeFileSync(fixture, `<!doctype html><html><body><div id="spotify-engine-pl
     }));
 
     try {
-        await page.goto(`file:///${fixture.replace(/\\/g, '/')}`, { waitUntil: 'load' });
+        await page.goto(pathToFileURL(fixture).href, { waitUntil: 'load' });
         await page.waitForFunction(() => window.EveAudioflixSpotifyEngine?.ready === true);
         const result = await page.evaluate(async () => {
             const engine = window.EveAudioflixSpotifyEngine;
@@ -312,7 +313,7 @@ fs.writeFileSync(fixture, `<!doctype html><html><body><div id="spotify-engine-pl
         const mirrorPage = await browser.newPage();
         mirrorPage.on('pageerror', (error) => diagnostics.pageErrors.push(error.stack || error.message));
         diagnostics.phase = 'mirror-and-presentation';
-        const mirrorUrl = `file:///${engineHtmlPath.replace(/\\/g, '/')}?surface=mirror`;
+        const mirrorUrl = new URL('?surface=mirror', pathToFileURL(engineHtmlPath)).href;
         await mirrorPage.goto(mirrorUrl, { waitUntil: 'load' });
         await mirrorPage.waitForFunction(() => document.documentElement.dataset.spotifyEngineSurface === 'mirror');
         assert.equal(await mirrorPage.evaluate(() => Boolean(window.EveAudioflixSpotifyEngine)), false,
