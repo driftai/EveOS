@@ -108,6 +108,31 @@ class Find(unittest.TestCase):
         self.assertEqual(summary['rows'][0]['path'], 'actor.js')
         self.assertEqual([r['hint'] for r in summary['rows']], ['reuse', 'related', 'related'])
 
+    def test_explicit_smoke_requests_and_shared_helpers_are_not_demoted(self):
+        from collections import defaultdict
+        from types import SimpleNamespace
+        from advisory_search import rank
+
+        paths = ('tools/smoke/helpers/nexus-hosted-seed.cjs',
+                 'tools/smoke/helpers/nexus-hosted-smoke.cjs',
+                 'js/nexus.js')
+        rows = {path: dict(path=path, subsystem='tools/smoke' if path.startswith('tools/') else 'js',
+                           category='test-candidate' if path.startswith('tools/') else 'source-candidate',
+                           advisory={'symbols': [{'name': symbol}]}) for path, symbol in
+                zip(paths, ('withNexusHostedSeed', 'nexusHostedSmoke', 'nexus'))}
+        view = SimpleNamespace(rows=rows, contexts={}, memberships=defaultdict(set),
+                               incoming=defaultdict(list, {paths[0]: ['consumer']}),
+                               outgoing=defaultdict(list), group_membership=defaultdict(list),
+                               locate=lambda key: dict(path=key), result=lambda **fields: fields)
+
+        helper = rank(view, 'Nexus hosted seed', rows, None, 10)
+        self.assertEqual(find.summarize(helper, [], 3)['rows'][0]['path'], paths[0])
+        self.assertEqual(find.summarize(helper, [], 3)['rows'][0]['hint'], 'reuse')
+        smoke = rank(view, 'Nexus hosted smoke', rows, None, 10)
+        self.assertEqual(smoke['intent'], 'test')
+        self.assertEqual(find.summarize(smoke, [], 3)['rows'][0]['path'], paths[1])
+        self.assertEqual(rows[paths[0]]['category'], 'test-candidate')
+
     def test_uses_and_outcomes_append_to_the_ignored_runtime_log(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

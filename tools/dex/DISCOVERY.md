@@ -355,7 +355,9 @@ The same snapshot feeds text, parsed operation and `--like` searches; `--record`
 Check the commit, file roles and declaration lines before reusing code. The direct name lookup
 reads the same commit as the graph, searches up to 16 matching lines per file and returns
 declarations without their bodies. Tests, documentation and incidental context are supporting
-leads for implementation queries. A reuse suggestion still needs a contract check.
+leads for implementation queries. Explicit test or smoke queries prioritize tests.
+Reusable fixture helpers are implementation candidates based on the existing helper
+path/name heuristic, not evidence of execution. A reuse suggestion still needs a contract check.
 Record the decision with `find "WatchFusion runtime URL" --record extend --path FILE`.
 
 ### Compare written operations

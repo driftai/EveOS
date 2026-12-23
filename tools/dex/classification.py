@@ -1,11 +1,22 @@
 """Provisional taxonomy: inventory coverage is not semantic classification confidence."""
 from pathlib import PurePosixPath
+import re
 
 CODE = {'.js', '.mjs', '.cjs', '.css', '.html', '.py', '.ps1', '.bat', '.sh', '.ts', '.tsx', '.jsx', '.cs', '.cpp', '.c', '.h', '.rs', '.go', '.java'}
 DOC = {'.md', '.rst', '.txt', '.adoc'}
 CONFIG = {'.json', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.xml', '.lock', '.csv'}
 EXCLUDED_PREFIXES = ('tools/Bookmark-Intel/', 'tools/Local-MoE-Harness/', 'tools/World-Book/tools/World-Portal/outer/orogen/', 'tools/WatchFusion/voxelvision/', 'tools/WatchFusion/nuvio/')
 EXTERNAL_DIRS = {'vendor', 'third-party', 'third_party', 'node_modules'}
+
+
+HELPER_DIRS = ('/helpers/', '/fixtures/', '/support/')
+TEST_NAME = re.compile(r'(^test_|[._-](test|spec|smoke)[._-]|_test\.py$|[._-](test|spec|smoke)$)', re.I)
+
+
+def test_helper_candidate(path):
+    # Existing path heuristic: reusable fixture support versus test names.
+    stem = path.rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    return any(d in '/' + path for d in HELPER_DIRS) and not TEST_NAME.search(stem)
 
 
 def classify(entry):

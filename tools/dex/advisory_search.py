@@ -4,6 +4,7 @@ from fractions import Fraction
 import re
 
 from cell_review import require
+from classification import test_helper_candidate
 from advisory_loader_routes import (written_loader_routes, loader_routes, _reviewed_loader_page,
     _LOADER_PAGE, _LOADER_PAGE_SUCCESSOR, _LOADER_SUCCESSOR_PART, _LOADER_SUCCESSOR_PART_REVISION,
     _BOOTSTRAP, _BOOTSTRAP_REVISION)
@@ -14,7 +15,7 @@ VARIANTS = {'synchronization':'sync','synchronise':'sync','synchronize':'sync','
             'persisted':'persistence','persist':'persistence','narrate':'narration','queued':'queue',
             'dependencies':'dependency','consumers':'consumer','peers':'peer','superseded':'supersession',
             'restored':'restore','recover':'recovery','recovers':'recovery','workspaces':'workspace',
-            'documents':'document','queues':'queue','tests':'test','routes':'route','loop':'repeat',
+            'documents':'document','queues':'queue','tests':'test','smokes':'smoke','routes':'route','loop':'repeat',
             'bridge':'route','retention':'retain','recursive':'nested',
             'replacement':'replace','replaced':'replace','replaces':'replace','replacing':'replace'}
 WEIGHTS = {'operation':14,'symbol':9,'command':13,'api':12,'documentation':7,'file':12,'signal':5,'context':1,'location':1}
@@ -168,11 +169,12 @@ def domain_names(row):
 
 
 def role(row, facts, symbols, primary, *, incoming=False, outgoing=False):
-    if row['category']=='test-candidate':
+    helper = row['category']=='test-candidate' and test_helper_candidate(row['path'])
+    if row['category']=='test-candidate' and not helper:
         return 'test', ['test-cell-category']
     if row['category']=='documentation':
         return 'documentation', ['documentation-cell-category']
-    hints=[]
+    hints=['test-helper-path-heuristic'] if helper else []
     if facts.get('deprecationLines'):
         hints.append('deprecated-symbols-present')
     if symbols and all(symbol.get('forwarding') for symbol in symbols):
@@ -231,7 +233,7 @@ def rank(view, query, subset, prefix, limit, *, mentions=None):
     anchored={domain for domain,tokens in aliases.items() if tokens and tokens <= query_terms}
     anchor_words=set().union(*(aliases[domain] for domain in anchored)) if anchored else set()
     capability_words=query_terms-anchor_words or query_terms
-    intent='test' if 'test' in query_terms else 'documentation' if query_terms & {'docs','documentation'} else 'capability'
+    intent='test' if query_terms & {'test','smoke'} else 'documentation' if query_terms & {'docs','documentation'} else 'capability'
     prefix=prefix.replace('\\','/').casefold().rstrip('/')+'/' if prefix else None
     tags, peers = protocol_candidates(view.rows, subset, query_terms, capability_words)
     prevalence=Counter()
