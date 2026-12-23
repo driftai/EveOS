@@ -53,10 +53,38 @@ class CheckReuse(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(out, r'DEX_RERUN .*: \d+% unchanged; changed: lib.py')
 
+    def script(self, root, body):
+        (root / 'check.py').write_text(body)
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'check')
+
+    def test_listed_folders_git_file_lists_and_settings_are_inputs(self):
+        root = self.repo()
+        self.script(root, 'import os, subprocess\nos.makedirs("cases", exist_ok=True)\nos.listdir("cases")\n'
+                    'subprocess.run(["git", "ls-files"], capture_output=True)\n')
+        self.run_check(root)
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+        (root / 'cases' / 'new_case.txt').write_text('x')
+        self.assertIn('changed: dir:cases', self.run_check(root)[1], 'a new file in a listed folder reruns')
+        self.assertIn('DEX_REUSED', self.run_check(root)[1])
+        (root / 'brand_new.py').write_text('')
+        self.assertIn('changed: git:', self.run_check(root)[1], 'a new repository file reruns a Git-listing check')
+        self.assertIn('scripts or runtime', self.run_check(root, EVEOS_SAMPLE='1')[1])
+
+    def test_outside_network_never_carries(self):
+        root = self.repo()
+        self.script(root, 'import socket\ns = socket.socket()\ns.settimeout(0.01)\n'
+                          'try:\n    s.connect(("192.0.2.1", 9))\nexcept OSError:\n    pass\n')
+        self.run_check(root)
+        out = self.run_check(root)[1]
+        self.assertNotIn('DEX_REUSED', out)
+        self.assertIn('live service: 192.0.2.1', out)
+
     def test_observer_preload_and_outputs_are_not_inputs(self):
         import check_reuse
         self.assertFalse(check_reuse.relevant('tools/dex/page_coverage.cjs'))
         self.assertFalse(check_reuse.relevant('data/runtime/smoke-results/x.json'))
+        self.assertFalse(check_reuse.relevant('dir:.pytest_cache/v'))
         self.assertTrue(check_reuse.relevant('tests/fixtures/songs.json'))
 
     def test_failures_never_carry_and_full_reruns(self):

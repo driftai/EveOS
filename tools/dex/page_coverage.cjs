@@ -36,9 +36,10 @@ if (OUT) {
 const READS = process.env.DEX_OBSERVE_READS;
 if (READS) {
   const seen = new Set(); const prefix = ROOT.endsWith(path.sep) ? ROOT : ROOT + path.sep;
-  const note = (file) => { try { if (typeof file !== 'string' && !(file instanceof URL)) return;
+  const rel = (file) => { try { if (typeof file !== 'string' && !(file instanceof URL)) return null;
     const full = path.resolve(file instanceof URL ? require('url').fileURLToPath(file) : file);
-    if (full.startsWith(prefix)) seen.add(full.slice(prefix.length).split(path.sep).join('/')); } catch (_) {} };
+    return full.startsWith(prefix) ? full.slice(prefix.length).split(path.sep).join('/') : null; } catch (_) { return null; } };
+  const note = (file) => { const r = rel(file); if (r) seen.add(r); };
   for (const name of ['readFileSync', 'readFile', 'createReadStream', 'openSync', 'open']) {
     const original = fs[name]; if (typeof original !== 'function') continue;
     fs[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
@@ -47,6 +48,32 @@ if (READS) {
     const original = fs.promises[name];
     fs.promises[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
   }
+  // Listing a folder or asking Git for files makes a newly added file an input; an outside host makes
+  // the check nondeterministic, so it never carries.
+  const listed = (dir) => { const r = rel(dir); if (r) seen.add('dir:' + r); };
+  for (const name of ['readdirSync', 'readdir', 'opendirSync', 'opendir']) {
+    const original = fs[name]; if (typeof original !== 'function') continue;
+    fs[name] = function (dir, ...rest) { listed(dir); return original.call(this, dir, ...rest); };
+  }
+  const readdir = fs.promises.readdir;
+  fs.promises.readdir = function (dir, ...rest) { listed(dir); return readdir.call(this, dir, ...rest); };
+  const cp = require('child_process');
+  for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync']) {
+    const original = cp[name];
+    const wrapped = function (command, ...rest) {
+      const words = [command, ...(Array.isArray(rest[0]) ? rest[0] : [])].join(' ');
+      if (/(^|[\\/\s])git(\.exe)?(\s|$)/.test(words)) seen.add('git:');
+      return original.call(this, command, ...rest); };
+    for (const key of Object.getOwnPropertySymbols(original)) wrapped[key] = original[key];  // promisify.custom
+    cp[name] = wrapped;
+  }
+  const net = require('net'); const connect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function (...args) {
+    const o = args[0] && typeof args[0] === 'object' ? args[0] : { host: typeof args[1] === 'string' ? args[1] : undefined };
+    const host = o.host || 'localhost';
+    if (!o.path && !/^(localhost|127\.|::1$|0\.0\.0\.0$|\[::1\]$)/.test(host)) seen.add('net:' + host);
+    return connect.apply(this, args); };
+  Module.syncBuiltinESMExports();  // ES module named imports (import { readFileSync } from 'fs') see the hooks.
   process.on('exit', () => { if (!seen.size) return; try { fs.mkdirSync(READS, { recursive: true });
     fs.writeFileSync(path.join(READS, `reads-node-${process.pid}.json`), JSON.stringify([...seen])); } catch (_) {} });
 }

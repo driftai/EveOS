@@ -15,6 +15,11 @@ from pathlib import Path
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
+# Settings that name this run's own scratch space or how carrying works, not what the check does.
+PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVEOS_DEX_CAPTURE_DIR',
+               'EVEOS_REQUIRE_FRESH_SMOKES', 'DEX_FULL', 'DEX_OBSERVE', 'DEX_OBSERVE_ROOT', 'DEX_OBSERVE_PY',
+               'DEX_OBSERVE_READS', 'DEX_PAGE_COVERAGE', 'DEX_PAGE_ROOT', 'DEX_TEST_PARSER'}
+TOOL_CACHES = {'.pytest_cache', '.mypy_cache', '.ruff_cache', '.git', 'node_modules', '.venv'}
 CODE = ('.js', '.mjs', '.cjs', '.py')
 # package.json is replaced by the bodies of the scripts the check runs; the observer's own preload is
 # instrumentation, not an input of the check.
@@ -22,6 +27,19 @@ SELF = {'package.json', 'tools/dex/page_coverage.cjs'}
 
 
 def blob(root, path):
+    """Content hash of a footprint entry: a file, a folder listing (dir:), the repository file list (git:)."""
+    if path.startswith('dir:'):
+        try:
+            names = sorted(os.listdir(Path(root) / path[4:]))
+        except OSError:
+            names = ['<missing>']
+        return hashlib.sha1('\n'.join(names).encode()).hexdigest()
+    if path == 'git:':
+        listing = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard'], cwd=root,
+                                 capture_output=True, text=True).stdout
+        return hashlib.sha1('\n'.join(p for p in listing.splitlines() if relevant(p)).encode()).hexdigest()
+    if path.startswith('net:'):
+        return 'network'
     try:
         raw = (Path(root) / path).read_bytes()
     except OSError:
@@ -30,8 +48,12 @@ def blob(root, path):
 
 
 def relevant(path):
+    if path in ('git:',) or path.startswith('net:'):
+        return True
+    path = path[4:] if path.startswith('dir:') else path
     parts = Path(path).parts
     return (path not in SELF and not path.startswith(SKIP) and '..' not in parts
+            and not (parts and parts[0] in TOOL_CACHES)
             and '__pycache__' not in parts and not path.endswith('.pyc'))
 
 
@@ -53,8 +75,9 @@ def scripts(root, argv):
 
 def context(root, argv):
     node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
+    env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
     return dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
-                lock=blob(root, 'package-lock.json'), argv=argv)
+                lock=blob(root, 'package-lock.json'), argv=argv, env=env)
 
 
 def load(root):
@@ -76,22 +99,32 @@ def decide(root, argv):
     changed = sorted(p for p, row in weights.items() if blob(root, p) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
-    if entry['context'] != context(root, argv):
+    now = context(root, argv)
+    if 'env' not in entry['context']:
+        now.pop('env')  # Footprints recorded before settings were tracked.
+    if entry['context'] != now:
         changed.insert(0, 'scripts or runtime')
         same = min(same, 0.0)
+    network = sorted(p[4:] for p in weights if p.startswith('net:'))
+    if network or 'live' in ' '.join(argv):
+        return False, same, ['live service: ' + (', '.join(network[:3]) or 'by name')]  # Never deterministic.
     if entry.get('seededFrom') and not changed:
         changed = [p for p in data_changes(root, entry['seededFrom']) if p not in entry.get('seedReviewed', [])]
     return entry['exit'] == 0 and not changed, same, changed
 
 
 def data_changes(root, commit):
-    """A footprint seeded from a run without read tracking only holds while no non-code file changed."""
-    out = subprocess.run(['git', 'diff', '--name-only', commit, '--'], cwd=root, capture_output=True, text=True)
-    if out.returncode:
+    """A footprint seeded from a run without read tracking holds only while no non-code file changed
+    and no file was added, removed or renamed (folder scans could not be seen)."""
+    def git(*args):
+        out = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True)
+        return None if out.returncode else out.stdout.split()
+    modified, moved = git('diff', '--name-only', commit, '--'), git('diff', '--name-only', '--diff-filter=ADR', commit, '--')
+    if modified is None or moved is None:
         return ['seed commit unavailable']
-    paths = out.stdout.split() + subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=root,
-                                               capture_output=True, text=True).stdout.split()
-    return sorted(p for p in paths if relevant(p) and not p.endswith(CODE))[:20]
+    new = git('ls-files', '--others', '--exclude-standard') or []
+    found = {p for p in modified if not p.endswith(CODE)} | set(moved) | set(new)
+    return sorted(p for p in found if relevant(p))[:20]
 
 
 def entry(root, argv):

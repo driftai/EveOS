@@ -20,11 +20,28 @@ COMPOUND = {'If', 'For', 'AsyncFor', 'While', 'With', 'AsyncWith', 'Try', 'TrySt
             'AsyncFunctionDef', 'ClassDef', 'Match'}
 SITECUSTOMIZE = '''import atexit, json, os, sys
 _root = os.environ['DEX_OBSERVE_ROOT']; _seen = {}; _reads = set()
+def _note(path, kind=''):
+    full = os.path.abspath(path)
+    if full == _root or full.startswith(_root + os.sep):
+        _reads.add(kind + full[len(_root) + 1:].replace(os.sep, '/'))
 def _audit(event, args):
-    if event == 'open' and isinstance(args[0], str):
-        full = os.path.abspath(args[0])
-        if full.startswith(_root + os.sep):
-            _reads.add(full[len(_root) + 1:].replace(os.sep, '/'))
+    try:
+        if event == 'open' and isinstance(args[0], str):
+            _note(args[0])
+        elif event in ('os.listdir', 'os.scandir') and isinstance(args[0], str):
+            if 'importlib' not in sys._getframe(1).f_code.co_filename:  # import path caches are not inputs
+                _note(args[0], 'dir:')
+        elif event == 'glob.glob' and isinstance(args[0], str):
+            _note(os.path.dirname(args[0].split('*')[0]) or '.', 'dir:')
+        elif event == 'subprocess.Popen':
+            words = [str(args[0])] + [str(a) for a in (args[1] if isinstance(args[1], (list, tuple)) else [args[1]])]
+            if any(os.path.basename(w).split('.')[0] == 'git' for w in words[:2]):
+                _reads.add('git:')
+        elif event == 'socket.connect' and isinstance(args[1], tuple) and isinstance(args[1][0], str):
+            if not (args[1][0] in ('localhost', '::1', '0.0.0.0') or args[1][0].startswith('127.')):
+                _reads.add('net:' + args[1][0])
+    except Exception:
+        pass
 sys.addaudithook(_audit)
 @atexit.register
 def _dump_reads():
