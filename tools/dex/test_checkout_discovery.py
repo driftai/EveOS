@@ -70,6 +70,28 @@ class CheckoutDiscovery(unittest.TestCase):
         self.assertFalse(result['evidenceCarried'])
         self.assertEqual(result['qualification'], 'NOT_ASSESSED')
 
+    def test_advisory_cell_exposes_importing_registered_test(self):
+        subject = 'tools/recover/verify.py'
+        fixture = 'tools/smoke/helpers/recovery_check.py'
+        runner = 'tools/smoke/recovery_smoke.py'
+        self.write(subject, 'print("verify")')
+        self.write(fixture, "def check(root):\n    return root / 'tools/recover/verify.py'\n")
+        self.write(runner, 'from helpers.recovery_check import check\n')
+        self.write('package.json', json.dumps({'scripts': {'smoke:recovery': f'python {runner}'}}))
+        self.commit()
+        view = self.lookup('advisory-cell', '--key', subject)
+        row, = view['candidateTests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredScripts'], [])
+        self.assertEqual(row['registeredTestReferences'], [
+            {'path': runner, 'registeredScripts': ['smoke:recovery']}
+        ])
+        self.assertEqual(view['qualification'], 'NOT_ASSESSED')
+        self.write('tools/smoke/a_unregistered.py', "target = 'tools/recover/verify.py'\n")
+        self.commit()
+        limited = self.lookup('advisory-cell', '--key', subject, '--limit', '1')
+        self.assertEqual(limited['candidateTests'][0]['path'], fixture)
+
     def test_ranked_reuse_and_redundancy(self):
         report = self.lookup('find-capability', '--term', 'restore playback queue')
         self.assertEqual(report['commit'], self.first)

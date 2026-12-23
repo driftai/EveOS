@@ -20,6 +20,31 @@ def committed_text(repo, node):
     return git(repo, 'cat-file', 'blob', node['oid'])
 
 
+def registered_test_references(edges, nodes, targets, scripts_for):
+    # Written references/imports are leads, never proof of helper invocation.
+    matches = defaultdict(dict)
+    for edge in edges:
+        if edge['kind'] not in ('test-reference-candidate', 'python-import-candidate', 'js-module-candidate'):
+            continue
+        referer, target = nodes[edge['source']], nodes[edge['target']]['path']
+        if target in targets and referer['category'] == 'test-candidate':
+            scripts = sorted(set(scripts_for(referer['path'])))
+            if scripts:
+                matches[target][referer['path']] = scripts
+    return {target: [dict(path=path, registeredScripts=scripts)
+                     for path, scripts in sorted(referers.items())]
+            for target, referers in matches.items()}
+
+
+def describe_candidate_tests(view, tests, limit):
+    incoming = (edge for path in tests for edge in view.incoming[view.paths[path]])
+    references = registered_test_references(incoming, view.rows, tests,
+                                            lambda path: view.scripts(path, limit))
+    ordered = sorted(tests, key=lambda p: (not view.scripts(p, 1), not references.get(p), p))[:limit]
+    return [dict(path=p, relationships=sorted(tests[p]), **view.scripts_for(p, limit),
+                 registeredTestReferences=references.get(p, [])[:limit]) for p in ordered]
+
+
 def test_discovery(repo, commit, graph, paths):
     nodes = {node['id']: node for node in graph['nodes']}
     by_path = {node['path']: dict(node, revision=node['oid']) for node in nodes.values()}
@@ -79,19 +104,10 @@ def test_discovery(repo, commit, graph, paths):
                     scripts[entry].update(script for script, command in commands.items() if SCRIPT.fullmatch(script)
                                           and fixture_gate_command(command, entry, name, True) == 'literal-capture-entry')
 
-    registered_references = defaultdict(set)
-    for edge in graph['edges']:
-        if edge['kind'] not in ('test-reference-candidate', 'python-import-candidate', 'js-module-candidate'):
-            continue
-        referer, target = nodes[edge['source']], nodes[edge['target']]['path']
-        if (target in matches and referer['category'] == 'test-candidate'
-                and scripts.get(referer['path'])):
-            registered_references[target].add(referer['path'])
-
+    registered_references = registered_test_references(graph['edges'], nodes, matches,
+                                                       lambda path: scripts.get(path, ()))
     rows = [dict(path=path, tracked=path in by_path, registeredScripts=sorted(scripts[path]),
-                 registeredTestReferences=[
-                     dict(path=referer, registeredScripts=sorted(scripts[referer]))
-                     for referer in sorted(registered_references[path])],
+                 registeredTestReferences=registered_references.get(path, []),
                  evidence=sorted(evidence, key=lambda item: (item['basis'], item['subjects'])))
             for path, evidence in matches.items()]
     rows.sort(key=lambda row: (not row['tracked'], not bool(row['registeredScripts']),
