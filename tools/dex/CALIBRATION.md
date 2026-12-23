@@ -477,10 +477,10 @@ product control behavior changed.
 
 ## 2026-12-23 practical regression-sensitivity cohort (diagnostic)
 
-Five existing smoke files were strengthened without changing production code.
+Nine existing smoke files were strengthened without changing production code.
 The following targeted synthetic fault controls passed the prior test and failed
 the revised test at the intended assertion; the unmodified behavior passed all
-five revised tests. The listed change's parent is the comparison test revision.
+nine revised tests. The listed change's parent is the comparison test revision.
 
 | Smoke (under tools/smoke) | Test change | Detected / exercised, prior to revised | Fault controls |
 | --- | --- | --- | --- |
@@ -489,15 +489,25 @@ five revised tests. The listed change's parent is the comparison test revision.
 | data_transfer_nested_workspace_folder_layout.js | 2f901edf | 0/3 to 3/3 | Wrong nested tab identity, missing nested bookmark, wrong nested bookmark identity |
 | api_search_stale_results_smoke.js | d5fa819d | 0/2 to 2/2 | Both markup-clear paths disabled; both count-reset paths disabled (separate controls) |
 | api_cache_manager_smoke.js | cb852057 | 0/3 to 3/3 | Wrong provider with same count; all providers leaked; wrong rendered provider with correct returned data |
+| api_core_browser_text_fallback_smoke.js | 51db1635 | 0/1 to 1/1 | Truncated browser snapshot retaining original substring |
+| api_core_api_bridge_optin_smoke.js | 51db1635 | 0/3 to 3/3 | Wrong title, wrong follow count, duplicate record |
+| data_transfer_file_protocol_folder_fallback.js | f67bd15c | 0/4 to 4/4 | Missing full bookmark list, wrong workspace, wrong card, wrong folder metadata |
+| data_transfer_full_backup_store_route.js | 104493c0 | 0/2 to 2/2 | Missing await before backup, sync invoked without force |
 
 Storage controls altered synthetic parser/writer outputs in memory. API controls
-altered the exact loaded VM source in memory; no real provider, user data or
+and backup routing controls altered the exact loaded VM source in memory;
+no real provider, user data or
 production source was modified. Existing registrations remain
-smoke:storage-reconciliation, smoke:backup-topology-reconciliation and
-smoke:api-search-state-reinforcement. All five test-only publications passed
+smoke:storage-reconciliation, smoke:backup-topology-reconciliation,
+smoke:api-search-state-reinforcement and smoke:api-bridge-reconciliation.
+All eight test-only publications passed
 15 Push Fixtures and the normal publication guard, with zero warnings.
 
-This selected sample is 16/16 detected after versus 0/16 before, not a
+The two store-route controls establish test sensitivity to sync ordering and
+force only. They do not establish that failed sync acknowledgements prevent
+a legacy server backup; that requires a separate negative-acknowledgement control.
+
+This selected sample is 26/26 detected after versus 0/26 before, not a
 repository-wide sensitivity rate or a whole-clause result. The exact committed
 cb852057 advisory-cell lookup for api_cache_manager_smoke.js returned
 WRITTEN_TEST_ROUTE_CANDIDATE, WRITTEN_ROUTE_ONLY, execution/target coverage/
