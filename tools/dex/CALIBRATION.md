@@ -94,6 +94,24 @@ source/contract/test inputs change; historical reviews and native evidence remai
 separate.
 
 
+## 2026-12-23 maintained-guide fragment recheck (advisory only)
+
+The earlier 12-guide population at 6ea8e6d8 was rechecked on e1258b67
+using exact Git blobs and the existing bound reference renderer. All 50/50
+literal file destinations still resolve. The native fragment scan remains
+1 PASS, 21 UNASSESSED, zero FAIL. Separately, nine exact target Markdown
+documents rendered with Markdig 1.3.0.0 in GitHub mode; all 22/22 selected
+fragments resolve, including the 21 native unknowns. This is a renderer
+reference result, not native whole Documentation Vitality or score credit.
+No links were followed, no documented command was executed, and no evaluator
+was changed. Local diagnostic JSON SHA-256:
+370838917da8d1be16fe38c4f7d45efb89ecda76db43603c1cb9aed70a885f00.
+Renderer binary SHA-256:
+6d8de5bf42ab478e8e7b1e4d38085dfb6ca83434afdba8bcc102dd4f14859c40.
+The existing renderer adapter, policy and evidence-policy blobs are bound
+in the local diagnostic. Reassess on relevant input changes; preserve the
+separate 21 unconfirmed command-reference observations.
+
 ## 2026-12-23 bounded Test Vitality calibration (advisory only)
 
 At `29487ab7`, a selected 14-file test/runner cohort had eight written
