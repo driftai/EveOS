@@ -9,8 +9,13 @@ def git(root, *args):
 
 
 class CheckReuse(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop('DEX_FULL', None)  # The fixture tests default and opt-in reuse independently.
+
     def repo(self, exit_code=0):
-        root = Path(tempfile.mkdtemp()).resolve()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         git(root, 'init', '-q')
         git(root, 'config', 'user.name', 'Fixture')
         git(root, 'config', 'user.email', 'fixture@example.invalid')

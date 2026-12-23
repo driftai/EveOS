@@ -12,7 +12,9 @@ def _git(root, *args):
 
 class DexGatePassesTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop('DEX_FULL', None)  # Explicit full-mode checks set it below.
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         _git(self.root, 'init', '-q')
         (self.root / 'fixture.txt').write_text('ok\n')
         (self.root / 'gate.py').write_text('assert open("fixture.txt").read() == "ok\\n"\n')
