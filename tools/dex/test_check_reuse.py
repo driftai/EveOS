@@ -53,6 +53,12 @@ class CheckReuse(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(out, r'DEX_RERUN .*: \d+% unchanged; changed: lib.py')
 
+    def test_observer_preload_and_outputs_are_not_inputs(self):
+        import check_reuse
+        self.assertFalse(check_reuse.relevant('tools/dex/page_coverage.cjs'))
+        self.assertFalse(check_reuse.relevant('data/runtime/smoke-results/x.json'))
+        self.assertTrue(check_reuse.relevant('tests/fixtures/songs.json'))
+
     def test_failures_never_carry_and_full_reruns(self):
         root = self.repo(exit_code=1)
         self.run_check(root)

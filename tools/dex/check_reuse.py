@@ -15,7 +15,10 @@ from pathlib import Path
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
-SELF = {'package.json'}  # Replaced by the bodies of the scripts the check actually runs.
+CODE = ('.js', '.mjs', '.cjs', '.py')
+# package.json is replaced by the bodies of the scripts the check runs; the observer's own preload is
+# instrumentation, not an input of the check.
+SELF = {'package.json', 'tools/dex/page_coverage.cjs'}
 
 
 def blob(root, path):
@@ -76,7 +79,19 @@ def decide(root, argv):
     if entry['context'] != context(root, argv):
         changed.insert(0, 'scripts or runtime')
         same = min(same, 0.0)
+    if entry.get('seededFrom') and not changed:
+        changed = [p for p in data_changes(root, entry['seededFrom']) if p not in entry.get('seedReviewed', [])]
     return entry['exit'] == 0 and not changed, same, changed
+
+
+def data_changes(root, commit):
+    """A footprint seeded from a run without read tracking only holds while no non-code file changed."""
+    out = subprocess.run(['git', 'diff', '--name-only', commit, '--'], cwd=root, capture_output=True, text=True)
+    if out.returncode:
+        return ['seed commit unavailable']
+    paths = out.stdout.split() + subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=root,
+                                               capture_output=True, text=True).stdout.split()
+    return sorted(p for p in paths if relevant(p) and not p.endswith(CODE))[:20]
 
 
 def entry(root, argv):
