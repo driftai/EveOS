@@ -145,6 +145,30 @@ async function runDuplicateSmoke(page) {
             };
         };
 
+        const rootPair = ['root-1', 'root-2'];
+        const folderPair = ['folder-1', 'folder-2'];
+        const tabPair = ['tab-1', 'tab-2'];
+        const globalPair = ['global-1', 'global-2'];
+        const relatedPair = ['related-1', 'related-2'];
+        const canonicalGroups = (groups) => groups.map((ids) => ids.slice().sort().join('|')).sort().join(';');
+        const assertScopeGroups = (label, result, expected, resultsNode, panelKey) => {
+            const expectedGroups = canonicalGroups(expected);
+            const reportGroups = canonicalGroups(result.report.groups.map((group) => group.items.map((item) => item.linkId)));
+            if (reportGroups !== expectedGroups) {
+                throw new Error(label + ' duplicate identities mismatch: ' + reportGroups);
+            }
+            // Inspect the exact merge action arguments without invoking another merge.
+            const actions = Array.from(resultsNode.querySelectorAll('.duplicate-sensor-group button')).map((button) => {
+                const action = button.getAttribute('onclick') || '';
+                const match = action.match(/^mergeDuplicateSensorGroup\('([^']+)', '([^']+)'\)$/);
+                if (!match || match[2] !== panelKey) throw new Error(label + ' merge action scope mismatch: ' + action);
+                return JSON.parse(match[1]);
+            });
+            if (canonicalGroups(actions) !== expectedGroups) {
+                throw new Error(label + ' rendered merge identities mismatch: ' + canonicalGroups(actions));
+            }
+        };
+
         const folder = await runScope({
             workspaceId: 'main',
             categoryName: 'Reading',
@@ -157,6 +181,8 @@ async function runDuplicateSmoke(page) {
             throw new Error(`Folder duplicate mismatch: ${JSON.stringify(folder)}`);
         }
 
+        assertScopeGroups('Folder', folder, [folderPair], folderResultsNode, 'folder');
+
         const card = await runScope({
             workspaceId: 'main',
             categoryName: 'Reading',
@@ -168,6 +194,8 @@ async function runDuplicateSmoke(page) {
             throw new Error(`Card duplicate mismatch: ${JSON.stringify(card)}`);
         }
 
+        assertScopeGroups('Card', card, [folderPair, rootPair], cardResultsNode, 'card');
+
         const workspace = await runScope({
             workspaceId: 'main',
             runner: window.runDuplicateSensorForWorkspace,
@@ -178,6 +206,8 @@ async function runDuplicateSmoke(page) {
             throw new Error(`Workspace duplicate mismatch: ${JSON.stringify(workspace)}`);
         }
 
+        assertScopeGroups('Workspace', workspace, [folderPair, rootPair, tabPair], workspaceResultsNode, 'workspace');
+
         const full = await runScope({
             runner: window.runDuplicateSensorForFullBackup,
             summaryNode: fullSummaryNode,
@@ -186,6 +216,8 @@ async function runDuplicateSmoke(page) {
         if (full.report.duplicateGroups !== 5) {
             throw new Error(`Full duplicate mismatch: ${JSON.stringify(full)}`);
         }
+
+        assertScopeGroups('Full', full, [folderPair, rootPair, tabPair, globalPair, relatedPair], fullResultsNode, 'full');
 
         const mergeResult = window.EveDuplicateSensor.mergeDuplicateGroup(['related-1', 'related-2']);
         await wait(200);
