@@ -388,3 +388,37 @@ CORS `find --like` queries returned zero recognized supersession routes:
 the protected parser recognizes a narrower annotated typeof-guarded shape,
 not these warning/object-member patterns. Zero is a coverage limitation,
 not evidence of no supersession. No parser, score or product change.
+
+
+## 2026-12-23 consumer-aware browser provider contract calibration
+
+At `7ce0b9e0`, the Camofox and Lightpanda runtime files shared 18 normalized
+windows and three exact function ASTs. Five host-candidate and four cookie-count
+synthetic controls agreed; normalization agreed exactly for 1/7 inputs, or
+5/7 after removing Lightpanda's URL field. Whitespace-only map names and
+sameSite whitespace showed further differences. These are not defect percentages.
+
+All eight DEX direct import leads were present in written source (four each).
+The common Instagram reader calls different APIs: Camofox cookie configuration
+versus Lightpanda HTML retrieval. Camofox forwards normalized rows to its
+session-cookie endpoint; Lightpanda's local extractor projects name/value pairs.
+No interchangeable whole-provider contract was established.
+
+A bounded consumer defect was reproduced without loading runtime modules or
+reading real cookie files: exact Lightpanda host lookup/normalization/base64
+functions with injected synthetic config, exact parseCookiesArg from
+lightpanda_render_extract.js, then installed playwright-core 1.58.2
+network.rewriteCookies (called by its Chromium context addCookies).
+Both a nonempty map and a structured list produced URL plus domain/path.
+Both failed "Cookie should have either url or domain"; removing URL only
+made both pass, and empty payload passed. Request-dict projection still
+returned the expected synthetic name. The renderer catches addCookies
+failure, so this is evidence of an incompatible rendered-extraction
+payload, not proof of a particular live session failure. No browser/WSL
+session or network was used; product remediation is held.
+
+DEX impact initially found zero direct readers of lightpanda_render_extract.js.
+Its actual owner lightpanda_upgrade.py assembles a repository-rooted path and
+passes it in the written subprocess command. The new advisory path lead
+identifies the owner without assuming general execution, transitive impact
+or new native gate inputs. No full-clause verdict or protected change.

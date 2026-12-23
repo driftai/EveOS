@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 import impact
-from impact_relationships import SCRIPT_LIST_EDGE, written_script_list
+from impact_relationships import (SCRIPT_LIST_EDGE, PYTHON_SCRIPT_PATH_EDGE,
+                                  written_script_list, written_python_script_paths)
 from snapshot import git
 
 
@@ -100,6 +101,61 @@ class ScriptListTests(unittest.TestCase):
             self.assertEqual(result['completeness'], 'UNPROVEN')
             other = impact.report(repo, paths=['js/panel/unlisted.js'])
             self.assertNotIn(OWNER, {row['path'] for row in other['affectedCells']})
+
+
+class PythonScriptPathTests(unittest.TestCase):
+    SOURCE = ('import os\nfrom server_modules.runtime import _project_root\n'
+              'def render():\n'
+              '    helper = os.path.join(_project_root(), "server_modules", "render.js")\n'
+              '    return helper\n')
+    HELPER = 'server_modules/render.js'
+    OWNER = 'server_modules/upgrade.py'
+
+    def test_precise_written_construction(self):
+        self.assertEqual(written_python_script_paths(self.SOURCE), (self.HELPER,))
+        for label, source in (
+            ('unknown root', self.SOURCE.replace('_project_root()', 'unknown()')),
+            ('dynamic segment', self.SOURCE.replace('"render.js"', 'name')),
+            ('absolute', self.SOURCE.replace('"server_modules"', '"/server_modules"')),
+            ('traversal', self.SOURCE.replace('"server_modules"', '"../server_modules"')),
+            ('comment', self.SOURCE.replace('    helper =', '    # helper =')),
+            ('shadowed os', self.SOURCE.replace('def render():', 'def render(os):')),
+            ('shadowed root', self.SOURCE.replace('def render():', 'def render(_project_root):')),
+            ('unbound os', self.SOURCE.replace('import os\n', '')),
+            ('other suffix', self.SOURCE.replace('render.js', 'render.json')),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(written_python_script_paths(source), ())
+
+    def test_existing_impact_graph_exposes_actual_python_helper_candidate(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            git(repo, 'init', '-q')
+            git(repo, 'config', 'user.name', 'Fixture')
+            git(repo, 'config', 'user.email', 'fixture@example.invalid')
+            for name, body in (
+                (self.OWNER, self.SOURCE),
+                (self.HELPER, 'console.log("fixture");'),
+                ('server_modules/runtime.py', 'def _project_root(): return "."\n'),
+                ('server_modules/consumer.py', 'from server_modules.upgrade import render\n'),
+                ('server_modules/other.py', self.SOURCE.replace('"render.js"', '"other.js"')),
+                ('js/render.js', 'console.log("nonmatching path");'),
+            ):
+                path = repo/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body, encoding='utf8')
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-qm', 'fixture')
+            result = impact.report(repo, paths=[self.HELPER])
+            affected = {row['path']: row for row in result['affectedCells']}
+            self.assertIn(PYTHON_SCRIPT_PATH_EDGE, affected[self.OWNER]['relationshipKinds'])
+            self.assertNotIn('server_modules/other.py', affected)
+            self.assertNotIn('server_modules/consumer.py', affected)
+            self.assertEqual(result['gateInputPaths'], [self.HELPER])
+            self.assertEqual(result['gates'], result['directGates'])
+            self.assertEqual(result['qualification'], 'NOT_QUALIFIED')
+            other = impact.report(repo, paths=['js/render.js'])
+            self.assertNotIn(self.OWNER, {row['path'] for row in other['affectedCells']})
 
 
 if __name__ == '__main__':

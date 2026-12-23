@@ -1,4 +1,5 @@
 """Written load and source-value leads for impact, not shared assessment evidence."""
+import ast
 from collections import defaultdict
 from pathlib import PurePosixPath
 import posixpath
@@ -6,7 +7,7 @@ import re
 
 from asset_discovery import resolve_asset
 from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, boot_population, declarations
-from relationships import JS
+from relationships import JS, python_binding_obscured
 
 SOURCE_OWNER = re.compile(r'(?m)^window\.([A-Za-z_$][\w$]*)\s*=\s*String\.raw\u0060')
 # Direct EveOS browser namespace object exports, not arbitrary global assignments.
@@ -23,6 +24,8 @@ FACTORY_DEF = re.compile(r'(?m)^[ \t]*window\.' + FACTORY_MEMBER + r'[ \t]*=[ \t
 FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t]*)?window\.'
                           + FACTORY_MEMBER + r'[ \t]*\(')
 SCRIPT_LIST_EDGE = 'browser-script-list-candidate'
+PYTHON_SCRIPT_PATH_EDGE = 'python-rooted-script-path-candidate'
+DIRECT_ONLY_EDGES = {NAMESPACE_EDGE, PYTHON_SCRIPT_PATH_EDGE}
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate', SCRIPT_LIST_EDGE}
 
 
@@ -45,7 +48,7 @@ def test_runner_reference(edge, nodes):
 
 def advisory_review_graph(graph, nodes, changed):
     """Conservative transitive code-review projection, not a change to native invalidation."""
-    return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE
+    return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] not in DIRECT_ONLY_EDGES
                               and not metadata_reference(edge, nodes)
                               and (edge['source'] in changed or not test_runner_reference(edge, nodes))])
 
@@ -79,6 +82,47 @@ def written_test_assets(path, text):
         elif PurePosixPath(target).suffix.lower() in JS:
             assets.add(target)
     return assets
+
+
+def written_python_script_paths(text):
+    """Literal path assembly with a written imported project-root helper, not execution."""
+    if 'os.path.join' not in text or 'project_root' not in text or len(text) > 262144:
+        return ()
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
+    imports = [n for n in tree.body if isinstance(n, ast.Import)
+               and any(a.name == 'os' and not a.asname for a in n.names)]
+    if len(imports) != 1 or python_binding_obscured(tree, 'os', imports[0], attributes=True):
+        return ()
+    roots = set()
+    for name in ('_project_root', 'project_root'):
+        bindings = [n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module
+                    and any(a.name == name and not a.asname for a in n.names)]
+        if len(bindings) == 1 and not python_binding_obscured(tree, name, bindings[0]):
+            roots.add(name)
+    targets = set()
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or call.keywords or not 2 <= len(call.args) <= 13:
+            continue
+        fn = call.func
+        if not (isinstance(fn, ast.Attribute) and fn.attr == 'join'
+                and isinstance(fn.value, ast.Attribute) and fn.value.attr == 'path'
+                and isinstance(fn.value.value, ast.Name) and fn.value.value.id == 'os'):
+            continue
+        root, *parts = call.args
+        if not (isinstance(root, ast.Call) and isinstance(root.func, ast.Name)
+                and root.func.id in roots and not root.args and not root.keywords):
+            continue
+        values = [getattr(part, 'value', None) for part in parts]
+        if not all(type(v) is str and re.fullmatch(r'[A-Za-z0-9_./ -]{1,160}', v)
+                   and all(piece not in ('', '.', '..') for piece in v.split('/')) for v in values):
+            continue
+        path = '/'.join(values)
+        if PurePosixPath(path).suffix.lower() in JS:
+            targets.add(path)
+    return tuple(sorted(targets))
 
 
 # A bounded classic-script loader pattern. Do not infer arbitrary JS data flow
@@ -178,6 +222,7 @@ class RelationshipInputs:
         self.pages = {}
         self.manifest = {}
         self.script_lists = {}
+        self.python_script_paths = {}
         self.owners = defaultdict(set)
         self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
@@ -204,6 +249,9 @@ class RelationshipInputs:
                     self.factory_test_reads[member].add(path)
         if not runtime:
             return
+        if suffix == '.py' and profile['category'] in ('source-candidate', 'script-candidate'):
+            if targets := written_python_script_paths(text):
+                self.python_script_paths[path] = targets
         if suffix == '.html':
             self.pages[path] = (ScriptSources(text.splitlines()) if path == ENTRY_PAGE
                                 else PageScriptSources(path, text)).sources
@@ -238,6 +286,11 @@ class RelationshipInputs:
                 targets, _ = resolve_asset(owner, value, nodes)
                 if len(targets) == 1:
                     yield owner, targets[0], SCRIPT_LIST_EDGE
+
+        for owner, values in self.python_script_paths.items():
+            for value in values:
+                if value in nodes and value != owner:
+                    yield owner, value, PYTHON_SCRIPT_PATH_EDGE
 
         for page, sources in self.pages.items():
             order = {}

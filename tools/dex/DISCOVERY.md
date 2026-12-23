@@ -443,6 +443,9 @@ template entries must feed a written script element's src and attached
 fragment. The configurable deployment root is a candidate convention, not
 runtime initialization or behavioral proof. These declaration-only edges
 do not add native qualification gates.
+A literal Python os.path.join of an imported project-root helper and tracked
+JavaScript path produces a direct python-rooted-script-path-candidate lead.
+Path assembly does not prove execution, transitive dependency or new gates.
 Direct reads of a uniquely declared EveOS browser namespace on the same page
 are candidate dependents of its edited owner, not transitive invalidations.
 Graph coverage is unproven; absent links do not prove isolation.

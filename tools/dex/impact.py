@@ -7,7 +7,7 @@ from subprocess import CalledProcessError
 import awareness
 import interconnectivity
 import invalidation
-from impact_relationships import (DECLARATION_EDGES, NAMESPACE_EDGE, RelationshipInputs,
+from impact_relationships import (DECLARATION_EDGES, DIRECT_ONLY_EDGES, PYTHON_SCRIPT_PATH_EDGE, RelationshipInputs,
                                   advisory_review_graph, test_runner_reference)
 from impact_test_evidence import test_discovery
 import living_identity
@@ -107,19 +107,20 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
                 direct_edges.setdefault(key, []).append(side)
     relationships = [dict(changedId=target, consumerId=source, kind=kind, endpoints=sides)
                      for (target, source, kind), sides in sorted(direct_edges.items())]
-    # Namespace reads are advisory direct candidates, not transitive invalidators.
+    # Written namespace and path references are direct leads, not transitive invalidators.
     by_consumer = {row['id']: row for row in candidates}
     for edge in relationships:
         consumer = edge['consumerId']
-        if edge['kind'] != NAMESPACE_EDGE or consumer in changed:
+        if edge['kind'] not in DIRECT_ONLY_EDGES or consumer in changed:
             continue
         if consumer not in by_consumer:
             by_consumer[consumer] = dict(cell(consumer), relationshipKinds=[], reasons=[])
             candidates.append(by_consumer[consumer])
         row = by_consumer[consumer]
-        if NAMESPACE_EDGE not in row['relationshipKinds']:
-            row['relationshipKinds'].append(NAMESPACE_EDGE)
-            row['reasons'].append('dependent:' + NAMESPACE_EDGE)
+        kind = edge['kind']
+        if kind not in row['relationshipKinds']:
+            row['relationshipKinds'].append(kind)
+            row['reasons'].append('dependent:' + kind)
 
     # Keep literal runner/registration references separate from dependency
     # propagation. A test reached through a helper still exposes its runner leads.
@@ -137,7 +138,7 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     # Qualification remains advisory: the selector receives both Git path endpoints
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
-                                     if set(row['relationshipKinds']) - DECLARATION_EDGES})
+                                     if set(row['relationshipKinds']) - DECLARATION_EDGES - {PYTHON_SCRIPT_PATH_EDGE}})
     gates = select_gates(gate_inputs, base)
     direct_gates = gates if gate_inputs == sorted(requested) else select_gates(sorted(requested), base)
     result = dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
