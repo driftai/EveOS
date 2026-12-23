@@ -9,7 +9,7 @@ Observed means executed, nothing more. It never counts as useful (that needs a v
 and never as dead. Entries are keyed by Git blob id, so evidence survives unrelated commits and
 drops out by itself when its file changes: only changed cells need observing again.
 """
-import glob, hashlib, json, os, subprocess, sys, tempfile
+import glob, hashlib, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 COMMAND = 'observe'
@@ -254,12 +254,14 @@ def cli(args):
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
     carried = check_reuse.case_carry(root, args.argv) if reuse else []
+    began = time.monotonic()
     code, py, js = run(root, args.argv, carried)
+    seconds = round(time.monotonic() - began, 1)
     try:
         weights = footprint_weights(py, js, run.reads)
         for path in check_reuse.case_paths(root, args.argv, carried):  # A carried case still depends on these.
             weights.setdefault(path, 1)
-        check_reuse.record(root, args.argv, code, weights)
+        check_reuse.record(root, args.argv, code, weights, seconds=seconds)
         if run.cases:
             check_reuse.record_cases(root, args.argv, dict(run.cases))
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")

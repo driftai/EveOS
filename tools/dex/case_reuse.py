@@ -60,13 +60,16 @@ def install():
     original = unittest.TestCase.run
 
     def run(self, result=None):
-        case = self.id()
         if not isinstance(result, unittest.TestResult):
             return original(self, result)  # pytest and direct calls bring their own result: run as usual.
-        # A test class is one qualification unit: its cases share setUpClass state and run order, so
-        # they carry only together.
-        unit = {f'{type(self).__module__}.{type(self).__qualname__}.{name}'
-                for name in unittest.TestLoader().getTestCaseNames(type(self))}
+        try:  # The test's own id() may be overridden; the observer never calls test code.
+            prefix = f'{type(self).__module__}.{type(self).__qualname__}.'
+            case = prefix + self._testMethodName
+            # A test class is one qualification unit: its cases share setUpClass state and run order,
+            # so they carry only together.
+            unit = {prefix + name for name in unittest.TestLoader().getTestCaseNames(type(self))}
+        except Exception:
+            return original(self, result)
         if case in carry and unit <= carry:
             counts['carried'] += 1
             result.startTest(self)

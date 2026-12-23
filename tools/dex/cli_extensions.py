@@ -5,7 +5,8 @@ COMMAND names its subcommand when that differs from the module name.
 """
 import importlib
 
-MODULES = ('find', 'freshness', 'living_identity', 'impact', 'leads', 'execution_observations', 'check_lanes')
+MODULES = ('find', 'freshness', 'living_identity', 'impact', 'leads', 'execution_observations', 'check_lanes',
+           'usefulness')
 
 
 def register(sub):
