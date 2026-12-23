@@ -191,10 +191,15 @@ const files = [
         self.assertEqual(result['results'][0]['path'], 'js/modules/features/audioflix/audioflix.state.recovery.js')
 
     def test_direct_and_indirect_reassessment_tracks_committed_edits(self):
+        self.write('tools/qualification/selector.py', "SMOKE = 'tests/player.test.js'\n")
+        self.write('tools/qualification/consumer.py', 'from selector import SMOKE\n')
+        self.commit()
         self.write('bridge.js', '// independent now\n')
         self.write('new.js', 'throw new Error();\n')
-        args = ('advisory-cell', '--key', 'player.js')
+        args = ('advisory-cell', '--key', 'player.js', '--limit', '50')
         before = self.lookup(*args)
+        self.assertFalse(any(r['path'].startswith('tools/qualification/')
+                             for r in before['recheck']['candidates']))
         self.assertTrue(before['checkout']['uncommittedChanges'])
         self.assertFalse(before['checkout']['includesLocalEdits'])
         self.assertEqual(before['counts']['tests'], 1)

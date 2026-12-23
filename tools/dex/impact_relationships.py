@@ -25,6 +25,30 @@ FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t
 DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
 
 
+def metadata_reference(edge, nodes):
+    source = nodes[edge['source']]
+    return (edge['kind'] == 'documentation-reference-candidate'
+            or (edge['kind'] == 'literal-reference-candidate'
+                and (source['category'] == 'documentation'
+                     or (source['path'].startswith('tools/dex/') and source['category'] == 'configuration'))))
+
+
+def test_runner_reference(edge, nodes):
+    # A literal path naming a test can be a runner or a registration/policy
+    # record. It does not imply that code importing the record depends on the test.
+    return (edge['kind'] == 'literal-reference-candidate'
+            and nodes[edge['target']]['category'] == 'test-candidate'
+            and nodes[edge['source']]['category'] != 'test-candidate')
+
+
+
+def advisory_review_graph(graph, nodes, changed):
+    """Conservative transitive code-review projection, not a change to native invalidation."""
+    return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE
+                              and not metadata_reference(edge, nodes)
+                              and (edge['source'] in changed or not test_runner_reference(edge, nodes))])
+
+
 LOCAL_NODE_PATH = re.compile(r"""^const path = require\((['"])(?:node:)?path\1\);$""", re.M)
 NODE_PATH_EXPR = re.compile(
     r"""path\.(join|resolve)\(([A-Za-z_$][\w$]*)((?:,\s*(?:'[A-Za-z0-9_./ -]{1,160}'|"[A-Za-z0-9_./ -]{1,160}")){1,12})\)""")
@@ -217,13 +241,9 @@ class RelationshipInputs:
         # not equivalent to editing the whole page or manifest itself.
         boundaries = {nodes[source]['id'] for source, _, kind in declared
                       if source in nodes and source not in requested and kind in DECLARATION_EDGES}
-        metadata = {row['id'] for path, row in nodes.items()
-                    if row['category'] == 'documentation'
-                    or (path.startswith('tools/dex/') and row['category'] == 'configuration')}
+        by_id = {row['id']: row for row in nodes.values()}
         edges = {(edge['source'], edge['target'], edge['kind']) for edge in graph['edges']
-                 if edge['kind'] != 'documentation-reference-candidate'
-                 and edge['target'] not in boundaries
-                 and not (edge['kind'] == 'literal-reference-candidate' and edge['source'] in metadata)}
+                 if not metadata_reference(edge, by_id) and edge['target'] not in boundaries}
         edges.update((nodes[source]['id'], nodes[target]['id'], kind)
                      for source, target, kind in declared
                      if source in nodes and target in nodes

@@ -310,7 +310,10 @@ the reference neither registers that lead directly nor proves a runner invokes i
 `testRunnerReferences` separately lists literal references from non-test files
 to changed or impacted tests. These may be registration or selection records;
 they are not transitive code dependencies or extra affected gate inputs.
-Actual imports and explicitly changed runner paths remain eligible.
+Actual imports and explicitly changed runner paths remain eligible. The
+source-only `advisory-cell` recheck uses the same transitive dependency
+boundaries; direct source mentions and native evidence invalidation are unchanged.
+Use `impact` to inspect the separate written runner references.
 Source-only advisory-cell, find-capability and leads expose the same references
 in candidateTests, prioritizing runnable or referenced leads over unregistered ones. Literal
 capture-wrapper registrations use the existing fixture name and entry checks. A browser smoke

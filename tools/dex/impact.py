@@ -7,7 +7,8 @@ from subprocess import CalledProcessError
 import awareness
 import interconnectivity
 import invalidation
-from impact_relationships import DECLARATION_EDGES, NAMESPACE_EDGE, RelationshipInputs
+from impact_relationships import (DECLARATION_EDGES, NAMESPACE_EDGE, RelationshipInputs,
+                                  advisory_review_graph, test_runner_reference)
 from impact_test_evidence import test_discovery
 import living_identity
 from snapshot import commit_coordinates, git
@@ -54,14 +55,6 @@ def select_gates(paths, base):
     return gates
 
 
-def test_runner_reference(edge, nodes):
-    # A literal path naming a test can be a runner or a registration/policy
-    # record. It does not imply that code importing the record depends on the test.
-    return (edge['kind'] == 'literal-reference-candidate'
-            and nodes[edge['target']]['category'] == 'test-candidate'
-            and nodes[edge['source']]['category'] != 'test-candidate')
-
-
 def report(repo, *, paths=None, revision_range=None, ref=None):
     if (paths is None) == (revision_range is None):
         raise ValueError('Choose either --paths or --range')
@@ -85,12 +78,8 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     old_nodes, new_nodes = (invalidation.index(graph) for graph in (old, new))
     changed = {i for nodes in (old_nodes, new_nodes) for i, row in nodes.items() if row['path'] in requested}
     proposal = revision_range is None
-    def transitive_inputs(graph, nodes):
-        return dict(graph, edges=[edge for edge in graph['edges'] if edge['kind'] != NAMESPACE_EDGE
-                                  and (edge['source'] in changed or not test_runner_reference(edge, nodes))])
-
-    old_inputs = transitive_inputs(old, old_nodes)
-    new_inputs = old_inputs if old is new else transitive_inputs(new, new_nodes)
+    old_inputs = advisory_review_graph(old, old_nodes, changed)
+    new_inputs = old_inputs if old is new else advisory_review_graph(new, new_nodes, changed)
     plan = invalidation.plan(old_inputs, new_inputs, responsibility_rechecks=changed if proposal else ())
     old_context = interconnectivity.build(old_inputs)
     new_context = old_context if old is new else interconnectivity.build(new_inputs)

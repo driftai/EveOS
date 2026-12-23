@@ -16,7 +16,7 @@ from awareness import build_graph
 from asset_discovery import watchfusion_bundle_advice
 from cell_review import require
 from interconnectivity import build, context_index, KINDS
-from impact_relationships import RelationshipInputs, TEST_ASSET_EDGE
+from impact_relationships import RelationshipInputs, TEST_ASSET_EDGE, advisory_review_graph
 from impact_test_evidence import describe_candidate_tests
 from ledger import seed
 from relationships import JS_EXPORT
@@ -220,8 +220,8 @@ class CheckoutView:
                     qualification='NOT_ASSESSED', **fields)
 
     def recheck(self, cid, limit):
-        # Replay the actual propagation rule, including indirect tests. No receipts or verdicts.
-        impact = plan(self.graph, self.graph, responsibility_rechecks=(cid,))
+        graph = advisory_review_graph(self.graph, self.rows, {cid})
+        impact = plan(graph, graph, responsibility_rechecks=(cid,))
         direct = {edge['source'] for edge in self.incoming[cid]}
         others = sorted((item for item in impact['candidates'] if item['id'] != cid),
                         key=lambda item: (item['id'] not in direct, item['path']))
