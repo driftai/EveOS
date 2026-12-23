@@ -97,7 +97,7 @@ the coordinate frame. The deterministic companion is `npm run smoke:app-ui-info`
 
 See `tools/Nexus-Browser/APP-UIA-INSPECTION.md` for the reusable procedure.
 
-## Search Monitor iframe stability## Search Monitor iframe stability
+## Search Monitor iframe stability
 
 Search Monitor must not physically reorder its live `#loadingIndicator` subtree merely
 to become `document.body.lastElementChild`. The monitor owns a very high z-index and
