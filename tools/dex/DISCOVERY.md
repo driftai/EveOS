@@ -361,7 +361,9 @@ reads the same commit as the graph, searches up to 16 matching lines per file an
 declarations without their bodies. Tests, documentation and incidental context are supporting
 leads for implementation queries. Explicit test or smoke queries prioritize tests.
 Reusable fixture helpers are implementation candidates based on the existing helper
-path/name heuristic, not evidence of execution. A reuse suggestion still needs a contract check.
+path/name heuristic, not evidence of execution. Explicit subsystem hints break ties among
+equally complete candidates; stronger matches in other contexts remain visible.
+A reuse suggestion still needs a contract check.
 Record the decision with `find "WatchFusion runtime URL" --record extend --path FILE`.
 
 ### Compare written operations

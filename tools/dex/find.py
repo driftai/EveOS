@@ -99,7 +99,8 @@ def summarize(result, defs, limit):
                 role in ('related-candidate', 'consumer-candidate') and not item.get('directCapabilityTerms'))
 
     ordered = sorted(result.get('results', []),
-                     key=lambda item: (supporting(item), len(item.get('missingTerms', terms))))
+                     key=lambda item: (supporting(item), len(item.get('missingTerms', terms)),
+                                       not item.get('subsystemMatch', False)))
     rows = []
     for item in ordered[:limit]:
         missing = item.get('missingTerms', terms)

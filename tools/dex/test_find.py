@@ -108,6 +108,17 @@ class Find(unittest.TestCase):
         self.assertEqual(summary['rows'][0]['path'], 'actor.js')
         self.assertEqual([r['hint'] for r in summary['rows']], ['reuse', 'related', 'related'])
 
+    def test_explicit_subsystem_breaks_ties_but_keeps_stronger_external_matches(self):
+        data = result(('external.js', 'owner-candidate', ['resize'], 9, 0),
+                      ('local.js', 'owner-candidate', ['debounce'], 1, 0),
+                      ('exact.js', 'owner-candidate', [], 2, 0))
+        data['results'][1]['subsystemMatch'] = True
+        summary = find.summarize(data, [], 3)
+        self.assertEqual([r['path'] for r in summary['rows']], ['exact.js', 'local.js', 'external.js'])
+        data['results'][1]['subsystemMatch'] = False
+        self.assertEqual([r['path'] for r in find.summarize(data, [], 3)['rows']],
+                         ['exact.js', 'external.js', 'local.js'])
+
     def test_explicit_smoke_requests_and_shared_helpers_are_not_demoted(self):
         from collections import defaultdict
         from types import SimpleNamespace
