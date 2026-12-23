@@ -250,3 +250,25 @@ command can execute them when selected by another recognized path.
 The native selector and protected qualification policy remain unchanged.
 The result is reproducible from native_unittest_discovery and the existing
 affected_plan_for_files; no maintained list or new gate is needed.
+
+
+## 2026-12-23 Speedy Tests concurrent publication control
+
+At `10a2c004`, a deterministic disposable two-process read/modify/write
+interleaving resurrected an invalidated passing footprint when an unrelated
+writer later saved its stale snapshot (both processes exited successfully).
+The local footprint was about 249 MB; resolving no carried cases still
+loaded it and returned an empty list (1.328 seconds in one local reading).
+
+The fix reuses the existing side-effect-free OS root lock by file path,
+without importing the server package or bootstrapping environment settings.
+The lock covers the read/merge/invalidate/replace transaction, not test
+execution. A repeat of the exact interleaving retains the failed/unstable
+row and the unrelated successful write. Generation-conditional publication
+also prevents a delayed same-check pass, including initial missing-row
+invalidation, from reviving newer evidence. Case publication verifies its
+suite generation. Tests exercise termination releasing the OS lock,
+timeout without unlocked publication, delayed success/failure, legacy
+refresh, and unchanged normal reuse. An empty carried-case dependency
+set does not load the cache. There is no new native qualification gate,
+Store activation or new cache registry.

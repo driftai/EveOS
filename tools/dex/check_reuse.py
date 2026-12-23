@@ -10,14 +10,12 @@ recheck and refreshes every footprint. Observed outside network access and exter
 attachment are never reusable. Unobserved outside-repository dependencies still require
 DEX_FULL=1; the footprint cannot establish their stability.
 """
-import hashlib, json, os, platform, subprocess, sys, threading, time
+import hashlib, json, os, platform, subprocess, sys, time
 from pathlib import Path
 
-STORE = Path('data/runtime/dex-observations/footprints.json')
-SCHEMA = 'eveos.dex.check-footprints.v1'
+from check_reuse_store import STORE, SCHEMA, load, update_checks, mark_unstable, new_generation, row_generation
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
 MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailable evidence.
-_WRITE_LOCK = threading.RLock()
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
 PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVEOS_DEX_CAPTURE_DIR',
@@ -137,7 +135,7 @@ def context(root, argv, dex=False, case=False):
                  browser=browser_context())
     if dex or case or os.name == 'nt':
         found['observer'] = {p: blob(root, p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
-                                                        'tools/dex/check_reuse.py')}
+                                                        'tools/dex/check_reuse.py', 'tools/dex/check_reuse_store.py')}
     return found
 
 
@@ -183,27 +181,25 @@ def ignored_inputs(root, paths):
         return None
 
 
+class InputWitness(dict):
+    def __init__(self, hashes, prior):
+        super().__init__(hashes)
+        self.prior_generation = row_generation(prior)
+        self.execution = new_generation()
+
+
 def ignored_witness(root, argv):
-    """Before an actual run, hash only known ignored dependencies (even candidate rows)."""
-    prior = entry(root, argv) or {}
-    paths = ignored_inputs(root, prior.get('files', {}))
-    return None if paths is None else {p: blob(root, p, allow_missing=True) for p in paths}
+    """Before an actual run, bind known ignored inputs and the current suite generation."""
+    prior = entry(root, argv)
+    paths = ignored_inputs(root, (prior or {}).get('files', {}))
+    return None if paths is None else InputWitness(
+        {p: blob(root, p, allow_missing=True) for p in paths}, prior)
 
 
 def stable(row):
-    return row.get('sourceStable') is True and row.get('witnessVersion') == WITNESS_VERSION
-
-
-def load(root):
-    # A concurrent Windows reader can deny the atomic replacement of this file.
-    with _WRITE_LOCK:
-        try:
-            data = json.loads((Path(root) / STORE).read_text(encoding='utf-8'))
-            if data.get('schema') == SCHEMA:
-                return data
-        except (OSError, ValueError):
-            pass
-        return dict(schema=SCHEMA, checks={})
+    generation = row.get('generation')
+    return (row.get('sourceStable') is True and row.get('witnessVersion') == WITNESS_VERSION
+            and isinstance(generation, str) and len(generation) == 32)
 
 
 def external_execution_reason(argv, ctx, paths=()):
@@ -268,12 +264,13 @@ def footprint_files(root, weights, *, ignored=()):
             if relevant(p) and (b := blob(root, p, allow_missing=p in ignored))}
 
 
-def store_footprint(root, argv, code, files, *, source_stable=False, **extra):
+def store_footprint(root, argv, code, files, *, source_stable=False, generation=None,
+                    expected=None, invalidation=None, **extra):
     row = dict(exit=code, at=int(time.time()), files=files, sourceStable=source_stable,
-               witnessVersion=WITNESS_VERSION if source_stable else None,
+               generation=generation or new_generation(), witnessVersion=WITNESS_VERSION if source_stable else None,
                context=context(root, argv, touches_dex(files)), **extra)
-    update_checks(root, {' '.join(argv): row})
-    return len(files)
+    return len(files) if update_checks(root, {' '.join(argv): row}, expected=expected,
+                                       invalidation=invalidation) else None
 
 
 def record(root, argv, code, weights, *, source_stable=False, **extra):
@@ -283,47 +280,19 @@ def record(root, argv, code, weights, *, source_stable=False, **extra):
 
 
 def record_observed(root, argv, code, weights, before, **extra):
-    """After a stable visible-source run, retain only witnessed ignored inputs as reusable."""
+    """Publish only witnessed evidence whose starting generation still matches."""
     ignored = ignored_inputs(root, weights)
     files = footprint_files(root, weights, ignored=ignored or ())
-    witnessed = (before is not None and ignored is not None and
+    witnessed = (isinstance(before, InputWitness) and ignored is not None and
                  all(p in files and before.get(p) == files[p]['blob'] for p in ignored))
-    if not witnessed:
-        mark_unstable(root, argv, code)  # Also retire old per-case reuse.
-    store_footprint(root, argv, code, files, source_stable=witnessed, **extra)
-    return witnessed
-
-
-def mark_unstable(root, argv, code):
-    """Retain historical footprints but disable reuse after an unsealed actual execution."""
     key = ' '.join(argv)
-    with _WRITE_LOCK:
-        existing = load(root)['checks']
-        rows = {name: dict(row, sourceStable=False) for name, row in existing.items()
-                if name == key or name.startswith(key + ' :: ')}
-        rows.setdefault(key, dict(exit=code, files={}, context={}, at=int(time.time())))
-        rows[key].update(sourceStable=False, lastUnstableExit=code)
-        update_checks(root, rows)
-
-
-def update_checks(root, rows):
-    # Verify gates finish on worker threads; merge and replace as one transaction.
-    with _WRITE_LOCK:
-        store = load(root)
-        store['checks'].update(rows)
-        target = Path(root) / STORE
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix('.tmp')
-        tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
-        for attempt in range(6):
-            try:
-                os.replace(tmp, target)
-                break
-            except PermissionError as error:
-                # Windows can briefly deny replace while another reader or scanner has it open.
-                if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+    saved = store_footprint(root, argv, code, files, source_stable=witnessed,
+                            generation=before.execution if isinstance(before, InputWitness) else None,
+                            expected=(key, before.prior_generation) if witnessed else None,
+                            invalidation=None if witnessed else (key, code), **extra)
+    if saved is None and code != 0:
+        mark_unstable(root, argv, code)  # Conflicting failure conservatively invalidates the latest row.
+    return witnessed and saved is not None
 
 
 def cached_blob(root, path, cache):
@@ -352,19 +321,22 @@ def case_carry(root, argv):
     return carried
 
 
-def record_cases(root, argv, rows, *, source_stable=False):
+def record_cases(root, argv, rows, *, source_stable=False, witness=None):
     """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
     session = rows.pop('', {})
     fixtures = {}  # setUpClass/tearDownClass inputs, by class.
     for key in [k for k in rows if k.startswith('class:')]:
         row = rows.pop(key)
         fixtures[key[len('class:'):]] = set(row['files']) | set(row['reads'])
+    if not rows:
+        return 0
     entered = set().union(*(row['files'] for row in rows.values()), *fixtures.values()) if rows else set()
     # Code run outside a case (fixtures, setUpClass) and files read then matter to every case; an
     # imported module belongs to the cases that call into it, or to all when none does (constants).
     shared = (set(session.get('files', [])) | set(session.get('reads', []))
               | (set(session.get('imports', [])) - entered))
     updates, cache = {}, {}
+    generation = witness.execution if isinstance(witness, InputWitness) else new_generation()
     # Only keep missing paths witnessed by the suite's actual ignored-input footprint.
     missing = {p for p, row in (entry(root, argv) or {}).get('files', {}).items() if row['blob'] == MISSING}
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
@@ -374,13 +346,16 @@ def record_cases(root, argv, rows, *, source_stable=False):
                  if relevant(p) and (b := cached_blob(root, p, cache)) and (b != MISSING or p in missing)}
         updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()), sourceStable=source_stable,
+            generation=generation,
             witnessVersion=WITNESS_VERSION if source_stable else None,
             context=dex if touches_dex(files) else plain, files=files)
-    update_checks(root, updates)
-    return len(rows)
+    expected = (' '.join(argv), (True, generation)) if isinstance(witness, InputWitness) else None
+    return len(rows) if update_checks(root, updates, expected=expected) else 0
 
 
 def case_paths(root, argv, cases):
     """Every path the carried cases' footprints hold, so the whole command keeps depending on them."""
+    if not cases:
+        return []
     checks, prefix = load(root)['checks'], ' '.join(argv) + ' :: '
     return sorted({p for case in cases for p in checks.get(prefix + case, {}).get('files', {})})

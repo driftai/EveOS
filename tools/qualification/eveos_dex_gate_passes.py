@@ -53,7 +53,7 @@ def run(runner, spec, evidence, **options):
             py, js, read = observe.collect(root, work)
             if not check_reuse.record_observed(root, argv, code, observe.footprint_weights(py, js, read),
                                                ignored_before, log=result.get('log'), seconds=result.get('seconds', 0)):
-                result['cacheDecision'] = 'DEX ignored input changed or unwitnessed; candidate footprint only'
+                result['cacheDecision'] = 'DEX input witness or cache generation changed; candidate footprint only or superseded'
                 return result
     except Exception as error:
         result['cacheDecision'] = f'DEX footprint not recorded ({type(error).__name__})'

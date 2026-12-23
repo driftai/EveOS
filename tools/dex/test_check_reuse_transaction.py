@@ -1,0 +1,175 @@
+"""Cross-process cache publication, run-generation and lock failure controls."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import unittest
+from unittest.mock import patch
+
+import check_reuse
+import check_reuse_store as store
+import test_check_reuse as fixture
+
+
+def wait_for(path):
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError('worker barrier timed out')
+        time.sleep(.02)
+
+
+def worker(root, role):
+    root = Path(root)
+    argv = ['node', 'old.js']
+    if role == 'hold':
+        with store.shared_root_lock()(root / store.STORE):
+            (root / 'held').touch()
+            time.sleep(30)
+        return
+    original = store.load
+    if role == 'b':
+        wait_for(root / 'a-ready')
+        (root / 'b-attempt').touch()
+
+    def delayed(path):
+        data = original(path)
+        if role == 'a':
+            (root / 'a-ready').touch()
+            wait_for(root / 'b-attempt')
+            time.sleep(.7)
+        else:
+            wait_for(root / 'a-done')
+        return data
+
+    store.load = delayed
+    if role == 'a':
+        check_reuse.mark_unstable(root, argv, 1)
+        (root / 'a-done').touch()
+    else:
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0, sourceStable=True)})
+
+
+class FootprintTransactions(unittest.TestCase):
+    repo = fixture.CheckReuse.repo
+
+    def setUp(self):
+        fixture.CheckReuse.setUp(self)
+        for name in list(os.environ):
+            if name.startswith(('PW_', 'PLAYWRIGHT_')):
+                os.environ.pop(name)
+
+    def launch(self, root, role):
+        child = subprocess.Popen([sys.executable, '-B', __file__, str(root), role],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def clean():
+            if child.poll() is None:
+                child.terminate()
+            child.communicate(timeout=10)
+        self.addCleanup(clean)
+        return child
+
+    def complete(self, child):
+        out, err = child.communicate(timeout=15)
+        self.assertEqual(child.returncode, 0, out + err)
+
+    def test_cross_process_invalidation_survives_unrelated_writer(self):
+        root = self.repo()
+        argv = ['node', 'old.js']
+        check_reuse.record(root, argv, 0, {'fixture.txt': 1}, source_stable=True)
+        original = check_reuse.entry(root, argv)['generation']
+        b = self.launch(root, 'b')
+        a = self.launch(root, 'a')
+        self.complete(a)
+        self.complete(b)
+        row = check_reuse.entry(root, argv)
+        self.assertFalse(row['sourceStable'])
+        self.assertEqual(row['lastUnstableExit'], 1)
+        self.assertNotEqual(row['generation'], original)
+        self.assertIn('unrelated', check_reuse.load(root)['checks'])
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+
+    def test_lock_import_timeout_and_process_termination(self):
+        root = self.repo()
+        before = dict(os.environ)
+        store.shared_root_lock.cache_clear()
+        store.shared_root_lock()
+        self.assertEqual(dict(os.environ), before)
+        check_reuse.update_checks(root, {'old': dict(exit=0)})
+        child = self.launch(root, 'hold')
+        wait_for(root / 'held')
+        with patch.object(store, 'LOCK_TIMEOUT', .1):
+            with self.assertRaises(TimeoutError):
+                check_reuse.update_checks(root, {'uncommitted': dict(exit=1)})
+        self.assertNotIn('uncommitted', check_reuse.load(root)['checks'])
+        child.terminate()
+        child.communicate(timeout=10)
+        check_reuse.update_checks(root, {'new': dict(exit=0)})
+        self.assertEqual(set(check_reuse.load(root)['checks']), {'old', 'new'})
+
+    def test_generation_guards_passes_cases_and_invalidations(self):
+        root = self.repo()
+        argv = ['node', 'check.js']
+        weights = {'fixture.txt': 1}
+        witness = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, witness))
+        cases = lambda: {'case': dict(files=['fixture.txt'], reads=[], outcome='pass')}
+        self.assertEqual(check_reuse.record_cases(root, argv, cases(), source_stable=True, witness=witness), 1)
+        self.assertEqual(check_reuse.case_carry(root, argv), ['case'])
+
+        late = check_reuse.ignored_witness(root, argv)
+        check_reuse.mark_unstable(root, argv, 1)
+        invalid = check_reuse.entry(root, argv)['generation']
+        self.assertFalse(check_reuse.record_observed(root, argv, 0, weights, late))
+        self.assertEqual(check_reuse.entry(root, argv)['generation'], invalid)
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertEqual(check_reuse.record_cases(root, argv, cases(), source_stable=True, witness=witness), 0)
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+
+        # An invalidation with no prior reusable row is still a distinct generation.
+        absent = ['node', 'absent.js']
+        late = check_reuse.ignored_witness(root, absent)
+        check_reuse.mark_unstable(root, absent, 1)
+        tombstone = check_reuse.entry(root, absent)['generation']
+        self.assertFalse(check_reuse.record_observed(root, absent, 0, weights, late))
+        self.assertEqual(check_reuse.entry(root, absent)['generation'], tombstone)
+
+        # Competing successful executions cannot replace newer evidence; a late failure invalidates.
+        old = check_reuse.ignored_witness(root, argv)
+        new = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, new))
+        self.assertFalse(check_reuse.record_observed(root, argv, 0, weights, old))
+        self.assertEqual(check_reuse.entry(root, argv)['generation'], new.execution)
+        self.assertFalse(check_reuse.record_observed(root, argv, 1, weights, old))
+        row = check_reuse.entry(root, argv)
+        self.assertNotEqual(row['generation'], new.execution)
+        self.assertEqual(row['lastUnstableExit'], 1)
+        self.assertFalse(row['sourceStable'])
+
+    def test_legacy_generation_refresh_and_empty_case_paths(self):
+        root = self.repo()
+        argv = ['node', 'check.js']
+        weights = {'fixture.txt': 1}
+        check_reuse.record(root, argv, 0, weights, source_stable=True)
+        row = check_reuse.entry(root, argv)
+        del row['generation']
+        check_reuse.update_checks(root, {' '.join(argv): row})
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        before = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, before))
+        self.assertEqual(check_reuse.entry(root, argv)['generation'], before.execution)
+        self.assertTrue(check_reuse.decide(root, argv)[0])
+        with patch.object(check_reuse, 'load', side_effect=AssertionError('empty cases loaded cache')):
+            self.assertEqual(check_reuse.case_paths(root, argv, []), [])
+        with (patch.object(check_reuse, 'entry', side_effect=AssertionError('empty cases read cache')),
+              patch.object(check_reuse, 'update_checks', side_effect=AssertionError('empty cases wrote cache'))):
+            self.assertEqual(check_reuse.record_cases(root, argv, {'': dict(files=[], reads=[])},
+                                                      source_stable=True), 0)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[2] in ('a', 'b', 'hold'):
+        worker(sys.argv[1], sys.argv[2])
+    else:
+        unittest.main()

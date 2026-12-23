@@ -310,6 +310,15 @@ The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CR
 Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
 The same named-live and observed-network nonreuse decisions apply to
 whole checks and individual cases; a live check cannot indirectly carry cases.
+Footprint writes use the existing shared OS lock across read, merge or
+invalidation, and atomic replacement. Execution itself holds no write lock.
+An input witness also records the starting suite generation; a delayed pass
+cannot overwrite newer evidence, and stale individual case publication is
+refused after the suite generation advances. Failed or unsealed runs
+conservatively invalidate current evidence. Existing generation-less receipts
+refresh once; a removed or invalidated suite retains its generation tombstone.
+Empty carried-case dependency sets return immediately without loading the cache. A capture
+containing only suite/setup observations also avoids a no-op case-cache write.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash

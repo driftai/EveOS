@@ -324,13 +324,15 @@ def cli(args):
                 for path in row.get(key, ()):
                     weights.setdefault(path, 1)
         if not check_reuse.record_observed(root, args.argv, code, weights, ignored_before, seconds=seconds):
-            print(f'DEX_OBSERVE exit={code} candidate footprint only: ignored input changed or unwitnessed')
+            print(f'DEX_OBSERVE exit={code} candidate footprint only or superseded: input witness or cache generation changed or unavailable')
             sys.exit(code)
         if run.cases:
             # Directory scans, Git listings and network activity may occur outside a case hook.
             shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
             shared['reads'] += [p for p in run.reads if p == 'git:' or p.startswith(('dir:', 'net:'))]
-            check_reuse.record_cases(root, args.argv, dict(run.cases), source_stable=True)
+            stored = check_reuse.record_cases(root, args.argv, dict(run.cases), source_stable=True, witness=ignored_before)
+            if not stored and run.case_counts['ran']:
+                print('DEX_CASES evidence not retained: suite generation changed')
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:
         print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
