@@ -287,6 +287,10 @@ sequence is `LEAF_COMMANDS_REACHED_SEQUENCE_UNVERIFIED`, not a passing run.
 Literal references from a runner or acceptance list are instead
 `RUNNER_REFERENCE_UNVERIFIED`: they do not establish invocation.
 Unlaned means no recognized lane, not that execution is impossible.
+The qualified standalone `smoke:gemini-mocked-contracts` lane remains a DEEP
+registration candidate: changing the shared profile runner invalidates protected
+Event Bus producer provenance. Keep the accepted runner unchanged until that
+boundary is independently resolved; do not repin historical evidence.
 `UNLANED_FAILING` and `UNLANED_PASSING` report supplied standalone outcomes;
 `UNLANED_UNRUN` means no standalone result was supplied.
 `--results` takes `script<TAB>exit code` rows from standalone runs. Leads, not verdicts: retiring

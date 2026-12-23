@@ -213,6 +213,7 @@ class Freshness(unittest.TestCase):
         from runtime_python_trace import Trace, match
 
         source = 'tools/dex/freshness_estimate.py'
+        dependency = 'tools/dex/classification.py'
         entry = 'fixture/check.py'
         message = 'a compatibility alias must not be treated like an unreferenced file'
         raw = (Path(__file__).resolve().parent / 'freshness_estimate.py').read_bytes().replace(b'\r\n', b'\n')
@@ -222,7 +223,8 @@ class Freshness(unittest.TestCase):
             'from freshness_estimate import prior\n'
             'assert prior({"reexportOnly": True}, {}, "shim.py") == (0.6, "compatibility-alias"), ' + repr(message)
             + '\nprint("DEX_ALIAS_FIXTURE_OK")\n').encode()}
-        policy = dict(entry=entry, sources=[source], dependencies=[], collector='python',
+        inputs[dependency] = (Path(__file__).resolve().parents[2] / dependency).read_bytes().replace(b'\r\n', b'\n')
+        policy = dict(entry=entry, sources=[source], dependencies=[dependency], collector='python',
                       marker='DEX_ALIAS_FIXTURE_OK', effectKind='NECESSARY_FOR_TESTED_BEHAVIOR')
         anchor = "return PRIORS['compat_alias'], 'compatibility-alias'"
         pin = fingerprint(policy, inputs)
@@ -256,6 +258,7 @@ class Freshness(unittest.TestCase):
             self.assertFalse(detected_python(1, plain.replace('AssertionError:', 'ValueError:'), Path(entry), 4, message))
             self.assertFalse(detected_python(0, plain, Path(entry), 4, message))
             self.assertEqual(contrasts('python-alias-fixture', policy, dict(inputs, **{entry: inputs[entry] + b'# edit'})), [])
+            self.assertEqual(contrasts('python-alias-fixture', policy, dict(inputs, **{dependency: inputs[dependency] + b'# edit'})), [])
 
     def test_reviewed_contrasts_fail_at_expected_assertions_and_invalidate_on_edit(self):
         from freshness_effects import CONTROLS, contrasts, reviewed
