@@ -35,9 +35,11 @@ def lead_evidence(repo, ref, kind, *, prefix=None):
     findings = defaultdict(dict)
     if kind in (None, 'duplicate-overlap'):
         peers = duplicates(snap)
-        duplicate_review_evidence(snap, peers)
+        repairs = duplicate_review_evidence(snap, peers)
         for path, row in peers.items():
             findings[path]['duplicates'] = row
+        for path, row in repairs.items():
+            findings[path]['duplicate-remediation'] = row
     if kind in (None, 'test-lane-gap', 'python-symbol'):
         occurrences = token_index(snap)
         if kind in (None, 'test-lane-gap'):
@@ -251,6 +253,23 @@ def details(row, view, snap):
                 **({'writtenPythonFunctions': function_hints} if function_hints else {}))
 
 
+def overlap_summary(rows, evidence, prefix):
+    """Count current visible overlap leads and historical repair contexts separately."""
+    overlaps = [row for row in rows if row['kind'] == 'duplicate-overlap']
+    repairs = {}
+    for facts in evidence.values():
+        for review in facts.get('duplicate-remediation', {}).get('reviews', ()):
+            paths = [*review['sources'], review['replacement']]
+            if not prefix or any(p == prefix or p.startswith(prefix + '/') for p in paths):
+                repairs[tuple(sorted(review['sources']))] = review
+    return dict(currentVisiblePairs=len(overlaps),
+                currentStates=dict(Counter(row['status'] for row in overlaps)),
+                historicalConsolidationContexts=len(repairs),
+                historicalStates=dict(Counter(row['state'] for row in repairs.values())),
+                scope='Visible same-category first-party overlap candidates and separate tracked repair contexts.',
+                semanticRedundancyBurden=None)
+
+
 def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
     if (snap.commit, snap.tree) != (view.commit, view.tree):
         raise ValueError('Lead sources must describe the same commit and tree')
@@ -263,6 +282,8 @@ def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
                 leadCounts=dict(Counter(row['kind'] for row in active)), omitted=max(0, len(active) - limit),
                 leads=[details(row, view, snap) for row in active[:limit]],
                 reviewedCount=len(reviewed), reviewed=[details(row, view, snap) for row in reviewed[:limit]],
+                **({'overlapSummary': overlap_summary(rows, evidence, prefix)}
+                   if kind in (None, 'duplicate-overlap') else {}),
                 limitations='Bounded static candidates, not defect verdicts or an audit. '
                             'Consumer and test links are hints; no test was run.')
 
@@ -306,6 +327,11 @@ def render(report):
         lines.append('No actionable leads surfaced in this scope; this does not establish absence.')
     if report['omitted'] or report['reviewedCount']:
         lines.append(f"{report['omitted']} more leads | {report['reviewedCount']} previously reviewed pairs (see --json)")
+    if overlap := report.get('overlapSummary'):
+        current = ', '.join(f'{k}={v}' for k,v in sorted(overlap['currentStates'].items())) or 'none'
+        historical = ', '.join(f'{k}={v}' for k,v in sorted(overlap['historicalStates'].items())) or 'none'
+        lines.append(f"Overlap candidates: {overlap['currentVisiblePairs']} visible ({current}); "
+                     f"{overlap['historicalConsolidationContexts']} historical repair contexts ({historical}). Not a health score.")
     return '\n'.join(lines)
 
 

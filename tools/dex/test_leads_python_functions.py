@@ -60,6 +60,29 @@ class LeadScope(unittest.TestCase):
             self.assertEqual(index.call_count, 3)
 
 
+class LeadOverlapSummary(unittest.TestCase):
+    def test_visible_candidates_and_historical_repairs_are_distinct_and_scoped(self):
+        from leads import overlap_summary
+        rows = [dict(kind='duplicate-overlap', status='CANDIDATE', paths=['x/a.js','x/b.js']),
+                dict(kind='duplicate-overlap', status='PREVIOUSLY_REVIEWED', paths=['x/c.js','x/d.js']),
+                dict(kind='python-symbol', status='UNRESOLVED', paths=['x/e.py'])]
+        first = dict(sources=['x/legacy-a.js','x/legacy-b.js'], replacement='x/shared.js',
+                     state='REVIEWED_CONSOLIDATION')
+        stale = dict(sources=['y/legacy-a.js','y/legacy-b.js'], replacement='y/shared.js',
+                     state='REASSESS_CHANGED_INPUTS')
+        evidence = {p: {'duplicate-remediation': {'reviews': [r]}}
+                    for r in (first,stale) for p in (*r['sources'],r['replacement'])}
+        got = overlap_summary(rows,evidence,None)
+        self.assertEqual(got['currentVisiblePairs'],2)
+        self.assertEqual(got['currentStates'],{'CANDIDATE':1,'PREVIOUSLY_REVIEWED':1})
+        self.assertEqual(got['historicalConsolidationContexts'],2)
+        self.assertEqual(got['historicalStates'],{'REVIEWED_CONSOLIDATION':1,'REASSESS_CHANGED_INPUTS':1})
+        self.assertIsNone(got['semanticRedundancyBurden'])
+        self.assertEqual(overlap_summary(rows,evidence,'x')['historicalStates'],{'REVIEWED_CONSOLIDATION':1})
+        self.assertEqual(overlap_summary([],evidence,'y/shared.js')['currentVisiblePairs'],0)
+        self.assertEqual(overlap_summary([],evidence,'y/shared.js')['historicalStates'],{'REASSESS_CHANGED_INPUTS':1})
+
+
 class LeadTestOrder(unittest.TestCase):
     def test_pair_preserves_both_source_test_leads_and_prior_review(self):
         from leads import details
