@@ -57,8 +57,10 @@ test('active provider identity owns live volume routing', () => {
     assert.match(audio, /layerController\.updateVolume\(itemId, safeVolume, options\)/);
 });
 
-test('routed PCM reads current Audioflix volume for every outgoing chunk', () => {
-    assert.match(capture, /encodePcm\?\.\(chunk, 0, chunk\.length, getVolume\(\)\)/);
+test('routed PCM carries Audioflix volume exactly once', () => {
+    // The media element applies track and master gain before the tap, so the bridge encodes at unity.
+    assert.match(capture, /encodePcm\?\.\(chunk, 0, chunk\.length, 1\)/);
+    assert.doesNotMatch(capture, /getVolume\(\)/);
     assert.match(audio, /activeStreamVolume = outputVolume/);
 });
 

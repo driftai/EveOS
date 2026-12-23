@@ -36,7 +36,7 @@ assert(port.includes('window.__eveosPianoFrontendPortReady = true'), 'real Piano
 assert(port.includes('pulseReady();'), 'bridge must briefly reannounce readiness during startup');
 assert(port.includes('event.source !== parent'), 'bridge must pin commands to the actual embedding parent');
 assert(port.includes("data?.type === 'eveos:audioflix-context'"), 'bridge must reannounce after host context');
-assert(frontend.includes("directJson('/api/songs')"), 'frontend must have direct library fallback');
+assert(frontend.includes("directJson('/api/songs?view=frontend')"), 'frontend must have direct library fallback using the catalog view');
 assert(frontend.includes("pending.get(requestId) === 'list'") && frontend.includes('firstReady = !bridgeReady'),
   'Piano library fallback must wait for the bridge and repeated ready pulses must not duplicate refreshes');
 assert(frontend.includes('saveOfflinePreview(songs, { authoritative: options.authoritative === true })')
@@ -53,7 +53,8 @@ assert(organizeFrontend.includes("ports.request?.('song:update'"), 'Piano organi
 assert(organizeFrontend.includes('data-piano-suggest="folder"') && suggestionsFrontend.includes("role', 'listbox"), 'taxonomy inputs must use the bounded EveOS suggestion UI');
 assert(fastTrackFrontend.includes("front.getVisibleSongs?.()") && fastTrackFrontend.includes("front.handleAction?.("), 'Fast Track must use scoped library results and Backend playback owner');
 assert(fastTrackFrontend.includes("ports.command?.('queue:add'") && fastTrackFrontend.includes("ports.command?.('queue:remove'"), 'Fast Track queue actions must use the shared Backend queue owner');
-assert(fastTrackFrontend.includes("original.closest('label')") && fastTrackFrontend.includes("nexus.prepend(nexusSearch)"), 'Fast Track reuses the original search field without breaking Nexus Piano Link');
+assert(fastTrackFrontend.includes("pane.querySelector('[data-pft-input]').append(search)") && fastTrackFrontend.includes("nexus.prepend(nexusSearch)")
+  && fastTrackFrontend.includes('librarySearch.value = nexusSearch.value'), 'Fast Track owns its search field without breaking Nexus Piano Link filtering');
 assert(taxonomyFrontend.includes("raw.replace(/'/g, '\"')"), 'legacy serialized memberships must be normalized instead of rendered as literal brackets');
 assert(organizeFrontend.includes('optimisticAssignments.set') && organizeFrontend.includes("await ports.request?.('song:update', payload)"), 'membership removal must await Backend acceptance and roll back an asynchronous refusal');
 assert(presentationPorts.includes('send(action, fields) !== false, request') && presentationPorts.includes('settlePending')
@@ -72,7 +73,7 @@ assert.match(pianoLibrary, /def _clean_values\(raw:[\s\S]{0,220}\)\)\[:80\]/, 't
 assert(settingsFrontend.includes('data-pfs-folders') && settingsFrontend.includes('data-pfs-groups')
   && !settingsFrontend.includes('data-pfs-folder ') && !settingsFrontend.includes('data-pfs-group '),
   'song settings must edit structured multi-folder and multi-group values rather than legacy singleton fields');
-assert(internalFrontend.includes("window.open('','eveos-piano-internal-viewer'"), 'Internal Viewer must retain its bounded detachable projection');
+assert(/window\.open\(\s*''\s*,\s*'eveos-piano-internal-viewer'/.test(internalFrontend), 'Internal Viewer must retain its bounded detachable projection');
 assert(!internalFrontend.includes('new Audio(') && !internalFrontend.includes('PianoPlaybackOwner ='), 'Internal Viewer must never create a second playback owner');
 
 const childHtml = `<!doctype html><html><body><script type="module">

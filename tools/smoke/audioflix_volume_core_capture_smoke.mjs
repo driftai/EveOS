@@ -23,7 +23,7 @@ for (const indexed of [true, false]) {
     const storage = indexed ? { syncThemeBootConfig() {}, getThemeBootConfig: value => ({ theme: value.theme }),
         saveJson: async (_key, value) => { writes.push(copy(value)); return true; } } : null;
     const context = vm.createContext({ window, config, console, setTimeout, clearTimeout,
-        localStorage: { setItem(_key, value) { writes.push(JSON.parse(value)); } },
+        localStorage: { getItem: () => null, setItem(_key, value) { writes.push(JSON.parse(value)); } },
         normalizeMutationSource: value => value, buildStateSignature: value => JSON.stringify(value),
         buildConfigDelta: (before, after) => ({ before, after }), cloneConfigForDelta: copy,
         getCoreStorage: () => storage, dispatchStateMutation() {}, buildStateMutationMeta: () => ({}) });
