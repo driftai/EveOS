@@ -113,6 +113,9 @@ def merge(root, snap, parser, py, js, command):
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
     store = load(root)
     added = files = 0
+    known = {oid for oid, row in store['blobs'].items() if command in row['commands']}
+    # Rerunning a check on unchanged files adds nothing: only changed or new cells are mapped again.
+    paths = [p for p in paths if snap.by_path[p].oid not in known]
     for path, data in measurements(snap, paths, parser):
         hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
         if not hits:
@@ -156,9 +159,14 @@ def cli(args):
     from js_measurement import verified_flow_parser
     root = os.path.realpath(args.repo)
     code, py, js = run(root, args.argv)
-    configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER')
-    snap = Snapshot(root, 'HEAD')
-    result = merge(root, snap, verified_flow_parser(configured) if configured else None, py, js, ' '.join(args.argv))
-    print(f"DEX_OBSERVE exit={code} files={result['files']} newlyObserved={result['newlyObserved']} "
-          f"retainedBlobs={result['retainedBlobs']}")
-    return code
+    try:  # Recording is advisory: it never changes the check's outcome.
+        configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
+            ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
+            cwd=root, capture_output=True, text=True).stdout.strip()
+        parser = verified_flow_parser(configured) if configured else None
+        result = merge(root, Snapshot(root, 'HEAD'), parser, py, js, ' '.join(args.argv))
+        print(f"DEX_OBSERVE exit={code} files={result['files']} newlyObserved={result['newlyObserved']} "
+              f"retainedBlobs={result['retainedBlobs']}" + ('' if parser else ' (JavaScript skipped: no flow parser)'))
+    except Exception as error:
+        print(f'DEX_OBSERVE exit={code} not recorded: {type(error).__name__}: {error}', file=sys.stderr)
+    sys.exit(code)  # dex.py ignores extension return values; the check's outcome must survive.

@@ -45,6 +45,13 @@ class ExecutionObservations(unittest.TestCase):
         hits = eo.hits_for(root, Snapshot(root, 'HEAD'))['lib.py']
         self.assertEqual(hits, set(store[oid]['hits']))
 
+    def test_dex_cli_returns_the_checks_own_exit_code(self):
+        root = self.repo()
+        run = subprocess.run([sys.executable, '-B', str(Path(eo.__file__).with_name('dex.py')), 'observe', '--repo', root,
+                              '--', sys.executable, 'check.py'], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 3, run.stderr)
+        self.assertIn('DEX_OBSERVE exit=3', run.stdout)
+
     def test_changed_file_drops_its_observations(self):
         root = self.repo()
         self.observe(root)

@@ -30,7 +30,7 @@ rewritten. Frozen historical tuples are also never rewritten: they describe a
 reviewed old snapshot, not the current source. Ordinary reports identify them;
 quiet and check modes do not treat them as pending updates.
 """
-import argparse, hashlib, re, subprocess, sys
+import argparse, hashlib, os, re, subprocess, sys
 from pathlib import Path
 
 SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
@@ -181,8 +181,11 @@ def requalified(root, name):
     tests = owning_tests(root, name)
     if not tests:
         return False
+    # Same import layout as the DEX suite: repository root first, then tools/dex.
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(Path(root) / 'tools/dex'),
+                                                                     os.environ.get('PYTHONPATH')])))
     run = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', *[Path(t).stem for t in tests]],
-                         cwd=Path(root) / 'tools/dex', capture_output=True, timeout=600)
+                         cwd=root, env=env, capture_output=True, timeout=600)
     return run.returncode == 0
 
 

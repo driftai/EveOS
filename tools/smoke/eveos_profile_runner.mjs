@@ -210,6 +210,19 @@ function saveFastPass(fingerprint, passCount) {
   }, null, 2), 'utf8');
 }
 
+// Ordinary smoke runs also feed DEX: rerun this profile under `dex observe`, which records what ran
+// and returns this profile's own exit code. DEX_OBSERVE=0 opts out; a missing Python falls back.
+function observeThrough(args) {
+  if (process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT) return false;
+  if (!fs.existsSync(path.join(ROOT, 'tools/dex/execution_observations.py'))) return false;
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const result = spawnSync(python, ['-B', 'tools/dex/dex.py', 'observe', '--', process.execPath,
+    fileURLToPath(import.meta.url), ...args], { cwd: ROOT, stdio: 'inherit', windowsHide: true });
+  if (result.error || result.status === null) return false;
+  process.exitCode = result.status;
+  return true;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const profile = argValue(args, '--profile', 'fast');
@@ -240,6 +253,7 @@ function main() {
     }
   }
 
+  if (observeThrough(args)) return;
   const results = [];
   for (const script of scripts) {
     const result = runScript(script, verbose);
