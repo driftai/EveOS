@@ -47,3 +47,48 @@ estimates, including the uniquely resolved World Portal command. Across the coho
 514 of 1,755 eligible sites were observed, but zero are proven useful or dead;
 all 1,755 remain UNKNOWN for necessity. This selected cohort does not establish
 repository-wide accuracy.
+
+## 2026-12-23 bounded clause evidence (advisory only)
+
+At `afe381d9`, the DEX documentation cohort contained 15 Markdown documents:
+11/11 supported literal destinations passed; 12 documents had no eligible link
+units. Three native fragment outcomes were UNKNOWN, all three separately passed
+the exact-bound Markdig GitHub renderer (11/11 rendered file links passed too).
+The capped written option census found 57 declared, 0 absent, 65 unconfirmed
+of 122 occurrences; six deferred rows are outside that denominator. The live
+parser accepted 28 literal DEX examples (including 20 extension examples);
+14 complex examples remained unassessed. No documented command was executed.
+These populations overlap and must not be averaged or called whole vitality.
+
+The native line-policy population was 185/185 PASS (450-line limit), with 76
+at or above its 400-line headroom threshold. That is maintenance headroom, not
+a violation. The existing scorecard retains renderer observations separately;
+its bound producer evaluator is not changed to aggregate them. Whole Life,
+Probabilistic and Dexterity scores remain unavailable.
+
+The normalized-window census found 68 distinct tracked overlap pairs, including
+64 first-party pairs, three outside-only and one cross-scope. None were truncated.
+Four current first-party pairs retain distinct-contract review; nine historical
+consolidations retain continuity; three historical reviews require reassessment
+after test changes. Two further first-party pairs have bounded non-equivalence
+findings (62 other tracked or 58 other first-party candidates uninvestigated):
+
+- Gemini inline/standalone PCM worklets (43 matching windows): independent delivery
+  roles, but two silent quanta followed by a short refill lead to different
+  buffering; the next 128 input samples yield 0 versus 128 audible samples.
+  Synthetic absent-output behavior also differs. Actual classes were exercised
+  with simulated quanta, not a device or live browser; intended shared logic is
+  unresolved and neither delivery route is dispensable on this evidence.
+- Autotitle AllOrigins/CorsProxy (72 matching windows): ordinary metadata matches
+  on one fixture; placeholder and image-only cover extraction differs, as do
+  blocked-title and provider-outage handling. Actual public strategies were run
+  with mocked fetch only; no live service or end-to-end defect is established.
+
+Exact source blobs, reproducible controls, bounded populations and review states
+are retained in the private evidence packet `DEX-bounded-clause-evidence-afe381d9.zip`
+(SHA-256 `647eac31040448cc31f9ed9a158f8e83cf853f016b250406717fc309a7b07cac`).
+The later literal-parser and first-party scope counts above refine that packet's
+original bounds. These are advisory non-equivalence leads, not intentional-
+redundancy reviews or authorization to consolidate or retire. Reassess when
+source/contract/test inputs change; historical reviews and native evidence remain
+separate.
