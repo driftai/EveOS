@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { API_CORE_SCRIPT_PATHS } = require('./helpers/api-core-fixture.cjs');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 
@@ -67,12 +68,7 @@ function loadScript(relPath) {
     vm.runInContext(code, vmContext, { filename: relPath });
 }
 
-[
-    'js/modules/features/api-search/api-core.shared.js',
-    'js/modules/features/api-search/api-core.fetch.js',
-    'js/modules/features/api-search/api-core.wikimedia.js',
-    'js/modules/features/api-search/api-core.js'
-].forEach(loadScript);
+API_CORE_SCRIPT_PATHS.forEach(loadScript);
 
 (async () => {
     const Core = context.window.EveOS.API.Core;
