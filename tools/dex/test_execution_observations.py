@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 import execution_observations as eo
@@ -24,6 +24,31 @@ class ExecutionObservations(unittest.TestCase):
         from freshness import Snapshot
         code, py, js = eo.run(root, [sys.executable, 'check.py'])
         return code, eo.merge(root, Snapshot(root, 'HEAD'), None, py, js, 'check.py')
+
+    @unittest.skipUnless(shutil.which('node') and shutil.which('npm'), 'Node/npm required')
+    def test_npm_observation_collects_node_file_url_with_spaces(self):
+        with tempfile.TemporaryDirectory(prefix='DEX observation ') as folder:
+            root = Path(folder).resolve()
+            (root / 'package.json').write_text(json.dumps({'scripts': {'probe': 'node "probe space.cjs"'}}))
+            (root / 'probe space.cjs').write_text('console.log("probe")\n')
+            code, _, js = eo.run(str(root), ['npm', 'run', '--silent', 'probe'])
+            self.assertEqual(code, 0)
+            self.assertIn('probe space.cjs', js)
+            self.assertTrue(any(count for _, _, count in js['probe space.cjs']))
+
+    def test_crlf_checkout_keeps_python_observation_on_committed_blob(self):
+        root = self.repo()
+        git(root, 'config', 'core.autocrlf', 'false')
+        path = Path(root) / 'lib.py'
+        source = path.read_bytes().replace(b'\r\n', b'\n')
+        path.write_bytes(source)
+        git(root, 'add', 'lib.py')
+        git(root, 'commit', '--allow-empty', '-qm', 'LF source')
+        path.write_bytes(source.replace(b'\n', b'\r\n'))
+        code, _ = self.observe(root)
+        self.assertEqual(code, 3)
+        oid = git(root, 'rev-parse', 'HEAD:lib.py').decode().strip()
+        self.assertIn(oid, eo.load(root)['blobs'])
 
     def test_innermost_range_decides_execution(self):
         spans = [(0, 100, 1), (40, 60, 0)]

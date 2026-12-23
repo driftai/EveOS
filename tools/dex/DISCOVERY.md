@@ -229,7 +229,10 @@ Node, Python and the lockfile) is kept in `data/runtime/dex-observations/footpri
 result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`); otherwise the whole
 script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
 Failures never carry. Carried passes never expire: `DEX_FULL=1` is the deliberate full recheck and
-refreshes every footprint. Files outside the repository and network services are not in a footprint.
+refreshes every footprint. Empty footprints never carry; observed outside network access forces reruns.
+On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.
+The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CRLF source mapping.
+Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash

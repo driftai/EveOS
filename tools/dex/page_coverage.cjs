@@ -6,7 +6,7 @@ if (OUT) {
   const start = (page) => { if (pages.has(page) || !page.coverage) return; pages.add(page);
     page.__cov = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {}); };
   const toFile = (url) => { try { const u = new URL(url);
-      if (u.protocol === 'file:') return decodeURIComponent(u.pathname);
+      if (u.protocol === 'file:') return require('url').fileURLToPath(u);
       if (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) return path.join(ROOT, decodeURIComponent(u.pathname));
     } catch (_) {} return null; };
   const flush = async (page) => { if (!pages.has(page)) return; pages.delete(page);

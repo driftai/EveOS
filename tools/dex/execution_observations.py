@@ -11,6 +11,8 @@ drops out by itself when its file changes: only changed cells need observing aga
 """
 import glob, hashlib, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 COMMAND = 'observe'
 SCHEMA = 'eveos.dex.execution-observations.v1'
@@ -18,7 +20,7 @@ STORE = Path('data/runtime/dex-observations/store.json')
 HERE = Path(__file__).resolve().parent
 COMPOUND = {'If', 'For', 'AsyncFor', 'While', 'With', 'AsyncWith', 'Try', 'TryStar', 'FunctionDef',
             'AsyncFunctionDef', 'ClassDef', 'Match'}
-SITECUSTOMIZE = '''import atexit, json, os, sys
+SITECUSTOMIZE = '''import atexit, json, os, shlex, sys
 _root = os.environ['DEX_OBSERVE_ROOT']; _seen = {}; _reads = set()
 def _note(path, kind=''):
     full = os.path.abspath(path)
@@ -34,8 +36,9 @@ def _audit(event, args):
         elif event == 'glob.glob' and isinstance(args[0], str):
             _note(os.path.dirname(args[0].split('*')[0]) or '.', 'dir:')
         elif event == 'subprocess.Popen':
-            words = [str(args[0])] + [str(a) for a in (args[1] if isinstance(args[1], (list, tuple)) else [args[1]])]
-            if any(os.path.basename(w).split('.')[0] == 'git' for w in words[:2]):
+            argv = args[1] if isinstance(args[1], (list, tuple)) else shlex.split(str(args[1]), posix=os.name != 'nt')
+            words = [str(args[0]), *map(str, argv[:1])]
+            if any(os.path.basename(w.strip(chr(34))).lower().split('.')[0] == 'git' for w in words):
                 _reads.add('git:')
         elif event == 'socket.connect' and isinstance(args[1], tuple) and isinstance(args[1][0], str):
             if not (args[1][0] in ('localhost', '::1', '0.0.0.0') or args[1][0].startswith('127.')):
@@ -61,7 +64,7 @@ if hasattr(sys, 'monitoring'):
         _m.use_tool_id(3, 'dex-observe')
         def _line(code, n):
             if code.co_filename.startswith(_root):
-                _seen.setdefault(code.co_filename[len(_root) + 1:], set()).add(n)
+                _seen.setdefault(code.co_filename[len(_root) + 1:].replace(os.sep, '/'), set()).add(n)
             return _m.DISABLE
         _m.register_callback(3, _m.events.LINE, _line); _m.set_events(3, _m.events.LINE)
         @atexit.register
@@ -112,10 +115,16 @@ def js_ranges(root, folders):
         for name in [folder] if str(folder).endswith('.json') else glob.glob(os.path.join(folder, '*.json')):
             for script in json.loads(Path(name).read_text()).get('result', []):
                 url = script.get('url') or ''
-                url = url[7:] if url.startswith('file://') else url
-                if not url.startswith(root + '/'):
+                if url.startswith('file://'):
+                    parts = urlsplit(url)
+                    if parts.netloc not in ('', 'localhost'):
+                        continue
+                    url = url2pathname(parts.path)
+                try:
+                    path = Path(url).relative_to(root).as_posix()
+                except ValueError:
                     continue
-                spans = ranges.setdefault(url[len(root) + 1:], [])
+                spans = ranges.setdefault(path, [])
                 for fn in script['functions']:
                     spans.extend((r['startOffset'], r['endOffset'], r['count']) for r in fn['ranges'])
     return ranges
@@ -147,7 +156,19 @@ def merge(root, snap, parser, py, js, command):
             raw = (Path(root) / path).read_bytes()
         except OSError:
             return False
-        return hashlib.sha1(b'blob %d\0' % len(raw) + raw).hexdigest() == snap.by_path[path].oid
+        def matches(data):
+            return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() == snap.by_path[path].oid
+        if matches(raw):
+            return True
+        normalized = raw.replace(b'\r\n', b'\n')
+        if not matches(normalized):
+            return False
+        if path in js:
+            from runtime_statement_evidence import convert_ranges
+            translated = convert_ranges([(count, start, end) for start, end, count in js[path]],
+                                        raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
+            js[path] = [(start, end, count) for count, start, end in translated]
+        return True
     # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
     store = load(root)
@@ -177,7 +198,8 @@ def observation_env(root):
     for folder in ('py', 'v8', 'page', 'reads'):
         (work / folder).mkdir()
     (work / 'sitecustomize.py').write_text(SITECUSTOMIZE)
-    return work, dict(DEX_OBSERVE_ROOT=root, DEX_OBSERVE_PY=str(work / 'py'), NODE_V8_COVERAGE=str(work / 'v8'),
+    # npm's own optional update check is not a dependency of the test it launches.
+    return work, dict(npm_config_update_notifier='false', DEX_OBSERVE_ROOT=root, DEX_OBSERVE_PY=str(work / 'py'), NODE_V8_COVERAGE=str(work / 'v8'),
                       DEX_PAGE_COVERAGE=str(work / 'page'), DEX_PAGE_ROOT=root, DEX_OBSERVE_READS=str(work / 'reads'),
                       PYTHONPATH=os.pathsep.join(filter(None, [str(work), os.environ.get('PYTHONPATH')])),
                       NODE_OPTIONS=' '.join(filter(None, [os.environ.get('NODE_OPTIONS'),
@@ -206,7 +228,8 @@ def run(root, argv, carry_cases=()):
     (work / 'cases').mkdir()
     (work / 'cases' / 'carry.json').write_text(json.dumps(sorted(carry_cases)))
     extra.update(DEX_CASE_STATE=str(work / 'cases'), DEX_CASE_MODULE=str(HERE / 'case_reuse.py'))
-    code = subprocess.run(argv, cwd=root, env=dict(os.environ, **extra)).returncode
+    command = ['npm.cmd', *argv[1:]] if os.name == 'nt' and argv[0] == 'npm' else argv
+    code = subprocess.run(command, cwd=root, env=dict(os.environ, **extra)).returncode
     py, js, run.reads = collect(root, work)
     run.cases, run.case_counts = {}, dict(carried=0, ran=0)
     for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
@@ -263,6 +286,9 @@ def cli(args):
             weights.setdefault(path, 1)
         check_reuse.record(root, args.argv, code, weights, seconds=seconds)
         if run.cases:
+            # Directory scans, Git listings and network activity may occur outside a case hook.
+            shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
+            shared['reads'] += [p for p in run.reads if p == 'git:' or p.startswith(('dir:', 'net:'))]
             check_reuse.record_cases(root, args.argv, dict(run.cases))
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:

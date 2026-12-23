@@ -9,11 +9,12 @@ same. Failures never carry. Carried passes never expire; DEX_FULL=1 runs everyth
 recheck and refreshes every footprint. Files outside the repository and network services are not
 part of a footprint, so a check that depends on them should run with DEX_FULL=1.
 """
-import hashlib, json, os, platform, subprocess, sys, time
+import hashlib, json, os, platform, subprocess, sys, threading, time
 from pathlib import Path
 
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
+_WRITE_LOCK = threading.Lock()
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
 PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVEOS_DEX_CAPTURE_DIR',
@@ -60,7 +61,7 @@ def relevant(path):
 
 def scripts(root, argv):
     """Bodies of the npm scripts the command reaches, so editing another script reruns nothing."""
-    if len(argv) < 3 or argv[0] != 'npm' or argv[1] != 'run':
+    if len(argv) < 3 or argv[0] not in ('npm', 'npm.cmd') or argv[1] != 'run':
         return None
     names = [a for a in argv[2:] if not a.startswith('-')][:1]
     try:
@@ -78,13 +79,14 @@ def touches_dex(paths):
     return any(p.startswith('tools/dex/') for p in paths)
 
 
-def context(root, argv, dex=False):
+def context(root, argv, dex=False, case=False):
     node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
     found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
                  lock=blob(root, 'package-lock.json'), argv=argv, env=env)
-    if dex:
-        found['observer'] = {p: blob(root, p) for p in OBSERVER}
+    if dex or case or os.name == 'nt':
+        found['observer'] = {p: blob(root, p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
+                                                        'tools/dex/check_reuse.py')}
     return found
 
 
@@ -104,6 +106,8 @@ def decide(root, argv):
     if not entry:
         return False, 0.0, ['no earlier run']
     weights = entry['files']
+    if not weights:
+        return False, 0.0, ['no observed inputs']
     changed = sorted(p for p, row in weights.items() if blob(root, p) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
@@ -143,29 +147,35 @@ def record(root, argv, code, weights, **extra):
     """Store the footprint from what this run executed and read; weights = {path: hit count}."""
     files = {p: dict(blob=b, weight=max(1, w)) for p, w in sorted(weights.items())
              if relevant(p) and (b := blob(root, p))}
-    store = load(root)
-    store['checks'][' '.join(argv)] = dict(exit=code, at=int(time.time()), files=files,
-                                           context=context(root, argv, touches_dex(files)),
-                                           **extra)
-    target = Path(root) / STORE
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix('.tmp')
-    tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
-    os.replace(tmp, target)
+    row = dict(exit=code, at=int(time.time()), files=files,
+               context=context(root, argv, touches_dex(files)), **extra)
+    update_checks(root, {' '.join(argv): row})
     return len(files)
+
+
+def update_checks(root, rows):
+    # Verify gates finish on worker threads; merge and replace as one transaction.
+    with _WRITE_LOCK:
+        store = load(root)
+        store['checks'].update(rows)
+        target = Path(root) / STORE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix('.tmp')
+        tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
+        os.replace(tmp, target)
 
 
 def case_carry(root, argv):
     """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
     prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
-    plain, dex = context(root, argv), context(root, argv, True)
+    plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for key, entry in load(root)['checks'].items():
         if not key.startswith(prefix) or entry['exit'] != 0:
             continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
             continue
         files = entry['files']
-        if any(p.startswith('net:') for p in files):
+        if not files or any(p.startswith('net:') for p in files):
             continue
         if all(cache.setdefault(p, blob(root, p)) == row['blob'] for p, row in files.items()):
             carried.append(key[len(prefix):])
@@ -184,20 +194,16 @@ def record_cases(root, argv, rows):
     # imported module belongs to the cases that call into it, or to all when none does (constants).
     shared = (set(session.get('files', [])) | set(session.get('reads', []))
               | (set(session.get('imports', [])) - entered))
-    store, cache = load(root), {}
-    plain, dex = context(root, argv), context(root, argv, True)
+    updates, cache = {}, {}
+    plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     for case, row in rows.items():
         paths = shared | set(row['files']) | set(row['reads']) | fixtures.get(case.rsplit('.', 1)[0], set())
         files = {p: dict(blob=b, weight=1) for p in sorted(paths)
                  if relevant(p) and (b := cache.setdefault(p, blob(root, p)))}
-        store['checks'][' '.join(argv) + ' :: ' + case] = dict(
+        updates[' '.join(argv) + ' :: ' + case] = dict(
             exit=0 if row.get('outcome') == 'pass' else 1, at=int(time.time()),
             context=dex if touches_dex(files) else plain, files=files)
-    target = Path(root) / STORE
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix('.tmp')
-    tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
-    os.replace(tmp, target)
+    update_checks(root, updates)
     return len(rows)
 
 

@@ -29,6 +29,25 @@ class CheckReuse(unittest.TestCase):
                              env=dict(os.environ, **env))
         return run.returncode, run.stdout
 
+    def test_parallel_verify_writes_keep_every_footprint(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import check_reuse
+        root = self.repo()
+        def record(i):
+            return check_reuse.record(root, ['node', f'gate{i}'], 0, {'fixture.txt': 1})
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            self.assertEqual(list(workers.map(record, range(12))), [1] * 12)
+        self.assertEqual(len(check_reuse.load(root)['checks']), 12)
+
+    def test_empty_footprint_never_carries(self):
+        import check_reuse
+        root = self.repo()
+        argv = ['node', 'check.js']
+        check_reuse.record(root, argv, 0, {})
+        check_reuse.record_cases(root, argv, {'node:check.js': {'files': [], 'reads': [], 'outcome': 'pass'}})
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+
     def test_unchanged_pass_carries_and_changed_input_reruns(self):
         root = self.repo()
         code, out = self.run_check(root)
@@ -161,7 +180,8 @@ class CheckReuse(unittest.TestCase):
         self.assertFalse(check_reuse.relevant('tools/dex/case_reuse.py'))
         here = str(Path(__file__).resolve().parents[2])
         self.assertIn('observer', check_reuse.context(here, ['true'], dex=True), 'DEX checks depend on the observer')
-        self.assertNotIn('observer', check_reuse.context(here, ['true']))
+        self.assertEqual('observer' in check_reuse.context(here, ['true']), os.name == 'nt')
+        self.assertIn('observer', check_reuse.context(here, ['true'], case=True))
         self.assertTrue(check_reuse.relevant('tests/fixtures/songs.json'))
 
     def test_failures_never_carry_and_full_reruns(self):
