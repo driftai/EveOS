@@ -291,3 +291,23 @@ a new witness after publication sees other.py. Exact command/argv binding
 and existing generation invalidation checks remain independent. The native
 verify cache adapter similarly carries one previously loaded prior row
 through decision and reporting, avoiding a redundant full-cache read.
+
+
+## 2026-12-23 exceptional invalidation persistence control
+
+At `e6aa8a60`, an injected cache-read PermissionError caused strict
+authoritative invalidation to refuse persistence, but the old pass became
+reusable after read recovery. A command-hash safety marker now records only
+the exceptional pending negative fact, without storing the raw command.
+Suite and case reuse are withheld while pending; the next locked writer
+advances that command's generation and removes only the marker events it
+successfully published. Unrelated valid receipts may still carry.
+
+Disposable controls exercised the original unavailable-read failure,
+an absent-suite tombstone, writer process termination before and after
+atomic publication, delayed marker cleanup, a concurrent new marker,
+unreadable marker directory and a total cache/marker write failure. The
+last case has only current-process nonreuse and an explicit fresh-run
+requirement after recovery; no durable restart assurance is claimed.
+This uses the existing authoritative footprint and shared OS lock, with
+no new qualification gate or evidence registry.

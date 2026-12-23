@@ -28,6 +28,15 @@ def worker(root, role):
             (root / 'held').touch()
             time.sleep(30)
         return
+    if role in ('crash-before', 'crash-after'):
+        original_write = store.write
+        def interrupted(target, data):
+            if role == 'crash-after':
+                original_write(target, data)
+            os._exit(18 if role == 'crash-after' else 17)
+        store.write = interrupted
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        return
     original = store.load
     if role == 'b':
         wait_for(root / 'a-ready')
@@ -107,6 +116,127 @@ class FootprintTransactions(unittest.TestCase):
         child.communicate(timeout=10)
         check_reuse.update_checks(root, {'new': dict(exit=0)})
         self.assertEqual(set(check_reuse.load(root)['checks']), {'old', 'new'})
+
+    def poison(self, root, argv):
+        target = root / store.STORE
+        original = Path.read_text
+        def unavailable(path, *args, **kwargs):
+            if path == target:
+                raise PermissionError('injected read failure')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'read_text', unavailable):
+            with self.assertRaises(store.DeferredInvalidation):
+                check_reuse.mark_unstable(root, argv, 1)
+        return target
+
+    def test_deferred_marker_suppresses_suite_cases_and_stale_publication(self):
+        root = self.repo()
+        argv, unrelated = ['node', 'old.js'], ['node', 'other.js']
+        weights = {'fixture.txt': 1}
+        a = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, a))
+        self.assertEqual(check_reuse.record_cases(root, argv,
+            {'case': dict(files=['fixture.txt'], reads=[], outcome='pass')}, source_stable=True, witness=a), 1)
+        check_reuse.record(root, unrelated, 0, weights, source_stable=True)
+        late = check_reuse.ignored_witness(root, argv)
+        self.assertEqual(check_reuse.case_carry(root, argv, witness=late), ['case'])
+        target = self.poison(root, argv)
+        digest, path = store.pending_markers(target)[0]
+        self.assertEqual(digest, store.command_digest(' '.join(argv)))
+        self.assertEqual(path.read_bytes(), b'')
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertEqual(check_reuse.case_carry(root, argv, witness=late), [])
+        self.assertTrue(check_reuse.decide(root, unrelated)[0])
+        self.assertFalse(check_reuse.record_observed(root, argv, 0, weights, late))
+        self.assertEqual(store.pending_markers(target), [])
+        self.assertFalse(check_reuse.entry(root, argv)['sourceStable'])
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, check_reuse.ignored_witness(root, argv)))
+        self.assertTrue(check_reuse.decide(root, argv)[0])
+
+    def test_marker_survives_writer_process_crash_before_and_after_write(self):
+        root = self.repo()
+        argv = ['node', 'old.js']
+        check_reuse.record(root, argv, 0, {'fixture.txt': 1}, source_stable=True)
+        target = self.poison(root, argv)
+        marker = store.pending_markers(target)[0][1]
+        for role, exit_code in [('crash-before',17), ('crash-after',18)]:
+            child = self.launch(root, role)
+            child.communicate(timeout=10)
+            self.assertEqual(child.returncode, exit_code)
+            self.assertTrue(marker.exists())
+            self.assertFalse(check_reuse.decide(root, argv)[0])
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertFalse(marker.exists())
+        self.assertFalse(check_reuse.entry(root, argv)['sourceStable'])
+
+    def test_concurrent_marker_survives_cleanup_and_unreadable_directory_fails_closed(self):
+        root = self.repo()
+        argv, unrelated = ['node', 'old.js'], ['node', 'unrelated.js']
+        for cmd in (argv, unrelated):
+            check_reuse.record(root, cmd, 0, {'fixture.txt': 1}, source_stable=True)
+        target = self.poison(root, argv)
+        first = store.pending_markers(target)[0][1]
+        original = store.write
+        def concurrent_marker(target, data):
+            with self.assertRaises(store.DeferredInvalidation):
+                store.defer_invalidation(root, ' '.join(argv), PermissionError('injected'))
+            original(target, data)
+        with patch.object(store, 'write', concurrent_marker):
+            check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertFalse(first.exists())
+        markers = store.pending_markers(target)
+        self.assertEqual(len(markers), 1)
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertTrue(check_reuse.decide(root, unrelated)[0])
+        with patch.object(store, 'pending_markers', side_effect=PermissionError('unavailable')):
+            self.assertFalse(check_reuse.decide(root, unrelated)[0])
+            self.assertEqual(check_reuse.case_carry(root, unrelated), [])
+        original_unlink = Path.unlink
+        def denied_cleanup(path, *args, **kwargs):
+            if path == markers[0][1]:
+                raise PermissionError('cleanup delayed')
+            return original_unlink(path, *args, **kwargs)
+        with patch.object(Path, 'unlink', denied_cleanup):
+            check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertTrue(markers[0][1].exists())
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertEqual(store.pending_markers(target), [])
+
+    def test_missing_suite_marker_is_not_consumed_by_unrelated_writer(self):
+        root = self.repo()
+        argv = ['node', 'absent.js']
+        other = ['node', 'other.js']
+        weights = {'fixture.txt': 1}
+        check_reuse.record(root, other, 0, weights, source_stable=True)
+        target = self.poison(root, argv)
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertEqual(len(store.pending_markers(target)), 1)
+        self.assertFalse(check_reuse.record_observed(root, argv, 0, weights, check_reuse.ignored_witness(root, argv)))
+        self.assertEqual(store.pending_markers(target), [])
+        self.assertFalse(check_reuse.entry(root, argv)['sourceStable'])
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, check_reuse.ignored_witness(root, argv)))
+
+    def test_complete_persistence_failure_blocks_current_process_explicitly(self):
+        root = self.repo()
+        argv, unrelated = ['node', 'old.js'], ['node', 'other.js']
+        for cmd in (argv, unrelated):
+            check_reuse.record(root, cmd, 0, {'fixture.txt': 1}, source_stable=True)
+        target = root / store.STORE
+        original_open = os.open
+        def deny_marker(path, *args, **kwargs):
+            if Path(path).parent == store.marker_directory(target):
+                raise PermissionError('marker write unavailable')
+            return original_open(path, *args, **kwargs)
+        with patch.object(store, 'write', side_effect=PermissionError('cache write unavailable')), patch.object(os, 'open', deny_marker):
+            with self.assertRaisesRegex(store.InvalidationPersistenceUnavailable, 'fresh qualification required'):
+                check_reuse.mark_unstable(root, argv, 1)
+        self.assertFalse(check_reuse.decide(root, argv)[0])
+        self.assertTrue(check_reuse.decide(root, unrelated)[0])
+        self.assertEqual(store.pending_markers(target), [])
+        check_reuse.update_checks(root, {'unrelated': dict(exit=0)})
+        self.assertFalse(check_reuse.entry(root, argv)['sourceStable'])
 
     def test_unavailable_authoritative_cache_cannot_be_clobbered(self):
         root = self.repo()
@@ -244,7 +374,7 @@ class FootprintTransactions(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[2] in ('a', 'b', 'hold'):
+    if len(sys.argv) == 3 and sys.argv[2] in ('a', 'b', 'hold', 'crash-before', 'crash-after'):
         worker(sys.argv[1], sys.argv[2])
     else:
         unittest.main()

@@ -13,7 +13,8 @@ DEX_FULL=1; the footprint cannot establish their stability.
 import hashlib, json, os, platform, subprocess, sys, time
 from pathlib import Path
 
-from check_reuse_store import STORE, SCHEMA, load, update_checks, mark_unstable, new_generation, row_generation
+from check_reuse_store import (STORE, SCHEMA, load, update_checks, mark_unstable, new_generation,
+                               row_generation, poisoned, invalidation_diagnostic)
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
 MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailable evidence.
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
@@ -221,6 +222,8 @@ _UNREAD = object()
 
 def decide(root, argv, *, prior=_UNREAD):
     """(carry, unchanged share, changed paths) for one authoritative footprint snapshot."""
+    if poisoned(root, ' '.join(argv)):
+        return False, 0.0, ['pending or unavailable cache invalidation']
     entry = load(root)['checks'].get(' '.join(argv)) if prior is _UNREAD else prior
     if not entry:
         return False, 0.0, ['no earlier run']
@@ -314,6 +317,8 @@ def case_carry(root, argv, *, witness=None):
     """Case ids whose last pass footprint still matches, using one starting snapshot."""
     command = ' '.join(argv)
     prefix, cache, carried = command + ' :: ', {}, []
+    if poisoned(root, command):
+        return []
     if isinstance(witness, InputWitness):
         if witness.command != command or witness.argv != tuple(argv) or not witness.cases:
             return []

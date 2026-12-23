@@ -312,7 +312,7 @@ def cli(args):
         try:
             check_reuse.mark_unstable(root, args.argv, code)
         except Exception as error:
-            print(f'DEX_OBSERVE could not invalidate prior footprint: {type(error).__name__}', file=sys.stderr)
+            print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
         print(f'DEX_OBSERVE exit={code} not recorded: source changed or witness unavailable')
         sys.exit(code)
     try:
@@ -335,11 +335,11 @@ def cli(args):
                 print('DEX_CASES evidence not retained: suite generation changed')
             print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
     except Exception as error:
-        print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
+        print(f'DEX_OBSERVE footprint not recorded: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
         try:
             check_reuse.mark_unstable(root, args.argv, code)
-        except Exception:
-            pass
+        except Exception as invalidation_error:
+            print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(invalidation_error)}', file=sys.stderr)
         sys.exit(code)
     try:  # Recording is advisory: it never changes the check's outcome.
         configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(

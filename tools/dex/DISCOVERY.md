@@ -317,7 +317,14 @@ rather than erasing authoritative state. Execution itself holds no write lock.
 An input witness also records the starting suite generation; a delayed pass
 cannot overwrite newer evidence, and stale individual case publication is
 refused after the suite generation advances. Failed or unsealed runs
-conservatively invalidate current evidence. Existing generation-less receipts
+conservatively invalidate current evidence. If authoritative invalidation
+cannot be saved, an exceptional empty command-hash marker blocks suite and
+case carry until a locked writer commits the invalidation and consumes that
+specific marker. Concurrent markers are never removed by earlier cleanup.
+Unreadable marker state withholds reuse. If both authoritative write and
+marker creation fail, this process withholds affected reuse and reports that
+fresh qualification is required after storage recovery; durable restart
+safety cannot then be established. Existing generation-less receipts
 refresh once; a removed or invalidated suite retains its generation tombstone.
 The starting input witness retains only matching case rows, bound to exact
 argv, so selecting carried cases and attributing their dependencies use the

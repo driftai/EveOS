@@ -48,7 +48,7 @@ def run(runner, spec, evidence, **options):
                 try:
                     check_reuse.mark_unstable(root, argv, code)
                 except Exception as error:
-                    result['cacheDecision'] += f'; prior cache invalidation failed ({type(error).__name__})'
+                    result['cacheDecision'] += f'; prior cache invalidation failed ({check_reuse.invalidation_diagnostic(error)})'
                 return result
             py, js, read = observe.collect(root, work)
             if not check_reuse.record_observed(root, argv, code, observe.footprint_weights(py, js, read),
@@ -56,11 +56,11 @@ def run(runner, spec, evidence, **options):
                 result['cacheDecision'] = 'DEX input witness or cache generation changed; candidate footprint only or superseded'
                 return result
     except Exception as error:
-        result['cacheDecision'] = f'DEX footprint not recorded ({type(error).__name__})'
+        result['cacheDecision'] = f'DEX footprint not recorded ({check_reuse.invalidation_diagnostic(error)})'
         try:
             check_reuse.mark_unstable(root, argv, result.get('exitCode', 1))
-        except Exception:
-            pass
+        except Exception as invalidation_error:
+            result['cacheDecision'] += f'; {check_reuse.invalidation_diagnostic(invalidation_error)}'
         return result
     finally:
         shutil.rmtree(work, ignore_errors=True)
