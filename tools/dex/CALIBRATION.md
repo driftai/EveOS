@@ -422,3 +422,22 @@ Its actual owner lightpanda_upgrade.py assembles a repository-rooted path and
 passes it in the written subprocess command. The new advisory path lead
 identifies the owner without assuming general execution, transitive impact
 or new native gate inputs. No full-clause verdict or protected change.
+
+
+## 2026-12-23 control-service contract and test-preview calibration
+
+At `69bb0327`, Local MoE and Nexus Browser controls have 11 overlapping
+windows; process-command lookup and PID writing have identical ASTs.
+Two isolated PID writes per owner, five valid/invalid reads, mocked Windows
+query/failure/invalid PID, and mocked POSIX decoding agreed. No actual
+process was queried or controlled. Synthetic ownership controls differed:
+Local MoE requires a rooted service marker; Nexus accepts a relative
+supervisor only with matching listener ancestry and rooted child marker.
+Foreign ownership controls rejected. Preserve these distinct guards.
+
+The focused Nexus lifecycle smoke is invoked by the written registered
+integration wrapper, but its direct import was hidden from the three-item
+lead preview by four direct registrations. The bounded preview now includes
+the indirect test while preserving first direct registration, all five
+candidate counts and explicit written-reference-only status. No test or
+product control behavior changed.

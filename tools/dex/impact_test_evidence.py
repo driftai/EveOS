@@ -40,7 +40,15 @@ def describe_candidate_tests(view, tests, limit):
     incoming = (edge for path in tests for edge in view.incoming[view.paths[path]])
     references = registered_test_references(incoming, view.rows, tests,
                                             lambda path: view.scripts(path, limit))
-    ordered = sorted(tests, key=lambda p: (not view.scripts(p, 1), not references.get(p), p))[:limit]
+    direct = {p: bool(view.scripts(p, 1)) for p in tests}
+    ordered = sorted(tests, key=lambda p: (not direct[p], not references.get(p), p))
+    # Keep one indirect registered-runner lead visible when direct registrations
+    # would consume the entire bounded preview. It remains a written reference.
+    linked = next((p for p in ordered if not direct[p] and references.get(p)), None)
+    if limit > 1 and linked is not None and linked not in ordered[:limit]:
+        ordered.remove(linked)
+        ordered.insert(1, linked)
+    ordered = ordered[:limit]
     return [dict(path=p, relationships=sorted(tests[p]), **view.scripts_for(p, limit),
                  registeredTestReferences=references.get(p, [])[:limit]) for p in ordered]
 
