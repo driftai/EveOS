@@ -14,7 +14,7 @@ from pathlib import Path
 
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
-_WRITE_LOCK = threading.Lock()
+_WRITE_LOCK = threading.RLock()
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
 PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVEOS_DEX_CAPTURE_DIR',
@@ -91,13 +91,15 @@ def context(root, argv, dex=False, case=False):
 
 
 def load(root):
-    try:
-        data = json.loads((Path(root) / STORE).read_text(encoding='utf-8'))
-        if data.get('schema') == SCHEMA:
-            return data
-    except (OSError, ValueError):
-        pass
-    return dict(schema=SCHEMA, checks={})
+    # A concurrent Windows reader can deny the atomic replacement of this file.
+    with _WRITE_LOCK:
+        try:
+            data = json.loads((Path(root) / STORE).read_text(encoding='utf-8'))
+            if data.get('schema') == SCHEMA:
+                return data
+        except (OSError, ValueError):
+            pass
+        return dict(schema=SCHEMA, checks={})
 
 
 def decide(root, argv):
@@ -162,7 +164,15 @@ def update_checks(root, rows):
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix('.tmp')
         tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
-        os.replace(tmp, target)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, target)
+                break
+            except PermissionError as error:
+                # Windows can briefly deny replace while another reader or scanner has it open.
+                if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
 
 def cached_blob(root, path, cache):

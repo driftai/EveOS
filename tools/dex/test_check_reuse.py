@@ -43,6 +43,24 @@ class CheckReuse(unittest.TestCase):
             self.assertEqual(len(check_reuse.case_carry(root, argv)), 8)
             self.assertEqual(sum(call.args[1] == 'fixture.txt' for call in hashes.call_args_list), 1)
 
+    def test_transient_windows_replace_denial_keeps_the_footprint(self):
+        from unittest.mock import patch
+        import check_reuse
+        root = self.repo()
+        replace = check_reuse.os.replace
+        error = PermissionError('sharing violation')
+        error.winerror = 5
+        with patch.object(check_reuse.os, 'replace', side_effect=[error, None]) as retry:
+            # Call the real replacement on the second attempt without losing the first update.
+            def replace_after_denial(src, dst):
+                if retry.call_count == 1:
+                    raise error
+                replace(src, dst)
+            retry.side_effect = replace_after_denial
+            check_reuse.record(root, ['node', 'gate'], 0, {'fixture.txt': 1})
+            self.assertEqual(retry.call_count, 2)
+        self.assertIn('node gate', check_reuse.load(root)['checks'])
+
     def test_parallel_verify_writes_keep_every_footprint(self):
         from concurrent.futures import ThreadPoolExecutor
         import check_reuse
