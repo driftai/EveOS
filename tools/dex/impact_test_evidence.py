@@ -45,12 +45,35 @@ def describe_candidate_tests(view, tests, limit):
                  registeredTestReferences=references.get(p, [])[:limit]) for p in ordered]
 
 
+def native_test_candidates(repo, by_path, subjects):
+    """Discovered test paths are not native affected-selection triggers or execution. """
+    from types import SimpleNamespace
+    from analyzer_lanes import NATIVE_DISCOVERY_SOURCES, native_unittest_discovery
+
+    tests = {p for p in subjects if p.endswith('.py') and by_path[p]['category'] == 'test-candidate'}
+    if not tests:
+        return {}
+    texts = {}
+    for path in NATIVE_DISCOVERY_SOURCES:
+        raw = committed_text(repo, by_path.get(path))
+        if raw is None:
+            return {}
+        try:
+            texts[path] = raw.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return {}
+    routes = native_unittest_discovery(SimpleNamespace(text=texts, by_path=by_path))
+    return {p: routes[p] for p in tests & routes.keys()}
+
+
 def test_discovery(repo, commit, graph, paths):
     nodes = {node['id']: node for node in graph['nodes']}
     by_path = {node['path']: dict(node, revision=node['oid']) for node in nodes.values()}
     subjects = paths & by_path.keys()
     matches = defaultdict(list)
     capture_fixtures = []
+    for path, route in sorted(native_test_candidates(repo, by_path, subjects).items()):
+        matches[path].append(dict(basis='NATIVE_DISCOVERY_CANDIDATE', subjects=[path], route=route))
     for edge in graph['edges']:
         subject, target = nodes[edge['target']], nodes[edge['source']]
         if (subject['path'] in subjects and target['category'] == 'test-candidate'

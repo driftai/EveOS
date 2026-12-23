@@ -50,7 +50,9 @@ The existing named `dex-contracts` command is recognized as a native
 discovery candidate only when its committed selector, runner invocation,
 root working directory and literal default-top-level unittest arguments resolve.
 A `native-discover:dex-contracts:<directory>:<pattern>` hint does not imply
-that changing a discovered module selects that gate. Unsupported dynamic
+that changing a discovered module selects that gate. For a changed test file,
+`impact` also displays this as a separate discovery-only test lead, never as
+a native required gate. Unsupported dynamic
 arguments or a changed command chain remain unknown.
 Freshness exposes the same `evidence.testRunner` state for test cells. An
 unverified or documented manual lane is labeled separately from a confirmed

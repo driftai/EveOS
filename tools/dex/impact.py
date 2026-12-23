@@ -164,6 +164,9 @@ def render_test_discovery(discovery, title):
                         for item in row['evidence']})
         scripts = ', '.join(row['registeredScripts']) or 'no direct npm registration found'
         print(f"  Test lead: {row['path']} | {scripts} | {', '.join(basis)}")
+        for hint in row['evidence']:
+            if hint['basis'] == 'NATIVE_DISCOVERY_CANDIDATE':
+                print(f"    {hint['route']} (discovery only; affected gate selection not established)")
         for reference in row['registeredTestReferences'][:2]:
             lanes = ', '.join(reference['registeredScripts'])
             print(f"    Mentioned by registered test: {reference['path']} | {lanes} (invocation unverified)")

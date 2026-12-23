@@ -25,6 +25,8 @@ PYTEST_DIR = re.compile(
 DYNAMIC_RUNNER = re.compile(r'readdir|globSync|glob\(|os\.listdir|\.iterdir\(|\.glob\(')
 PLAYWRIGHT_DIR = re.compile(r'''testDir\s*:\s*['"]([^'"]+)['"]''')
 LIMIT = 8
+NATIVE_DISCOVERY_SOURCES = tuple('tools/qualification/' + name + '.py' for name in (
+    'eveos_named_unittest', 'eveos_timed_qualification_execution', 'eveos_affected_selection'))
 
 
 def glob_regex(pattern):
@@ -78,8 +80,7 @@ def native_unittest_discovery(snap):
     dynamic command chain remains unknown; this never establishes an affected trigger.
     """
     try:
-        runner, execution, selector = (ast.parse(snap.text['tools/qualification/' + name + '.py'])
-            for name in ('eveos_named_unittest', 'eveos_timed_qualification_execution', 'eveos_affected_selection'))
+        runner, execution, selector = (ast.parse(snap.text[path]) for path in NATIVE_DISCOVERY_SOURCES)
     except (KeyError, SyntaxError, ValueError, RecursionError):
         return {}
     def binding(tree, name):

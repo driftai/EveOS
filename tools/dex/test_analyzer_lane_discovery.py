@@ -36,6 +36,13 @@ class LaneDiscovery(unittest.TestCase):
         snap = SimpleNamespace(by_path=texts, text=texts, classes=classes)
         expected = {'tools/dex/test_live.py', 'tools/dex/test_extra.py', 'tools/dex/pkg/test_nested.py'}
         self.assertEqual(set(native_unittest_discovery(snap)), expected)
+        from impact_test_evidence import native_test_candidates
+        from unittest.mock import patch
+        by_path = {p: dict(path=p, category=classes[p][1]) for p in texts}
+        with patch('impact_test_evidence.committed_text',
+                   side_effect=lambda _, node: texts[node['path']].encode() if node else None):
+            result = native_test_candidates(None, by_path, set(by_path))
+        self.assertEqual(set(result), expected)
         rows = test_runner(snap, defaultdict(lambda: dict(referencingFiles=0, documentationFiles=0)), lane_coverage(snap))
         row = rows['tools/dex/test_live.py']
         self.assertEqual(row['state'], 'UNKNOWN')
