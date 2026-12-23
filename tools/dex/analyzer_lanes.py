@@ -1,12 +1,13 @@
 """Advisory test-runner lane evidence: is a test-like cell run by some registered lane?
 
-COVERED: named, globbed or discovered by a package script, workflow, hook or a runner file those reach.
+COVERED: written route candidate from a package script, workflow, hook or runner; not actual execution.
 MANUAL_ONLY: only documentation names it or a documented glob/discovery matches it.
 NO_RUNNER: no recognized lane and no tracked file names it. UNKNOWN: anything else.
 Text and glob matching only; nothing is executed. A general reference from a covered
 file is not evidence of a runner. Not run is not proof of absent value.
 """
 from collections import defaultdict
+import ast
 from pathlib import PurePosixPath
 import json
 import posixpath
@@ -64,9 +65,73 @@ def discover_targets(base, directory, pattern, snap):
             continue
         chain = PurePosixPath(posixpath.relpath(parent, root)).parts if parent != root else ()
         packages = all(posixpath.join(root, *chain[:i + 1], '__init__.py') in snap.by_path for i in range(len(chain)))
-        if packages and rule.match(PurePosixPath(path).name):
+        name = PurePosixPath(path).name
+        if packages and re.fullmatch(r'[_a-z]\w*\.py', name, re.I) and rule.match(name):
             found.add(path)
     return found
+
+
+def native_unittest_discovery(snap):
+    """Resolve the existing named qualification route from committed syntax, not code execution.
+
+    Only the literal default-top-level unittest grammar is supported. A changed or
+    dynamic command chain remains unknown; this never establishes an affected trigger.
+    """
+    try:
+        runner, execution, selector = (ast.parse(snap.text['tools/qualification/' + name + '.py'])
+            for name in ('eveos_named_unittest', 'eveos_timed_qualification_execution', 'eveos_affected_selection'))
+    except (KeyError, SyntaxError, ValueError, RecursionError):
+        return {}
+    def binding(tree, name):
+        matches = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                   and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+        stores = sum(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == name
+                     for n in ast.walk(tree))
+        return matches[0] if len(matches) == stores == 1 else None
+    def expression(tree, name, expected):
+        node = binding(tree, name)
+        return node is not None and ast.unparse(node) == ast.unparse(ast.parse(expected, mode='eval').body)
+    def imports(tree, module, name):
+        return any(isinstance(n, ast.ImportFrom) and n.module == module
+                   and any(a.name == name and a.asname is None for a in n.names)
+                   for n in ast.walk(tree))
+    if not (expression(runner, 'LOGICAL_ARGV',
+                       "('python', '-B', '-m', 'tools.qualification.eveos_named_unittest', *DISCOVERY)")
+            and expression(execution, 'DEX_DISCOVERY_ARGS', 'LOGICAL_ARGV[1:]')
+            and expression(execution, 'ROOT', 'Path(__file__).resolve().parents[2]')
+            and imports(execution, 'eveos_named_unittest', 'LOGICAL_ARGV')
+            and imports(selector, 'eveos_timed_qualification_execution', 'DEX_DISCOVERY_ARGS')):
+        return {}
+    # Require actual calls through the existing owners, not strings or notes.
+    def calls(tree, owner, function):
+        bodies = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == owner]
+        if len(bodies) != 1:
+            return ()
+        return (n for n in ast.walk(bodies[0]) if isinstance(n, ast.Call) and ast.unparse(n.func) == function)
+    if not (any(len(n.args) >= 2 and ast.unparse(n.args[0]) == "'dex-contracts'"
+                and ast.unparse(n.args[1]) == '[sys.executable, *DEX_DISCOVERY_ARGS]'
+                for n in calls(selector, 'build_affected_plan', 'gate'))
+            and any(n.args and ast.unparse(n.args[0]) == 'argv'
+                    and any(k.arg == 'cwd' and ast.unparse(k.value) == 'ROOT' for k in n.keywords)
+                    for n in calls(execution, 'run_gate', 'subprocess.Popen'))
+            and any(not n.args and all(k.arg not in ('argv', None) for k in n.keywords)
+                    and any(k.arg == 'module' and ast.unparse(k.value) == 'None' for k in n.keywords)
+                    for n in calls(runner, 'main', 'unittest.main'))):
+        return {}
+    try:
+        argv = ast.literal_eval(binding(runner, 'DISCOVERY'))
+    except (TypeError, ValueError, SyntaxError, RecursionError):
+        return {}
+    if not (isinstance(argv, tuple) and all(isinstance(a, str) for a in argv)
+            and argv[:2] == ('discover', '-s') and argv[-1:] == ('-q',)
+            and (len(argv) == 4 or len(argv) == 6 and argv[3] == '-p')):
+        return {}
+    directory, pattern = argv[2], argv[4] if len(argv) == 6 else 'test*.py'
+    if not (re.fullmatch(r'[\w./-]+', directory) and not directory.startswith(('.', '/'))
+            and '..' not in PurePosixPath(directory).parts and re.fullmatch(r'[\w.*?-]+', pattern)):
+        return {}
+    route = f'native-discover:dex-contracts:{directory}:{pattern}'
+    return {p: route for p in discover_targets('', directory, pattern, snap)}
 
 
 def lane_coverage(snap):
@@ -158,6 +223,8 @@ def lane_coverage(snap):
                 for target in tracked:
                     if target.startswith(root + '/') and re.search(r'\.(spec|test)\.[cm]?[jt]s$', target):
                         covered[target].add('playwright-testDir:' + path)
+    for path, route in native_unittest_discovery(snap).items():
+        written[path].add(route)
     return covered, runners, documented_lanes(snap, tracked), written
 
 
@@ -187,12 +254,14 @@ def test_runner(snap, refs, coverage):
         lanes = sorted(covered.get(path, ()))
         ref = refs[path]
         if lanes:
-            state, reason = 'COVERED', 'named, globbed or discovered by a registered lane'
+            state, reason = 'COVERED', 'named, globbed or discovered by a written test route; execution not established'
         elif ref['documentationFiles'] or path in manual:
             state, reason = 'MANUAL_ONLY', 'documented but not named by any recognized lane'
             lanes = sorted(manual.get(path, ()))
         elif path in written:
-            state, reason = 'UNKNOWN', 'written discovery candidate; runner and working directory not established'
+            state, reason = 'UNKNOWN', ('native discovery candidate; affected trigger and execution not established'
+                                        if any(x.startswith('native-discover:') for x in written[path])
+                                        else 'written discovery candidate; runner and working directory not established')
         elif ref['referencingFiles'] == 0 and not any(path.startswith(d + '/') for d in dynamic):
             state, reason = 'NO_RUNNER', 'no recognized lane and no tracked reference by name'
         else:

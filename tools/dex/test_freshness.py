@@ -221,7 +221,9 @@ class Freshness(unittest.TestCase):
             commit()
             row = report('--file', candidate)['rows'][0]
             self.assertEqual(row['evidence']['testRunner']['state'], 'COVERED')
-            self.assertEqual(row['estimate']['priorBasis'], 'run-by-test-lane')
+            self.assertEqual(row['estimate']['priorBasis'], 'written-test-route-candidate')
+            self.assertIn('execution not established', row['evidence']['testRunner']['reason'])
+            self.assertEqual((row['observed'], row['useful']), (0, 0))
 
 
     def test_assertion_controls_accept_only_the_named_failure(self):

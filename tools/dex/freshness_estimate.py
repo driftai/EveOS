@@ -32,7 +32,7 @@ TOOL_ROOTS = ('tools/', 'scripts/')
 # Round 3 (Dots Nova wiring the 80 lane-less tests): a helper inside a test folder is not a
 # test, and a runner (run-all.mjs) or anything kept in a scripts/ folder is run by hand.
 RUNNER_NAME = re.compile(r'^(run[-_]|.*runner)', re.I)
-# A file a registered test lane names, globs or discovers counts as referenced: it is run.
+# A file named by a written test route counts as referenced, not necessarily executed.
 UNUSED_PENALTY = 0.5
 # Evidence coverage, not confidence: how much of the estimate rests on direct site evidence.
 # A calibrated confidence needs proven readings to compare against; see calibration.
@@ -106,7 +106,7 @@ def prior(reference, evidence, path='', category=''):
     if defined and unused:
         base *= 1 - UNUSED_PENALTY * min(unused, defined) / defined
     if reference.get('laneCovered'):
-        return base, 'run-by-test-lane'
+        return base, 'written-test-route-candidate'
     if category == 'test-candidate' and code_refs > 0 and lane_state in ('UNKNOWN', 'MANUAL_ONLY'):
         return base, 'referenced-test-lane-unverified'
     return base, ('referenced' if code_refs > 0 else 'documentation-invocation-only' if documented else

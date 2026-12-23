@@ -92,3 +92,42 @@ original bounds. These are advisory non-equivalence leads, not intentional-
 redundancy reviews or authorization to consolidate or retire. Reassess when
 source/contract/test inputs change; historical reviews and native evidence remain
 separate.
+
+
+## 2026-12-23 bounded Test Vitality calibration (advisory only)
+
+At `29487ab7`, a selected 14-file test/runner cohort had eight written
+COVERED routes and six UNKNOWN routes. Three files had observed sites:
+Bookmark Intel browser (49/93), integration (86/87), profile runner (7/67).
+Across all 14, 142/1,888 statement sites were observed; all 1,888 remained
+unknown for necessity. The profile runner's list-scripts invocation is
+execution, not a behavioral assertion. Test-candidate taxonomy is provisional.
+
+- Four unchanged DEX modules (test_check_reuse, test_impact, test_check_lanes,
+  test_freshness) had 24, 16, 3 and 13 named passing cases respectively in the
+  930/930 native run at afe381d9. test_leads_python_functions had additional
+  focused successful execution after that baseline. Their static discovery
+  state was UNKNOWN, not a dead-test verdict.
+- Bulk Move, Scraper visual shell and nested folder hatch had successful
+  bounded browser executions at fc6bc455 or 1cad2f30. The imported Bulk Move
+  move-phases module is a candidate helper, not an independently passing test.
+  The Piano frontend library smoke passed standalone at ff41c05a; its test
+  blob is unchanged, but its registered npm command was not a recognized
+  automatic lane by the separate lane inventory.
+- Bookmark Intel integration and browser smokes had actual successful
+  executions at aefe37ca, then an unchanged gate-level carry; the carry
+  is retained qualification, not another execution or a per-test guarantee.
+  The Spotify browser live smoke has a written registration, 0/40 observed
+  sites and no current execution result established; it was not run here.
+
+The prior label run-by-test-lane confused registration with execution;
+written-test-route-candidate preserves the existing prior and count. The
+named native unittest route is a separate advisory discovery hint, scoped to
+the committed command and its default top-level directory and filename
+pattern. The five DEX modules above were absent from the native selector's
+explicit trigger set: impact --ref 29487ab7 --paths on those five returned
+fast only (CURRENT_TOOLING, UNPROVEN), despite the existing discovery gate.
+Native selection is held unchanged; this exact omission needs a separately
+authorized review. None of these counts establishes assertion sensitivity
+or whole Test Vitality. Retain the initial nested hatch failure and its
+later three passing executions as separate evidence.

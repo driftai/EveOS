@@ -27,10 +27,12 @@ class Estimate(unittest.TestCase):
         self.assertEqual(got['orphan.js']['band'], 'PRACTICALLY_DEAD')
         self.assertTrue(all(e['evidenceLevel'] == 'THIN' and e['kind'] == 'ESTIMATE' for e in got.values()))
 
-    def test_files_run_by_a_test_lane_count_as_referenced(self):
+    def test_written_test_route_counts_as_reference_not_execution(self):
         rows = [row('tests/x.test.js', 10)]
         estimate.annotate(rows, {'tests/x.test.js': dict(referencingFiles=0, documentationFiles=0, laneCovered=True)})
-        self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'run-by-test-lane'))
+        self.assertEqual((rows[0]['estimate']['percent'], rows[0]['estimate']['priorBasis']), (75.0, 'written-test-route-candidate'))
+        self.assertEqual(rows[0]['estimate']['directShare'], 0)
+        self.assertEqual(rows[0]['estimate']['evidenceLevel'], 'THIN')
 
     def test_uncertain_and_manual_test_lanes_are_not_reported_as_unwired(self):
         rows = [dict(row('tools/dex/test_unknown.py', 10), category='test-candidate'),

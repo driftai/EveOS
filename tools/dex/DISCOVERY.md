@@ -46,10 +46,19 @@ written unittest discovery strings inside code are not registered execution.
 Repository-qualified directory matches appear as separate
 `writtenDiscoveryCandidates` with working-directory and execution unverified;
 relative directory strings do not imply root-level test coverage.
+The existing named `dex-contracts` command is recognized as a native
+discovery candidate only when its committed selector, runner invocation,
+root working directory and literal default-top-level unittest arguments resolve.
+A `native-discover:dex-contracts:<directory>:<pattern>` hint does not imply
+that changing a discovered module selects that gate. Unsupported dynamic
+arguments or a changed command chain remain unknown.
 Freshness exposes the same `evidence.testRunner` state for test cells. An
 unverified or documented manual lane is labeled separately from a confirmed
 missing recognized lane; the existing calibrated prior weights are unchanged.
 A recognized registration is not evidence of execution or test effectiveness.
+For compatibility, the static state remains `COVERED`; it means a written
+route candidate, not a completed run. The estimate prior basis
+`written-test-route-candidate` labels this distinction explicitly.
 
 Retained duplicate decisions live in committed `duplicate_reviews.json`, not
 analyzer code. Constellation's retained fallback appears on both raw peers. Bulk
