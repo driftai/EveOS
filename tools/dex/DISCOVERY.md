@@ -248,7 +248,10 @@ so multiline imports and literal export lists work without treating initializati
 as aliases. This is a maintenance hint, not proof of side-effect-free imports; Python files lose part of it for top-level
 definitions nothing names). `evidenceLevel` is STRONG, PARTIAL or THIN by the share
 of sites resting on direct evidence. It is coverage, not a calibrated confidence. Weights live in `freshness_estimate.py` and are tuned against
-proven readings: `calibration.meanAbsoluteError` reports the gap. `--lowest N` ranks the
+proven readings: `calibration.meanAbsoluteError` reports the gap only when proven
+file readings exist; `priorCalibration` separately compares the prior with resolved
+sites. Both errors are null without their required evidence; neither automatically
+changes the weights. `--lowest N` ranks the
 lowest estimates. An estimate is a lead for review, never a retirement decision.
 
 Smoke receipts stay in each checkout's ignored data folder. `--export-observations FILE`
@@ -279,11 +282,16 @@ The existing blob store remains readable; consumers of aggregate observations
 must not promote ambiguous hits into path-specific usefulness.
 
 ## Carried passes: rerun only what changed
-Every smoke profile script runs as `dex observe --reuse -- npm run --silent <script>`. Its footprint
-(every repository file it executed or read, by content hash, plus the npm script bodies it ran through,
-Node, Python and the lockfile) is kept in `data/runtime/dex-observations/footprints.json`. If its last
-result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`); otherwise the whole
-script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
+By default, the smoke profile runner uses `dex observe --reuse -- npm run --silent <script>`
+when its observer and Python are available. Fresh qualification
+(`EVEOS_REQUIRE_FRESH_SMOKES=1`) observes without reuse; `DEX_OBSERVE=0`,
+an already-observed parent (`DEX_OBSERVE_ROOT`), or an unavailable observer/Python
+uses the plain npm command instead. The footprint (repository files executed or
+read, npm script bodies, Node, Python and lockfile) lives in
+`data/runtime/dex-observations/footprints.json`. An unchanged eligible pass carries
+(`DEX_REUSED`); otherwise the script runs again (`DEX_RERUN`), with eligible unchanged
+cases in supported suites still able to carry (`DEX_CASES`). `DEX_RERUN` summarizes
+unchanged footprint share and changed inputs.
 Runtime context includes EVEOS_/DEX_ settings and explicit service-port overrides named by
 the canonical port registry, not a separate maintained list.
 Browser environment settings with the existing PW_/PLAYWRIGHT_ prefixes
@@ -303,8 +311,9 @@ stable absence may carry, while creation, deletion and unavailable evidence cann
 Old footprints lacking either stability witness refresh on next use. Carried checks need no new witness;
 excluded runtime/cache outputs remain excluded. Matching endpoints do not prove that
 a transient edit was never reverted during execution.
-Failures never carry. Carried passes never expire: `DEX_FULL=1` is the deliberate full recheck and
-refreshes every footprint. Empty footprints never carry; observed outside network access forces reruns.
+Failures never carry. Carried passes never expire by age. `DEX_FULL=1` forces a
+fresh observed run; only eligible, stable execution can publish reusable footprints.
+Empty footprints never carry; observed outside network access forces reruns.
 On Windows, use Python 3.12+ and configure the verified flow parser via git config eveos.dexFlowParser PATH.
 The observer handles npm.cmd, file URLs with spaces, and exact Git LF/Windows CRLF source mapping.
 Case carry retains shared folder scans, Git listings and outside network dependencies conservatively.
@@ -335,7 +344,7 @@ containing only suite/setup observations also avoids a no-op case-cache write.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash
-python -B tools/dex/dex.py lanes                       # counts, then every unlaned check
+python -B tools/dex/dex.py lanes                       # global counts, then non-LANED checks
 python -B tools/dex/dex.py lanes --results status.tsv --state UNLANED_FAILING
 ```
 Lanes are the qualification manifest's gates, the profile runner's profiles and the Git hooks;
@@ -358,7 +367,9 @@ registration candidate: changing the shared profile runner invalidates protected
 Event Bus producer provenance. Keep the accepted runner unchanged until that
 boundary is independently resolved; do not repin historical evidence.
 `UNLANED_FAILING` and `UNLANED_PASSING` report supplied standalone outcomes;
-`UNLANED_UNRUN` means no standalone result was supplied.
+`UNLANED_UNRUN` means no standalone result was supplied. `--state` filters the
+listed rows (including explicitly requested LANED rows); counts and check totals
+remain for the full population.
 `--results` takes `script<TAB>exit code` rows from standalone runs. Leads, not verdicts: retiring
 a check needs its own review and the owner's approval.
 

@@ -68,6 +68,31 @@ class CheckLanes(unittest.TestCase):
         self.assertEqual(partial['unmatchedScripts'], ['smoke:orphan-pass'])
 
 
+    def test_explicit_laned_filter_lists_rows_but_default_remains_concise(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+
+        root = self.repo()
+        def output(state=None, json_mode=False):
+            with redirect_stdout(StringIO()) as stream:
+                check_lanes.cli(SimpleNamespace(repo=root, results=None, state=state, json=json_mode))
+            return stream.getvalue()
+
+        default = output().splitlines()
+        self.assertFalse(any(line.startswith('LANED ') for line in default[1:]))
+        filtered = output('LANED').splitlines()
+        data = json.loads(output('LANED', True))
+        self.assertEqual(filtered[0], default[0])
+        self.assertTrue(data['rows'])
+        self.assertEqual(len(filtered) - 1, len(data['rows']))
+        self.assertEqual(len(data['rows']), data['counts']['LANED'])
+        self.assertEqual({line.split()[1] for line in filtered[1:]},
+                         {row['script'] for row in data['rows']})
+        self.assertTrue(all(line.startswith('LANED ') for line in filtered[1:]))
+        self.assertGreater(data['checks'], len(data['rows']))
+        other = output('UNLANED_UNRUN').splitlines()
+        self.assertTrue(any(line.startswith('UNLANED_UNRUN ') for line in other[1:]))
     def test_failed_native_profile_is_not_an_empty_lane(self):
         root = self.repo()
         runner = root / 'tools/smoke/eveos_profile_runner.mjs'

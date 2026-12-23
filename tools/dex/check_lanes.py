@@ -216,7 +216,7 @@ def cli(args):
         return
     print('DEX_LANES ' + ' '.join(f'{k}={v}' for k, v in sorted(data['counts'].items())))
     for row in data['rows']:
-        if row['state'] != 'LANED':
+        if args.state or row['state'] != 'LANED':
             coverage = row['leafCoverage']
             suffix = (f" ({coverage['matchedWrittenCommands']}/{coverage['totalWrittenCommands']} written commands reached)"
                       if coverage['state'] == 'WRITTEN_COMMAND_MATCHES_ONLY' else ' (command inventory unavailable)')
