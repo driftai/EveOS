@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from analyzer_evidence import Snapshot, duplicates, python_symbols, references, token_index
+from analyzer_evidence import LIMIT, Snapshot, duplicates, python_symbols, references, token_index
 from analyzer_lanes import lane_coverage, test_runner
 from duplicate_reviews import duplicate_review_evidence
 from checkout_discovery import CheckoutView
@@ -171,7 +171,34 @@ def rank(row, view):
     return (evidence_order[row['status']], -impact, -row.get('sharedWindows', 0), paths)
 
 
-def details(row, view):
+def python_overlap_hints(snap, paths):
+    """Locate exact named written definitions inside a reported Python overlap."""
+    from advisory_source import SECRET_PATTERN, python_shape
+    if len(paths) != 2 or any(not p.endswith('.py') or p not in snap.text for p in paths):
+        return None
+    definitions = []
+    for path in paths:
+        tree, _, _, _ = python_shape(snap.text[path])
+        if tree is None:
+            return None
+        functions = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        counts = Counter(node.name for node in functions)
+        definitions.append({node.name: node for node in functions
+                            if counts[node.name] == 1 and not SECRET_PATTERN.search(node.name)})
+    a, b = definitions
+    rows = []
+    for name in sorted(a.keys() & b.keys()):
+        identical = ast.dump(a[name], include_attributes=False) == ast.dump(b[name], include_attributes=False)
+        rows.append(dict(name=name, state='IDENTICAL_WRITTEN_AST' if identical else 'DIFFERENT_WRITTEN_AST',
+                         lines={paths[0]: a[name].lineno, paths[1]: b[name].lineno}))
+    rows.sort(key=lambda row: (row['state'] != 'IDENTICAL_WRITTEN_AST', row['name']))
+    identical = sum(row['state'] == 'IDENTICAL_WRITTEN_AST' for row in rows)
+    return dict(basis='WRITTEN_FUNCTION_AST_ONLY', behavioralEquivalenceEstablished=False,
+                identicalCount=identical, differentCount=len(rows) - identical,
+                functions=rows[:LIMIT], omitted=max(0, len(rows) - LIMIT)) if rows else None
+
+
+def details(row, view, snap):
     sources = []
     test_reasons = {}
     for path in row.get('review', {}).get('tests', ()):
@@ -191,7 +218,9 @@ def details(row, view):
     test_evidence = [dict(path=path, basis=sorted(test_reasons[path]), tracked=path in view.paths,
                           registeredScripts=view.scripts(path, DETAIL_LIMIT) if path in view.paths else [])
                      for path in ordered]
-    return dict(row, sources=sources, investigationTests=ordered, testEvidence=test_evidence)
+    function_hints = python_overlap_hints(snap, row['paths']) if row['kind'] == 'duplicate-overlap' else None
+    return dict(row, sources=sources, investigationTests=ordered, testEvidence=test_evidence,
+                **({'writtenPythonFunctions': function_hints} if function_hints else {}))
 
 
 def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
@@ -204,8 +233,8 @@ def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
     active = [row for row in rows if row['status'] != 'PREVIOUSLY_REVIEWED']
     return dict(commit=snap.commit, tree=snap.tree, mode='ADVISORY_ONLY', qualification='NOT_ASSESSED',
                 leadCounts=dict(Counter(row['kind'] for row in active)), omitted=max(0, len(active) - limit),
-                leads=[details(row, view) for row in active[:limit]],
-                reviewedCount=len(reviewed), reviewed=[details(row, view) for row in reviewed[:limit]],
+                leads=[details(row, view, snap) for row in active[:limit]],
+                reviewedCount=len(reviewed), reviewed=[details(row, view, snap) for row in reviewed[:limit]],
                 limitations='Bounded static candidates, not defect verdicts or an audit. '
                             'Consumer and test links are hints; no test was run.')
 
@@ -218,6 +247,11 @@ def render(report):
         if 'symbols' in row:
             signal += ', '.join(row['symbols'][:DETAIL_LIMIT]) + '. '
         lines.append('  ' + signal + row['signal'] + ' ' + row['nextStep'])
+        if functions := row.get('writtenPythonFunctions'):
+            lines.append(f"  Same-name Python functions: {functions['identicalCount']} identical written AST, "
+                         f"{functions['differentCount']} different; behavioral equivalence unverified.")
+            for fn in functions['functions'][:DETAIL_LIMIT]:
+                lines.append(f"    {fn['name']}: {fn['state']}")
         for hint in row.get('writtenDelegations', [])[:DETAIL_LIMIT]:
             lines.append(f"  {hint['wrapper']} delegates in source to {hint['ownerPath']}:{hint['ownerSymbol']} "
                          f"(line {hint['line']}; check compatibility before retirement).")
