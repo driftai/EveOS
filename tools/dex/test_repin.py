@@ -128,6 +128,32 @@ class Repin(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('left pins.py', text)
         self.assertIn('# local note', (root / 'pins.py').read_text())
+    def evidence_repo(self, test_body):
+        root, old = self.repo()
+        dex = root / 'tools/dex'
+        dex.mkdir(parents=True)
+        (dex / 'case_evidence.py').write_text(f"PIN = '{old}'\n")
+        (dex / 'test_case_evidence.py').write_text('import unittest\nimport case_evidence\n\n'
+            'class T(unittest.TestCase):\n    def test_contract(self):\n        ' + test_body + '\n')
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'evidence pin')
+        (root / 'owner.py').write_text('value = 7\n')
+        git(root, 'add', 'owner.py')
+        return root, old
+
+    def test_evidence_pins_refresh_only_when_owning_tests_requalify_them(self):
+        root, old = self.evidence_repo('self.assertTrue(case_evidence.PIN)')
+        code, text = self.run_tool(root, '--stage', '--quiet')
+        self.assertIn('staged tools/dex/case_evidence.py', text)
+        self.assertNotIn(old, (root / 'tools/dex/case_evidence.py').read_text())
+
+    def test_failing_owning_test_keeps_the_evidence_pin_for_an_agent(self):
+        root, old = self.evidence_repo('self.fail("behavior changed")')
+        code, text = self.run_tool(root, '--stage', '--quiet')
+        self.assertIn('held tools/dex/case_evidence.py', text)
+        self.assertIn(old, (root / 'tools/dex/case_evidence.py').read_text())
+        staged = subprocess.run(['git', 'show', ':tools/dex/case_evidence.py'], cwd=root, capture_output=True).stdout
+        self.assertIn(old.encode(), staged)
 
 
 if __name__ == '__main__':

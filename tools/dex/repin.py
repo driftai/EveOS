@@ -18,6 +18,11 @@ unchanged files are left alone. --write edits the working tree only; review and 
 refreshed too, until nothing is stale. --stage edits the index (and the working tree when it
 matches the index), so the commit carries current pins and a later pull needs no repeat work.
 A file with unstaged edits is never restaged; it is reported instead.
+Refreshing a hash is not requalification. A pin file whose pins vouch for reviewed behavior
+(EVIDENCE: *_evidence, *_observations, *_audit, review policy, qualification manifest) is
+refreshed automatically only when every DEX test that imports it passes on the refreshed pins;
+otherwise the refresh is undone and the pin is reported for an agent to requalify. Recorded
+qualification runs stay bound to their own commit and tree, so a refresh never revives one.
 Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
 the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
 those files are listed in HELD: their stale pins are summarised on one line and never
@@ -33,6 +38,7 @@ SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
 HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py')
 # Exact reviewed loader tuples must survive later manifest changes verbatim.
 FROZEN = ('tools/dex/advisory_loader_routes.py',)
+EVIDENCE = re.compile(r'(_evidence|_observations|_audit|review_policy|qualification_manifest)\.py$')
 HEX = re.compile(r"(['\"])([0-9a-f]{64}|[0-9a-f]{40})\1")
 
 
@@ -163,6 +169,39 @@ def settle(root, old, new, hits, staged):
     return sorted(set(updated)), sorted(set(skipped))
 
 
+def owning_tests(root, name):
+    module = Path(name).stem
+    found = subprocess.run(['git', 'grep', '-lE', rf'^\s*(import|from)\s+{module}\b', '--', 'tools/dex/test_*.py'],
+                           cwd=root, capture_output=True).stdout.decode().split()
+    return sorted(set(found) - {name})
+
+
+def requalified(root, name):
+    """True only when the pin file has owning tests and all of them pass on the refreshed pins."""
+    tests = owning_tests(root, name)
+    if not tests:
+        return False
+    run = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-q', *[Path(t).stem for t in tests]],
+                         cwd=Path(root) / 'tools/dex', capture_output=True, timeout=600)
+    return run.returncode == 0
+
+
+def guard(root, staged, before):
+    """Undo refreshed evidence pins whose owning tests do not pass."""
+    kept, undone = [], []
+    for name in staged:
+        if not EVIDENCE.search(name) or requalified(root, name):
+            kept.append(name)
+            continue
+        data = before[name]
+        oid = git(root, 'hash-object', '-w', '--stdin', data=data).decode().strip()
+        mode = git(root, 'ls-files', '-s', '--', name).decode().split()[0]
+        git(root, 'update-index', '--cacheinfo', f'{mode},{oid},{name}')
+        (Path(root) / name).write_bytes(data)
+        undone.append(name)
+    return kept, undone
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--repo', default='.')
@@ -192,7 +231,16 @@ def main(argv=None):
     for name, number, old, replacement, path in hits:
         print(f'DEX_REPIN {name}:{number} pins {path} {old[:12]} -> {replacement[:12]}')
     if args.write or args.stage:
-        updated, skipped = settle(root, args.old, new, hits, args.stage and new == ':')
+        staged = args.stage and new == ':'
+        before = {h[0]: revision_bytes(root, ':', h[0]) for h in hits} if staged else {}
+        updated, skipped = settle(root, args.old, new, hits, staged)
+        if staged:
+            before.update({n: revision_bytes(root, 'HEAD', n) for n in updated if n not in before})
+            updated, undone = guard(root, updated, before)
+            for name in undone:
+                print(f'DEX_REPIN held {name}: its evidence pins need requalification (owning tests did not pass); '
+                      'review, then run repin.py --write')
+            skipped += undone
         for name in updated:
             print(f'DEX_REPIN {"staged" if args.stage else "updated"} {name}')
         for name in skipped:
