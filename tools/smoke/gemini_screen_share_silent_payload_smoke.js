@@ -90,4 +90,22 @@ assert(richPayload.screen_share?.source_width === 3840, 'rich frame source width
 assert(richPayload.screen_share?.encoded_bytes === 9, 'rich frame encoded size should be included');
 assert(richPayload.screen_share?.track_settings?.height === 2160, 'rich frame track settings should be included');
 
+prefsApi.save({ silentObservation: false });
+context.window.ScreenShareMMCommunicationPanel.CaptureSender.sendScreenCapture('non-silent-frame');
+
+assert(sent.length === 3, 'turning off silent observation should send the next frame');
+const nonSilent = sent[2];
+assert(nonSilent.silent_response === false, 'silent_response should turn off with the preference');
+assert(nonSilent.screen_share?.silent === false, 'screen_share silent metadata should turn off');
+assert(nonSilent.screen_share?.interval_ms === 750, 'changing silence should preserve capture interval');
+assert(nonSilent.screen_share?.quality === 0.9, 'changing silence should preserve capture quality');
+assert(nonSilent.screen_share?.max_dimension === 2560, 'changing silence should preserve max dimension');
+assert(nonSilent.screen_share?.format === 'png', 'changing silence should preserve format');
+assert(nonSilent.realtime_input.media_chunks[0].data === 'non-silent-frame', 'next frame should preserve image data');
+const instruction = nonSilent.realtime_input.media_chunks[1];
+assert(instruction.mime_type === 'text/plain', 'non-silent frame should still include an instruction');
+assert(/reply only when the user asks about the screen/i.test(instruction.data), 'non-silent instruction should permit requested replies');
+assert(/clearly important issue/i.test(instruction.data), 'non-silent instruction should permit important observations');
+assert(!/do not reply/i.test(instruction.data), 'non-silent instruction should not forbid all replies');
+
 console.log('GEMINI_SCREEN_SHARE_SILENT_PAYLOAD_SMOKE_OK');
