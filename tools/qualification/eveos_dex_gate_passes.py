@@ -27,8 +27,8 @@ def run(runner, spec, evidence, **options):
     if spec['label'] in UNOBSERVED or spec.get('ownedBrowser'):
         return runner(spec, evidence, **options)
     started = time.monotonic()
-    carry, same, changed = check_reuse.decide(root, argv)
     prior = check_reuse.entry(root, argv)
+    carry, same, changed = check_reuse.decide(root, argv, prior=prior)
     if carry:
         return {'gate': spec['label'], 'status': 'PASS', 'exitCode': 0, 'seconds': 0,
                 'category': spec.get('category'), 'resources': spec.get('resources', []),

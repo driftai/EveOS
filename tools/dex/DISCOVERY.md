@@ -319,6 +319,10 @@ cannot overwrite newer evidence, and stale individual case publication is
 refused after the suite generation advances. Failed or unsealed runs
 conservatively invalidate current evidence. Existing generation-less receipts
 refresh once; a removed or invalidated suite retains its generation tombstone.
+The starting input witness retains only matching case rows, bound to exact
+argv, so selecting carried cases and attributing their dependencies use the
+same receipts even if another writer publishes case rows later. The verify
+cache adapter also uses one prior row for its decision and report.
 Empty carried-case dependency sets return immediately without loading the cache. A capture
 containing only suite/setup observations also avoids a no-op case-cache write.
 

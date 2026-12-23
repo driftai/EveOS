@@ -182,18 +182,22 @@ def ignored_inputs(root, paths):
 
 
 class InputWitness(dict):
-    def __init__(self, hashes, prior):
+    def __init__(self, hashes, command, argv, prior, cases):
         super().__init__(hashes)
+        self.command, self.argv, self.cases = command, tuple(argv), cases
         self.prior_generation = row_generation(prior)
         self.execution = new_generation()
 
 
 def ignored_witness(root, argv):
-    """Before an actual run, bind known ignored inputs and the current suite generation."""
-    prior = entry(root, argv)
+    """Bind ignored inputs, suite generation and the matching case snapshot together."""
+    command = ' '.join(argv)
+    checks = load(root)['checks']
+    prior = checks.get(command)
     paths = ignored_inputs(root, (prior or {}).get('files', {}))
+    cases = {key: row for key, row in checks.items() if key.startswith(command + ' :: ')}
     return None if paths is None else InputWitness(
-        {p: blob(root, p, allow_missing=True) for p in paths}, prior)
+        {p: blob(root, p, allow_missing=True) for p in paths}, command, argv, prior, cases)
 
 
 def stable(row):
@@ -212,9 +216,12 @@ def external_execution_reason(argv, ctx, paths=()):
     return None
 
 
-def decide(root, argv):
-    """(carry, unchanged share, changed paths) for this command's last footprint."""
-    entry = load(root)['checks'].get(' '.join(argv))
+_UNREAD = object()
+
+
+def decide(root, argv, *, prior=_UNREAD):
+    """(carry, unchanged share, changed paths) for one authoritative footprint snapshot."""
+    entry = load(root)['checks'].get(' '.join(argv)) if prior is _UNREAD else prior
     if not entry:
         return False, 0.0, ['no earlier run']
     if not stable(entry):
@@ -283,11 +290,12 @@ def record_observed(root, argv, code, weights, before, **extra):
     """Publish only witnessed evidence whose starting generation still matches."""
     ignored = ignored_inputs(root, weights)
     files = footprint_files(root, weights, ignored=ignored or ())
-    witnessed = (isinstance(before, InputWitness) and ignored is not None and
-                 all(p in files and before.get(p) == files[p]['blob'] for p in ignored))
     key = ' '.join(argv)
+    bound = isinstance(before, InputWitness) and before.command == key and before.argv == tuple(argv)
+    witnessed = (bound and ignored is not None and
+                 all(p in files and before.get(p) == files[p]['blob'] for p in ignored))
     saved = store_footprint(root, argv, code, files, source_stable=witnessed,
-                            generation=before.execution if isinstance(before, InputWitness) else None,
+                            generation=before.execution if bound else None,
                             expected=(key, before.prior_generation) if witnessed else None,
                             invalidation=None if witnessed else (key, code), **extra)
     if saved is None and code != 0:
@@ -302,13 +310,20 @@ def cached_blob(root, path, cache):
     return cache[path]
 
 
-def case_carry(root, argv):
-    """Case ids under this command whose own last pass footprint is unchanged (one context, cached hashes)."""
-    prefix, cache, carried = ' '.join(argv) + ' :: ', {}, []
+def case_carry(root, argv, *, witness=None):
+    """Case ids whose last pass footprint still matches, using one starting snapshot."""
+    command = ' '.join(argv)
+    prefix, cache, carried = command + ' :: ', {}, []
+    if isinstance(witness, InputWitness):
+        if witness.command != command or witness.argv != tuple(argv) or not witness.cases:
+            return []
+        checks = witness.cases
+    else:
+        checks = load(root)['checks']
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     if plain['portOverrides'] is None or dex['portOverrides'] is None or external_execution_reason(argv, plain):
         return []
-    for key, entry in load(root)['checks'].items():
+    for key, entry in checks.items():
         if not key.startswith(prefix) or entry['exit'] != 0 or not stable(entry):
             continue
         if entry['context'] != (dex if touches_dex(entry['files']) else plain):
@@ -323,6 +338,8 @@ def case_carry(root, argv):
 
 def record_cases(root, argv, rows, *, source_stable=False, witness=None):
     """Store one footprint per case that ran: what it entered and read, plus suite-level inputs no case owns."""
+    if isinstance(witness, InputWitness) and (witness.command != ' '.join(argv) or witness.argv != tuple(argv)):
+        return 0
     session = rows.pop('', {})
     fixtures = {}  # setUpClass/tearDownClass inputs, by class.
     for key in [k for k in rows if k.startswith('class:')]:
@@ -353,9 +370,15 @@ def record_cases(root, argv, rows, *, source_stable=False, witness=None):
     return len(rows) if update_checks(root, updates, expected=expected) else 0
 
 
-def case_paths(root, argv, cases):
-    """Every path the carried cases' footprints hold, so the whole command keeps depending on them."""
+def case_paths(root, argv, cases, *, witness=None):
+    """Retain exactly the dependencies of the cases that were selected to carry."""
     if not cases:
         return []
-    checks, prefix = load(root)['checks'], ' '.join(argv) + ' :: '
+    command = ' '.join(argv)
+    if isinstance(witness, InputWitness) and (witness.command != command or witness.argv != tuple(argv)):
+        raise ValueError('Carried case witness belongs to a different command')
+    checks = witness.cases if isinstance(witness, InputWitness) else load(root)['checks']
+    prefix = command + ' :: '
+    if isinstance(witness, InputWitness) and any(prefix + case not in checks for case in cases):
+        raise ValueError('Carried case missing from starting witness')
     return sorted({p for case in cases for p in checks.get(prefix + case, {}).get('files', {})})

@@ -304,7 +304,7 @@ def cli(args):
     reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
     witness = check_reuse.source_witness(root)
     ignored_before = check_reuse.ignored_witness(root, args.argv) if witness is not None else None
-    carried = check_reuse.case_carry(root, args.argv) if reuse and ignored_before is not None else []
+    carried = check_reuse.case_carry(root, args.argv, witness=ignored_before) if reuse and ignored_before is not None else []
     began = time.monotonic()
     code, py, js = run(root, args.argv, carried)
     seconds = round(time.monotonic() - began, 1)
@@ -317,7 +317,7 @@ def cli(args):
         sys.exit(code)
     try:
         weights = footprint_weights(py, js, run.reads)
-        for path in check_reuse.case_paths(root, args.argv, carried):  # A carried case still depends on these.
+        for path in check_reuse.case_paths(root, args.argv, carried, witness=ignored_before):  # A carried case still depends on these.
             weights.setdefault(path, 1)
         for row in run.cases.values():
             for key in ('files', 'reads', 'imports'):

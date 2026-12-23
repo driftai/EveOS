@@ -276,3 +276,18 @@ otherwise erase the latest tombstone via the permissive read-only cache
 miss path. Writers now require a readable valid authoritative snapshot or
 confirmed absence; malformed, incompatible and unavailable existing cache
 files stay untouched. The actual test exit remains independent of persistence.
+
+
+## 2026-12-23 consistent carried-case snapshot control
+
+At `e6aa8a60`, a disposable suite published generation B; a concurrent
+evaluation selected a prior case that depended on fixture.txt. A late
+case publication for generation B changed that case's dependency to
+other.py while the suite generation stayed unchanged. Previously the
+carried dependency resolution reread the cache and incorrectly returned
+other.py. The same starting witness now supplies both the case carry
+decision and its dependency paths, so the original case retains fixture.txt;
+a new witness after publication sees other.py. Exact command/argv binding
+and existing generation invalidation checks remain independent. The native
+verify cache adapter similarly carries one previously loaded prior row
+through decision and reporting, avoiding a redundant full-cache read.

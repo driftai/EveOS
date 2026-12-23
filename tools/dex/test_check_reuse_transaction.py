@@ -172,6 +172,56 @@ class FootprintTransactions(unittest.TestCase):
         self.assertEqual(row['lastUnstableExit'], 1)
         self.assertFalse(row['sourceStable'])
 
+    def test_carried_cases_retain_the_starting_receipt_paths(self):
+        root = self.repo()
+        argv = ['node', 'check.js']
+        weights = {'fixture.txt': 1}
+        a = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, a))
+        self.assertEqual(check_reuse.record_cases(root, argv,
+            {'case': dict(files=['fixture.txt'], reads=[], outcome='pass')}, source_stable=True, witness=a), 1)
+        b = check_reuse.ignored_witness(root, argv)
+        self.assertTrue(check_reuse.record_observed(root, argv, 0, weights, b))
+        check_reuse.update_checks(root, {'unrelated :: case': dict(exit=1)})
+        start = check_reuse.ignored_witness(root, argv)
+        self.assertEqual(set(start.cases), {'node check.js :: case'})
+        self.assertFalse(hasattr(start, 'checks'))
+        with patch.object(check_reuse, 'load', side_effect=AssertionError('reloaded case snapshot')):
+            carried = check_reuse.case_carry(root, argv, witness=start)
+        self.assertEqual(carried, ['case'])
+
+        # Late publication from B changes current case dependencies but not B's suite generation.
+        self.assertEqual(check_reuse.record_cases(root, argv,
+            {'case': dict(files=['other.py'], reads=[], outcome='pass')}, source_stable=True, witness=b), 1)
+        self.assertEqual(check_reuse.entry(root, argv)['generation'], b.execution)
+        self.assertEqual(check_reuse.case_paths(root, argv, carried), ['other.py'])
+        with patch.object(check_reuse, 'load', side_effect=AssertionError('reloaded carried dependencies')):
+            self.assertEqual(check_reuse.case_paths(root, argv, carried, witness=start), ['fixture.txt'])
+        self.assertEqual(check_reuse.case_carry(root, ['node', 'other.js'], witness=start), [])
+        with self.assertRaises(ValueError):
+            check_reuse.case_paths(root, ['node', 'other.js'], carried, witness=start)
+        # The display/cache key can collide for argv containing spaces.
+        collision = ['node check.js']
+        self.assertEqual(' '.join(collision), ' '.join(argv))
+        self.assertEqual(check_reuse.case_carry(root, collision, witness=start), [])
+        with self.assertRaises(ValueError):
+            check_reuse.case_paths(root, collision, carried, witness=start)
+        fresh = check_reuse.ignored_witness(root, argv)
+        self.assertEqual(check_reuse.case_paths(root, argv, check_reuse.case_carry(root, argv, witness=fresh),
+                                              witness=fresh), ['other.py'])
+        check_reuse.mark_unstable(root, argv, 1)
+        self.assertFalse(check_reuse.record_observed(root, argv, 0, weights, start))
+
+    def test_reuse_decision_and_reporting_can_share_single_prior(self):
+        root = self.repo()
+        argv = ['node', 'check.js']
+        check_reuse.record(root, argv, 0, {'fixture.txt': 1}, source_stable=True, seconds=3)
+        prior = check_reuse.entry(root, argv)
+        with patch.object(check_reuse, 'load', side_effect=AssertionError('decision reread cache')):
+            self.assertTrue(check_reuse.decide(root, argv, prior=prior)[0])
+            self.assertFalse(check_reuse.decide(root, argv, prior=None)[0])
+        self.assertEqual(prior['seconds'], 3)
+
     def test_legacy_generation_refresh_and_empty_case_paths(self):
         root = self.repo()
         argv = ['node', 'check.js']
