@@ -347,6 +347,7 @@ def report(args):
                   cellsObserved=sum(bool(r['observed']) for r in rows),
                   unattributedBlobFiles=sum('unattributedBlobObservation' in r['evidence'] for r in rows),
                   cellsWithBounds=sum(bool(r['sites']) for r in rows),
+                  cellsWithVerdicts=sum(bool(r['useful'] or r['dead']) for r in rows),
                   estimate=freshness_estimate.annotate(rows, references_by_path), sharedObservations=shared)
     reviews = [review for review, _, _ in review_contexts(
         snap.repo, snap.commit, snap.by_path.keys(), snap.text.get(DUPLICATE_REVIEW_DATA), subjects=set(paths))]
@@ -426,11 +427,14 @@ def cli(args):
     for row in result.get('rows', []):
         for role in row['roleContext']:
             print('Role context:', row['path'], role['role'], role['state'])
-    print(f"Files measured: {result['cellsWithBounds']}/{result['files']}; observed execution is not a usefulness verdict.")
+    print(f"Files with enumerated sites: {result['cellsWithBounds']}/{result['files']}; "
+          f"files with at least one verified useful or dead site: {result['cellsWithVerdicts']}/{result['files']}.")
+    print("File inventory states (enumeration only):", ' '.join(f'{key}={n}' for key,n in sorted(result['states'].items())))
+    print("Observed execution is not a usefulness verdict.")
     if totals['sites'] and totals['unknown'] == totals['sites']:
         print('No statement usefulness or dead-code verdict established in this scope.')
     print(' '.join(f'{key}={n}' for key, n in result['distribution'].items()),
           'rejected receipts', len(result['rejectedReceipts']))
     est = result['estimate']
-    print('ESTIMATE', ' '.join(f'{k}={n}' for k, n in sorted(est['distribution'].items())),
+    print('ESTIMATE (not verified health)', ' '.join(f'{k}={n}' for k, n in sorted(est['distribution'].items())),
           'evidence', ' '.join(f'{k}={n}' for k, n in sorted(est['evidenceLevel'].items())), 'calibration', est['calibration'])

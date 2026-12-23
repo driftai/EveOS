@@ -163,7 +163,9 @@ class Freshness(unittest.TestCase):
             def report(*args):
                 return self.owner.report(self.parse('--repo', str(repo), *args))
             commit()
-            rows = report('--folder', 'src')['rows']
+            baseline = report('--folder', 'src')
+            self.assertEqual((baseline['cellsWithBounds'], baseline['cellsWithVerdicts']), (2, 2))
+            rows = baseline['rows']
             self.assertEqual(len(rows), 4)
             for row in rows[:2]:
                 self.assertEqual((row['sites'], row['dead'], row['bounds']), (2, 1, [0, 50]))
@@ -206,6 +208,12 @@ class Freshness(unittest.TestCase):
                 self.owner.cli(self.parse('--repo', str(repo), '--file', 'src/a.py', '--summary'))
             self.assertIn('sites=1 useful=0 dead=0 unknown=1 observed=0', out.getvalue())
             self.assertIn('No statement usefulness or dead-code verdict established', out.getvalue())
+            self.assertIn('Files with enumerated sites: 1/1; files with at least one verified useful or dead site: 0/1.', out.getvalue())
+            self.assertIn('File inventory states (enumeration only):', out.getvalue())
+            self.assertNotIn('Files measured:', out.getvalue())
+            unknown = report('--file', 'src/a.py', '--file', 'src/empty.py', '--file', 'src/broken.js')
+            self.assertEqual((unknown['files'], unknown['cellsWithBounds'], unknown['cellsWithVerdicts']), (3, 1, 0))
+            self.assertEqual(unknown['distribution']['UNKNOWN'], 3)
             self.assertNotIn(new['revision'], out.getvalue())
             candidate = 'tests/fixture/test_lane.py'
             (repo / candidate).parent.mkdir(parents=True)

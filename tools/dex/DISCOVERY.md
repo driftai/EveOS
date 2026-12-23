@@ -132,7 +132,11 @@ or `--ref`. Repeat `--file` for an exact cohort across folders; duplicate and
 missing paths fail rather than shrinking or double-counting the denominator.
 Cohort totals cover the measured statement population, not whole-cell health.
 `--summary` shows the statement denominator, useful/dead/unknown counts and how many
-files had eligible sites. Observed execution is reported separately and can overlap
+files had enumerated sites (legacy JSON cellsWithBounds), versus files with at
+least one verified useful or dead site (cellsWithVerdicts). Inventory states
+separately identify unsupported or unparsed files; MEASURED here means only
+statement enumeration. Estimates are not verified health. Observed execution
+is reported separately and can overlap
 these categories. Zero dead witnesses does not establish a healthy file.
 
 To inspect a single written Python function, reuse the same measured file evidence:
