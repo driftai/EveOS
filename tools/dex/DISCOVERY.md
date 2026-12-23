@@ -319,8 +319,10 @@ rules, including reviewed continuity decisions.
 
 The result separates changed cells, observed direct relationships, broader
 reassessment candidates, and context review. The existing affected-test selector
-uses the changed paths plus candidate dependents. The listed gates are a plan,
-not a test run. Gate selection uses the running tool's qualification rules, not
+uses changed paths for `directGates`, and changed paths plus candidate dependents for
+the graph-expanded advisory `gates`. The expanded selection is not the native change plan.
+The text preview shows the gate selections first and bounds review details; JSON retains
+the full candidate set. Neither plan is a test run. Gate selection uses the running tool's qualification rules, not
 historical executable code. Separately, `testDiscovery` suggests exact test paths for the requested
 sources at the current endpoint. It distinguishes retained behavioral reviews (including their
 input continuity), registered fixture scopes and static candidates. An explicit npm registration

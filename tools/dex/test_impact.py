@@ -45,6 +45,7 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(result['unresolvedPaths'], ['new.js'])
         self.assertEqual(result['qualification'], 'NOT_QUALIFIED')
         self.assertEqual(result['gates'][0]['label'], 'fast')
+        self.assertEqual(result['directGates'], impact.select_gates(['js/helper.js', 'new.js'], result['base']))
 
     def test_rename_preserves_id_and_old_consumer(self):
         before = impact.report(self.repo, paths=['js/helper.js'])

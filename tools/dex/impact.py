@@ -14,6 +14,7 @@ import living_identity
 from snapshot import commit_coordinates, git
 
 COMMAND = 'impact'
+REVIEW_PREVIEW = 20
 
 
 def arguments(sub):
@@ -137,11 +138,13 @@ def report(repo, *, paths=None, revision_range=None, ref=None):
     # and what the existing invalidation planner identifies as a potential dependent.
     gate_inputs = sorted(requested | {row['path'] for row in candidates
                                      if set(row['relationshipKinds']) - DECLARATION_EDGES})
+    gates = select_gates(gate_inputs, base)
+    direct_gates = gates if gate_inputs == sorted(requested) else select_gates(sorted(requested), base)
     result = dict(schema='eveos.dex.impact.v1', base=base, baseTree=base_tree, head=head, headTree=head_tree, draftIdentity='DRAFT_NOT_ISSUED',
                 mode='PROPOSED_PATHS' if proposal else 'COMMITTED_ENDPOINTS', changedPaths=inputs,
                 changedCells=rows, unresolvedPaths=sorted(requested - matched), affectedCells=candidates,
                 directRelationships=relationships, testRunnerReferences=runner_refs, contextReview=contexts,
-                gateInputPaths=gate_inputs, gateRules='CURRENT_TOOLING', gates=select_gates(gate_inputs, base),
+                gateInputPaths=gate_inputs, gateRules='CURRENT_TOOLING', gates=gates, directGates=direct_gates,
                 testDiscovery=test_discovery(repo, head, new, requested),
                 qualification='NOT_QUALIFIED', completeness='UNPROVEN')
     if old is not new:
@@ -183,8 +186,18 @@ def cli(args):
         print(f"  Changed: {row['id']}  {label}")
     for path in result['unresolvedPaths']:
         print(f"  No snapshot cell: {path}")
-    for row in result['affectedCells']:
+    print("Changed-path gate selection (native tooling preview):")
+    for gate in result['directGates']:
+        print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")
+    if result['gates'] != result['directGates']:
+        print("Graph-expanded advisory selection (candidate dependencies, not the native plan):")
+        for gate in result['gates']:
+            print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")
+    print(f"Review candidates: {len(result['affectedCells'])}")
+    for row in result['affectedCells'][:REVIEW_PREVIEW]:
         print(f"  Review:  {row['id']}  {row['path']}  {', '.join(row['reasons'])}")
+    if len(result['affectedCells']) > REVIEW_PREVIEW:
+        print(f"  {len(result['affectedCells']) - REVIEW_PREVIEW} more candidates (see --json)")
     print(f"Context review: {len(result['contextReview']['reviewContexts'])} candidate contexts")
     render_test_discovery(result['testDiscovery'], 'Test discovery')
     for row in result['testRunnerReferences'][:5]:
@@ -193,5 +206,3 @@ def cli(args):
         print(f"  {len(result['testRunnerReferences']) - 5} more runner references (see --json)")
     if prior := result.get('priorTestDiscovery'):
         render_test_discovery(prior, f"Prior test discovery at {prior['revision'][:12]} (historical links only)")
-    for gate in result['gates']:
-        print(f"  Gate:    {gate['label']}  {' '.join(gate['argv'])}")
