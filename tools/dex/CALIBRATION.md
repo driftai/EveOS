@@ -364,3 +364,27 @@ not established whole-loader equivalence, production failure or a required
 consolidation. Browser execution ordering, actual repeated entry and recovery
 through the wider boot pipeline remain unverified. No additional detector,
 product change or clause-score credit is justified by this calibration.
+
+## 2026-12-23 compatibility and supersession calibration
+
+At `c5ab51b4`, the six pairs comprised CORSProxyTester→CPTCommon,
+CORSProxyManager→CPMUtils, CPTCommon→CPMUtils, scorecard.scoped_written_effect
+→scorecard_scoped.construct, governed_subjects.retained_scoped_governed_control
+→scorecard_scoped.consume, and markdown_renderer.render_fragments→render_documents.
+Actual CORS URL constructors agreed across five synthetic proxy forms.
+Missing CPTCommon yields null in the tester wrapper; missing CPMUtils
+throws in tester/common but returns the target in the manager wrapper.
+CPTCommon still has written consumers and delegates its normal case to
+CPMUtils. No direct old-wrapper consumer was found in tracked source;
+external use and the suitability of the distinct failure behavior remain unknown.
+No proxy request was made.
+
+The two protected Python wrappers forwarded arguments, return identity and
+errors in isolated AST controls with stub delegates (no evaluator execution).
+The renderer wrapper projects only anchor names plus identity, omitting links.
+These are written delegation/projection contracts, not proofs of retirement.
+Existing Python leads correctly preserve unresolved dispositions. The three
+CORS `find --like` queries returned zero recognized supersession routes:
+the protected parser recognizes a narrower annotated typeof-guarded shape,
+not these warning/object-member patterns. Zero is a coverage limitation,
+not evidence of no supersession. No parser, score or product change.

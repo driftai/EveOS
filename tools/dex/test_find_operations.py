@@ -172,6 +172,22 @@ Legacy.run = function (input) {
         self.write(**{'old.js':'Old.values = [1]; // Deprecated: Moved to Current.values'})
         self.assertEqual(self.query('--like','old.js')['declaredDataMoves'], [])
 
+    def test_unrecognized_supersession_is_not_evidence_of_absence(self):
+        self.write(**{'old.js': """const Old = {};
+Old.format = function (value) {
+    console.warn('Old.format is deprecated. Use Current.format instead.');
+    if (window.Current) { return Current.format(value); }
+    return null;
+};
+window.Old = Old;""",
+                      'current.js': 'const Current = {format(value) {return String(value);}}; window.Current = Current;'})
+        doc = self.query('--like', 'old.js')
+        self.assertEqual(doc['supersessionCount'], 0)
+        self.assertEqual(doc['supersessionScope'], {
+            'recognition': 'ANNOTATED_GUARDED_ROUTES_ONLY', 'absenceEstablished': False})
+        self.assertFalse(doc['measurementCredit'])
+        from find import render
+        self.assertIn('0 recognized annotated guarded routes; absence not established', render('old.js', doc))
     def test_guarded_fallback_and_consumers_are_reviewed_separately(self):
         self.write(**{'old.js':"""const Legacy = {};
 /**

@@ -480,6 +480,9 @@ For focused checks use `python -B -m unittest discover -s tools/dex -p test_find
 
 The same `find --like PATH` report includes two review lists.
 
+- supersessionScope identifies recognized annotated guarded routes only.
+  Zero matches means the supported recognition pattern did not match; it does
+  not establish absence of deprecated, superseded or compatible wrappers.
 - `supersession` requires a parsed, target-specific deprecation marker followed by a
   guarded call forwarding the parameters to one matching top-level definition in the scanned
   production sources. Review fallback behavior and callers before changing either file.

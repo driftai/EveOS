@@ -151,6 +151,7 @@ def render(query, summary):
             lines.append(f"   Deprecated {route['predecessor']} delegates conditionally to "
                          f"{destination}:{route['successorDefinitionLine']} | {route['assessment']} | "
                          f"{route['consumerCount']} written uses | {route.get('fallbackBehavior','unknown')}")
+        lines.append(f"   Supersession: {summary['supersessionCount']} recognized annotated guarded routes; absence not established.")
         for move in summary.get('declaredDataMoves', ()):
             targets = ', '.join(r['path'] for r in move['targetNamespaceContexts']) or 'no namespace context found'
             lines.append(f"   Declared data move {move['predecessor']} -> {move['target']} | "
@@ -223,6 +224,7 @@ def operation_search(repo, args):
         leads = rows or review['supersession'] or review['declaredDataMoves'] or review['sharedWriters']
         summary = dict(commit=view.commit, **review, anchor=dict(**view.locate(origin),**entry_contexts(view,origin,args.limit)),
                        rows=rows, matches=total, unlinkedOnly=args.unlinked,
+                       supersessionScope=dict(recognition='ANNOTATED_GUARDED_ROUTES_ONLY', absenceEstablished=False),
                        verdict='INVESTIGATE' if leads else 'UNKNOWN', definitions=[], terms=[])
     else:
         result = view.search(args.query, limit=max(10, args.limit * 3))
