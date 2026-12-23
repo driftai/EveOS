@@ -207,6 +207,21 @@ writes a summary of current captures; `--observations FILE` displays it as
 reported evidence on another machine at the same commit and blob revision.
 Only the original capture can contribute measured hits or verified effects.
 
+## Observed execution from ordinary checks
+Wrap any existing check to keep what it ran as DEX evidence:
+
+```bash
+python -B tools/dex/dex.py observe -- npm run --silent smoke:audioflix-playback
+python -B tools/dex/dex.py observe -- python -m unittest discover -s tools/dex -p "test_*.py"
+```
+
+It records Node (V8 coverage), Chromium pages opened through Playwright, and Python, maps what
+ran onto statement sites, and merges it into `data/runtime/dex-observations/store.json`. The
+check's own exit code is returned. Entries are keyed by blob, so they survive unrelated commits
+and drop out when their file changes. `freshness` reads them as **observed** only: execution is
+never usefulness (that needs a verified effect) and never dead. Files with uncommitted edits are
+not recorded.
+
 ## Living identity
 `python -B tools/dex/dex.py identity` derives every cell's ID from Git, so nothing is stored or
 reserved: the ID is uuid5 of the birth commit and path, edits and exact renames keep it, and a

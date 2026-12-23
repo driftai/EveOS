@@ -13,7 +13,7 @@ from cell_review import canonical, require, sha, unique_fields
 from flow_evidence import python_sites
 from freshness_effects import verified_effects
 import freshness_estimate
-import freshness_share
+import execution_observations, freshness_share
 from analyzer_lanes import lane_coverage, test_runner
 from js_measurement import EXTENSIONS, verified_flow_parser
 from qualification_capture import CATALOG, observation_paths
@@ -248,6 +248,10 @@ def report(args):
     parser = verified_flow_parser(configured) if configured else None
     runtime, rejected = observations(snap, set(paths), parser)
     shared = freshness_share.merge(runtime, snap, args.observations) if args.observations else None
+    for path, hits in execution_observations.hits_for(snap.repo, snap).items():
+        if path in paths:
+            runtime[path]['hits'] |= hits
+            runtime[path]['receipts'].append(dict(fixture='observed-runs', continuity='BLOB_OBSERVED', sites=sorted(hits)))
     occurrences = token_index(snap)
     symbols = python_symbols(snap, occurrences) if any(p.endswith('.py') for p in paths) else {}
     rows = []
