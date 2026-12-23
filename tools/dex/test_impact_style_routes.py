@@ -2,8 +2,7 @@
 import unittest
 
 import impact
-from asset_discovery import extract
-from impact_relationships import CSS_ASSET_EDGE, HTML_STYLE_EDGE, STYLE_MANIFEST_EDGE, PageScriptSources
+from impact_relationships import CSS_ASSET_EDGE, HTML_STYLE_EDGE, STYLE_MANIFEST_EDGE, PageScriptSources, written_css_assets
 from manifest_observations import ASSET_ASSEMBLY, STYLES_START
 import test_impact as fixtures
 
@@ -19,10 +18,10 @@ class StyleRouteTests(unittest.TestCase):
 
     def test_import_url_query_and_comment_controls(self):
         paths = {'css/main.css', 'css/leaf.css', 'css/quoted.css', 'css/comment.css'}
-        links, _ = extract('css/main.css',
+        links = written_css_assets('css/main.css',
                            '@import url("./leaf.css?v=1");\n@import "./quoted.css";\n'
                            '/* @import url("./comment.css"); */', paths)
-        self.assertEqual(links, {('css/leaf.css', 'css-asset'), ('css/quoted.css', 'css-asset')})
+        self.assertEqual(links, ['css/leaf.css', 'css/quoted.css'])
 
     def test_html_styles_ignore_inert_links_and_unresolved_base(self):
         source = ('<link href="a.css" rel="stylesheet"><link rel="preload" href="b.css">'

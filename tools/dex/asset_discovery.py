@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 EXT = r'(?:js\.part|mjs|cjs|js|tsx|ts|jsx|css|html|json|svg|png|jpe?g|webp|ico|woff2?|wasm|py|part)'
 ASSET = re.compile(r'^[\w./@+% -]{1,300}\.'+EXT+r'$', re.I)
 QUOTED = re.compile(r'''(["'`])([^"'`\r\n]{1,400})\1''')
-CSS = re.compile(r'''(?:@import\s+(?:url\(\s*)?|url\(\s*)(?:["']?)([^"'\s);]{1,400})''', re.I)
+CSS = re.compile(r'''(?:url\(\s*|@import\s+)(?:["']?)([^"'\s);]{1,400})''', re.I)
 ROOT_PREFIXES = ('js/', 'css/', 'server/', 'tools/', 'config/', 'extension/')
 TEXT_EXT = {'.html','.css','.js','.mjs','.cjs','.ts','.tsx','.jsx','.json','.part'}
 
@@ -145,7 +145,7 @@ def extract(path,text,paths):
     if suffix not in TEXT_EXT:return links,flags
     if suffix=='.html':
         parser=Tags();parser.feed(text);parser.close();refs.update(parser.refs)
-    if suffix=='.css':refs.update((m[1],'css-asset') for m in CSS.finditer(re.sub(r'/\*.*?\*/','',text,flags=re.S)))
+    if suffix=='.css':refs.update((m[1],'css-asset') for m in CSS.finditer(text))
     if suffix=='.json':
         try:value=json.loads(text)
         except (ValueError,RecursionError):flags.add('json-parse-unavailable')

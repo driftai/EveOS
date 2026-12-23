@@ -195,6 +195,16 @@ def written_script_list(path, text):
         return ()
     return tuple(base['path']+'/'+value for value, _ in values)
 
+def written_css_assets(path, text, paths):
+    # Keep the exact, separately pinned asset reader generation intact. Its
+    # generic matcher consumes '@import url(' as a token instead of the URL.
+    # Normalize only the advisory input; the original source is never rewritten.
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    text = re.sub(r'@import\s+(?=url\()', '', text, flags=re.I)
+    links, _ = extract(path, text, paths)
+    return sorted(target for target, kind in links if kind == 'css-asset' and target.endswith('.css'))
+
+
 class PageScriptSources(ScriptSources):
     """Resolve ordinary relative src paths without relaxing manifest authority."""
 
@@ -309,10 +319,8 @@ class RelationshipInputs:
                 if len(targets) == 1 and targets[0].endswith('.css'):
                     yield owner, targets[0], HTML_STYLE_EDGE
         for owner, text in self.css_sources.items():
-            links, _ = extract(owner, text, nodes)
-            for target, kind in links:
-                if kind == 'css-asset' and target.endswith('.css'):
-                    yield owner, target, CSS_ASSET_EDGE
+            for target in written_css_assets(owner, text, nodes):
+                yield owner, target, CSS_ASSET_EDGE
 
         for owner, values in self.script_lists.items():
             for value in values:
