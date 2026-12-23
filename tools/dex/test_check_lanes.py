@@ -5,6 +5,7 @@ import check_lanes
 
 RUNNER = """const PROFILES = Object.freeze({
   fast: ['smoke:profiled'],
+  'ai-control': ['smoke:ai-only'],
 });
 if (process.argv.includes('--list-scripts')) console.log(JSON.stringify(PROFILES[process.argv[process.argv.indexOf('--profile') + 1]]));
 """
@@ -12,12 +13,15 @@ if (process.argv.includes('--list-scripts')) console.log(JSON.stringify(PROFILES
 
 class CheckLanes(unittest.TestCase):
     def repo(self):
-        root = Path(tempfile.mkdtemp())
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
         files = {
             'tools/smoke/eveos_profile_runner.mjs': RUNNER,
             'tools/qualification/eveos_qualification_manifest.v3.json': json.dumps({'gates': [{'script': 'test:gate'}]}),
             'tools/smoke/registry.js': "module.exports = ['tools/smoke/registered_smoke.js'];\n",
             'tools/smoke/registered_smoke.js': '', 'tools/smoke/gated.js': '', 'tools/smoke/profiled.js': '',
+            'tools/smoke/ai_only.js': '',
             'tools/smoke/orphan_pass.js': '', 'tools/smoke/orphan_fail.js': '', 'tools/smoke/orphan_unrun.js': '',
         }
         scripts = {
@@ -25,6 +29,8 @@ class CheckLanes(unittest.TestCase):
             'smoke:fast': 'node tools/smoke/eveos_profile_runner.mjs --profile fast',
             'smoke:profiled': 'node tools/smoke/profiled.js && node tools/smoke/registry.js',
             'smoke:registered': 'node tools/smoke/registered_smoke.js',
+            'smoke:gated-alias': 'node tools/smoke/gated.js', 'smoke:ai-only': 'node tools/smoke/ai_only.js',
+            'smoke:gated-native': 'node tools/smoke/gated.js --native',
             'smoke:orphan-pass': 'node tools/smoke/orphan_pass.js', 'smoke:orphan-fail': 'node tools/smoke/orphan_fail.js',
             'smoke:orphan-unrun': 'node tools/smoke/orphan_unrun.js', 'build': 'node build.js',
         }
@@ -44,11 +50,29 @@ class CheckLanes(unittest.TestCase):
         self.assertEqual(states['test:gate'], 'LANED')
         self.assertEqual(states['smoke:fast'], 'LANED')
         self.assertEqual(states['smoke:profiled'], 'LANED')
-        self.assertEqual(states['smoke:registered'], 'LANED_INDIRECT')
+        self.assertEqual(states['smoke:registered'], 'RUNNER_REFERENCE_UNVERIFIED')
+        self.assertEqual(states['smoke:gated-alias'], 'LANED_INDIRECT')
+        self.assertEqual(states['smoke:gated-native'], 'FILE_REACHED_COMMAND_UNVERIFIED')
+        self.assertEqual(states['smoke:ai-only'], 'LANED')
         self.assertEqual(states['smoke:orphan-pass'], 'UNLANED_PASSING')
         self.assertEqual(states['smoke:orphan-fail'], 'UNLANED_FAILING')
         self.assertEqual(states['smoke:orphan-unrun'], 'UNLANED_UNRUN')
         self.assertNotIn('build', states)
+
+
+    def test_failed_native_profile_is_not_an_empty_lane(self):
+        root = self.repo()
+        runner = root / 'tools/smoke/eveos_profile_runner.mjs'
+        runner.write_text(RUNNER + '\nprocess.exitCode = 7;\n')
+        with self.assertRaisesRegex(ValueError, 'fast.*exit 7'):
+            check_lanes.profiles(root)
+
+
+    def test_failed_native_verify_plan_is_not_an_empty_lane(self):
+        root = self.repo()
+        (root / 'tools/qualification/eveos_timed_qualification.py').write_text('raise SystemExit(3)\n')
+        with self.assertRaisesRegex(ValueError, 'verify gate plan.*exit 3'):
+            check_lanes.verify_scripts(root)
 
 
 if __name__ == '__main__':

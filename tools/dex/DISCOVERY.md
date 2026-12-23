@@ -273,10 +273,18 @@ python -B tools/dex/dex.py lanes                       # counts, then every unla
 python -B tools/dex/dex.py lanes --results status.tsv --state UNLANED_FAILING
 ```
 Lanes are the qualification manifest's gates, the profile runner's profiles and the Git hooks;
-npm chains are walked with the manifest's own walker. A check whose files a laned runner names
-(a scenario registry, an acceptance list) is `LANED_INDIRECT`. Everything else is unlaned and rots
-like dead code: `UNLANED_FAILING` needs repair or retirement, `UNLANED_PASSING` needs a lane or
-retirement when its targets are already covered, `UNLANED_UNRUN` has no standalone result yet.
+npm chains are walked with the manifest's own walker. Native profile lists must be
+read successfully, including quoted profile names; a failed native profile or verify
+gate-plan listing is not an empty lane.
+A check whose exact written command already appears in another lane is
+`LANED_INDIRECT`. A file reached with different or unverified arguments is
+`FILE_REACHED_COMMAND_UNVERIFIED`; for example, ordinary Piano integration
+does not establish the separate native invocation.
+Literal references from a runner or acceptance list are instead
+`RUNNER_REFERENCE_UNVERIFIED`: they do not establish invocation.
+Unlaned means no recognized lane, not that execution is impossible.
+`UNLANED_FAILING` and `UNLANED_PASSING` report supplied standalone outcomes;
+`UNLANED_UNRUN` means no standalone result was supplied.
 `--results` takes `script<TAB>exit code` rows from standalone runs. Leads, not verdicts: retiring
 a check needs its own review and the owner's approval.
 

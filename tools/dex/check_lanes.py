@@ -6,6 +6,9 @@ the lanes that exist (the qualification manifest's gates, the profile runner's p
 Git hooks), follows `npm run` chains and named node/python files, and classifies every check:
 
   LANED            reached from a lane
+  LANED_INDIRECT   exact written command already named by another lane
+  FILE_REACHED_COMMAND_UNVERIFIED  same file, different or unproven invocation
+  RUNNER_REFERENCE_UNVERIFIED  written references, not demonstrated invocation
   UNLANED_PASSING  runs green alone; add it to a lane or retire it if its targets are covered
   UNLANED_FAILING  rot; repair it or retire it
   UNLANED_UNRUN    no recent standalone result
@@ -13,7 +16,7 @@ Git hooks), follows `npm run` chains and named node/python files, and classifies
 Results come from an optional status TSV (script, exit code, seconds), such as a batch run.
 Findings are leads for an agent, not verdicts: retiring a check needs its own review.
 """
-import json, re, subprocess
+import json, os, re, subprocess, sys
 from pathlib import Path
 
 COMMAND = 'lanes'
@@ -28,34 +31,47 @@ FILES = re.compile(r'(?:node|python3?|python)\s+(?:-B\s+|--test\s+)*((?:tools|te
 
 def profiles(root):
     text = (Path(root) / RUNNER).read_text(encoding='utf-8')
-    names = re.findall(r'^\s{2}([a-z-]+):\s*\[', text, re.M)
+    names = [name for _, name in re.findall(r"""^[ \t]{2}(['"]?)([a-z-]+)\1:\s*\[""", text, re.M)]
+    if not names:
+        raise ValueError('No recognized native smoke profiles')
+    # Preserve required Windows process variables (SystemRoot is needed by
+    # Node's crypto startup) without injecting observer or Node preload options.
+    keys = {'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP'}
+    env = {key: value for key, value in os.environ.items() if key.upper() in keys}
+    env['DEX_OBSERVE'] = '0'
     lists = {}
     for name in names:
         out = subprocess.run(['node', RUNNER, '--profile', name, '--list-scripts'], cwd=root,
-                             capture_output=True, text=True, env={'DEX_OBSERVE': '0', 'PATH': _path()})
+                             capture_output=True, text=True, env=env)
+        if out.returncode:
+            raise ValueError(f'Native smoke profile {name} could not be listed (exit {out.returncode})')
         try:
-            lists[name] = json.loads(out.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            lists[name] = []
+            scripts = json.loads(out.stdout.strip().splitlines()[-1])
+            if not isinstance(scripts, list) or not all(isinstance(script, str) for script in scripts):
+                raise ValueError('Invalid profile script list')
+        except (ValueError, IndexError) as exc:
+            raise ValueError(f'Native smoke profile {name} returned an invalid script list') from exc
+        lists[name] = scripts
     return lists
-
-
-def _path():
-    import os
-    return os.environ.get('PATH', '')
 
 
 def verify_scripts(root):
     """npm scripts of the verify gate plan itself, which adds gates beyond the manifest."""
-    out = subprocess.run(['python3' if Path('/usr/bin/python3').exists() else 'python', '-B', '-c',
+    if not (Path(root) / 'tools/qualification/eveos_timed_qualification.py').is_file():
+        return set()
+    out = subprocess.run([sys.executable, '-B', '-c',
                           'import json,sys; sys.path.insert(0,"tools/qualification"); '
                           'import eveos_timed_qualification as t; '
                           'print(json.dumps([g["argv"] for g in t.gate_plan("verify")[0]]))'],
                          cwd=root, capture_output=True, text=True)
+    if out.returncode:
+        raise ValueError(f'Native verify gate plan could not be listed (exit {out.returncode})')
     try:
         plans = json.loads(out.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return set()
+        if not isinstance(plans, list) or not all(isinstance(a, list) and all(isinstance(v, str) for v in a) for a in plans):
+            raise ValueError('Invalid verify plan')
+    except (ValueError, IndexError) as exc:
+        raise ValueError('Native verify gate plan returned an invalid list') from exc
     return {a[a.index('run') + 1:][-1] for a in plans if 'run' in a and len(a) > a.index('run') + 1}
 
 
@@ -76,10 +92,9 @@ def roots(root, scripts, lists):
 
 def reach(scripts, start, lists):
     """Walk npm chains with the qualification manifest's own walker; expand profile runner leaves."""
-    import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'qualification'))
     from eveos_qualification_manifest import transitive_inventory
-    seen, files, todo = set(), set(), sorted(start)
+    seen, files, commands, todo = set(), set(), set(), sorted(start)
     while todo:
         name = todo.pop()
         if name in seen or name not in scripts:
@@ -89,11 +104,12 @@ def reach(scripts, start, lists):
             if record['kind'] == 'script':
                 seen.add(record['id'])
             else:
+                commands.add(record['id'].strip())
                 files |= set(FILES.findall(record['id']))
                 files |= {d.rstrip('/') + '/' for d in PREFIX.findall(record['id'])}
                 for profile in PROFILE.findall(record['id']):
                     todo += [n for n in lists.get(profile, []) if n not in seen]
-    return seen, files
+    return seen, files, commands
 
 
 def covered(path, laned_files):
@@ -101,7 +117,7 @@ def covered(path, laned_files):
 
 
 def indirect(root, candidates, laned_files):
-    """Files a laned file names (a runner registry, an acceptance list) run too; follow to a fixed point."""
+    """Find written references from laned files; they do not establish invocation."""
     names = {path: Path(path).name for path in candidates}
     patterns = [arg for name in sorted(set(names.values())) for arg in ('-e', name)]
     mentions = {path: set() for path in candidates}
@@ -136,7 +152,7 @@ def results(path):
 def classify(root, status=None):
     scripts = json.loads((Path(root) / 'package.json').read_text(encoding='utf-8'))['scripts']
     lists = profiles(root)
-    laned, laned_files = reach(scripts, roots(root, scripts, lists), lists)
+    laned, laned_files, laned_commands = reach(scripts, roots(root, scripts, lists), lists)
     outcomes = results(status)
     owned = {n: set(FILES.findall(scripts[n])) for n in scripts if CHECK.match(n)}
     candidates = {f for n, files in owned.items() if n not in laned for f in files if not covered(f, laned_files)}
@@ -146,8 +162,12 @@ def classify(root, status=None):
         own = owned[name]
         if name in laned:
             state = 'LANED'
+        elif scripts[name].strip() in laned_commands:
+            state = 'LANED_INDIRECT'  # Exact written leaf, not just its filename.
+        elif own and all(covered(f, laned_files) for f in own):
+            state = 'FILE_REACHED_COMMAND_UNVERIFIED'
         elif own and all(covered(f, laned_files) or f in via for f in own):
-            state = 'LANED_INDIRECT'  # Its files run under another laned script or a laned runner names them.
+            state = 'RUNNER_REFERENCE_UNVERIFIED'
         elif name not in outcomes:
             state = 'UNLANED_UNRUN'
         else:
