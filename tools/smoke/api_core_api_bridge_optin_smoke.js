@@ -15,6 +15,7 @@ function assert(condition, message) {
 const fetchCalls = [];
 const comickSearchUrl = 'https://api.comick.dev/v1.0/search/?q=kingdom&limit=25&t=false';
 const camofoxUrl = 'http://127.0.0.1:3038/api/camofox?format=json&url=' + encodeURIComponent(comickSearchUrl);
+const expectedRecords = [{ slug: '01-kingdom', title: 'Kingdom', user_follow_count: 26773 }];
 
 async function fetchStub(url, options = {}) {
     fetchCalls.push({ url, options });
@@ -41,13 +42,7 @@ async function fetchStub(url, options = {}) {
     if (url === camofoxUrl) {
         return makeResponse(true, {
             ok: true,
-            snapshot: JSON.stringify([
-                {
-                    slug: '01-kingdom',
-                    title: 'Kingdom',
-                    user_follow_count: 26773
-                }
-            ])
+            snapshot: JSON.stringify(expectedRecords)
         });
     }
 
@@ -95,7 +90,9 @@ function loadScript(relPath) {
     );
 
     assert(Array.isArray(result), 'Opt-in API bridge fallback should return parsed JSON');
-    assert(result[0]?.slug === '01-kingdom', 'Opt-in API bridge fallback should preserve ComicK search data');
+    assert(result.length === expectedRecords.length &&
+        expectedRecords.every((record, index) => Object.entries(record).every(([key, value]) => result[index]?.[key] === value)),
+        'Opt-in API bridge fallback must preserve every ComicK record and its fields');
     assert(fetchCalls.some((call) => call.url === camofoxUrl), 'Opt-in API bridge fallback should call Camofox');
 
     console.log('API_CORE_API_BRIDGE_OPTIN_SMOKE_OK');

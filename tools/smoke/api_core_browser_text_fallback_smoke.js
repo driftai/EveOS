@@ -73,7 +73,7 @@ API_CORE_SCRIPT_PATHS.forEach(loadScript);
     const Core = context.window.EveOS.API.Core;
     const text = await Core.fetchTextWithFallback(targetUrl, {}, 'ComicK Page failed');
 
-    assert(typeof text === 'string' && text.includes('War/s'), 'Browser text fallback should return Camofox snapshot text for blocked pages');
+    assert(text === snapshotText, 'Browser text fallback must preserve the entire Camofox snapshot for blocked pages');
     assert(fetchCalls.some((call) => call.url === camofoxUrl), 'Browser text fallback should reach Camofox for blocked ComicK pages');
 
     console.log('API_CORE_BROWSER_TEXT_FALLBACK_SMOKE_OK');
