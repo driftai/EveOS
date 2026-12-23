@@ -78,7 +78,7 @@ window.EveDataStore = window.EveDataStore || {};
                 remoteError = error?.message || String(error || 'Failed to fetch Gemini context.');
             }
         } else {
-            remoteError = 'Server context API unavailable in file:// mode.';
+            remoteError = options?.syncError ? `Live browser save not confirmed: ${options.syncError}` : 'Server context API unavailable in file:// mode.';
         }
 
         if (typeof ns.buildLocalGeminiContext === 'function') {
@@ -126,8 +126,8 @@ window.EveDataStore = window.EveDataStore || {};
         if (canFlushLiveState) {
             try {
                 const syncResult = await syncNow(true);
-                if (syncResult && syncResult.ok === false) {
-                    relayOptions = { ...options, preferLocalContext: true, syncError: syncResult.error || 'save failed' };
+                if (syncResult?.ok !== true) {
+                    relayOptions = { ...options, preferLocalContext: true, syncError: syncResult?.error || 'save held or unconfirmed' };
                 }
             } catch (error) {
                 relayOptions = { ...options, preferLocalContext: true, syncError: error?.message || String(error) };

@@ -1,4 +1,5 @@
 const path = require('path');
+const { openGeminiWorkspace } = require('./helpers/gemini-workspace.cjs');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -86,12 +87,7 @@ async function main() {
       return !!panel && panel.hidden === true && !panel.classList.contains('is-open');
     }, undefined, { timeout: 10000 });
 
-    await page.click('[data-gemini-monitor-view-btn="full"]');
-    await page.waitForFunction(() => (
-      document.getElementById('gemini-ui-root')?.dataset.geminiMonitorView === 'full'
-    ), undefined, { timeout: 10000 });
-    await page.locator('[data-ai-provider="gemini"] > summary').waitFor({ state: 'visible', timeout: 30000 });
-    await page.click('[data-ai-provider="gemini"] > summary');
+    await openGeminiWorkspace(page);
     await page.waitForFunction(() => (
       document.querySelector('[data-ai-provider="gemini"]')?.open === true
       && !!window.__GEMINI_WORKSPACE_READY

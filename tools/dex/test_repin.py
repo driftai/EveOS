@@ -72,6 +72,27 @@ class Repin(unittest.TestCase):
         self.assertEqual(held.read_text(), f"GEN = '{old}'\n")
         self.assertNotIn(old, (root / 'pins.py').read_text())
 
+    def test_stage_preserves_historical_qualification_and_reader_pins(self):
+        root, old = self.repo()
+        names = ('tools/dex/current_asset_audit.py', 'tools/dex/markdown_reference_evidence.py',
+                 'tools/qualification/eveos_qualification_manifest.py')
+        original = f"HISTORICAL = {{'source': '{old}'}}\n".encode()
+        for name in names:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(original)
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'bound historical evidence')
+        (root / 'owner.py').write_text('value = 5\n', newline='\n')
+        git(root, 'add', 'owner.py')
+        code, output = self.run_tool(root, '--stage', '--check')
+        self.assertEqual(code, 0)
+        self.assertIn('held 3 generation pin', output)
+        for name in names:
+            self.assertEqual((root / name).read_bytes(), original)
+            self.assertEqual(repin.revision_bytes(root, ':', name), original)
+        self.assertNotIn(old, (root / 'pins.py').read_text())
+
     def test_frozen_loader_tuple_is_not_actionable_or_rewritten(self):
         root, old = self.repo()
         frozen = root / repin.FROZEN[0]

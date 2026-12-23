@@ -25,6 +25,9 @@ const context = {
         sharedReady: true,
         engineReady: true,
         isHttpContext: () => true,
+        guardSelectionRecovery: async () => true,
+        getRemoteStatus: async () => ({ signature: 'previous' }),
+        isTransactionStatus: () => false,
         state: { lastUploadedHash: '', lastSyncedLocalHash: '', remoteSignature: '' },
         hashState: () => 'current-browser-state',
         withOperationMonitor: async (work) => work(),
@@ -123,6 +126,11 @@ function assert(condition, message) {
   assert(payload.context_manifest?.route === 'websocket', 'manifest should expose send route');
   assert(result.manifest?.activeWorkspaceName === 'Main', 'result should expose active workspace');
   assert(displayed.some((message) => /Sent EveOS context snapshot/i.test(message)), 'relay should display sent status');
+
+  api.guardSelectionRecovery = async () => false;
+  const held = await api.sendContextToGemini('full', 30);
+  assert(!held.ok && sent.length === 1, 'held save without a local builder must not send stale server context');
+  assert(requests.length === 2, 'held save must not query or mutate the remote datapack');
 
   console.log('GEMINI_MODULAR_CONTEXT_RELAY_SMOKE_OK');
 })().catch((error) => {

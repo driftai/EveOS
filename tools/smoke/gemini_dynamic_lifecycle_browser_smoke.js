@@ -1,4 +1,5 @@
 const path = require('path');
+const { openGeminiProvider, loadGeminiWorkspace } = require('./helpers/gemini-workspace.cjs');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -95,13 +96,7 @@ async function main() {
             && !!document.querySelector('[data-gemini-monitor-view-btn="full"]')
         ), undefined, { timeout: 120000 });
 
-        await page.evaluate(() => window.SearchMonitorBoot.expand());
-        await page.click('[data-gemini-monitor-view-btn="full"]');
-        await page.waitForFunction(() => (
-            document.getElementById('gemini-ui-root')?.dataset.geminiMonitorView === 'full'
-        ), undefined, { timeout: 10000 });
-        await page.locator('[data-ai-provider="gemini"] > summary').waitFor({ state: 'visible', timeout: 30000 });
-        await page.click('[data-ai-provider="gemini"] > summary');
+        await openGeminiProvider(page);
         const providerState = await page.evaluate(() => ({
             open: !!document.querySelector('[data-ai-provider="gemini"]')?.open,
             monitorView: document.getElementById('gemini-ui-root')?.dataset.geminiMonitorView || '',
@@ -113,6 +108,12 @@ async function main() {
         if (!providerState.open || providerState.monitorView !== 'full' || providerState.workspaceActive !== true) {
             throw new Error(`Gemini provider did not enter active full workspace: ${JSON.stringify(providerState)}`);
         }
+        if (providerState.bootRequested || mockRunning || !(await page.locator('[data-gemini-runtime-shell]').isHidden())) {
+            throw new Error('Opening Gemini must remain passive until the user explicitly loads the workspace.');
+        }
+        await page.waitForFunction(() => !!window.GeminiServerControl && typeof window.__loadGeminiScriptsNow === 'function',
+            undefined, { timeout: 10000 });
+        await loadGeminiWorkspace(page);
         await page.waitForFunction(() => (
             window.__GEMINI_BOOT_REQUESTED === true
             && !!window.GeminiServerControl
@@ -130,6 +131,7 @@ async function main() {
             }));
             throw new Error(`Gemini lazy boot did not reach controller readiness: ${JSON.stringify(state)}; ${error.message}`);
         });
+        if (mockRunning) throw new Error('Loading the workspace must not automatically start the Gemini service.');
         await page.evaluate(() => window.GeminiServerControl.start());
 
         await page.waitForFunction(() => {

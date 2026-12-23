@@ -174,6 +174,22 @@ function assert(condition, message) {
   assert(full.contextText.includes('MangaDex'), 'full fallback should include attached source provider');
   assert(!full.contextText.includes('Beta'), 'full fallback leaked unselected card');
 
+  // A guarded / unconfirmed HTTP save must never authorize a stale server snapshot.
+  const requests = [];
+  api.isHttpContext = () => true;
+  api.hashState = () => 'live';
+  api.withOperationMonitor = async work => work();
+  api.guardSelectionRecovery = async () => false;
+  api.requestJson = async query => {
+    requests.push(query);
+    return { ok: true, payload: { ok: true, mode: 'summary', contextText: 'STALE server datapack' } };
+  };
+  const held = await api.sendContextToGemini('summary', 20, { scope: { scope:'card', workspaceId:'main', categoryName:'Test' } });
+  assert(held.ok && held.sent && held.manifest?.contextSource === 'browser-state-fallback', 'held save must relay scoped live browser state');
+  assert(requests.length === 0, 'held save must not request or mutate the remote datapack');
+  assert(sent[1].realtime_input.media_chunks[0].data.includes('Alpha note'), 'held save must retain live browser data');
+  assert(!sent[1].realtime_input.media_chunks[0].data.includes('STALE server datapack'), 'held save must never send stale server data');
+
   console.log('GEMINI_CONTEXT_LOCAL_FALLBACK_SMOKE_OK');
 })().catch((error) => {
   console.error(error);

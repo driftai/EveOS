@@ -1,4 +1,5 @@
 const path = require('path');
+const { openGeminiWorkspace } = require('./helpers/gemini-workspace.cjs');
 const { launchChromiumOrConnect, waitForEveCoreHydrated } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -33,13 +34,7 @@ async function main() {
       && !!document.querySelector('[data-gemini-monitor-view-btn="full"]')
       && !!document.querySelector('[data-ai-provider="gemini"] > summary')
     ), undefined, { timeout: 120000 });
-    await page.evaluate(() => window.SearchMonitorBoot.expand());
-    await page.click('[data-gemini-monitor-view-btn="full"]');
-    await page.waitForFunction(() => (
-      document.getElementById('gemini-ui-root')?.dataset.geminiMonitorView === 'full'
-    ), undefined, { timeout: 10000 });
-    await page.locator('[data-ai-provider="gemini"] > summary').waitFor({ state: 'visible', timeout: 30000 });
-    await page.click('[data-ai-provider="gemini"] > summary');
+    await openGeminiWorkspace(page);
     await page.waitForFunction(() => (
       document.querySelector('[data-ai-provider="gemini"]')?.open === true
       && !!window.__GEMINI_WORKSPACE_READY
@@ -52,7 +47,7 @@ async function main() {
       if (root) {
         root.scrollTop = root.scrollHeight;
       }
-      const target = document.getElementById('geminiLiveLinkDataStreamToggle');
+      const target = document.getElementById('geminiLiveLinkSettingsButton');
       const agentic = document.querySelector('.agentic-functions');
       const read = (element) => {
         if (!element) return null;
@@ -111,9 +106,21 @@ async function main() {
         }
       }
     }
-    if (metrics.target.bottom > metrics.root.bottom + 8) {
-      throw new Error(`Lower EveOS Relay controls are not reachable after scroll: ${JSON.stringify(metrics)}`);
+    if (!metrics.target.height || metrics.target.bottom > metrics.root.bottom + 8) {
+      throw new Error(`EveOS Relay settings opener is not reachable after scroll: ${JSON.stringify(metrics)}`);
     }
+    await page.locator('#geminiLiveLinkSettingsButton').click();
+    const relay = page.locator('#geminiLiveLinkSettingsDialog');
+    await relay.waitFor({ state: 'visible' });
+    const stream = relay.locator('label[for="geminiLiveLinkDataStreamToggle"]');
+    await stream.scrollIntoViewIfNeeded();
+    const reachable = await stream.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const dialog = node.closest('dialog').getBoundingClientRect();
+      return rect.height > 0 && rect.width > 0 && rect.top >= dialog.top && rect.bottom <= dialog.bottom + 1
+        && rect.top >= 0 && rect.bottom <= innerHeight;
+    });
+    if (!reachable) throw new Error('Lower EveOS Relay Data Stream control is not reachable in its settings dialog.');
     console.log(`GEMINI_WORKSPACE_SCROLL_REACH_BROWSER_SMOKE_OK ${JSON.stringify(metrics)}`);
   } finally {
     await browser.close();

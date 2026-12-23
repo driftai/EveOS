@@ -23,10 +23,9 @@ Refreshing a hash is not requalification. A pin file whose pins vouch for review
 refreshed automatically only when every DEX test that imports it passes on the refreshed pins;
 otherwise the automatic staged chain is rolled back to its exact prior index and working bytes. Recorded
 qualification runs stay bound to their own commit and tree, so a refresh never revives one.
-Some pins start a reviewed generation chain (catalog_observations _CATALOG_EXECUTION feeds
-the A4/A12/A13 readers). Refreshing those needs a new generation, not a literal swap:
-those files are listed in HELD: their stale pins are summarised on one line and never
-rewritten. Frozen historical tuples are also never rewritten: they describe a
+Some files bind historical reviewed generations or assertion inputs, including the catalog,
+asset audit, Markdown reference and qualification manifest readers. Their existing pins
+cannot be replaced by a literal swap: HELD summarises them without rewriting history. Frozen historical tuples are also never rewritten: they describe a
 reviewed old snapshot, not the current source. Ordinary reports identify them;
 quiet and check modes do not treat them as pending updates.
 """
@@ -34,8 +33,10 @@ import argparse, hashlib, os, re, subprocess, sys
 from pathlib import Path
 
 SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
-# Generation-chained pins: refreshing them needs a new reviewed generation from DEX's owner.
-HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py')
+# Mixed historical/current evidence owners require a new reviewed generation, never a literal swap.
+HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py',
+        'tools/dex/current_asset_audit.py', 'tools/dex/markdown_reference_evidence.py',
+        'tools/qualification/eveos_qualification_manifest.py')
 # Exact reviewed loader tuples must survive later manifest changes verbatim.
 FROZEN = ('tools/dex/advisory_loader_routes.py',)
 EVIDENCE = re.compile(r'(_evidence|_observations|_audit|review_policy|qualification_manifest)\.py$')
