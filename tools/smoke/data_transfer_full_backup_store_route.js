@@ -357,6 +357,30 @@ async function checkMissingRestoreCoordinator() {
     if (applies !== 1 || persists !== 1 || !/persistence changed/i.test(metrics.toasts.at(-1)?.[0]))
         throw new Error('A replaced restore coordinator must stop folder restore before applying state.');
 }
+async function checkBackupSyncRefusals() {
+    const source = 'js/modules/features/data-transfer/data-transfer.core.js';
+    const refusals = [
+        ['missing', undefined], ['false', async () => false], ['failed', async () => ({ok:false})],
+        ['undefined', async () => undefined], ['null', async () => null],
+        ['unrecognized', async () => ({ok:1})], ['rejected', async () => { throw new Error('synthetic sync failure'); }]
+    ];
+    for (const [label, syncNow] of refusals) {
+        const { context, metrics } = createContext();
+        context.window.EveDataStore.ModularSync.syncNow = syncNow;
+        context.config = {lastBackupAt:'previous'};
+        let writes = 0;
+        context.saveConfig = () => { writes++; };
+        vm.runInContext(readModule(source), context, {filename:source});
+        await context.window.exportData();
+        if (metrics.backupCalls.length || metrics.folderFallbackCalls || metrics.persistedPath || writes ||
+            context.config.lastBackupAt !== 'previous' ||
+            metrics.toasts.length !== 1 || metrics.toasts[0][1] !== 'error' ||
+            !/backup not created.*sync/i.test(metrics.toasts[0][0])) {
+            throw new Error('Backup sync refusal must fail closed without any backup or success: ' + label);
+        }
+    }
+}
+
 async function main() {
     const { context, metrics } = createContext();
     vm.runInContext(
@@ -396,6 +420,7 @@ async function main() {
         throw new Error(`Expected success toast, saw ${JSON.stringify(metrics.toasts)}`);
     }
 
+    await checkBackupSyncRefusals();
     await checkRestoreAcknowledgements(context, metrics);
     await checkMissingRestoreCoordinator();
 

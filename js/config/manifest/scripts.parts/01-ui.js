@@ -60,7 +60,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/data-transfer/data-transfer.folder-import.restore.js?v=f6ea1f4d577f",
     "js/modules/features/data-transfer/data-transfer.folder-import.js?v=b460f328022a",
     "js/modules/features/data-transfer/data-transfer.import-actions.js?v=790b61a41146",
-    "js/modules/features/data-transfer/data-transfer.core.js?v=903b0f822f81",
+    "js/modules/features/data-transfer/data-transfer.core.js?v=5bb5a1810413",
     "js/modules/features/duplicate-sensor.base.js?v=957ce350166f",
     "js/modules/features/duplicate-sensor.scan.js?v=df0d463ad5a0",
     "js/modules/features/duplicate-sensor.merge.helpers.js?v=66fb420ba718",

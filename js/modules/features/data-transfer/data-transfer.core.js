@@ -69,10 +69,21 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         if (canUseServerFolderBackups(modularSync)) {
             const destinationPath = await requireLayerDestinationPath();
             if (!destinationPath) return;
+            let syncResult;
             try {
-                if (modularSync?.syncNow) {
-                    await modularSync.syncNow(true);
+                if (typeof modularSync?.syncNow === 'function') {
+                    syncResult = await modularSync.syncNow(true);
                 }
+            } catch (error) {
+                console.warn('[DataTransfer] Forced sync failed before server backup:', error);
+            }
+            // Refusal may represent a recovery or transaction hold, not an ordinary
+            // transport failure. Do not substitute a client export under that hold.
+            if (syncResult?.ok !== true) {
+                showToast('Backup not created: Store sync did not complete successfully. Retry when synchronization is ready.', 'error');
+                return;
+            }
+            try {
                 const result = await modularSync.backupLayer({
                     layer: 'store',
                     destinationPath
