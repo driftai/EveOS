@@ -1,0 +1,164 @@
+"""Test Vitality for checks themselves: which smokes and tests any lane still runs.
+
+A check that no qualification gate, smoke profile or hook reaches is never run, so it rots like
+dead code: its assertions drift from the code until it fails for reasons nobody sees. This reads
+the lanes that exist (the qualification manifest's gates, the profile runner's profiles and the
+Git hooks), follows `npm run` chains and named node/python files, and classifies every check:
+
+  LANED            reached from a lane
+  UNLANED_PASSING  runs green alone; add it to a lane or retire it if its targets are covered
+  UNLANED_FAILING  rot; repair it or retire it
+  UNLANED_UNRUN    no recent standalone result
+
+Results come from an optional status TSV (script, exit code, seconds), such as a batch run.
+Findings are leads for an agent, not verdicts: retiring a check needs its own review.
+"""
+import json, re, subprocess
+from pathlib import Path
+
+COMMAND = 'lanes'
+MANIFEST = 'tools/qualification/eveos_qualification_manifest.v3.json'
+RUNNER = 'tools/smoke/eveos_profile_runner.mjs'
+CHECK = re.compile(r'^(smoke|test)(:|$)')
+NPM_RUN = re.compile(r'npm\s+run\s+(?:--silent\s+|-s\s+)*([A-Za-z0-9:_.\-]+)')  # hooks and workflows only
+PROFILE = re.compile(r'eveos_profile_runner\.mjs[^&|;]*--profile\s+([a-z-]+)')
+PREFIX = re.compile(r'--prefix\s+([^\s&|;]+)')
+FILES = re.compile(r'(?:node|python3?|python)\s+(?:-B\s+|--test\s+)*((?:tools|tests)/[^\s&|;"\']+)')
+
+
+def profiles(root):
+    text = (Path(root) / RUNNER).read_text(encoding='utf-8')
+    names = re.findall(r'^\s{2}([a-z-]+):\s*\[', text, re.M)
+    lists = {}
+    for name in names:
+        out = subprocess.run(['node', RUNNER, '--profile', name, '--list-scripts'], cwd=root,
+                             capture_output=True, text=True, env={'DEX_OBSERVE': '0', 'PATH': _path()})
+        try:
+            lists[name] = json.loads(out.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            lists[name] = []
+    return lists
+
+
+def _path():
+    import os
+    return os.environ.get('PATH', '')
+
+
+def roots(root, scripts, lists):
+    found = {'test'}
+    manifest = json.loads((Path(root) / MANIFEST).read_text(encoding='utf-8'))
+    found |= {g['script'] for g in manifest['gates'] if g.get('script')}
+    for hook in (Path(root) / 'tools/hooks').glob('*'):
+        if hook.is_file():
+            found |= set(NPM_RUN.findall(hook.read_text(encoding='utf-8', errors='replace')))
+    for workflow in (Path(root) / '.github/workflows').glob('*.y*ml'):
+        found |= set(NPM_RUN.findall(workflow.read_text(encoding='utf-8', errors='replace')))
+    return {name for name in found if name in scripts}
+
+
+def reach(scripts, start, lists):
+    """Walk npm chains with the qualification manifest's own walker; expand profile runner leaves."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'qualification'))
+    from eveos_qualification_manifest import transitive_inventory
+    seen, files, todo = set(), set(), sorted(start)
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in scripts:
+            continue
+        records, _ = transitive_inventory([name], scripts)
+        for record in records:
+            if record['kind'] == 'script':
+                seen.add(record['id'])
+            else:
+                files |= set(FILES.findall(record['id']))
+                files |= {d.rstrip('/') + '/' for d in PREFIX.findall(record['id'])}
+                for profile in PROFILE.findall(record['id']):
+                    todo += [n for n in lists.get(profile, []) if n not in seen]
+    return seen, files
+
+
+def covered(path, laned_files):
+    return path in laned_files or any(path.startswith(d) for d in laned_files if d.endswith('/'))
+
+
+def indirect(root, candidates, laned_files):
+    """Files a laned file names (a runner registry, an acceptance list) run too; follow to a fixed point."""
+    names = {path: Path(path).name for path in candidates}
+    patterns = [arg for name in sorted(set(names.values())) for arg in ('-e', name)]
+    mentions = {path: set() for path in candidates}
+    if patterns:
+        out = subprocess.run(['git', 'grep', '-o', '-F', *patterns], cwd=root, capture_output=True, text=True).stdout
+        by_name = {}
+        for line in out.splitlines():
+            where, _, word = line.partition(':')
+            by_name.setdefault(word, set()).add(where)
+        for path, name in names.items():
+            mentions[path] = by_name.get(name, set()) - {path}
+    reached, changed = set(), True
+    while changed:
+        changed = False
+        for path in sorted(candidates - reached):
+            if any(covered(f, laned_files) or f in reached for f in mentions[path]):
+                reached.add(path)
+                changed = True
+    return reached
+
+
+def results(path):
+    rows = {}
+    if path and Path(path).exists():
+        for line in Path(path).read_text().splitlines():
+            parts = line.split('\t')
+            if len(parts) >= 2 and parts[1].lstrip('-').isdigit():
+                rows[parts[0]] = int(parts[1])
+    return rows
+
+
+def classify(root, status=None):
+    scripts = json.loads((Path(root) / 'package.json').read_text(encoding='utf-8'))['scripts']
+    lists = profiles(root)
+    laned, laned_files = reach(scripts, roots(root, scripts, lists), lists)
+    outcomes = results(status)
+    owned = {n: set(FILES.findall(scripts[n])) for n in scripts if CHECK.match(n)}
+    candidates = {f for n, files in owned.items() if n not in laned for f in files if not covered(f, laned_files)}
+    via = indirect(root, candidates, laned_files)
+    rows = []
+    for name in sorted(owned):
+        own = owned[name]
+        if name in laned:
+            state = 'LANED'
+        elif own and all(covered(f, laned_files) or f in via for f in own):
+            state = 'LANED_INDIRECT'  # Its files run under another laned script or a laned runner names them.
+        elif name not in outcomes:
+            state = 'UNLANED_UNRUN'
+        else:
+            state = 'UNLANED_PASSING' if outcomes[name] == 0 else 'UNLANED_FAILING'
+        rows.append(dict(script=name, state=state, exitCode=outcomes.get(name), files=sorted(own)))
+    counts = {}
+    for row in rows:
+        counts[row['state']] = counts.get(row['state'], 0) + 1
+    return dict(schema='eveos.dex.test-lanes.v1', advisory='ADVISORY_ONLY', checks=len(rows), counts=counts,
+                rows=rows)
+
+
+def arguments(sub):
+    cmd = sub.add_parser(COMMAND, help='Advisory: which smokes and tests no lane runs (rot leads)')
+    cmd.add_argument('--repo', default='.')
+    cmd.add_argument('--results', help='TSV of script, exit code[, seconds] from standalone runs')
+    cmd.add_argument('--state', help='Only rows in this state')
+    cmd.add_argument('--json', action='store_true')
+
+
+def cli(args):
+    data = classify(args.repo, args.results)
+    if args.state:
+        data['rows'] = [row for row in data['rows'] if row['state'] == args.state]
+    if args.json:
+        print(json.dumps(data, indent=1))
+        return
+    print('DEX_LANES ' + ' '.join(f'{k}={v}' for k, v in sorted(data['counts'].items())))
+    for row in data['rows']:
+        if row['state'] != 'LANED':
+            print(f"{row['state']:<16} {row['script']}")

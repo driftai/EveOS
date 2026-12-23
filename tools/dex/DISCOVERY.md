@@ -222,6 +222,19 @@ and drop out when their file changes. `freshness` reads them as **observed** onl
 never usefulness (that needs a verified effect) and never dead. Files with uncommitted edits are
 not recorded.
 
+## Checks no lane runs (Test Vitality for tests)
+```bash
+python -B tools/dex/dex.py lanes                       # counts, then every unlaned check
+python -B tools/dex/dex.py lanes --results status.tsv --state UNLANED_FAILING
+```
+Lanes are the qualification manifest's gates, the profile runner's profiles and the Git hooks;
+npm chains are walked with the manifest's own walker. A check whose files a laned runner names
+(a scenario registry, an acceptance list) is `LANED_INDIRECT`. Everything else is unlaned and rots
+like dead code: `UNLANED_FAILING` needs repair or retirement, `UNLANED_PASSING` needs a lane or
+retirement when its targets are already covered, `UNLANED_UNRUN` has no standalone result yet.
+`--results` takes `script<TAB>exit code` rows from standalone runs. Leads, not verdicts: retiring
+a check needs its own review and the owner's approval.
+
 ## Living identity
 `python -B tools/dex/dex.py identity` derives every cell's ID from Git, so nothing is stored or
 reserved: the ID is uuid5 of the birth commit and path, edits and exact renames keep it, and a
