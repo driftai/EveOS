@@ -81,7 +81,7 @@ def test_discovery(repo, commit, graph, paths):
 
     registered_references = defaultdict(set)
     for edge in graph['edges']:
-        if edge['kind'] != 'test-reference-candidate':
+        if edge['kind'] not in ('test-reference-candidate', 'python-import-candidate', 'js-module-candidate'):
             continue
         referer, target = nodes[edge['source']], nodes[edge['target']]['path']
         if (target in matches and referer['category'] == 'test-candidate'

@@ -415,6 +415,6 @@ if __name__ == "__main__":
     assert_static_contract()
     assert_private_data_contract()
     assert_narration_document_contract()
-    assert_recovery_verifier_contract(WORLD_BOOK_ROOT, load_runtime())
+    assert_recovery_verifier_contract(ROOT, load_runtime())
     assert_lifecycle_contract()
     print("WORLD_BOOK_INTEGRATION_SMOKE_OK")

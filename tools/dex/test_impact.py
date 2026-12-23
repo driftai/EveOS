@@ -317,6 +317,32 @@ const files = [
         ])
         self.assertEqual(result['currentCoverage'], 'NOT_VERIFIED')
 
+    def test_python_imported_smoke_helper_links_its_registered_runner(self):
+        subject = 'tools/recover/verify.py'
+        fixture = 'tools/smoke/helpers/recovery_check.py'
+        runner = 'tools/smoke/recovery_smoke.py'
+        files = {
+            subject: 'print("verify")',
+            fixture: "def check(root):\n    return root / 'tools/recover/verify.py'\n",
+            runner: 'from helpers.recovery_check import check\n',
+            'docs/notes.md': 'tools/smoke/helpers/recovery_check.py',
+            'tools/unrelated.py': 'from smoke.helpers.recovery_check import check\n',
+            'package.json': json.dumps({'scripts': {'smoke:recovery': f'python {runner}',
+                                                    'audit:unrelated': 'python tools/unrelated.py'}}),
+        }
+        for name, content in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding='utf-8')
+        self.commit()
+        result = impact.report(self.repo, paths=[subject])['testDiscovery']
+        self.assertEqual(result['currentCoverage'], 'NOT_VERIFIED')
+        row, = result['tests']
+        self.assertEqual(row['path'], fixture)
+        self.assertEqual(row['registeredTestReferences'], [
+            {'path': runner, 'registeredScripts': ['smoke:recovery']}
+        ])
+
     def test_impact_joins_scoped_review_and_registration_without_fanning_out(self):
         review_test = 'tools/smoke/contract_smoke.js'
         nearby_test = 'tools/smoke/nearby_smoke.js'
