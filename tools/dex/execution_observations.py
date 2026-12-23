@@ -153,7 +153,7 @@ def observation_env(root):
                       DEX_PAGE_COVERAGE=str(work / 'page'), DEX_PAGE_ROOT=root, DEX_OBSERVE_READS=str(work / 'reads'),
                       PYTHONPATH=os.pathsep.join(filter(None, [str(work), os.environ.get('PYTHONPATH')])),
                       NODE_OPTIONS=' '.join(filter(None, [os.environ.get('NODE_OPTIONS'),
-                                                          f'--require {HERE / "page_coverage.cjs"}'])))
+                                                          '--require "' + (HERE / 'page_coverage.cjs').as_posix() + '"'])))
 
 
 def collect(root, work):
