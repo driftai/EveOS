@@ -159,11 +159,20 @@ async function runQuickPinsSmoke(page) {
         if (!readingPin) throw new Error('Focused card pin not found in active dock pin list');
 
         const beforeMove = getDockLabels().map((entry) => entry.label).join('|');
-        window.EveQuickPins.movePin(readingPin.id, 'left', { visiblePinIds: visiblePins.map((pin) => pin.id) });
+        const expectedPins = visiblePins.slice();
+        const readingIndex = expectedPins.findIndex((pin) => pin.id === readingPin.id);
+        if (readingIndex <= 0) throw new Error('Expected movable Reading pin with a left neighbor');
+        [expectedPins[readingIndex - 1], expectedPins[readingIndex]] = [expectedPins[readingIndex], expectedPins[readingIndex - 1]];
+        const moved = window.EveQuickPins.movePin(readingPin.id, 'left', { visiblePinIds: visiblePins.map((pin) => pin.id) });
         await wait(250);
         const afterMove = getDockLabels().map((entry) => entry.label).join('|');
-        if (beforeMove === afterMove) {
-            throw new Error(`Expected dock order to change after move; still ${afterMove}`);
+        const afterPins = window.EveQuickPins.getActiveDockPins({ activeWorkspace: 'main', focusCategory: 'Reading' });
+        if (!moved || JSON.stringify(afterPins.map((pin) => pin.id)) !== JSON.stringify(expectedPins.map((pin) => pin.id))) {
+            throw new Error('Expected exact adjacent Reading pin move, preserving other pin identities and order');
+        }
+        const expectedMove = expectedPins.map((pin) => pin.label).join('|');
+        if (afterMove !== expectedMove) {
+            throw new Error(`Expected exact rendered dock order ${expectedMove}; before=${beforeMove} after=${afterMove}`);
         }
 
         window.clearFocus();
