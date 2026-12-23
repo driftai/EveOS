@@ -90,6 +90,24 @@ class Freshness(unittest.TestCase):
             self.assertEqual(cell['hits'], [1, 2])
             self.assertEqual(cell['effects'], [1])
 
+    def test_function_span_does_not_inherit_proof_from_other_functions(self):
+        from flow_evidence import python_sites, written_function_span
+        from review_pack_measurement import StatementUnits
+
+        source = ('def outside():\n    return 1\n    print(0)\n'
+                  'class Owner:\n    def work(self):\n        value = 1\n        return value\n        print(0)\n'
+                  '    def other(self):\n        return 2\n')
+        measured = StatementUnits._report('python', python_sites(source, include_units=True))
+        runtime = dict(hits={1, 3, 5, 6}, effects={n: {} for n in (1, 3, 5, 6)})
+        scope = self.owner.function_reading('Owner.work', written_function_span(source, 'Owner.work'),
+                                            measured, runtime)
+        self.assertEqual(scope['siteOrdinals'], [3, 4, 5])
+        self.assertEqual((scope['sites'], scope['useful'], scope['dead'], scope['unknown'], scope['observed']),
+                         (3, 1, 0, 2, 2))
+        self.assertEqual(scope['conflicts'], [5])
+        self.assertEqual(scope['siteEvidence']['unobservedUnknown'], 1)
+        self.assertEqual(self.owner.combine(measured, runtime)['sites'], 6)
+
     def test_exact_thresholds_do_not_round_into_better_bands(self):
         cases = {100:'FULLY_FRESH', 99:'MAINTAINABLE', 55:'MAINTAINABLE', 54:'NEEDS_ACTION',
                  50:'NEEDS_ACTION', 49:'RISK', 21:'RISK', 20:'PRACTICALLY_DEAD', 0:'PRACTICALLY_DEAD'}
@@ -129,6 +147,16 @@ class Freshness(unittest.TestCase):
             self.assertEqual((worst['rows'][0]['path'], worst['files']), ('src/a.py', 6))
             self.assertEqual(worst['distribution']['UNKNOWN'], 6)
             self.assertEqual(report('--file', 'src/a.py')['rows'], rows[:1])
+            scoped = report('--file', 'src/a.py', '--function', 'f')
+            function = scoped['functionReading']
+            self.assertEqual(function['name'], 'f')
+            self.assertEqual(function['siteOrdinals'], [1, 2])
+            self.assertEqual((function['sites'], function['dead'], function['bounds']), (2, 1, [0, 50]))
+            self.assertEqual(scoped['rows'], rows[:1])
+            with self.assertRaisesRegex(ValueError, 'written function'):
+                report('--file', 'src/a.py', '--function', 'missing')
+            with self.assertRaisesRegex(ValueError, 'Python file'):
+                report('--file', 'src/b.cjs', '--function', 'handler')
             cohort = report('--file', 'src/b.cjs', '--file', 'src/a.py')
             self.assertEqual(cohort['rows'], rows[:2])
             self.assertEqual({k:cohort['totals'][k] for k in ('sites','dead','unknown')},

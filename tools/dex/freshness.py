@@ -10,7 +10,7 @@ import subprocess
 from analyzer_evidence import Snapshot, local_receipts, python_symbols, references, replay_capture, token_index
 from awareness import LIMIT, read_reason
 from cell_review import canonical, require, sha, unique_fields
-from flow_evidence import python_sites
+from flow_evidence import python_sites, written_function_span
 from freshness_effects import verified_effects
 import freshness_estimate
 import execution_observations, freshness_share
@@ -51,20 +51,35 @@ def unreachable_ordinals(measured):
     return {unit['ordinal'] for unit in measured['units'] if unit['observation'] == 'DIRECTLY_UNREACHABLE'}
 
 
-def combine(measured, runtime):
+def combine(measured, runtime, *, ordinals=None):
     dead = unreachable_ordinals(measured)
     hits = runtime.get('hits', set())
-    require(all(1 <= n <= measured['sites'] for n in hits), 'Observation outside measured population')
+    sites = measured['sites']
+    require(all(1 <= n <= sites for n in hits), 'Observation outside measured population')
+    if ordinals is not None:
+        require(all(1 <= n <= sites for n in ordinals), 'Function outside measured population')
+        dead, hits, sites = dead & ordinals, hits & ordinals, len(ordinals)
     conflicts = hits & dead
     useful = (hits & runtime.get('effects', {}).keys()) - conflicts
     unreachable = dead - conflicts
     observed_only = hits - useful - conflicts
-    unobserved = measured['sites'] - len(useful | unreachable | observed_only | conflicts)
-    return dict(reading(measured['sites'], len(useful), len(unreachable)),
+    unobserved = sites - len(useful | unreachable | observed_only | conflicts)
+    return dict(reading(sites, len(useful), len(unreachable)),
                 observed=len(hits), conflicts=sorted(conflicts),
                 siteEvidence=dict(verifiedUseful=len(useful), directlyUnreachable=len(unreachable),
                                   observedUnverified=len(observed_only), unobservedUnknown=unobserved,
                                   conflicting=len(conflicts)))
+
+
+def function_reading(name, span, measured, runtime):
+    # Subset the exact file's existing inventory/evidence; preserve its ordinals.
+    # The lexical span includes nested suites, not proof of function invocation.
+    start, end = span
+    ordinals = {unit['ordinal'] for unit in measured['units']
+                if start <= unit['line'] <= unit['endLine'] <= end}
+    return dict(name=name, scope='python-written-function-span', lines=[start, end],
+                siteOrdinals=sorted(ordinals), measurementState=measured['state'],
+                **combine(measured, runtime, ordinals=ordinals))
 
 
 def collect_effects(snap, measured, runtime):
@@ -264,6 +279,13 @@ def role_assessment(row, reviews):
 def report(args):
     snap = Snapshot(args.repo, args.ref)
     paths = scope(snap, args)
+    span = None
+    if args.function is not None:
+        require(len(paths) == 1 and paths[0].endswith('.py'), 'Function reading requires one Python file')
+        require(not (args.summary or args.worst is not None or args.lowest is not None or args.export_observations),
+                'Function reading cannot be combined with summary, rankings or export')
+        span = written_function_span(snap.text.get(paths[0], ''), args.function)
+        require(span is not None, 'No unique supported written function or direct class method')
     configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or git(
         snap.repo, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser').decode().strip()
     parser = verified_flow_parser(configured) if configured else None
@@ -276,10 +298,13 @@ def report(args):
     occurrences = token_index(snap)
     symbols = python_symbols(snap, occurrences) if any(p.endswith('.py') for p in paths) else {}
     rows = []
+    scoped = None
     for path, data in measurements(snap, paths, parser):
         actual = runtime[path]
         effect_witnesses = collect_effects(snap, data, actual)
         scores = combine(data, actual)
+        if span is not None:
+            scoped = function_reading(args.function, span, data, actual)
         symbol = symbols.get(path, {})
         evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
                         unreachable=data.get('witnesses', []), receipts=actual['receipts'],
@@ -307,6 +332,8 @@ def report(args):
     result['siteEvidence'] = {key: sum(r['siteEvidence'][key] for r in rows)
                               for key in ('verifiedUseful', 'directlyUnreachable', 'observedUnverified',
                                           'unobservedUnknown', 'conflicting')}
+    if scoped is not None:
+        result['functionReading'] = scoped
     if args.export_observations:
         result['exported'] = freshness_share.export(args.export_observations, snap.commit, runtime,
                                                     {p: snap.by_path[p].oid for p in paths})
@@ -331,6 +358,7 @@ def arguments(sub):
     selection = cmd.add_mutually_exclusive_group()
     selection.add_argument('--file', action='append', help='Exact repository file; repeat for a cohort')
     selection.add_argument('--folder')
+    cmd.add_argument('--function', help='One written Python function or Class.method within a selected file')
     cmd.add_argument('--worst', type=int)
     cmd.add_argument('--lowest', type=int, help='Lowest estimated freshness first')
     cmd.add_argument('--observations', type=Path, help='Shared observations bundle to add')
@@ -357,6 +385,11 @@ def cli(args):
               'useful/dead/unknown', f"{row['useful']}/{row['dead']}/{row['unknown']}", 'observed', row['observed'],
               *(('estimate', f"{row['estimate']['percent']:g}%", row['estimate']['band'], row['estimate']['evidenceLevel'])
                 if 'estimate' in row else ()))
+    if 'functionReading' in result:
+        fn = result['functionReading']
+        print('Written function span:', fn['name'], *fn['lines'],
+              'useful/dead/unknown', f"{fn['useful']}/{fn['dead']}/{fn['unknown']}",
+              'observed', fn['observed'], 'bounds', fn['bounds'], 'not invocation evidence')
     totals = result['totals']
     print('Statement sites:', ' '.join(f'{key}={totals[key]}'
                                       for key in ('sites', 'useful', 'dead', 'unknown', 'observed')))

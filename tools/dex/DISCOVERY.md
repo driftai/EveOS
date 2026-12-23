@@ -112,6 +112,18 @@ Cohort totals cover the measured statement population, not whole-cell health.
 `--summary` shows the statement denominator, useful/dead/unknown counts and how many
 files had eligible sites. Observed execution is reported separately and can overlap
 these categories. Zero dead witnesses does not establish a healthy file.
+
+To inspect a single written Python function, reuse the same measured file evidence:
+
+```
+python -B tools/dex/dex.py freshness --file tools/dex/analyzer_lanes.py --function lane_coverage --json
+```
+
+The optional `functionReading` reports original statement ordinals within that
+unique undecorated function (or `Class.method`) and the same useful/dead/unknown
+bounds. This lexical span includes nested source suites and does not prove
+invocation or function-wide necessity. File totals remain unchanged. Other
+languages and ambiguous definitions are unsupported for this view.
 Folder matching is recursive at path
 boundaries. Generated, excluded and nonregular entries are counted separately.
 Unsupported, sensitive, unparsable and empty files stay UNKNOWN. These readings
