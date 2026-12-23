@@ -22,7 +22,8 @@ FACTORY_MEMBER = r'(Eve[A-Z][\w$]*(?:\.[A-Za-z_$][\w$]*){1,3})'
 FACTORY_DEF = re.compile(r'(?m)^[ \t]*window\.' + FACTORY_MEMBER + r'[ \t]*=[ \t]*(?:async[ \t]+)?function\b')
 FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t]*)?window\.'
                           + FACTORY_MEMBER + r'[ \t]*\(')
-DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate'}
+SCRIPT_LIST_EDGE = 'browser-script-list-candidate'
+DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate', SCRIPT_LIST_EDGE}
 
 
 def metadata_reference(edge, nodes):
@@ -80,6 +81,72 @@ def written_test_assets(path, text):
     return assets
 
 
+# A bounded classic-script loader pattern. Do not infer arbitrary JS data flow
+# or treat list membership without script creation/insertion as a load.
+_LOADER_IDENT = r'[A-Za-z_$][A-Za-z0-9_$]*'
+_LOADER_BASE = re.compile(
+    rf"""const (?P<base>{_LOADER_IDENT}) = \(window\.GEMINI_APP_ROOT \|\| (?:''|"")\) \+ """
+    r"""(?P<quote>['"])(?P<path>js/[A-Za-z0-9_/-]+)(?P=quote);""")
+_LOADER_LIST = re.compile(rf'const (?P<name>{_LOADER_IDENT}) = \[')
+_LOADER_ITEM = re.compile(
+    rf'`\$\{{(?P<base>{_LOADER_IDENT})\}}/(?P<leaf>[A-Za-z0-9_/-]+\.js(?:\?v=[a-fA-F0-9]{{1,64}})?)`(?P<comma>,?)'
+    r'(?:\s*//[^\n]*)?')
+_LOADER_BODY = re.compile(
+    rf'function (?P<fn>{_LOADER_IDENT})\(\) \{{\n'
+    rf'const (?P<fragment>{_LOADER_IDENT}) = document\.createDocumentFragment\(\);\n'
+    rf'(?P<list>{_LOADER_IDENT})\.forEach\((?P<item>{_LOADER_IDENT}) => \{{\n'
+    rf"""const (?P<script>{_LOADER_IDENT}) = document\.createElement\((?:'script'|"script")\);\n"""
+    r'(?P=script)\.src = (?P=item);\n'
+    rf'(?:(?P=script)\.(?:defer = true|onload = {_LOADER_IDENT});\n){{0,2}}'
+    r'(?P=fragment)\.appendChild\((?P=script)\);\n\}\);\n'
+    r'document\.head\.appendChild\((?P=fragment)\);\n\}(?=\n|$)')
+
+
+def written_script_list(path, text):
+    """Recognize the ordered literal base/list/fragment loader, candidate only."""
+    if 'window.GEMINI_APP_ROOT' not in text or 'document.createDocumentFragment' not in text:
+        return ()
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    lines = [line.strip() for line in text.splitlines() if line.strip()
+             and not line.lstrip().startswith('//')]
+    code = '\n'.join(lines)
+    bases = [(index, m) for index, line in enumerate(lines) if (m := _LOADER_BASE.fullmatch(line))]
+    if len(bases) != 1:
+        return ()
+    index, base = bases[0]
+    if (base['path'] != posixpath.dirname(path)
+            or not re.search(r'(?m)^' + re.escape(lines[index]) + r'\r?$', text)):
+        return ()
+    listing = _LOADER_LIST.fullmatch(lines[index+1]) if index+1 < len(lines) else None
+    if listing is None:
+        return ()
+    values = []
+    for end in range(index+2, min(len(lines), index+132)):
+        if lines[end] == '];':
+            break
+        entry = _LOADER_ITEM.fullmatch(lines[end])
+        if not entry or entry['base'] != base['base'] or (values and not values[-1][1]):
+            return ()
+        values.append((entry['leaf'], entry['comma']))
+    else:
+        return ()
+    if not values or len({value for value, _ in values}) != len(values):
+        return ()
+    body = _LOADER_BODY.match('\n'.join(lines[end+1:]))
+    if not body or body['list'] != listing['name']:
+        return ()
+    names = (base['base'], listing['name'], body['fn'], body['fragment'], body['item'], body['script'])
+    if len(set(names)) != len(names):
+        return ()
+    # Extra mentions can hide mutation, aliasing or competing binding. Stay unknown.
+    def count(name):
+        return len(re.findall(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])', code))
+    if (count(base['base']) != len(values)+1 or count(listing['name']) != 2
+            or count(body['fn']) != 2 or body['fn']+'();' not in lines[end+1:]
+            or not re.search(r'(?m)^' + re.escape(body['fn']) + r'\(\);\r?$', text)):
+        return ()
+    return tuple(base['path']+'/'+value for value, _ in values)
+
 class PageScriptSources(ScriptSources):
     """Resolve ordinary relative src paths without relaxing manifest authority."""
 
@@ -110,6 +177,7 @@ class RelationshipInputs:
     def __init__(self):
         self.pages = {}
         self.manifest = {}
+        self.script_lists = {}
         self.owners = defaultdict(set)
         self.namespace_owners = defaultdict(set)
         self.readers = defaultdict(set)
@@ -143,6 +211,8 @@ class RelationshipInputs:
                 CHUNK_LOADER, ASSET_OWNER):
             self.manifest[path] = text.splitlines()
         if suffix in JS and profile['category'] == 'source-candidate':
+            if targets := written_script_list(path, text):
+                self.script_lists[path] = targets
             writes = set(SOURCE_OWNER.findall(text))
             namespaces = set(NAMESPACE_OWNER.findall(text))
             reads = set(SOURCE_READ.findall(text)) - writes - namespaces - {''}
@@ -162,6 +232,12 @@ class RelationshipInputs:
         for owner, targets in chunks.items():
             for target in targets:
                 yield owner, target, 'script-manifest-candidate'
+
+        for owner, values in self.script_lists.items():
+            for value in values:
+                targets, _ = resolve_asset(owner, value, nodes)
+                if len(targets) == 1:
+                    yield owner, targets[0], SCRIPT_LIST_EDGE
 
         for page, sources in self.pages.items():
             order = {}

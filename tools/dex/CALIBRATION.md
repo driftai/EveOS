@@ -311,3 +311,30 @@ last case has only current-process nonreuse and an explicit fresh-run
 requirement after recovery; no durable restart assurance is claimed.
 This uses the existing authoritative footprint and shared OS lock, with
 no new qualification gate or evidence registry.
+
+## 2026-12-23 Gemini screen-share contract and loader calibration
+
+At `799acc66`, the original screen-share smoke had missed three separately
+injected defects: forced response silence, forced metadata silence, and
+permanently silent instruction. The strengthened smoke detects each, with
+the unmodified implementation passing. These are test-sensitivity controls,
+not production divergence findings.
+
+Synthetic frames emitted by actual browser producers were passed into the
+existing realtime-input fixture and real response handler with mocked
+SDK/session/connection. Fresh silent and non-silent frames respectively
+withheld and delivered a synthetic response. A direct user turn after silent
+context cleared suppression; contradictory user flags did not suppress it.
+Ongoing audio was preserved. A non-silent passive frame arriving before
+prior silent-turn cleanup still saw pending suppression; the association
+with a particular upstream model turn is unresolved, not a confirmed defect.
+After cleanup it delivered normally. No provider was contacted.
+
+The prior impact output discovered the screen-share smoke but omitted its
+runtime script loader; backend inputs discovered Python imports but not
+the browser wire contract. Three exact loaders (Screen Share panel, screen
+capture agentic, base64 player) emitted 10, 3 and 4 tracked script paths
+under both empty and nonempty deployment roots using a DOM stub. The
+bounded script-list candidate recognizer reuses the existing relationship
+collector and asset resolver. Shared names alone do not imply transport,
+and insertion does not establish browser initialization or usefulness.
