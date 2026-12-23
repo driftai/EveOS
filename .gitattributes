@@ -2,3 +2,6 @@
 tools/hooks/* text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
+
+# Generated esbuild bundle is LF; keep Windows qualification source stable.
+js/vendor/audioflix-genai.js text eol=lf
