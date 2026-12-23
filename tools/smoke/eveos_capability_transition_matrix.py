@@ -95,7 +95,7 @@ def web_matrix(root):
             patch.object(eveos_web_control, "_PROCESS", process),
             patch.object(eveos_web_control, "_PROCESS_PORT", port if process else None),
         ):
-            return compact(eveos_web_control._status(port=port))
+            return compact(eveos_web_control.get_status(port=port))
 
     return {
         "stopped": one("stopped"),
@@ -119,7 +119,7 @@ def gemini_matrix():
             patch.object(gemini_control, "_status_http_snapshot", return_value=status_snapshot),
             patch.object(gemini_control, "_PROCESS", process),
         ):
-            return compact(gemini_control._status_payload())
+            return compact(gemini_control.get_status())
 
     running_snapshot = {
         "service": gemini_control.SERVICE_NAME,
@@ -147,7 +147,7 @@ def world_matrix(root):
             patch.object(world_book_control, "_PROCESS", process),
             patch.object(world_book_control.eveos_exposure, "decorate_status", side_effect=exposure_passthrough),
         ):
-            return compact(world_book_control._status())
+            return compact(world_book_control.get_status())
 
     return {
         "stopped": one(),
@@ -193,7 +193,7 @@ def piano_matrix(root):
             patch.object(piano_player_control, "_PROCESS", process),
             patch.object(piano_player_control.eveos_exposure, "decorate_status", side_effect=exposure_passthrough),
         ):
-            result = piano_player_control._status()
+            result = piano_player_control.get_status()
             payload = compact(result)
             payload["setupAvailable"] = result["setupAvailable"]
             payload["youtubeSetup"] = result["youtubeSetup"]
@@ -228,7 +228,7 @@ def watchfusion_matrix(root):
             stack.enter_context(patch.object(watchfusion_control, "_remote_tunnel_url", return_value=""))
             stack.enter_context(patch.object(watchfusion_control, "_PROCESS", process))
             stack.enter_context(patch.object(watchfusion_control.eveos_exposure, "decorate_status", side_effect=exposure_passthrough))
-            result = watchfusion_control._status()
+            result = watchfusion_control.get_status()
         payload = compact(result)
         payload["components"] = result.get("components", {})
         return payload
@@ -254,7 +254,7 @@ def bookmark_matrix(root):
             patch.object(bookmark_intel_control, "_listener_pids", return_value=[555] if health else []),
             patch.object(bookmark_intel_control, "_PROCESS", process),
         ):
-            return compact(bookmark_intel_control._status())
+            return compact(bookmark_intel_control.get_status())
 
     return {
         "stopped": one(),
@@ -336,7 +336,7 @@ def nexus_matrix(root):
             patch.object(nexus_browser_control, "_listener_pids", return_value=[777] if health else []),
             patch.object(nexus_browser_control, "_PROCESS", None),
         ):
-            return compact(nexus_browser_control._status())
+            return compact(nexus_browser_control.get_status())
 
     diagnostics = {
         "extensionConnected": True,
