@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const assert = require('node:assert/strict');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 
@@ -19,6 +20,7 @@ function createContext() {
         workspaceFallbackCalls: 0,
         cardFallbackCalls: 0,
         folderFallbackCalls: 0,
+        fallbackArgs: {},
         toasts: []
     };
 
@@ -171,19 +173,23 @@ function createContext() {
                 exportFolderReady: true,
                 importReady: true,
                 importActionsReady: true,
-                async exportFullBackupAsFolder() {
+                async exportFullBackupAsFolder(...args) {
+                    metrics.fallbackArgs.full = JSON.parse(JSON.stringify(args));
                     metrics.fullFallbackCalls += 1;
                     return { ok: true, tabsCount: 1, cardsCount: 1, bookmarksCount: 1 };
                 },
-                async exportWorkspaceFolderFallback() {
+                async exportWorkspaceFolderFallback(...args) {
+                    metrics.fallbackArgs.workspace = JSON.parse(JSON.stringify(args));
                     metrics.workspaceFallbackCalls += 1;
                     return { ok: true, cards: 1, bookmarks: 1 };
                 },
-                async exportCardFolderFallback() {
+                async exportCardFolderFallback(...args) {
+                    metrics.fallbackArgs.card = JSON.parse(JSON.stringify(args));
                     metrics.cardFallbackCalls += 1;
                     return { ok: true, bookmarks: 1 };
                 },
-                async exportFolderFolderFallback() {
+                async exportFolderFolderFallback(...args) {
+                    metrics.fallbackArgs.folder = JSON.parse(JSON.stringify(args));
                     metrics.folderFallbackCalls += 1;
                     return { ok: true, bookmarks: 1 };
                 },
@@ -292,6 +298,17 @@ async function main() {
     }
     if (metrics.fullFallbackCalls !== 1 || metrics.workspaceFallbackCalls !== 1 || metrics.cardFallbackCalls !== 1 || metrics.folderFallbackCalls !== 1) {
         throw new Error(`Expected exactly one browser folder fallback per export route, saw ${JSON.stringify(metrics)}`);
+    }
+    const store = context.window.EveDataStore.Store;
+    const expected = {
+        full: [store.captureState()],
+        workspace: [store.captureWorkspace('main'), 'main', 'Main'],
+        card: [store.captureCard('main', 'Alpha'), 'main', 'Alpha', 'Main'],
+        folder: [store.captureFolder('main', 'Alpha', 'folder-1'), 'main', 'Alpha', 'Main']
+    };
+    for (const [route, args] of Object.entries(expected)) {
+        assert.deepStrictEqual(metrics.fallbackArgs[route], JSON.parse(JSON.stringify(args)),
+            `File protocol ${route} fallback must receive the exact selected payload and scope`);
     }
     if (metrics.toasts.some(([message]) => /set folder path in copy between packs/i.test(message))) {
         throw new Error(`Server path warning should not appear in file protocol mode, saw ${JSON.stringify(metrics.toasts)}`);
