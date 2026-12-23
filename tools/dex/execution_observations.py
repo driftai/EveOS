@@ -19,7 +19,18 @@ HERE = Path(__file__).resolve().parent
 COMPOUND = {'If', 'For', 'AsyncFor', 'While', 'With', 'AsyncWith', 'Try', 'TryStar', 'FunctionDef',
             'AsyncFunctionDef', 'ClassDef', 'Match'}
 SITECUSTOMIZE = '''import atexit, json, os, sys
-_root = os.environ['DEX_OBSERVE_ROOT']; _seen = {}
+_root = os.environ['DEX_OBSERVE_ROOT']; _seen = {}; _reads = set()
+def _audit(event, args):
+    if event == 'open' and isinstance(args[0], str):
+        full = os.path.abspath(args[0])
+        if full.startswith(_root + os.sep):
+            _reads.add(full[len(_root) + 1:].replace(os.sep, '/'))
+sys.addaudithook(_audit)
+@atexit.register
+def _dump_reads():
+    if _reads:
+        with open(os.path.join(os.environ['DEX_OBSERVE_PY'], f'reads-py-{os.getpid()}.json'), 'w') as fh:
+            json.dump(sorted(_reads), fh)
 if hasattr(sys, 'monitoring'):
     _m = sys.monitoring
     try:
@@ -65,7 +76,7 @@ def hits_for(root, snap):
 
 def python_lines(folder):
     lines = {}
-    for name in glob.glob(os.path.join(folder, '*.json')):
+    for name in glob.glob(os.path.join(folder, 'py-*.json')):
         for path, numbers in json.loads(Path(name).read_text()).items():
             lines.setdefault(path, set()).update(numbers)
     return lines
@@ -134,16 +145,20 @@ def merge(root, snap, parser, py, js, command):
 
 def run(root, argv):
     work = Path(tempfile.mkdtemp(prefix='dex-observe-'))
-    py, v8, page = work / 'py', work / 'v8', work / 'page'
-    for folder in (py, v8, page):
+    py, v8, page, reads = work / 'py', work / 'v8', work / 'page', work / 'reads'
+    for folder in (py, v8, page, reads):
         folder.mkdir()
     (work / 'sitecustomize.py').write_text(SITECUSTOMIZE)
     env = dict(os.environ, DEX_OBSERVE_ROOT=root, DEX_OBSERVE_PY=str(py), NODE_V8_COVERAGE=str(v8),
-               DEX_PAGE_COVERAGE=str(page), DEX_PAGE_ROOT=root,
+               DEX_PAGE_COVERAGE=str(page), DEX_PAGE_ROOT=root, DEX_OBSERVE_READS=str(reads),
                PYTHONPATH=os.pathsep.join(filter(None, [str(work), os.environ.get('PYTHONPATH')])),
                NODE_OPTIONS=' '.join(filter(None, [os.environ.get('NODE_OPTIONS'),
                                                    f'--require {HERE / "page_coverage.cjs"}'])))
     code = subprocess.run(argv, cwd=root, env=env).returncode
+    read = set()
+    for name in glob.glob(str(reads / '*.json')) + glob.glob(str(py / 'reads-*.json')):
+        read.update(json.loads(Path(name).read_text()))
+    run.reads = read
     return code, python_lines(py), js_ranges(root, [v8, page])
 
 
@@ -151,14 +166,34 @@ def arguments(sub):
     cmd = sub.add_parser(COMMAND, help='Run an existing check and keep what it executed as DEX evidence')
     cmd.add_argument('--repo', default='.')
     cmd.add_argument('--flow-parser')
+    cmd.add_argument('--reuse', action='store_true',
+                     help='skip the check when its last pass footprint is unchanged (DEX_FULL=1 runs it anyway)')
     cmd.add_argument('argv', nargs='+', help='the check to run, after --')
 
 
 def cli(args):
     from freshness import Snapshot
     from js_measurement import verified_flow_parser
+    import check_reuse
     root = os.path.realpath(args.repo)
+    label = ' '.join(args.argv)
+    if args.reuse and os.environ.get('DEX_FULL') != '1':
+        carry, same, changed = check_reuse.decide(root, args.argv)
+        if carry:
+            print(f'DEX_REUSED {label}: last pass carried, footprint 100% unchanged')
+            sys.exit(0)
+        print(f"DEX_RERUN {label}: {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"
+              + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     code, py, js = run(root, args.argv)
+    try:
+        weights = {p: len(v) for p, v in py.items()}
+        for p, spans in js.items():
+            weights[p] = weights.get(p, 0) + sum(1 for s in spans if s[2])
+        for p in run.reads:
+            weights.setdefault(p, 1)
+        check_reuse.record(root, args.argv, code, weights)
+    except Exception as error:
+        print(f'DEX_OBSERVE footprint not recorded: {type(error).__name__}: {error}', file=sys.stderr)
     try:  # Recording is advisory: it never changes the check's outcome.
         configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
             ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],

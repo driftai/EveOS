@@ -222,6 +222,15 @@ and drop out when their file changes. `freshness` reads them as **observed** onl
 never usefulness (that needs a verified effect) and never dead. Files with uncommitted edits are
 not recorded.
 
+## Carried passes: rerun only what changed
+Every smoke profile script runs as `dex observe --reuse -- npm run --silent <script>`. Its footprint
+(every repository file it executed or read, by content hash, plus the npm script bodies it ran through,
+Node, Python and the lockfile) is kept in `data/runtime/dex-observations/footprints.json`. If its last
+result was a pass and the footprint is unchanged, the pass carries (`DEX_REUSED`); otherwise the whole
+script reruns and `DEX_RERUN` says what share of its footprint was unchanged and which files changed.
+Failures never carry. Carried passes never expire: `DEX_FULL=1` is the deliberate full recheck and
+refreshes every footprint. Files outside the repository and network services are not in a footprint.
+
 ## Checks no lane runs (Test Vitality for tests)
 ```bash
 python -B tools/dex/dex.py lanes                       # counts, then every unlaned check

@@ -32,3 +32,21 @@ if (OUT) {
   Module._load = function (req, ...rest) { const m = load.call(this, req, ...rest);
     if (req === 'playwright' || req === 'playwright-core' || req === '@playwright/test') patch(m); return m; };
 }
+// Files a check reads (fixtures, HTML, config) belong to its footprint as much as code it runs.
+const READS = process.env.DEX_OBSERVE_READS;
+if (READS) {
+  const seen = new Set(); const prefix = ROOT.endsWith(path.sep) ? ROOT : ROOT + path.sep;
+  const note = (file) => { try { if (typeof file !== 'string' && !(file instanceof URL)) return;
+    const full = path.resolve(file instanceof URL ? require('url').fileURLToPath(file) : file);
+    if (full.startsWith(prefix)) seen.add(full.slice(prefix.length).split(path.sep).join('/')); } catch (_) {} };
+  for (const name of ['readFileSync', 'readFile', 'createReadStream', 'openSync', 'open']) {
+    const original = fs[name]; if (typeof original !== 'function') continue;
+    fs[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
+  }
+  for (const name of ['readFile', 'open']) {
+    const original = fs.promises[name];
+    fs.promises[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
+  }
+  process.on('exit', () => { if (!seen.size) return; try { fs.mkdirSync(READS, { recursive: true });
+    fs.writeFileSync(path.join(READS, `reads-node-${process.pid}.json`), JSON.stringify([...seen])); } catch (_) {} });
+}

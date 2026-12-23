@@ -151,8 +151,10 @@ function failureContext(value) {
 
 function runScript(name, verbose) {
   const windows = process.platform === 'win32';
-  const command = windows ? (process.env.ComSpec || 'cmd.exe') : 'npm';
-  const args = windows ? ['/d', '/s', '/c', `npm run --silent ${name}`] : ['run', '--silent', name];
+  const prefix = observePrefix();
+  const npm = [...(prefix || []), 'npm', 'run', '--silent', name];
+  const command = windows ? (process.env.ComSpec || 'cmd.exe') : npm[0];
+  const args = windows ? ['/d', '/s', '/c', npm.join(' ')] : npm.slice(1);
   // Keep the parent's console available even when the timed gate captures stdio.
   const visible = windows && process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1';
   if (visible) {
@@ -210,17 +212,19 @@ function saveFastPass(fingerprint, passCount) {
   }, null, 2), 'utf8');
 }
 
-// Ordinary smoke runs also feed DEX: rerun this profile under `dex observe`, which records what ran
-// and returns this profile's own exit code. DEX_OBSERVE=0 opts out; a missing Python falls back.
-function observeThrough(args) {
-  if (process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT) return false;
-  if (!fs.existsSync(path.join(ROOT, 'tools/dex/execution_observations.py'))) return false;
+// Each script runs under `dex observe --reuse`: what it executes and reads feeds DEX, and a script
+// whose last pass footprint is unchanged carries that pass instead of running again. DEX_FULL=1
+// reruns everything; DEX_OBSERVE=0, a checkout without the observer, or no Python runs plainly.
+let observer;
+function observePrefix() {
+  if (observer !== undefined) return observer;
+  observer = null;
+  if (process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT) return observer;
+  if (!fs.existsSync(path.join(ROOT, 'tools/dex/check_reuse.py'))) return observer;
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const result = spawnSync(python, ['-B', 'tools/dex/dex.py', 'observe', '--', process.execPath,
-    fileURLToPath(import.meta.url), ...args], { cwd: ROOT, stdio: 'inherit', windowsHide: true });
-  if (result.error || result.status === null) return false;
-  process.exitCode = result.status;
-  return true;
+  const probe = spawnSync(python, ['--version'], { windowsHide: true });
+  if (!probe.error && probe.status === 0) observer = [python, '-B', 'tools/dex/dex.py', 'observe', '--reuse', '--'];
+  return observer;
 }
 
 function main() {
@@ -253,7 +257,6 @@ function main() {
     }
   }
 
-  if (observeThrough(args)) return;
   const results = [];
   for (const script of scripts) {
     const result = runScript(script, verbose);
@@ -276,6 +279,8 @@ function main() {
     process.exit(1);
   }
 
+  const reused = results.filter((result) => /DEX_REUSED /.test(result.output)).length;
+  if (observePrefix()) console.log(`DEX_REUSE carried ${reused} | ran ${results.length - reused}`);
   if (standaloneFast) saveFastPass(fingerprint, results.length);
   console.log(`EVEOS SMOKE: PASS ${results.length} | FAIL 0 | PROFILE ${profile}`);
 }
