@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 
-from asset_discovery import resolve_asset
+from asset_discovery import extract, resolve_asset
 from manifest_observations import ASSET_OWNER, CHUNK_LOADER, ENTRY_PAGE, ScriptSources, boot_population, declarations
 from relationships import JS, python_binding_obscured
 
@@ -26,7 +26,11 @@ FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t
 SCRIPT_LIST_EDGE = 'browser-script-list-candidate'
 PYTHON_SCRIPT_PATH_EDGE = 'python-rooted-script-path-candidate'
 DIRECT_ONLY_EDGES = {NAMESPACE_EDGE, PYTHON_SCRIPT_PATH_EDGE}
-DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate', SCRIPT_LIST_EDGE}
+HTML_STYLE_EDGE = 'html-stylesheet-candidate'
+CSS_ASSET_EDGE = 'css-stylesheet-asset-candidate'
+STYLE_MANIFEST_EDGE = 'stylesheet-manifest-candidate'
+DECLARATION_EDGES = {'script-manifest-candidate', 'html-script-candidate', SCRIPT_LIST_EDGE,
+                     HTML_STYLE_EDGE, CSS_ASSET_EDGE, STYLE_MANIFEST_EDGE}
 
 
 def metadata_reference(edge, nodes):
@@ -196,10 +200,20 @@ class PageScriptSources(ScriptSources):
 
     def __init__(self, page, text):
         self.page = page
+        self.styles, self.style_base = [], False
         super().__init__(text.splitlines())
+        if self.style_base:
+            self.styles = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == 'script' and len(attrs) == 1 and attrs[0][0] == 'src':
+        if not self.inert:
+            values = dict(attrs)
+            if tag == 'base' and 'href' in values:
+                self.style_base = True
+            if (tag == 'link' and len(values) == len(attrs)
+                    and 'stylesheet' in (values.get('rel') or '').lower().split() and values.get('href')):
+                self.styles.append(values['href'])
+        if self.page != ENTRY_PAGE and tag == 'script' and len(attrs) == 1 and attrs[0][0] == 'src':
             value = attrs[0][1] or ''
             raw = value.split('?', 1)[0]
             if raw.startswith(('./', '../')) and re.fullmatch(r'[A-Za-z0-9_./-]+', raw):
@@ -220,6 +234,7 @@ class PageScriptSources(ScriptSources):
 class RelationshipInputs:
     def __init__(self):
         self.pages = {}
+        self.page_styles, self.css_sources = {}, {}
         self.manifest = {}
         self.script_lists = {}
         self.python_script_paths = {}
@@ -253,10 +268,13 @@ class RelationshipInputs:
             if targets := written_python_script_paths(text):
                 self.python_script_paths[path] = targets
         if suffix == '.html':
-            self.pages[path] = (ScriptSources(text.splitlines()) if path == ENTRY_PAGE
-                                else PageScriptSources(path, text)).sources
-        if path.startswith(CHUNK_LOADER.removesuffix('.js') + '.') or path in (
-                CHUNK_LOADER, ASSET_OWNER):
+            page = PageScriptSources(path, text)
+            self.pages[path], self.page_styles[path] = page.sources, page.styles
+        if suffix == '.css':
+            self.css_sources[path] = text
+        if (path.startswith(CHUNK_LOADER.removesuffix('.js') + '.') or path in (CHUNK_LOADER, ASSET_OWNER)
+                or path.startswith(posixpath.dirname(CHUNK_LOADER) + '/')
+                and 'window.EveModuleManifestParts.styles =' in text):
             self.manifest[path] = text.splitlines()
         if suffix in JS and profile['category'] == 'source-candidate':
             if targets := written_script_list(path, text):
@@ -280,6 +298,21 @@ class RelationshipInputs:
         for owner, targets in chunks.items():
             for target in targets:
                 yield owner, target, 'script-manifest-candidate'
+
+        for owner, row in known.items():
+            if row['kind'] == 'stylesheet-catalog':
+                for target in row['assets']:
+                    yield owner, target, STYLE_MANIFEST_EDGE
+        for owner, values in self.page_styles.items():
+            for value in values:
+                targets, _ = resolve_asset(owner, value, nodes)
+                if len(targets) == 1 and targets[0].endswith('.css'):
+                    yield owner, targets[0], HTML_STYLE_EDGE
+        for owner, text in self.css_sources.items():
+            links, _ = extract(owner, text, nodes)
+            for target, kind in links:
+                if kind == 'css-asset' and target.endswith('.css'):
+                    yield owner, target, CSS_ASSET_EDGE
 
         for owner, values in self.script_lists.items():
             for value in values:

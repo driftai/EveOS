@@ -456,6 +456,11 @@ do not add native qualification gates.
 A literal Python os.path.join of an imported project-root helper and tracked
 JavaScript path produces a direct python-rooted-script-path-candidate lead.
 Path assembly does not prove execution, transitive dependency or new gates.
+The advisory relationship graph also exposes written HTML stylesheet links,
+CSS asset/import paths (including `@import url(...)`), and recognized literal
+stylesheet catalogs. Inert HTML links, unresolved base URLs and CSS comments
+do not establish routes. These are declaration candidates, not runtime CSS
+application, whole-file vitality or new native required gates.
 Direct reads of a uniquely declared EveOS browser namespace on the same page
 are candidate dependents of its edited owner, not transitive invalidations.
 Graph coverage is unproven; absent links do not prove isolation.
