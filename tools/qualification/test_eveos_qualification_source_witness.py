@@ -10,6 +10,15 @@ from eveos_qualification_manifest import seal_source_report, source_fingerprint
 
 
 class SourceWitness(unittest.TestCase):
+    def test_qualification_selector_and_asset_reader_require_both_gates(self):
+        import eveos_timed_qualification as timed
+        for path in ('tools/qualification/eveos_affected_selection.py','tools/dex/current_asset_audit.py'):
+            with self.subTest(path=path):
+                gates,meta=timed.affected_plan_for_files([path],'fixture')
+                self.assertEqual([g['label'] for g in gates],['fast','dex-contracts'])
+                self.assertEqual(gates[1]['dependsOn'],['fast'])
+                self.assertEqual(meta['freshGateRequired'],'fast')
+
     def test_reviewed_advisory_only_qualification(self):
         import eveos_timed_qualification as timed
         paths = ['tools/dex/'+name+'.py' for name in (

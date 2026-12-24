@@ -44,6 +44,19 @@ class Repin(unittest.TestCase):
         self.assertEqual((root / 'pins.py').read_text(), f"PIN = '{new}'\n")
         self.assertIn(old, (root / 'history.py').read_text())
 
+    def test_asset_generation_deltas_include_already_stale_owners(self):
+        root,_ = self.repo()
+        current = repin.blob_id((root/'owner.py').read_bytes())
+        (root/'owner.py').write_text('value = 2\n',newline='\n')
+        git(root,'add','owner.py')
+        expected={'owner.py':current,'pins.py':'a'*40,'missing.py':'b'*40}
+        delta=repin.asset_generation_deltas(root,':',expected)
+        self.assertEqual(delta['owner.py'],(current,repin.blob_id(b'value = 2\n')))
+        self.assertEqual(delta['pins.py'],('a'*40,repin.blob_id((root/'pins.py').read_bytes())))
+        self.assertEqual(delta['missing.py'],('b'*40,None))
+        self.assertEqual((root/'owner.py').read_text(),'value = 2\n')
+        self.assertEqual(expected['pins.py'],'a'*40)  # diagnostic never accepts a successor
+
     def test_unchanged_repository_reports_nothing(self):
         root, _ = self.repo()
         code, text = self.run_tool(root, '--check', '--quiet')

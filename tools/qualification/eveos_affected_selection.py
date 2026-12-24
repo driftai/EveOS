@@ -254,12 +254,12 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
     if structural_assets:
         owned.update(structural_assets)
         classes.add('runtime-entrypoint-structure')
+    policy_change = bool({'tools/qualification/eveos_affected_selection.py','tools/dex/current_asset_audit.py'}.intersection(lowered))
     direct = {path for path in files if not _documentation(path.lower())}
     dex = DEX_PATHS.intersection(lowered) | (direct if direct <= ADVISORY_ONLY else set())
-    if dex or any(dex_path(path) for path in lowered):
+    if policy_change or dex or any(dex_path(path) for path in lowered):
         owned.update(dex)
         classes.add('dex-contracts')
-        # Native discovery includes the Chromium page-callback replay contract.
         selected.append(gate('dex-contracts', [sys.executable, *DEX_DISCOVERY_ARGS], resources=('playwright',),
                              depends=('guardrails',), category='browser-owned'))
     transport_test = 'tools/dex/test_markdown_renderer_transport.py'
@@ -358,7 +358,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         classes.add('native-store-fixture-input')
     shared_runtime = any(path.startswith(('server/', 'server_modules/', 'js/modules/core/', 'js/config/'))
                          or 'state-sync' in path for path in unclassified) or bool(storage_impact or structural_assets)
-    profile = 'deep' if shared_runtime else 'fast' if unclassified else 'ai-control' if nexus else None
+    profile = 'deep' if shared_runtime else 'fast' if unclassified or policy_change else 'ai-control' if nexus else None
     if profile:
         classes.add('shared-runtime' if shared_runtime else profile + '-fallback')
         if nexus and profile != 'ai-control':

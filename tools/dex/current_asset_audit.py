@@ -54,7 +54,14 @@ _CONVERGED = {**_PREVIOUS,
 
 _CELL_ADVISORY = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
 _EXTERNAL_ISSUANCE = {**_CELL_ADVISORY, 'tools/qualification/eveos_affected_selection.py': 'bdcb435e497cdac24461d664a68fab9f17caee26'}
-OWNERS = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': 'f67de461213c491360d4faef1d92fe0f68f6b1d3'}
+_BEFORE_PROPORTIONAL = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': 'f67de461213c491360d4faef1d92fe0f68f6b1d3'}
+# New exact producer tuple. Prior tuples remain recognizable, never current evidence.
+_PROPORTIONAL = {**_BEFORE_PROPORTIONAL,
+    'package.json': '4f14bd22d50dc30150665259ee10e8dcf16d27ad',
+    'tools/qualification/eveos_timed_qualification.py': '0e98771963953c096a7ea9f5ae3b5da003a3456c',
+    'tools/qualification/eveos_affected_selection.py': '62e774614668fd0d9ae47001b91d08d25ae5a3ea',
+}
+OWNERS = _PROPORTIONAL
 
 
 def asset_owner_generation(objects):
@@ -62,7 +69,7 @@ def asset_owner_generation(objects):
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'

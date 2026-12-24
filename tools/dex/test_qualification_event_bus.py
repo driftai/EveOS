@@ -62,6 +62,19 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertNotEqual(a._CONVERGED[selector], selector_blob)
         self.assertTrue(a.asset_owner_generation(a._CONVERGED))
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
+        self.assertTrue(a.asset_owner_generation(a._BEFORE_PROPORTIONAL))
+        self.assertTrue(a.asset_owner_generation(a._PROPORTIONAL))
+        changed = {p for p in a._PROPORTIONAL if a._PROPORTIONAL[p] != a._BEFORE_PROPORTIONAL[p]}
+        self.assertEqual(changed, {'package.json','tools/qualification/eveos_timed_qualification.py',selector})
+        for p in changed:
+            self.assertFalse(a.asset_owner_generation({**a._PROPORTIONAL,p:a._BEFORE_PROPORTIONAL[p]}))
+        # Verify the complete current tuple, not only the selector/log-reader subset.
+        from repin import revision_bytes, blob_id
+        for p,oid in a.OWNERS.items():
+            with self.subTest(owner=p):
+                actual = revision_bytes(root,None,p)
+                self.assertIsNotNone(actual,p)
+                self.assertEqual(blob_id(actual),oid,p)
         old_asset={**a._PREVIOUS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
         self.assertTrue(a.asset_owner_generation(old_asset))
         self.assertFalse(a.asset_owner_generation({**a.OWNERS,profile:current[profile]}))

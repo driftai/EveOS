@@ -25,6 +25,13 @@ admission, qualification or product inputs, and unresolved ownership retain the
 existing stronger affected route. Existing owner classifications and publication
 checks are unchanged; do not treat all DEX files as advisory.
 
+Changes to the affected selector itself or the current asset-owner evidence reader
+require fresh FAST and full DEX contracts. The existing repinner reports the
+complete current asset-owner tuple's stale bindings on related modifications,
+including pins that were already stale before the diff. It prepares diagnostics
+only; independently review an exact successor, preserve prior tuples and require
+fresh owned FAST audit evidence before advancing that generation.
+
 ## Deterministic repository gates
 
 Run these on every development installation before live provider qualification:

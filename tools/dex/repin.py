@@ -231,6 +231,37 @@ def guard(root, staged, before):
     return [], failed
 
 
+def asset_generation_deltas(root, new, owners):
+    """Inspect the complete current tuple; a previously stale pin may not match the last diff."""
+    result = {}
+    for path, expected in owners.items():
+        raw = revision_bytes(root, new, path)
+        actual = blob_id(raw) if raw is not None else None
+        if actual != expected:
+            result[path] = (expected, actual)
+    return result
+
+
+def report_asset_transition(root, old, new):
+    # Import only this checkout's existing reader, never a different checkout or a historical source.
+    if new not in (None, ':') or Path(root).resolve() != Path(__file__).resolve().parents[2]:
+        return
+    changed = set(changed_paths(root, old, new))
+    if not changed:
+        return
+    reader = Path(__file__).resolve().with_name('current_asset_audit.py').relative_to(Path(root).resolve()).as_posix()
+    selected = revision_bytes(root, new, reader)
+    if selected is None or selected != revision_bytes(root, None, reader):
+        print('DEX_REPIN held asset generation: reader differs from selected source; review exact staged tuple')
+        return
+    from current_asset_audit import OWNERS
+    if not changed.intersection({*OWNERS, reader}):
+        return
+    for path, (expected, actual) in asset_generation_deltas(root, new, OWNERS).items():
+        print(f'DEX_REPIN held asset generation owner {path} {expected} -> {actual or "UNKNOWN"} '
+              '(prepare reviewed successor, never auto-accept)')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--repo', default='.')
@@ -244,6 +275,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = git(args.repo, 'rev-parse', '--show-toplevel').decode().strip()
     new = args.new if args.new else (None if args.worktree else ':')
+    report_asset_transition(root, args.old, new)
     found = scan(root, pin_changes(root, args.old, new), new)
     frozen = [hit for hit in found if hit[0] in FROZEN]
     if frozen and not args.quiet:
@@ -270,6 +302,8 @@ def main(argv=None):
                       'automatic pin chain rolled back, review before retrying')
             if undone and args.check:
                 return 1
+        if updated:
+            report_asset_transition(root, args.old, ':' if staged else None)
         for name in updated:
             print(f'DEX_REPIN {"staged" if args.stage else "updated"} {name}')
         for name in skipped:
