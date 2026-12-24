@@ -1,7 +1,8 @@
 """dex cells: one advisory row per cell from evidence DEX already holds; nothing new is run.
 
-Life Clause: freshness estimate and band (dex freshness); CSS, JSON and HTML get the same
-reference prior as code. Test Vitality: how much recorded checks ran (observation store) and a
+Life Clause: freshness estimate and band (dex freshness); unparsed assets and scripts get the same
+reference prior as code, and Markdown is read by Documentation Vitality (share of its checkable
+references that still resolve). Test Vitality: how much recorded checks ran (observation store) and a
 rough guarded share (ran x the area's catch rate from `dex useful` probe files). Probabilistic
 Clause: duplicated lines (analyzer evidence), unused top-level definitions, compatibility or
 legacy flags, and spread (one block copied into two or more peers). The Dexterity Score is the
@@ -19,8 +20,8 @@ OUT = Path('data/runtime/dex-cells')
 PROBES = Path('data/runtime/dex-useful')
 EVIDENCE = ('data/runtime/dex-observations/store.json', 'data/runtime/dex-observations/footprints.json')
 COLUMNS = ('cell', 'state', 'fresh_pct', 'band', 'evidence', 'basis', 'sites', 'ran_pct', 'guarded_pct',
-           'lines', 'dup_lines', 'unused_defs', 'outdated', 'spread', 'probabilistic_pct', 'dup_peers')
-ASSETS = ('.css', '.json', '.html')
+           'lines', 'dup_lines', 'unused_defs', 'outdated', 'spread', 'probabilistic_pct', 'dup_peers', 'doc_stale')
+ASSETS = ('.css', '.json', '.html', '.bat', '.cmd', '.ps1', '.sh', '.vbs', '.txt', '.md')
 
 
 def catch_rates(repo):
@@ -43,7 +44,8 @@ def catch_rates(repo):
 
 def fingerprint(repo, commit):
     digest = hashlib.sha256(commit.encode())
-    digest.update(Path(__file__).read_bytes())  # A changed report rebuilds even on the same commit.
+    for module in ('cell_report.py', 'doc_vitality.py'):  # A changed report rebuilds even on the same commit.
+        digest.update((Path(__file__).parent / module).read_bytes())
     for name in EVIDENCE:
         path = repo / name
         digest.update(path.read_bytes() if path.exists() else b'-')
@@ -53,7 +55,7 @@ def fingerprint(repo, commit):
 
 
 def asset_estimate(r):
-    """CSS, JSON and HTML have no statement sites: a referenced one gets the same prior as referenced code."""
+    """Assets and scripts DEX cannot parse have no statement sites: a referenced one gets the referenced-code prior."""
     from freshness_estimate import band, prior
     base, basis = prior(r['evidence'].get('referenceContext'), {}, r['path'], r.get('category', ''))
     if basis != 'referenced':  # Data is often loaded by a built path (country-geography/${code}.json): unknown, not dead.
@@ -78,15 +80,23 @@ def probabilistic(r, text, dup):
 def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
+    from freshness_estimate import band
     fresh = report(argparse.Namespace(repo=repo, ref=ref, path=None, file=None, folder=None, function=None,
                                       worst=None, lowest=None, observations=None, export_observations=None,
                                       flow_parser=parser_path, summary=False, json=True))
+    from doc_vitality import measure_all
     snap = Snapshot(repo, ref)
     dups = duplicates(snap)
+    retired = [r['path'] for r in json.loads(snap.text.get('tools/dex/retirements.json', '{}')).get('retired', [])]
+    docs = measure_all(repo, [p for p in snap.by_path if p.endswith('.md')], snap.text, list(snap.by_path), retired)
     rate, probes = catch_rates(repo)
     rows = []
     for r in fresh['rows']:
         e, d = r.get('estimate') or {}, dups.get(r['path'], {})
+        doc = docs.get(r['path'])
+        if not e and doc:
+            e = r['estimate'] = dict(percent=doc['percent'], band=band(doc['percent']), evidenceLevel='DOC_REFERENCES',
+                                     priorBasis='documentation-references')
         if not e and r['path'].endswith(ASSETS):
             e = r['estimate'] = asset_estimate(r)
         ran = r['observed'] / r['sites'] if r.get('sites') else None
@@ -95,7 +105,8 @@ def build(repo, ref, parser_path):
                    basis=e.get('priorBasis', ''), sites=r.get('sites', 0),
                    ran_pct='' if ran is None else round(100 * ran, 1),
                    guarded_pct='' if ran is None or rate is None else round(100 * ran * rate(r['path']), 1),
-                   dup_peers=' '.join(p['path'] for p in d.get('peers', [])))
+                   dup_peers=' '.join(p['path'] for p in d.get('peers', [])),
+                   doc_stale=' '.join(doc['stale']) if doc else '')
         if e:
             row.update(probabilistic(r, snap.text.get(r['path'], ''), d))
         rows.append(row)
@@ -116,6 +127,8 @@ def build(repo, ref, parser_path):
                    scored=len(scored), fresh=life, ran=by_sites('ran_pct'), guarded=guarded, probes=probes,
                    bands=dict(sorted(bands.items())), dupCells=sum(1 for r in rows if r.get('dup_lines') not in ('', None)),
                    outdatedCells=sum(1 for r in rows if r.get('outdated')), spreadCells=sum(1 for r in rows if r.get('spread')),
+                   docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
+                   staleDocRefs=sum(len(d['stale']) for d in docs.values()),
                    parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
                    calibration='band-level agreement with hand labels is recorded in CALIBRATION.md; estimates, not proofs')
     return rows, summary

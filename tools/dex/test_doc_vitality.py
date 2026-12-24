@@ -1,0 +1,43 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import doc_vitality as D
+
+
+class DocVitality(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        (self.root / '.gitignore').write_text('data/runtime/\n')
+        self.paths = ['tools/app/main.py', 'tools/app/package.json', 'package.json', 'tools/dex/cli.py']
+        self.text = {'package.json': json.dumps({'scripts': {'smoke:core': 'x'}}),
+                     'tools/app/package.json': json.dumps({'scripts': {'serve': 'x'}}),
+                     'tools/dex/cli.py': "sub.add_parser('cells')"}
+
+    def read(self, doc, body, retired=()):
+        self.text[doc] = body
+        return D.measure_all(self.root, [doc], self.text, self.paths + [doc], retired).get(doc)
+
+    def test_stale_references_lower_the_reading(self):
+        got = self.read('docs/A.md', '`tools/app/main.py` `tools/app/gone.py` `npm run smoke:core` `dex.py cells`')
+        self.assertEqual((got['refs'], got['stale'], got['percent']), (4, ['path:tools/app/gone.py'], 75.0))
+
+    def test_subproject_paths_scripts_and_ignored_output_resolve(self):
+        got = self.read('tools/app/README.md', '`main.py` `npm run serve` `data/runtime/out.json` `npm run smoke:core`')
+        self.assertIsNone(got)  # runtime output is not checkable, leaving fewer than three references
+        got = self.read('tools/app/README.md', '`main.py` `npm run serve` `npm run smoke:core` `data/runtime/x.json`')
+        self.assertIsNone(got)
+        got = self.read('tools/app/README.md', '`main.py` `npm run serve` `npm run smoke:core` `dex.py cells`')
+        self.assertEqual(got['percent'], 100.0)
+
+    def test_model_ids_and_urls_are_not_checkable_and_retired_paths_are_history(self):
+        got = self.read('docs/B.md', '`Qwen/Qwen3-Coder` `https://x.dev/a/b` `tools/old.py` `tools/app/main.py` '
+                        '`npm run smoke:core`', retired=['tools/old.py'])
+        self.assertEqual((got['refs'], got['stale']), (3, []))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -49,11 +49,11 @@ The system is intentionally compartmentalized. Workspace tabs, category cards, b
 
    Optional bookmark-to-library linking API (`promote`, `unlink`, sync helpers). This is the integration layer, not a merge of systems.
 
-5. `js/modules/features/data-state.js`
+5. `js/modules/features/data-state/`
 
    Unified state capture/apply for all backup scopes.
 
-6. `js/modules/features/data-transfer.js`
+6. `js/modules/features/data-transfer/`
 
    Import/export workflows for all backup scopes from Settings.
 
@@ -69,7 +69,7 @@ The system is intentionally compartmentalized. Workspace tabs, category cards, b
 
    Library CRUD and synchronization hooks to linked bookmarks.
 
-10. `js/modules/features/modular-state-sync.js` + `server_modules/eve_state_store.py`
+10. `js/modules/features/modular-state-sync/` + `server_modules/eve_state_store.py`
 
    Two-way sync between live app state and a folder-based JSON store (default `data/modular-state`, configurable in Settings) with one JSON file per bookmark.
 
