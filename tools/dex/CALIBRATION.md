@@ -568,3 +568,13 @@ whose only runner was removed as rot in 3b0f1ed1; the card-intent unit contract 
 `tests/dex_store_native_connection_identity.test.cjs` stays). These labels shaped
 the current priors, so the agreement is in-sample: it shows the priors match the review, not an
 independent error rate.
+
+## Out-of-sample check for scripts and documents (2026-12-24)
+The reference prior was extended to batch, PowerShell, shell, VBScript and text cells, which it was
+never tuned on. A seeded random sample of 10 of the 69 newly estimated scripts (seed 24, at ccc118d9)
+was checked by hand: all 10 have live callers (launchers, smokes, READMEs or audits), so all 10
+MAINTAINABLE estimates agree. Documentation Vitality's first reading found 7 stale references; 4
+were real drift and were fixed in the docs (moved data-state, data-transfer and modular-state-sync
+paths, and a prose `npm run` phrase), and 3 were false positives the reader no longer counts (scripts
+defined in a subproject package.json). Ten agreements is a small sample: it rules out a gross
+miscalibration, not a precise error rate.
