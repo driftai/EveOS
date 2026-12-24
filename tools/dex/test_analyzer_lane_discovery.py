@@ -89,6 +89,19 @@ class LaneDiscovery(unittest.TestCase):
         texts[selector] = original_selector.replace("gate('dex-contracts', [sys.executable, *DEX_DISCOVERY_ARGS])",
                                                     "'gate dex-contracts [sys.executable, *DEX_DISCOVERY_ARGS]'")
         self.assertEqual(native_unittest_discovery(snap), {})
+        # A selector that triggers the gate for every DEX source makes discovery a lane.
+        derived = ("DEX_ROOT = 'tools/dex/'\n"
+                   "def dex_path(path): return path.startswith(DEX_ROOT)\n")
+        texts[selector] = derived + original_selector.replace(
+            "def build_affected_plan(): ", "def build_affected_plan(files):\n    dex = [p for p in files if dex_path(p)]\n    ")
+        self.assertEqual(set(native_unittest_discovery(snap).values()),
+                         {'native-discover-triggered:dex-contracts:tools/dex:test*.py'})
+        row = test_runner(snap, defaultdict(lambda: dict(referencingFiles=0, documentationFiles=0)),
+                          lane_coverage(snap))['tools/dex/test_live.py']
+        self.assertEqual((row['state'], row['lanes']), ('COVERED', ['native-discover-triggered:dex-contracts:tools/dex:test*.py']))
+        texts[selector] = derived.replace("'tools/dex/'", "'tools/other/'") + texts[selector][len(derived):]
+        self.assertEqual(set(native_unittest_discovery(snap).values()),
+                         {'native-discover:dex-contracts:tools/dex:test*.py'})  # Wrong root: still a candidate.
 
     def test_code_examples_and_child_working_directories_are_not_root_lanes(self):
         texts = {

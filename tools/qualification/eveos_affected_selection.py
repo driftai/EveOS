@@ -112,6 +112,8 @@ DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/js_callable_analysis.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
                 'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py',
                 'tools/qualification/eveos_qualification_owned_reports.py'})
+DEX_ROOT = 'tools/dex/'  # Discovery runs every DEX test, so any DEX change schedules it; unlisted files also take the fallback.
+def dex_path(path): return path in DEX_PATHS or (path.startswith(DEX_ROOT) and path.endswith(('.py', '.cjs')))
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
     """Augment existing selection with exact, independently pinned DEX graph impacts."""
     if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
@@ -253,7 +255,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         owned.update(structural_assets)
         classes.add('runtime-entrypoint-structure')
     dex = DEX_PATHS.intersection(lowered)
-    if dex:
+    if dex or any(dex_path(path) for path in lowered):
         owned.update(dex)
         classes.add('dex-contracts')
         # Native discovery includes the Chromium page-callback replay contract.
@@ -312,7 +314,6 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
             selected.append(gate('watchfusion-sync', ['node', WATCHFUSION_SYNC], depends=('guardrails',), category='pure'))
         else:
             add(label, script, resources, category)
-
     nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
     if any(nebula+suffix in lowered for suffix in ('shared.js','runtime.js')):
         classes.add('nebula-json-link-contract')
@@ -347,7 +348,6 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         add('audioflix-mode-requirements', 'smoke:audioflix-mode-requirements', ('audioflix-runtime',), 'pure')
     if spotify_edge or spotify_other or shared_playback or unknown_audio:
         add('spotify-mode-handoff', 'smoke:spotify-mode-handoff-regression', ('audioflix-runtime',), 'pure')
-
     nexus = {path for path in lowered if path.startswith('tools/nexus-browser/') or '/nexus/' in path
              or 'machine_spaces' in path}
     owned.update(nexus)

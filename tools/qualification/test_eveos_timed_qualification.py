@@ -177,7 +177,7 @@ class TimedQualificationTests(unittest.TestCase):
         self.assertEqual((metadata['dexContractInputs'],metadata['unclassifiedFiles']),(paths,[]))
         self.assertEqual([g['label'] for g in gates],['guardrails','dex-contracts'])
         gates,metadata = runner.affected_plan_for_files(['tools/dex/new_edge.py'],'fixture')
-        self.assertEqual(gates[0]['label'],'fast')
+        self.assertEqual([g['label'] for g in gates],['fast','dex-contracts'])  # Discovery runs every DEX test.
         self.assertEqual(metadata['unclassifiedFiles'],['tools/dex/new_edge.py'])
     def test_written_effect_binding_test_routes_to_dex_contracts(self):
         leaf='tools/dex/test_written_effect_binding.py'

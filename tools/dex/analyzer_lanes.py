@@ -131,7 +131,17 @@ def native_unittest_discovery(snap):
     if not (re.fullmatch(r'[\w./-]+', directory) and not directory.startswith(('.', '/'))
             and '..' not in PurePosixPath(directory).parts and re.fullmatch(r'[\w.*?-]+', pattern)):
         return {}
-    route = f'native-discover:dex-contracts:{directory}:{pattern}'
+    # The selector triggers the gate for every source under the discovered directory
+    # (DEX_ROOT plus a dex_path() predicate used by build_affected_plan): then edits to any
+    # discovered test also run it, so the route is a lane rather than a candidate.
+    triggered = (expression(selector, 'DEX_ROOT', repr(directory.rstrip('/') + '/'))
+                 and any(isinstance(n, ast.FunctionDef) and n.name == 'dex_path' and 'DEX_ROOT' in ast.unparse(n)
+                         for n in selector.body)
+                 and any(ast.unparse(n.func) == 'dex_path' for body in selector.body
+                         if isinstance(body, ast.FunctionDef) and body.name == 'build_affected_plan'
+                         for n in ast.walk(body) if isinstance(n, ast.Call)))
+    kind = 'native-discover-triggered' if triggered else 'native-discover'
+    route = f'{kind}:dex-contracts:{directory}:{pattern}'
     return {p: route for p in discover_targets('', directory, pattern, snap)}
 
 
@@ -225,7 +235,7 @@ def lane_coverage(snap):
                     if target.startswith(root + '/') and re.search(r'\.(spec|test)\.[cm]?[jt]s$', target):
                         covered[target].add('playwright-testDir:' + path)
     for path, route in native_unittest_discovery(snap).items():
-        written[path].add(route)
+        (covered if route.startswith('native-discover-triggered:') else written)[path].add(route)
     return covered, runners, documented_lanes(snap, tracked), written
 
 
