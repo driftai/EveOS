@@ -56,25 +56,38 @@ function buildPayload() {
             && document.querySelectorAll('.category-card').length > 0
         ), undefined, { timeout: 120000 });
 
-        const result = await page.evaluate(async () => {
-            const before = {
+        const before = await page.evaluate(() => {
+            const snapshot = {
                 cards: document.querySelectorAll('.category-card').length,
                 links: document.querySelectorAll('[data-link-id]').length,
                 live: window.eveState.links.length
             };
-            window.collectIndexedDashboardVisibleLinks = function () { return []; };
+            // Exercise the stale-index path, not a prefetched workspace slice.
+            if (window.EveDashboardPrefetch) window.EveDashboardPrefetch.getPrefetched = () => null;
+            window.__dashboardStaleIndexCalls = 0;
+            window.collectIndexedDashboardVisibleLinks = function () {
+                window.__dashboardStaleIndexCalls += 1;
+                return [];
+            };
             window.__eveDashboardRenderHint = { kind: 'stale-index-smoke' };
             window.renderDashboard();
-            await new Promise((resolve) => setTimeout(resolve, 800));
-            return {
-                before,
-                after: {
-                    cards: document.querySelectorAll('.category-card').length,
-                    links: document.querySelectorAll('[data-link-id]').length,
-                    live: window.eveState.links.length
-                }
-            };
+            return snapshot;
         });
+        // Do not mistake the previous DOM for the fallback's output.
+        await page.waitForFunction(() => (
+            window.__dashboardStaleIndexCalls > 0
+            && !window._eveDashRenderPending
+            && document.querySelectorAll('[data-link-id]').length > 0
+        ), undefined, { timeout: 15000 });
+        const result = await page.evaluate((before) => ({
+            before,
+            indexedCalls: window.__dashboardStaleIndexCalls,
+            after: {
+                cards: document.querySelectorAll('.category-card').length,
+                links: document.querySelectorAll('[data-link-id]').length,
+                live: window.eveState.links.length
+            }
+        }), before);
 
         if (result.after.cards <= 0 || result.after.live !== result.before.live) {
             throw new Error(`Expected stale index fallback to preserve cards, got ${JSON.stringify(result)}`);
