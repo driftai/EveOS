@@ -192,8 +192,9 @@ def cli(args):
     baseline, pins = (json.loads(cache.read_text()) if cache.exists() else {}), {}
     started = time.time()
     restore(args.worktree)
+    ready = {}  # Probes that share the same passing checks, so one run can answer many of them.
     for row in sample:
-        if json.dumps([row['path'], row['unit']['ordinal']]) in done or time.time() - started > args.max_seconds:
+        if json.dumps([row['path'], row['unit']['ordinal']]) in done:
             continue
         target = Path(args.worktree) / row['path']
         if blob(target) != row['oid']:
@@ -206,43 +207,95 @@ def cli(args):
             if key not in baseline:
                 baseline[key] = run_check(args.worktree, key, env, args.timeout) == 0
                 cache.write_text(json.dumps(baseline))
-        restore(args.worktree)
-        checks = [k for k in row['checks'] if baseline[k]]
-        if not checks:
-            continue
-        try:
-            target.write_text(mutant, encoding='utf-8')
-            verdict, caught, pinned = 'SURVIVED', None, []
-            for key in checks:
-                if key in pins.get(row['path'], ()):
-                    continue
-                status = run_check(args.worktree, key, env, args.timeout)
-                if target.read_text(encoding='utf-8') != mutant:  # The check rebuilt the file: not measured.
-                    verdict = 'REGENERATED'
-                    break
-                if status == 0:
-                    continue
-                control = neutral(original, row['unit'])
-                if control is not None and valid(row['path'], control):
-                    target.write_text(control, encoding='utf-8')
-                    still = run_check(args.worktree, key, env, args.timeout)
-                    target.write_text(mutant, encoding='utf-8')
-                    if still != 0:  # Fails on any byte change: a text pin, not behavior.
-                        pins.setdefault(row['path'], set()).add(key)
-                        pinned.append(key)
-                        continue
-                verdict, caught = 'KILLED', key
-                break
-            if verdict == 'SURVIVED' and pinned and len(pinned) + len(pins.get(row['path'], ())) >= len(checks):
-                verdict = 'PINNED_ONLY'
-        finally:
-            target.write_text(original, encoding='utf-8')
-            restore(args.worktree)
-        with out.open('a') as fh:
-            fh.write(json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
-                                     line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
-                                     caught=caught, pinned=pinned, checks=len(checks))) + '\n')
+                restore(args.worktree)
+        checks = tuple(k for k in row['checks'] if baseline[k])
+        if checks:
+            ready.setdefault(checks, []).append(dict(row=row, target=target, original=original, mutant=mutant))
+        if time.time() - started > args.max_seconds:
+            break
+    ctx = dict(args=args, env=env, pins=pins, out=out)
+    for checks, probes in ready.items():
+        while probes and time.time() - started <= args.max_seconds:
+            batch, seen = [], set()
+            for probe in list(probes):  # One statement per file per batch, so mutations never overlap.
+                if probe['row']['path'] not in seen and len(batch) < args.group:
+                    batch.append(probe)
+                    seen.add(probe['row']['path'])
+                    probes.remove(probe)
+            probe_group(ctx, list(checks), batch)
     report(out)
+
+
+def record(ctx, probe, checks, verdict, caught=None, pinned=()):
+    row = probe['row']
+    with ctx['out'].open('a') as fh:
+        fh.write(json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
+                                 line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
+                                 caught=caught, pinned=list(pinned), checks=len(checks))) + '\n')
+
+
+def probe_group(ctx, checks, batch):
+    """Group testing: remove every statement in the batch at once. All checks pass: every one survived.
+    A failure splits the batch in halves until single statements get the full verdict with controls."""
+    if len(batch) == 1:
+        return probe_one(ctx, checks, batch[0])
+    args, env = ctx['args'], ctx['env']
+    failed = rebuilt = False
+    try:
+        for probe in batch:
+            probe['target'].write_text(probe['mutant'], encoding='utf-8')
+        for key in checks:
+            status = run_check(args.worktree, key, env, args.timeout)
+            if any(p['target'].read_text(encoding='utf-8') != p['mutant'] for p in batch):
+                rebuilt = True
+                break
+            if status != 0:
+                failed = True
+                break
+    finally:
+        for probe in batch:
+            probe['target'].write_text(probe['original'], encoding='utf-8')
+        restore(args.worktree)
+    if rebuilt or failed:
+        half = len(batch) // 2
+        probe_group(ctx, checks, batch[:half])
+        return probe_group(ctx, checks, batch[half:])
+    for probe in batch:
+        record(ctx, probe, checks, 'SURVIVED')
+
+
+def probe_one(ctx, checks, probe):
+    args, env, pins = ctx['args'], ctx['env'], ctx['pins']
+    row, target, original, mutant = probe['row'], probe['target'], probe['original'], probe['mutant']
+    verdict, caught, pinned = 'SURVIVED', None, []
+    try:
+        target.write_text(mutant, encoding='utf-8')
+        for key in checks:
+            if key in pins.get(row['path'], ()):
+                continue
+            status = run_check(args.worktree, key, env, args.timeout)
+            if target.read_text(encoding='utf-8') != mutant:  # The check rebuilt the file: not measured.
+                verdict = 'REGENERATED'
+                break
+            if status == 0:
+                continue
+            control = neutral(original, row['unit'])
+            if control is not None and valid(row['path'], control):
+                target.write_text(control, encoding='utf-8')
+                still = run_check(args.worktree, key, env, args.timeout)
+                target.write_text(mutant, encoding='utf-8')
+                if still != 0:  # Fails on any byte change: a text pin, not behavior.
+                    pins.setdefault(row['path'], set()).add(key)
+                    pinned.append(key)
+                    continue
+            verdict, caught = 'KILLED', key
+            break
+        if verdict == 'SURVIVED' and pinned and len(pinned) + len(pins.get(row['path'], ())) >= len(checks):
+            verdict = 'PINNED_ONLY'
+    finally:
+        target.write_text(original, encoding='utf-8')
+        restore(args.worktree)
+    record(ctx, probe, checks, verdict, caught, pinned)
 
 
 def report(out):
@@ -274,6 +327,7 @@ def arguments(sub):
     p.add_argument('--report-only', action='store_true')
     p.add_argument('--timings', default='')
     p.add_argument('--max-checks', type=int, default=6)
+    p.add_argument('--group', type=int, default=8, help='statements removed together per run (1 = one at a time)')
 
 
 COMMAND = 'useful'
