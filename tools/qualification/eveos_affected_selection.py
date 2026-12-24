@@ -87,8 +87,7 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
             if modes != [b'100644', b'100644'] or indexed.count(b'\0') != 1 or not indexed.startswith(b'100644 '):
                 continue
             states = [_git(root, 'show', f'{ref}:{name}') for ref in (fork, 'HEAD', '')] + [path.read_bytes()]
-            # Ignore only a complete CRLF checkout of the exact LF index blob.
-            # Require Git's conversion too, keeping mixed or edited working bytes visible.
+            # Ignore only a complete CRLF checkout of the exact LF index blob, confirmed by Git.
             if states[-1] != states[-2] and states[-1] == states[-2].replace(b'\n', b'\r\n'):
                 if b'\r' not in states[-2] and _git(root, 'hash-object', '--path='+name, '--stdin', data=states[-1]).strip() == indexed.split()[1]:
                     states[-1] = states[-2]
@@ -99,8 +98,7 @@ def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
         except (OSError, subprocess.CalledProcessError):
             continue
     return result
-# Explicitly supported DEX source and test contracts. Unknown births keep the
-# ordinary fallback until their ownership and test coverage have been reviewed.
+# Explicit DEX contract owners; unknown births retain fallback pending ownership review.
 DEX_TOOLS = frozenset('advisory advisory_benchmark advisory_candidates advisory_js_inventory advisory_callable_sites advisory_test_vitality advisory_loader_routes asset_discovery advisory_health advisory_query advisory_reviews advisory_search advisory_source assessment awareness browser_execution_evidence bulk_assessment bulk_methods calibration catalog_observations cell_registry cell_review cell_review_policy checkout_discovery classification cohort_admission cohort_packet cohort_populations clause_bounds clause_evidence context_assessment current_asset_audit '
                       'dex discovery documentation_observations flow_evidence governed_subjects historical_qualification_evidence identity identity_issuance identity_readiness_preview index_admission interconnectivity invalidation pinned_scorecard_impact '
                       'js_measurement ledger ledger_branch_replay ledger_genesis manifest_observations markdown_fragments markdown_npm_evidence markdown_reference_evidence named_case_evidence producer_batches producer_methods qualification_capture qualification_evidence qualification_log_evidence registry relationships renewal review_pack review_pack_measurement review_workbench '
@@ -112,6 +110,8 @@ DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/js_callable_analysis.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
                 'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py',
                 'tools/qualification/eveos_qualification_owned_reports.py'})
+# Reviewed advisory-only ownership; no mixed or unknown path takes this route.
+ADVISORY_ONLY = frozenset('tools/dex/'+name+'.py' for name in 'find leads cell_report test_find test_find_operations test_leads_python_functions test_cell_report'.split())
 DEX_ROOT = 'tools/dex/'  # Discovery runs every DEX test, so any DEX change schedules it (unlisted files also take the fallback; the markdown renderer keeps its own gate).
 def dex_path(path): return path in DEX_PATHS or (path.startswith(DEX_ROOT) and path.endswith(('.py', '.cjs')) and 'markdown_renderer' not in path)
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
@@ -254,7 +254,8 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
     if structural_assets:
         owned.update(structural_assets)
         classes.add('runtime-entrypoint-structure')
-    dex = DEX_PATHS.intersection(lowered)
+    direct = {path for path in files if not _documentation(path.lower())}
+    dex = DEX_PATHS.intersection(lowered) | (direct if direct <= ADVISORY_ONLY else set())
     if dex or any(dex_path(path) for path in lowered):
         owned.update(dex)
         classes.add('dex-contracts')
@@ -383,7 +384,6 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
                                         {k:row[k] for k in ('entry','before','after','observedReads')} for row in verified_leaves],
                                     'freshGateRequired': base_gate['label'],
                                     'unclassifiedFiles': [path for path in files if path.lower() in unclassified]}
-
 def validate_affected_selection(gate, npm):
     nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
     transport = 'tools/dex/test_markdown_renderer_transport.py'

@@ -10,6 +10,32 @@ from eveos_qualification_manifest import seal_source_report, source_fingerprint
 
 
 class SourceWitness(unittest.TestCase):
+    def test_reviewed_advisory_only_qualification(self):
+        import eveos_timed_qualification as timed
+        paths = ['tools/dex/'+name+'.py' for name in (
+            'find', 'leads', 'cell_report', 'test_find', 'test_find_operations',
+            'test_leads_python_functions', 'test_cell_report')]
+        cases = [([path], ['guardrails', 'dex-contracts']) for path in paths]
+        cases += [(paths+['tools/dex/DISCOVERY.md'], ['guardrails', 'dex-contracts'])]
+        cases += [([paths[0], path], ['fast', 'dex-contracts']) for path in (
+            'tools/dex/new_edge.py', 'tools/dex/runtime_python_trace.py',
+            'tools/dex/admission.py', 'tools/dex/ledger.py',
+            'tools/qualification/eveos_affected_selection.py',
+            'tools/WatchFusion/src/server/room-routes.js')]
+        cases += [([paths[0], 'server/modules.py'], ['deep', 'dex-contracts']),
+                  ([paths[0], 'js/modules/features/world-book/world-book.client.js'],
+                   ['fast', 'dex-contracts', 'world-book-client']),
+                  (['tools/dex/Find.py'], ['fast', 'dex-contracts'])]
+        for files, labels in cases:
+            with self.subTest(files=files):
+                gates, meta = timed.affected_plan_for_files(files, 'fixture')
+                self.assertEqual([g['label'] for g in gates], labels)
+                self.assertEqual(meta['freshGateRequired'], labels[0])
+                self.assertEqual(gates[1]['dependsOn'], [labels[0]])
+                if labels[0] == 'guardrails':
+                    self.assertEqual(meta['unclassifiedFiles'], [])
+                    self.assertEqual(gates[0]['argv'][-1], 'test:guardrails:shared')
+
     def test_unconfirmed_termination_is_bounded_and_retains_pid(self):
         import eveos_timed_qualification_execution as execution
         child = Mock(pid=1029)

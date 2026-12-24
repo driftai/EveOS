@@ -14,6 +14,17 @@ Prior timing is optional and is read once per run. Invalid history is ignored;
 the same prior timing snapshot supplies progress estimates and the final report.
 It does not grant qualification or reuse credit.
 
+## Proportional affected qualification
+
+The native affected selector recognizes the exact, reviewed advisory search and
+report owners (and their named tests): a change confined to those files and
+documentation requires shared guardrails and full DEX contract discovery, not
+generic product FAST. The report is advisory metadata, never a publication or
+Genesis health verdict. Unknown paths, changes mixed with runtime, observation,
+admission, qualification or product inputs, and unresolved ownership retain the
+existing stronger affected route. Existing owner classifications and publication
+checks are unchanged; do not treat all DEX files as advisory.
+
 ## Deterministic repository gates
 
 Run these on every development installation before live provider qualification:
