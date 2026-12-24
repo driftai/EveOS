@@ -69,11 +69,14 @@ def probabilistic(r, text, dup):
     evidence = r.get('evidence', {})
     defined, unused = evidence.get('topLevelDefinitions') or 0, evidence.get('unusedCandidateCount') or 0
     basis = (r.get('estimate') or {}).get('priorBasis', '')
-    outdated = basis == 'compatibility-alias' or '/legacy/' in '/' + r['path']
+    from advisory_source import DEPRECATION  # Outdated Code: the author marked it, read with DEX's existing pattern.
+    marked = 0 if '/vendor/' in r['path'] else sum(1 for line in text.split('\n') if DEPRECATION.match(line))
+    outdated = ('deprecated:%d' % marked if marked else
+                'yes' if basis == 'compatibility-alias' or '/legacy/' in '/' + r['path'] else '')
     dup_share = min(dup.get('duplicatedLines', 0) / lines, 1) if lines else 0
     unused_share = min(unused, defined) / defined if defined else 0
     return dict(lines=lines, dup_lines=dup.get('duplicatedLines', ''), unused_defs=unused or '',
-                outdated='yes' if outdated else '', spread='yes' if dup.get('peerCount', 0) >= 2 else '',
+                outdated=outdated, spread='yes' if dup.get('peerCount', 0) >= 2 else '',
                 probabilistic_pct=round(100 * (1 - dup_share) * (1 - unused_share), 1))
 
 
