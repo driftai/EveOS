@@ -1,10 +1,12 @@
 """dex cells: one advisory row per cell from evidence DEX already holds; nothing new is run.
 
-Columns: freshness estimate and band (dex freshness), how much of the cell recorded checks ran
-(observation store), a rough share guarded by tests (ran x the area's catch rate from `dex useful`
-probes, when probe files exist), and duplicated lines (analyzer evidence). Unscored file types
-stay unscored. Unknown is never dead. The CSV is rebuilt only when the commit or the evidence
-changed, so asking again is free.
+Life Clause: freshness estimate and band (dex freshness); CSS, JSON and HTML get the same
+reference prior as code. Test Vitality: how much recorded checks ran (observation store) and a
+rough guarded share (ran x the area's catch rate from `dex useful` probe files). Probabilistic
+Clause: duplicated lines (analyzer evidence), unused top-level definitions, compatibility or
+legacy flags, and spread (one block copied into two or more peers). The Dexterity Score is the
+plain mean of the three EveOS-level parts, always printed with them. Unknown is never dead.
+The CSV is rebuilt only when the commit or the evidence changed, so asking again is free.
 """
 from collections import defaultdict
 import argparse
@@ -17,7 +19,8 @@ OUT = Path('data/runtime/dex-cells')
 PROBES = Path('data/runtime/dex-useful')
 EVIDENCE = ('data/runtime/dex-observations/store.json', 'data/runtime/dex-observations/footprints.json')
 COLUMNS = ('cell', 'state', 'fresh_pct', 'band', 'evidence', 'basis', 'sites', 'ran_pct', 'guarded_pct',
-           'dup_lines', 'dup_peers')
+           'lines', 'dup_lines', 'unused_defs', 'outdated', 'spread', 'probabilistic_pct', 'dup_peers')
+ASSETS = ('.css', '.json', '.html')
 
 
 def catch_rates(repo):
@@ -40,6 +43,7 @@ def catch_rates(repo):
 
 def fingerprint(repo, commit):
     digest = hashlib.sha256(commit.encode())
+    digest.update(Path(__file__).read_bytes())  # A changed report rebuilds even on the same commit.
     for name in EVIDENCE:
         path = repo / name
         digest.update(path.read_bytes() if path.exists() else b'-')
@@ -48,35 +52,72 @@ def fingerprint(repo, commit):
     return digest.hexdigest()
 
 
+def asset_estimate(r):
+    """CSS, JSON and HTML have no statement sites: a referenced one gets the same prior as referenced code."""
+    from freshness_estimate import band, prior
+    base, basis = prior(r['evidence'].get('referenceContext'), {}, r['path'], r.get('category', ''))
+    if basis != 'referenced':  # Data is often loaded by a built path (country-geography/${code}.json): unknown, not dead.
+        return {}
+    percent = round(100 * base, 2)
+    return dict(percent=percent, band=band(percent), evidenceLevel='THIN', priorBasis=basis)
+
+
+def probabilistic(r, text, dup):
+    lines = sum(1 for line in text.split('\n') if line.strip())
+    evidence = r.get('evidence', {})
+    defined, unused = evidence.get('topLevelDefinitions') or 0, evidence.get('unusedCandidateCount') or 0
+    basis = (r.get('estimate') or {}).get('priorBasis', '')
+    outdated = basis == 'compatibility-alias' or '/legacy/' in '/' + r['path']
+    dup_share = min(dup.get('duplicatedLines', 0) / lines, 1) if lines else 0
+    unused_share = min(unused, defined) / defined if defined else 0
+    return dict(lines=lines, dup_lines=dup.get('duplicatedLines', ''), unused_defs=unused or '',
+                outdated='yes' if outdated else '', spread='yes' if dup.get('peerCount', 0) >= 2 else '',
+                probabilistic_pct=round(100 * (1 - dup_share) * (1 - unused_share), 1))
+
+
 def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
     fresh = report(argparse.Namespace(repo=repo, ref=ref, path=None, file=None, folder=None, function=None,
                                       worst=None, lowest=None, observations=None, export_observations=None,
                                       flow_parser=parser_path, summary=False, json=True))
-    dups = duplicates(Snapshot(repo, ref))
+    snap = Snapshot(repo, ref)
+    dups = duplicates(snap)
     rate, probes = catch_rates(repo)
     rows = []
     for r in fresh['rows']:
         e, d = r.get('estimate') or {}, dups.get(r['path'], {})
+        if not e and r['path'].endswith(ASSETS):
+            e = r['estimate'] = asset_estimate(r)
         ran = r['observed'] / r['sites'] if r.get('sites') else None
-        rows.append(dict(cell=r['path'], state=r['state'], fresh_pct=e.get('percent', ''),
-                         band=e.get('band', 'UNSCORED'), evidence=e.get('evidenceLevel', ''),
-                         basis=e.get('priorBasis', ''), sites=r.get('sites', 0),
-                         ran_pct='' if ran is None else round(100 * ran, 1),
-                         guarded_pct='' if ran is None or rate is None else round(100 * ran * rate(r['path']), 1),
-                         dup_lines=d.get('duplicatedLines', ''), dup_peers=' '.join(p['path'] for p in d.get('peers', []))))
+        row = dict(cell=r['path'], state=r['state'], fresh_pct=e.get('percent', ''),
+                   band=e.get('band', 'UNSCORED'), evidence=e.get('evidenceLevel', ''),
+                   basis=e.get('priorBasis', ''), sites=r.get('sites', 0),
+                   ran_pct='' if ran is None else round(100 * ran, 1),
+                   guarded_pct='' if ran is None or rate is None else round(100 * ran * rate(r['path']), 1),
+                   dup_peers=' '.join(p['path'] for p in d.get('peers', [])))
+        if e:
+            row.update(probabilistic(r, snap.text.get(r['path'], ''), d))
+        rows.append(row)
     scored = [r for r in rows if r['fresh_pct'] != '']
-    sites = sum(r['sites'] for r in scored) or 1
-    weigh = lambda key: round(sum((r[key] or 0) * r['sites'] for r in scored if r[key] != '') / sites, 1)
+    code = [r for r in scored if r['sites']]
+    sites = sum(r['sites'] for r in code) or 1
+    lines = sum(r['lines'] for r in scored) or 1
+    by_sites = lambda key: round(sum((r[key] or 0) * r['sites'] for r in code if r[key] != '') / sites, 1)
+    life = round(sum(r['fresh_pct'] * (r['sites'] or r['lines']) for r in scored) /
+                 (sum(r['sites'] or r['lines'] for r in scored) or 1), 1)
+    prob = round(sum(r['probabilistic_pct'] * r['lines'] for r in scored) / lines, 1)
+    guarded = by_sites('guarded_pct') if rate else None
     bands = defaultdict(int)
     for r in rows:
         bands[r['band']] += 1
-    summary = dict(schema='eveos.dex.cells.v1', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
-                   scored=len(scored), fresh=weigh('fresh_pct'), ran=weigh('ran_pct'),
-                   guarded=weigh('guarded_pct') if rate else None, probes=probes, bands=dict(sorted(bands.items())),
-                   dupCells=sum(1 for r in rows if r['dup_lines'] != ''),
-                   calibration='uncalibrated: estimates, not proven readings')
+    parts = dict(life=life, probabilistic=prob, testVitality=guarded)
+    summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
+                   scored=len(scored), fresh=life, ran=by_sites('ran_pct'), guarded=guarded, probes=probes,
+                   bands=dict(sorted(bands.items())), dupCells=sum(1 for r in rows if r.get('dup_lines') not in ('', None)),
+                   outdatedCells=sum(1 for r in rows if r.get('outdated')), spreadCells=sum(1 for r in rows if r.get('spread')),
+                   parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
+                   calibration='band-level agreement with hand labels is recorded in CALIBRATION.md; estimates, not proofs')
     return rows, summary
 
 
@@ -111,9 +152,11 @@ def cli(args):
     if args.json:
         print(json.dumps(summary, sort_keys=True))
         return
-    guarded = f"guarded~{summary['guarded']}%" if summary['guarded'] is not None else 'guarded=unmeasured'
-    print(f"DEX_CELLS {summary['commit'][:8]} cells={summary['cells']} scored={summary['scored']} "
-          f"fresh~{summary['fresh']}% ran={summary['ran']}% {guarded} dupCells={summary['dupCells']} "
+    parts, score = summary['parts'], summary['dexterity']
+    print(f"DEX_DEXTERITY {score if score is not None else 'UNMEASURED'} = mean(life {parts['life']}, "
+          f"probabilistic {parts['probabilistic']}, testVitality {parts['testVitality']}) advisory, {summary['commit'][:8]}")
+    print(f"DEX_CELLS cells={summary['cells']} scored={summary['scored']} ran={summary['ran']}% "
+          f"dupCells={summary['dupCells']} spreadCells={summary['spreadCells']} outdatedCells={summary['outdatedCells']} "
           f"bands={summary['bands']} csv={out}")
 
 

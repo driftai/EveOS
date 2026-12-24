@@ -378,7 +378,13 @@ checks ran, a rough guarded share (ran x the area's catch rate from `dex useful`
 `data/runtime/dex-useful/`, shrunk toward the overall rate) and duplicated lines (analyzer
 evidence). It runs nothing new, and it rebuilds only when the commit, the observation store,
 footprints or probe files change, so asking again is free and the report follows new test runs.
-Estimates are uncalibrated; unknown is never dead; unsupported file types stay `UNSCORED`.
+It also prints `DEX_DEXTERITY`: the plain mean of Life (freshness, site-weighted; referenced CSS,
+JSON and HTML use the referenced prior), Probabilistic (line-weighted share not in exact
+duplicate blocks or unused top-level definitions; a lower bound on duplication) and Test
+Vitality (guarded share), always printed with its three parts. Columns `outdated` (compat alias
+or legacy path) and `spread` (one block copied into two or more peers) are flags, not scores.
+Estimates are advisory; hand-label agreement is in CALIBRATION.md; unknown is never dead;
+unreferenced data files and other file types stay `UNSCORED`.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash

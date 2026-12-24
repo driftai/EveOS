@@ -44,6 +44,24 @@ class CellReport(unittest.TestCase):
             self.write_probes(repo, [dict(path='p.py', ordinal=1, area='server', verdict='KILLED')])
             self.assertNotEqual(with_store, cell_report.fingerprint(repo, 'a' * 40))
 
+    def test_referenced_assets_score_and_unreferenced_data_stays_unknown(self):
+        referenced = dict(path='css/modules/a.css', evidence=dict(referenceContext=dict(referencingFiles=2)))
+        estimate = cell_report.asset_estimate(referenced)
+        self.assertEqual((estimate['percent'], estimate['band'], estimate['priorBasis']), (75.0, 'MAINTAINABLE', 'referenced'))
+        data = dict(path='tools/World-Book/assets/data/country-geography/EH.json',
+                    evidence=dict(referenceContext=dict(referencingFiles=0)))
+        self.assertEqual(cell_report.asset_estimate(data), {})  # Built-path data is unknown, never dead.
+
+    def test_probabilistic_share_drops_with_duplicates_and_unused_definitions(self):
+        text = '\n'.join(f'line {i}' for i in range(100))
+        row = dict(path='tools/legacy/old.py', estimate=dict(priorBasis='referenced'),
+                   evidence=dict(topLevelDefinitions=4, unusedCandidateCount=1))
+        result = cell_report.probabilistic(row, text, dict(duplicatedLines=20, peerCount=2))
+        self.assertEqual((result['lines'], result['probabilistic_pct']), (100, 60.0))  # 0.8 x 0.75
+        self.assertEqual((result['outdated'], result['spread']), ('yes', 'yes'))
+        clean = cell_report.probabilistic(dict(path='js/a.js', evidence={}), text, {})
+        self.assertEqual((clean['probabilistic_pct'], clean['outdated'], clean['spread']), (100.0, '', ''))
+
 
 if __name__ == '__main__':
     unittest.main()

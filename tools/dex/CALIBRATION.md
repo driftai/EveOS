@@ -556,3 +556,11 @@ The separate duplicate-sensor.scan.js owner does not yet have a specific
 link. On identical checked source inputs, the affected cells, required and
 advisory gate lists, and gate input paths did not change. The qualified smoke
 run and its diagnostic controls are separate from this written relationship.
+
+## Hand-label agreement for `dex cells` (2026-12-23)
+The 32 cells hand-labeled on 2026-12-20 (85290aba labels and a5fcab3e low-estimate review) were
+re-read against the estimate at 2284180e. 8 labeled DEAD have since been retired. Of the 24 still
+present, 23 agree at band level (DEAD as PRACTICALLY_DEAD; CORRECT, COMPAT and MANUAL as
+MAINTAINABLE) and 1 stays UNSURE (`tools/legacy/migration/replace_paths.py`). These labels shaped
+the current priors, so the agreement is in-sample: it shows the priors match the review, not an
+independent error rate.
