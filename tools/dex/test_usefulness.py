@@ -1,6 +1,7 @@
 """Statement-removal probes keep killed, survived and text-pinned outcomes apart."""
 import argparse
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -65,6 +66,20 @@ class Usefulness(unittest.TestCase):
             self.assertEqual(written['kill.py']['caught'], 'fixture-kill')
             self.assertEqual(written['pin.py']['pinned'], ['fixture-pin'])
             self.assertEqual((worktree / 'kill.py').read_text(encoding='utf-8'), 'x = 1\n')
+
+    def test_restore_undoes_tracked_files_a_check_regenerated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = lambda *a: subprocess.run(['git', '-C', tmp, *a], check=True, capture_output=True)
+            run('init', '-q')
+            (Path(tmp) / 'generated.js').write_text('one\n', encoding='utf-8')
+            (Path(tmp) / 'scratch.log').write_text('kept\n', encoding='utf-8')
+            run('add', 'generated.js')
+            run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
+            (Path(tmp) / 'generated.js').write_text('rewritten by a check\n', encoding='utf-8')
+            self.assertEqual(usefulness.restore(tmp), ['generated.js'])
+            self.assertEqual((Path(tmp) / 'generated.js').read_text(encoding='utf-8'), 'one\n')
+            self.assertEqual((Path(tmp) / 'scratch.log').read_text(encoding='utf-8'), 'kept\n')
+            self.assertEqual(usefulness.restore(tmp), [])
 
 
 if __name__ == '__main__':

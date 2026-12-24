@@ -152,6 +152,15 @@ def run_check(worktree, key, env, timeout):
         return 'timeout'
 
 
+def restore(worktree):
+    """Checks may regenerate tracked files; put every tracked file back before the next probe."""
+    changed = subprocess.run(['git', '-C', worktree, 'diff', '--name-only', '-z'], capture_output=True).stdout
+    names = [n for n in changed.decode().split('\0') if n]
+    if names:
+        subprocess.run(['git', '-C', worktree, 'checkout', '--', *names], check=True)
+    return names
+
+
 def cli(args):
     root = os.path.realpath(args.repo)
     sys.path.insert(0, str(HERE))
@@ -176,6 +185,7 @@ def cli(args):
     done = {json.dumps([r['path'], r['ordinal']]) for r in map(json.loads, out.open())} if out.exists() else set()
     baseline, pins = {}, {}
     started = time.time()
+    restore(args.worktree)
     for row in sample:
         if json.dumps([row['path'], row['unit']['ordinal']]) in done or time.time() - started > args.max_seconds:
             continue
@@ -189,6 +199,7 @@ def cli(args):
         for key in row['checks']:
             if key not in baseline:
                 baseline[key] = run_check(args.worktree, key, env, args.timeout) == 0
+        restore(args.worktree)
         checks = [k for k in row['checks'] if baseline[k]]
         if not checks:
             continue
@@ -215,6 +226,7 @@ def cli(args):
                 verdict = 'PINNED_ONLY'
         finally:
             target.write_text(original, encoding='utf-8')
+            restore(args.worktree)
         with out.open('a') as fh:
             fh.write(json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
                                      line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
