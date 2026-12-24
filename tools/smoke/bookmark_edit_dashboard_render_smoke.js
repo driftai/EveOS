@@ -12,7 +12,18 @@ async function waitForApp(page) {
         && typeof window.saveData === 'function'
         && !!window.EveLinkForm?.ready
         && !!window.eveState
+        && window.__eveCoreDataLoaded === true
+        && !window.__eveCoreStartupHold
     ), undefined, { timeout: 180000 });
+}
+
+async function waitForCards(page, editedTitle) {
+    await page.waitForFunction((title) => {
+        const grid = document.getElementById('dashboard-grid');
+        return !window._eveDashRenderPending
+            && grid?.querySelector('[data-link-id="edit-me"]')?.textContent.includes(title)
+            && grid?.querySelector('[data-link-id="stay"]')?.textContent.includes('Stay Here');
+    }, editedTitle, { timeout: 15000 });
 }
 
 async function main() {
@@ -26,9 +37,7 @@ async function main() {
     try {
         await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
         await waitForApp(page);
-        await page.waitForTimeout(500);
-
-        const result = await page.evaluate(async () => {
+        await page.evaluate(() => {
             const testConfig = Object.assign({}, window.eveState.config || {}, {
                 activeWorkspace: 'main',
                 viewMode: 'grid',
@@ -74,10 +83,11 @@ async function main() {
             window.focusCategory = 'Alpha';
 
             window.renderDashboard();
-            await new Promise(resolve => setTimeout(resolve, 250));
+        });
+        await waitForCards(page, 'Old Title');
 
+        await page.evaluate(() => {
             window.openEdit('edit-me');
-            await new Promise(resolve => setTimeout(resolve, 0));
             const editId = document.getElementById('editId')?.value || '';
             if (editId !== 'edit-me') {
                 throw new Error(`Expected edit modal for edit-me, saw ${editId || '(empty)'}`);
@@ -86,15 +96,19 @@ async function main() {
             document.getElementById('newTitle').value = 'New Title';
             document.getElementById('newUrl').value = 'https://new.example/two';
             window.saveLink();
-            await new Promise(resolve => setTimeout(resolve, 1200));
+        });
+        // The normal save is debounced and rendering is scheduled asynchronously.
+        // Wait for observable behavior instead of assuming either finishes in 1.2s.
+        await waitForCards(page, 'New Title');
 
+        const result = await page.evaluate(() => {
             const grid = document.getElementById('dashboard-grid');
             const editedLink = window.links.find(item => String(item.id) === 'edit-me') || null;
             return {
                 gridChildren: grid ? grid.children.length : -1,
                 gridText: grid ? grid.textContent : '',
                 modalDisplay: document.getElementById('addModal')?.style.display || '',
-                renderPending: !!window.__eveDashboardRenderPending,
+                renderPending: !!window._eveDashRenderPending,
                 editedLink: editedLink ? JSON.parse(JSON.stringify(editedLink)) : null
             };
         });
