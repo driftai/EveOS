@@ -578,3 +578,13 @@ were real drift and were fixed in the docs (moved data-state, data-transfer and 
 paths, and a prose `npm run` phrase), and 3 were false positives the reader no longer counts (scripts
 defined in a subproject package.json). Ten agreements is a small sample: it rules out a gross
 miscalibration, not a precise error rate.
+
+## Held-out sample across all scored cells (2026-12-24)
+A seeded random sample of 30 scored cells (seed 1224, at f602f96a), excluding every path named in
+earlier label sets and vendored code, was checked by hand against callers, manifests, package
+scripts, test discovery and the affected selector. All 30 are alive: each is loaded by a manifest
+or stylesheet, run by a package script or test discovery (pytest, Playwright testDir), or selected
+by the affected plan. All 30 estimates were 75 to 100 (MAINTAINABLE or FULLY_FRESH), so all agree.
+The 95% Wilson interval for that agreement is 0.886 to 1. This is independent of the priors' tuning,
+but it only measures the alive side: the population is overwhelmingly alive, the sample held no
+dead cell, and it says nothing about how well low estimates find dead code.
