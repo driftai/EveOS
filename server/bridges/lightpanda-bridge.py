@@ -7,12 +7,10 @@ run it on demand without the full EveOS backend.
 """
 
 import argparse
-import errno
 import http.server
 import json
 import logging
 import os
-import socketserver
 import sys
 from http import HTTPStatus
 from urllib.parse import parse_qs, urlparse
@@ -24,6 +22,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from server_modules import lightpanda
+from server_modules import bridge_http
 from server_modules import proxy
 
 DEFAULT_PORT = 3037
@@ -36,22 +35,8 @@ logging.basicConfig(
 logger = logging.getLogger("LightpandaBridge")
 
 
-class ReusableThreadingTCPServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-
-    def handle_error(self, request, client_address):
-        exc_type, exc, _tb = sys.exc_info()
-        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
-            logger.info("Client disconnected: %s", client_address)
-            return
-        if isinstance(exc, OSError):
-            if getattr(exc, "winerror", None) in (10053, 10054):
-                logger.info("Client disconnected: %s", client_address)
-                return
-            if exc.errno in (errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED):
-                logger.info("Client disconnected: %s", client_address)
-                return
-        super().handle_error(request, client_address)
+class ReusableThreadingTCPServer(bridge_http.ReusableThreadingTCPServer):
+    logger = logger
 
 
 class BridgeHandler(http.server.BaseHTTPRequestHandler):
