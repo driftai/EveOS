@@ -50,6 +50,14 @@ class CellReport(unittest.TestCase):
         self.assertEqual(result['currentVisiblePairs'], 2)
         self.assertEqual(result['currentStates'], {'PREVIOUSLY_REVIEWED': 1, 'CANDIDATE': 1})
         self.assertIsNone(result['semanticRedundancyBurden'])
+    def test_documentation_summary_exposes_the_measured_population(self):
+        result = cell_report.documentation_reading({
+            'one.md': {'refs': 4, 'stale': ['path:missing.py']},
+            'two.md': {'refs': 3, 'stale': []},
+        }, 10)
+        self.assertEqual(result, dict(scope='CHECKABLE_WRITTEN_REFERENCES_ONLY',
+                                      markdownFiles=10, measuredDocuments=2,
+                                      checkableReferences=7, staleReferences=1))
     def test_fingerprint_changes_with_commit_or_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

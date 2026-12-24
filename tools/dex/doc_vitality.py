@@ -104,9 +104,14 @@ def measure_all(repo, docs, text, paths, retired=()):
     wanted = sorted({candidate + tail for doc in docs for k, v in refs[doc] if k == 'path'
                      for b in bases(doc)[:1] + [''] for candidate in [join(b, v[2:] if v.startswith('./') else v)]
                      for tail in ('', '/')})
-    out = subprocess.run(['git', '-C', str(repo), 'check-ignore', '--no-index', '--stdin'], input='\n'.join(wanted),
-                         capture_output=True, text=True).stdout
-    ignored = set(out.split())
+    # Git's -z protocol is byte-exact on Windows too: text-mode stdin turns LF
+    # into CRLF and check-ignore quotes the resulting literal carriage returns.
+    payload = b'\0'.join(p.encode('utf-8') for p in wanted) + (b'\0' if wanted else b'')
+    result = subprocess.run(['git', '-C', str(repo), 'check-ignore', '--no-index', '-z', '--stdin'],
+                            input=payload, capture_output=True)
+    if result.returncode not in (0, 1):
+        raise ValueError('Could not determine ignored documentation references')
+    ignored = {p.decode('utf-8') for p in result.stdout.split(b'\0') if p}
     results = {}
     for doc in docs:
         keep = {(k, v) for k, v in refs[doc] if k != 'path' or not any(

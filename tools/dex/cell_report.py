@@ -89,6 +89,11 @@ def overlap_reading(snap, dups):
     evidence = overlap_evidence(snap, dups)
     return overlap_summary(list(candidates(snap, evidence)), evidence, None, limit=3)
 
+def documentation_reading(docs, markdown_files):
+    return dict(scope='CHECKABLE_WRITTEN_REFERENCES_ONLY', markdownFiles=markdown_files,
+                measuredDocuments=len(docs), checkableReferences=sum(d['refs'] for d in docs.values()),
+                staleReferences=sum(len(d['stale']) for d in docs.values()))
+
 def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
@@ -100,7 +105,9 @@ def build(repo, ref, parser_path):
     snap = Snapshot(repo, ref)
     dups = duplicates(snap)
     retired = [r['path'] for r in json.loads(snap.text.get('tools/dex/retirements.json', '{}')).get('retired', [])]
-    docs = measure_all(repo, [p for p in snap.by_path if p.endswith('.md')], snap.text, list(snap.by_path), retired)
+    markdown = [p for p in snap.by_path if p.endswith('.md')]
+    docs = measure_all(repo, markdown, snap.text, list(snap.by_path), retired)
+    doc_evidence = documentation_reading(docs, len(markdown))
     rate, probe_sample = catch_rates(repo)
     overlap = overlap_reading(snap, dups)
     rows = []
@@ -142,7 +149,7 @@ def build(repo, ref, parser_path):
                    bands=dict(sorted(bands.items())), dupCells=sum(1 for r in rows if r.get('dup_lines') not in ('', None)),
                    outdatedCells=sum(1 for r in rows if r.get('outdated')), spreadCells=sum(1 for r in rows if r.get('spread')),
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
-                   staleDocRefs=sum(len(d['stale']) for d in docs.values()),
+                   staleDocRefs=doc_evidence['staleReferences'], docEvidence=doc_evidence,
                    parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
                    calibration='band-level agreement with hand labels is recorded in CALIBRATION.md; estimates, not proofs')
     return rows, summary
@@ -186,6 +193,9 @@ def cli(args):
           f"dupCells={summary['dupCells']} spreadCells={summary['spreadCells']} outdatedCells={summary['outdatedCells']} "
           f"bands={summary['bands']} csv={out}")
 
+    docs = summary['docEvidence']
+    print(f"DEX_DOCUMENTATION_VITALITY {summary['docVitality']} measuredDocs={docs['measuredDocuments']}/"
+          f"{docs['markdownFiles']} references={docs['checkableReferences']} stale={docs['staleReferences']}")
     sample = summary['probeEvidence']
     if sample['measured']:
         print(f"DEX_PROBE_SAMPLE killed={sample['killed']}/{sample['measured']} "

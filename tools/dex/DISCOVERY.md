@@ -393,6 +393,10 @@ semantic redundancy burden remains unknown and the existing score formula is unc
 Probe evidence reports local historical sampled kills/survivors and the existing Wilson
 sample interval, not independent calibration or an interval for the Dexterity Score.
 Without local behavioral probe evidence, Test Vitality and Dexterity are unmeasured.
+Documentation Vitality measures only checkable written references, not documentation accuracy.
+Its denominator is printed as measured Markdown documents and checkable references;
+checkout-local ignored runtime/output paths are excluded using Git's byte-exact NUL protocol.
+A failed ignore lookup is an error rather than evidence of stale links.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash

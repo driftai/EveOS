@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import doc_vitality as D
 
@@ -32,6 +33,18 @@ class DocVitality(unittest.TestCase):
         self.assertIsNone(got)
         got = self.read('tools/app/README.md', '`main.py` `npm run serve` `npm run smoke:core` `dex.py cells`')
         self.assertEqual(got['percent'], 100.0)
+
+    def test_ignored_generated_paths_under_a_tracked_directory_do_not_count(self):
+        self.paths += ['data/schema.json']
+        got = self.read('docs/A.md', '`data/schema.json` `data/runtime/out.json` '
+                        '`data/missing.json` `npm run smoke:core` `dex.py cells`')
+        self.assertEqual((got['refs'], got['stale'], got['percent']),
+                         (4, ['path:data/missing.json'], 75.0))
+
+    def test_ignore_lookup_failure_does_not_manufacture_stale_references(self):
+        with patch('doc_vitality.subprocess.run', return_value=subprocess.CompletedProcess([], 128, b'', b'error')):
+            with self.assertRaisesRegex(ValueError, 'ignored documentation references'):
+                self.read('docs/A.md', '`tools/app/main.py` `tools/app/missing.py` `npm run smoke:core`')
 
     def test_model_ids_and_urls_are_not_checkable_and_retired_paths_are_history(self):
         got = self.read('docs/B.md', '`Qwen/Qwen3-Coder` `https://x.dev/a/b` `tools/old.py` `tools/app/main.py` '
