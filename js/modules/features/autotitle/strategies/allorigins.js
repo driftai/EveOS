@@ -311,6 +311,9 @@
             .find((candidate) => !isRejectedCoverUrl(candidate.url))?.url || null;
     };
 
+    // One shared HTML parser for the proxy strategies (CorsProxy reuses it).
+    window.EveOS.Autotitle.HtmlParse = Object.freeze({ cleanTitle, extractTitle, extractIcon, extractCover });
+
     window.EveOS.Autotitle.Strategies.AllOrigins = async function (url, signal) {
         try {
             const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(url)}`, { signal: signal });
