@@ -67,6 +67,30 @@ class Usefulness(unittest.TestCase):
             self.assertEqual(written['pin.py']['pinned'], ['fixture-pin'])
             self.assertEqual((worktree / 'kill.py').read_text(encoding='utf-8'), 'x = 1\n')
 
+    def test_probe_rebuilt_by_its_check_is_not_counted_as_survived(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = Path(tmp) / 'worktree'
+            worktree.mkdir()
+            target = worktree / 'manifest.py'
+            target.write_text('x = 1\n', encoding='utf-8')
+            rows = [dict(path='manifest.py', oid=usefulness.blob(target), area='fixture',
+                         unit=dict(line=1, endLine=1, column=0, endColumn=5, kind='Assign', ordinal=1),
+                         checks=['fixture-build'])]
+
+            def rebuilding_check(_worktree, _key, _env, _timeout):
+                target.write_text('x = 1\n', encoding='utf-8')  # A generator rewrites the file from its parts.
+                return 0
+
+            out = Path(tmp) / 'out.jsonl'
+            args = argparse.Namespace(repo=tmp, worktree=str(worktree), out=str(out), per_area=10, budget=90,
+                                       timeout=10, max_seconds=60, seed=1, flow_parser='', report_only=False,
+                                       timings='', max_checks=6)
+            with patch.object(usefulness, 'candidates', return_value=rows), \
+                    patch.object(usefulness, 'run_check', side_effect=rebuilding_check), \
+                    patch('js_measurement.verified_flow_parser', return_value=None):
+                usefulness.cli(args)
+            self.assertEqual(json.loads(out.read_text(encoding='utf-8'))['verdict'], 'REGENERATED')
+
     def test_restore_undoes_tracked_files_a_check_regenerated(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = lambda *a: subprocess.run(['git', '-C', tmp, *a], check=True, capture_output=True)
