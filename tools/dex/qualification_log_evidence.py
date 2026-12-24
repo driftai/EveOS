@@ -295,8 +295,10 @@ _MERGED_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
     _DESKTOP_COLLECTOR:'3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518'}
 EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS)
 
+EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
-    return any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
+    return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
+            or (all(exact.get(p,{}).get('oid')==o for p,o in _MERGED_EVENT_BUS.items() if p not in EVENT_BUS_DERIVED) and all(re.fullmatch(r'[0-9a-f]{40}',str(exact.get(p,{}).get('oid'))) for p in EVENT_BUS_DERIVED)))
 
 EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualification_evidence.py',
                      'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py',
@@ -359,8 +361,7 @@ def event_bus_case_readback(repo, head, tree, report, report_path):
             info, name = item.split(b'\t',1); mode, kind, oid = info.decode().split()
             if kind!='blob' or mode not in ('100644','100755'): return None
             exact[name.decode()] = dict(mode=mode,oid=oid)
-        if exact.get(_DESKTOP_EXECUTION,{}).get('oid') in {
-                pins[_DESKTOP_EXECUTION] for pins in EVENT_BUS_GENERATIONS if _DESKTOP_COLLECTOR in pins}:
+        if exact.get(_DESKTOP_EXECUTION,{}).get('oid') not in {p[_DESKTOP_EXECUTION] for p in EVENT_BUS_GENERATIONS if _DESKTOP_COLLECTOR not in p}:
             deps.add(_DESKTOP_COLLECTOR)
             info, name = git(root,'ls-tree','-z',head,'--',_DESKTOP_COLLECTOR).rstrip(b'\0').split(b'\t',1)
             mode,kind,oid=info.decode().split()

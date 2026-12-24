@@ -239,7 +239,9 @@ let observer;
 function observePrefix() {
   if (observer !== undefined) return observer;
   observer = null;
-  if (process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT) return observer;
+  // An owned fresh FAST run forbids preloads and never carries, so it runs plainly (no DEX_OBSERVE=0 by hand).
+  const ownedFresh = process.env.EVEOS_EVENT_BUS_OWNED_RUN && process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1';
+  if (process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT || ownedFresh) return observer;
   if (!fs.existsSync(path.join(ROOT, 'tools/dex/check_reuse.py'))) return observer;
   const python = process.platform === 'win32' ? 'python' : 'python3';
   const probe = spawnSync(python, ['--version'], { windowsHide: true });

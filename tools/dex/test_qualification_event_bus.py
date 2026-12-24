@@ -17,10 +17,20 @@ class CrossReaderGenerationTests(unittest.TestCase):
         desktop=q._DESKTOP_EVENT_BUS
         exact={p:dict(mode='100644',oid=o) for p,o in desktop.items()}
         self.assertTrue(q.event_bus_owner_generation(exact))
-        for path in (q.EVENT_BUS_ARGV[1], q._DESKTOP_COLLECTOR, q._DESKTOP_EXECUTION, 'js/config/manifest/scripts.parts/11-scraper.core.js'):
-            wrong = q.EVENT_BUS_GENERATIONS[2].get(path,'0'*40)
-            self.assertFalse(q.event_bus_owner_generation({**exact,path:dict(mode='100644',oid=wrong)}))
+        scraper='js/config/manifest/scripts.parts/11-scraper.core.js'
+        for path in (q.EVENT_BUS_ARGV[1], q._DESKTOP_COLLECTOR, q._DESKTOP_EXECUTION, scraper):
             self.assertFalse(q.event_bus_owner_generation({p:r for p,r in exact.items() if p!=path}))
+        self.assertFalse(q.event_bus_owner_generation({**exact,scraper:dict(mode='100644',oid='0'*40)}))
+        # Owner-retired pins (2026-12-24): runner, execution and collector are Git-at-head inputs, any blob,
+        # while every other producer must still match the merged tuple exactly.
+        self.assertEqual(q.EVENT_BUS_DERIVED,frozenset({q.EVENT_BUS_ARGV[1],q._DESKTOP_COLLECTOR,q._DESKTOP_EXECUTION}))
+        merged={p:dict(mode='100644',oid=o) for p,o in q._MERGED_EVENT_BUS.items()}
+        for path in q.EVENT_BUS_DERIVED:
+            self.assertTrue(q.event_bus_owner_generation({**merged,path:dict(mode='100644',oid='f'*40)}))
+            for bad in ('F'*40,'f'*39,None):
+                self.assertFalse(q.event_bus_owner_generation({**merged,path:dict(mode='100644',oid=bad)}))
+        for path in set(q._MERGED_EVENT_BUS)-q.EVENT_BUS_DERIVED:
+            self.assertFalse(q.event_bus_owner_generation({**merged,path:dict(mode='100644',oid='f'*40)}))
 
     def test_event_bus_and_asset_owner_generations(self):
         import current_asset_audit as a
@@ -47,9 +57,10 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertEqual({p for p in current if current[p]!=newest[p]},{profile})
         self.assertFalse(q.event_bus_owner_generation(exact({**newest,runner:q.EVENT_BUS_PINS[runner]})))
         self.assertEqual(a._PREVIOUS[runner],current[runner])
-        self.assertEqual(a.OWNERS[runner],q._MERGED_EVENT_BUS[runner])
-        self.assertEqual(a.OWNERS[q._DESKTOP_COLLECTOR],q._MERGED_EVENT_BUS[q._DESKTOP_COLLECTOR])
-        self.assertFalse(q.event_bus_owner_generation(exact({**q._MERGED_EVENT_BUS,
+        # Owner-retired pins: execution and collector are Git-at-head inputs in both readers.
+        self.assertEqual(a._PROPORTIONAL[runner],q._MERGED_EVENT_BUS[runner])
+        self.assertTrue({runner,q._DESKTOP_COLLECTOR,profile} <= a.DERIVED and not a.DERIVED & set(a.OWNERS))
+        self.assertTrue(q.event_bus_owner_generation(exact({**q._MERGED_EVENT_BUS,
             q._DESKTOP_COLLECTOR:q._DESKTOP_EVENT_BUS[q._DESKTOP_COLLECTOR]})))
         from hashlib import sha1
         root=Path(__file__).resolve().parents[2]
@@ -58,13 +69,15 @@ class CrossReaderGenerationTests(unittest.TestCase):
         selector = 'tools/qualification/eveos_affected_selection.py'
         selector_raw = (root/selector).read_bytes().replace(b'\r\n',b'\n')
         selector_blob = sha1(b'blob '+str(len(selector_raw)).encode()+b'\0'+selector_raw).hexdigest()
-        # Owner-retired selector pin (2026-12-24): verified against Git at the audited head, never by blob.
+        # Owner-retired pins (2026-12-24): qualification producers are verified against Git at the audited head.
         self.assertNotIn(selector, a.OWNERS)
-        self.assertEqual(a.DERIVED, frozenset({selector}))
+        self.assertEqual(a.DERIVED, frozenset(p for p in a._PROPORTIONAL if p == 'package.json' or p == profile
+                                              or p.startswith('tools/qualification/')))
         self.assertEqual(a._PROPORTIONAL[selector], '62e774614668fd0d9ae47001b91d08d25ae5a3ea')
-        self.assertEqual({p: o for p, o in a._PROPORTIONAL.items() if p != selector}, a.OWNERS)
-        self.assertTrue(a.asset_owner_generation({**a._PROPORTIONAL, selector: selector_blob}))
-        self.assertTrue(a.asset_owner_generation({**a._PROPORTIONAL, selector: 'f'*40}))
+        self.assertEqual({p: o for p, o in a._DERIVED_PRODUCERS.items() if p not in a.DERIVED}, a.OWNERS)
+        self.assertTrue(any(p.startswith('tools/audit/') for p in a.OWNERS) and log in a.OWNERS)
+        self.assertTrue(a.asset_owner_generation({**a._DERIVED_PRODUCERS, selector: selector_blob}))
+        self.assertTrue(a.asset_owner_generation({**a._DERIVED_PRODUCERS, selector: 'f'*40}))
         self.assertTrue(a.asset_owner_generation(a._CONVERGED))
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
         self.assertTrue(a.asset_owner_generation(a._BEFORE_PROPORTIONAL))
@@ -82,10 +95,10 @@ class CrossReaderGenerationTests(unittest.TestCase):
                 self.assertEqual(blob_id(actual),oid,p)
         old_asset={**a._PREVIOUS,profile:current[profile],log:c._A13_ROLE_READERS[log]}
         self.assertTrue(a.asset_owner_generation(old_asset))
-        self.assertFalse(a.asset_owner_generation({**a.OWNERS,profile:current[profile]}))
+        self.assertTrue(a.asset_owner_generation({**a.OWNERS,profile:current[profile]}))
         self.assertFalse(a.asset_owner_generation({**a.OWNERS,log:old_asset[log]}))
-        for path in (runner,log):
-            bad=dict(a.OWNERS); bad[path]=q.EVENT_BUS_PINS[runner] if path==runner else 'dbf976de0254476f0c8dda052c531e1cfca67182'
+        for path in [log, *sorted(p for p in a.OWNERS if p.startswith('tools/audit/'))]:
+            bad=dict(a.OWNERS); bad[path]='dbf976de0254476f0c8dda052c531e1cfca67182'
             self.assertFalse(a.asset_owner_generation(bad))
             bad[path]='f'*40; self.assertFalse(a.asset_owner_generation(bad))
             bad.pop(path); self.assertFalse(a.asset_owner_generation(bad))

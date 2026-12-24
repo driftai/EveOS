@@ -264,15 +264,15 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         gate.pop('assetVersionAudit');gate['assetManifestVmOnly']=vm
         self.assertEqual(advisory_boot_declaration(view,row,entries)['state'],'NO_BOUND_SHARED_VERSION_AUDIT')
         self.assertEqual(manifest_vm_file_uses({'d'*64:gate}),{})
-        invalid=deepcopy(receipt);invalid['inputs']['package.json']='f'*40
+        invalid=deepcopy(receipt);invalid['inputs']['tools/audit/sync-runtime-asset-versions.js']='f'*40
         self.assertFalse(audit.matches_current_asset_binding(invalid))
-        selector,=audit.DERIVED
-        self.assertEqual(receipt['inputs'][selector],self.objects[selector])  # bound to the audited head
-        for wrong in (None,'',  'F'*40,'f'*39):
-            invalid=deepcopy(receipt);invalid['inputs'][selector]=wrong
+        for derived in sorted(audit.DERIVED):
+            self.assertEqual(receipt['inputs'][derived],self.objects[derived])  # bound to the audited head
+            for wrong in (None,'','F'*40,'f'*39):
+                invalid=deepcopy(receipt);invalid['inputs'][derived]=wrong
+                self.assertFalse(audit.matches_current_asset_binding(invalid))
+            invalid=deepcopy(receipt);invalid['inputs'].pop(derived)
             self.assertFalse(audit.matches_current_asset_binding(invalid))
-        invalid=deepcopy(receipt);invalid['inputs'].pop(selector)
-        self.assertFalse(audit.matches_current_asset_binding(invalid))
         self.healthy()
 
     def test_combined_named_reader_calls_owned_enrichment(self):

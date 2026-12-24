@@ -61,10 +61,13 @@ _PROPORTIONAL = {**_BEFORE_PROPORTIONAL,
     'tools/qualification/eveos_timed_qualification.py': '0e98771963953c096a7ea9f5ae3b5da003a3456c',
     'tools/qualification/eveos_affected_selection.py': '62e774614668fd0d9ae47001b91d08d25ae5a3ea',
 }
-# Owner-retired pin (Drift 2026-12-24): the selector is verified against Git at the audited head, not by a
-# pinned blob, so selector edits need no successor generation. Every other producer stays pinned.
-DERIVED = frozenset({'tools/qualification/eveos_affected_selection.py'})
-OWNERS = {p: oid for p, oid in _PROPORTIONAL.items() if p not in DERIVED}
+# Owner-retired pins (Drift 2026-12-24): qualification producers are verified against Git at the audited
+# head, not by pinned blobs, so their edits need no successor generation. Asset tools and DEX readers stay pinned.
+DERIVED = frozenset(p for p in _PROPORTIONAL if p == 'package.json' or p.startswith('tools/qualification/')
+                    or p == 'tools/smoke/eveos_profile_runner.mjs')
+# Successor generation: the event-bus reader gained the same Git-at-head owner rule.
+_DERIVED_PRODUCERS = {**_PROPORTIONAL, 'tools/dex/qualification_log_evidence.py': '3ddc23f758dda31461f94d3d248488275379ca99'}
+OWNERS = {p: oid for p, oid in _DERIVED_PRODUCERS.items() if p not in DERIVED}
 
 
 def asset_owner_generation(objects):
