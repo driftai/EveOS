@@ -40,6 +40,12 @@ if ! python -B tools/qualification/eveos_publication_scope.py --base "$base_oid"
     echo "PUSH BLOCKED: mandatory EveOS repository guardrails are RED." >&2
     exit 1
 fi
+# Issued identities must still reproduce from the sealed Genesis on the exact candidate.
+if git cat-file -e "$candidate_oid:tools/dex/genesis.json" 2>/dev/null &&
+   ! python -B tools/dex/dex.py genesis --verify --ref "$candidate_oid"; then
+    echo "PUSH BLOCKED: DEX Genesis no longer verifies; issued identities changed." >&2
+    exit 1
+fi
 if [ -n "$(git status --porcelain=v1 --untracked-files=normal)" ] ||
    [ "$(git rev-parse HEAD)" != "$candidate_oid" ]; then
     echo "PUSH BLOCKED: source changed during qualification." >&2

@@ -22,6 +22,7 @@ test('pre-commit executes size and growth checks before admitting commits', () =
     assert.match(hook, /node tools\/smoke\/first_party_file_size_smoke\.js/);
     assert.match(hook, /node tools\/smoke\/first_party_file_growth_guard\.js/);
     assert.match(hook, /node tools\/audit\/eveos_repo_hygiene_guard\.mjs/);
+    assert.match(hook, /tools\/dex\/dex\.py admit/);
     assert.match(hook, /exit 1/);
 });
 
@@ -48,7 +49,7 @@ test('pre-push enforces exact lane, origin SHA, clean tree and scoped structural
     const hook = read('tools/hooks/pre-push');
     for (const marker of ['origin', 'refs/heads/eve/nexus-machine-spaces',
         'refs/remotes/origin/eve/nexus-machine-spaces', 'merge-base --is-ancestor',
-        'status --porcelain=v1', 'eveos_publication_scope.py', 'EVEOS_PUBLICATION_GUARD_OK']) {
+        'status --porcelain=v1', 'eveos_publication_scope.py', 'genesis --verify', 'EVEOS_PUBLICATION_GUARD_OK']) {
         assert.ok(hook.includes(marker), 'Missing publication protection: ' + marker);
     }
     assert.match(hook, /\[ "\$seen" -ne 1 \]/);

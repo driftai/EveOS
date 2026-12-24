@@ -403,3 +403,10 @@ ACMR entries for personal paths. The context inventory classifies path names
 without reading document contents. These separately pinned roles establish
 neither execution nor meaningful readership, accuracy or whole-clause status.
 Changing either reader withholds its own projection.
+
+## Genesis, issuance and admission (activated by owner authorization, 2026-12-24)
+
+- `dex genesis --seal --authorization "<who, when>"` records the living identities at a commit in `tools/dex/genesis.json` (commit, cell count, digest of every id/path/birth row, and that commit's `dex cells` summary). Committing it activates Genesis: every cell active at that commit is issued (generation 0). A cell born later is issued by the commit that adds it, which passed admission.
+- `dex genesis` shows the issued view; `dex genesis --verify` fails when the sealed digest no longer reproduces (rewritten history) or an issued identity changes birth. The pre-push hook runs it on the candidate.
+- `dex admit` is mandatory in pre-commit over the staged index: a sealed `genesis.json` cannot be edited or removed, lineage decisions must be well formed and name real commits, a deleted check needs an owner-approved entry in `tools/dex/retirements.json`, and a new check must be reached by a lane. Lost assertions are reported, not blocked.
+- The draft ledger format and its `DRAFT_NOT_ISSUED` status are unchanged so existing readers keep working; issuance is the Genesis view over it.
