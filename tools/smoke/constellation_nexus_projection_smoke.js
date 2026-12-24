@@ -202,12 +202,16 @@ async function runSmoke(page) {
       hasAlphaRootBookmark: state.nodes.some((node) => String(node.label || '') === 'Alpha Root Bookmark'),
       hasNestedBookmark: state.nodes.some((node) => String(node.label || '') === 'Alpha Nested Bookmark'),
       hasFolderRoot: state.nodes.some((node) => node.kind === 'folder' && String(node.data?.folderId || '') === 'alpha-folder'),
+      tagEdges: state.edges.filter((edge) => edge.type === 'tag').length,
       projectionStats
     };
   });
 
   if (folderScope.hasAlphaRootBookmark) {
     throw new Error('Folder scope should not include bookmarks outside the selected subtree: ' + JSON.stringify(folderScope));
+  }
+  if (folderScope.tagEdges !== 1) {
+    throw new Error('Folder scope projection should link the two shared-tag bookmarks once: ' + JSON.stringify(folderScope));
   }
   if (!folderScope.hasNestedBookmark || !folderScope.hasFolderRoot) {
     throw new Error('Folder scope projection did not keep the folder subtree intact: ' + JSON.stringify(folderScope));
@@ -298,7 +302,8 @@ async function runSmoke(page) {
           projectedNodes: nodes.filter((node) => node.data?.nexusId).length,
           hasSelectedFolder: nodes.some((node) => node.kind === 'folder' && node.data?.folderId === 'alpha-folder'),
           hasNestedBookmark: nodes.some((node) => node.label === 'Alpha Nested Bookmark'),
-          hasOutsideBookmark: nodes.some((node) => node.label === 'Alpha Root Bookmark')
+          hasOutsideBookmark: nodes.some((node) => node.label === 'Alpha Root Bookmark'),
+          tagEdges: map._shared.state.edges.filter((edge) => edge.type === 'tag').length
         };
       } finally {
         map.getNexusGraphProjection = original;
@@ -306,7 +311,7 @@ async function runSmoke(page) {
     }, kind);
     if (fallback.requests !== 1 || fallback.renderFailures !== Number(kind === 'sync-render-failure')
         || fallback.scope !== 'folder' || fallback.projectedNodes || !fallback.hasSelectedFolder
-        || !fallback.hasNestedBookmark || fallback.hasOutsideBookmark) {
+        || !fallback.hasNestedBookmark || fallback.hasOutsideBookmark || fallback.tagEdges !== 1) {
       throw new Error('Raw graph did not preserve the selected folder after ' + kind + ': ' + JSON.stringify(fallback));
     }
     return fallback;

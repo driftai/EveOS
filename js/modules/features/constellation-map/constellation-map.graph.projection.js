@@ -14,7 +14,6 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         normalizeScope,
         getScopedLinks,
         text,
-        MAX_TAG_EDGES_PER_CLUSTER,
         getWorkspaceName,
         getAllWorkspaceIds,
         placeOnRing,
@@ -333,15 +332,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
         addDetachedParking(scope, centerX, centerY, width, height);
 
-        context.tagBuckets.forEach(function (bucketNodes) {
-            const uniqueNodes = Array.from(new Set(bucketNodes));
-            if (uniqueNodes.length < 2) return;
-            const anchor = uniqueNodes[0];
-            const maxEdges = Math.min(uniqueNodes.length - 1, MAX_TAG_EDGES_PER_CLUSTER);
-            for (let index = 1; index <= maxEdges; index += 1) {
-                addEdge(anchor, uniqueNodes[index], 'tag');
-            }
-        });
+        builders.linkTagBuckets(context);
 
         initializeWorldField(centerX, centerY);
         return true;

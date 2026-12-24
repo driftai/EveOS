@@ -11,6 +11,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         getFolderView,
         addNode,
         addEdge,
+        MAX_TAG_EDGES_PER_CLUSTER,
         createManualAnchor,
         getLinkColor,
         getLinkMeta,
@@ -50,6 +51,18 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 if (!context.tagBuckets.has(key)) context.tagBuckets.set(key, []);
                 context.tagBuckets.get(key).push(linkNode);
             });
+    }
+
+    function linkTagBuckets(context) {
+        context.tagBuckets.forEach((bucketNodes) => {
+            const uniqueNodes = Array.from(new Set(bucketNodes));
+            if (uniqueNodes.length < 2) return;
+            const anchor = uniqueNodes[0];
+            const maxEdges = Math.min(uniqueNodes.length - 1, MAX_TAG_EDGES_PER_CLUSTER);
+            for (let index = 1; index <= maxEdges; index += 1) {
+                addEdge(anchor, uniqueNodes[index], 'tag');
+            }
+        });
     }
 
     function buildCoverCandidates(links) {
@@ -182,6 +195,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         MAX_NODE_COVER_CANDIDATES,
         createBuildContext,
         addTagEdges,
+        linkTagBuckets,
         buildCoverCandidates,
         getFolderBranchLinks,
         addLinkNode,
