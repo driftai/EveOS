@@ -184,9 +184,18 @@ def rank(row, view):
                   if view.rows[edge['source']]['category'] == 'source-candidate'
                   and view.rows[edge['source']]['path'] not in paths})
     row['sourceConsumerCandidates'] = impact
+    # The view already orders directly registered tests ahead of written references.
+    # Read only the first test per subject; route availability is not behavioral coverage.
+    tests = [test for path in paths for test in view.describe(view.paths[path], 1)['candidateTests']]
+    route = ('REGISTERED_TEST_CANDIDATE' if any(t.get('registeredScripts') for t in tests) else
+             'REGISTERED_REFERENCE_ONLY' if any(t.get('registeredTestReferences') for t in tests) else
+             'NO_REGISTERED_TEST_LEAD')
+    row['priorityTestRoute'] = route
     evidence_order = {'REASSESS': 0, 'HISTORY_UNKNOWN': 1, 'CANDIDATE': 2, 'UNRESOLVED': 3,
                       'PREVIOUSLY_REVIEWED': 4}
-    return (evidence_order[row['status']], -impact, -row.get('sharedWindows', 0), paths)
+    # Equal estimated reach: prefer a concrete runnable verification route to raw overlap size.
+    route_order = {'REGISTERED_TEST_CANDIDATE': 0, 'REGISTERED_REFERENCE_ONLY': 1, 'NO_REGISTERED_TEST_LEAD': 2}
+    return (evidence_order[row['status']], -impact, route_order[route], -row.get('sharedWindows', 0), paths)
 
 
 def python_overlap_hints(snap, paths):
@@ -306,6 +315,9 @@ def render(report):
         if 'symbols' in row:
             signal += ', '.join(row['symbols'][:DETAIL_LIMIT]) + '. '
         lines.append('  ' + signal + row['signal'] + ' ' + row['nextStep'])
+        if 'priorityTestRoute' in row:
+            lines.append(f"  Priority: {row['sourceConsumerCandidates']} source consumer candidates; "
+                         f"{row['priorityTestRoute']} (written route only, not coverage).")
         if functions := row.get('writtenPythonFunctions'):
             lines.append(f"  Same-name Python functions: {functions['identicalCount']} identical written AST, "
                          f"{functions['differentCount']} different; behavioral equivalence unverified.")

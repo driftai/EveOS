@@ -80,6 +80,10 @@ Missing inputs or non-continuous history leave it unresolved.
 These notes bind only the named review inputs, not the full runtime dependency
 closure. They are not fresh test results, whole-cell scores, or removal authority.
 Unreviewed peers remain leads.
+For comparable leads with the same review state and direct source-consumer reach,
+the shortlist prefers an existing registered test candidate, then a registered
+written reference, over overlap size alone. These are investigation routes, not
+established behavioral coverage, defect severity, or a new cellular score.
 
 ### Statement observations from ordinary smokes
 

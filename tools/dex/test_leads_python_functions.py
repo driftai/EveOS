@@ -149,6 +149,24 @@ class LeadOverlapSummary(unittest.TestCase):
 
 
 class LeadTestOrder(unittest.TestCase):
+    def test_equal_reach_prefers_registered_route_not_larger_overlap(self):
+        from leads import rank
+        paths = ['direct.js','reference.js','unknown.js','changed.js','retained.js','wide.js']
+        tests = {'direct.js': [dict(registeredScripts=['smoke:direct'])],
+                 'reference.js': [dict(registeredTestReferences=[dict(path='runner.js')])]}
+        view = SimpleNamespace(paths={p:p for p in paths},
+                               rows={'consumer': dict(category='source-candidate', path='consumer.js')},
+                               incoming={p: ([dict(source='consumer')] if p == 'wide.js' else []) for p in paths},
+                               describe=lambda p, limit: dict(candidateTests=tests.get(p, [])))
+        rows = [dict(paths=[p], status='CANDIDATE', sharedWindows=n)
+                for p,n in zip(paths, (1, 2, 100, 1, 1, 1))]
+        rows[3]['status'] = 'REASSESS'
+        rows[4]['status'] = 'PREVIOUSLY_REVIEWED'
+        self.assertEqual([r['paths'][0] for r in sorted(rows, key=lambda r: rank(r, view))],
+                         ['changed.js','wide.js','direct.js','reference.js','unknown.js','retained.js'])
+        self.assertEqual([r['priorityTestRoute'] for r in rows[:3]],
+                         ['REGISTERED_TEST_CANDIDATE','REGISTERED_REFERENCE_ONLY','NO_REGISTERED_TEST_LEAD'])
+
     def test_pair_preserves_both_source_test_leads_and_prior_review(self):
         from leads import details
 
