@@ -240,26 +240,28 @@ def probe_group(ctx, checks, batch):
     if len(batch) == 1:
         return probe_one(ctx, checks, batch[0])
     args, env = ctx['args'], ctx['env']
-    failed = rebuilt = False
+    failed = rebuilt = None
     try:
         for probe in batch:
             probe['target'].write_text(probe['mutant'], encoding='utf-8')
         for key in checks:
             status = run_check(args.worktree, key, env, args.timeout)
             if any(p['target'].read_text(encoding='utf-8') != p['mutant'] for p in batch):
-                rebuilt = True
+                rebuilt = key
                 break
             if status != 0:
-                failed = True
+                failed = key
                 break
     finally:
         for probe in batch:
             probe['target'].write_text(probe['original'], encoding='utf-8')
         restore(args.worktree)
     if rebuilt or failed:
+        suspect = rebuilt or failed  # Try the check that failed first: halves fail fast.
+        order = [suspect] + [k for k in checks if k != suspect]
         half = len(batch) // 2
-        probe_group(ctx, checks, batch[:half])
-        return probe_group(ctx, checks, batch[half:])
+        probe_group(ctx, order, batch[:half])
+        return probe_group(ctx, order, batch[half:])
     for probe in batch:
         record(ctx, probe, checks, 'SURVIVED')
 
@@ -327,7 +329,7 @@ def arguments(sub):
     p.add_argument('--report-only', action='store_true')
     p.add_argument('--timings', default='')
     p.add_argument('--max-checks', type=int, default=6)
-    p.add_argument('--group', type=int, default=8, help='statements removed together per run (1 = one at a time)')
+    p.add_argument('--group', type=int, default=4, help='statements removed together per run (1 = one at a time)')
 
 
 COMMAND = 'useful'
