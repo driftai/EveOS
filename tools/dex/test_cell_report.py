@@ -90,6 +90,22 @@ class CellReport(unittest.TestCase):
         clean = cell_report.probabilistic(dict(path='js/a.js', evidence={}), text, {})
         self.assertEqual((clean['probabilistic_pct'], clean['outdated'], clean['spread']), (100.0, '', ''))
 
+    def test_observed_reads_exclude_failures_and_repository_walks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertEqual(cell_report.observed_reads(repo, 100), set())  # No footprints: no evidence.
+            walk = {f'f{i}.json': 'x' for i in range(26)}
+            checks = {'a': dict(exit=0, files={'lib/used.py': 'x'}), 'b': dict(exit=1, files={'lib/failed.py': 'x'}),
+                      'walk': dict(exit=0, files=walk)}
+            path = repo / cell_report.EVIDENCE[1]
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(checks=checks)))
+            self.assertEqual(cell_report.observed_reads(repo, 100), {'lib/used.py'})
+            self.assertEqual(cell_report.observed_reads(repo, 104), {'lib/used.py', *walk})
+        estimate = cell_report.observed_estimate()
+        self.assertEqual((estimate['percent'], estimate['evidenceLevel'], estimate['priorBasis']),
+                         (75.0, 'THIN', 'observed-read'))
+
 
 if __name__ == '__main__':
     unittest.main()

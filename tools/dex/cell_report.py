@@ -67,6 +67,23 @@ def asset_estimate(r):
     return dict(percent=percent, band=band(percent), evidenceLevel='THIN', priorBasis=basis)
 
 
+def observed_reads(repo, total):
+    """Files a passing observed check read or executed. A check touching a quarter of the repository walks
+    it (hygiene, asset graphs): that is a scan, not a consumer, so it supplies no evidence of life."""
+    try:
+        checks = json.loads((Path(repo) / EVIDENCE[1]).read_text()).get('checks', {})
+    except (OSError, ValueError):
+        return set()
+    return {p for c in checks.values() if c.get('exit') == 0 and len(c.get('files', {})) <= total / 4
+            for p in c.get('files', {})}
+
+
+def observed_estimate():
+    from freshness_estimate import PRIORS, band
+    percent = round(100 * PRIORS['referenced'], 2)
+    return dict(percent=percent, band=band(percent), evidenceLevel='THIN', priorBasis='observed-read')
+
+
 def probabilistic(r, text, dup):
     lines = sum(1 for line in text.split('\n') if line.strip())
     evidence = r.get('evidence', {})
@@ -110,6 +127,7 @@ def build(repo, ref, parser_path):
     doc_evidence = documentation_reading(docs, len(markdown))
     rate, probe_sample = catch_rates(repo)
     overlap = overlap_reading(snap, dups)
+    reads = observed_reads(repo, len(snap.by_path))
     rows = []
     for r in fresh['rows']:
         e, d = r.get('estimate') or {}, dups.get(r['path'], {})
@@ -119,6 +137,8 @@ def build(repo, ref, parser_path):
                                      priorBasis='documentation-references')
         if not e and r['path'].endswith(ASSETS):
             e = r['estimate'] = asset_estimate(r)
+        if not e and r['path'] in reads:  # Read by a passing check that is not a repository walk.
+            e = r['estimate'] = observed_estimate()
         ran = r['observed'] / r['sites'] if r.get('sites') else None
         row = dict(cell=r['path'], state=r['state'], fresh_pct=e.get('percent', ''),
                    band=e.get('band', 'UNSCORED'), evidence=e.get('evidenceLevel', ''),
