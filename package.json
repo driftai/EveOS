@@ -119,7 +119,7 @@
     "smoke:search-monitor-runtime-harness": "node tools/smoke/search_monitor_runtime_harness_smoke.mjs",
     "smoke:search-monitor-live": "node tools/smoke/search_monitor_live_runtime_smoke.mjs && node tools/smoke/search_monitor_live_browser_smoke.js",
     "smoke:gemini-audio": "node tools/smoke/gemini_audio_resend_smoke.js && python tools/smoke/gemini_audio_queue_smoke.py && python tools/smoke/audioflix_native_pcm_freshness_smoke.py && node tools/smoke/gemini_audio_worklet_smoke.js && node tools/smoke/gemini_interim_lead_smoke.js && node tools/smoke/audioflix_realtime_backoff_smoke.js",
-    "smoke:server-security": "python tools/smoke/server_proxy_security_smoke.py && python -B -m unittest tests/test_bridge_http.py",
+    "smoke:server-security": "python tools/smoke/server_proxy_security_smoke.py && python -B -m unittest tests/test_bridge_http.py tests/test_lightpanda_cookie_contract.py",
     "smoke:runtime-cache": "node tools/smoke/runtime_asset_cache_smoke.js && node tools/smoke/runtime_asset_recovery_smoke.js",
     "smoke:audioflix-audio": "node tools/smoke/audioflix_audio_suite.mjs --profile=audio",
     "smoke:audioflix-spotify-playback": "node tools/smoke/audioflix_spotify_playback_smoke.js && python tools/smoke/audioflix_spotify_status_watch_smoke.py && node tools/smoke/audioflix_spotify_watch_recovery_smoke.js && node tools/smoke/audioflix_spotify_observation_order_smoke.js && node tools/smoke/audioflix_spotify_watch_lifecycle_smoke.js",
