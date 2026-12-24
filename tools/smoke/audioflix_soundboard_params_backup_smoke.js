@@ -93,18 +93,22 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
     const fileFails = parsed ? checkParams(parsed.audioflix) : ['JSON did not parse'];
 
     // 3. Wipe every soundboard surface, restore from the exported JSON, re-check live + fallback.
-    const restore = await page.evaluate((jsonText) => {
+    const restore = await page.evaluate(async (jsonText) => {
         window.EveAudioflixState.replaceState({
             soundboard: [], music: [], ports: [], browserFolders: [], portVolumes: {}, portHotkeys: {},
             exposedPortedSounds: {}, soundboardGroups: [], soundGroupMap: {},
             soundboardViewMode: 'backend', activeFrontendGroup: '', hotkeyBypassCombo: ''
         }, 'sb-smoke-wipe');
         const applied = window.EveDataStore.Store.applyState(JSON.parse(jsonText));
-        return {
-            applied,
-            live: window.eveState.config.audioflix || {},
-            fallback: JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}')
-        };
+        // The fallback copy is written through the guarded async recovery writer (876b4374), so wait
+        // (bounded) for the observable restored copy instead of reading it synchronously.
+        const readFallback = () => JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
+        let fallback = readFallback();
+        for (const started = Date.now(); Date.now() - started < 5000; fallback = readFallback()) {
+            if ((fallback.soundboard || []).length && fallback.hotkeyBypassCombo) break;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return { applied, live: window.eveState.config.audioflix || {}, fallback };
     }, exportedText);
 
     const liveFails = restore.applied ? checkParams(restore.live) : ['applyState returned false'];
